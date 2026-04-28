@@ -1,0 +1,300 @@
+<script lang="ts">
+	import * as m from '$lib/i18n/messages';
+	import { createApiKey, deactivateApiKey, listApiKeys, rotateApiKey } from '$lib/api/generated';
+	import type { ApiKeyResponse as ApiKey, ApiKeyCreatedResponse as ApiKeyCreated } from '$lib/api/generated';
+	import { toast } from 'svelte-sonner';
+	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
+	import { Select } from '$lib/components/ui/select';
+	import { Badge } from '$lib/components/ui/badge';
+	import { Spinner } from '$lib/components/ui/spinner';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import { Dialog } from '$lib/components/ui/dialog';
+	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { formatDate, getErrorMessage } from '$lib/utils';
+	import { Plus, KeyRound, CircleCheck, X } from 'lucide-svelte';
+
+	// API Keys state
+	let apiKeys = $state<ApiKey[]>([]);
+	let isLoadingApiKeys = $state(false);
+	let hasLoadedApiKeys = $state(false);
+	let showCreateApiKey = $state(false);
+	let newApiKeyName = $state('');
+	let newApiKeyExpiry = $state<number | null>(null);
+	let isCreatingApiKey = $state(false);
+	let createdApiKey = $state<ApiKeyCreated | null>(null);
+	let apiKeyActionInProgress = $state<string | null>(null);
+
+	// Confirmation dialog state
+	let showRotateDialog = $state(false);
+	let showDeleteDialog = $state(false);
+	let pendingKeyId = $state<string | null>(null);
+
+	const apiKeyExpiryOptions = $derived([
+		{ value: 'none', label: m.settings_noexpiry() },
+		{ value: '30', label: `30 ${m.time_days()}` },
+		{ value: '90', label: `90 ${m.time_days()}` },
+		{ value: '365', label: `1 ${m.settings_year()}` }
+	]);
+
+	// Load data on mount
+	$effect(() => {
+		if (!hasLoadedApiKeys && !isLoadingApiKeys) {
+			loadApiKeys();
+		}
+	});
+
+	async function loadApiKeys() {
+		if (isLoadingApiKeys) return;
+		isLoadingApiKeys = true;
+		try {
+			const response = await listApiKeys({ query: { page: 1, page_size: 100 }, throwOnError: true });
+			apiKeys = response.items;
+		} catch (err) {
+			console.error('Failed to load API keys:', err);
+			toast.error(m.errors_loadingdata());
+		} finally {
+			isLoadingApiKeys = false;
+			hasLoadedApiKeys = true;
+		}
+	}
+
+	async function handleCreateApiKey(e: SubmitEvent) {
+		e.preventDefault();
+		isCreatingApiKey = true;
+
+		try {
+			const key = await createApiKey({
+				body: { name: newApiKeyName, expires_in_days: newApiKeyExpiry },
+				throwOnError: true
+			});
+			createdApiKey = key;
+			apiKeys = [...apiKeys, key];
+			showCreateApiKey = false;
+			newApiKeyName = '';
+			newApiKeyExpiry = null;
+			toast.success(m.settings_apikeycreated());
+		} catch (err) {
+			toast.error(getErrorMessage(err, m.errors_generic()));
+		} finally {
+			isCreatingApiKey = false;
+		}
+	}
+
+	function handleRotateApiKey(keyId: string) {
+		pendingKeyId = keyId;
+		showRotateDialog = true;
+	}
+
+	async function confirmRotateApiKey() {
+		if (!pendingKeyId) return;
+		const keyId = pendingKeyId;
+		showRotateDialog = false;
+		pendingKeyId = null;
+		apiKeyActionInProgress = keyId;
+		try {
+			const newKey = await rotateApiKey({ path: { key_id: keyId }, throwOnError: true });
+			createdApiKey = newKey;
+			apiKeys = apiKeys.map((k) => (k.id === keyId ? newKey : k));
+			toast.success(m.settings_apikeyrotated());
+		} catch (err) {
+			toast.error(getErrorMessage(err, m.errors_generic()));
+		} finally {
+			apiKeyActionInProgress = null;
+		}
+	}
+
+	function handleDeleteApiKey(keyId: string) {
+		pendingKeyId = keyId;
+		showDeleteDialog = true;
+	}
+
+	async function confirmDeleteApiKey() {
+		if (!pendingKeyId) return;
+		const keyId = pendingKeyId;
+		showDeleteDialog = false;
+		pendingKeyId = null;
+		apiKeyActionInProgress = keyId;
+		try {
+			await deactivateApiKey({ path: { key_id: keyId }, throwOnError: true });
+			apiKeys = apiKeys.filter((k) => k.id !== keyId);
+			toast.success(m.settings_apikeydeleted());
+		} catch (err) {
+			toast.error(getErrorMessage(err, m.errors_generic()));
+		} finally {
+			apiKeyActionInProgress = null;
+		}
+	}
+
+	function copyApiKey(key: string) {
+		navigator.clipboard.writeText(key);
+		toast.success(m.toasts_copied());
+	}
+</script>
+
+<Card>
+	<CardHeader class="flex-col items-stretch gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between">
+		<div class="space-y-1.5">
+			<CardTitle>{m.settings_apikeystitle()}</CardTitle>
+			<CardDescription>{m.settings_apikeysdesc()}</CardDescription>
+		</div>
+		<Button onclick={() => (showCreateApiKey = true)}>
+			<Plus class="mr-2 h-4 w-4" />
+			{m.settings_createapikey()}
+		</Button>
+	</CardHeader>
+	<CardContent>
+		<!-- Created API Key Alert -->
+		{#if createdApiKey}
+			<div class="bg-success-muted mb-6 rounded-xl p-4">
+				<div class="flex items-start gap-3">
+					<CircleCheck class="text-success mt-0.5 h-5 w-5 shrink-0" />
+					<div class="flex-1">
+						<h4 class="text-success font-medium">{m.settings_apikeycreatedtitle()}</h4>
+						<p class="text-muted-foreground mt-1 text-sm">{m.settings_apikeycreateddesc()}</p>
+						<div class="mt-3 flex items-center gap-2">
+							<code class="bg-background/60 flex-1 rounded-md px-3 py-2 font-mono text-sm">{createdApiKey.key}</code>
+							<Button size="sm" variant="outline" onclick={() => copyApiKey(createdApiKey!.key)}>
+								{m.common_copy()}
+							</Button>
+						</div>
+					</div>
+					<button
+						onclick={() => (createdApiKey = null)}
+						class="text-muted-foreground hover:text-foreground shrink-0"
+						aria-label={m.common_close()}
+					>
+						<X class="h-4 w-4" />
+					</button>
+				</div>
+			</div>
+		{/if}
+
+		{#if isLoadingApiKeys}
+			<div class="flex items-center justify-center py-12">
+				<Spinner size="lg" />
+			</div>
+		{:else if apiKeys.length === 0}
+			<div class="text-muted-foreground py-12 text-center">
+				<KeyRound class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
+				<p>{m.settings_noapikeys()}</p>
+				<p class="mt-1 text-sm">{m.settings_noapikeysdesc()}</p>
+			</div>
+		{:else}
+			<div class="overflow-x-auto">
+				<Table>
+					<TableHeader>
+						<TableRow>
+							<TableHead>{m.settings_apikeyname()}</TableHead>
+							<TableHead>{m.settings_apikeyprefix()}</TableHead>
+							<TableHead>{m.settings_apikeylastused()}</TableHead>
+							<TableHead>{m.settings_apikeyexpires()}</TableHead>
+							<TableHead class="text-right">{m.common_actions()}</TableHead>
+						</TableRow>
+					</TableHeader>
+					<TableBody>
+						{#each apiKeys as key (key.id)}
+							<TableRow>
+								<TableCell class="font-medium">{key.name}</TableCell>
+								<TableCell>
+									<code class="bg-muted rounded px-2 py-1 font-mono text-sm">{key.key_prefix}...</code>
+								</TableCell>
+								<TableCell>
+									{key.last_used_at ? formatDate(key.last_used_at) : m.settings_never()}
+								</TableCell>
+								<TableCell>
+									{#if key.expires_at}
+										{formatDate(key.expires_at)}
+									{:else}
+										<Badge variant="outline">{m.settings_noexpiry()}</Badge>
+									{/if}
+								</TableCell>
+								<TableCell class="text-right">
+									<div class="flex justify-end gap-2">
+										<Button
+											variant="outline"
+											size="sm"
+											disabled={apiKeyActionInProgress === key.id}
+											onclick={() => handleRotateApiKey(key.id)}
+										>
+											{#if apiKeyActionInProgress === key.id}
+												<Spinner size="sm" />
+											{:else}
+												{m.settings_rotate()}
+											{/if}
+										</Button>
+										<Button
+											variant="destructive"
+											size="sm"
+											disabled={apiKeyActionInProgress === key.id}
+											onclick={() => handleDeleteApiKey(key.id)}
+										>
+											{m.common_delete()}
+										</Button>
+									</div>
+								</TableCell>
+							</TableRow>
+						{/each}
+					</TableBody>
+				</Table>
+			</div>
+		{/if}
+	</CardContent>
+</Card>
+
+<!-- Create API Key Modal -->
+<Dialog bind:open={showCreateApiKey} title={m.settings_createapikey()}>
+	<form onsubmit={handleCreateApiKey} class="space-y-4">
+		<div class="space-y-2">
+			<Label for="apiKeyName">{m.settings_apikeyname()}</Label>
+			<Input
+				id="apiKeyName"
+				bind:value={newApiKeyName}
+				placeholder={m.settings_apikeynameplaceholder()}
+				required
+				disabled={isCreatingApiKey}
+			/>
+		</div>
+		<div class="space-y-2">
+			<Label for="apiKeyExpiry">{m.settings_apikeyexpiry()}</Label>
+			<Select
+				id="apiKeyExpiry"
+				value={newApiKeyExpiry === null ? 'none' : String(newApiKeyExpiry)}
+				options={apiKeyExpiryOptions}
+				disabled={isCreatingApiKey}
+				onchange={(v) => (newApiKeyExpiry = v === 'none' ? null : Number(v))}
+			/>
+		</div>
+		<div class="flex justify-end gap-2 pt-4">
+			<Button variant="outline" type="button" onclick={() => (showCreateApiKey = false)} disabled={isCreatingApiKey}>
+				{m.common_cancel()}
+			</Button>
+			<Button type="submit" disabled={isCreatingApiKey || !newApiKeyName}>
+				{#if isCreatingApiKey}
+					<Spinner size="sm" class="mr-2" />
+				{/if}
+				{m.common_create()}
+			</Button>
+		</div>
+	</form>
+</Dialog>
+
+<!-- Rotate API Key Confirmation Dialog -->
+<ConfirmDialog
+	bind:open={showRotateDialog}
+	title={m.settings_rotateapikey_title()}
+	description={m.settings_confirmrotateapikey()}
+	loading={apiKeyActionInProgress !== null}
+	onConfirm={confirmRotateApiKey}
+/>
+
+<!-- Delete API Key Confirmation Dialog -->
+<ConfirmDialog
+	bind:open={showDeleteDialog}
+	title={m.settings_deleteapikey_title()}
+	description={m.settings_confirmdeleteapikey()}
+	loading={apiKeyActionInProgress !== null}
+	onConfirm={confirmDeleteApiKey}
+/>

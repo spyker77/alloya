@@ -1,0 +1,31 @@
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from src.enums.telephony import CallStatusEnum
+
+E164_PATTERN = r"^\+[1-9]\d{6,14}$"
+
+
+class DialRequest(BaseModel):
+    called_number: str = Field(..., min_length=8, max_length=16, pattern=E164_PATTERN)
+    assistant_id: UUID
+
+
+class DialResponse(BaseModel):
+    call_id: UUID
+    status: CallStatusEnum
+    message: str
+
+
+class DemoCallRequest(BaseModel):
+    phone_number: str = Field(..., min_length=8, max_length=16, pattern=E164_PATTERN)
+    context: str | None = Field(default=None, max_length=50)
+    locale: str | None = Field(default=None, max_length=5)
+
+
+class DemoCallResponse(BaseModel):
+    status: str
+    message: str
+    call_id: str
+    ws_token: str

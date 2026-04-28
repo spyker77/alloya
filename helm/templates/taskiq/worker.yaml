@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-taskiq-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.taskiq.worker.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "alloya.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/backend/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/backend/secret.yaml") . | sha256sum }}
+    spec:
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        {{- include "alloya.podSecurityContext" . | nindent 8 }}
+      serviceAccountName: {{ include "alloya.serviceAccountName" (dict "Release" .Release "Component" "taskiq-worker") }}
+      automountServiceAccountToken: false
+      initContainers:
+        {{- if .Values.postgres.enabled }}
+        - name: wait-for-postgres
+          image: {{ .Values.images.initHelper }}
+          command: ["sh", "-c", "until nc -z {{ .Release.Name }}-postgres {{ .Values.postgres.port }}; do sleep 2; done"]
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+          {{- include "alloya.initContainerResources" . | nindent 10 }}
+        {{- end }}
+        {{- if .Values.valkey.enabled }}
+        - name: wait-for-valkey
+          image: {{ .Values.images.initHelper }}
+          command: ["sh", "-c", "until nc -z {{ .Release.Name }}-valkey {{ .Values.valkey.port }}; do sleep 2; done"]
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+          {{- include "alloya.initContainerResources" . | nindent 10 }}
+        {{- end }}
+      containers:
+        - name: worker
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          command: ["taskiq", "worker", "src.taskiq:broker", "--workers", "1"]
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-backend-config
+            - secretRef:
+                name: {{ .Release.Name }}-backend
+          resources:
+            {{- toYaml .Values.taskiq.worker.resources | nindent 12 }}
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: output
+              mountPath: /app/output
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: output
+          emptyDir: {}

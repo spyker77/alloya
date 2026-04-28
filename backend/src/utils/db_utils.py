@@ -1,0 +1,20 @@
+from typing import Any
+
+from sqlalchemy import Select, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+
+async def paginate(
+    db: AsyncSession,
+    query: Select[Any],
+    page: int = 1,
+    page_size: int = 10,
+) -> tuple[list, int]:
+    # Strip ordering from the count subquery for efficiency.
+    count_q = select(func.count()).select_from(query.order_by(None).subquery())
+    total = (await db.execute(count_q)).scalar() or 0
+
+    paginated = query.offset((page - 1) * page_size).limit(page_size)
+    items = list((await db.execute(paginated)).scalars().all())
+
+    return items, total

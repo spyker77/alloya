@@ -1,0 +1,48 @@
+# Python
+**/__pycache__/
+**/*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+.venv/
+
+# Testing & Coverage
+.pytest_cache/
+.coverage*
+htmlcov/
+
+# Linting & Type checking
+.ruff_cache/
+.mypy_cache/
+
+# IDEs
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+
+# Caches
+.cache/
+
+# Secrets — .env.example / .env.prod.example are the committed templates.
+.env
+.env.prod
+.env.local
+.env.*.local
+
+# Logs & Databases
+*.log
+*.db
+
+# Backend output
+backend/output/
+
+# Frontend
+frontend/node_modules/
+frontend/.svelte-kit/
+frontend/build/

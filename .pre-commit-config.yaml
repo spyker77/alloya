@@ -1,0 +1,71 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-json
+        name: Check JSON
+        exclude: ^frontend/node_modules/
+      - id: check-yaml
+        name: Check YAML
+        args: [--allow-multiple-documents]
+        exclude: ^(helm/|frontend/node_modules/)
+      - id: check-toml
+        name: Check TOML
+      - id: check-merge-conflict
+        name: Check for merge conflicts
+      - id: check-case-conflict
+        name: Check for case conflicts
+      - id: end-of-file-fixer
+        name: Fix end of files
+        exclude: ^frontend/node_modules/
+      - id: trailing-whitespace
+        name: Trim trailing whitespace
+        exclude: ^frontend/node_modules/
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.10
+    hooks:
+      - id: ruff-check
+        name: Run linter (backend)
+        args: [--fix, --no-cache, --config=backend/pyproject.toml]
+        files: ^backend/
+      - id: ruff-format
+        name: Run formatter (backend)
+        args: [--no-cache, --config=backend/pyproject.toml]
+        files: ^backend/
+
+  - repo: local
+    hooks:
+      - id: frontend-lint
+        name: Frontend lint + format
+        entry: make frontend-lint
+        language: system
+        files: ^frontend/src/.*\.(js|ts|svelte|css|json|html)$
+        pass_filenames: false
+
+      - id: frontend-check
+        name: Frontend svelte-check
+        entry: make frontend-check
+        language: system
+        files: ^frontend/src/.*\.(ts|svelte)$
+        pass_filenames: false
+
+      - id: frontend-test
+        name: Frontend tests
+        entry: make frontend-test
+        language: system
+        files: ^frontend/(src|tests)/.*\.(js|ts|svelte)$
+        pass_filenames: false
+
+      # Keeps ``frontend/openapi.json`` + the generated hey-api SDK in
+      # lockstep with backend changes that can affect the wire shape.
+      # Triggers on API routes, Pydantic schemas, and enum definitions.
+      # The script auto-stages regenerated artifacts and exits non-zero
+      # if drift was detected, prompting the dev to re-commit. See
+      # ``backend/scripts/check_openapi_sync.sh`` for the flow.
+      - id: openapi-sync
+        name: OpenAPI schema + TS SDK sync
+        entry: backend/scripts/check_openapi_sync.sh
+        language: system
+        files: ^backend/src/(api|schemas|enums|main\.py)
+        pass_filenames: false

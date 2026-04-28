@@ -1,0 +1,109 @@
+from dataclasses import dataclass
+
+from src.enums.assistant import VadModeEnum
+
+
+@dataclass(frozen=True)
+class CallTimeouts:
+    HANGUP_GRACE_PERIOD: float = 5.0  # max wait for audio playback before hangup
+    AUDIO_DRAIN_GRACE: float = 0.2  # grace after last audio output
+    GREETING_PLAYBACK_MAX: float = 10.0  # max wait for greeting before enabling VAD
+    GREETING_FINAL_GRACE: float = 0.3  # final grace after greeting mark queue empties
+    VAD_ENABLE_GRACE: float = 0.5  # grace period before enabling VAD after greeting
+    END_CALL_MIN_GRACE: float = 3.0  # always wait this long after end_call (captures trailing speech)
+    END_CALL_SPEECH_GRACE: float = 3.0  # additional wait after speech stops
+    END_CALL_MAX_WAIT: float = 10.0  # cap total wait for end_call grace
+    END_CALL_POLL_INTERVAL: float = 0.1  # polling interval during end_call grace
+    SILENCE_CHECK_INTERVAL: float = 5.0  # how often to check for silence timeout
+    MASTER_FAILSAFE_BUFFER: int = 30  # extra seconds for emergency kill
+    HANGUP_RETRY_DELAY: float = 2.0  # delay between hangup retries
+    SESSION_INIT_WAIT: float = 0.2  # wait for session init before sending messages
+    MARK_QUEUE_POLL_INTERVAL: float = 0.1  # polling when waiting for mark queue
+    AUDIO_PLAYBACK_POLL_INTERVAL: float = 0.05  # polling for audio playback
+
+
+@dataclass(frozen=True)
+class AudioConstants:
+    SAMPLE_RATE: int = 8000  # 8kHz for telephony
+    FRAME_BYTES: int = 320  # 20ms @ 8kHz, 16-bit mono
+    SHUTDOWN_TIMEOUT: float = 30.0  # max wait for audio thread shutdown
+    RECORDER_POLL_INTERVAL: float = 0.005  # polling interval for call recorder thread
+    OFFSET_REWIND_MS: int = 500  # rewind transcript offset to compensate for VAD/network lookahead
+    MP3_OUTPUT_SAMPLE_RATE: int = 48000  # upsample for better MP3 quality
+    MP3_BITRATE: str = "192k"  # CBR bitrate (VBR breaks duration when piping)
+    WAVEFORM_PEAKS: int = 200  # default number of waveform peaks stored for recorded calls
+
+
+@dataclass(frozen=True)
+class AnalysisTimeouts:
+    OUTCOME_TIMEOUT: float = 30.0  # max wait for outcome LLM call
+
+
+@dataclass(frozen=True)
+class CallLimits:
+    MAX_HANGUP_ATTEMPTS: int = 3
+    DEFAULT_MAX_CALL_LENGTH: int = 300  # 5 minutes
+
+
+@dataclass(frozen=True)
+class DTMFConstants:
+    TERMINATION_CHAR: str = "#"
+    VALID_CHARS: str = "0123456789*#"
+
+
+@dataclass(frozen=True)
+class ShutdownConstants:
+    DRAIN_TIMEOUT: int = 300  # max wait for calls to drain (5 minutes)
+    DRAIN_CHECK_INTERVAL: int = 5  # check active calls every N seconds
+
+
+TIMEOUTS = CallTimeouts()
+AUDIO = AudioConstants()
+ANALYSIS = AnalysisTimeouts()
+LIMITS = CallLimits()
+DTMF = DTMFConstants()
+SHUTDOWN = ShutdownConstants()
+
+
+# Gemini exposes only LOW and HIGH sensitivity; MEDIUM maps to low start + high end.
+GEMINI_VAD_PRESETS: dict[VadModeEnum, dict] = {
+    VadModeEnum.LOW: {
+        "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
+        "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
+    },
+    VadModeEnum.MEDIUM: {
+        "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
+        "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+    },
+    VadModeEnum.HIGH: {
+        "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+        "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+    },
+}
+
+
+# OpenAI server_vad parameters:
+#   threshold           - activation sensitivity; lower = detects quieter speech (range 0-1, default 0.5)
+#   prefix_padding_ms   - audio included before detected speech (default 300)
+#   silence_duration_ms - silence required to end a turn (default 500)
+#   create_response     - auto-generate response on speech stop (default true, omitted = use default)
+#   interrupt_response  - allow barge-in to cancel assistant output (default true, omitted = use default)
+SERVER_VAD_PRESETS: dict[VadModeEnum, dict] = {
+    VadModeEnum.LOW: {"type": "server_vad", "threshold": 0.6, "prefix_padding_ms": 300, "silence_duration_ms": 800},
+    VadModeEnum.MEDIUM: {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500},
+    VadModeEnum.HIGH: {"type": "server_vad", "threshold": 0.35, "prefix_padding_ms": 300, "silence_duration_ms": 300},
+}
+
+# OpenAI semantic_vad: eagerness maps directly to VadModeEnum values.
+SEMANTIC_VAD_PRESETS: dict[VadModeEnum, dict] = {
+    VadModeEnum.LOW: {"type": "semantic_vad", "eagerness": "low"},
+    VadModeEnum.MEDIUM: {"type": "semantic_vad", "eagerness": "medium"},
+    VadModeEnum.HIGH: {"type": "semantic_vad", "eagerness": "high"},
+}
+
+# Active preset — swap to SEMANTIC_VAD_PRESETS to switch VAD mode.
+VAD_PRESETS = SERVER_VAD_PRESETS
+
+
+def build_vad_config(vad_mode: VadModeEnum) -> dict:
+    return VAD_PRESETS[vad_mode]

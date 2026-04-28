@@ -1,0 +1,85 @@
+{{/*
+Alembic migration as a Helm hook, not a per-pod init container. Fires
+on every install/upgrade and runs exactly once per deploy — eliminating
+the N-replicas-race-on-advisory-lock pattern and cutting per-pod startup
+time because the backend no longer needs to run ``alembic upgrade head``.
+
+Hook points:
+  * ``pre-upgrade``: migration runs BEFORE new replicas roll in, so new
+    pods only ever see a schema they expect.
+  * ``post-install``: on first install the hook runs AFTER main chart
+    resources exist (postgres Service is reachable). This gives us
+    correct behaviour in both ``postgres.enabled=true`` (in-cluster, local)
+    and ``postgres.enabled=false`` (managed) modes without branching.
+
+On first install the backend pods will briefly CrashLoop until this Job
+finishes — the readinessProbe keeps them out of the Service, so external
+traffic never hits a pod talking to an unmigrated DB.
+
+``hook-delete-policy: before-hook-creation,hook-succeeded``:
+  * before-hook-creation — wipes a previous Job with the same name (Jobs
+    are immutable otherwise)
+  * hook-succeeded — cleans up successful Jobs but leaves failed ones so
+    logs can be inspected with ``kubectl logs job/...``
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-backend-migrate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend-migrate
+  annotations:
+    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  # No retries — if alembic fails, surface the error loud. Manual
+  # intervention is the right response to a migration failure.
+  backoffLimit: 0
+  # Kill the Job after 20 min even if still running — way longer than any
+  # sane migration, short enough that a stuck Job doesn't block a rollback.
+  activeDeadlineSeconds: 1200
+  # Clean up the Job object 5 minutes after it succeeds. Failed Jobs are
+  # preserved by the ``hook-succeeded`` delete policy above (not by the TTL)
+  # so ``kubectl logs job/...`` still works for post-mortem.
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "alloya.labels" . | nindent 8 }}
+        app.kubernetes.io/component: backend-migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        {{- include "alloya.podSecurityContext" . | nindent 8 }}
+      serviceAccountName: {{ include "alloya.serviceAccountName" (dict "Release" .Release "Component" "backend") }}
+      automountServiceAccountToken: false
+      initContainers:
+        {{- if .Values.postgres.enabled }}
+        - name: wait-for-postgres
+          image: {{ .Values.images.initHelper }}
+          command: ["sh", "-c", "until nc -z {{ .Release.Name }}-postgres {{ .Values.postgres.port }}; do echo waiting for postgres; sleep 2; done"]
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+          {{- include "alloya.initContainerResources" . | nindent 10 }}
+        {{- end }}
+      containers:
+        - name: migrate
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - secretRef:
+                name: {{ .Release.Name }}-backend
+            - configMapRef:
+                name: {{ .Release.Name }}-backend-config
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              memory: "512Mi"
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}

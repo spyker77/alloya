@@ -1,0 +1,184 @@
+import logging
+
+from fastapi import APIRouter, HTTPException, Request, Response, status
+
+from src.dependencies import CurrentUser, UserSvc
+from src.schemas.auth import (
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
+    LoginRequest,
+    LoginResponse,
+    RefreshResponse,
+    RegisterRequest,
+    ResetPasswordRequest,
+    ResetPasswordResponse,
+)
+from src.security.jwt import (
+    REFRESH_COOKIE_NAME,
+    clear_refresh_cookie,
+    create_access_token,
+    create_refresh_token,
+    decode_refresh_token,
+    set_refresh_cookie,
+)
+from src.taskiq.tasks.email import send_password_reset_email_task
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+async def register(
+    data: RegisterRequest,
+    response: Response,
+    user_service: UserSvc,
+) -> LoginResponse:
+    """
+    Регистрирует нового пользователя и возвращает пару токенов. При указании
+    `invite_code` пользователь сразу присоединяется к приглашающему рабочему
+    пространству, иначе создаётся новое.
+    """
+    existing = await user_service.get_user_by_email(data.email)
+    if existing:
+        # Generic message to prevent user enumeration (don't reveal that the email is taken).
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Регистрацию не удалось завершить")
+
+    user = await user_service.create_user(
+        email=data.email,
+        password=data.password,
+        name=data.name,
+        invite_code=data.invite_code,
+    )
+    logger.info(f"Registered new user {user.id}")
+
+    access_token = create_access_token(user.id)
+    refresh_token = create_refresh_token(user.id, user.token_version)
+    set_refresh_cookie(response, refresh_token)
+
+    return LoginResponse(access_token=access_token, user=user)
+
+
+@router.post("/login")
+async def login(
+    data: LoginRequest,
+    response: Response,
+    user_service: UserSvc,
+) -> LoginResponse:
+    """
+    Аутентифицирует пользователя по email и паролю. Возвращает короткоживущий
+    `access_token` и устанавливает HttpOnly-cookie с refresh-токеном.
+    """
+    user = await user_service.authenticate_user(data.email, data.password)
+
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверный email или пароль")
+
+    access_token = create_access_token(user.id)
+    refresh_token = create_refresh_token(user.id, user.token_version)
+    set_refresh_cookie(response, refresh_token)
+    logger.info(f"User {user.id} logged in")
+
+    return LoginResponse(access_token=access_token, user=user)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(response: Response) -> None:
+    """Стирает refresh-cookie. Access-токен на стороне клиента нужно выбросить самостоятельно."""
+    clear_refresh_cookie(response)
+
+
+@router.post("/refresh")
+async def refresh(
+    request: Request,
+    response: Response,
+    user_service: UserSvc,
+) -> RefreshResponse:
+    """
+    Выдаёт новый access-токен по refresh-cookie. Смена пароля или выход
+    инвалидирует ранее выданные refresh-токены.
+    """
+    token = request.cookies.get(REFRESH_COOKIE_NAME)
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Токен обновления не предоставлен")
+
+    result = decode_refresh_token(token)
+    if not result:
+        clear_refresh_cookie(response)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный или просроченный токен обновления"
+        )
+
+    user_id, version = result
+
+    user = await user_service.get_user_by_id(user_id)
+    if not user or not user.is_active:
+        clear_refresh_cookie(response)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не найден или неактивен")
+
+    if user.token_version != version:
+        clear_refresh_cookie(response)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Токен был отозван")
+
+    new_access_token = create_access_token(user.id)
+    new_refresh_token = create_refresh_token(user.id, user.token_version)
+    set_refresh_cookie(response, new_refresh_token)
+
+    return RefreshResponse(access_token=new_access_token)
+
+
+@router.post("/password/forgot")
+async def forgot_password(
+    data: ForgotPasswordRequest,
+    user_service: UserSvc,
+) -> ForgotPasswordResponse:
+    """
+    Отправляет письмо со ссылкой для сброса пароля. Ответ одинаковый для
+    существующих и несуществующих email — защита от перебора пользователей.
+    """
+    raw_token = await user_service.create_reset_token(data.email)
+    if raw_token:
+        await send_password_reset_email_task.kiq(to_email=data.email, reset_token=raw_token)
+
+    return ForgotPasswordResponse(
+        message="Если аккаунт с таким email существует, мы отправили ссылку для сброса пароля."
+    )
+
+
+@router.post("/password/reset")
+async def reset_password(
+    data: ResetPasswordRequest,
+    user_service: UserSvc,
+) -> ResetPasswordResponse:
+    """
+    Устанавливает новый пароль по токену из письма «forgot». Токен одноразовый
+    и имеет ограниченный срок действия.
+    """
+    success = await user_service.reset_password_with_token(data.token, data.password)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Недействительная или просроченная ссылка. Запросите новую.",
+        )
+
+    return ResetPasswordResponse(message="Пароль успешно сброшен.")
+
+
+@router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    data: ChangePasswordRequest,
+    current_user: CurrentUser,
+    user_service: UserSvc,
+):
+    """
+    Меняет пароль текущего пользователя. Требует ввода текущего пароля и
+    инвалидирует все ранее выданные refresh-токены.
+    """
+    success = await user_service.verify_and_update_password(
+        current_user.id,
+        current_password=data.current_password,
+        new_password=data.new_password,
+    )
+
+    if not success:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Текущий пароль неверный")

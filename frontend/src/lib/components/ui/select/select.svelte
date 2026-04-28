@@ -1,0 +1,82 @@
+<script lang="ts">
+	import { Select } from 'bits-ui';
+	import { cn } from '$lib/utils';
+	import { Check, ChevronDown } from 'lucide-svelte';
+
+	interface SelectOption {
+		value: string;
+		label: string;
+		disabled?: boolean;
+	}
+
+	interface Props {
+		value?: string;
+		options: SelectOption[];
+		placeholder?: string;
+		disabled?: boolean;
+		id?: string;
+		name?: string;
+		required?: boolean;
+		class?: string;
+		onchange?: (value: string) => void;
+	}
+
+	let {
+		value = $bindable(''),
+		options,
+		placeholder = '',
+		disabled = false,
+		id,
+		name,
+		required = false,
+		class: className,
+		onchange
+	}: Props = $props();
+
+	const selectedLabel = $derived(options.find((o) => o.value === value)?.label ?? '');
+
+	function handleValueChange(v: string) {
+		value = v;
+		onchange?.(v);
+	}
+</script>
+
+<Select.Root type="single" {value} onValueChange={handleValueChange} {disabled} {name} {required}>
+	<Select.Trigger
+		{id}
+		class={cn(
+			'border-input bg-background text-foreground ring-offset-background focus-visible:ring-ring flex h-11 w-full cursor-pointer items-center justify-between rounded-md border px-3 py-2.5 text-base focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
+			className
+		)}
+	>
+		<span class={cn('truncate', !selectedLabel && 'text-muted-foreground')}>
+			{selectedLabel || placeholder}
+		</span>
+		<ChevronDown class="text-muted-foreground h-4 w-4 shrink-0" />
+	</Select.Trigger>
+
+	<Select.Content
+		class="glass text-popover-foreground border-border z-50 max-h-60 w-[var(--bits-floating-anchor-width)] min-w-[8rem] overflow-auto rounded-md border p-1 shadow-md"
+		sideOffset={4}
+	>
+		{#each options as option (option.value)}
+			<Select.Item
+				value={option.value}
+				label={option.label}
+				disabled={option.disabled}
+				class={cn(
+					'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm outline-none select-none',
+					'data-[highlighted]:bg-muted data-[highlighted]:text-foreground',
+					'data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
+				)}
+			>
+				{option.label}
+				{#if option.value === value}
+					<span class="absolute right-2 flex h-3.5 w-3.5 items-center justify-center">
+						<Check class="h-4 w-4" />
+					</span>
+				{/if}
+			</Select.Item>
+		{/each}
+	</Select.Content>
+</Select.Root>

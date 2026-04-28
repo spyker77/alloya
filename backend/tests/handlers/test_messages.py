@@ -1,0 +1,125 @@
+import pytest
+
+from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.constants import AUDIO
+from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, _rewind_offset
+
+
+def test_message_input_creation():
+    message = MessageInput(speaker=SpeakerEnum.CALLER, content="Hello")
+
+    assert message.speaker == SpeakerEnum.CALLER
+    assert message.content == "Hello"
+
+
+def test_message_input_immutable():
+    message = MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Hi")
+
+    with pytest.raises(AttributeError):
+        message.content = "Changed"
+
+
+@pytest.mark.parametrize(
+    "method,args,expected_speaker,expected_content_parts",
+    [
+        # Basic message types.
+        ("system_message", ("Test",), SpeakerEnum.SYSTEM, ["Test"]),
+        ("caller_message", ("Hello",), SpeakerEnum.CALLER, ["Hello"]),
+        ("assistant_message", ("Hi there",), SpeakerEnum.ASSISTANT, ["Hi there"]),
+        # Tool calls.
+        ("tool_call_message", ("hangup",), SpeakerEnum.TOOL_CALL, ["hangup"]),
+        ("tool_call_message", ("hangup", '{"reason": "done"}'), SpeakerEnum.TOOL_CALL, ["hangup", "reason"]),
+        # DTMF
+        ("dtmf_input_message", ("1234",), SpeakerEnum.CALLER, ["DTMF", "1234"]),
+        ("dtmf_send_message", ("*123#",), SpeakerEnum.SYSTEM, ["DTMF", "*123#"]),
+        ("dtmf_send_failed_message", ("Ошибка",), SpeakerEnum.SYSTEM, ["Ошибка отправки", "Ошибка"]),
+        # Call lifecycle.
+        ("hangup_request_message", (1,), SpeakerEnum.SYSTEM, ["завершение звонка", "попытка 1"]),
+        ("transfer_message", ("+1234567890",), SpeakerEnum.SYSTEM, ["Перевод звонка", "+1234567890"]),
+        ("transfer_failed_message", ("Недопустимо",), SpeakerEnum.SYSTEM, ["Ошибка перевода", "Недопустимо"]),
+        ("call_terminated_message", ("CA123",), SpeakerEnum.SYSTEM, ["завершён", "CA123"]),
+        ("termination_error_message", ("Таймаут",), SpeakerEnum.SYSTEM, ["Ошибка завершения", "Таймаут"]),
+        # Whisper.
+        ("whisper_message", ("Offer discount",), SpeakerEnum.SYSTEM, ["[WHISPER]", "Offer discount"]),
+        # SMS.
+        ("sms_sent_message", ("+1234567890",), SpeakerEnum.SYSTEM, ["SMS", "+1234567890"]),
+        ("sms_failed_message", ("Ошибка",), SpeakerEnum.SYSTEM, ["SMS", "Ошибка отправки"]),
+        # Static messages.
+        ("max_length_reached_message", (), SpeakerEnum.SYSTEM, ["максимальная длительность"]),
+        ("emergency_failsafe_message", (), SpeakerEnum.SYSTEM, ["АВАРИЯ", "страховка"]),
+    ],
+)
+def test_message_builder_methods(method, args, expected_speaker, expected_content_parts):
+    message = getattr(MessageBuilder, method)(*args)
+
+    assert message.speaker == expected_speaker
+    for part in expected_content_parts:
+        assert part.lower() in message.content.lower(), f"Expected '{part}' in '{message.content}'"
+
+
+def test_rewind_offset_none():
+    assert _rewind_offset(None) is None
+
+
+def test_rewind_offset_large_value():
+    result = _rewind_offset(AUDIO.OFFSET_REWIND_MS + 200)
+    assert result == 200
+
+
+def test_rewind_offset_exact_rewind():
+    result = _rewind_offset(AUDIO.OFFSET_REWIND_MS)
+    assert result == 0
+
+
+def test_rewind_offset_smaller_than_rewind_clamps_to_zero():
+    result = _rewind_offset(AUDIO.OFFSET_REWIND_MS - 100)
+    assert result == 0
+
+
+def test_rewind_offset_zero():
+    assert _rewind_offset(0) == 0
+
+
+def test_caller_message_with_offset_applies_rewind():
+    offset = AUDIO.OFFSET_REWIND_MS + 300
+    message = MessageBuilder.caller_message("hello", audio_offset_ms=offset)
+    assert message.audio_offset_ms == 300
+
+
+def test_caller_message_without_offset():
+    message = MessageBuilder.caller_message("hello")
+    assert message.audio_offset_ms is None
+
+
+def test_assistant_message_with_offset_applies_rewind():
+    offset = AUDIO.OFFSET_REWIND_MS + 150
+    message = MessageBuilder.assistant_message("goodbye", audio_offset_ms=offset)
+    assert message.audio_offset_ms == 150
+
+
+def test_assistant_message_without_offset():
+    message = MessageBuilder.assistant_message("goodbye")
+    assert message.audio_offset_ms is None
+
+
+def test_tool_result_message_short_not_truncated():
+    message = MessageBuilder.tool_result_message("search", "found 3 results")
+    assert "..." not in message.content
+
+
+def test_tool_result_message_long_truncated():
+    long_result = "x" * 300
+    message = MessageBuilder.tool_result_message("search", long_result)
+    assert message.content.endswith("...")
+
+
+def test_tool_result_message_exact_200_chars_not_truncated():
+    result = "a" * 200
+    message = MessageBuilder.tool_result_message("tool", result)
+    assert "..." not in message.content
+
+
+def test_tool_result_message_201_chars_truncated():
+    result = "a" * 201
+    message = MessageBuilder.tool_result_message("tool", result)
+    assert "..." in message.content

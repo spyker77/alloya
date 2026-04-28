@@ -1,0 +1,50 @@
+import type { RequestHandler } from './$types';
+import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
+import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+import { formatDateISO } from '$lib/utils';
+
+const DOMAIN = 'https://alloya.ru';
+
+const pages = [
+	{ path: '/', priority: '1.0', changefreq: 'weekly' },
+	{ path: '/platform', priority: '0.8', changefreq: 'monthly' },
+	...ASSISTANT_ROLES.map((role) => ({
+		path: `/assistants/${role.slug}`,
+		priority: '0.6',
+		changefreq: 'monthly' as const
+	})),
+	...INDUSTRY_VERTICALS.map((v) => ({
+		path: `/solutions/${v.slug}`,
+		priority: '0.9',
+		changefreq: 'monthly' as const
+	})),
+	{ path: '/pricing', priority: '0.8', changefreq: 'monthly' },
+	{ path: '/about', priority: '0.7', changefreq: 'monthly' },
+	{ path: '/about-company', priority: '0.3', changefreq: 'yearly' },
+	{ path: '/privacy', priority: '0.3', changefreq: 'yearly' }
+];
+
+export const GET: RequestHandler = async () => {
+	const today = formatDateISO(new Date());
+
+	const urls = pages.map(
+		(page) => `  <url>
+    <loc>${DOMAIN}${page.path}</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>${page.changefreq}</changefreq>
+    <priority>${page.priority}</priority>
+  </url>`
+	);
+
+	const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.join('\n')}
+</urlset>`;
+
+	return new Response(sitemap, {
+		headers: {
+			'Content-Type': 'application/xml',
+			'Cache-Control': 'max-age=3600'
+		}
+	});
+};

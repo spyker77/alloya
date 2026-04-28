@@ -1,0 +1,69 @@
+name: alloya-test
+
+services:
+  backend-test:
+    container_name: backend-test
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      db-test:
+        condition: service_healthy
+      valkey-test:
+        condition: service_healthy
+      minio-test:
+        condition: service_healthy
+      qdrant-test:
+        condition: service_healthy
+    env_file: .env.test
+    command: [ "./scripts/start_tests.sh" ]
+    volumes:
+      - ./backend:/app
+
+  db-test:
+    container_name: db-test
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: alloya_test
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  valkey-test:
+    container_name: valkey-test
+    image: valkey/valkey:9.0-alpine
+    healthcheck:
+      test: [ "CMD", "valkey-cli", "ping" ]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+  minio-test:
+    container_name: minio-test
+    image: minio/minio:latest
+    command: [ "server", "/data" ]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    healthcheck:
+      test: [ "CMD", "mc", "ready", "local" ]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+  qdrant-test:
+    container_name: qdrant-test
+    image: qdrant/qdrant:v1.17
+    environment:
+      QDRANT__LOG_LEVEL: WARN
+    healthcheck:
+      test: [ "CMD-SHELL", "bash -c ':> /dev/tcp/localhost/6333' || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5

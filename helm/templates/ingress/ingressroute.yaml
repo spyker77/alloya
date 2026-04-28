@@ -1,0 +1,50 @@
+{{- if .Values.traefik.ingressRoute.enabled }}
+# Traefik IngressRoute (CRD). Requires Traefik installed in the cluster
+# with certResolver ``{{ .Values.traefik.ingressRoute.tls.certResolver }}``
+# configured for Let's Encrypt.
+#
+# Split entry points: API/WebSocket traffic → backend; everything else →
+# frontend. WebSocket upgrades are handled natively by Traefik; we only need
+# extended idle timeouts on the router for long voice calls.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`{{ required "traefik.ingressRoute.host required" .Values.traefik.ingressRoute.host }}`) && (PathPrefix(`/api`) || PathPrefix(`/ws`) || PathPrefix(`/health`))
+      kind: Rule
+      middlewares:
+        - name: {{ .Release.Name }}-ratelimit
+      services:
+        - name: {{ .Release.Name }}-backend
+          port: {{ .Values.backend.servicePort }}
+    - match: Host(`{{ .Values.traefik.ingressRoute.host }}`)
+      kind: Rule
+      services:
+        - name: {{ .Release.Name }}-frontend
+          port: {{ .Values.frontend.servicePort }}
+  {{- if .Values.traefik.ingressRoute.tls.enabled }}
+  tls:
+    certResolver: {{ .Values.traefik.ingressRoute.tls.certResolver }}
+  {{- end }}
+---
+# Rate-limit middleware — same budget Caddy enforces in compose.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ .Release.Name }}-ratelimit
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+spec:
+  rateLimit:
+    average: 100
+    burst: 200
+    period: 1m
+{{- end }}

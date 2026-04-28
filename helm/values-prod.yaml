@@ -1,0 +1,103 @@
+# Prod environment. Defaults below assume MANAGED infra (Yandex Cloud
+# Postgres / managed Redis / S3-compatible object storage / managed Qdrant).
+# Endpoints + credentials live in secrets-prod.yaml (SOPS-encrypted).
+#
+# If you're running your own infra in-cluster instead, flip the relevant
+# `.enabled: true` flags and make sure the persistence sizes fit your data.
+
+backend:
+  replicaCount: 3
+  image:
+    # CI sets ``tag`` via --set to $CI_COMMIT_SHORT_SHA on every deploy.
+    # The ``v0.1.0`` default here is a fallback for ad-hoc `helm install`.
+    repository: registry.gitlab.com/spyker77/alloya/backend
+    tag: "v0.1.0"
+  resources:
+    requests:
+      cpu: "1000m"
+      memory: "2Gi"
+    limits:
+      # No CPU limit — CFS throttling causes audio stutter on realtime.
+      memory: "4Gi"
+  terminationGracePeriodSeconds: 600
+
+frontend:
+  replicaCount: 2
+  image:
+    repository: registry.gitlab.com/spyker77/alloya/frontend
+    tag: "v0.1.0"
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "256Mi"
+    limits:
+      memory: "512Mi"
+
+taskiq:
+  worker:
+    replicaCount: 2
+    resources:
+      requests:
+        cpu: "500m"
+        memory: "1Gi"
+      limits:
+        memory: "2Gi"
+  scheduler:
+    # Exactly one scheduler or crons fire twice.
+    enabled: true
+    replicaCount: 1
+
+config:
+  environment: prod
+  debug: false
+  emailEnabled: true
+  domain: "alloya.ru"
+  allowedOrigins: '["https://alloya.ru","https://www.alloya.ru"]'
+
+# Realtime voice under load — scale up fast, scale down slowly to avoid
+# evicting pods mid-call.
+autoscaling:
+  backend:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 60
+  frontend:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+  worker:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 70
+
+traefik:
+  ingressRoute:
+    enabled: true
+    host: "alloya.ru"
+    tls:
+      enabled: true
+      certResolver: letsencrypt
+
+# -------------------------------------------------------------------------
+# Managed infra by default — endpoints come from secrets-prod.yaml.
+# Flip any ``.enabled: true`` to run the service in-cluster instead.
+# -------------------------------------------------------------------------
+
+postgres:
+  enabled: false
+
+valkey:
+  enabled: false
+
+minio:
+  enabled: false
+  bucketInit:
+    # No bootstrap Job against managed object storage; create the bucket
+    # out-of-band with Terraform or the cloud console.
+    enabled: false
+
+qdrant:
+  enabled: false

@@ -1,0 +1,543 @@
+import hashlib
+from unittest.mock import patch
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import select
+
+from src.enums.common import WorkspaceRoleEnum
+from src.models.workspace import Workspace
+from src.schemas.user import UserUpdate
+from src.services.email import send_password_reset_email
+from src.services.user import RESET_TOKEN_PREFIX, UserService
+
+
+async def test_get_user_by_id(db_session, test_user):
+    user_service = UserService(db_session)
+    user = await user_service.get_user_by_id(test_user.id)
+
+    assert user is not None
+    assert user.id == test_user.id
+    assert user.email == test_user.email
+
+
+async def test_get_user_by_email(db_session, test_user):
+    user_service = UserService(db_session)
+    user = await user_service.get_user_by_email(test_user.email)
+
+    assert user is not None
+    assert user.id == test_user.id
+
+
+@pytest.mark.parametrize(
+    "method,lookup_value",
+    [
+        ("get_user_by_id", lambda: uuid4()),
+        ("get_user_by_email", lambda: "nonexistent@example.com"),
+    ],
+    ids=["by_id", "by_email"],
+)
+async def test_get_user_not_found(db_session, method, lookup_value):
+    user_service = UserService(db_session)
+    result = await getattr(user_service, method)(lookup_value())
+
+    assert result is None
+
+
+async def test_create_user(db_session):
+    user_service = UserService(db_session)
+    email = f"new-{uuid4()}@example.com"
+
+    user = await user_service.create_user(email=email, password="password123")
+
+    assert user.id is not None
+    assert user.email == email
+    assert user.password_hash != "password123"
+    assert user.workspace_role == WorkspaceRoleEnum.OWNER  # new users are workspace owners
+    assert user.workspace_id is not None  # a workspace is created for new users
+    assert user.is_active is True
+
+
+@pytest.mark.parametrize(
+    "password_input,is_active,expected",
+    [
+        ("testpassword123", True, True),
+        ("wrongpassword", True, False),
+        ("testpassword123", False, False),
+    ],
+)
+async def test_authenticate_user(create_test_user, db_session, password_input, is_active, expected):
+    user_service = UserService(db_session)
+    user = await create_test_user(is_active=is_active)
+
+    result = await user_service.authenticate_user(user.email, password_input)
+
+    assert (result is not None) is expected
+
+
+async def test_authenticate_user_not_found(db_session):
+    user_service = UserService(db_session)
+    result = await user_service.authenticate_user("missing@example.com", "irrelevant")
+
+    assert result is None
+
+
+@pytest.mark.parametrize(
+    "current_password,new_password,expected",
+    [
+        ("testpassword123", "newpass123", True),
+        ("wrongpassword", "newpass123", False),
+    ],
+)
+async def test_verify_and_update_password(create_test_user, db_session, current_password, new_password, expected):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+
+    success = await user_service.verify_and_update_password(user.id, current_password, new_password)
+
+    assert success is expected
+
+
+async def test_verify_and_update_password_user_missing(db_session):
+    user_service = UserService(db_session)
+    success = await user_service.verify_and_update_password(UUID(int=1), "irrelevant", "newpass")
+
+    assert success is False
+
+
+async def test_update_user_password_hashes(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    old_hash = user.password_hash
+
+    updated = await user_service.update_user(user.id, UserUpdate(password="newsecurepassword!"))
+
+    assert updated is not None
+    assert updated.password_hash != old_hash
+
+
+async def test_update_user_fields(db_session, test_user):
+    user_service = UserService(db_session)
+    updated_user = await user_service.update_user_fields(test_user, is_active=False)
+
+    assert updated_user.is_active is False
+
+
+async def test_update_user_not_found(db_session):
+    user_service = UserService(db_session)
+    result = await user_service.update_user(UUID(int=1), UserUpdate(email="missing@example.com"))
+
+    assert result is None
+
+
+async def test_delete_user(db_session, test_user):
+    user_service = UserService(db_session)
+    result = await user_service.delete_user(test_user.id)
+
+    assert result.success is True
+
+    user = await user_service.get_user_by_id(test_user.id)
+    assert user is None
+
+
+async def test_delete_user_not_found(db_session):
+    user_service = UserService(db_session)
+    result = await user_service.delete_user(uuid4())
+
+    assert result.success is False
+    assert result.error == "user_not_found"
+
+
+async def test_deactivate_user(db_session, test_user):
+    user_service = UserService(db_session)
+    deactivated_user = await user_service.deactivate_user(test_user.id)
+
+    assert deactivated_user is not None
+    assert deactivated_user.is_active is False
+
+
+async def test_reactivate_user(db_session, test_user):
+    user_service = UserService(db_session)
+    await user_service.deactivate_user(test_user.id)
+
+    reactivated_user = await user_service.reactivate_user(test_user.id)
+
+    assert reactivated_user is not None
+    assert reactivated_user.is_active is True
+
+
+@pytest.mark.parametrize(
+    "method,expected_result",
+    [
+        ("deactivate_user", None),
+        ("reactivate_user", None),
+    ],
+)
+async def test_activation_operations_user_not_found(db_session, method, expected_result):
+    user_service = UserService(db_session)
+    result = await getattr(user_service, method)(uuid4())
+
+    assert result == expected_result
+
+
+async def test_list_users(db_session, create_test_user):
+    user_service = UserService(db_session)
+    for _ in range(5):
+        await create_test_user()
+
+    users, total = await user_service.list_users(page=1, page_size=3)
+
+    assert len(users) == 3
+    assert total >= 5
+
+
+async def test_list_users_pagination(db_session, create_test_user):
+    # Pagination math is what we're testing — make it independent of pre-existing
+    # rows (e.g. the demo-workspace owner created by the FastAPI lifespan in dev).
+    # The outer ``db_session`` rollback restores everything at test end.
+    from sqlalchemy import delete
+
+    from src.models.user import User
+
+    await db_session.execute(delete(User))
+    await db_session.flush()
+
+    user_service = UserService(db_session)
+    for _ in range(5):
+        await create_test_user()
+
+    page1_users, _ = await user_service.list_users(page=1, page_size=3)
+    page2_users, _ = await user_service.list_users(page=2, page_size=3)
+
+    assert len(page1_users) == 3
+    assert len(page2_users) == 2
+
+    page1_ids = {u.id for u in page1_users}
+    page2_ids = {u.id for u in page2_users}
+    assert len(page1_ids.intersection(page2_ids)) == 0
+
+
+async def test_check_email_exists(db_session, test_user):
+    user_service = UserService(db_session)
+    exists = await user_service.check_email_exists(test_user.email)
+    assert exists is True
+
+    exists = await user_service.check_email_exists("nonexistent@example.com")
+    assert exists is False
+
+
+async def test_check_email_exists_with_exclusion(db_session, test_user, create_test_user):
+    user_service = UserService(db_session)
+    other_user = await create_test_user()
+
+    exists = await user_service.check_email_exists(test_user.email, exclude_user_id=test_user.id)
+    assert exists is False
+
+    exists = await user_service.check_email_exists(test_user.email, exclude_user_id=other_user.id)
+    assert exists is True
+
+
+async def test_admin_reset_password(db_session, test_user):
+    user_service = UserService(db_session)
+    new_password = "newadminpassword123"
+
+    success = await user_service.admin_reset_password(test_user.id, new_password)
+
+    assert success is True
+
+    # Verify the password was changed.
+    authenticated = await user_service.authenticate_user(test_user.email, new_password)
+    assert authenticated is not None
+    assert authenticated.id == test_user.id
+
+
+async def test_admin_reset_password_user_not_found(db_session):
+    user_service = UserService(db_session)
+    success = await user_service.admin_reset_password(uuid4(), "newpassword123")
+
+    assert success is False
+
+
+async def test_delete_solo_owner_no_members_deletes_workspace(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    workspace_id = user.workspace_id
+
+    result = await user_service.delete_user(user.id)
+
+    assert result.success is True
+    assert result.workspace_deleted is True
+    assert result.error is None
+
+    # Verify user is gone.
+    assert await user_service.get_user_by_id(user.id) is None
+
+    # Verify workspace is gone.
+    ws = await db_session.execute(select(Workspace).where(Workspace.id == workspace_id))
+    assert ws.scalar_one_or_none() is None
+
+
+async def test_delete_co_owner_retains_workspace(db_session, create_test_user):
+    user_service = UserService(db_session)
+    owner1 = await create_test_user()
+    owner2 = await create_test_user()
+    # Move owner2 into owner1's workspace as co-owner.
+    owner2.workspace_id = owner1.workspace_id
+    owner2.workspace_role = WorkspaceRoleEnum.OWNER
+    await db_session.commit()
+
+    workspace_id = owner1.workspace_id
+
+    result = await user_service.delete_user(owner1.id)
+
+    assert result.success is True
+    assert result.workspace_deleted is False
+
+    # Verify owner1 is gone.
+    assert await user_service.get_user_by_id(owner1.id) is None
+
+    # Verify workspace still exists.
+    ws = await db_session.execute(select(Workspace).where(Workspace.id == workspace_id))
+    assert ws.scalar_one_or_none() is not None
+
+
+async def test_delete_last_owner_with_members_blocked(db_session, create_test_user):
+    user_service = UserService(db_session)
+    owner = await create_test_user()
+    member = await create_test_user()
+    # Move member into owner's workspace.
+    member.workspace_id = owner.workspace_id
+    member.workspace_role = WorkspaceRoleEnum.MEMBER
+    await db_session.commit()
+
+    result = await user_service.delete_user(owner.id)
+
+    assert result.success is False
+    assert result.error == "last_owner_with_members"
+
+    # Verify owner is NOT deleted.
+    assert await user_service.get_user_by_id(owner.id) is not None
+
+
+async def test_delete_non_owner_retains_workspace(db_session, create_test_user):
+    user_service = UserService(db_session)
+    owner = await create_test_user()
+    member = await create_test_user()
+    # Move member into owner's workspace.
+    member.workspace_id = owner.workspace_id
+    member.workspace_role = WorkspaceRoleEnum.MEMBER
+    await db_session.commit()
+
+    workspace_id = owner.workspace_id
+
+    result = await user_service.delete_user(member.id)
+
+    assert result.success is True
+    assert result.workspace_deleted is False
+
+    # Verify member is gone.
+    assert await user_service.get_user_by_id(member.id) is None
+
+    # Verify workspace still exists.
+    ws = await db_session.execute(select(Workspace).where(Workspace.id == workspace_id))
+    assert ws.scalar_one_or_none() is not None
+
+    # Verify owner still there.
+    assert await user_service.get_user_by_id(owner.id) is not None
+
+
+async def test_delete_user_without_workspace(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    user.workspace_id = None
+    await db_session.commit()
+
+    result = await user_service.delete_user(user.id)
+
+    assert result.success is True
+    assert result.workspace_deleted is False
+    assert await user_service.get_user_by_id(user.id) is None
+
+
+async def test_delete_admin_retains_workspace(db_session, create_test_user):
+    user_service = UserService(db_session)
+    owner = await create_test_user()
+    admin = await create_test_user()
+    admin.workspace_id = owner.workspace_id
+    admin.workspace_role = WorkspaceRoleEnum.ADMIN
+    await db_session.commit()
+
+    result = await user_service.delete_user(admin.id)
+
+    assert result.success is True
+    assert result.workspace_deleted is False
+    assert await user_service.get_user_by_id(admin.id) is None
+    assert await user_service.get_user_by_id(owner.id) is not None
+
+
+async def test_delete_viewer_retains_workspace(db_session, create_test_user):
+    user_service = UserService(db_session)
+    owner = await create_test_user()
+    viewer = await create_test_user()
+    viewer.workspace_id = owner.workspace_id
+    viewer.workspace_role = WorkspaceRoleEnum.VIEWER
+    await db_session.commit()
+
+    result = await user_service.delete_user(viewer.id)
+
+    assert result.success is True
+    assert result.workspace_deleted is False
+
+
+async def test_delete_last_owner_with_multiple_roles_blocked(db_session, create_test_user):
+    user_service = UserService(db_session)
+    owner = await create_test_user()
+    admin = await create_test_user()
+    admin.workspace_id = owner.workspace_id
+    admin.workspace_role = WorkspaceRoleEnum.ADMIN
+    await db_session.commit()
+
+    member = await create_test_user()
+    member.workspace_id = owner.workspace_id
+    member.workspace_role = WorkspaceRoleEnum.MEMBER
+    await db_session.commit()
+
+    result = await user_service.delete_user(owner.id)
+
+    assert result.success is False
+    assert result.error == "last_owner_with_members"
+
+
+async def test_create_reset_token_for_existing_user(db_session, create_test_user, redis_client):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+
+    raw_token = await user_service.create_reset_token(user.email)
+
+    assert raw_token is not None
+    assert len(raw_token) > 20  # 32 bytes urlsafe base64
+
+    # Verify token hash is stored in Valkey.
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    stored = await redis_client.get(f"{RESET_TOKEN_PREFIX}{token_hash}")
+    assert stored is not None
+    assert stored == str(user.id)
+
+
+async def test_create_reset_token_nonexistent_user(db_session):
+    user_service = UserService(db_session)
+    raw_token = await user_service.create_reset_token("nobody@example.com")
+
+    assert raw_token is None
+
+
+async def test_create_reset_token_inactive_user(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user(is_active=False)
+
+    raw_token = await user_service.create_reset_token(user.email)
+
+    assert raw_token is None
+
+
+async def test_validate_and_consume_token_valid(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    raw_token = await user_service.create_reset_token(user.email)
+
+    user_id = await user_service.validate_and_consume_token(raw_token)
+
+    assert user_id == user.id
+
+
+async def test_validate_and_consume_token_single_use(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    raw_token = await user_service.create_reset_token(user.email)
+
+    first = await user_service.validate_and_consume_token(raw_token)
+    second = await user_service.validate_and_consume_token(raw_token)
+
+    assert first == user.id
+    assert second is None
+
+
+async def test_validate_and_consume_token_invalid(db_session):
+    user_service = UserService(db_session)
+    user_id = await user_service.validate_and_consume_token("completely-invalid-token")
+
+    assert user_id is None
+
+
+async def test_token_hash_is_stored_not_raw(db_session, create_test_user, redis_client):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+
+    raw_token = await user_service.create_reset_token(user.email)
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+
+    # The raw token must NOT appear as a key suffix.
+    raw_key_value = await redis_client.get(f"{RESET_TOKEN_PREFIX}{raw_token}")
+    assert raw_key_value is None
+
+    # The hashed version must be present.
+    hash_key_value = await redis_client.get(f"{RESET_TOKEN_PREFIX}{token_hash}")
+    assert hash_key_value == str(user.id)
+
+
+async def test_reset_password_full_flow(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    raw_token = await user_service.create_reset_token(user.email)
+
+    success = await user_service.reset_password_with_token(raw_token, "brandnewpassword99")
+
+    assert success is True
+
+    # Verify login with new password works.
+    authed = await user_service.authenticate_user(user.email, "brandnewpassword99")
+    assert authed is not None
+    assert authed.id == user.id
+
+    # Verify login with old password fails.
+    old_authed = await user_service.authenticate_user(user.email, user._test_password)
+    assert old_authed is None
+
+
+async def test_reset_password_invalid_token(db_session):
+    user_service = UserService(db_session)
+    success = await user_service.reset_password_with_token("bogus-token", "newpassword123")
+
+    assert success is False
+
+
+async def test_reset_password_increments_token_version(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    original_version = user.token_version
+    raw_token = await user_service.create_reset_token(user.email)
+
+    await user_service.reset_password_with_token(raw_token, "newpassword999")
+
+    # Refresh user from DB.
+    updated_user = await user_service.get_user_by_id(user.id)
+    assert updated_user.token_version == original_version + 1
+
+
+async def test_send_password_reset_email_uses_correct_template():
+    with patch("src.services.email.send_email") as mock_send:
+        mock_send.return_value = True
+
+        result = await send_password_reset_email(
+            to_email="user@example.com",
+            reset_url="https://alloya.ru/password/reset?token=abc123",
+            expires_in_minutes=30,
+        )
+
+    assert result is True
+    mock_send.assert_called_once()
+    call_kwargs = mock_send.call_args.kwargs
+    assert call_kwargs["to"] == "user@example.com"
+    assert call_kwargs["subject"] == "Сброс пароля Аллоя"
+    assert "https://alloya.ru/password/reset?token=abc123" in call_kwargs["html"]
+    assert "30" in call_kwargs["html"]  # expires_in_minutes

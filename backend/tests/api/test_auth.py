@@ -1,0 +1,390 @@
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
+
+import jwt as pyjwt
+import pytest
+
+from src.config import CONFIG
+from src.enums.common import TokenTypeEnum, WorkspaceRoleEnum
+from src.infrastructure.db import db_context
+from src.models.workspace import WorkspaceInvite
+from src.security.jwt import create_access_token
+from src.services.user import UserService
+from src.services.workspace import WorkspaceService
+from src.utils.time_utils import utcnow
+
+
+async def test_register_success(test_client):
+    user_data = {"email": "new@example.com", "password": "newpassword123"}
+
+    response = await test_client.post("/auth/register", json=user_data)
+
+    assert response.status_code == 201
+    data = response.json()
+    assert data["user"]["email"] == user_data["email"]
+    assert "access_token" in data
+    assert "refresh_token" in response.cookies
+
+
+async def test_register_existing_user(test_client, test_user):
+    user_data = {"email": test_user.email, "password": "newpassword123"}
+
+    response = await test_client.post("/auth/register", json=user_data)
+
+    assert response.status_code == 400
+    # Generic message — must not reveal that the email is already registered.
+    assert "не удалось завершить" in response.json()["error"]["message"].lower()
+
+
+async def test_register_with_valid_invite_code(test_client, create_test_user, db_session):
+    owner = await create_test_user()
+    workspace_service = WorkspaceService(db_session)
+    invite = await workspace_service.create_invite(
+        workspace_id=owner.workspace_id,
+        created_by_id=owner.id,
+        role=WorkspaceRoleEnum.MEMBER,
+    )
+    user_data = {"email": "invitee@example.com", "password": "newpassword123", "invite_code": invite.code}
+
+    response = await test_client.post("/auth/register", json=user_data)
+
+    assert response.status_code == 201
+    data = response.json()
+    assert data["user"]["email"] == user_data["email"]
+    assert data["user"]["workspace_id"] == str(owner.workspace_id)
+    assert data["user"]["workspace_role"] == WorkspaceRoleEnum.MEMBER.value
+
+
+async def test_register_with_invalid_invite_code(test_client, db_session):
+    user_data = {
+        "email": "invitee-invalid@example.com",
+        "password": "newpassword123",
+        "invite_code": "invalid-code-12345",
+    }
+
+    response = await test_client.post("/auth/register", json=user_data)
+
+    # Registration should succeed but user gets their own workspace (fallback).
+    assert response.status_code == 201
+    data = response.json()
+    assert data["user"]["email"] == user_data["email"]
+    assert data["user"]["workspace_role"] == WorkspaceRoleEnum.OWNER.value
+
+
+async def test_register_with_expired_invite_code(test_client, create_test_user, db_session):
+    owner = await create_test_user()
+    # Create an expired invite directly in DB.
+    invite = WorkspaceInvite(
+        workspace_id=owner.workspace_id,
+        code="expired-invite-code",
+        role=WorkspaceRoleEnum.MEMBER,
+        expires_at=utcnow() - timedelta(days=1),
+        created_by_id=owner.id,
+    )
+    db_session.add(invite)
+    await db_session.commit()
+
+    user_data = {
+        "email": "invitee-expired@example.com",
+        "password": "newpassword123",
+        "invite_code": "expired-invite-code",
+    }
+
+    response = await test_client.post("/auth/register", json=user_data)
+
+    # Registration should succeed but user gets their own workspace (fallback).
+    assert response.status_code == 201
+    data = response.json()
+    assert data["user"]["email"] == user_data["email"]
+    assert data["user"]["workspace_role"] == WorkspaceRoleEnum.OWNER.value
+
+
+async def test_register_with_max_uses_reached_invite(test_client, create_test_user, db_session):
+    owner = await create_test_user()
+    # Create an invite that has reached max uses.
+    invite = WorkspaceInvite(
+        workspace_id=owner.workspace_id,
+        code="maxed-invite-code",
+        role=WorkspaceRoleEnum.MEMBER,
+        expires_at=utcnow() + timedelta(days=7),
+        max_uses=1,
+        uses=1,
+        created_by_id=owner.id,
+    )
+    db_session.add(invite)
+    await db_session.commit()
+
+    user_data = {"email": "invitee-maxed@example.com", "password": "newpassword123", "invite_code": "maxed-invite-code"}
+
+    response = await test_client.post("/auth/register", json=user_data)
+
+    # Registration should succeed but user gets their own workspace (fallback).
+    assert response.status_code == 201
+    data = response.json()
+    assert data["user"]["email"] == user_data["email"]
+    assert data["user"]["workspace_role"] == WorkspaceRoleEnum.OWNER.value
+
+
+@pytest.mark.parametrize(
+    "credentials, expected_status",
+    [
+        ({"email": "{test_user.email}", "password": "testpassword123"}, 200),
+        ({"email": "{test_user.email}", "password": "wrongpassword"}, 401),
+        ({"email": "nonexistent@example.com", "password": "testpassword123"}, 401),
+    ],
+)
+async def test_login(test_client, test_user, credentials, expected_status):
+    if "{test_user.email}" in credentials.values():
+        credentials["email"] = test_user.email
+
+    response = await test_client.post("/auth/login", json=credentials)
+
+    assert response.status_code == expected_status
+    if expected_status == 200:
+        data = response.json()
+        assert "access_token" in data
+        assert data["user"]["email"] == test_user.email
+        assert "refresh_token" in response.cookies
+    else:
+        assert "error" in response.json()
+
+
+async def test_refresh_valid(test_client, refresh_cookie):
+    response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={refresh_cookie}"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "access_token" in data
+    assert data["token_type"] == "bearer"
+    # Refresh should also rotate the cookie.
+    assert "refresh_token" in response.cookies
+
+
+async def test_refresh_returns_working_access_token(test_client, test_user, refresh_cookie):
+    refresh_response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={refresh_cookie}"})
+    new_access_token = refresh_response.json()["access_token"]
+
+    # Use the new access token to call a protected endpoint.
+    me_response = await test_client.get("/users/me", headers={"Authorization": f"Bearer {new_access_token}"})
+
+    assert me_response.status_code == 200
+    assert me_response.json()["email"] == test_user.email
+
+
+async def test_refresh_no_cookie(test_client):
+    response = await test_client.post("/auth/refresh")
+
+    assert response.status_code == 401
+    assert "Токен обновления не предоставлен" in response.json()["error"]["message"]
+
+
+async def test_refresh_wrong_token_type(test_client, test_user):
+    access_token = create_access_token(test_user.id)
+
+    response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={access_token}"})
+
+    assert response.status_code == 401
+    assert "Недействительный или просроченный" in response.json()["error"]["message"]
+
+
+async def test_refresh_expired_token(test_client, test_user):
+    expired_payload = {
+        "sub": str(test_user.id),
+        "type": TokenTypeEnum.REFRESH,
+        "version": test_user.token_version,
+        "exp": utcnow() - timedelta(seconds=1),
+        "iat": utcnow() - timedelta(days=8),
+    }
+    expired_token = pyjwt.encode(expired_payload, CONFIG.SECRET_KEY, algorithm="HS256")
+
+    response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={expired_token}"})
+
+    assert response.status_code == 401
+
+
+async def test_refresh_revoked_version(test_client, test_user, db_session, refresh_cookie):
+    user_service = UserService(db_session)
+    test_user.token_version += 1
+    await user_service.db.commit()
+
+    response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={refresh_cookie}"})
+
+    assert response.status_code == 401
+    assert "отозван" in response.json()["error"]["message"].lower()
+
+
+async def test_refresh_inactive_user(test_client, test_user, db_session, refresh_cookie):
+    user_service = UserService(db_session)
+    await user_service.deactivate_user(test_user.id)
+
+    response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={refresh_cookie}"})
+
+    assert response.status_code == 401
+    assert "неактивен" in response.json()["error"]["message"].lower()
+
+
+async def test_logout_clears_cookie(test_client, test_user):
+    login_response = await test_client.post(
+        "/auth/login",
+        json={"email": test_user.email, "password": "testpassword123"},
+    )
+    assert "refresh_token" in login_response.cookies
+
+    response = await test_client.post("/auth/logout")
+
+    assert response.status_code == 204
+    # Cookie should be cleared via Set-Cookie header with max-age=0.
+    set_cookie_header = response.headers.get("set-cookie", "")
+    assert "refresh_token" in set_cookie_header
+    assert "max-age=0" in set_cookie_header.lower() or '""' in set_cookie_header
+
+
+async def test_password_change_revokes_refresh(test_client, test_user, auth_headers, refresh_cookie):
+    change_response = await test_client.post(
+        "/auth/password/change",
+        headers=auth_headers,
+        json={"current_password": "testpassword123", "new_password": "newpassword456"},
+    )
+    assert change_response.status_code == 204
+
+    # Old refresh token should now be invalid.
+    response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={refresh_cookie}"})
+
+    assert response.status_code == 401
+    assert "отозван" in response.json()["error"]["message"].lower()
+
+
+@pytest.mark.parametrize(
+    "email,expect_dispatch",
+    [("{test_user}", True), ("nobody-exists@example.com", False)],
+    ids=["existing_email", "nonexistent_email"],
+)
+async def test_forgot_password(test_client, test_user, email, expect_dispatch):
+    if email == "{test_user}":
+        email = test_user.email
+
+    with patch("src.api.auth.send_password_reset_email_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+        response = await test_client.post("/auth/password/forgot", json={"email": email})
+
+    assert response.status_code == 200
+    assert "если аккаунт" in response.json()["message"].lower()
+    if expect_dispatch:
+        mock_task.kiq.assert_awaited_once()
+    else:
+        mock_task.kiq.assert_not_awaited()
+
+
+async def test_forgot_password_anti_enumeration(test_client, test_user):
+    with patch("src.api.auth.send_password_reset_email_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+        resp_existing = await test_client.post("/auth/password/forgot", json={"email": test_user.email})
+        resp_missing = await test_client.post("/auth/password/forgot", json={"email": "doesnt-exist@example.com"})
+
+    assert resp_existing.json()["message"] == resp_missing.json()["message"]
+
+
+async def test_forgot_password_invalid_email_format(test_client):
+    response = await test_client.post("/auth/password/forgot", json={"email": "not-an-email"})
+
+    assert response.status_code == 422
+
+
+async def test_reset_password_full_flow(test_client, create_test_user, db_session):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    raw_token = await user_service.create_reset_token(user.email)
+
+    response = await test_client.post("/auth/password/reset", json={"token": raw_token, "password": "mynewpassword42"})
+
+    assert response.status_code == 200
+    assert "успешно" in response.json()["message"].lower()
+
+    # Verify login works with new password.
+    login_resp = await test_client.post("/auth/login", json={"email": user.email, "password": "mynewpassword42"})
+    assert login_resp.status_code == 200
+
+    # Verify login fails with old password.
+    login_old = await test_client.post("/auth/login", json={"email": user.email, "password": user._test_password})
+    assert login_old.status_code == 401
+
+
+async def test_reset_password_invalid_token(test_client):
+    response = await test_client.post(
+        "/auth/password/reset",
+        json={"token": "completely-invalid", "password": "newpassword123"},
+    )
+
+    assert response.status_code == 400
+    assert "недействительная или просроченная" in response.json()["error"]["message"].lower()
+
+
+async def test_reset_password_reused_token(test_client, create_test_user, db_session):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    raw_token = await user_service.create_reset_token(user.email)
+
+    # First use — success.
+    resp1 = await test_client.post("/auth/password/reset", json={"token": raw_token, "password": "firstnewpass123"})
+    assert resp1.status_code == 200
+
+    # Second use — fail.
+    resp2 = await test_client.post("/auth/password/reset", json={"token": raw_token, "password": "secondnewpass123"})
+    assert resp2.status_code == 400
+    assert "недействительная или просроченная" in resp2.json()["error"]["message"].lower()
+
+
+async def test_reset_password_session_invalidation(test_client, create_test_user, db_session):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    original_version = user.token_version
+    user_id = user.id
+
+    # Get a refresh token before reset.
+    login_resp = await test_client.post("/auth/login", json={"email": user.email, "password": user._test_password})
+    assert login_resp.status_code == 200
+    old_refresh = login_resp.cookies.get("refresh_token")
+    assert old_refresh is not None
+
+    # Reset password.
+    raw_token = await user_service.create_reset_token(user.email)
+    resp = await test_client.post("/auth/password/reset", json={"token": raw_token, "password": "afterreset456"})
+    assert resp.status_code == 200
+
+    # The API endpoint committed in its own session, which is invisible to the
+    # test's session under REPEATABLE READ.  Use a fresh session to verify.
+    async with db_context() as fresh_session:
+        fresh_user_service = UserService(fresh_session)
+        updated_user = await fresh_user_service.get_user_by_id(user_id)
+    assert updated_user.token_version == original_version + 1
+
+    # Old refresh token should be rejected.
+    refresh_resp = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={old_refresh}"})
+    assert refresh_resp.status_code == 401
+    assert "отозван" in refresh_resp.json()["error"]["message"].lower()
+
+
+@pytest.mark.parametrize(
+    "password,expected_status",
+    [
+        ("short", 422),  # too short (< 8 chars)
+        ("", 422),  # empty
+        ("a" * 101, 422),  # too long (> 100 chars)
+        ("validpw8", 400),  # valid length but token will be invalid
+    ],
+)
+async def test_reset_password_validation(test_client, password, expected_status):
+    response = await test_client.post("/auth/password/reset", json={"token": "some-token", "password": password})
+
+    assert response.status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"password": "newpassword123"}, {"token": "some-token"}],
+    ids=["missing_token", "missing_password"],
+)
+async def test_reset_password_missing_fields(test_client, payload):
+    response = await test_client.post("/auth/password/reset", json=payload)
+
+    assert response.status_code == 422

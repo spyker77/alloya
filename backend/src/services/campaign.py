@@ -1,0 +1,285 @@
+import logging
+from uuid import UUID
+
+from fastapi import Depends
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
+from src.enums.telephony import CallStatusEnum
+from src.infrastructure.db import get_db
+from src.models.assistant import Assistant
+from src.models.call import Call
+from src.models.campaign import Campaign
+from src.models.workspace import Workspace
+from src.schemas.campaign import CampaignCreate, CampaignStatsResponse, CampaignUpdate
+from src.utils.db_utils import paginate
+from src.utils.naming import generate_clone_name
+from src.utils.time_utils import utcnow
+
+logger = logging.getLogger(__name__)
+
+
+class CampaignService:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def get_campaign_by_id(
+        self, campaign_id: UUID, workspace_id: UUID, for_update: bool = False
+    ) -> Campaign | None:
+        query = select(Campaign).where(Campaign.id == campaign_id, Campaign.workspace_id == workspace_id)
+        if for_update:
+            query = query.with_for_update()
+        result = await self.db.execute(query)
+        return result.scalar_one_or_none()
+
+    async def list_campaigns(
+        self,
+        workspace_id: UUID,
+        page: int = 1,
+        page_size: int = 10,
+        search: str | None = None,
+        status: CampaignStatusEnum | None = None,
+    ) -> tuple[list[Campaign], int]:
+        conditions = [Campaign.workspace_id == workspace_id]
+        if search:
+            pattern = f"%{search}%"
+            conditions.append(or_(Campaign.name.ilike(pattern), Campaign.description.ilike(pattern)))
+        if status:
+            conditions.append(Campaign.status == status)
+
+        query = select(Campaign).where(*conditions).order_by(Campaign.created_at.desc())
+        return await paginate(self.db, query, page=page, page_size=page_size)
+
+    async def check_assistant_exists(self, assistant_id: UUID, workspace_id: UUID) -> bool:
+        result = await self.db.execute(
+            select(Assistant).where(
+                Assistant.id == assistant_id,
+                Assistant.workspace_id == workspace_id,
+            )
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def create_campaign(self, data: CampaignCreate, workspace_id: UUID, created_by_id: UUID) -> Campaign:
+        call_list_data = [c.model_dump() for c in data.call_list] if data.call_list else None
+        campaign = Campaign(
+            name=data.name,
+            description=data.description,
+            assistant_id=data.assistant_id,
+            workspace_id=workspace_id,
+            created_by_id=created_by_id,
+            schedule_type=data.schedule_type,
+            scheduled_at=data.scheduled_at,
+            cron_expression=data.cron_expression,
+            call_list=call_list_data,
+            calling_hours=data.calling_hours.model_dump() if data.calling_hours else None,
+        )
+
+        self.db.add(campaign)
+        await self.db.commit()
+
+        logger.info(f"Created campaign {campaign.id} for workspace {workspace_id}")
+        return campaign
+
+    async def update_campaign(self, campaign_id: UUID, data: CampaignUpdate, workspace_id: UUID) -> Campaign | None:
+        campaign = await self.get_campaign_by_id(campaign_id, workspace_id, for_update=True)
+        if not campaign:
+            return None
+
+        update_data = data.model_dump(exclude_unset=True)
+        for key, value in update_data.items():
+            setattr(campaign, key, value)
+
+        await self.db.commit()
+
+        logger.info(f"Updated campaign {campaign_id}")
+        return campaign
+
+    async def delete_campaign(self, campaign_id: UUID, workspace_id: UUID) -> bool:
+        campaign = await self.get_campaign_by_id(campaign_id, workspace_id)
+        if not campaign:
+            return False
+
+        await self.db.delete(campaign)
+        await self.db.commit()
+
+        logger.info(f"Deleted campaign {campaign_id}")
+        return True
+
+    async def start_campaign(self, campaign_id: UUID, workspace_id: UUID) -> Campaign | None:
+        campaign = await self.get_campaign_by_id(campaign_id, workspace_id, for_update=True)
+        if not campaign:
+            return None
+
+        if (
+            campaign.schedule_type == ScheduleTypeEnum.SCHEDULED
+            and campaign.scheduled_at
+            and campaign.scheduled_at > utcnow()
+        ):
+            campaign.status = CampaignStatusEnum.SCHEDULED
+        else:
+            campaign.status = CampaignStatusEnum.RUNNING
+
+        if not campaign.started_at:
+            campaign.started_at = utcnow()
+
+        await self.db.commit()
+
+        logger.info(f"Started campaign {campaign_id} (status={campaign.status})")
+        return campaign
+
+    async def pause_campaign(self, campaign_id: UUID, workspace_id: UUID) -> Campaign | None:
+        campaign = await self.get_campaign_by_id(campaign_id, workspace_id, for_update=True)
+        if not campaign:
+            return None
+
+        campaign.status = CampaignStatusEnum.PAUSED
+        await self.db.commit()
+
+        logger.info(f"Paused campaign {campaign_id}")
+        return campaign
+
+    async def stop_campaign(self, campaign_id: UUID, workspace_id: UUID) -> Campaign | None:
+        campaign = await self.get_campaign_by_id(campaign_id, workspace_id, for_update=True)
+        if not campaign:
+            return None
+
+        campaign.status = CampaignStatusEnum.STOPPED
+        campaign.completed_at = utcnow()
+
+        await self.db.commit()
+
+        logger.info(f"Stopped campaign {campaign_id}")
+        return campaign
+
+    async def rerun_campaign(self, campaign_id: UUID, workspace_id: UUID) -> Campaign | None:
+        campaign = await self.get_campaign_by_id(campaign_id, workspace_id, for_update=True)
+        if not campaign:
+            return None
+
+        campaign.status = CampaignStatusEnum.DRAFT
+        campaign.started_at = None
+        campaign.completed_at = None
+        await self.db.commit()
+
+        logger.info(f"Reset campaign {campaign_id} for rerun")
+        return campaign
+
+    async def get_campaign_stats(self, campaign_id: UUID, workspace_id: UUID) -> CampaignStatsResponse | None:
+        campaign = await self.get_campaign_by_id(campaign_id, workspace_id)
+        if not campaign:
+            return None
+
+        # Stats include all runs.
+        result = await self.db.execute(
+            select(
+                func.count(Call.id).label("total_calls"),
+                func.sum(case((Call.status == CallStatusEnum.COMPLETED, 1), else_=0)).label("completed_calls"),
+                func.sum(
+                    case(
+                        (Call.status == CallStatusEnum.COMPLETED, 1), (Call.status == CallStatusEnum.ERROR, 0), else_=0
+                    )
+                ).label("successful_calls"),
+                func.sum(case((Call.status == CallStatusEnum.ERROR, 1), else_=0)).label("failed_calls"),
+                func.sum(case((Call.status == CallStatusEnum.QUEUED, 1), else_=0)).label("pending_calls"),
+                func.sum(Call.duration).label("total_duration"),
+                func.sum(Call.billed_cost).label("total_cost"),
+            ).where(Call.campaign_id == campaign_id)
+        )
+        stats = result.one()
+
+        total_calls = stats.total_calls or 0
+        completed_calls = stats.completed_calls or 0
+        successful_calls = stats.successful_calls or 0
+        failed_calls = stats.failed_calls or 0
+        pending_calls = stats.pending_calls or 0
+        total_duration = stats.total_duration or 0
+        # int() drops the Decimal that SQLAlchemy returns for bigint sums.
+        total_cost = int(stats.total_cost or 0)
+
+        success_rate = (successful_calls / completed_calls * 100) if completed_calls > 0 else 0
+        avg_duration = total_duration / total_calls if total_calls > 0 else 0
+        total_contacts = len(campaign.call_list) if campaign.call_list else 0
+
+        currency = (await self.db.get_one(Workspace, workspace_id)).billing_currency
+
+        return CampaignStatsResponse(
+            total_contacts=total_contacts,
+            completed_calls=completed_calls,
+            successful_calls=successful_calls,
+            failed_calls=failed_calls,
+            pending_calls=pending_calls,
+            success_rate=round(success_rate, 2),
+            average_duration=round(avg_duration, 2),
+            total_cost=total_cost,
+            currency=currency,
+        )
+
+    async def check_name_exists(self, name: str, workspace_id: UUID, exclude_campaign_id: UUID | None = None) -> bool:
+        conditions = [Campaign.name == name, Campaign.workspace_id == workspace_id]
+        if exclude_campaign_id:
+            conditions.append(Campaign.id != exclude_campaign_id)
+        result = await self.db.execute(select(Campaign).where(*conditions))
+        return result.scalar_one_or_none() is not None
+
+    async def clone_campaign(self, campaign_id: UUID, workspace_id: UUID, cloned_by_id: UUID) -> Campaign | None:
+        source = await self.get_campaign_by_id(campaign_id, workspace_id)
+        if not source:
+            return None
+
+        clone_name = await generate_clone_name(
+            source.name, lambda name: self.check_name_exists(name, workspace_id), max_length=255
+        )
+
+        clone = Campaign(
+            workspace_id=workspace_id,
+            name=clone_name,
+            description=source.description,
+            assistant_id=source.assistant_id,
+            schedule_type=source.schedule_type,
+            cron_expression=source.cron_expression,
+            call_list=source.call_list,
+            calling_hours=source.calling_hours,
+            created_by_id=cloned_by_id,
+            status=CampaignStatusEnum.DRAFT,
+        )
+
+        self.db.add(clone)
+        await self.db.commit()
+
+        logger.info(f"Cloned campaign {campaign_id} -> {clone.id} for workspace {workspace_id}")
+        return clone
+
+    async def check_and_complete_campaign(self, campaign_id: UUID) -> bool:
+        result = await self.db.execute(select(Campaign).where(Campaign.id == campaign_id).with_for_update())
+        campaign = result.scalar_one_or_none()
+
+        if not campaign or campaign.status != CampaignStatusEnum.RUNNING:
+            return False
+
+        # Recurring campaigns run until manually stopped — never auto-complete.
+        if campaign.schedule_type == ScheduleTypeEnum.RECURRING:
+            return False
+
+        pending_result = await self.db.execute(
+            select(func.count(Call.id)).where(
+                Call.campaign_id == campaign_id,
+                Call.status.in_([CallStatusEnum.QUEUED, CallStatusEnum.PROCESSING]),
+            )
+        )
+        pending_count = pending_result.scalar() or 0
+
+        if pending_count > 0:
+            return False
+
+        campaign.status = CampaignStatusEnum.COMPLETED
+        campaign.completed_at = utcnow()
+
+        await self.db.commit()
+        logger.info(f"Campaign {campaign_id} completed - all calls processed")
+
+        return True
+
+
+async def get_campaign_service(db: AsyncSession = Depends(get_db)) -> CampaignService:
+    return CampaignService(db)

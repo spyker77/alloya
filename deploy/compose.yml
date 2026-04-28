@@ -1,0 +1,156 @@
+name: alloya
+
+services:
+  frontend:
+    container_name: frontend
+    image: ${CI_REGISTRY_IMAGE:-ghcr.io/spyker77/alloya}/frontend:latest
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:3000" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    env_file: .env.prod
+    environment:
+      NODE_ENV: "production"
+      BACKEND_URL: ${BACKEND_URL:-http://backend:8000}
+
+  backend:
+    container_name: backend
+    image: ${CI_REGISTRY_IMAGE:-ghcr.io/spyker77/alloya}/backend:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    env_file: .env.prod
+
+  taskiq-worker:
+    container_name: taskiq-worker
+    image: ${CI_REGISTRY_IMAGE:-ghcr.io/spyker77/alloya}/backend:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    env_file: .env.prod
+    command: [ "taskiq", "worker", "src.taskiq:broker", "--workers", "1" ]
+    mem_limit: 2g
+
+  taskiq-scheduler:
+    container_name: taskiq-scheduler
+    image: ${CI_REGISTRY_IMAGE:-ghcr.io/spyker77/alloya}/backend:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    env_file: .env.prod
+    command: [ "taskiq", "scheduler", "src.taskiq.scheduler:scheduler" ]
+
+  db:
+    container_name: db
+    image: postgres:18-alpine
+    restart: unless-stopped
+    env_file: .env.prod
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres}" ]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 5s
+
+  valkey:
+    container_name: valkey
+    image: valkey/valkey:9.0-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "valkey-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    volumes:
+      - valkey_data:/data
+
+  minio:
+    container_name: minio
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: [ "server", "/data", "--console-address", ":9001" ]
+    env_file: .env.prod
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: [ "CMD", "mc", "ready", "local" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  qdrant:
+    container_name: qdrant
+    image: qdrant/qdrant:v1.17
+    restart: unless-stopped
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: [ "CMD-SHELL", "bash -c ':> /dev/tcp/localhost/6333'" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  caddy:
+    container_name: caddy
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: alloya-caddy:latest
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      DOMAIN: "alloya.ru, www.alloya.ru"
+
+volumes:
+  postgres_data:
+  valkey_data:
+  minio_data:
+  qdrant_data:
+  caddy_data:
+  caddy_config:

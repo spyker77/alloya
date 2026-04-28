@@ -1,0 +1,293 @@
+<script lang="ts">
+	import * as m from '$lib/i18n/messages';
+	import { translateKey, integrationStatusLabel } from '$lib/i18n/lookups';
+	import { createConnection, deleteConnection, listConnections } from '$lib/api/generated';
+	import type {
+		IntegrationConnectionResponse as IntegrationConnection,
+		IntegrationProviderSchema as IntegrationProviderInfo,
+		IntegrationStatusEnum as IntegrationStatus
+	} from '$lib/api/generated';
+	import { toast } from 'svelte-sonner';
+	import { Button } from '$lib/components/ui/button';
+	import { Badge, type BadgeVariant } from '$lib/components/ui/badge';
+	import { Spinner } from '$lib/components/ui/spinner';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { Dialog } from '$lib/components/ui/dialog';
+	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { Input } from '$lib/components/ui/input';
+	import { Alert } from '$lib/components/ui/alert';
+	import { Plus, Trash2 } from 'lucide-svelte';
+	import { getErrorMessage } from '$lib/utils';
+
+	let { data } = $props();
+
+	let providers = $derived<IntegrationProviderInfo[]>(data.providers);
+	// Seed local state from the loader data; future mutations happen via refreshConnections().
+	let connections = $state<IntegrationConnection[]>([]);
+	$effect.pre(() => void (connections = data.connections));
+	let loadError = $state('');
+
+	// Connect dialog state
+	let connectDialogOpen = $state(false);
+	let activeProvider = $state<IntegrationProviderInfo | null>(null);
+	let displayName = $state('');
+	let credentials = $state<Record<string, string>>({});
+	let saving = $state(false);
+	let saveError = $state('');
+
+	// Delete confirm state. ``deleteTarget`` holds the connection being
+	// deleted (needed inside ``confirmDelete``); ``deleteDialogOpen`` is
+	// a separate boolean so it can be ``bind:open``'d on ConfirmDialog.
+	let deleteTarget = $state<IntegrationConnection | null>(null);
+	let deleteDialogOpen = $state(false);
+	let deleting = $state(false);
+
+	function openConnectDialog(provider: IntegrationProviderInfo) {
+		activeProvider = provider;
+		displayName = '';
+		credentials = Object.fromEntries(provider.auth_method.fields.map((f) => [f.key, '']));
+		saveError = '';
+		connectDialogOpen = true;
+	}
+
+	function closeConnectDialog() {
+		connectDialogOpen = false;
+		activeProvider = null;
+		displayName = '';
+		credentials = {};
+		saveError = '';
+	}
+
+	function openDeleteDialog(connection: IntegrationConnection) {
+		deleteTarget = connection;
+		deleteDialogOpen = true;
+	}
+
+	async function refreshConnections() {
+		try {
+			const response = await listConnections({ throwOnError: true });
+			connections = response.items;
+		} catch (err) {
+			loadError = getErrorMessage(err, m.integrations_loaderror());
+		}
+	}
+
+	async function submitConnect() {
+		if (!activeProvider) return;
+		saving = true;
+		saveError = '';
+		try {
+			await createConnection({
+				body: {
+					provider: activeProvider.provider,
+					display_name: displayName.trim() || translateKey(activeProvider.name_i18n_key),
+					credentials
+				},
+				throwOnError: true
+			});
+			toast.success(m.integrations_savedsuccess());
+			closeConnectDialog();
+			await refreshConnections();
+		} catch (err) {
+			saveError = getErrorMessage(err, m.integrations_savederror());
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function confirmDelete() {
+		if (!deleteTarget) return;
+		deleting = true;
+		try {
+			await deleteConnection({ path: { connection_id: deleteTarget.id }, throwOnError: true });
+			deleteDialogOpen = false;
+			deleteTarget = null;
+			await refreshConnections();
+		} catch (err) {
+			toast.error(getErrorMessage(err, m.integrations_deleteerror()));
+		} finally {
+			deleting = false;
+		}
+	}
+
+	function statusVariant(status: IntegrationStatus): BadgeVariant {
+		switch (status) {
+			case 'active':
+				return 'success';
+			case 'needs_reauth':
+				return 'warning';
+			case 'error':
+				return 'destructive';
+			default:
+				return 'secondary';
+		}
+	}
+</script>
+
+<svelte:head>
+	<title>{m.integrations_title()}</title>
+</svelte:head>
+
+<div class="space-y-6">
+	<!-- Header -->
+	<div>
+		<h1 class="text-3xl font-bold tracking-tight text-balance">{m.integrations_title()}</h1>
+		<p class="text-muted-foreground text-pretty">{m.integrations_subtitle()}</p>
+	</div>
+
+	{#if loadError}
+		<Alert variant="error">{loadError}</Alert>
+	{/if}
+
+	<!-- ── Provider catalog (connected accounts merged inline per card) ── -->
+	<section class="space-y-4">
+		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			{#each providers as provider (provider.provider)}
+				{@const providerConnections = connections.filter((c) => c.provider === provider.provider)}
+				<Card class="flex flex-col">
+					<CardHeader>
+						<div class="flex items-start gap-3">
+							<img
+								src="/images/integrations/{provider.provider}.webp"
+								alt=""
+								class="h-10 w-10 shrink-0 rounded-lg object-contain"
+							/>
+							<div class="min-w-0 flex-1">
+								<CardTitle>{translateKey(provider.name_i18n_key)}</CardTitle>
+								<CardDescription class="mt-1">
+									{translateKey(provider.description_i18n_key)}
+								</CardDescription>
+							</div>
+						</div>
+					</CardHeader>
+					<CardContent class="mt-auto flex flex-col gap-3 pt-0">
+						{#if providerConnections.length > 0}
+							<ul class="space-y-2">
+								{#each providerConnections as connection (connection.id)}
+									<li class="bg-muted/30 flex items-start gap-2 rounded-lg p-2.5">
+										<div class="min-w-0 flex-1">
+											<div class="flex flex-wrap items-center gap-2">
+												<span class="truncate text-sm font-medium">{connection.display_name}</span>
+												<Badge variant={statusVariant(connection.status)}>
+													{integrationStatusLabel(connection.status)}
+												</Badge>
+											</div>
+											{#if connection.last_error}
+												<p class="text-destructive mt-1 text-xs">{connection.last_error}</p>
+											{/if}
+										</div>
+										<Button
+											variant="ghost"
+											size="icon"
+											class="text-muted-foreground hover:text-destructive shrink-0"
+											onclick={() => openDeleteDialog(connection)}
+											aria-label={m.integrations_delete()}
+										>
+											<Trash2 class="h-4 w-4" />
+										</Button>
+									</li>
+								{/each}
+							</ul>
+							<Button variant="outline" size="sm" onclick={() => openConnectDialog(provider)}>
+								<Plus class="h-4 w-4" />
+								{m.integrations_connectmore()}
+							</Button>
+						{:else}
+							<div class="text-muted-foreground text-xs">
+								<span class="font-medium">{m.integrations_tools()}:</span>
+								{provider.tools.length}
+							</div>
+							<Button variant="outline" size="sm" onclick={() => openConnectDialog(provider)}>
+								<Plus class="h-4 w-4" />
+								{m.integrations_connectbutton()}
+							</Button>
+						{/if}
+					</CardContent>
+				</Card>
+			{/each}
+		</div>
+	</section>
+</div>
+
+<!-- ── Connect dialog ─────────────────────────────────────────────── -->
+<Dialog
+	bind:open={connectDialogOpen}
+	title={activeProvider
+		? m.integrations_connectprovider({ provider: translateKey(activeProvider.name_i18n_key) })
+		: m.integrations_connect()}
+	description={activeProvider ? translateKey(activeProvider.description_i18n_key) : undefined}
+	onOpenChange={(open) => {
+		if (!open) closeConnectDialog();
+	}}
+>
+	{#if activeProvider}
+		<form
+			onsubmit={(e) => {
+				e.preventDefault();
+				submitConnect();
+			}}
+			class="space-y-4"
+		>
+			{#if saveError}
+				<Alert variant="error">{saveError}</Alert>
+			{/if}
+
+			<div class="space-y-1">
+				<label for="integration-display-name" class="text-sm font-medium">
+					{m.integrations_displayname()}
+				</label>
+				<Input
+					id="integration-display-name"
+					bind:value={displayName}
+					placeholder={m.integrations_displaynameplaceholder()}
+					required
+				/>
+				<p class="text-muted-foreground text-xs">{m.integrations_displaynamehelp()}</p>
+			</div>
+
+			{#each activeProvider.auth_method.fields as field (field.key)}
+				<div class="space-y-1">
+					<label for={`integration-field-${field.key}`} class="text-sm font-medium">
+						{translateKey(field.label_i18n_key)}
+					</label>
+					<Input
+						id={`integration-field-${field.key}`}
+						type={field.kind === 'secret' ? 'password' : field.kind === 'url' ? 'url' : 'text'}
+						bind:value={credentials[field.key]}
+						placeholder={field.placeholder}
+						required={field.required}
+						autocomplete="off"
+					/>
+					{#if field.help_i18n_key}
+						<p class="text-muted-foreground text-xs">{translateKey(field.help_i18n_key)}</p>
+					{/if}
+				</div>
+			{/each}
+
+			<div class="flex justify-end gap-2 pt-2">
+				<Button type="button" variant="outline" onclick={closeConnectDialog} disabled={saving}>
+					{m.integrations_cancel()}
+				</Button>
+				<Button type="submit" disabled={saving}>
+					{#if saving}
+						<Spinner size="sm" />
+						{m.integrations_connecting()}
+					{:else}
+						{m.integrations_connect()}
+					{/if}
+				</Button>
+			</div>
+		</form>
+	{/if}
+</Dialog>
+
+<!-- ── Delete confirm ─────────────────────────────────────────────── -->
+<ConfirmDialog
+	bind:open={deleteDialogOpen}
+	title={m.integrations_confirmdelete()}
+	description={m.integrations_confirmdeletedesc()}
+	cancelLabel={m.integrations_cancel()}
+	confirmLabel={m.integrations_delete()}
+	loading={deleting}
+	onConfirm={confirmDelete}
+/>

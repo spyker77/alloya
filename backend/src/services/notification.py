@@ -1,0 +1,172 @@
+import logging
+import secrets
+from datetime import timedelta
+from uuid import UUID
+
+from fastapi import Depends, HTTPException, status
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.config import CONFIG
+from src.enums.notification import (
+    NotificationChannelKindEnum,
+    NotificationChannelStatusEnum,
+)
+from src.infrastructure.db import get_db
+from src.models.user_notification_channel import UserNotificationChannel
+from src.notifications.base import VerificationStartResult
+from src.notifications.registry import CHANNELS
+from src.utils.time_utils import utcnow
+
+logger = logging.getLogger(__name__)
+
+# Tight TTL bounds leaked-deep-link exposure (an old screenshot becomes useless).
+ENROLLMENT_TOKEN_TTL = timedelta(minutes=15)
+ENROLLMENT_TOKEN_BYTES = 24
+
+# EMAIL omitted — auto-bound on user creation, no enrollment.
+_DEEP_LINK_TEMPLATES: dict[NotificationChannelKindEnum, str] = {
+    NotificationChannelKindEnum.TELEGRAM: "https://t.me/{username}?start={token}",
+    NotificationChannelKindEnum.MAX: "https://max.ru/{username}?start={token}",
+}
+
+
+def _bot_username_for(kind: NotificationChannelKindEnum) -> str:
+    if kind is NotificationChannelKindEnum.TELEGRAM:
+        return CONFIG.TELEGRAM_BOT_USERNAME
+    if kind is NotificationChannelKindEnum.MAX:
+        return CONFIG.MAX_BOT_USERNAME
+    raise ValueError(f"No bot username configured for {kind.value}")
+
+
+class NotificationService:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def list_for_user(self, user_id: UUID) -> list[UserNotificationChannel]:
+        result = await self.db.execute(
+            select(UserNotificationChannel)
+            .where(UserNotificationChannel.user_id == user_id)
+            .order_by(UserNotificationChannel.kind)
+        )
+        return list(result.scalars().all())
+
+    async def start_enrollment(
+        self,
+        user_id: UUID,
+        kind: NotificationChannelKindEnum,
+    ) -> VerificationStartResult:
+        # Re-enrollment idempotent at row level: (user_id, kind) unique; ACTIVE flips to PENDING.
+        spec = CHANNELS.get(kind)
+        if spec is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="notification_channel_unsupported",
+            )
+        if not spec.requires_enrollment:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="notification_channel_no_enrollment_required",
+            )
+
+        bot_username = _bot_username_for(kind)
+        if not bot_username:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="notification_bot_not_configured",
+            )
+
+        existing = await self._get_binding(user_id, kind)
+        token = secrets.token_urlsafe(ENROLLMENT_TOKEN_BYTES)
+        expires_at = utcnow() + ENROLLMENT_TOKEN_TTL
+
+        if existing is None:
+            existing = UserNotificationChannel(
+                user_id=user_id,
+                kind=kind,
+                status=NotificationChannelStatusEnum.PENDING,
+                destination="",
+                enrollment_token=token,
+                enrollment_token_expires_at=expires_at,
+            )
+            self.db.add(existing)
+        else:
+            existing.status = NotificationChannelStatusEnum.PENDING
+            existing.enrollment_token = token
+            existing.enrollment_token_expires_at = expires_at
+            existing.last_error = None
+
+        await self.db.commit()
+
+        deep_link = _DEEP_LINK_TEMPLATES[kind].format(username=bot_username, token=token)
+        return VerificationStartResult(
+            deep_link=deep_link,
+            bot_username=bot_username,
+            expires_in_seconds=int(ENROLLMENT_TOKEN_TTL.total_seconds()),
+        )
+
+    async def complete_enrollment(
+        self,
+        kind: NotificationChannelKindEnum,
+        token: str,
+        destination: str,
+    ) -> UserNotificationChannel | None:
+        # Called by bot's /start. Returns None for unknown/expired/redeemed tokens — treat as noise.
+        if not token or not destination:
+            return None
+
+        result = await self.db.execute(
+            select(UserNotificationChannel).where(
+                UserNotificationChannel.kind == kind,
+                UserNotificationChannel.enrollment_token == token,
+            )
+        )
+        binding = result.scalar_one_or_none()
+        if binding is None:
+            return None
+
+        if binding.enrollment_token_expires_at is None or binding.enrollment_token_expires_at < utcnow():
+            return None
+
+        binding.destination = destination
+        binding.status = NotificationChannelStatusEnum.ACTIVE
+        binding.verified_at = utcnow()
+        binding.enrollment_token = None
+        binding.enrollment_token_expires_at = None
+        binding.last_error = None
+        await self.db.commit()
+
+        logger.info(
+            "notification_enrollment_complete: user=%s kind=%s",
+            binding.user_id,
+            kind.value,
+        )
+        return binding
+
+    async def disable_channel(self, user_id: UUID, kind: NotificationChannelKindEnum) -> bool:
+        # Hard delete so re-enrollment doesn't leak the previous chat id.
+        result = await self.db.execute(
+            delete(UserNotificationChannel).where(
+                UserNotificationChannel.user_id == user_id,
+                UserNotificationChannel.kind == kind,
+            )
+        )
+        await self.db.commit()
+        return (result.rowcount or 0) > 0
+
+    async def _get_binding(
+        self,
+        user_id: UUID,
+        kind: NotificationChannelKindEnum,
+    ) -> UserNotificationChannel | None:
+        result = await self.db.execute(
+            select(UserNotificationChannel).where(
+                UserNotificationChannel.user_id == user_id,
+                UserNotificationChannel.kind == kind,
+            )
+        )
+        return result.scalar_one_or_none()
+
+
+async def get_notification_service(db: AsyncSession = Depends(get_db)) -> NotificationService:
+    return NotificationService(db)

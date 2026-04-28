@@ -1,0 +1,192 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**', '.gitignore', 'LICENSE.md']
+  pull_request:
+    paths-ignore: ['**/*.md', 'docs/**', '.gitignore', 'LICENSE.md']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  RUFF_VERSION: '0.15.7'
+  NODE_VERSION: '24'
+  HELM_VERSION: 'v4.1.4'
+  # Re-enable when the build + deploy-prod jobs below are uncommented:
+  # SOPS_VERSION: 'v3.12.2'
+  # AGE_VERSION: 'v1.3.1'
+  # HELM_SECRETS_VERSION: 'v4.7.6'
+  # REGISTRY: ghcr.io
+
+jobs:
+  lint-backend:
+    name: lint / backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/ruff-action@v4
+        with:
+          version: ${{ env.RUFF_VERSION }}
+      - run: make lint
+
+  lint-frontend:
+    name: lint / frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - run: make frontend-ci
+      - run: make frontend-lint
+      - run: make frontend-check
+
+  lint-helm:
+    name: lint / helm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: azure/setup-helm@v5
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - run: helm lint ./helm -f helm/values.yaml -f helm/values-prod.yaml
+
+  test-backend:
+    name: test / backend
+    runs-on: ubuntu-latest
+    needs: lint-backend
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run backend test suite (compose)
+        run: make test
+      - name: Tear down test compose
+        if: always()
+        run: make purge-test
+      - name: Upload coverage + junit
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-coverage
+          path: |
+            backend/output/coverage.xml
+            backend/output/report.xml
+          if-no-files-found: warn
+
+  test-frontend:
+    name: test / frontend
+    runs-on: ubuntu-latest
+    needs: lint-frontend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - run: make frontend-ci
+      - run: make frontend-test
+      - run: make frontend-build
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/cobertura-coverage.xml
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # build + deploy-prod are intentionally disabled.
+  #
+  # Production deploys currently run from a developer laptop via
+  # `deploy/deploy.sh` (single-server docker compose + Caddy on
+  # 31.130.148.84). Re-enable both jobs once the server is migrated to k8s
+  # (helm/ chart already in repo) OR after replacing the helm path with an
+  # SSH+compose deploy job that mirrors deploy.sh.
+  #
+  # When re-enabling: also restore the SOPS_/AGE_/HELM_SECRETS_/REGISTRY env
+  # vars at the top of this file, and add the secrets the deploy job reads
+  # (KUBECONFIG_FILE, SOPS_AGE_KEY_PROD, or SSH_* depending on path chosen).
+  # ---------------------------------------------------------------------------
+  #
+  # build:
+  #   name: build / ${{ matrix.service }}
+  #   runs-on: ubuntu-latest
+  #   needs: [test-backend, test-frontend]
+  #   if: github.ref == 'refs/heads/main'
+  #   permissions:
+  #     contents: read
+  #     packages: write
+  #   strategy:
+  #     matrix:
+  #       service: [backend, frontend]
+  #   steps:
+  #     - uses: actions/checkout@v6
+  #     - uses: docker/setup-buildx-action@v4
+  #     - uses: docker/login-action@v4
+  #       with:
+  #         registry: ${{ env.REGISTRY }}
+  #         username: ${{ github.actor }}
+  #         password: ${{ secrets.GITHUB_TOKEN }}
+  #     - uses: docker/build-push-action@v7
+  #       with:
+  #         context: ./${{ matrix.service }}
+  #         push: true
+  #         tags: ${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.service }}:${{ github.sha }}
+  #         cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.service }}:buildcache
+  #         cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.service }}:buildcache,mode=max
+  #
+  # deploy-prod:
+  #   name: deploy / prod
+  #   runs-on: ubuntu-latest
+  #   needs: build
+  #   if: github.ref == 'refs/heads/main'
+  #   environment:
+  #     name: prod
+  #     url: https://alloya.ru
+  #   steps:
+  #     - uses: actions/checkout@v6
+  #
+  #     - uses: azure/setup-helm@v5
+  #       with:
+  #         version: ${{ env.HELM_VERSION }}
+  #
+  #     - name: Install sops + age + helm-secrets
+  #       run: |
+  #         curl -LsSf "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64" -o /usr/local/bin/sops
+  #         sudo chmod +x /usr/local/bin/sops
+  #         curl -LsSf "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" | tar xz -C /tmp
+  #         sudo mv /tmp/age/age /tmp/age/age-keygen /usr/local/bin/
+  #         helm plugin install https://github.com/jkroepke/helm-secrets --version "${HELM_SECRETS_VERSION}"
+  #
+  #     - name: Configure kubeconfig + age key
+  #       run: |
+  #         mkdir -p ~/.config/sops/age
+  #         echo "${{ secrets.SOPS_AGE_KEY_PROD }}" > ~/.config/sops/age/keys.txt
+  #         echo "${{ secrets.KUBECONFIG_FILE }}" > "$RUNNER_TEMP/kubeconfig"
+  #         echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+  #
+  #     - name: Helm upgrade
+  #       run: |
+  #         helm secrets upgrade --install alloya ./helm \
+  #           -n alloya-prod --create-namespace \
+  #           -f helm/values.yaml \
+  #           -f helm/values-prod.yaml \
+  #           -f helm/secrets-prod.yaml \
+  #           --set backend.image.repository=${{ env.REGISTRY }}/${{ github.repository }}/backend \
+  #           --set backend.image.tag=${{ github.sha }} \
+  #           --set frontend.image.repository=${{ env.REGISTRY }}/${{ github.repository }}/frontend \
+  #           --set frontend.image.tag=${{ github.sha }} \
+  #           --wait --timeout 10m
+  #
+  #     - name: Annotate deployments with commit SHA
+  #       run: |
+  #         kubectl -n alloya-prod annotate deployment alloya-backend  alloya.dev/commit=${{ github.sha }} --overwrite
+  #         kubectl -n alloya-prod annotate deployment alloya-frontend alloya.dev/commit=${{ github.sha }} --overwrite

@@ -1,0 +1,46 @@
+# Git
+.git/
+.gitignore
+
+# Python
+**/__pycache__/
+**/*.py[cod]
+*.egg-info/
+.venv/
+
+# Testing
+tests/
+.pytest_cache/
+.coverage*
+output/
+htmlcov/
+
+# Linting
+.ruff_cache/
+.mypy_cache/
+
+# IDEs
+.vscode/
+.idea/
+
+# CI/CD & Dev files
+.gitlab-ci.yml
+.pre-commit-config.yaml
+Makefile
+compose*.yml
+Dockerfile*
+
+# Documentation
+*.md
+CLAUDE.md
+
+# OS
+.DS_Store
+
+# Caches & Logs
+.cache/
+*.log
+*.db
+
+# Deploy scripts (handled separately)
+deploy/

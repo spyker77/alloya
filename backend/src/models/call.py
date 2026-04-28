@@ -1,0 +1,140 @@
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import DateTime, Enum, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
+
+from src.enums.campaign import ScheduleTypeEnum
+from src.enums.common import CurrencyEnum
+from src.enums.telephony import (
+    AnsweredByEnum,
+    CallDirectionEnum,
+    CallOutcomeEnum,
+    CallStatusEnum,
+    EndCallReasonEnum,
+    SentimentEnum,
+)
+from src.models._base import AbstractBase
+
+
+class Call(AbstractBase):
+    __tablename__ = "calls"
+
+    direction: Mapped[CallDirectionEnum] = mapped_column(
+        Enum(CallDirectionEnum, native_enum=False),
+        nullable=False,
+        default=CallDirectionEnum.OUTGOING,
+    )
+    called_number: Mapped[str] = mapped_column(String(20), nullable=False)
+    outgoing_number: Mapped[str] = mapped_column(String(20), nullable=False)
+    answered_by: Mapped[AnsweredByEnum | None] = mapped_column(
+        Enum(AnsweredByEnum, native_enum=False),
+        nullable=True,
+    )
+    recording_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    recording_peaks: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    recording_duration: Mapped[float | None] = mapped_column(Float, nullable=True)
+    duration: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    end_call_reason: Mapped[EndCallReasonEnum | None] = mapped_column(
+        Enum(EndCallReasonEnum, native_enum=False),
+        nullable=True,
+    )
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sentiment: Mapped[SentimentEnum | None] = mapped_column(
+        Enum(SentimentEnum, native_enum=False),
+        nullable=True,
+    )
+    sentiment_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    mood_curve: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    outcome: Mapped[CallOutcomeEnum | None] = mapped_column(
+        Enum(CallOutcomeEnum, native_enum=False),
+        nullable=True,
+        index=True,
+    )
+    outcome_summary: Mapped[str | None] = mapped_column(String(280), nullable=True)
+    outcome_extracted_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    schedule_type: Mapped[ScheduleTypeEnum] = mapped_column(
+        Enum(ScheduleTypeEnum, native_enum=False),
+        nullable=False,
+        default=ScheduleTypeEnum.IMMEDIATE,
+    )
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    call_variables: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Immutable snapshot of assistant config at call creation time.
+    assistant_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Stored in minor currency units (kopecks for RUB, kapejka for BYN, tiyn for KZT). Integer to avoid IEEE-754 drift on analytics sums.
+    billed_cost: Mapped[int | None] = mapped_column(Integer, default=0)
+    currency: Mapped[CurrencyEnum] = mapped_column(
+        Enum(CurrencyEnum, native_enum=False),
+        nullable=False,
+        default=CurrencyEnum.RUB,
+    )
+    cost_details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[CallStatusEnum] = mapped_column(
+        Enum(CallStatusEnum, native_enum=False),
+        nullable=False,
+        index=True,
+        default=CallStatusEnum.QUEUED,
+    )
+    call_sid: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    sms_sids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+
+    workspace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    assistant_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("assistants.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    campaign_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    phone_number_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("phone_numbers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    parent_call_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("calls.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="calls", lazy="raise")
+    assistant: Mapped["Assistant | None"] = relationship("Assistant", back_populates="calls", lazy="raise")
+    messages: Mapped[list["Message"]] = relationship(
+        "Message",
+        back_populates="call",
+        cascade="all, delete-orphan",
+        order_by="Message.sequence",
+        lazy="raise",
+    )
+    cost_events: Mapped[list["CostEvent"]] = relationship(
+        "CostEvent",
+        backref=backref("call", lazy="raise"),
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    campaign: Mapped["Campaign | None"] = relationship("Campaign", back_populates="calls", lazy="raise")
+    phone_number: Mapped["PhoneNumber | None"] = relationship(
+        "PhoneNumber",
+        backref=backref("calls", lazy="raise"),
+        lazy="raise",
+    )
+    parent_call: Mapped["Call | None"] = relationship(
+        "Call",
+        remote_side="Call.id",
+        foreign_keys=[parent_call_id],
+        backref=backref("retry_calls", lazy="raise"),
+        lazy="raise",
+    )

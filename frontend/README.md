@@ -1,0 +1,106 @@
+# Alloya Frontend
+
+SvelteKit frontend for the Alloya platform.
+
+## Tech stack
+
+- **SvelteKit 5** + **Svelte 5** (runes: `$state`, `$derived`, `$props`, `$effect`)
+- **Tailwind CSS v4**
+- **TypeScript**
+- **bits-ui v2** for headless UI primitives
+- **lucide-svelte** for icons
+- **svelte-sonner** for toasts
+- **Plain TypeScript i18n module** (`src/lib/i18n/`) — single Russian locale with `Intl.PluralRules`-backed plural handling. No compile step, no runtime library.
+
+## Development
+
+### The four commands you need day-to-day
+
+```bash
+npm run dev        # local dev server (+ regenerates OpenAPI SDK)
+npm run test       # run the test suite (add :watch for TDD)
+npm run format     # auto-fix formatting
+npm run validate   # full pre-push gate: lint + types + tests + build + bundle budget
+```
+
+Frontend runs at `http://localhost` via Caddy reverse proxy when using `make up`.
+
+### What happens automatically
+
+| Trigger              | Runs                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------ |
+| **pre-commit**       | `frontend-lint` + `frontend-check` + `frontend-test` (≈20 s)                               |
+| **GitLab CI**        | `frontend-lint` + `frontend-check` (job 1), `frontend-test` + `frontend-build` (job 2)     |
+| **npm run validate** | Everything above **plus** `build` + bundle-size budget check (≈30 s — for manual pre-push) |
+
+You almost never need to invoke the sub-commands directly. If you want to:
+
+- **Just lint**: `npm run lint` (ESLint + orphan-message check)
+- **Just typecheck**: `npm run check`
+- **Auto-fix lint issues**: `npm run lint:fix`
+- **Check bundle size**: `npm run build && npm run bundle:budget`
+
+### Makefile equivalents (for full-stack workflow)
+
+Every `npm run X` has a `make frontend-X` alias at the repo root for parity with backend commands (`make up`, `make logs`, etc.). Use whichever feels natural.
+
+### Diagnostic tools (rarely needed)
+
+- `npm run detect-orphan-messages` — full list of unused message keys (lint shows count only)
+- `npm run detect-missing-translations` — list of backend-referenced keys that have no frontend translation
+- `npm run detect-duplicates` — jscpd code-duplication report
+
+### What the guardrails enforce (so you don't have to remember)
+
+| Guardrail               | Catches                                                    | Config                                    |
+| ----------------------- | ---------------------------------------------------------- | ----------------------------------------- |
+| `svelte-check` strict   | TypeScript + Svelte type errors                            | `tsconfig.json`                           |
+| `detect-orphan-*`       | Message keys in `messages.ts` with no call site            | `scripts/detect-orphan-messages.mjs`      |
+| `detect-missing-*`      | Backend `_i18n_key="..."` strings not exported by frontend | `scripts/detect-missing-translations.mjs` |
+| `bundle:budget`         | Server messages >500 KB, client JS >2.5 MB                 | `scripts/check-bundle-budget.mjs`         |
+| `RussianPluralForms`    | `plural()` calls missing one of `one`/`few`/`many`/`other` | `src/lib/i18n/plural.ts` (type-level)     |
+| `no-restricted-imports` | Anyone trying to re-introduce paraglide / inlang           | `eslint.config.js`                        |
+
+Orphan check is **warn-only locally, hard-fail in CI** — feel free to prototype inline, you just clean up before pushing.
+
+### i18n convention (please enforce in code review)
+
+**No user-visible string literals in production code** — use `m.*()` from `$lib/i18n/messages` or an existing localized constant. This includes:
+
+- Fallback messages inside error helpers (`extractErrorMessage`, `getErrorMessage`, resource hooks)
+- Toast arguments (`toast.error(...)`, `toast.success(...)`, …)
+- Form-validation messages surfaced to the user
+- Error responses from `+server.ts` routes
+- WebSocket error strings stored in reactive state
+
+Legitimate English literals (logger messages, exception class names, tool/AI-prompt JSON, generated code) are fine. The reviewer test: _"could a Russian user see this exact string?"_ — if yes, it needs `m.*()`.
+
+## API base URL
+
+The frontend talks to the backend via a configured API base URL.
+
+- Both local Docker and production use Caddy as a reverse proxy, so `VITE_API_URL=` (empty string) uses **same-origin** by default.
+- For other environments, set `VITE_API_URL` to your backend URL before building.
+
+## App structure (high level)
+
+- `src/lib/api/client.ts`: API client (JWT handling)
+- `src/lib/stores/auth.svelte.ts`: auth state (Svelte 5 runes store)
+- `src/lib/stores/websocket.svelte.ts`: WebSocket connection for live events
+- `src/lib/i18n/`: message catalogue + locale runtime (single `ru-RU` locale)
+- `src/lib/components/ui/`: reusable UI components with barrel exports
+- `src/routes/(auth)/login`, `register`, `join`: auth pages
+- `src/routes/dashboard/`: protected dashboard pages
+  - `assistants/` — manage AI assistants; the detail page embeds the playground test card so there's no separate `playground/` route
+  - `calls/` — call history and call detail view
+  - `campaigns/` — outbound call campaigns
+  - `integrations/` — Integration Hub (CRM/PMS connectors)
+  - `knowledge/` — knowledge base documents (linked into assistants from the assistant detail page)
+  - `live/` — real-time call monitoring
+  - `settings/` — workspace, billing, phone numbers, team, API keys, compliance
+
+## Live monitoring
+
+The dashboard's live view connects to the backend WebSocket at:
+
+- `WS /api/live/ws?token=<jwt>`

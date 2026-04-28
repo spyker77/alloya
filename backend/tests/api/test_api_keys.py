@@ -1,0 +1,212 @@
+from uuid import uuid4
+
+import pytest
+
+from src.services.api_key import APIKeyService
+
+
+async def test_create_api_key(test_client, auth_headers):
+    data = {"name": "Test API Key"}
+
+    response = await test_client.post("/api-keys", json=data, headers=auth_headers)
+
+    assert response.status_code == 201
+    result = response.json()
+    assert result["name"] == "Test API Key"
+    assert "key" in result
+    assert "key_prefix" in result
+    assert "id" in result
+    assert result["is_active"] is True
+
+
+async def test_create_api_key_with_expiry(test_client, auth_headers):
+    data = {"name": "Expiring Key", "expires_in_days": 30}
+
+    response = await test_client.post("/api-keys", json=data, headers=auth_headers)
+
+    assert response.status_code == 201
+    result = response.json()
+    assert result["name"] == "Expiring Key"
+    assert result["expires_at"] is not None
+
+
+async def test_create_api_key_unauthenticated(test_client):
+    response = await test_client.post("/api-keys", json={"name": "Test"})
+
+    assert response.status_code == 401
+
+
+async def test_list_api_keys(test_client, auth_headers, db_session, redis_client, test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    # Create a few API keys.
+    await api_key_service.create_api_key(test_user.workspace_id, "Key 1")
+    await api_key_service.create_api_key(test_user.workspace_id, "Key 2")
+
+    response = await test_client.get("/api-keys", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "items" in data
+    assert "total" in data
+    assert data["total"] >= 2
+    # Keys in list should NOT have the full key.
+    for item in data["items"]:
+        assert "key" not in item
+        assert "key_prefix" in item
+
+
+async def test_list_api_keys_pagination(test_client, auth_headers, db_session, redis_client, test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    for i in range(5):
+        await api_key_service.create_api_key(test_user.workspace_id, f"Key {i}")
+
+    response = await test_client.get("/api-keys?page=1&page_size=2", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["items"]) == 2
+    assert data["total"] >= 5
+    assert data["page"] == 1
+    assert data["page_size"] == 2
+
+
+async def test_list_api_keys_unauthenticated(test_client):
+    response = await test_client.get("/api-keys")
+
+    assert response.status_code == 401
+
+
+async def test_get_api_key(test_client, auth_headers, db_session, redis_client, test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    api_key, _ = await api_key_service.create_api_key(test_user.workspace_id, "Single Key")
+
+    response = await test_client.get(f"/api-keys/{api_key.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == str(api_key.id)
+    assert data["name"] == "Single Key"
+    # Should NOT return the full key on get.
+    assert "key" not in data or data.get("key") is None
+
+
+async def test_get_api_key_not_found(test_client, auth_headers):
+    response = await test_client.get(f"/api-keys/{uuid4()}", headers=auth_headers)
+
+    assert response.status_code == 404
+
+
+async def test_get_api_key_wrong_user(test_client, auth_headers, db_session, redis_client, create_test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    other_user = await create_test_user()
+    api_key, _ = await api_key_service.create_api_key(other_user.workspace_id, "Other User Key")
+
+    response = await test_client.get(f"/api-keys/{api_key.id}", headers=auth_headers)
+
+    assert response.status_code == 404
+
+
+async def test_rotate_api_key(test_client, auth_headers, db_session, redis_client, test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    api_key, old_plain_key = await api_key_service.create_api_key(test_user.workspace_id, "Rotate Me")
+
+    response = await test_client.post(f"/api-keys/{api_key.id}/rotate", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "key" in data
+    assert data["key"] != old_plain_key
+    assert data["id"] == str(api_key.id)
+    assert data["rotated_at"] is not None
+
+
+async def test_rotate_api_key_not_found(test_client, auth_headers):
+    response = await test_client.post(f"/api-keys/{uuid4()}/rotate", headers=auth_headers)
+
+    assert response.status_code == 404
+
+
+async def test_rotate_api_key_wrong_user(test_client, auth_headers, db_session, redis_client, create_test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    other_user = await create_test_user()
+    api_key, _ = await api_key_service.create_api_key(other_user.workspace_id, "Other User Key")
+
+    response = await test_client.post(f"/api-keys/{api_key.id}/rotate", headers=auth_headers)
+
+    assert response.status_code == 404
+
+
+async def test_deactivate_api_key(test_client, auth_headers, db_session, redis_client, test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    api_key, _ = await api_key_service.create_api_key(test_user.workspace_id, "Delete Me")
+
+    response = await test_client.delete(f"/api-keys/{api_key.id}", headers=auth_headers)
+
+    assert response.status_code == 204
+
+    # Verify the key is no longer in the list.
+    list_response = await test_client.get("/api-keys", headers=auth_headers)
+    key_ids = [k["id"] for k in list_response.json()["items"]]
+    assert str(api_key.id) not in key_ids
+
+
+async def test_deactivate_api_key_not_found(test_client, auth_headers):
+    response = await test_client.delete(f"/api-keys/{uuid4()}", headers=auth_headers)
+
+    assert response.status_code == 404
+
+
+async def test_deactivate_api_key_wrong_user(test_client, auth_headers, db_session, redis_client, create_test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    other_user = await create_test_user()
+    api_key, _ = await api_key_service.create_api_key(other_user.workspace_id, "Other User Key")
+
+    response = await test_client.delete(f"/api-keys/{api_key.id}", headers=auth_headers)
+
+    assert response.status_code == 404
+
+
+async def test_auth_with_api_key(test_client, db_session, redis_client, test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    _, plain_key = await api_key_service.create_api_key(test_user.workspace_id, "Auth Key")
+
+    # Use API key to access a protected endpoint.
+    headers = {"X-API-Key": plain_key}
+    response = await test_client.get("/users/me", headers=headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["email"] == test_user.email
+
+
+async def test_auth_with_invalid_api_key(test_client):
+    headers = {"X-API-Key": "invalid_key_that_does_not_exist"}
+    response = await test_client.get("/users/me", headers=headers)
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("name_length", [1, 100])
+async def test_create_api_key_name_boundary(test_client, auth_headers, name_length):
+    data = {"name": "A" * name_length}
+
+    response = await test_client.post("/api-keys", json=data, headers=auth_headers)
+
+    assert response.status_code == 201
+    assert len(response.json()["name"]) == name_length
+
+
+async def test_create_api_key_name_too_long(test_client, auth_headers):
+    data = {"name": "A" * 101}
+
+    response = await test_client.post("/api-keys", json=data, headers=auth_headers)
+
+    assert response.status_code == 422
+
+
+async def test_create_api_key_empty_name(test_client, auth_headers):
+    data = {"name": ""}
+
+    response = await test_client.post("/api-keys", json=data, headers=auth_headers)
+
+    assert response.status_code == 422

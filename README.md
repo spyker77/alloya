@@ -1,0 +1,303 @@
+# Alloya
+
+AI-powered voice assistant platform using **Twilio Media Streams**, **Voximplant**, and the **OpenAI Realtime API**.
+
+## Features
+
+- **Multi-user auth** - Register/login with JWT, workspace invites
+- **AI Assistants** - Configure prompts, voice, language, temperature, voicemail detection
+- **Knowledge Base** - Upload documents (PDF, text, markdown) for RAG-powered responses during calls
+- **Call management** - Outbound queue, history, transcripts with timestamps, recordings, cost tracking
+- **Campaigns** - Outbound call campaigns with scheduling and batch dialing
+- **Playground** - Test assistant configurations with simulated calls
+- **AI Analysis** - Automatic call summaries, sentiment analysis, mood curve (per-turn caller mood), and outcome classification
+- **Integration Hub** - Per-workspace connectors (e.g. Bitrix24) the assistant can invoke as tools during a call
+- **Live monitoring** - WebSocket stream of real-time call events (Valkey pub/sub for multi-instance)
+- **Object Storage** - Recordings stored in S3-compatible storage (MinIO locally)
+- **Dashboard UI** - SvelteKit frontend (single Russian locale today; i18n scaffolding lives in `frontend/src/lib/i18n/` for future locales) and WCAG 2.2 AA accessibility
+- **K8s Ready** - Graceful shutdown with connection draining
+
+## Workspace Roles
+
+Users are organized into **workspaces** with role-based access:
+
+| Role | Capabilities |
+|------|--------------|
+| **Owner** | Full access, delete workspace, transfer ownership |
+| **Admin** | Manage members, invites, API keys, assistants, phone numbers |
+| **Member** | Use workspace resources, view team (read-only) |
+
+- Users can belong to multiple workspaces.
+- Invite links support optional expiration and usage limits.
+- All resources (assistants, calls, API keys) are scoped to a workspace.
+
+## Quick Start
+
+**Prerequisites:** Docker and Docker Compose
+
+1. **Configure environment** — copy the template and fill real values:
+
+    ```bash
+    cp .env.example .env
+    $EDITOR .env    # paste real keys: OPENAI_API_KEY, YANDEX_API_KEY, TWILIO_*, SECRET_KEY, …
+    ```
+
+    `.env` is gitignored. Compose reads it via `env_file: .env` on every service.
+    Defaults in `.env.example` (database URL, storage endpoint, Redis URL) work
+    unchanged for local dev.
+
+2. **Start services:**
+
+    ```bash
+    make up
+    make seed  # Optional: populate demo data
+    ```
+
+3. **Open:**
+    - App: <http://localhost>
+    - API docs: <http://localhost/docs>
+    - MinIO console: <http://localhost:9001> (minioadmin/minioadmin)
+    - Qdrant dashboard: <http://localhost:6333/dashboard>
+
+**Demo login:** `demo@alloya.ru` / `DemoPass0+` (after `make seed`)
+
+## Local Development with Twilio Webhooks
+
+To test actual phone calls locally, you need a public URL for Twilio webhooks. We use [ngrok](https://ngrok.com), but it is started manually so the backend can run with multiple workers.
+
+### Start ngrok (manual)
+
+```bash
+ngrok http 80 --domain=your-subdomain.ngrok-free.dev
+```
+
+Copy the tunnel hostname and set it in `compose.yml`:
+
+```yaml
+DOMAIN: "your-subdomain.ngrok-free.dev"
+```
+
+### Configure Twilio
+
+Point your Twilio phone number's **Voice Configuration** webhook to:
+
+```bash
+https://your-subdomain.ngrok-free.dev/api/webhook/call/incoming
+```
+
+This endpoint handles incoming calls. The phone number must be registered in the database and linked to an assistant.
+
+## Production Deployment
+
+See `deploy/README.md` for single-server deployment with Docker Compose + Caddy.
+
+## Development
+
+```bash
+make up            # Start all services
+make down          # Stop services
+make logs          # View logs
+make seed          # Populate demo data
+make test          # Run tests
+```
+
+See `Makefile` for full list of commands.
+
+## Tech Stack
+
+- **Backend:** FastAPI + SQLAlchemy 2.x (async) + PostgreSQL
+- **Frontend:** SvelteKit 5 + Svelte 5 (runes) + TypeScript + Tailwind CSS v4
+- **UI:** bits-ui v2, lucide-svelte, svelte-sonner
+- **AI Analysis:** OpenAI + PydanticAI agents for sentiment, mood curve, and outcome classification
+- **Voice:** Twilio Media Streams / Voximplant + OpenAI Realtime API
+- **Storage:** MinIO (S3-compatible) for recordings
+- **Vector Search:** Qdrant for knowledge base RAG
+- **Messaging:** Valkey pub/sub for live updates
+- **Auth:** JWT + Argon2
+- **Deployment:** Docker + Caddy (reverse proxy), K8s-ready
+
+## Structure
+
+```bash
+backend/     FastAPI + SQLAlchemy + Twilio + OpenAI
+frontend/    SvelteKit + Tailwind
+deploy/      Active prod deploy (single-server Docker Compose + Caddy)
+helm/        Kubernetes chart (ready for cloud; see helm/README.md)
+```
+
+## API
+
+All routes are under `/api/*`. Full docs at `http://localhost/docs`.
+
+**Main endpoints:**
+
+- Auth: `/api/auth/{register,login}`
+- Users: `/api/users/me`
+- Workspaces: `/api/workspaces`
+- Assistants: `/api/assistants`
+- Calls: `/api/calls`, `/api/calls/dial`
+- Campaigns: `/api/campaigns`
+- Knowledge: `/api/knowledge` (upload/search documents)
+- Playground: `/api/playground`
+- Phone Numbers: `/api/phone-numbers`
+- API Keys: `/api/api-keys`
+- Analytics: `/api/analytics`
+- Integrations: `/api/integrations` (Integration Hub connections)
+- Live: `WS /api/live/ws`
+- Webhooks: `/api/webhook/*` (Twilio voice, Voximplant VoxEngine scenario, payment provider, notification channel callbacks)
+
+## Architecture & business logic
+
+Two load-bearing flows worth documenting since they evolve together: phone
+numbers (how customers get a working number) and billing (how we charge for
+calls and number rentals). Source-of-truth is the code; this is a map.
+
+### Phone numbers — three sources, three customer profiles
+
+Every `phone_numbers` row has a `source` (`PhoneNumberSourceEnum`) that
+determines who's the legal subscriber, who pays whom, and which call
+directions are supported.
+
+| Source            | Legal subscriber  | Customer needs                 | Inbound | Outbound | Wallet fee |
+|-------------------|-------------------|--------------------------------|---------|----------|------------|
+| `byoc_sip`        | Customer's carrier| SIP trunk creds                | ✅      | ✅       | No         |
+| `byoc_forwarding` | Customer's carrier| Existing number + carrier `*21`| ✅      | ❌       | Yes        |
+| `provider_rented` | Customer (via VI) | Voximplant verification (1×)   | ✅      | ✅       | Yes        |
+
+Picking: PBX/SIP-capable → BYOC SIP. Just a regular carrier number, want AI
+receptionist → BYOC FWD. No telephony at all → Rental.
+
+**Lifecycle** (`PhoneNumberStatusEnum`): PENDING → PROVISIONING → ACTIVE →
+[SUSPENDED → ] RELEASING → RELEASED, or PROVISIONING → FAILED. SUSPENDED is
+billable rentals whose monthly debit failed; held 30 days at the provider
+before we release.
+
+**Voximplant master-account model.** All customer-facing numbers (rentals
+and forwarding receivers) sit on our single Voximplant account
+(`Fastcom LLC` is the licensed RU operator under 126-ФЗ). Customer never
+sees Voximplant. KYC for the master account is done once by us; the
+resulting `regulation_address_id` is reused for every number we attach.
+Trade-off: we own AUP / anti-spam responsibility for our numbers. Posture is
+"SaaS on a licensed operator", same as Smartcalls and similar RU voice-AI
+SaaS. The child-accounts pattern (each customer has their own VI sub-account,
+Bitrix24-style) was rejected for SMB target — public Management API has no
+`AddChildAccount`, and KYC would push customers to VI's portal, breaking the
+"few clicks" promise.
+
+**Outbound** picks the first ACTIVE phone via `get_available_phone_for_workspace`,
+explicitly excluding `byoc_forwarding` (caller-ID rewrite to a customer-owned
+number isn't reliable across RU carriers). Forwarding rows are inbound-only.
+
+### Billing — two-bucket model
+
+Every workspace has one `Subscription` row with two independent buckets:
+
+```
+  Plan bundle (included_minutes)        Wallet (credit_balance, kopecks)
+  Resets each period                    Doesn't reset
+  Pays for: call minutes only           Pays for: rentals, overflow minutes,
+  Source: subscription renewal                    SMS, anything variable
+                                        Source: card top-up or wire transfer
+```
+
+The split is the architecture. Bundle minutes never debit for a phone fee;
+the wallet never debits for in-bundle minutes. The pricing-page promise of
+"X minutes included" stays honest under BYOC SIP (no extra fee) and accurate
+under rental / BYOC FWD (where the wallet covers the recurring receiver fee
+on top).
+
+**One function** does all wallet debits — `services/billing.debit_balance`:
+- `strict=False` clamps at 0, never raises (used mid-call so a race that
+  drained the wallet doesn't cut off a live conversation)
+- `strict=True` raises `InsufficientBalanceError` (used for rentals)
+- `cost_category=...` adds a `CostEvent` ledger row when set
+- Every debit increments `Subscription.period_debit_kopecks` so spend-cap
+  enforcement is automatic for any new debit reason — no separate plumbing
+  needed when SMS / future cost categories are added
+
+**One hook** runs after every wallet credit — `services/billing.on_wallet_credited`:
+- Card top-ups, wire-transfer reconciliation, plan-downgrade refunds, and
+  future credit reasons all call this after committing
+- Currently triggers auto-revive of SUSPENDED phones when the new balance
+  can cover them; future side-effects (low-balance email cleared, analytics)
+  plug in here without touching credit sites individually
+
+**Cancellation is a saga.** Subscription `status = CANCELLED` is durable
+before any provider call runs. A taskiq task (`release_workspace_phones_task`)
+deactivates Voximplant numbers on the customer's behalf with retry-on-error +
+exponential backoff. Each step is idempotent (Voximplant deactivate returns
+"already released" as success), so retries are safe. No periodic
+reconciliation cron is needed for the happy path — the queue with at-least-
+once semantics is the durability layer.
+
+**Catalog cache lives in Valkey** — shared across all FastAPI workers in a
+k8s deployment. Without this, autoscaling out from 1 → N workers triggers
+N upstream Voximplant calls on every worker's first cold catalog fetch.
+With it, the first hit warms the cache for all replicas. 1h TTL.
+
+**Multi-worker correctness:** all wallet mutations and SUSPENDED revivals
+serialise through row-level `SELECT ... FOR UPDATE` locks on the relevant
+`Subscription` and `PhoneNumber` rows. Two concurrent top-ups racing the
+same suspended phone won't double-debit because they wait on the same
+subscription row lock; the second one sees no SUSPENDED rows after the
+first commits and is a no-op.
+
+**Subscription lifecycle**: TRIALING → ACTIVE → [PAST_DUE → ] CANCELLED.
+Trial customers can use bundle minutes but **cannot** rent phones (no
+balance commitment without a paid sub). Cancellation immediately releases
+billable rented numbers (PROVIDER_RENTED + BYOC_FORWARDING); BYOC SIP is
+untouched (customer's own carrier owns those).
+
+**Pass-through pricing**: rentals and forwarding receivers are charged at
+Voximplant's wholesale rate, **no markup**. The platform fee is what we
+make money on; the number is a pass-through enabler.
+
+**Wire-transfer flow** for legal entities: customer fills `LegalEntityProfile`
+(INN/КПП/ОГРН) → we issue an Invoice with закрывающие документы → customer
+wires → ops marks Payment paid → wallet credited. Single top-up funds plan
++ rentals + minutes for as long as the balance lasts.
+
+### Open questions / not yet built
+
+- **No low-runway warning** before phone-number suspension. Surprise
+  suspensions are bad UX — should warn 3 days before next renewal when
+  projected runway < a few days
+- **No "test forwarding configured" feature** for BYOC FWD — customer
+  follows the carrier `**21*<receiver>#` dial code and trusts it
+- **Outbound caller-ID for BYOC FWD** is a hard regulatory problem
+  (caller-ID rewrite to a customer-owned number we don't subscribe to).
+  Receptionist-only is intentional v1 scope
+- **No reseller / child-account path** for enterprise customers who want
+  their own Voximplant subscriber relationship. The Protocol pattern in
+  `services/numbers.py` would absorb it without architectural changes
+
+### Modular monolith, not microservices — and why
+
+Phone management and billing share strong invariants — the wallet debit and
+the phone state flip have to land atomically (see `revive_suspended_phones`,
+`process_phone_renewal_task`, the rental-attach saga). Splitting them into
+separate services would convert these single-transaction operations into
+distributed sagas with their own reconcile crons, paid in network hops and
+eventual consistency, with no offsetting benefit at this team size:
+
+- Single deployment, single team — no independent release cadence to gain
+- Both domains are IO-bound on the same Postgres — no per-workload scaling win
+- The k8s autoscaler already replicates the monolith horizontally
+- The Protocol seams (`TelephonyNumberManager`, `RentablePhoneNumberManager`,
+  `VoximplantApi`) already give us swappable implementations and clean
+  domain boundaries without cross-network coupling
+
+The saga-and-reconcile pattern we DO use (`reconcile_*_task` crons) is
+reserved for boundaries we don't own — Voximplant, taskiq broker delivery,
+payment provider webhooks. Inside the system, atomic DB transactions stay
+atomic.
+
+When to revisit: a bounded context with truly disjoint data and a real
+independent-deploy or independent-scale need. Most likely candidate is the
+live call orchestration layer (Voximplant scenario + OpenAI Realtime WS
+loop) — stateful, scales differently, fails independently. Phone management
+and billing stay together regardless.
+
+## License
+
+Private/commercial. See `LICENSE`.

@@ -1,0 +1,440 @@
+import logging
+from datetime import timedelta
+from uuid import UUID, uuid4
+
+from fastapi import Depends
+from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from src.enums.common import LanguageEnum
+from src.enums.telephony import CallStatusEnum, SentimentEnum
+from src.infrastructure.db import get_db
+from src.infrastructure.storage import delete_file, save_file
+from src.models.assistant import Assistant
+from src.models.call import Call
+from src.models.knowledge_document import KnowledgeDocument
+from src.schemas.assistant import (
+    AssistantCreate,
+    AssistantLeaderboardEntry,
+    AssistantLeaderboardResponse,
+    AssistantUpdate,
+)
+from src.utils.db_utils import paginate
+from src.utils.image import normalize_avatar
+from src.utils.naming import generate_clone_name
+from src.utils.text_utils import pluralize_ru
+from src.utils.time_utils import utcnow
+
+logger = logging.getLogger(__name__)
+
+_MIN_CALLS_FOR_RANKING = 3
+
+# Avatars render in every list → kept small to save bandwidth.
+MAX_AVATAR_SIZE = 2 * 1024 * 1024  # 2MB
+SUPPORTED_AVATAR_MIMES = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+}
+
+
+def _rank_leaderboard_rows(rows) -> dict:
+    top_performer: AssistantLeaderboardEntry | None = None
+    fastest_resolver: AssistantLeaderboardEntry | None = None
+    most_cost_effective: AssistantLeaderboardEntry | None = None
+    busiest: AssistantLeaderboardEntry | None = None
+    needs_attention: AssistantLeaderboardEntry | None = None
+
+    best_success_rate = -1.0
+    worst_success_rate = 101.0
+    shortest_duration = float("inf")
+    lowest_cost = float("inf")
+    most_calls = 0
+
+    for row in rows:
+        total = row.total_calls or 0
+        completed = row.completed_calls or 0
+        avg_dur = row.avg_duration
+        avg_cost = row.avg_cost
+        negative = row.negative_count or 0
+
+        success_rate = (completed / total * 100) if total > 0 else 0
+        entry_kwargs = {"assistant_id": row.assistant_id, "assistant_name": row.assistant_name}
+
+        if total >= _MIN_CALLS_FOR_RANKING and success_rate > best_success_rate:
+            best_success_rate = success_rate
+            top_performer = AssistantLeaderboardEntry(
+                **entry_kwargs, value=success_rate, formatted_value=f"{success_rate:.0f}%"
+            )
+
+        if total >= _MIN_CALLS_FOR_RANKING and success_rate < worst_success_rate:
+            worst_success_rate = success_rate
+            negative_ratio = (negative / total * 100) if total > 0 else 0
+            if success_rate < 70 or negative_ratio > 30:
+                needs_attention = AssistantLeaderboardEntry(
+                    **entry_kwargs, value=success_rate, formatted_value=f"{success_rate:.0f}%"
+                )
+
+        if avg_dur is not None and avg_dur > 0 and completed >= _MIN_CALLS_FOR_RANKING and avg_dur < shortest_duration:
+            shortest_duration = avg_dur
+            minutes, seconds = int(avg_dur // 60), int(avg_dur % 60)
+            formatted = f"{minutes}м {seconds}с" if minutes > 0 else f"{seconds}с"
+            fastest_resolver = AssistantLeaderboardEntry(
+                **entry_kwargs, value=float(avg_dur), formatted_value=formatted
+            )
+
+        if avg_cost is not None and avg_cost > 0 and total >= _MIN_CALLS_FOR_RANKING and avg_cost < lowest_cost:
+            lowest_cost = avg_cost
+            rubles = float(avg_cost) / 100
+            # Russian decimal separator is a comma.
+            most_cost_effective = AssistantLeaderboardEntry(
+                **entry_kwargs, value=float(avg_cost), formatted_value=f"{rubles:.2f} ₽".replace(".", ",")
+            )
+
+        if total > most_calls:
+            most_calls = total
+            call_word = pluralize_ru(total, "звонок", "звонка", "звонков")
+            busiest = AssistantLeaderboardEntry(
+                **entry_kwargs, value=float(total), formatted_value=f"{total} {call_word}"
+            )
+
+    return {
+        "top_performer": top_performer,
+        "fastest_resolver": fastest_resolver,
+        "most_cost_effective": most_cost_effective,
+        "busiest": busiest,
+        "needs_attention": needs_attention,
+    }
+
+
+class AssistantService:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def get_assistant_by_id(self, assistant_id: UUID, workspace_id: UUID) -> Assistant | None:
+        result = await self.db.execute(
+            select(Assistant)
+            .options(
+                selectinload(Assistant.knowledge_documents),
+            )
+            .where(
+                Assistant.id == assistant_id,
+                Assistant.workspace_id == workspace_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def get_assistant_by_name(self, name: str, workspace_id: UUID) -> Assistant | None:
+        result = await self.db.execute(
+            select(Assistant).where(
+                Assistant.workspace_id == workspace_id,
+                Assistant.name == name,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def _sync_knowledge_documents(
+        self,
+        assistant: Assistant,
+        knowledge_document_ids: list[UUID],
+        workspace_id: UUID,
+    ) -> None:
+        if not knowledge_document_ids:
+            assistant.knowledge_documents = []
+            return
+
+        result = await self.db.execute(
+            select(KnowledgeDocument).where(
+                KnowledgeDocument.id.in_(knowledge_document_ids),
+                KnowledgeDocument.workspace_id == workspace_id,
+            )
+        )
+        valid_docs = list(result.scalars().all())
+        assistant.knowledge_documents = valid_docs
+
+    async def create_assistant(self, data: AssistantCreate, workspace_id: UUID) -> Assistant:
+        knowledge_document_ids = data.knowledge_document_ids
+        assistant_data = data.model_dump(exclude={"knowledge_document_ids"})
+        # Coerce UUIDs to str so the JSONB column can serialize cleanly.
+        if assistant_data.get("enabled_integration_connection_ids") is not None:
+            assistant_data["enabled_integration_connection_ids"] = [
+                str(cid) for cid in assistant_data["enabled_integration_connection_ids"]
+            ]
+
+        assistant = Assistant(workspace_id=workspace_id, **assistant_data)
+        self.db.add(assistant)
+        await self.db.flush()
+
+        if knowledge_document_ids:
+            await self._sync_knowledge_documents(assistant, knowledge_document_ids, workspace_id)
+
+        await self.db.commit()
+
+        return await self.get_assistant_by_id(assistant.id, workspace_id)
+
+    async def update_assistant(
+        self,
+        assistant_id: UUID,
+        data: AssistantUpdate,
+        workspace_id: UUID,
+    ) -> Assistant | None:
+        assistant = await self.get_assistant_by_id(assistant_id, workspace_id)
+        if not assistant:
+            return None
+
+        update_data = data.model_dump(exclude_unset=True)
+        knowledge_document_ids = update_data.pop("knowledge_document_ids", None)
+        knowledge_docs_was_set = "knowledge_document_ids" in data.model_dump(exclude_unset=True)
+        if update_data.get("enabled_integration_connection_ids") is not None:
+            update_data["enabled_integration_connection_ids"] = [
+                str(cid) for cid in update_data["enabled_integration_connection_ids"]
+            ]
+
+        has_changes = update_data or knowledge_docs_was_set
+        if has_changes:
+            # system_prompt changed → enhanced version is stale.
+            if "system_prompt" in update_data:
+                update_data["enhanced_system_prompt"] = None
+
+            if update_data:
+                await self.db.execute(
+                    update(Assistant)
+                    .where(Assistant.id == assistant_id, Assistant.workspace_id == workspace_id)
+                    .values(**update_data)
+                )
+                assistant = await self.get_assistant_by_id(assistant_id, workspace_id)
+
+            if knowledge_docs_was_set:
+                await self._sync_knowledge_documents(assistant, knowledge_document_ids or [], workspace_id)
+
+            await self.db.commit()
+
+        logger.info(f"Updated assistant {assistant_id}")
+        return await self.get_assistant_by_id(assistant_id, workspace_id)
+
+    async def delete_assistant(self, assistant_id: UUID, workspace_id: UUID) -> bool:
+        assistant = await self.get_assistant_by_id(assistant_id, workspace_id)
+        if not assistant:
+            return False
+
+        # Delete S3 object after DB commit — orphan blob is safer than orphan row.
+        avatar_key = assistant.avatar_url
+
+        await self.db.execute(delete(Assistant).where(Assistant.id == assistant_id))
+        await self.db.commit()
+
+        if avatar_key:
+            try:
+                await delete_file(avatar_key)
+            except Exception:
+                logger.exception(f"Failed to delete avatar object for assistant {assistant_id}: {avatar_key}")
+
+        logger.info(f"Deleted assistant {assistant_id}")
+        return True
+
+    async def set_avatar(
+        self,
+        assistant_id: UUID,
+        workspace_id: UUID,
+        data: bytes,
+        content_type: str,
+    ) -> Assistant | None:
+        # content_type is just an early filter; bytes are always re-encoded to WebP
+        # (squared, resized, EXIF stripped) by normalize_avatar.
+        assistant = await self.get_assistant_by_id(assistant_id, workspace_id)
+        if not assistant:
+            return None
+
+        _ = SUPPORTED_AVATAR_MIMES[content_type]
+        processed = await normalize_avatar(data)
+        key = f"avatars/{workspace_id}/{assistant_id}/{uuid4().hex}.webp"
+        await save_file(key, processed, "image/webp")
+
+        previous_key = assistant.avatar_url
+        await self.db.execute(
+            update(Assistant)
+            .where(Assistant.id == assistant_id, Assistant.workspace_id == workspace_id)
+            .values(avatar_url=key)
+        )
+        await self.db.commit()
+
+        # Best-effort cleanup; failure leaves an orphan S3 object but the new avatar resolves.
+        if previous_key and previous_key != key:
+            try:
+                await delete_file(previous_key)
+            except Exception:
+                logger.exception(f"Failed to delete previous avatar {previous_key} for assistant {assistant_id}")
+
+        logger.info(f"Set avatar for assistant {assistant_id}: {key}")
+        return await self.get_assistant_by_id(assistant_id, workspace_id)
+
+    async def remove_avatar(self, assistant_id: UUID, workspace_id: UUID) -> Assistant | None:
+        assistant = await self.get_assistant_by_id(assistant_id, workspace_id)
+        if not assistant:
+            return None
+
+        previous_key = assistant.avatar_url
+        if previous_key is None:
+            return assistant
+
+        await self.db.execute(
+            update(Assistant)
+            .where(Assistant.id == assistant_id, Assistant.workspace_id == workspace_id)
+            .values(avatar_url=None)
+        )
+        await self.db.commit()
+
+        try:
+            await delete_file(previous_key)
+        except Exception:
+            logger.exception(f"Failed to delete avatar {previous_key} for assistant {assistant_id}")
+
+        logger.info(f"Removed avatar for assistant {assistant_id}")
+        return await self.get_assistant_by_id(assistant_id, workspace_id)
+
+    async def list_assistants(
+        self,
+        workspace_id: UUID,
+        page: int = 1,
+        page_size: int = 10,
+        search: str | None = None,
+        voice: str | None = None,
+        language: LanguageEnum | None = None,
+    ) -> tuple[list[Assistant], int]:
+        conditions = [Assistant.workspace_id == workspace_id]
+        if search:
+            pattern = f"%{search}%"
+            conditions.append(or_(Assistant.name.ilike(pattern), Assistant.description.ilike(pattern)))
+        if voice:
+            conditions.append(Assistant.voice == voice)
+        if language:
+            conditions.append(Assistant.language == language)
+
+        query = (
+            select(Assistant)
+            .options(selectinload(Assistant.knowledge_documents))
+            .where(*conditions)
+            .order_by(Assistant.created_at.desc())
+        )
+        return await paginate(self.db, query, page=page, page_size=page_size)
+
+    async def check_name_exists(self, name: str, workspace_id: UUID, exclude_assistant_id: UUID | None = None) -> bool:
+        query = select(Assistant).where(Assistant.workspace_id == workspace_id, Assistant.name == name)
+        if exclude_assistant_id:
+            query = query.where(Assistant.id != exclude_assistant_id)
+
+        result = await self.db.execute(query)
+        return result.scalar_one_or_none() is not None
+
+    async def clone_assistant(self, assistant_id: UUID, workspace_id: UUID) -> Assistant | None:
+        source = await self.get_assistant_by_id(assistant_id, workspace_id)
+        if not source:
+            return None
+
+        clone_name = await generate_clone_name(
+            source.name, lambda name: self.check_name_exists(name, workspace_id), max_length=255
+        )
+
+        clone = Assistant(
+            workspace_id=workspace_id,
+            name=clone_name,
+            description=source.description,
+            system_prompt=source.system_prompt,
+            llm_model=source.llm_model,
+            temperature=source.temperature,
+            vad_mode=source.vad_mode,
+            silence_timeout_seconds=source.silence_timeout_seconds,
+            max_duration_seconds=source.max_duration_seconds,
+            voice=source.voice,
+            language=source.language,
+            tools=source.tools,
+            enabled_builtin_tools=source.enabled_builtin_tools,
+            first_message_mode=source.first_message_mode,
+            first_message=source.first_message,
+            voicemail_detection=source.voicemail_detection,
+            voicemail_action=source.voicemail_action,
+            voicemail_message=source.voicemail_message,
+            recording_enabled=source.recording_enabled,
+            recording_consent_message=source.recording_consent_message,
+            role_type=source.role_type,
+            transcript_email_recipients=source.transcript_email_recipients,
+            forward_phone_number=source.forward_phone_number,
+        )
+        self.db.add(clone)
+        await self.db.flush()
+
+        if source.knowledge_documents:
+            clone.knowledge_documents = list(source.knowledge_documents)
+
+        await self.db.commit()
+
+        return await self.get_assistant_by_id(clone.id, workspace_id)
+
+    async def get_leaderboard(self, workspace_id: UUID, days: int = 0) -> AssistantLeaderboardResponse:
+        # days=0 means all time.
+        cutoff_date = utcnow() - timedelta(days=days) if days > 0 else None
+
+        total_assistants_result = await self.db.execute(
+            select(func.count()).select_from(Assistant).where(Assistant.workspace_id == workspace_id)
+        )
+        total_assistants = total_assistants_result.scalar() or 0
+
+        calls_count_query = select(func.count()).select_from(Call).where(Call.workspace_id == workspace_id)
+        if cutoff_date:
+            calls_count_query = calls_count_query.where(Call.created_at >= cutoff_date)
+        total_calls_result = await self.db.execute(calls_count_query)
+        total_calls = total_calls_result.scalar() or 0
+
+        if total_assistants == 0 or total_calls == 0:
+            return AssistantLeaderboardResponse(
+                total_assistants=total_assistants,
+                total_calls=total_calls,
+                period_days=days,
+            )
+
+        base_conditions = [Call.workspace_id == workspace_id, Call.assistant_id.isnot(None)]
+        if cutoff_date:
+            base_conditions.append(Call.created_at >= cutoff_date)
+
+        stats_query = (
+            select(
+                Call.assistant_id,
+                Assistant.name.label("assistant_name"),
+                func.count(Call.id).label("total_calls"),
+                func.sum(case((Call.status == CallStatusEnum.COMPLETED, 1), else_=0)).label("completed_calls"),
+                func.avg(case((Call.status == CallStatusEnum.COMPLETED, Call.duration), else_=None)).label(
+                    "avg_duration"
+                ),
+                func.avg(Call.billed_cost).label("avg_cost"),
+                func.sum(case((Call.sentiment == SentimentEnum.POSITIVE, 1), else_=0)).label("positive_count"),
+                func.sum(case((Call.sentiment == SentimentEnum.NEGATIVE, 1), else_=0)).label("negative_count"),
+            )
+            .join(Assistant, Call.assistant_id == Assistant.id)
+            .where(*base_conditions)
+            .group_by(Call.assistant_id, Assistant.name)
+            .having(func.count(Call.id) >= 1)
+        )
+
+        result = await self.db.execute(stats_query)
+        rows = result.fetchall()
+
+        if not rows:
+            return AssistantLeaderboardResponse(
+                total_assistants=total_assistants,
+                total_calls=total_calls,
+                period_days=days,
+            )
+
+        ranked = _rank_leaderboard_rows(rows)
+
+        return AssistantLeaderboardResponse(
+            **ranked,
+            total_assistants=total_assistants,
+            total_calls=total_calls,
+            period_days=days,
+        )
+
+
+async def get_assistant_service(db: AsyncSession = Depends(get_db)) -> AssistantService:
+    return AssistantService(db)

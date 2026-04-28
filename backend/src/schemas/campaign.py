@@ -1,0 +1,145 @@
+from datetime import datetime, time
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+
+from src.enums.assistant import (
+    AgentRoleEnum,
+    BuiltinToolEnum,
+    FirstMessageModeEnum,
+    VadModeEnum,
+)
+from src.enums.assistant import (
+    VoiceEnum as VoiceUnion,
+)
+from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
+from src.enums.common import CurrencyEnum, LanguageEnum
+from src.enums.telephony import VoicemailActionEnum
+from src.schemas.dial import E164_PATTERN
+from src.utils.cron_utils import CronExpression
+
+
+class CallingHours(BaseModel):
+    start: time = time(9, 0)
+    end: time = time(18, 0)
+    days: list[int] = [1, 2, 3, 4, 5]  # Mon-Fri (ISO 8601: 1=Monday, 7=Sunday)
+
+    @field_validator("days")
+    @classmethod
+    def validate_days(cls, v: list[int]) -> list[int]:
+        if not all(isinstance(d, int) and 1 <= d <= 7 for d in v):
+            raise ValueError("Days must be integers 1-7 (Mon-Sun)")
+        return sorted(set(v))
+
+
+class CampaignContact(BaseModel):
+    phone: str = Field(..., min_length=8, max_length=16, pattern=E164_PATTERN)
+    name: str | None = Field(None, description="Contact name")
+    variables: dict[str, Any] | None = Field(None, description="Template variables for this contact")
+
+
+class CampaignCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    description: str | None = Field(None, max_length=1000)
+    assistant_id: UUID = Field(..., description="Assistant to use for calls")
+    schedule_type: ScheduleTypeEnum = Field(
+        default=ScheduleTypeEnum.IMMEDIATE,
+        description="How to schedule the campaign",
+    )
+    scheduled_at: datetime | None = Field(None, description="When to start (for scheduled campaigns)")
+    cron_expression: CronExpression = Field(
+        None,
+        description="Cron expression for recurring campaigns",
+    )
+
+    call_list: list[CampaignContact] = Field(
+        default_factory=list,
+        description="List of contacts to call",
+    )
+    calling_hours: CallingHours | None = Field(None, description="When calls can be made")
+
+
+class CampaignUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    schedule_type: ScheduleTypeEnum | None = None
+    scheduled_at: datetime | None = None
+    cron_expression: CronExpression = None
+
+    call_list: list[CampaignContact] | None = None
+    calling_hours: CallingHours | None = None
+    status: CampaignStatusEnum | None = None
+
+
+class CampaignResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    description: str | None
+    schedule_type: ScheduleTypeEnum
+    scheduled_at: datetime | None
+    cron_expression: str | None
+    call_list: list[CampaignContact] | None
+    calling_hours: CallingHours | None
+    status: CampaignStatusEnum
+    started_at: datetime | None
+    completed_at: datetime | None
+    last_call_at: datetime | None
+    workspace_id: UUID
+    assistant_id: UUID
+    created_by_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+    @computed_field
+    @property
+    def total_contacts(self) -> int:
+        return len(self.call_list) if self.call_list else 0
+
+
+class CampaignListResponse(BaseModel):
+    items: list[CampaignResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class CampaignStatsResponse(BaseModel):
+    total_contacts: int
+    completed_calls: int
+    successful_calls: int
+    failed_calls: int
+    pending_calls: int
+    success_rate: float
+    average_duration: float
+    total_cost: int
+    currency: CurrencyEnum
+
+
+class RoleDefinitionResponse(BaseModel):
+    role: AgentRoleEnum
+    name: str
+    description: str
+    icon: str
+    use_case: str
+    default_prompt: str
+    default_first_message: str | None
+    default_first_message_mode: FirstMessageModeEnum
+    default_voice: VoiceUnion
+    default_language: LanguageEnum
+    default_temperature: float
+    default_enabled_builtin_tools: list[BuiltinToolEnum]
+    default_vad_mode: VadModeEnum
+    default_silence_timeout_seconds: int
+    default_max_duration_seconds: int
+    default_voicemail_detection: bool
+    default_voicemail_action: VoicemailActionEnum
+    default_auto_retry_enabled: bool
+    default_max_retry_attempts: int
+    default_retry_delay_minutes: int
+
+
+class RolesListResponse(BaseModel):
+    roles: list[RoleDefinitionResponse]

@@ -1,0 +1,7 @@
+.svelte-kit
+build
+node_modules
+package-lock.json
+# Generated from backend's OpenAPI spec — not hand-edited,
+# reformatting on every regeneration is churn.
+openapi.json

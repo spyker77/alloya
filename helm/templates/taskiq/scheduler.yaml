@@ -1,0 +1,63 @@
+{{- if .Values.taskiq.scheduler.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-taskiq-scheduler
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+spec:
+  # Singleton — more than one replica fires each cron twice.
+  replicas: {{ .Values.taskiq.scheduler.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: scheduler
+  template:
+    metadata:
+      labels:
+        {{- include "alloya.labels" . | nindent 8 }}
+        app.kubernetes.io/component: scheduler
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/backend/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/backend/secret.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        {{- include "alloya.podSecurityContext" . | nindent 8 }}
+      serviceAccountName: {{ include "alloya.serviceAccountName" (dict "Release" .Release "Component" "taskiq-scheduler") }}
+      automountServiceAccountToken: false
+      # Scheduler is a singleton (replicas=1) — no topology spread needed.
+      initContainers:
+        {{- if .Values.valkey.enabled }}
+        - name: wait-for-valkey
+          image: {{ .Values.images.initHelper }}
+          command: ["sh", "-c", "until nc -z {{ .Release.Name }}-valkey {{ .Values.valkey.port }}; do sleep 2; done"]
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+          {{- include "alloya.initContainerResources" . | nindent 10 }}
+        {{- end }}
+      containers:
+        - name: scheduler
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          command: ["taskiq", "scheduler", "src.taskiq.scheduler:scheduler"]
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-backend-config
+            - secretRef:
+                name: {{ .Release.Name }}-backend
+          resources:
+            {{- toYaml .Values.taskiq.scheduler.resources | nindent 12 }}
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

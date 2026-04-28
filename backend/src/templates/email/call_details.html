@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Детали звонка</title>
+    <!--[if mso]>
+    <noscript>
+        <xml>
+            <o:OfficeDocumentSettings>
+                <o:PixelsPerInch>96</o:PixelsPerInch>
+            </o:OfficeDocumentSettings>
+        </xml>
+    </noscript>
+    <![endif]-->
+    <style>
+        /* Base - system font stack (no external requests for privacy compliance) */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            line-height: 1.6;
+            color: #020617;
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #FFFEFD;
+        }
+
+        .container {
+            background-color: #ffffff;
+            border-radius: 12px;
+            padding: 0;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+        }
+
+        /* Header with brand gradient */
+        .header {
+            background: linear-gradient(135deg, #EC4899 0%, #9333ea 50%, #06B6D4 100%);
+            padding: 32px 24px;
+            text-align: center;
+        }
+
+        .logo {
+            font-size: 24px;
+            font-weight: 700;
+            color: #ffffff;
+            letter-spacing: -0.5px;
+        }
+
+        .content {
+            padding: 32px 24px;
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 20px;
+            font-weight: 700;
+            margin: 0 0 24px 0;
+            color: #020617;
+        }
+
+        /* Meta info card */
+        .meta-info {
+            background-color: #FFFEFD;
+            border: 1px solid #E4DFD9;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 24px;
+            text-align: left;
+        }
+
+        .meta-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 0;
+            border-bottom: 1px solid #E4DFD9;
+        }
+
+        .meta-row:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+
+        .meta-row:first-child {
+            padding-top: 0;
+        }
+
+        .meta-label {
+            color: #585E68;
+            font-size: 14px;
+        }
+
+        .meta-value {
+            font-weight: 600;
+            color: #020617;
+            font-size: 14px;
+        }
+
+        /* Sentiment badges - matches frontend badge component */
+        .sentiment-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 9999px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .sentiment-positive {
+            background-color: hsla(160, 84%, 36%, 0.15);
+            color: hsl(160, 84%, 36%);
+        }
+
+        .sentiment-neutral {
+            background-color: hsla(38, 92%, 50%, 0.15);
+            color: hsl(38, 92%, 50%);
+        }
+
+        .sentiment-negative {
+            background-color: hsla(350, 84%, 60%, 0.15);
+            color: hsl(350, 84%, 60%);
+        }
+
+        /* Section titles */
+        .section-title {
+            font-size: 14px;
+            font-weight: 600;
+            margin: 24px 0 12px 0;
+            color: #020617;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        /* Summary box */
+        .summary {
+            background-color: #FFFEFD;
+            border: 1px solid #E4DFD9;
+            padding: 16px;
+            border-radius: 8px;
+            margin-bottom: 24px;
+            color: #020617;
+            font-size: 14px;
+            text-align: left;
+        }
+
+        /* Transcript */
+        .transcript {
+            background-color: #FFFEFD;
+            border: 1px solid #E4DFD9;
+            border-radius: 8px;
+            padding: 16px;
+            font-size: 14px;
+            text-align: left;
+        }
+
+        .message {
+            padding: 12px 0;
+            border-bottom: 1px solid #E4DFD9;
+        }
+
+        .message:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+
+        .message:first-child {
+            padding-top: 0;
+        }
+
+        .message-role {
+            font-weight: 600;
+            margin-bottom: 4px;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .message-role.user {
+            color: #EC4899;
+        }
+
+        .message-role.assistant {
+            color: #06B6D4;
+        }
+
+        .message-content {
+            color: #020617;
+            line-height: 1.6;
+        }
+
+        /* CTA Button - matches frontend primary button */
+        .cta-button {
+            display: inline-block;
+            background-color: #EC4899;
+            color: #ffffff !important;
+            text-decoration: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 14px;
+            margin-top: 8px;
+        }
+
+        /* Footer */
+        .footer {
+            padding: 20px 24px;
+            background-color: #FFFEFD;
+            text-align: center;
+            border-top: 1px solid #E4DFD9;
+        }
+
+        .footer p {
+            margin: 0;
+            color: #585E68;
+            font-size: 12px;
+        }
+
+        .footer p + p {
+            margin-top: 4px;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="logo">Аллоя</div>
+        </div>
+
+        <div class="content">
+            <h1>Детали звонка</h1>
+
+            <div class="meta-info">
+                <div class="meta-row">
+                    <span class="meta-label">Ассистент</span>
+                    <span class="meta-value">{{ assistant_name }}</span>
+                </div>
+                <div class="meta-row">
+                    <span class="meta-label">Направление</span>
+                    <span class="meta-value">{{ direction }}</span>
+                </div>
+                <div class="meta-row">
+                    <span class="meta-label">Номер телефона</span>
+                    <span class="meta-value">{{ called_number }}</span>
+                </div>
+                <div class="meta-row">
+                    <span class="meta-label">Длительность</span>
+                    <span class="meta-value">{{ duration }}</span>
+                </div>
+                <div class="meta-row">
+                    <span class="meta-label">Дата</span>
+                    <span class="meta-value">{{ call_date }}</span>
+                </div>
+                {% if sentiment_label %}
+                <div class="meta-row">
+                    <span class="meta-label">Тональность</span>
+                    <span class="sentiment-badge sentiment-{{ sentiment_class }}">{{ sentiment_label }}</span>
+                </div>
+                {% endif %}
+            </div>
+
+            {% if summary %}
+            <div class="section-title">Резюме</div>
+            <div class="summary">
+                {{ summary }}
+            </div>
+            {% endif %}
+
+            {% if recording_url %}
+            <div class="section-title">Запись</div>
+            <a href="{{ recording_url }}" class="cta-button">Прослушать запись</a>
+            {% endif %}
+
+            <div class="section-title">Расшифровка</div>
+            <div class="transcript">
+                {% for message in messages %}
+                <div class="message">
+                    <div class="message-role {{ message.role }}">{{ message.role_display }}</div>
+                    <div class="message-content">{{ message.content }}</div>
+                </div>
+                {% endfor %}
+                {% if not messages %}
+                <p style="color: #585E68; font-style: italic; margin: 0;">Расшифровка недоступна.</p>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="footer">
+            <p>ООО «Аллоя» · ул. Примерная, д. 1, Москва, 123456</p>
+            <p><a href="https://alloya.ru/privacy" style="color: #585E68;">Политика конфиденциальности</a></p>
+        </div>
+    </div>
+</body>
+
+</html>

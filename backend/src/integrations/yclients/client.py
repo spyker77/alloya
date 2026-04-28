@@ -1,0 +1,204 @@
+# https://developers.yclients.com/ru/
+
+import logging
+from typing import Any
+
+import httpx
+
+from src.integrations.base import (
+    IntegrationAuthError,
+    IntegrationConfigError,
+    IntegrationNotFoundError,
+    IntegrationRateLimitError,
+    IntegrationTransientError,
+)
+
+logger = logging.getLogger(__name__)
+
+
+YCLIENTS_BASE_URL = "https://api.yclients.com/api/v1"
+YCLIENTS_ACCEPT = "application/vnd.yclients.v2+json"
+DEFAULT_TIMEOUT_SECONDS = 8.0
+DEFAULT_RETRIES = 2
+
+
+class YclientsClient:
+    def __init__(
+        self,
+        user_token: str,
+        partner_token: str | None = None,
+        company_id: int | None = None,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        if not user_token:
+            raise IntegrationConfigError("YCLIENTS user token is required")
+        self._user_token = user_token
+        self._partner_token = partner_token or None
+        self._company_id = company_id
+        self._timeout = timeout
+        self._transport = transport
+
+    def _headers(self) -> dict[str, str]:
+        # Partner integrations use "Bearer <partner>, User <user>"; personal
+        # tokens use plain "Bearer <user>".
+        if self._partner_token:
+            auth = f"Bearer {self._partner_token}, User {self._user_token}"
+        else:
+            auth = f"Bearer {self._user_token}"
+        return {
+            "Accept": YCLIENTS_ACCEPT,
+            "Authorization": auth,
+            "Content-Type": "application/json",
+        }
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, Any] | None = None,
+        json: dict[str, Any] | None = None,
+    ) -> Any:
+        url = f"{YCLIENTS_BASE_URL}{path}"
+        headers = self._headers()
+
+        last_exc: Exception | None = None
+        attempts = DEFAULT_RETRIES if method.upper() == "GET" else 1
+        for attempt in range(attempts):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=self._timeout,
+                    transport=self._transport,
+                ) as http:
+                    response = await http.request(
+                        method,
+                        url,
+                        params=params,
+                        json=json,
+                        headers=headers,
+                    )
+            except httpx.TimeoutException as exc:
+                last_exc = exc
+                logger.warning("yclients_timeout: method=%s path=%s attempt=%s", method, path, attempt + 1)
+                continue
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                logger.warning("yclients_http_error: method=%s path=%s err=%s", method, path, exc)
+                continue
+
+            return self._handle_response(method, path, response)
+
+        raise IntegrationTransientError(f"YCLIENTS network failure for {method} {path}: {last_exc}")
+
+    def _handle_response(self, method: str, path: str, response: httpx.Response) -> Any:
+        status = response.status_code
+        if 200 <= status < 300:
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise IntegrationTransientError(f"YCLIENTS returned non-JSON body: {exc}") from exc
+            # YCLIENTS responses are wrapped in {"success": bool, "data": ..., "meta": ...}
+            if isinstance(payload, dict) and "success" in payload:
+                if not payload.get("success", True):
+                    meta = payload.get("meta") or {}
+                    message = meta.get("message") or "YCLIENTS request rejected"
+                    raise IntegrationConfigError(str(message))
+                return payload.get("data")
+            return payload
+
+        body_text = response.text[:500]
+        if status in (401, 403):
+            raise IntegrationAuthError(f"YCLIENTS rejected credentials ({status}): {body_text}")
+        if status == 404:
+            raise IntegrationNotFoundError(f"YCLIENTS resource not found: {method} {path}")
+        if status == 429:
+            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            raise IntegrationRateLimitError(
+                f"YCLIENTS rate limit hit on {method} {path}",
+                retry_after_seconds=retry_after,
+            )
+        if 400 <= status < 500:
+            raise IntegrationConfigError(f"YCLIENTS rejected request ({status}): {body_text}")
+        raise IntegrationTransientError(f"YCLIENTS server error ({status}): {body_text}")
+
+    async def get_company(self, company_id: int) -> dict[str, Any]:
+        data = await self._request("GET", f"/company/{company_id}")
+        if not isinstance(data, dict):
+            raise IntegrationConfigError("YCLIENTS company response is not a dict")
+        return data
+
+    async def list_services(
+        self,
+        company_id: int | None = None,
+        staff_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        cid = company_id or self._company_id
+        if cid is None:
+            raise IntegrationConfigError("company_id is required to list services")
+        params: dict[str, Any] = {}
+        if staff_id is not None:
+            params["staff_id"] = staff_id
+        data = await self._request("GET", f"/company/{cid}/services", params or None)
+        return _ensure_list(data)
+
+    async def list_book_times(
+        self,
+        date: str,
+        service_ids: list[int],
+        staff_id: int | None = None,
+        company_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        cid = company_id or self._company_id
+        if cid is None:
+            raise IntegrationConfigError("company_id is required to list booking times")
+        params: dict[str, Any] = {"service_ids[]": service_ids, "date": date}
+        if staff_id is not None:
+            params["staff_id"] = staff_id
+        data = await self._request(
+            "GET",
+            f"/book_times/{cid}/{staff_id or 0}/{date}",
+            params,
+        )
+        return _ensure_list(data)
+
+    async def book_record(
+        self,
+        phone: str,
+        fullname: str,
+        email: str | None,
+        appointments: list[dict[str, Any]],
+        company_id: int | None = None,
+    ) -> dict[str, Any]:
+        cid = company_id or self._company_id
+        if cid is None:
+            raise IntegrationConfigError("company_id is required to book a record")
+        body: dict[str, Any] = {
+            "phone": phone,
+            "fullname": fullname,
+            "appointments": appointments,
+        }
+        if email:
+            body["email"] = email
+        data = await self._request("POST", f"/book_record/{cid}", json=body)
+        if isinstance(data, list) and data:
+            return dict(data[0])
+        if isinstance(data, dict):
+            return data
+        raise IntegrationConfigError("YCLIENTS book_record returned unexpected payload")
+
+
+def _parse_retry_after(value: str | None) -> int | None:
+    if not value:
+        return None
+    try:
+        return max(0, int(value))
+    except TypeError, ValueError:
+        return None
+
+
+def _ensure_list(data: Any) -> list[dict[str, Any]]:
+    if data is None:
+        return []
+    if isinstance(data, list):
+        return [dict(item) for item in data if isinstance(item, dict)]
+    return []

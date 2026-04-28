@@ -1,0 +1,15 @@
+#!/bin/bash
+set -e
+
+echo "Waiting for database to be ready..."
+./scripts/wait-for-it.sh ${DATABASE_HOST:-db}:${DATABASE_PORT:-3306} -s -t 60 --strict -- echo "Database is ready"
+
+echo "Running database migrations..."
+alembic upgrade head
+
+echo "Starting application..."
+exec uvicorn \
+    src.main:app \
+    --proxy-headers \
+    --host 0.0.0.0 \
+    --port 8000

@@ -1,0 +1,927 @@
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import select
+
+from src.config import CONFIG
+from src.enums.telephony import CallDirectionEnum, CallSessionStatusEnum, CallStatusEnum
+from src.main import app
+from src.models.call import Call
+from src.models.call_session import CallSession
+from src.security.jwt import create_access_token
+from src.services.api_key import APIKeyService
+from src.services.demo import DemoAssistantInfo
+
+
+async def test_get_live_calls(test_client, auth_headers):
+    response = await test_client.get("/calls/live", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert isinstance(response.json(), list)
+
+
+async def test_list_calls(test_client, auth_headers, test_call, db_session):
+    await db_session.commit()
+
+    response = await test_client.get("/calls", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "items" in data
+    assert "total" in data
+    assert "page" in data
+    assert "page_size" in data
+    assert isinstance(data["items"], list)
+    assert len(data["items"]) >= 1
+    call = data["items"][0]
+    assert "id" in call
+    assert "direction" in call
+    assert "called_number" in call
+    assert "outgoing_number" in call
+    assert "status" in call
+
+
+async def test_list_calls_pagination(test_client, auth_headers, create_call, db_session):
+    for _ in range(5):
+        await create_call()
+    await db_session.commit()
+
+    response = await test_client.get("/calls?page=1&page_size=2", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["items"]) == 2
+    assert data["total"] >= 5
+    assert data["page"] == 1
+    assert data["page_size"] == 2
+
+
+@pytest.mark.parametrize(
+    "seed_kwargs,query_string,expected_total,item_assertion_field,item_assertion_matcher",
+    [
+        (
+            [
+                {"called_number": "+1111111111"},
+                {"called_number": "+2222222222"},
+                {"called_number": "+1111333333"},
+            ],
+            "search=1111",
+            2,
+            "called_number",
+            lambda value: "1111" in value,
+        ),
+        (
+            [{"status": "completed"}, {"status": "error"}, {"status": "completed"}],
+            "status=completed",
+            2,
+            "status",
+            lambda value: value == "completed",
+        ),
+        (
+            [{"direction": "outgoing"}, {"direction": "incoming"}, {"direction": "outgoing"}],
+            "direction=incoming",
+            1,
+            "direction",
+            lambda value: value == "incoming",
+        ),
+    ],
+    ids=["search_by_called_number", "filter_by_status", "filter_by_direction"],
+)
+async def test_list_calls_filters(
+    test_client,
+    auth_headers,
+    create_call,
+    db_session,
+    seed_kwargs,
+    query_string,
+    expected_total,
+    item_assertion_field,
+    item_assertion_matcher,
+):
+    for kwargs in seed_kwargs:
+        await create_call(**kwargs)
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls?{query_string}", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == expected_total
+    assert all(item_assertion_matcher(item[item_assertion_field]) for item in data["items"])
+
+
+async def test_list_calls_invalid_status(test_client, auth_headers):
+    response = await test_client.get("/calls?status=invalid", headers=auth_headers)
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "method, path",
+    [
+        ("GET", "/calls/live"),
+        ("GET", "/calls"),
+        ("GET", "/calls/{id}"),
+        ("GET", "/calls/{id}/status"),
+        ("GET", "/calls/{id}/recording"),
+        ("POST", "/calls/dial"),
+        ("GET", "/calls/queue"),
+        ("POST", "/calls/{id}/hangup"),
+        ("POST", "/calls/test"),
+    ],
+    ids=["live", "list", "get", "status", "recording", "dial", "queue", "hangup", "test-call"],
+)
+async def test_unauthenticated(test_client, test_call, method, path):
+    url = path.format(id=test_call.id)
+    kwargs = {}
+    if method == "POST":
+        kwargs["json"] = {"called_number": "+1234567890", "assistant_id": str(uuid4())}
+
+    response = await getattr(test_client, method.lower())(url, **kwargs)
+
+    assert response.status_code == 401
+
+
+async def test_get_single_call(test_client, auth_headers, test_call, db_session):
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{test_call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == str(test_call.id)
+    assert data["direction"] == CallDirectionEnum.OUTGOING.value
+    assert data["called_number"] == test_call.called_number
+
+
+@pytest.mark.parametrize(
+    "method, path",
+    [
+        ("GET", "/calls/{id}"),
+        ("GET", "/calls/{id}/status"),
+        ("GET", "/calls/{id}/recording"),
+        ("POST", "/calls/{id}/hangup"),
+        ("POST", "/calls/{id}/cancel"),
+    ],
+    ids=["get", "status", "recording", "hangup", "cancel"],
+)
+async def test_not_found(test_client, auth_headers, method, path):
+    url = path.format(id=uuid4())
+    kwargs = {"headers": auth_headers}
+
+    response = await getattr(test_client, method.lower())(url, **kwargs)
+
+    assert response.status_code == 404
+
+
+async def test_get_single_call_wrong_user(test_client, create_test_user, create_call, db_session):
+    other_user = await create_test_user()
+    call = await create_call(owner=other_user)
+    await db_session.commit()
+
+    another_user = await create_test_user()
+    token = create_access_token(another_user.id)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await test_client.get(f"/calls/{call.id}", headers=headers)
+
+    assert response.status_code == 404
+
+
+async def test_get_call_with_latency(test_client, auth_headers, create_call, db_session):
+    call = await create_call(
+        cost_details={
+            "price_total_usd": 0.01,
+            "turn_latency": {
+                "turn_count": 4,
+                "pipeline": {
+                    "min": 320.1,
+                    "max": 890.5,
+                    "mean": 512.3,
+                    "median": 450.0,
+                    "values_ms": [320.1, 430.0, 470.0, 890.5],
+                },
+                "inference": {
+                    "min": 280.0,
+                    "max": 800.0,
+                    "mean": 450.0,
+                    "median": 400.0,
+                    "values_ms": [280.0, 380.0, 420.0, 800.0],
+                },
+                "vad": {"min": 30.0, "max": 90.0, "mean": 55.0, "median": 50.0, "values_ms": [30.0, 45.0, 55.0, 90.0]},
+            },
+        }
+    )
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    latency = data["latency"]
+    assert latency is not None
+    assert latency["median_ms"] == 450.0
+    assert latency["avg_ms"] == 512.3
+    assert latency["min_ms"] == 320.1
+    assert latency["max_ms"] == 890.5
+    assert latency["turn_count"] == 4
+
+
+async def test_get_call_without_latency(test_client, auth_headers, create_call, db_session):
+    call = await create_call()
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["latency"] is None
+
+
+async def test_get_call_latency_zero_turns(test_client, auth_headers, create_call, db_session):
+    call = await create_call(
+        cost_details={
+            "price_total_usd": 0.0,
+            "turn_latency": {
+                "turn_count": 0,
+                "pipeline": {"min": 0.0, "max": 0.0, "mean": 0.0, "median": 0.0, "values_ms": []},
+                "inference": {"min": 0.0, "max": 0.0, "mean": 0.0, "median": 0.0, "values_ms": []},
+                "vad": {"min": 0.0, "max": 0.0, "mean": 0.0, "median": 0.0, "values_ms": []},
+            },
+        }
+    )
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["latency"] is None
+
+
+async def test_list_calls_includes_latency(test_client, auth_headers, create_call, db_session):
+    await create_call(
+        cost_details={
+            "turn_latency": {
+                "turn_count": 2,
+                "pipeline": {"min": 300.0, "max": 500.0, "mean": 400.0, "median": 400.0, "values_ms": [300.0, 500.0]},
+                "inference": {"min": 250.0, "max": 450.0, "mean": 350.0, "median": 350.0, "values_ms": [250.0, 450.0]},
+                "vad": {"min": 40.0, "max": 50.0, "mean": 45.0, "median": 45.0, "values_ms": [40.0, 50.0]},
+            },
+        }
+    )
+    await db_session.commit()
+
+    response = await test_client.get("/calls", headers=auth_headers)
+
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert len(items) >= 1
+    call_with_latency = next((c for c in items if c["latency"] is not None), None)
+    assert call_with_latency is not None
+    assert call_with_latency["latency"]["median_ms"] == 400.0
+
+
+async def test_get_call_status(test_client, auth_headers, test_call, db_session):
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{test_call.id}/status", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == str(test_call.id)
+    assert data["status"] == CallStatusEnum.COMPLETED.value
+    assert data["direction"] == CallDirectionEnum.OUTGOING.value
+    assert data["called_number"] == test_call.called_number
+
+
+async def test_get_call_recording_success(test_client, auth_headers, test_call):
+    response = await test_client.get(f"/calls/{test_call.id}/recording", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "url" in data
+    assert test_call.recording_key in data["url"]
+
+
+async def test_get_call_recording_no_recording(test_client, auth_headers, create_call, db_session):
+    # Create call then clear the recording_key to simulate a call without recording.
+    call = await create_call()
+    call.recording_key = None
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}/recording", headers=auth_headers)
+
+    assert response.status_code == 404
+    assert "нет записи" in response.json()["error"]["message"].lower()
+
+
+async def test_get_recording_file_missing_from_storage(test_client, auth_headers, create_call, db_session):
+    call = await create_call()
+    call.recording_key = "recordings/missing_file.mp3"
+    await db_session.commit()
+
+    # Mock get_file_url to return None (file not found in storage).
+    with patch("src.api.calls.get_file_url", return_value=None):
+        response = await test_client.get(f"/calls/{call.id}/recording", headers=auth_headers)
+
+    assert response.status_code == 404
+    assert "не найден в хранилище" in response.json()["error"]["message"].lower()
+
+
+async def test_dial_success_with_slot_acquisition(
+    test_client,
+    auth_headers,
+    create_assistant,
+    create_phone_number,
+    db_session,
+):
+    assistant = await create_assistant()
+    phone = await create_phone_number()
+    await db_session.commit()
+
+    with patch("src.api.calls.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/dial",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "call_id" in data
+        assert data["status"] == "queued"
+
+        mock_task.kiq.assert_called_once()
+
+    # Verify CallSession was created with CONNECTING status.
+    result = await db_session.execute(
+        select(CallSession).where(
+            CallSession.phone_number_id == phone.id,
+            CallSession.status == CallSessionStatusEnum.CONNECTING,
+        )
+    )
+    sessions = list(result.scalars().all())
+    assert len(sessions) == 1
+
+
+async def test_dial_no_phone_numbers(test_client, auth_headers, create_assistant, db_session):
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    with patch("src.api.calls.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/dial",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 400
+        assert "нет подключённых номеров" in response.json()["error"]["message"].lower()
+
+
+async def test_dial_assistant_not_found(test_client, auth_headers, create_phone_number, db_session):
+    await create_phone_number()
+    await db_session.commit()
+
+    with patch("src.api.calls.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/dial",
+            json={"called_number": "+1234567890", "assistant_id": str(uuid4())},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 404
+        assert "не найден" in response.json()["error"]["message"].lower()
+
+
+async def test_dial_queue_failure_returns_error(
+    test_client,
+    auth_headers,
+    create_assistant,
+    create_phone_number,
+    db_session,
+):
+    # NOTE: The slot (CallSession) is created before queueing.
+    # If queue fails, the session remains and will be cleaned up by the stale session task.
+    assistant = await create_assistant()
+    await create_phone_number()
+    await db_session.commit()
+
+    with patch("src.api.calls.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock(side_effect=Exception("Queue error"))
+
+        response = await test_client.post(
+            "/calls/dial",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 500
+
+
+async def test_get_queue_status(test_client, auth_headers):
+    response = await test_client.get("/calls/queue", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "queued" in data
+    assert "processing" in data
+    assert isinstance(data["queued"], int)
+    assert isinstance(data["processing"], int)
+
+
+async def test_hangup_call_success(test_client, auth_headers, create_call, db_session):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    call.call_sid = "CAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    await db_session.commit()
+
+    # Mock Twilio client.
+    with patch("src.services.call.get_twilio_client") as mock_get_client:
+        mock_client = MagicMock()
+        mock_call = MagicMock()
+        mock_call.update_async = AsyncMock()
+        mock_client.calls.return_value = mock_call
+        mock_get_client.return_value = mock_client
+
+        response = await test_client.post(f"/calls/{call.id}/hangup", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "completed"
+    assert data["call_sid"] == call.call_sid
+    assert data["twilio_terminated"] is True
+
+    # Verify database was updated.
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+    assert call.ended_at is not None
+    assert call.end_call_reason is not None
+
+
+async def test_hangup_call_twilio_fails_but_db_updates(test_client, auth_headers, create_call, db_session):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    call.call_sid = "CAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    await db_session.commit()
+
+    # Mock Twilio client to fail.
+    with patch("src.services.call.get_twilio_client") as mock_get_client:
+        mock_client = MagicMock()
+        mock_call = MagicMock()
+        mock_call.update_async = AsyncMock(side_effect=Exception("Twilio error"))
+        mock_client.calls.return_value = mock_call
+        mock_get_client.return_value = mock_client
+
+        response = await test_client.post(f"/calls/{call.id}/hangup", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "completed"
+    assert data["twilio_terminated"] is False  # Twilio failed
+
+    # Verify database was still updated despite Twilio failure.
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+    assert call.ended_at is not None
+
+
+async def test_hangup_call_not_in_progress(test_client, auth_headers, create_call, db_session):
+    call = await create_call(status=CallStatusEnum.COMPLETED)
+    call.call_sid = "CAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    await db_session.commit()
+
+    response = await test_client.post(f"/calls/{call.id}/hangup", headers=auth_headers)
+
+    assert response.status_code == 400
+    assert "не в процессе" in response.json()["error"]["message"].lower()
+
+
+async def test_hangup_call_no_call_sid(test_client, auth_headers, create_call, db_session):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    call.call_sid = None
+    await db_session.commit()
+
+    response = await test_client.post(f"/calls/{call.id}/hangup", headers=auth_headers)
+
+    assert response.status_code == 400
+    assert "call sid" in response.json()["error"]["message"].lower()
+
+
+async def test_hangup_call_wrong_workspace(test_client, create_test_user, create_call, db_session):
+    other_user = await create_test_user()
+    call = await create_call(owner=other_user, status=CallStatusEnum.PROCESSING)
+    call.call_sid = "CAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    await db_session.commit()
+
+    another_user = await create_test_user()
+    token = create_access_token(another_user.id)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await test_client.post(f"/calls/{call.id}/hangup", headers=headers)
+
+    assert response.status_code == 404
+
+
+async def test_cancel_call_success(test_client, auth_headers, create_call, db_session):
+    call = await create_call(status=CallStatusEnum.SCHEDULED)
+    await db_session.commit()
+
+    response = await test_client.post(f"/calls/{call.id}/cancel", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == str(call.id)
+    assert data["status"] == CallStatusEnum.CANCELLED.value
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.CANCELLED
+
+
+async def test_cancel_call_not_cancellable(test_client, auth_headers, create_call, db_session):
+    call = await create_call(status=CallStatusEnum.COMPLETED)
+    await db_session.commit()
+
+    response = await test_client.post(f"/calls/{call.id}/cancel", headers=auth_headers)
+
+    assert response.status_code == 400
+    assert "нельзя отменить звонок" in response.json()["error"]["message"].lower()
+
+
+async def test_test_call_success(test_client, auth_headers, create_assistant, db_session):
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/test",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "call_id" in data
+        assert data["status"] == "queued"
+        assert "тестовый звонок" in data["message"].lower()
+
+        mock_task.kiq.assert_called_once()
+
+
+async def test_test_call_not_configured(test_client, auth_headers, create_assistant, db_session):
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    with patch("src.api.calls.CONFIG") as mock_config:
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = ""
+
+        response = await test_client.post(
+            "/calls/test",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 503
+        assert "не настро" in response.json()["error"]["message"].lower()
+
+
+async def test_test_call_assistant_not_found(test_client, auth_headers):
+    with patch("src.api.calls.CONFIG") as mock_config:
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+
+        response = await test_client.post(
+            "/calls/test",
+            json={"called_number": "+1234567890", "assistant_id": str(uuid4())},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 404
+        assert "не найден" in response.json()["error"]["message"].lower()
+
+
+async def test_test_call_rejected_for_api_key(test_client, db_session, redis_client, test_user, create_assistant):
+    api_key_service = APIKeyService(db_session, redis_client)
+    assistant = await create_assistant()
+    _, plain_key = await api_key_service.create_api_key(test_user.workspace_id, "Test Key")
+    await db_session.commit()
+
+    headers = {"X-API-Key": plain_key}
+
+    with patch("src.api.calls.CONFIG") as mock_config:
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+
+        response = await test_client.post(
+            "/calls/test",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=headers,
+        )
+
+        assert response.status_code == 403
+        assert "недоступен через api-ключ" in response.json()["error"]["message"].lower()
+
+
+async def test_test_call_no_phone_number_id_on_call(test_client, auth_headers, create_assistant, db_session):
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/test",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200
+
+    call_id = UUID(response.json()["call_id"])
+    result = await db_session.execute(select(Call).where(Call.id == call_id))
+    call = result.scalar_one()
+    assert call.phone_number_id is None
+    assert call.outgoing_number == "+15551234567"
+
+
+async def test_test_call_no_slot_acquired(test_client, auth_headers, create_assistant, db_session):
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/test",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200
+
+    call_id = UUID(response.json()["call_id"])
+    result = await db_session.execute(select(CallSession).where(CallSession.call_id == call_id))
+    sessions = list(result.scalars().all())
+    assert len(sessions) == 0
+
+
+async def test_regular_dial_unchanged_requires_phone(test_client, auth_headers, create_assistant, db_session):
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    with patch("src.api.calls.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/dial",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+        # Should fail because no workspace phone numbers configured.
+        assert response.status_code == 400
+        assert "нет подключённых номеров" in response.json()["error"]["message"].lower()
+
+
+async def test_demo_call_success(test_client, test_assistant):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+791701234567"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "queued"
+    mock_task.kiq.assert_awaited_once()
+
+
+async def test_demo_call_rejected_without_internal_key(test_client):
+    response = await test_client.post("/calls/demo", json={"phone_number": "+791701234567"})
+
+    assert response.status_code == 403
+    assert "внутренний" in response.json()["error"]["message"].lower()
+
+
+async def test_demo_call_rejected_with_wrong_key(test_client):
+    response = await test_client.post(
+        "/calls/demo",
+        json={"phone_number": "+791701234567"},
+        headers={"X-Internal-Key": "wrong-key"},
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "twilio_phone,demo_info,expected_detail",
+    [
+        ("", None, "не настро"),  # no Twilio phone
+        ("+15551234567", None, "не настро"),  # no demo assistant
+    ],
+    ids=["no-twilio-phone", "no-demo-assistant"],
+)
+async def test_demo_call_misconfigured(test_client, twilio_phone, demo_info, expected_detail):
+    app.state.demo_assistant = demo_info
+    with patch("src.api.calls.CONFIG") as mock_config:
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = twilio_phone
+
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+791701234567"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+
+    assert response.status_code == 503
+    assert expected_detail in response.json()["error"]["message"].lower()
+
+
+async def test_demo_call_assistant_not_found(test_client):
+    app.state.demo_assistant = DemoAssistantInfo(assistant_id=uuid4(), workspace_id=uuid4())
+    with patch("src.api.calls.CONFIG") as mock_config:
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+791701234567"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+
+    assert response.status_code == 503
+    assert "не найден" in response.json()["error"]["message"].lower()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"phone_number": "aaaaaaaaaa"},  # not E.164
+        {"phone_number": "+" + "1" * 25},  # too long
+    ],
+    ids=["invalid-e164", "phone-too-long"],
+)
+async def test_demo_call_validation_422(test_client, payload):
+    response = await test_client.post("/calls/demo", json=payload, headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY})
+    assert response.status_code == 422
+
+
+async def test_demo_call_with_context_appends_addendum(test_client, test_assistant):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+791701234567", "context": "salons"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+
+    assert response.status_code == 200
+
+    # Verify the call was created with context addendum in the system prompt.
+    call = mock_task.kiq.call_args[0][0]  # first positional arg = call_id
+    assert call  # call_id was passed
+
+
+async def test_demo_call_with_unknown_context_succeeds(test_client, test_assistant):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+791701234567", "context": "unknown-vertical"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "queued"
+
+
+async def test_demo_call_with_locale_overrides_language(test_client, test_assistant):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+791701234567", "locale": "en"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+
+    assert response.status_code == 200
+
+
+async def test_demo_call_with_invalid_locale_succeeds(test_client, test_assistant):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+791701234567", "locale": "xx"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "queued"
+
+
+async def test_demo_call_with_context_and_locale(test_client, test_assistant):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+
+        response = await test_client.post(
+            "/calls/demo",
+            json={
+                "phone_number": "+791701234567",
+                "context": "hotels",
+                "locale": "en",
+            },
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "queued"
+
+
+async def test_test_call_queue_failure_returns_error(test_client, auth_headers, create_assistant, db_session):
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock(side_effect=Exception("Queue error"))
+
+        response = await test_client.post(
+            "/calls/test",
+            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 500

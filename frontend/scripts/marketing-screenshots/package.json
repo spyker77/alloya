@@ -1,0 +1,13 @@
+{
+	"name": "alloya-marketing-screenshots",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "Local-only tool for capturing marketing dashboard screenshots. Isolated from the main frontend package so its native deps (Playwright + Chromium) don't pollute the production lockfile or the Docker build.",
+	"scripts": {
+		"capture": "node capture.mjs"
+	},
+	"dependencies": {
+		"playwright": "^1.59.1"
+	}
+}

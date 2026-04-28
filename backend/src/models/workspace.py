@@ -1,0 +1,146 @@
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
+from src.models._base import AbstractBase
+
+
+class Workspace(AbstractBase):
+    __tablename__ = "workspaces"
+
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    # Country drives payment provider, tax-ID schema, default currency,
+    # and the compliance-law citation. Defaults to RU because the launch
+    # market is Russia; new workspaces in BY / KZ set this at creation
+    # time. Once set the field rarely changes — see CountryCodeEnum docstring.
+    country_code: Mapped[CountryCodeEnum] = mapped_column(
+        Enum(CountryCodeEnum, native_enum=False),
+        nullable=False,
+        default=CountryCodeEnum.RU,
+        server_default=CountryCodeEnum.RU.value,
+    )
+    billing_currency: Mapped[CurrencyEnum] = mapped_column(
+        Enum(CurrencyEnum, native_enum=False),
+        nullable=False,
+        default=CurrencyEnum.RUB,
+    )
+
+    # lazy="raise" prevents accidental implicit loads in async sessions.
+    users: Mapped[list["User"]] = relationship("User", back_populates="workspace", lazy="raise")
+    assistants: Mapped[list["Assistant"]] = relationship(
+        "Assistant",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    calls: Mapped[list["Call"]] = relationship(
+        "Call",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    api_keys: Mapped[list["APIKey"]] = relationship(
+        "APIKey",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    invites: Mapped[list["WorkspaceInvite"]] = relationship(
+        "WorkspaceInvite",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    phone_numbers: Mapped[list["PhoneNumber"]] = relationship(
+        "PhoneNumber",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    knowledge_documents: Mapped[list["KnowledgeDocument"]] = relationship(
+        "KnowledgeDocument",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    website_sources: Mapped[list["WebsiteSource"]] = relationship(
+        "WebsiteSource",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    campaigns: Mapped[list["Campaign"]] = relationship(
+        "Campaign",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    subscription: Mapped["Subscription | None"] = relationship(
+        "Subscription",
+        back_populates="workspace",
+        uselist=False,
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    payment_methods: Mapped[list["PaymentMethod"]] = relationship(
+        "PaymentMethod",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    payments: Mapped[list["Payment"]] = relationship(
+        "Payment",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    invoices: Mapped[list["Invoice"]] = relationship(
+        "Invoice",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    legal_entity_profile: Mapped["LegalEntityProfile | None"] = relationship(
+        "LegalEntityProfile",
+        back_populates="workspace",
+        uselist=False,
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+    integration_connections: Mapped[list["IntegrationConnection"]] = relationship(
+        "IntegrationConnection",
+        back_populates="workspace",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+
+
+class WorkspaceInvite(AbstractBase):
+    __tablename__ = "workspace_invites"
+
+    code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    role: Mapped[WorkspaceRoleEnum] = mapped_column(
+        Enum(WorkspaceRoleEnum, native_enum=False),
+        nullable=False,
+        default=WorkspaceRoleEnum.MEMBER,
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    max_uses: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uses: Mapped[int] = mapped_column(Integer, default=0)
+
+    workspace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_by_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="invites", lazy="raise")
+    created_by: Mapped["User | None"] = relationship("User", lazy="raise")

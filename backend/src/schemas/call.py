@@ -1,0 +1,195 @@
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VadModeEnum, VoiceEnum
+from src.enums.common import CurrencyEnum, LanguageEnum
+from src.enums.telephony import (
+    AnsweredByEnum,
+    CallDirectionEnum,
+    CallOutcomeEnum,
+    CallStatusEnum,
+    EndCallReasonEnum,
+    SentimentEnum,
+    SpeakerEnum,
+    VoicemailActionEnum,
+)
+
+
+class AssistantConfig(BaseModel):
+    workspace_id: UUID
+    name: str
+    description: str | None = None
+    system_prompt: str
+    language: LanguageEnum
+    voice: VoiceEnum
+    llm_model: str
+    temperature: float = 0.8
+    vad_mode: VadModeEnum = VadModeEnum.MEDIUM
+    silence_timeout_seconds: int = 30
+    max_duration_seconds: int = 300
+    enabled_builtin_tools: list[str] = Field(default_factory=list)
+    first_message_mode: FirstMessageModeEnum = FirstMessageModeEnum.USER_SPEAKS_FIRST
+    first_message: str | None = None
+    tools: list[dict] = Field(default_factory=list)
+    voicemail_detection: bool = False
+    voicemail_action: VoicemailActionEnum = VoicemailActionEnum.HANGUP
+    voicemail_message: str | None = None
+    recording_enabled: bool = True
+    recording_consent_message: str | None = None
+    role_type: AgentRoleEnum = AgentRoleEnum.CUSTOM
+    transcript_email_recipients: list[str] = Field(default_factory=list)
+    forward_phone_number: str | None = None
+    auto_retry_enabled: bool = False
+    auto_retry_max_attempts: int = 3
+    auto_retry_delay_minutes: int = 60
+    self_improve_enabled: bool = False
+    # None = no allowlist (all ACTIVE connections allowed); empty list = deny all.
+    enabled_integration_connection_ids: list[UUID] | None = None
+
+
+class CallMessage(BaseModel):
+    speaker: SpeakerEnum
+    message: str
+    time: str
+
+
+class LiveCallMessage(BaseModel):
+    speaker: SpeakerEnum
+    message: str
+
+
+class LiveCallData(BaseModel):
+    call_id: str
+    workspace_id: str
+    called_number: str
+    outgoing_number: str
+    direction: CallDirectionEnum
+    assistant_id: str | None
+    started_at: str
+    status: str
+    messages: list[LiveCallMessage]
+
+
+class MoodPointResponse(BaseModel):
+    score: float
+    caller_turn_index: int
+
+
+class MessageResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    speaker: SpeakerEnum
+    content: str
+    sequence: int
+    created_at: datetime
+    audio_offset_ms: int | None
+
+
+class CallStatusResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    status: CallStatusEnum
+    direction: CallDirectionEnum
+    called_number: str
+    outgoing_number: str
+    started_at: datetime | None
+    ended_at: datetime | None
+    end_call_reason: EndCallReasonEnum | None
+    duration: int | None
+    billed_cost: int | None
+    messages: list[MessageResponse]
+    error: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class QueueStatus(BaseModel):
+    total_calls: int
+    queued: int
+    processing: int
+    completed: int
+    error: int
+    active_calls: list[UUID]
+
+
+class LatencyResponse(BaseModel):
+    median_ms: float
+    avg_ms: float
+    min_ms: float
+    max_ms: float
+    turn_count: int
+
+
+class CallResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    direction: CallDirectionEnum
+    called_number: str
+    outgoing_number: str
+    answered_by: AnsweredByEnum | None
+    status: CallStatusEnum
+    call_sid: str | None
+    scheduled_at: datetime | None
+    started_at: datetime | None
+    ended_at: datetime | None
+    end_call_reason: EndCallReasonEnum | None
+    summary: str | None
+    sentiment: SentimentEnum | None
+    sentiment_score: float | None
+    mood_curve: list[MoodPointResponse] | None
+    outcome: CallOutcomeEnum | None
+    outcome_summary: str | None
+    outcome_extracted_data: dict | None
+    recording_peaks: list[float] | None
+    recording_duration: float | None
+    duration: int
+    billed_cost: int | None
+    currency: CurrencyEnum
+    # Raw turn-latency JSONB excluded from serialization; only the `latency` computed field below is emitted.
+    cost_details: dict | None = Field(default=None, exclude=True)
+    messages: list[MessageResponse]
+    error: str | None
+    assistant_id: UUID | None
+    assistant_config: AssistantConfig | None
+    created_at: datetime
+    updated_at: datetime
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def latency(self) -> LatencyResponse | None:
+        if not self.cost_details:
+            return None
+        tl = self.cost_details.get("turn_latency")
+        if not tl or not tl.get("turn_count"):
+            return None
+        pipeline = tl.get("pipeline")
+        if not pipeline:
+            return None
+        return LatencyResponse(
+            median_ms=pipeline["median"],
+            avg_ms=pipeline["mean"],
+            min_ms=pipeline["min"],
+            max_ms=pipeline["max"],
+            turn_count=tl["turn_count"],
+        )
+
+
+class CallListResponse(BaseModel):
+    items: list[CallResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class RecordingResponse(BaseModel):
+    url: str
+
+
+class HangupResponse(BaseModel):
+    status: CallStatusEnum
+    call_sid: str
+    twilio_terminated: bool

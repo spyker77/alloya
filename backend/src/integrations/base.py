@@ -1,0 +1,88 @@
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+from uuid import UUID
+
+from src.ai.tool_definitions import ToolDefinition
+from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
+
+FieldKind = Literal["text", "secret", "url"]
+
+
+@dataclass(frozen=True)
+class AuthField:
+    key: str
+    label_i18n_key: str
+    kind: FieldKind = "text"
+    placeholder: str = ""
+    help_i18n_key: str | None = None
+    required: bool = True
+
+
+@dataclass(frozen=True)
+class AuthMethod:
+    type: IntegrationAuthTypeEnum
+    fields: tuple[AuthField, ...]
+
+
+@dataclass(frozen=True)
+class ConnectResult:
+    external_account_id: str
+    external_account_name: str | None = None
+    config: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class IntegrationContext:
+    workspace_id: UUID
+    connection_id: UUID
+    provider: IntegrationProviderEnum
+    display_name: str
+    config: dict[str, Any]
+    credentials: dict[str, Any]
+
+
+Validator = Callable[[dict[str, Any]], Awaitable[ConnectResult]]
+Executor = Callable[[IntegrationContext, str, dict[str, Any]], Awaitable[str]]
+
+
+@dataclass(frozen=True)
+class ProviderSpec:
+    provider: IntegrationProviderEnum
+    name_i18n_key: str
+    description_i18n_key: str
+    auth_method: AuthMethod
+    tool_prefix: str
+    tools: tuple[ToolDefinition, ...]
+    validator: Validator
+    executor: Executor
+
+
+# Client methods MUST translate every external error into one of these — never raise raw httpx.
+# Dispatcher uses these to decide what to tell the LLM and whether to flip connection status.
+
+
+class IntegrationError(Exception):
+    pass
+
+
+class IntegrationAuthError(IntegrationError):
+    pass
+
+
+class IntegrationRateLimitError(IntegrationError):
+    def __init__(self, message: str = "rate limited", retry_after_seconds: int | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class IntegrationConfigError(IntegrationError):
+    pass
+
+
+class IntegrationTransientError(IntegrationError):
+    pass
+
+
+class IntegrationNotFoundError(IntegrationError):
+    pass

@@ -1,0 +1,64 @@
+import { describe, it, expect } from 'vitest';
+import { getStatusBadgeVariant, CallStatus, StatusBadgeVariant, validateCron } from '$lib/constants';
+
+describe('getStatusBadgeVariant', () => {
+	it.each([
+		[CallStatus.SCHEDULED, 'secondary'],
+		[CallStatus.QUEUED, 'warning'],
+		[CallStatus.PROCESSING, 'warning'],
+		[CallStatus.COMPLETED, 'success'],
+		[CallStatus.CANCELLED, 'outline'],
+		[CallStatus.ERROR, 'destructive']
+	] as const)('returns %s → %s', (status, expected) => {
+		expect(getStatusBadgeVariant(status)).toBe(expected);
+	});
+
+	it.each(['unknown', 'invalid_status', ''])('returns secondary fallback for %j', (input) => {
+		expect(getStatusBadgeVariant(input)).toBe('secondary');
+	});
+
+	it('matches exact case only (lowercase enum vs uppercase string)', () => {
+		expect(getStatusBadgeVariant('completed')).toBe('success');
+		expect(getStatusBadgeVariant('COMPLETED')).toBe('secondary');
+	});
+});
+
+describe('StatusBadgeVariant mapping', () => {
+	it('covers every CallStatus value with a valid variant', () => {
+		const validVariants = ['success', 'warning', 'destructive', 'secondary', 'outline'];
+		for (const status of Object.values(CallStatus)) {
+			expect(StatusBadgeVariant[status]).toBeDefined();
+			expect(validVariants).toContain(StatusBadgeVariant[status]);
+		}
+	});
+});
+
+describe('CallStatus enum', () => {
+	it.each([
+		['SCHEDULED', 'scheduled'],
+		['QUEUED', 'queued'],
+		['PROCESSING', 'processing'],
+		['COMPLETED', 'completed'],
+		['CANCELLED', 'cancelled'],
+		['ERROR', 'error']
+	])('CallStatus.%s === %j', (key, value) => {
+		expect(CallStatus[key as keyof typeof CallStatus]).toBe(value);
+	});
+});
+
+describe('validateCron', () => {
+	it.each([
+		['0 9 * * 1', true, 'every Monday at 9am'],
+		['*/5 * * * *', true, 'every 5 minutes'],
+		['0 0 1 1 *', true, 'Jan 1 midnight'],
+		['0  9  *  *  1', true, 'multiple inner spaces'],
+		['  0 9 * * 1  ', true, 'leading/trailing whitespace'],
+		['', false, 'empty string'],
+		['   ', false, 'whitespace-only'],
+		['0 9 * *', false, 'too few parts (4)'],
+		['* *', false, 'too few parts (2)'],
+		['0 9 * * 1 2024', false, 'too many parts (6)']
+	])('validateCron(%j) → %s (%s)', (input, expected) => {
+		expect(validateCron(input)).toBe(expected);
+	});
+});

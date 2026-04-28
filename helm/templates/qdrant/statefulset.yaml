@@ -1,0 +1,82 @@
+{{- if .Values.qdrant.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-qdrant
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vector-store
+spec:
+  serviceName: {{ .Release.Name }}-qdrant
+  replicas: {{ .Values.qdrant.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: vector-store
+  template:
+    metadata:
+      labels:
+        {{- include "alloya.labels" . | nindent 8 }}
+        app.kubernetes.io/component: vector-store
+    spec:
+      securityContext:
+        # Qdrant image runs as UID 1000 since v1.10.
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: qdrant
+          image: {{ .Values.qdrant.image }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "alloya.infraContainerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.qdrant.httpPort }}
+            - name: grpc
+              containerPort: {{ .Values.qdrant.grpcPort }}
+          volumeMounts:
+            - name: data
+              mountPath: /qdrant/storage
+            # Qdrant writes to ./snapshots relative to its workdir (/qdrant).
+            # Under non-root UID 1000 + fsGroup 1000 the image's baked-in
+            # /qdrant/snapshots/ isn't writable — mount an emptyDir over it.
+            - name: snapshots
+              mountPath: /qdrant/snapshots
+          resources:
+            {{- toYaml .Values.qdrant.resources | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 15
+      volumes:
+        - name: snapshots
+          emptyDir: {}
+        {{- if not .Values.qdrant.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+  {{- if .Values.qdrant.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.qdrant.persistence.size }}
+  {{- end }}
+{{- end }}

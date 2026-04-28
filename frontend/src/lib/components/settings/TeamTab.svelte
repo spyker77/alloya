@@ -1,0 +1,592 @@
+<script lang="ts">
+	import * as m from '$lib/i18n/messages';
+	import { workspaceRoleLabel } from '$lib/i18n/lookups.js';
+	import {
+		createInvite,
+		deleteInvite,
+		listInvites,
+		listWorkspaceMembers,
+		removeMember,
+		updateMemberRole
+	} from '$lib/api/generated';
+	import type {
+		WorkspaceMemberResponse as WorkspaceMember,
+		InviteResponse as WorkspaceInvite,
+		WorkspaceRoleEnum as WorkspaceRole
+	} from '$lib/api/generated';
+	import { toast } from 'svelte-sonner';
+	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
+	import { Select } from '$lib/components/ui/select';
+	import { Badge } from '$lib/components/ui/badge';
+	import { Spinner } from '$lib/components/ui/spinner';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import { Dialog } from '$lib/components/ui/dialog';
+	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { formatDate, getErrorMessage } from '$lib/utils';
+	import { Users, UserPlus, Plus, Check, Copy } from 'lucide-svelte';
+
+	// Props
+	let {
+		currentUser,
+		isOwner,
+		isAdmin
+	}: {
+		currentUser: {
+			id: string;
+			email: string;
+			workspace_role: string;
+			test_call_number: string | null | undefined;
+		} | null;
+		isOwner: boolean;
+		isAdmin: boolean;
+	} = $props();
+
+	// Team sub-section state
+	type TeamSection = 'members' | 'invites';
+	let activeTeamSection = $state<TeamSection>('members');
+
+	// Members state
+	let members = $state<WorkspaceMember[]>([]);
+	let isLoadingMembers = $state(false);
+	let hasLoadedMembers = $state(false);
+	let memberActionInProgress = $state<string | null>(null);
+
+	// Remove member confirmation dialog state
+	let showRemoveMemberDialog = $state(false);
+	let pendingRemoveMemberId = $state<string | null>(null);
+	let pendingRemoveMemberEmail = $state('');
+
+	// Invites state
+	let invites = $state<WorkspaceInvite[]>([]);
+	let isLoadingInvites = $state(false);
+	let hasLoadedInvites = $state(false);
+	let showCreateInvite = $state(false);
+	let newInviteRole = $state<WorkspaceRole>('member');
+	let newInviteExpiry = $state(7);
+	let newInviteMaxUses = $state<number | null>(null);
+	let newInviteEmail = $state('');
+	let isCreatingInvite = $state(false);
+	let inviteActionInProgress = $state<string | null>(null);
+	let lastCreatedInviteCode = $state<string | null>(null);
+
+	// Select options
+	const roleOptions = $derived([
+		{ value: 'owner', label: m.settings_role_owner() },
+		{ value: 'admin', label: m.settings_role_admin() },
+		{ value: 'member', label: m.settings_role_member() },
+		{ value: 'viewer', label: m.settings_role_viewer() }
+	]);
+	const inviteRoleOptions = $derived([
+		{ value: 'member', label: m.settings_role_member() },
+		{ value: 'admin', label: m.settings_role_admin() },
+		{ value: 'viewer', label: m.settings_role_viewer() }
+	]);
+	const inviteExpiryOptions = $derived([
+		{ value: '1', label: `1 ${m.settings_day()}` },
+		{ value: '7', label: `7 ${m.time_days()}` },
+		{ value: '30', label: `30 ${m.time_days()}` }
+	]);
+
+	// Load data based on active section
+	$effect(() => {
+		if (activeTeamSection === 'members' && !hasLoadedMembers && !isLoadingMembers) {
+			loadMembers();
+		} else if (activeTeamSection === 'invites' && !hasLoadedInvites && !isLoadingInvites) {
+			loadInvites();
+		}
+	});
+
+	async function loadMembers() {
+		if (isLoadingMembers) return;
+		isLoadingMembers = true;
+		try {
+			members = await listWorkspaceMembers({ throwOnError: true });
+		} catch (err) {
+			console.error('Failed to load members:', err);
+			toast.error(m.errors_loadingdata());
+		} finally {
+			isLoadingMembers = false;
+			hasLoadedMembers = true;
+		}
+	}
+
+	async function loadInvites() {
+		if (isLoadingInvites) return;
+		isLoadingInvites = true;
+		try {
+			invites = await listInvites({ throwOnError: true });
+		} catch (err) {
+			console.error('Failed to load invites:', err);
+			toast.error(m.errors_loadingdata());
+		} finally {
+			isLoadingInvites = false;
+			hasLoadedInvites = true;
+		}
+	}
+
+	async function handleUpdateMemberRole(memberId: string, newRole: WorkspaceRole) {
+		memberActionInProgress = memberId;
+		try {
+			await updateMemberRole({
+				path: { user_id: memberId },
+				body: { role: newRole },
+				throwOnError: true
+			});
+			await loadMembers();
+			toast.success(m.settings_memberroleupdated());
+		} catch (err) {
+			toast.error(getErrorMessage(err, m.errors_generic()));
+		} finally {
+			memberActionInProgress = null;
+		}
+	}
+
+	function handleRemoveMember(memberId: string, memberEmail: string) {
+		pendingRemoveMemberId = memberId;
+		pendingRemoveMemberEmail = memberEmail;
+		showRemoveMemberDialog = true;
+	}
+
+	async function confirmRemoveMember() {
+		if (!pendingRemoveMemberId) return;
+		const memberId = pendingRemoveMemberId;
+		showRemoveMemberDialog = false;
+		pendingRemoveMemberId = null;
+		pendingRemoveMemberEmail = '';
+		memberActionInProgress = memberId;
+		try {
+			await removeMember({ path: { user_id: memberId }, throwOnError: true });
+			await loadMembers();
+			toast.success(m.settings_memberremoved());
+		} catch (err) {
+			toast.error(getErrorMessage(err, m.errors_generic()));
+		} finally {
+			memberActionInProgress = null;
+		}
+	}
+
+	async function handleCreateInvite(e: SubmitEvent) {
+		e.preventDefault();
+		isCreatingInvite = true;
+
+		try {
+			const emailToSend = newInviteEmail.trim() || null;
+			const invite = await createInvite({
+				body: {
+					role: newInviteRole,
+					expires_in_days: newInviteExpiry,
+					max_uses: newInviteMaxUses,
+					email: emailToSend
+				},
+				throwOnError: true
+			});
+			invites = [...invites, invite];
+			lastCreatedInviteCode = invite.code;
+
+			// Reset form
+			newInviteRole = 'member';
+			newInviteExpiry = 7;
+			newInviteMaxUses = null;
+			newInviteEmail = '';
+
+			// Show appropriate success message
+			if (emailToSend) {
+				toast.success(m.settings_invitesenttoemail({ email: emailToSend }));
+			} else {
+				toast.success(m.settings_invitecreated());
+			}
+		} catch (err) {
+			toast.error(getErrorMessage(err, m.errors_generic()));
+		} finally {
+			isCreatingInvite = false;
+		}
+	}
+
+	async function handleDeleteInvite(inviteId: string) {
+		inviteActionInProgress = inviteId;
+		try {
+			await deleteInvite({ path: { invite_id: inviteId }, throwOnError: true });
+			invites = invites.filter((i) => i.id !== inviteId);
+			toast.success(m.settings_invitedeleted());
+		} catch (err) {
+			toast.error(getErrorMessage(err, m.errors_generic()));
+		} finally {
+			inviteActionInProgress = null;
+		}
+	}
+
+	function copyInviteLink(code: string) {
+		const link = `${window.location.origin}/join?invite=${code}`;
+		navigator.clipboard.writeText(link);
+		toast.success(m.toasts_copied());
+	}
+
+	function getRoleBadgeVariant(role: string): 'default' | 'secondary' | 'outline' | 'destructive' {
+		switch (role) {
+			case 'owner':
+				return 'default';
+			case 'admin':
+				return 'secondary';
+			default:
+				return 'outline';
+		}
+	}
+</script>
+
+<div class="space-y-6">
+	<!-- Team Sub-tabs -->
+	<SegmentedControl
+		segments={[
+			{ id: 'members', label: m.settings_members(), icon: Users },
+			...(isAdmin ? [{ id: 'invites', label: m.settings_invites(), icon: UserPlus }] : [])
+		]}
+		value={activeTeamSection}
+		onchange={(id) => (activeTeamSection = id as TeamSection)}
+		class="w-fit"
+	/>
+
+	<!-- Members Section -->
+	{#if activeTeamSection === 'members'}
+		<Card>
+			<CardHeader>
+				<CardTitle>{m.settings_teammembers()}</CardTitle>
+				<CardDescription>{m.settings_teammembersdesc({ count: members.length })}</CardDescription>
+			</CardHeader>
+			<CardContent>
+				{#if isLoadingMembers}
+					<div class="flex items-center justify-center py-12">
+						<Spinner size="lg" />
+					</div>
+				{:else if members.length === 0}
+					<div class="text-muted-foreground py-12 text-center">
+						<Users class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
+						<p>{m.settings_nomembers()}</p>
+					</div>
+				{:else}
+					{#snippet memberActionControls(member: WorkspaceMember, selectClass: string)}
+						<Select
+							value={member.workspace_role}
+							options={roleOptions}
+							disabled={memberActionInProgress === member.id}
+							onchange={(v) => handleUpdateMemberRole(member.id, v as WorkspaceRole)}
+							class={selectClass}
+						/>
+						<Button
+							variant="destructive"
+							size="sm"
+							disabled={memberActionInProgress === member.id}
+							onclick={() => handleRemoveMember(member.id, member.email)}
+						>
+							{#if memberActionInProgress === member.id}
+								<Spinner size="sm" />
+							{:else}
+								{m.settings_remove()}
+							{/if}
+						</Button>
+					{/snippet}
+
+					<!-- Mobile card view -->
+					<div class="grid gap-3 md:hidden">
+						{#each members as member (member.id)}
+							{@const isCurrentUser = member.id === currentUser?.id}
+							<Card>
+								<CardContent class="p-4">
+									<div class="flex items-start justify-between gap-3">
+										<div class="min-w-0 flex-1">
+											<p class="truncate font-medium">{member.email}</p>
+											<div class="mt-1 flex flex-wrap items-center gap-2">
+												<Badge variant={getRoleBadgeVariant(member.workspace_role)}>
+													{workspaceRoleLabel(member.workspace_role)}
+												</Badge>
+												{#if isCurrentUser}
+													<Badge variant="outline">{m.settings_you()}</Badge>
+												{/if}
+											</div>
+											<p class="text-muted-foreground mt-1 text-xs">
+												{formatDate(member.created_at)}
+											</p>
+										</div>
+									</div>
+									{#if isOwner && !isCurrentUser}
+										<div class="mt-3 flex items-center gap-2 border-t pt-3">
+											{@render memberActionControls(member, 'h-8 flex-1 py-1 text-sm')}
+										</div>
+									{/if}
+								</CardContent>
+							</Card>
+						{/each}
+					</div>
+					<!-- Desktop table view -->
+					<div class="hidden overflow-x-auto md:block">
+						<Table>
+							<TableHeader>
+								<TableRow>
+									<TableHead>{m.settings_memberemail()}</TableHead>
+									<TableHead>{m.settings_memberrole()}</TableHead>
+									<TableHead>{m.settings_memberjoined()}</TableHead>
+									{#if isOwner}
+										<TableHead class="text-right">{m.common_actions()}</TableHead>
+									{/if}
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{#each members as member (member.id)}
+									{@const isCurrentUser = member.id === currentUser?.id}
+									<TableRow>
+										<TableCell class="font-medium">
+											{member.email}
+											{#if isCurrentUser}
+												<Badge variant="outline" class="ml-2">{m.settings_you()}</Badge>
+											{/if}
+										</TableCell>
+										<TableCell>
+											<Badge variant={getRoleBadgeVariant(member.workspace_role)}>
+												{workspaceRoleLabel(member.workspace_role)}
+											</Badge>
+										</TableCell>
+										<TableCell>{formatDate(member.created_at)}</TableCell>
+										{#if isOwner}
+											<TableCell class="text-right">
+												{#if !isCurrentUser}
+													<div class="flex justify-end gap-2">
+														{@render memberActionControls(member, 'h-8 w-32 py-1 text-sm')}
+													</div>
+												{:else}
+													<span class="text-muted-foreground text-sm">—</span>
+												{/if}
+											</TableCell>
+										{/if}
+									</TableRow>
+								{/each}
+							</TableBody>
+						</Table>
+					</div>
+				{/if}
+			</CardContent>
+		</Card>
+	{/if}
+
+	<!-- Invites Section -->
+	{#if activeTeamSection === 'invites' && isAdmin}
+		<Card>
+			<CardHeader class="flex-col items-stretch gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between">
+				<div class="space-y-1.5">
+					<CardTitle>{m.settings_invitestitle()}</CardTitle>
+					<CardDescription>{m.settings_invitesdesc()}</CardDescription>
+				</div>
+				<Button onclick={() => (showCreateInvite = true)}>
+					<Plus class="mr-2 h-4 w-4" />
+					{m.settings_createinvite()}
+				</Button>
+			</CardHeader>
+			<CardContent>
+				{#if isLoadingInvites}
+					<div class="flex items-center justify-center py-12">
+						<Spinner size="lg" />
+					</div>
+				{:else if invites.length === 0}
+					<div class="text-muted-foreground py-12 text-center">
+						<UserPlus class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
+						<p>{m.settings_noinvites()}</p>
+						<p class="mt-1 text-sm">{m.settings_noinvitesdesc()}</p>
+					</div>
+				{:else}
+					<div class="overflow-x-auto">
+						<Table>
+							<TableHeader>
+								<TableRow>
+									<TableHead>{m.settings_invitecode()}</TableHead>
+									<TableHead>{m.settings_inviterole()}</TableHead>
+									<TableHead>{m.settings_inviteuses()}</TableHead>
+									<TableHead>{m.settings_inviteexpires()}</TableHead>
+									<TableHead class="text-right">{m.common_actions()}</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{#each invites as invite (invite.id)}
+									<TableRow>
+										<TableCell>
+											<code class="bg-muted rounded px-2 py-1 font-mono text-sm">{invite.code}</code>
+										</TableCell>
+										<TableCell>
+											<Badge variant={getRoleBadgeVariant(invite.role)}>
+												{workspaceRoleLabel(invite.role)}
+											</Badge>
+										</TableCell>
+										<TableCell>
+											{invite.uses}{invite.max_uses ? ` / ${invite.max_uses}` : ''}
+										</TableCell>
+										<TableCell>
+											{#if invite.expires_at}
+												{formatDate(invite.expires_at)}
+											{:else}
+												<Badge variant="outline">{m.settings_noexpiry()}</Badge>
+											{/if}
+										</TableCell>
+										<TableCell class="text-right">
+											<div class="flex justify-end gap-2">
+												<Button variant="outline" size="sm" onclick={() => copyInviteLink(invite.code)}>
+													{m.common_copy()}
+												</Button>
+												<Button
+													variant="destructive"
+													size="sm"
+													disabled={inviteActionInProgress === invite.id}
+													onclick={() => handleDeleteInvite(invite.id)}
+												>
+													{#if inviteActionInProgress === invite.id}
+														<Spinner size="sm" />
+													{:else}
+														{m.common_delete()}
+													{/if}
+												</Button>
+											</div>
+										</TableCell>
+									</TableRow>
+								{/each}
+							</TableBody>
+						</Table>
+					</div>
+				{/if}
+			</CardContent>
+		</Card>
+
+		<!-- Create Invite Modal -->
+		<Dialog
+			bind:open={showCreateInvite}
+			title={lastCreatedInviteCode ? m.settings_inviteready() : m.settings_inviteteammember()}
+			onOpenChange={(open) => {
+				if (!open) lastCreatedInviteCode = null;
+			}}
+		>
+			{#if lastCreatedInviteCode}
+				<!-- Success State -->
+				<div class="text-center">
+					<div class="bg-success/10 mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full">
+						<Check class="text-success h-6 w-6" />
+					</div>
+					<p class="text-muted-foreground mb-4 text-sm">{m.settings_invitereadydesc()}</p>
+
+					<div class="bg-muted/60 mb-4 rounded-xl p-4">
+						<p class="text-muted-foreground mb-1 text-xs tracking-wide uppercase">
+							{m.settings_invitelink()}
+						</p>
+						<code class="text-foreground text-sm break-all"
+							>{window.location.origin}/join?invite={lastCreatedInviteCode}</code
+						>
+					</div>
+
+					<div class="flex gap-2">
+						<Button
+							variant="outline"
+							class="flex-1"
+							onclick={() => {
+								showCreateInvite = false;
+								lastCreatedInviteCode = null;
+							}}
+						>
+							{m.common_done()}
+						</Button>
+						<Button
+							class="flex-1"
+							onclick={() => {
+								navigator.clipboard.writeText(`${window.location.origin}/join?invite=${lastCreatedInviteCode}`);
+								toast.success(m.toasts_copied());
+							}}
+						>
+							<Copy class="mr-2 h-4 w-4" />
+							{m.common_copylink()}
+						</Button>
+					</div>
+				</div>
+			{:else}
+				<!-- Form State -->
+				<form onsubmit={handleCreateInvite} class="space-y-4">
+					<!-- Email Field (Primary) -->
+					<div class="space-y-2">
+						<Label for="inviteEmail">{m.settings_inviteemail()}</Label>
+						<Input
+							id="inviteEmail"
+							type="email"
+							bind:value={newInviteEmail}
+							placeholder={m.settings_inviteemailplaceholder()}
+							disabled={isCreatingInvite}
+						/>
+						<p class="text-muted-foreground text-sm">{m.settings_inviteemaildesc()}</p>
+					</div>
+
+					<!-- Role Selection -->
+					<div class="space-y-2">
+						<Label for="inviteRole">{m.settings_inviterole()}</Label>
+						<Select
+							id="inviteRole"
+							bind:value={newInviteRole}
+							options={inviteRoleOptions}
+							disabled={isCreatingInvite}
+						/>
+					</div>
+
+					<div class="space-y-4">
+						<div class="grid grid-cols-2 gap-4">
+							<div class="space-y-2">
+								<Label for="inviteExpiry">{m.settings_inviteexpiry()}</Label>
+								<Select
+									id="inviteExpiry"
+									value={String(newInviteExpiry)}
+									options={inviteExpiryOptions}
+									disabled={isCreatingInvite}
+									onchange={(v) => (newInviteExpiry = Number(v))}
+								/>
+							</div>
+							<div class="space-y-2">
+								<Label for="inviteMaxUses">{m.settings_invitemaxuses()}</Label>
+								<Input
+									id="inviteMaxUses"
+									type="number"
+									min="1"
+									bind:value={newInviteMaxUses}
+									placeholder={m.settings_unlimited()}
+									disabled={isCreatingInvite}
+								/>
+							</div>
+						</div>
+					</div>
+
+					<div class="flex justify-end gap-2 pt-4">
+						<Button
+							variant="outline"
+							type="button"
+							onclick={() => (showCreateInvite = false)}
+							disabled={isCreatingInvite}
+						>
+							{m.common_cancel()}
+						</Button>
+						<Button type="submit" disabled={isCreatingInvite}>
+							{#if isCreatingInvite}
+								<Spinner size="sm" class="mr-2" />
+							{/if}
+							{#if newInviteEmail.trim()}
+								{m.settings_sendinvite()}
+							{:else}
+								{m.settings_createlink()}
+							{/if}
+						</Button>
+					</div>
+				</form>
+			{/if}
+		</Dialog>
+	{/if}
+</div>
+
+<!-- Remove Member Confirmation Dialog -->
+<ConfirmDialog
+	bind:open={showRemoveMemberDialog}
+	title={m.settings_confirmremovemember({ email: pendingRemoveMemberEmail })}
+	description={m.settings_confirmremovemember({ email: pendingRemoveMemberEmail })}
+	loading={memberActionInProgress !== null}
+	onConfirm={confirmRemoveMember}
+/>

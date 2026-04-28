@@ -1,0 +1,34 @@
+# Files and directories that have no business in the Docker build
+# context. Smaller context = faster `docker build`, fewer accidental
+# rebuild triggers when local-only files change.
+
+# Local node_modules — Docker builds its own from package-lock.json.
+node_modules
+**/node_modules
+
+# SvelteKit / Vite / build artefacts (the build runs inside the image).
+/build
+/.svelte-kit
+/package
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# Test outputs.
+coverage
+/test-results
+/playwright-report
+
+# Local-only tooling. The marketing-screenshots package pulls Playwright
+# + Chromium (~200 MB) when installed, and is never run inside the
+# production image.
+scripts/marketing-screenshots/node_modules
+
+# Editor / OS noise.
+.DS_Store
+.vscode
+.idea
+
+# Secrets — must never enter an image layer.
+.env
+.env.*
+!.env.example

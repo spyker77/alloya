@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Приглашение в Аллоя</title>
+    <!--[if mso]>
+    <noscript>
+        <xml>
+            <o:OfficeDocumentSettings>
+                <o:PixelsPerInch>96</o:PixelsPerInch>
+            </o:OfficeDocumentSettings>
+        </xml>
+    </noscript>
+    <![endif]-->
+    <style>
+        /* Base - system font stack (no external requests for privacy compliance) */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            line-height: 1.6;
+            color: #020617;
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #FFFEFD;
+        }
+
+        .container {
+            background-color: #ffffff;
+            border-radius: 12px;
+            padding: 0;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+        }
+
+        /* Header with brand gradient */
+        .header {
+            background: linear-gradient(135deg, #EC4899 0%, #9333ea 50%, #06B6D4 100%);
+            padding: 32px 24px;
+            text-align: center;
+        }
+
+        .logo {
+            font-size: 24px;
+            font-weight: 700;
+            color: #ffffff;
+            letter-spacing: -0.5px;
+        }
+
+        .content {
+            padding: 32px 24px;
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 20px;
+            font-weight: 700;
+            margin: 0 0 8px 0;
+            color: #020617;
+        }
+
+        p {
+            color: #585E68;
+            margin: 0 0 20px 0;
+            font-size: 14px;
+        }
+
+        /* Workspace name highlight */
+        .workspace-name {
+            font-size: 18px;
+            font-weight: 600;
+            color: #020617;
+            background-color: #FFFEFD;
+            border: 1px solid #E4DFD9;
+            padding: 16px;
+            border-radius: 8px;
+            text-align: center;
+            margin-bottom: 24px;
+        }
+
+        /* Info box */
+        .info-box {
+            background-color: #FFFEFD;
+            border: 1px solid #E4DFD9;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 24px;
+            text-align: left;
+        }
+
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 0;
+            border-bottom: 1px solid #E4DFD9;
+        }
+
+        .info-row:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+
+        .info-row:first-child {
+            padding-top: 0;
+        }
+
+        .info-label {
+            color: #585E68;
+            font-size: 14px;
+        }
+
+        .info-value {
+            font-weight: 600;
+            color: #020617;
+            font-size: 14px;
+        }
+
+        /* Role badge - matches frontend badge */
+        .role-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 9999px;
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: capitalize;
+            background-color: #EC4899;
+            color: #ffffff;
+        }
+
+        /* CTA Button - matches frontend primary button */
+        .cta-button {
+            display: block;
+            background-color: #EC4899;
+            color: #ffffff !important;
+            text-decoration: none;
+            padding: 14px 24px;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 14px;
+            text-align: center;
+            margin: 24px 0;
+        }
+
+        /* Invite code box */
+        .invite-code {
+            background-color: #FFFEFD;
+            border: 1px dashed #E4DFD9;
+            border-radius: 8px;
+            padding: 16px;
+            text-align: center;
+            margin-bottom: 24px;
+        }
+
+        .invite-code-label {
+            font-size: 11px;
+            color: #585E68;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .invite-code-value {
+            font-family: 'JetBrains Mono', 'SF Mono', Monaco, monospace;
+            font-size: 18px;
+            font-weight: 600;
+            color: #EC4899;
+            letter-spacing: 2px;
+        }
+
+        /* Note box */
+        .note {
+            font-size: 13px;
+            color: #585E68;
+            background-color: #FFFEFD;
+            border: 1px solid #E4DFD9;
+            padding: 12px 16px;
+            border-radius: 8px;
+        }
+
+        /* Footer */
+        .footer {
+            padding: 20px 24px;
+            background-color: #FFFEFD;
+            text-align: center;
+            border-top: 1px solid #E4DFD9;
+        }
+
+        .footer p {
+            margin: 0;
+            color: #585E68;
+            font-size: 12px;
+        }
+
+        .footer p + p {
+            margin-top: 4px;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="logo">Аллоя</div>
+        </div>
+
+        <div class="content">
+            <h1>Приглашение в команду</h1>
+            <p>Вас пригласили присоединиться к рабочему пространству на Аллоя:</p>
+
+            <div class="workspace-name">{{ workspace_name }}</div>
+
+            <div class="info-box">
+                <div class="info-row">
+                    <span class="info-label">Пригласил(а)</span>
+                    <span class="info-value">{{ inviter_name }}</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">Ваша роль</span>
+                    <span class="role-badge">{{ role }}</span>
+                </div>
+                {% if expires_at %}
+                <div class="info-row">
+                    <span class="info-label">Срок действия</span>
+                    <span class="info-value">{{ expires_at }}</span>
+                </div>
+                {% endif %}
+            </div>
+
+            <a href="{{ invite_url }}" class="cta-button">Принять приглашение</a>
+
+            <div class="invite-code">
+                <div class="invite-code-label">Или используйте код приглашения</div>
+                <div class="invite-code-value">{{ invite_code }}</div>
+            </div>
+
+            {% if max_uses %}
+            <div class="note">
+                Эту ссылку можно использовать {{ max_uses }} раз(а).
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="footer">
+            <p>ООО «Аллоя» · ул. Примерная, д. 1, Москва, 123456</p>
+            <p><a href="https://alloya.ru/privacy" style="color: #585E68;">Политика конфиденциальности</a></p>
+        </div>
+    </div>
+</body>
+
+</html>

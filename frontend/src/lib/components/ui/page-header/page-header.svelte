@@ -1,0 +1,58 @@
+<script lang="ts">
+	import * as m from '$lib/i18n/messages';
+	import { cn } from '$lib/utils';
+	import { Button } from '$lib/components/ui/button';
+	import { ChevronLeft } from 'lucide-svelte';
+	import type { Snippet } from 'svelte';
+
+	interface Props {
+		backHref: string;
+		title: string;
+		description?: string;
+		class?: string;
+		leading?: Snippet;
+		titleExtra?: Snippet;
+		descriptionExtra?: Snippet;
+		actions?: Snippet;
+	}
+
+	let {
+		backHref,
+		title,
+		description,
+		class: className,
+		leading,
+		titleExtra,
+		descriptionExtra,
+		actions
+	}: Props = $props();
+</script>
+
+<div class={cn('flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between', className)}>
+	<div class="flex items-center gap-4">
+		<Button variant="ghost" size="icon" href={backHref} aria-label={m.common_goback()}>
+			<ChevronLeft class="h-5 w-5" />
+		</Button>
+		{#if leading}
+			{@render leading()}
+		{/if}
+		<div>
+			<div class="flex items-center gap-3">
+				<h1 class="text-3xl font-bold tracking-tight">{title}</h1>
+				{#if titleExtra}
+					{@render titleExtra()}
+				{/if}
+			</div>
+			{#if descriptionExtra}
+				{@render descriptionExtra()}
+			{:else if description}
+				<p class="text-muted-foreground">{description}</p>
+			{/if}
+		</div>
+	</div>
+	{#if actions}
+		<div class="flex flex-wrap items-center gap-2 pl-14 sm:pl-0">
+			{@render actions()}
+		</div>
+	{/if}
+</div>

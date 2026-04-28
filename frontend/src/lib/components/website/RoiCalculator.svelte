@@ -1,0 +1,146 @@
+<script lang="ts">
+	import * as m from '$lib/i18n/messages';
+	import { getLocale } from '$lib/i18n/runtime';
+	import { pricingTierMessages } from '$lib/i18n/lookups.js';
+	import { formatCost } from '$lib/utils';
+	import { PRICING_TIERS, SLIDER, computeMonthlyMinutes, findBestTier, computeEmployeeCost } from '$lib/data/pricing';
+	import Slider from '$lib/components/ui/slider/slider.svelte';
+	import SectionHeading from './SectionHeading.svelte';
+
+	interface Props {
+		isAnnual: boolean;
+	}
+
+	let { isAnnual }: Props = $props();
+
+	/* ── Slider state ── */
+	let callsPerDay = $state(SLIDER.CALLS_DEFAULT);
+	let avgDuration = $state(SLIDER.DURATION_DEFAULT);
+
+	/* ── Derived calculations ── */
+	const locale = $derived(getLocale());
+	const monthlyMinutes = $derived(computeMonthlyMinutes(callsPerDay, avgDuration));
+	const best = $derived(findBestTier(monthlyMinutes, isAnnual));
+	const employeeCost = $derived(computeEmployeeCost(callsPerDay, avgDuration));
+	const savings = $derived(employeeCost - best.cost);
+	const savingsPercent = $derived(employeeCost > 0 ? Math.round((savings / employeeCost) * 100) : 0);
+	const bestTierName = $derived(pricingTierMessages(PRICING_TIERS[best.index].key)?.name() ?? '');
+
+	/** Format ₽ amounts as whole numbers (no kopecks). */
+	const fmtRub = $derived((v: number) => formatCost(v, 'RUB', 0));
+</script>
+
+<section class="py-20 sm:py-28 lg:py-32">
+	<div class="website-container">
+		<SectionHeading>
+			{#snippet title()}{m.website_pricing_examples_title()}{/snippet}
+			{#snippet subtitle()}{m.website_pricing_examples_subtitle()}{/snippet}
+		</SectionHeading>
+
+		<div class="glass shadow-soft-lg mx-auto max-w-2xl rounded-3xl p-8 sm:p-12">
+			<!-- ── Inputs ── -->
+			<div class="grid grid-cols-1 gap-8 sm:grid-cols-2">
+				<!-- Calls per day -->
+				<div>
+					<div class="mb-4 text-center">
+						<span class="text-foreground text-3xl font-extrabold tracking-tight sm:text-4xl">
+							{callsPerDay}
+						</span>
+						<p class="text-muted-foreground mt-1 text-sm font-medium">
+							{m.website_pricing_calc_calls_per_day()}
+						</p>
+					</div>
+					<Slider min={SLIDER.CALLS_MIN} max={SLIDER.CALLS_MAX} step={SLIDER.CALLS_STEP} bind:value={callsPerDay} />
+					<div class="text-muted-foreground mt-2 flex justify-between text-xs">
+						<span>{SLIDER.CALLS_MIN}</span>
+						<span>{SLIDER.CALLS_MAX}</span>
+					</div>
+				</div>
+
+				<!-- Average duration -->
+				<div>
+					<div class="mb-4 text-center">
+						<span class="text-foreground text-3xl font-extrabold tracking-tight sm:text-4xl">
+							{avgDuration}
+						</span>
+						<span class="text-muted-foreground ml-1 text-lg font-medium">
+							{m.website_pricing_calc_min_short()}
+						</span>
+						<p class="text-muted-foreground mt-1 text-sm font-medium">
+							{m.website_pricing_calc_avg_duration()}
+						</p>
+					</div>
+					<Slider
+						min={SLIDER.DURATION_MIN}
+						max={SLIDER.DURATION_MAX}
+						step={SLIDER.DURATION_STEP}
+						bind:value={avgDuration}
+					/>
+					<div class="text-muted-foreground mt-2 flex justify-between text-xs">
+						<span>{SLIDER.DURATION_MIN} {m.website_pricing_calc_min_short()}</span>
+						<span>{SLIDER.DURATION_MAX} {m.website_pricing_calc_min_short()}</span>
+					</div>
+				</div>
+			</div>
+
+			<!-- ── Monthly volume indicator ── -->
+			<div class="my-8 flex items-center gap-3">
+				<div class="border-border/50 flex-1 border-t"></div>
+				<span class="text-muted-foreground text-sm font-medium tabular-nums">
+					~{monthlyMinutes.toLocaleString(locale)}
+					{m.website_pricing_calc_monthly_volume()}
+				</span>
+				<div class="border-border/50 flex-1 border-t"></div>
+			</div>
+
+			<!-- ── Results ── -->
+			<div class="grid grid-cols-1 gap-6 sm:grid-cols-3">
+				<!-- AI cost (best tier) -->
+				<div class="text-center">
+					<p class="text-muted-foreground text-sm font-medium">
+						{m.website_pricing_calc_ai_cost()}
+					</p>
+					<p class="text-primary mt-1 text-2xl font-bold tracking-tight sm:text-3xl">
+						{fmtRub(best.cost)}
+					</p>
+					<p class="text-muted-foreground mt-1 text-xs">
+						{bestTierName}
+						{m.website_pricing_calc_per_month()}
+					</p>
+				</div>
+
+				<!-- Employee cost -->
+				<div class="text-center">
+					<p class="text-muted-foreground text-sm font-medium">
+						{m.website_pricing_calc_employee_cost()}
+					</p>
+					<p class="text-foreground mt-1 text-2xl font-bold tracking-tight sm:text-3xl">
+						{fmtRub(employeeCost)}
+					</p>
+					<p class="text-muted-foreground mt-1 text-xs">
+						{m.website_pricing_calc_per_month()}
+					</p>
+				</div>
+
+				<!-- Savings -->
+				<div class="text-center">
+					<p class="text-muted-foreground text-sm font-medium">
+						{m.website_pricing_calc_savings()}
+					</p>
+					<p class="gradient-text mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
+						{fmtRub(savings)}
+					</p>
+					{#if savingsPercent > 0}
+						<p class="text-success mt-1 text-sm font-semibold">
+							−{savingsPercent}%
+						</p>
+					{/if}
+				</div>
+			</div>
+		</div>
+
+		<p class="text-muted-foreground mx-auto mt-8 max-w-xl text-center text-sm">
+			{m.website_pricing_examples_footer()}
+		</p>
+	</div>
+</section>
