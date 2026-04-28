@@ -18,7 +18,7 @@ dependencies = [
     "soxr==1.0.0",
     "sqlalchemy[postgresql_asyncpg,asyncio]==2.0.49",
     "alembic==1.18.4",
-    "pydantic[email]==2.12.5",
+    "pydantic[email]==2.13.3",
     "pydantic-settings==2.13.1",
     "pydantic-ai==1.80.0",
     "pydantic-evals==1.80.0",
