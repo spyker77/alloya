@@ -22,6 +22,7 @@ htmlcov/
 # IDEs
 .vscode/
 .idea/
+.claude/
 
 # CI/CD & Dev files
 .gitlab-ci.yml

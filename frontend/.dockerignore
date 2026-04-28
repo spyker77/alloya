@@ -27,6 +27,7 @@ scripts/marketing-screenshots/node_modules
 .DS_Store
 .vscode
 .idea
+.claude
 
 # Secrets — must never enter an image layer.
 .env

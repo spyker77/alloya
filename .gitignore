@@ -20,6 +20,7 @@ htmlcov/
 
 # IDEs
 .idea/
+.claude/
 *.swp
 *.swo
 
@@ -42,7 +43,11 @@ htmlcov/
 # Backend output
 backend/output/
 
-# Frontend
-frontend/node_modules/
+# Node / SvelteKit / Vite / openapi-ts generated SDK
+**/node_modules/
 frontend/.svelte-kit/
 frontend/build/
+frontend/package/
+frontend/coverage/
+frontend/vite.config.*.timestamp-*
+frontend/src/lib/api/generated/
