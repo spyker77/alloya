@@ -17,6 +17,7 @@ services:
         condition: service_healthy
     env_file: .env.test
     command: [ "./scripts/start_tests.sh" ]
+    user: "${UID:-1000}:${GID:-1000}"
     volumes:
       - ./backend:/app
 

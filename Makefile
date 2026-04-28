@@ -45,7 +45,7 @@ backend-fix:  ## Ruff format + lint --fix
 	$(lint_cmd) --fix --no-cache
 
 backend-test:  ## Full backend test suite (compose stack)
-	$(dc) -f compose.test.yml up --build --abort-on-container-exit --exit-code-from backend-test
+	UID=$$(id -u) GID=$$(id -g) $(dc) -f compose.test.yml up --build --abort-on-container-exit --exit-code-from backend-test
 	$(dc) -f compose.test.yml down -v
 
 backend-purge-test:  ## Tear down test stack + remove its images
