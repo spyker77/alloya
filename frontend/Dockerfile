@@ -1,4 +1,4 @@
-FROM node:24.14.1-alpine AS builder
+FROM node:25.9.0-alpine AS builder
 
 WORKDIR /app
 
@@ -13,7 +13,7 @@ COPY . .
 
 RUN npm run build
 
-FROM node:24.14.1-alpine AS runner
+FROM node:25.9.0-alpine AS runner
 
 WORKDIR /app
 
