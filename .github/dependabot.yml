@@ -4,26 +4,44 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    labels: ["dependencies", "ci"]
+    commit-message:
+      prefix: "chore(actions)"
     groups:
-      actions:
-        patterns: ['*']
+      github-actions:
+        patterns: ["*"]
 
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 10
+    labels: ["dependencies", "frontend"]
+    commit-message:
+      prefix: "chore(frontend)"
     groups:
-      dev-dependencies:
+      frontend-dev:
         dependency-type: development
-      runtime:
+        update-types: ["minor", "patch"]
+      frontend-runtime:
         dependency-type: production
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: pip
     directory: /backend
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 10
+    labels: ["dependencies", "backend"]
+    commit-message:
+      prefix: "chore(backend)"
+    groups:
+      backend-dev:
+        dependency-type: development
+        update-types: ["minor", "patch"]
+      backend-runtime:
+        dependency-type: production
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: docker
     directories:
@@ -31,3 +49,15 @@ updates:
       - /frontend
     schedule:
       interval: weekly
+    labels: ["dependencies", "docker"]
+    commit-message:
+      prefix: "chore(docker)"
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      docker-bases:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
