@@ -32,6 +32,7 @@ jobs:
       - uses: astral-sh/ruff-action@v4.0.0
         with:
           version: ${{ env.RUFF_VERSION }}
+          args: --version
       - run: make backend-lint
 
   lint-frontend:
