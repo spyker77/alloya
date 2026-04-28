@@ -8,7 +8,7 @@ authors = [{ name = "Evgeni Sautin", email = "evgeni.sautin@gmail.com" }]
 dependencies = [
     "fastapi==0.135.3",
     "python-multipart==0.0.26",
-    "uvicorn[standard]==0.44.0",
+    "uvicorn[standard]==0.46.0",
     "twilio==9.10.4",
     "openai==2.31.0",
     "websockets==16.0",
