@@ -82,12 +82,6 @@ GEMINI_VAD_PRESETS: dict[VadModeEnum, dict] = {
 }
 
 
-# OpenAI server_vad parameters:
-#   threshold           - activation sensitivity; lower = detects quieter speech (range 0-1, default 0.5)
-#   prefix_padding_ms   - audio included before detected speech (default 300)
-#   silence_duration_ms - silence required to end a turn (default 500)
-#   create_response     - auto-generate response on speech stop (default true, omitted = use default)
-#   interrupt_response  - allow barge-in to cancel assistant output (default true, omitted = use default)
 SERVER_VAD_PRESETS: dict[VadModeEnum, dict] = {
     VadModeEnum.LOW: {"type": "server_vad", "threshold": 0.6, "prefix_padding_ms": 300, "silence_duration_ms": 800},
     VadModeEnum.MEDIUM: {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500},

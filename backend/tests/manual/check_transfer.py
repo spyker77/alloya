@@ -1,17 +1,3 @@
-"""Test transfer call tool — verifies the AI can transfer calls using only tool descriptions.
-
-This test validates that the model invokes transfer_call based solely on the
-tool's description (set in tool_definitions.py), without the tool name being
-mentioned in the system prompt.  This is critical because users can edit system
-prompts in the dashboard UI and might remove or misspell tool names.
-
-Self-call workflow: set ``ALLOYA_TEST_PHONE`` to your own mobile and
-``ALLOYA_TEST_FORWARD_PHONE`` to a second answerable number (colleague,
-second SIM, or your voicemail). Run the script, pick up on the first
-number, and you should hear "transferring you now" before the leg flips
-to the forward target.
-"""
-
 import argparse
 import sys
 

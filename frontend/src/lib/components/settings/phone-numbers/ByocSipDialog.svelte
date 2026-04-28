@@ -28,9 +28,6 @@
 
 	let { open, assistants, onAttached, onClose }: Props = $props();
 
-	// --- Form state. The dialog owns its own state (rather than accepting
-	// bound values from the parent) so a Cancel + reopen always starts clean
-	// without the parent having to remember to reset.
 	let phoneNumber = $state('');
 	let friendlyName = $state('');
 	let assistantId = $state('');
@@ -53,10 +50,6 @@
 
 	let isSubmitting = $state(false);
 
-	// Defensive reset on every transition from closed → open. Belt-and-suspenders
-	// pairing with the close-side reset() — guarantees that re-opening the
-	// dialog (e.g. after the chooser routes back here) always presents a
-	// fresh form regardless of whether the previous close path completed.
 	let wasOpen = $state(false);
 	$effect(() => {
 		if (open && !wasOpen) reset();
@@ -122,9 +115,6 @@
 
 			const created = await attachByocSip({ body, throwOnError: true });
 
-			// The backend returns a row with the resolved status (active or
-			// failed). We hand it to the parent so it can update the list and
-			// surface the right toast based on the resolved state.
 			onAttached(created);
 			reset();
 			onClose();

@@ -12,7 +12,6 @@
 		stats: StatItem[];
 		/** @deprecated Use sourceLinks instead. Plain-text fallback. */
 		source?: string;
-		/** Verifiable source links that open in new tabs. */
 		sourceLinks?: SourceLink[];
 		class?: string;
 	}

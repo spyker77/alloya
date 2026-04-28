@@ -105,9 +105,6 @@
 		}
 	});
 
-	// Trial countdown lifecycle — start polling once the user is
-	// authenticated, stop on logout. The banner component reads from
-	// the same store, so no prop drilling required.
 	$effect(() => {
 		if (auth.state.isAuthenticated) {
 			trial.start();

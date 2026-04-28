@@ -11,9 +11,6 @@ import type { PageLoad } from './$types';
 const DEFAULT_PERIOD: DashboardPeriod = 'month';
 
 export const load: PageLoad = async () => {
-	// First paint uses the default period (month). The page-level period
-	// selector re-fetches summary + chart data on change without a route
-	// reload — see ``+page.svelte``.
 	const endDate = new Date();
 	const startDate = new Date(Date.now() - PERIOD_DAYS[DEFAULT_PERIOD] * 24 * 60 * 60 * 1000);
 	const startISO = startDate.toISOString().slice(0, 10);
@@ -38,9 +35,6 @@ export const load: PageLoad = async () => {
 		summary,
 		callsData,
 		totalAssistants: assistantsRes.total,
-		// Pass the full list so the page can keep both "active" and "suspended"
-		// counters live via WebSocket without re-fetching. Lists are bounded by
-		// rental tiers, so size is fine to ship to the client.
 		phoneNumbers: phonesRes.items,
 		recentCalls: recentRes.items
 	};

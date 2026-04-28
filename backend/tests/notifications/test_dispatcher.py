@@ -43,13 +43,7 @@ async def _add_binding(
     return binding
 
 
-def _register_fake_channel(
-    kind: NotificationChannelKindEnum,
-    sender,
-) -> ChannelSpec:
-    # Tests rely on the ``clean_notification_registry`` fixture to snapshot
-    # and restore ``CHANNELS`` around each test, so direct assignment here
-    # is safe — the production catalog is put back on teardown.
+def _register_fake_channel(kind: NotificationChannelKindEnum, sender) -> ChannelSpec:
     spec = ChannelSpec(
         kind=kind,
         name_i18n_key=f"notifications_channel_{kind.value}_name",

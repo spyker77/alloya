@@ -10,7 +10,6 @@ from src.utils.time_utils import utcnow
 
 
 def _make_provider(event: WebhookEvent | None = None, raise_exc: Exception | None = None) -> MagicMock:
-    """Build a mock provider with ``get_payment_status`` returning ``event``."""
     provider = MagicMock()
     if raise_exc is not None:
         provider.get_payment_status = AsyncMock(side_effect=raise_exc)
@@ -20,7 +19,6 @@ def _make_provider(event: WebhookEvent | None = None, raise_exc: Exception | Non
 
 
 async def _make_stale_payment(create_payment, **overrides):
-    """A PENDING payment backdated past the stale cutoff so the reconciler picks it up."""
     stale_created = utcnow() - (PaymentReconciler._STALE_AFTER + timedelta(minutes=1))
     data = {
         "status": PaymentStatusEnum.PENDING,

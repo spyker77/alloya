@@ -1,15 +1,10 @@
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
-/** Tailwind class merger — clsx + tailwind-merge. Used by every UI primitive. */
 export function cn(...inputs: ClassValue[]) {
 	return twMerge(clsx(inputs));
 }
 
-/**
- * Extract a human-readable message from a caught error.
- * Use in catch blocks to avoid repeating `err instanceof Error ? err.message : fallback`.
- */
 export function getErrorMessage(err: unknown, fallback: string): string {
 	return err instanceof Error ? err.message : fallback;
 }

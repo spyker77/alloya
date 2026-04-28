@@ -53,10 +53,6 @@
 	let isLoadingPhoneNumbers = $state(false);
 	let hasLoadedPhoneNumbers = $state(false);
 
-	// Three add flows now. ``showAddChooser`` is the top-of-funnel dialog
-	// that picks the source. Each branch opens its own componentized dialog.
-	// ``forwardingInstructionsFor`` chains after a successful BYOC FWD attach
-	// so the customer immediately sees the carrier dial code they need.
 	let showAddChooser = $state(false);
 	let showByocDialog = $state(false);
 	let showByocFwdDialog = $state(false);
@@ -90,10 +86,6 @@
 		}
 	});
 
-	// Listen for live phone-status pushes — auto-revive on top-up flips
-	// SUSPENDED → ACTIVE server-side, and the daily renewal cron flips
-	// ACTIVE → SUSPENDED. Both push events so an open Settings tab stays
-	// in sync without a manual refresh.
 	onMount(() => {
 		const off = liveWebSocket.on('phone_status_changed', (event) => {
 			phoneNumbers = phoneNumbers.map((p) =>
@@ -136,17 +128,10 @@
 
 	function handleForwardingAttached(phone: PhoneNumber) {
 		phoneNumbers = [phone, ...phoneNumbers];
-		// Chain straight into the carrier-dial-code instructions so the
-		// customer's next step is obvious — number won't actually receive
-		// calls until they configure forwarding on their carrier side.
 		forwardingInstructionsFor = phone;
 	}
 
 	function handleByocAttached(phone: PhoneNumber) {
-		// The backend always returns a row — its ``status`` tells us whether
-		// the trunk registration succeeded. Surface the right toast based on
-		// the resolved state so the customer doesn't get a misleading
-		// "success" when the provider rejected the credentials.
 		phoneNumbers = [phone, ...phoneNumbers];
 		if (phone.status === 'active') {
 			toast.success(m.toasts_sipattached());
@@ -217,11 +202,6 @@
 				path: { phone_number_id: phone.id },
 				throwOnError: true
 			});
-			// Re-fetch the canonical row from the server rather than patching
-			// locally. The backend persists ``last_test_at`` (server-side
-			// timestamp) and the structured result; trusting that vs. our
-			// optimistic copy keeps the UI honest if the backend timestamps
-			// or fields drift in shape.
 			const fresh = await getPhoneNumber({
 				path: { phone_number_id: phone.id },
 				throwOnError: true

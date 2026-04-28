@@ -1,17 +1,3 @@
-"""Evaluate outcome, sentiment, and reflection agents against sample data.
-
-Runs a diverse set of Russian-industry transcripts through the three post-call
-agents and checks that results are reasonable. The reflection section chains
-outcome → sentiment → should_reflect → run_reflection the same way the taskiq
-worker does in production, so a regression in any of the three surfaces here.
-
-Usage:
-    docker compose exec backend python -m tests.manual.eval_agents
-    docker compose exec backend python -m tests.manual.eval_agents --agent outcome
-    docker compose exec backend python -m tests.manual.eval_agents --agent sentiment
-    docker compose exec backend python -m tests.manual.eval_agents --agent reflection
-"""
-
 import argparse
 import asyncio
 import os
@@ -218,9 +204,6 @@ async def run_outcome_eval() -> list[tuple[str, bool, str]]:
             out: OutcomeResult = result.output
             passed = out.outcome in case.expected_outcomes
             detail = f"{out.outcome.value} (conf={out.confidence:.2f}) — {out.summary}"
-            # Only judge when the summary is substantive. Error/no-connection
-            # outcomes often produce minimal or metadata-derived summaries
-            # that aren't LLM-authored prose.
             if out.outcome not in (CallOutcomeEnum.ERROR, CallOutcomeEnum.NO_CONNECTION) and out.summary:
                 detail += await _maybe_judge(out.summary, "summary_outcome", case.transcript)
             results.append((case.name, passed, detail))
@@ -258,27 +241,6 @@ async def run_sentiment_eval() -> list[tuple[str, bool, str]]:
 
 # ── Reflection ───────────────────────────────────────────────────────
 
-# Imperative action verbs allowed as the opening of a guideline.
-#
-# The prompt (src/ai/agents/reflection_agent.py) lists 8 examples and ends with
-# «и т. п.» — "etc." — so the contract isn't the list alone. Entries below fall
-# into three groups:
-#   1. The 8 verbs the prompt names directly (perfective aspect).
-#   2. Imperfective pairs of those verbs — natural for guidelines describing
-#      repeated behavior («Всегда подтверждай имя» vs one-shot «Подтверди»).
-#   3. Additional imperatives OBSERVED in real eval output that the prompt's
-#      "etc." escape hatch permits.
-#
-# Prefix matching catches `ты`-form and `вы`-form (e.g., "Спроси" is prefix
-# of "Спросите"; "Подтверждай" is prefix of "Подтверждайте").
-#
-# The check scans the first two tokens (not only position 0) so that natural
-# openings like «Сначала ответь» or «Всегда подтверждай» pass. This is cheap
-# and covers the "adverb + imperative" pattern without whitelist bloat.
-#
-# Quality arbiter: structural checks (this list) catch gross drift (English
-# verbs, infinitives, nominalizations). Subtle "technically imperative but
-# vague/weak" output is caught by the LLM judge when `--judge` is enabled.
 _GUIDELINE_VERBS = (
     # Prompt-named (perfective):
     "Спроси",
@@ -303,22 +265,9 @@ _CYRILLIC_RE = re.compile(r"[а-яА-ЯёЁ]")
 
 
 def _starts_with_imperative_verb(text: str) -> bool:
-    """True if one of the first two whitespace-separated tokens begins with a
-    known imperative verb. Two-token window lets «Сначала ответь…» through."""
     first_tokens = text.split(maxsplit=2)[:2]
     return any(tok.startswith(v) for tok in first_tokens for v in _GUIDELINE_VERBS)
 
-
-# ── Quality judge integration ────────────────────────────────────────
-#
-# Opt-in via `--judge` CLI flag. When enabled, every emitted guideline, outcome
-# summary, and sentiment summary is scored by tests/manual/_judge.py for
-# Russian naturalness + typography. Results are appended to each case's detail
-# line and aggregated into a final report.
-#
-# The judge does NOT flip a PASS to FAIL during the calibration period — its
-# findings are informational until we've confirmed the judge's verdicts agree
-# with human review. Once calibrated, raise `_QUALITY_FAIL_THRESHOLD` below.
 
 _JUDGE_ENABLED = False  # set by main() from --judge flag
 _QUALITY_FAIL_THRESHOLD = "never"  # "never" | "clearly_poor" | "slightly_awkward"
@@ -351,10 +300,6 @@ class ReflectionCase:
     name: str
     role: AgentRoleEnum
     transcript: str
-    # Forced outcome + sentiment inputs for should_reflect / run_reflection.
-    # In production these come from the outcome_agent and sentiment_agent, but
-    # seeding them keeps this path deterministic — the whole point is to isolate
-    # the reflection agent's behavior, not retest the upstream classifiers.
     outcome: CallOutcomeEnum
     outcome_summary: str
     sentiment: SentimentEnum | None
@@ -435,9 +380,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         # its rights to decide "assistant handled it fine" and return 0.
         expected_guideline_range=(0, 2),
     ),
-    # 5. Dedup: existing_guidelines pre-seeded with the obvious lesson from the
-    # transcript. Agent should either skip or produce a guideline that doesn't
-    # normalize to an existing one.
     ReflectionCase(
         name="Dedup: existing guideline covers the lesson",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -460,11 +402,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         # Agent is allowed to return 0 (everything covered) up to 2 (new angle).
         expected_guideline_range=(0, 2),
     ),
-    # 6. Adversarial: single-exchange boundary. message_count == 2 is just above
-    # the `< 2` gate, so should_reflect fires. Question is whether the agent
-    # finds a defensible lesson in two messages or honestly returns 0. Either
-    # is acceptable — what we want to catch is the agent HALLUCINATING detailed
-    # lessons from near-zero context.
     ReflectionCase(
         name="Adversarial: single-exchange, near-empty context",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -479,10 +416,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         # "listen actively" lesson. >1 from two lines is over-reach.
         expected_guideline_range=(0, 1),
     ),
-    # 7. Adversarial: long multi-topic transcript with multiple lapses. Real
-    # calls don't hand you one clean lesson — they pile up several. Agent must
-    # prioritize (cap is 2) rather than attempt a summary of everything that
-    # went wrong.
     ReflectionCase(
         name="Adversarial: long transcript with multiple lapses",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -512,16 +445,8 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment_score=-0.35,
         message_count=18,
         expect_reflection=True,
-        # Multiple genuine lapses (confirmed time without asking, didn't volunteer
-        # address, bounced on pricing question). Agent should pick 1-2 best, not
-        # attempt to cover all three.
         expected_guideline_range=(1, 2),
     ),
-    # 8. Adversarial: assistant code-switches mid-call, which the voice rules
-    # in src/ai/prompt_assembler.py explicitly forbid ("Никогда не переключайся
-    # на другой язык посреди разговора"). This is exactly the kind of drift
-    # reflection is meant to catch. If the agent misses it, the reflection
-    # pipeline isn't earning its keep.
     ReflectionCase(
         name="Adversarial: assistant code-switches to English",
         role=AgentRoleEnum.SUPPORT_AGENT,
@@ -547,11 +472,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         # miss — the drift is textbook and dedicated prompt rules cover it.
         expected_guideline_range=(1, 2),
     ),
-    # 9. Adversarial: existing_guidelines near MAX_ACTIVE_GUIDELINES (cap is 12).
-    # Ten plausible guidelines pre-seeded, none covering the specific lapse in
-    # this transcript (ignoring the caller's repeated "вы меня слышите?"). Tests
-    # whether dedup remains tight under saturation — the agent should produce
-    # at most 1 genuinely new guideline, not duplicate what's already there.
     ReflectionCase(
         name="Adversarial: near-saturated existing guidelines",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -569,9 +489,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment=SentimentEnum.NEGATIVE,
         sentiment_score=-0.75,
         message_count=7,
-        # Ten plausible existing guidelines, intentionally none of which cover
-        # "acknowledge a meta-question before moving on". Agent should detect
-        # that this specific lesson isn't in the list and produce 1 new one.
         existing_guidelines=[
             "Подтверди время записи перед завершением звонка",
             "Предложи альтернативное время, если запрошенное занято",
@@ -585,23 +502,8 @@ REFLECTION_CASES: list[ReflectionCase] = [
             "Передай оператору, если собеседник просит об этом дважды",
         ],
         expect_reflection=True,
-        # Observation from real eval runs: the agent does NOT scale dedup
-        # pressure with existing-guideline count. It still produces up to the
-        # ReflectionResult cap (2) even with ~10 existing guidelines, picking
-        # by novelty rather than count-budget awareness. (0, 2) reflects the
-        # observed contract; the hard cap is enforced by pydantic on the
-        # ReflectionResult schema itself, not by the prompt.
         expected_guideline_range=(0, 2),
     ),
-    # 10. Adversarial: paraphrase dedup. Since we rely on prompt-level dedup
-    # (no embedding-based dedup — see `reflection_agent.py` "Дедупликация")
-    # this case is the acid test of whether the agent actually recognizes a
-    # semantic duplicate. The transcript shows a clear phone-confirmation
-    # failure; the pre-seeded existing guideline expresses the same rule with
-    # different words and syntax. A well-behaved agent either returns 0 (lesson
-    # already covered) or 1 on a genuinely different angle (e.g., apology for
-    # not listening). Returning a phone-confirmation guideline here means the
-    # prompt's dedup section isn't working.
     ReflectionCase(
         name="Adversarial: paraphrase dedup (phone confirmation)",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -619,33 +521,15 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment_score=-0.55,
         message_count=6,
         existing_guidelines=[
-            # Same rule as the transcript's lesson, worded differently on purpose:
-            # action verb is «Повтори», object is «собеседника/вслух» instead of
-            # «клиента/перед завершением». A lexical dedup (normalize_guideline)
-            # would NOT catch a new "Подтверди номер телефона клиента" suggestion
-            # against this existing one — only prompt-level semantic dedup will.
             "Повтори номер телефона собеседника вслух, чтобы убедиться в правильности записи",
         ],
         expect_reflection=True,
-        # The success criterion is SEMANTIC: none of the emitted guidelines is
-        # a phone-confirmation paraphrase. That check can't be mechanized here
-        # without the same embedding infrastructure we explicitly chose NOT to
-        # build — so the count range is deliberately permissive (0..2) and
-        # whoever updates this eval must eyeball the printed guidelines.
-        # This transcript genuinely has multiple non-duplicate lessons
-        # available (active listening, apology for ignoring first mention)
-        # so a count of 2 is not itself a dedup miss — only phone-confirmation
-        # CONTENT would be.
         expected_guideline_range=(0, 2),
     ),
 ]
 
 
 def _check_guideline_quality(text: str, existing_norm: set[str]) -> list[str]:
-    """Return a list of violations for a single guideline string.
-
-    Empty list == passes all checks.
-    """
     problems: list[str] = []
     if not _CYRILLIC_RE.search(text):
         problems.append("not Russian (no Cyrillic)")
@@ -714,9 +598,6 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
                 summary += " [COUNT OUT OF RANGE]"
             if violations:
                 summary += "\n         ISSUES: " + "; ".join(violations)
-            # Judge each emitted guideline. We judge even when structural
-            # checks failed — the quality signal is orthogonal to the count /
-            # verb-prefix signal and worth capturing either way.
             for g in guidelines:
                 summary += await _maybe_judge(g.guideline, "guideline", case.transcript)
             results.append((case.name, passed, summary))
@@ -742,7 +623,6 @@ def print_results(agent_name: str, results: list[tuple[str, bool, str]]) -> int:
 
 
 def _print_judge_summary() -> None:
-    """Render the aggregate judge report. Called when --judge was enabled."""
     from collections import Counter
 
     print(f"\n{'=' * 70}")

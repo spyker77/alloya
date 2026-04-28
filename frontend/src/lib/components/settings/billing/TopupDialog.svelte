@@ -15,9 +15,6 @@
 
 	let { open = $bindable(), onReload }: Props = $props();
 
-	// Presets mirror tariff monthly prices so each tier's user has an obvious
-	// top-off amount: 3k = overage buffer, 10k ≈ Росток/mo, 30k ≈ Дерево/mo,
-	// 100k ≈ Оазис/mo. Custom input covers anything in between.
 	const TOPUP_PRESETS_KOPECKS = [300_000, 1_000_000, 3_000_000, 10_000_000] as const;
 	let topupAmountKopecks = $state<number>(TOPUP_PRESETS_KOPECKS[1]);
 	let topupSubmitting = $state(false);

@@ -2,27 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import * as m from '$lib/i18n/messages';
 
-/**
- * Integration tests for every message in ``messages.ts`` that uses the
- * ``plural()`` helper. These lock in the actual Russian wordings against
- * CLDR boundary counts (1 vs 11, 21 vs 11, 2 vs 12, 5 vs 25) so a future
- * edit to any plural message that silently drops a form or swaps two forms
- * fails the test suite instead of shipping.
- *
- * Adding a new plural message? Add a ``describe`` block here with at least
- * one ``one`` / ``few`` / ``many`` / ``other`` count each. The linter (see
- * ``detect-orphan-messages`` for the pattern) can't verify grammar — tests
- * are the gate.
- */
-
-/** Helper: assert that four boundary counts pick four grammatically distinct forms. */
 function assertAllFourFormsDistinct(fn: (p: { count: number }) => string) {
 	const oneForm = fn({ count: 1 }); // "one" category
 	const fewForm = fn({ count: 2 }); // "few" category
 	const manyForm = fn({ count: 5 }); // "many" category
-	// In our current messages ``other`` form intentionally mirrors ``many`` (integer-only
-	// real-world counts), so we don't assert distinctness against it — that's a grammar
-	// choice, not a code bug.
 	expect(oneForm).not.toBe(fewForm);
 	expect(fewForm).not.toBe(manyForm);
 	expect(oneForm).not.toBe(manyForm);

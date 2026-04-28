@@ -7,14 +7,7 @@
 
 	interface Props {
 		open?: boolean;
-		/** Accessible title (required for screen readers). Always a plain string. */
 		title: string;
-		/**
-		 * Supporting copy shown under the title. Accepts either a plain string
-		 * (for static dialogs) or a Snippet (for multi-step dialogs that need
-		 * to render different markup per step without deriving strings in the
-		 * parent). When both forms are passed the snippet wins.
-		 */
 		description?: string | Snippet;
 		showHeader?: boolean;
 		class?: string;

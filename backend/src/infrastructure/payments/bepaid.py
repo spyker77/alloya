@@ -227,9 +227,6 @@ class BePaidProvider:
             return RefundResult(success=False, error=str(e))
 
     async def get_payment_status(self, order_id: str) -> WebhookEvent | None:
-        # Reconciler fallback when a webhook never arrives: GET
-        # /transactions/tracking_id/{order_id} returns the latest tx for
-        # that order in the same shape as the webhook body.
         try:
             result = await self._gateway_get(f"/transactions/tracking_id/{order_id}")
         except httpx.HTTPError as e:

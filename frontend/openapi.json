@@ -9789,8 +9789,7 @@
           "BY",
           "KZ"
         ],
-        "title": "CountryCodeEnum",
-        "description": "ISO 3166-1 alpha-2 codes for the markets we operate in.\n\nDrives: payment provider selection (RU → CloudPayments, BY → bePaid,\nKZ → TBD), tax-ID schema on legal-entity profiles (RU=ИНН, BY=УНП,\nKZ=БИН/ИИН), default currency, default locale, and the compliance-law\ncitation rendered on the settings → Соответствие tab.\n\nA workspace's country is set at creation and rarely changes — moving\na workspace between jurisdictions has tax-document and number-rental\nimplications that aren't a simple field flip."
+        "title": "CountryCodeEnum"
       },
       "CurrencyEnum": {
         "type": "string",

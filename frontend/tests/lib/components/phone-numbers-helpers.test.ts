@@ -12,13 +12,6 @@ import {
 	validateSipUri
 } from '$lib/components/settings/phone-numbers/helpers';
 
-/**
- * Pure-helper tests for the Phone Numbers tab. The component itself is
- * verified visually in preview — these tests exist for the boring branches
- * (every status, every validation edge) where forgetting one would silently
- * break a row in the UI.
- */
-
 // -- statusPresentation -------------------------------------------------- //
 
 describe('statusPresentation', () => {

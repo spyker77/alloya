@@ -1,4 +1,3 @@
-/** Escape a cell value for RFC 4180 CSV: double internal quotes and wrap in quotes. */
 export function escapeCsvCell(value: string): string {
 	return `"${value.replace(/"/g, '""')}"`;
 }

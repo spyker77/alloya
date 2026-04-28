@@ -40,9 +40,6 @@
 	let isRequestingInvoice = $state(false);
 	let showRequestInvoiceDialog = $state(false);
 
-	// Form fields — bound to inputs, seeded from legalProfile when it loads.
-	// `<Select>` binds to string, so `legalForm` is typed as string and
-	// narrowed via `isLegalForm()` type-guard at submit time.
 	let legalForm = $state<string>('');
 	let entityName = $state('');
 	let inn = $state('');

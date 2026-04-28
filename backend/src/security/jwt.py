@@ -115,9 +115,6 @@ def verify_token(credentials: HTTPAuthorizationCredentials | None = Depends(secu
         return UUID(user_id)
 
     except jwt.ExpiredSignatureError:
-        # ``from None`` — we're translating a JWT-library-specific error to an
-        # HTTP 401 response. Chaining the jwt internals doesn't help the client
-        # and would leak library details into developer-visible tracebacks.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Срок действия токена истёк",

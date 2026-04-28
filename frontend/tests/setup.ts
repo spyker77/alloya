@@ -1,16 +1,5 @@
-/**
- * Test setup and shared utilities.
- *
- * - Global setup/teardown (runs for every test file via vitest.config.ts setupFiles)
- * - Mock factories for domain objects
- */
-
 import { vi, beforeEach, afterEach } from 'vitest';
 import type { AssistantResponse as Assistant, CallResponse as Call, UserResponse } from '$lib/api/generated';
-
-// ============================================
-// Global Setup
-// ============================================
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -19,10 +8,6 @@ beforeEach(() => {
 afterEach(() => {
 	vi.restoreAllMocks();
 });
-
-// ============================================
-// Mock Factories
-// ============================================
 
 export function createMockUser(overrides: Partial<UserResponse> = {}): UserResponse {
 	return {

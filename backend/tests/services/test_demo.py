@@ -62,10 +62,6 @@ async def test_ensure_demo_assistant_is_idempotent(db_session):
 
 
 async def test_ensure_demo_assistant_recovers_existing_workspace(db_session):
-    # Tests the recovery path: when the demo workspace already exists,
-    # ``ensure_demo_assistant`` reuses it instead of creating a duplicate.
-    # First call seeds (or recovers from the dev DB's lifespan-seeded row);
-    # the second call must return an assistant tied to the same workspace.
     first = await ensure_demo_assistant()
     assert first is not None
 

@@ -1,17 +1,10 @@
-/**
- * Shared trial summary read by the dashboard banner. Refreshes every 5
- * minutes; checkout callbacks invalidate via ``trial.refresh()``.
- */
-
 import { browser } from '$app/environment';
 import { getWorkspaceTrial } from '$lib/api/generated';
 import type { TrialSummaryResponse } from '$lib/api/generated';
 
 interface TrialState {
 	summary: TrialSummaryResponse | null;
-	/** True between a ``refresh()`` call and the network reply. */
 	isLoading: boolean;
-	/** When the last non-failed refresh happened — ``null`` before first load. */
 	lastFetchedAt: Date | null;
 	error: string | null;
 }

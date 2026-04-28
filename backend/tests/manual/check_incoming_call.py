@@ -1,9 +1,3 @@
-"""Test incoming call webhook functionality.
-
-Simulates Twilio's webhook by POSTing form-encoded data to /api/webhook/call/incoming.
-This is the industry-standard webhook format that Twilio uses.
-"""
-
 import argparse
 import re
 import sys
@@ -40,7 +34,6 @@ ASSISTANT_CONFIG = {
 
 
 def test_incoming_call(auth_headers: dict) -> tuple[bool, str | None]:
-    """Test incoming call webhook. Returns (success, call_sid)."""
     assistant_id = get_or_create_assistant_by_name(API_BASE_URL, auth_headers, ASSISTANT_NAME, ASSISTANT_CONFIG)
     _, phone_number, _ = assign_phone_to_assistant(API_BASE_URL, auth_headers, assistant_id)
     print()

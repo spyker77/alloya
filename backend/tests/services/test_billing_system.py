@@ -37,11 +37,6 @@ from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.time_utils import utcnow
 
 
-# Fix 1: BePaid webhook — subscription creation via payment.plan_id
-#
-# BePaid webhooks don't roundtrip plan metadata.
-# The fix stores plan_id/billing_interval on the Payment row so the
-# webhook handler reads them from there instead of event.metadata.
 async def test_bepaid_webhook_creates_subscription_via_payment_fields(
     db_session,
     test_user,
@@ -211,11 +206,6 @@ async def test_bepaid_yearly_webhook_creates_correct_subscription(
     assert sub.billing_interval == BillingIntervalEnum.YEARLY
 
 
-# Fix 2: Billing interval switch proration
-#
-# When switching billing intervals (monthly↔yearly), the old code
-# prorated the yearly price over a monthly period, causing ~12x overcharge.
-# The fix starts a fresh period on interval change.
 async def test_monthly_to_yearly_charges_full_yearly_price(
     db_session,
     test_user,
@@ -249,10 +239,6 @@ async def test_monthly_to_yearly_charges_full_yearly_price(
             billing_interval=BillingIntervalEnum.YEARLY,
         )
 
-    # The charge should be close to (yearly - credit_for_remaining).
-    # Credit ≈ prorate(100_000 over 30 days, 15 remaining) ≈ 50_000.
-    # New cost = full yearly price = 1_000_000 (fresh period).
-    # Net ≈ 1_000_000 - 50_000 = 950_000.
     assert result.amount_charged > 0
     assert result.amount_charged > 500_000  # Must be large, not micro-prorated
 
@@ -293,9 +279,6 @@ async def test_yearly_to_monthly_credits_remaining(
         billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
-    # Credit for ~335/365 of yearly price ~ 917_808.
-    # New charge = full monthly price = 100_000 (fresh period).
-    # Net credit ~ 917_808 - 100_000 = 817_808.
     assert result.amount_charged == 0  # Downgrade -- no charge
     assert result.credit_applied > 500_000  # Large credit
 
@@ -330,10 +313,6 @@ async def test_same_interval_uses_original_proration(
             billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
-    # Same interval: prorated charge for the remaining half-month.
-    # Credit ≈ prorate(100_000, 15/30 days) ≈ 50_000.
-    # New cost ≈ prorate(200_000, 15/30 days) ≈ 100_000.
-    # Net ≈ 100_000 - 50_000 = 50_000.
     assert result.amount_charged > 0
     assert result.amount_charged < 200_000  # Should be prorated, not full
 
@@ -344,9 +323,6 @@ async def test_same_interval_uses_original_proration(
     assert period_length <= 31  # Still a monthly period
 
 
-# Fix 3: Failed renewal retry with dunning
-#
-# Failed renewals should be retried on days 1, 3, 5, 7 then auto-cancelled.
 async def test_first_failure_sets_retry_schedule(
     db_session,
     create_billing_plan,
@@ -654,9 +630,6 @@ async def test_successful_retry_does_not_dispatch_dunning_notification(
     create_subscription,
     create_payment_method,
 ):
-    # PAST_DUE → ACTIVE on a successful retry is a recovery, not a dunning
-    # event — the customer already got a BILLING_PAST_DUE email on the
-    # previous attempt.
     plan = await create_billing_plan(slug="dunning-retry-ok")
     sub = await create_subscription(
         plan=plan,
@@ -686,9 +659,6 @@ async def test_dunning_notification_enqueue_failure_does_not_rollback_billing(
     create_subscription,
     create_payment_method,
 ):
-    # If the broker is momentarily unreachable, the renewal's billing-side
-    # state (PAST_DUE + retry_count bump) must still be durable — we
-    # cannot un-fail a charge just because we couldn't enqueue an email.
     plan = await create_billing_plan(slug="dunning-broker-down")
     sub = await create_subscription(plan=plan)
     await create_payment_method()
@@ -724,10 +694,6 @@ async def test_dunning_notification_skipped_when_no_active_owner(
     create_subscription,
     create_payment_method,
 ):
-    # Soft-delete the workspace owner so ``get_workspace_owner`` returns
-    # None. The renewal must still transition to PAST_DUE (money state
-    # doesn't care about the owner), but it must NOT attempt to enqueue a
-    # notification — there is no user to deliver it to.
     plan = await create_billing_plan(slug="dunning-no-owner")
     sub = await create_subscription(plan=plan)
     await create_payment_method()
@@ -789,11 +755,6 @@ async def test_webhook_success_resets_retry_state(
     assert updated.next_retry_at is None
 
 
-# Admit matrix — every workspace now carries exactly one Subscription row
-# (TRIALING from signup, flipped to ACTIVE on checkout), so the admit check
-# keys off the single row instead of falling back to "no subscription + Call
-# aggregation". The parametrized cases below exhaustively cover every row
-# shape ``can_workspace_make_calls`` needs to handle.
 @pytest.mark.parametrize(
     "status",
     [SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE],
@@ -1167,9 +1128,6 @@ async def test_renewal_with_overage_charges_correct_total(
 
     assert result["status"] == "renewed"
 
-    # Overage is now paid pay-as-you-go from the prepaid balance during
-    # the period, so renewal charges the base plan price only. Overage
-    # minutes during the period debited the balance in real time.
     call_kwargs = mock_provider.charge_token.call_args.kwargs
     assert call_kwargs["amount"] == 100_000
 
@@ -1449,9 +1407,6 @@ async def test_invoice_number_collision_retries(db_session, test_user, create_bi
     async def _flush_side_effect(*args, **kwargs):
         nonlocal flush_count
         flush_count += 1
-        # Fail only on the first flush inside the retry loop.
-        # Fixtures also call flush(), so only trigger on flush_count that
-        # corresponds to the first retry-loop flush.
         if flush_count == 1:
             raise IntegrityError(
                 "INSERT INTO invoices",
@@ -1742,15 +1697,7 @@ def test_billing_link_returns_none_when_no_origins(monkeypatch):
     assert _billing_link() is None
 
 
-# Invoice status enum — DRAFT was removed because the billing pipeline
-# never produces draft invoices (every Invoice is created as an atomic
-# side-effect of a successful renewal/plan-change, so it's always
-# FINALIZED on write). These tests pin the enum's contract and make sure
-# no code path can accidentally bring DRAFT back.
 def test_invoice_status_enum_excludes_draft():
-    # DRAFT must NOT exist on the enum. A future refactor that re-adds
-    # it (e.g. via a half-considered "save for later" feature) will fail
-    # this test loudly so we can reconsider whether it belongs.
     assert "draft" not in {member.value for member in InvoiceStatusEnum}
     assert not hasattr(InvoiceStatusEnum, "DRAFT")
 
@@ -1768,11 +1715,6 @@ async def test_renewal_invoice_is_always_finalized(
     create_subscription,
     create_payment_method,
 ):
-    # Regression test for the DRAFT removal: a renewal must produce an
-    # invoice in FINALIZED state, never DRAFT. Prior to the cleanup, the
-    # model had ``default=InvoiceStatusEnum.DRAFT`` which was dead code
-    # because both creators explicitly set FINALIZED — this test pins
-    # that behaviour so removing the default can't regress.
     plan = await create_billing_plan(slug="inv-finalized")
     sub = await create_subscription(plan=plan)
     await create_payment_method()
@@ -1827,11 +1769,6 @@ async def test_plan_change_invoice_is_always_finalized(
 
 
 async def test_invoice_status_cannot_be_omitted_on_direct_construction():
-    # ``status`` lost its Python-side default when DRAFT was removed.
-    # Constructing an Invoice without setting ``status`` should therefore
-    # leave the attribute unset (None), and flushing it would fail the
-    # NOT NULL constraint at the DB layer. We assert the attribute state
-    # without touching the DB to keep this a pure unit check.
     invoice = Invoice(
         number="INV-TEST-0001",
         period_start=utcnow(),

@@ -57,10 +57,6 @@
 		goto(url.toString(), { replaceState: true, noScroll: true });
 	}
 
-	// Unsaved-changes guard. Hoisted here (instead of inside individual tabs)
-	// because tab switching conditionally unmounts children — the dirty
-	// component is gone before its local beforeNavigate could fire. The shared
-	// `unsavedChanges` store lets any child register dirty state with us.
 	let showUnsavedDialog = $state(false);
 	let pendingTab: Tab | null = null;
 	let pendingNavigation: (() => void) | null = null;

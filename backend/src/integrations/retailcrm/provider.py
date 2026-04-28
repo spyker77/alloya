@@ -55,9 +55,6 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     client = RetailcrmClient(subdomain=subdomain, api_key=api_key)
     creds = await client.get_credentials()
 
-    # retailCRM /credentials returns the available scopes and sites; a valid
-    # API key is enough for the success flag, but we also probe /reference/sites
-    # to pick a default site code so the executor doesn't need to ask later.
     if creds.get("success") is False:
         raise IntegrationAuthError(f"retailCRM rejected credentials: {creds.get('errorMsg') or 'unknown error'}")
 

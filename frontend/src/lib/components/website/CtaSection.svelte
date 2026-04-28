@@ -7,21 +7,13 @@
 	interface Props {
 		title: string;
 		subtitle: string;
-		/** Use smaller heading/subtitle for secondary CTAs */
 		compact?: boolean;
-		/** aria-label for the section (i18n'd) */
 		label?: string;
-		/** Override section-level classes (padding, etc.) */
 		class?: string;
-		/** Primary (gradient) button href. When provided, renders the default two-button layout. */
 		primaryHref?: string;
-		/** Primary button label. Defaults to `m.website_cta_primary()`. */
 		primaryLabel?: string;
-		/** Secondary (outline) button href. Defaults to '/register'. */
 		secondaryHref?: string;
-		/** Secondary button label. Defaults to `m.website_pricing_alt_cta_register()`. */
 		secondaryLabel?: string;
-		/** Custom inner content — overrides the built-in button layout when provided. */
 		children?: Snippet;
 	}
 

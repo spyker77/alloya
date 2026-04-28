@@ -325,10 +325,6 @@ async def test_search_collection_not_found(db_session, test_user, mock_openai_cl
 async def test_process_document_stamps_embedding_model_in_payload(
     db_session, test_user, create_knowledge_document, mock_openai_client
 ):
-    # Once we mix OpenAI and Yandex embeddings in the same workspace collection,
-    # we need `embedding_model` on each Qdrant point to filter search to same-
-    # model vectors. This test guards the attribution stamp so that invariant
-    # doesn't silently regress.
     doc = await create_knowledge_document(
         status=KnowledgeDocumentStatusEnum.PROCESSING,
         filename="attributed.txt",

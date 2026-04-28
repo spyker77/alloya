@@ -1,25 +1,13 @@
 import { PCM16_MAX_VALUE } from '$lib/constants';
 
 export interface PCMPlayerOptions {
-	/** Sample rate in Hz (e.g. 24000 for playground, 8000 for live call monitoring). */
 	sampleRate: number;
 }
 
-/**
- * Plays base64-encoded PCM16 audio chunks through the Web Audio API.
- *
- * Used by both the playground (24 kHz) and live call monitoring (8 kHz).
- * AudioContext and GainNode are created lazily on first play() call so the
- * browser's user-gesture requirement for AudioContext is satisfied.
- *
- * Chunks are scheduled back-to-back using Web Audio's precise timing so there
- * are no overlaps (scratchy audio) or gaps (dropped words) between packets.
- */
 export class PCMPlayer {
 	private audioContext: AudioContext | null = null;
 	private gainNode: GainNode | null = null;
 	private readonly sampleRate: number;
-	/** The AudioContext time at which the next chunk should start playing. */
 	private nextStartTime = 0;
 
 	constructor(options: PCMPlayerOptions) {
@@ -39,7 +27,6 @@ export class PCMPlayer {
 		return { ctx: this.audioContext, gain: this.gainNode! };
 	}
 
-	/** Decode a base64-encoded PCM16 chunk and schedule it for gapless playback. */
 	play(base64Audio: string): void {
 		try {
 			const { ctx, gain } = this.ensureContext();
@@ -66,9 +53,6 @@ export class PCMPlayer {
 			source.buffer = audioBuffer;
 			source.connect(gain);
 
-			// Schedule this chunk right after the previous one ends.
-			// If we've fallen behind (nextStartTime < currentTime), snap to now
-			// so we don't try to play in the past.
 			const now = ctx.currentTime;
 			if (this.nextStartTime < now) {
 				this.nextStartTime = now;

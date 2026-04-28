@@ -56,10 +56,6 @@
 		return [...pages].sort((a, b) => a.path.localeCompare(b.path));
 	});
 
-	// ============================================
-	// Tree view logic
-	// ============================================
-
 	// Derive parent path: "/about/team" → "/about", "/" → null
 	function getParentPath(path: string): string | null {
 		const trimmed = path.replace(/\/$/, '');
@@ -82,9 +78,6 @@
 		return parents;
 	});
 
-	// Visual depth: count only ancestors that exist as actual pages.
-	// This prevents false nesting (e.g. /en/blog-tags/blog appearing
-	// nested under /en/become-a-partner just because it has more URL segments).
 	function getVisualDepth(path: string): number {
 		let depth = 0;
 		let current = getParentPath(path);

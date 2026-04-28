@@ -479,7 +479,6 @@ class CallWebSocketHandler:
             await self.finalize_call_once()
 
     def _normalize_gemini_event(self, msg: dict) -> list[dict]:
-        """Convert Gemini Live API message to OpenAI-compatible event(s)."""
         events = []
 
         if "setupComplete" in msg:
@@ -781,11 +780,6 @@ class CallWebSocketHandler:
         return (time.monotonic() - self.state.speech.last_speech_end_monotonic) < TIMEOUTS.END_CALL_SPEECH_GRACE
 
     async def _wait_for_end_call_grace(self) -> None:
-        """Wait after end_call to capture trailing speech.
-
-        Always waits at least END_CALL_MIN_GRACE; if user is still speaking,
-        keeps waiting until they stop + additional grace, capped at END_CALL_MAX_WAIT.
-        """
         start = time.monotonic()
         deadline = start + TIMEOUTS.END_CALL_MAX_WAIT
         min_end = start + TIMEOUTS.END_CALL_MIN_GRACE
@@ -1013,9 +1007,6 @@ class CallWebSocketHandler:
         except Exception:
             logger.warning(f"Failed to dispatch post-call emails for call {self.call_id}")
 
-        # Auto-retry is gated on connection metadata (answered_by / end_reason), not the
-        # LLM outcome bucket — "did the callee pick up?" is signal, not inference. This
-        # also means retry still works if classification failed.
         NON_HUMAN_PICKUPS = {
             AnsweredByEnum.MACHINE_START,
             AnsweredByEnum.MACHINE_END_BEEP,

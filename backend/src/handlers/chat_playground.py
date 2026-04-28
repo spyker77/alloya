@@ -34,8 +34,6 @@ class ChatState:
 
 
 class ChatPlaygroundHandler:
-    """Text-based chat handler for testing assistant prompts via streaming Chat Completions."""
-
     def __init__(
         self,
         websocket: WebSocket,
@@ -114,9 +112,6 @@ class ChatPlaygroundHandler:
         await self._generate_response()
 
     async def _generate_response(self) -> None:
-        # Non-streaming when tools may fire (so tool_calls arrive complete without
-        # delta merging); pure-text responses are then streamed to the browser for
-        # typing-cursor UX. Loops up to max_tool_rounds for multi-step tool chains.
         max_tool_rounds = 5
 
         try:

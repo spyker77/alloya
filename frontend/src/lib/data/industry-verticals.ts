@@ -12,37 +12,22 @@ import {
 } from 'lucide-svelte';
 
 export interface SourceLink {
-	/** Short display name for the source. */
 	name: string;
-	/** URL to open in a new tab. */
 	url: string;
 }
 
 export interface IndustryVertical {
-	/** URL-safe slug, used in routes: /solutions/[slug] */
 	slug: string;
-	/** Lucide icon component. */
 	icon: IconComponent;
-	/** i18n prefix — keys like `website_verticals_{i18nKey}_hero_title`. */
 	i18nKey: string;
-	/** Tailwind solid color class for accent coloring. */
 	colorClass: string;
-	/** Slugs of relevant assistant roles for this vertical. */
 	relevantRoles: string[];
-	/** Number of stats to display in the stat bar (always 3). */
 	statCount: 3;
-	/** Number of use cases (3-4 per vertical). */
 	useCaseCount: number;
-	/** Number of before/after comparison rows (always 3). */
 	comparisonCount: 3;
-	/** Verifiable source links for industry statistics. */
 	sourceLinks: SourceLink[];
 }
 
-/**
- * All industry verticals for `/solutions/[slug]` pages.
- * Order: by strategic priority for Russian market.
- */
 export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 	{
 		slug: 'beauty',
@@ -262,7 +247,6 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 	}
 ];
 
-/** Look up a vertical by its URL slug. Returns `undefined` for unknown slugs. */
 export function getVerticalBySlug(slug: string): IndustryVertical | undefined {
 	return INDUSTRY_VERTICALS.find((v) => v.slug === slug);
 }

@@ -35,20 +35,24 @@ if [ ! -d frontend/node_modules ]; then
   exit 1
 fi
 
-# 1. Export the live OpenAPI schema from the backend process (no docker
-#    needed — uses the locally-synced virtualenv). Stderr is dropped
-#    because pydantic-ai + langchain emit a harmless deprecation
-#    warning on Python 3.14 that would otherwise corrupt stdout.
+# Snapshot what's currently in the index for openapi.json (or empty if absent).
+STAGED_OPENAPI=$(mktemp)
+trap 'rm -f "$STAGED_OPENAPI"' EXIT
+git show :frontend/openapi.json > "$STAGED_OPENAPI" 2>/dev/null || true
+
+# 1. Export live OpenAPI schema. Stderr dropped — pydantic-ai/langchain
+#    emit harmless deprecation warnings on Python 3.14 that would
+#    otherwise corrupt stdout.
 (cd backend && uv run python -m scripts.export_openapi 2>/dev/null) > frontend/openapi.json
 
 # 2. Regenerate the typed TS SDK.
 (cd frontend && npx --no-install @hey-api/openapi-ts >/dev/null)
 
-# 3. Stage any diffs so the developer's next commit carries them atomically.
-git add frontend/openapi.json frontend/src/lib/api/generated/ 2>/dev/null || true
-
-# 4. If openapi.json drifted, stop the commit and prompt a re-run.
-if ! git diff --quiet --cached -- frontend/openapi.json; then
+# 3. Fail only if the regenerated schema differs from what was already
+#    staged (i.e. the dev hasn't yet captured this drift). On the second
+#    commit attempt, regen matches the staged copy → pass through.
+if ! diff -q "$STAGED_OPENAPI" frontend/openapi.json >/dev/null 2>&1; then
+  git add frontend/openapi.json frontend/src/lib/api/generated/ 2>/dev/null || true
   echo "📦 OpenAPI schema regenerated — staged changes to frontend/openapi.json and the generated SDK."
   echo "   Run 'git commit' again to include them." >&2
   exit 1

@@ -300,9 +300,6 @@ describe('formatRelativeTime', () => {
 	});
 
 	it('returns relative days for <7d (Russian)', () => {
-		// Intl.RelativeTimeFormat with ``numeric: 'auto'`` returns named forms for -1/-2
-		// ("вчера" / "позавчера") and numeric forms for -3+ ("3 дня назад"). Assert the
-		// day-bucket path by using a count that triggers the numeric form.
 		const result = formatRelativeTime(minutesAgo(60 * 24 * 3));
 		expect(result).toContain('3');
 		expect(result.toLowerCase()).toMatch(/дн/);
@@ -372,9 +369,6 @@ describe('escapeCsvCell', () => {
 });
 
 describe('buildCsv', () => {
-	// UTF-8 byte-order mark prepended by buildCsv. We strip it in
-	// assertions so the test bodies stay readable; the BOM is asserted
-	// separately in the dedicated test below.
 	const BOM = '﻿';
 
 	it('builds header-only CSV for empty rows', () => {
@@ -620,9 +614,6 @@ describe('findActiveMessageIndex', () => {
 });
 
 describe('formatDateShort', () => {
-	// Use UTC noon to avoid timezone-boundary flakiness — parseUTCDate treats
-	// naive strings as UTC, then toLocaleDateString applies the default TZ.
-	// Single-locale app (ru-RU).
 	it('renders day and short month by default', () => {
 		const out = formatDateShort('2026-04-15T12:00:00');
 		expect(out).toMatch(/15/);

@@ -1,12 +1,3 @@
-/**
- * Centralized dynamic key lookups for i18n messages.
- *
- * Every message in ``$lib/i18n/messages`` is an exported function — there are
- * no dynamic string-key lookups at runtime. When the codebase needs to map a
- * runtime value (e.g. a status from the API) to a translated label, we use
- * these typed helper functions instead of computed property access.
- */
-
 import * as m from '$lib/i18n/messages';
 import { PaymentStatus, type PaymentStatusType, SubscriptionStatus, type SubscriptionStatusType } from '$lib/constants';
 
@@ -361,10 +352,6 @@ export function faqEntryMessages(key: string) {
 	return FAQ_ENTRY[key as keyof typeof FAQ_ENTRY];
 }
 
-/** Display order for the FAQ. Single source of truth — both the render
-   (``FaqSection.svelte``) and the JSON-LD schema on the pricing page
-   import from here, so adding / reordering an entry happens in one place.
-   Order: decision-making → pricing/billing → trust/legal → during use. */
 export const FAQ_KEYS_ORDERED = [
 	'trial',
 	'setup',
@@ -1071,24 +1058,6 @@ export function integrationStatusLabel(status: string) {
 	return INTEGRATION_STATUS[status as keyof typeof INTEGRATION_STATUS]?.() ?? status;
 }
 
-// ─── Voice labels ────────────────────────────────────────────────────
-//
-// Voice identifiers come from two providers with different naming
-// conventions:
-//
-//   • OpenAI Realtime (``alloy``, ``cedar``, ``marin`` …) — English brand
-//     names, kept in Latin capitalised form. They're product identifiers,
-//     not translatable words.
-//
-//   • Yandex SpeechKit (``masha``, ``dasha``, ``filipp`` …) — transliterated
-//     Russian given names. For a Russian audience we surface them in
-//     Cyrillic so operators recognise the voice at a glance instead of
-//     parsing a Latin phonetic spelling.
-//
-// Any voice not in the explicit map falls back to capitalise-first-letter,
-// which matches what the UI did before and keeps new provider additions
-// from breaking the page until they're mapped here.
-
 const YANDEX_VOICE_LABELS: Record<string, string> = {
 	marina: 'Марина',
 	dasha: 'Даша',
@@ -1106,13 +1075,6 @@ const YANDEX_VOICE_LABELS: Record<string, string> = {
 	anton: 'Антон'
 };
 
-/**
- * Display label for a voice identifier.
- *
- * Central seam so raw provider IDs (``marin``, ``masha``) never leak into
- * the UI and so richer display (tone flag, provider icon) can be added in
- * one place later without revisiting every call site.
- */
 export function voiceLabel(voice: string): string {
 	if (!voice) return '';
 	const explicit = YANDEX_VOICE_LABELS[voice.toLowerCase()];
@@ -1120,18 +1082,8 @@ export function voiceLabel(voice: string): string {
 	return voice.charAt(0).toUpperCase() + voice.slice(1);
 }
 
-// ─── Generic dynamic key translator ─────────────────────────────────
-// For keys that come from the backend API (e.g. ActionField.label_key)
-// which use dot-delimited keys like
-// "assistants.actionFields.send_email.to.label". These are converted
-// to the flat underscore format used by Paraglide ("assistants_actionfields_send_email_to_label").
-
 const messageMap = m as unknown as Record<string, (() => string) | undefined>;
 
-/**
- * Translate a dot-delimited i18n key to a localized string.
- * Falls back to the raw key if no matching message exists.
- */
 export function translateKey(dotKey: string): string {
 	const flatKey = dotKey.replace(/\./g, '_').toLowerCase();
 	const fn = messageMap[flatKey];

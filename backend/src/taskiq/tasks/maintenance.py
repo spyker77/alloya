@@ -45,9 +45,6 @@ async def reconcile_telephony_costs_task() -> dict[str, Any]:
 
 @broker.task(schedule=[{"cron": "17 6 * * *"}])  # daily at 06:17 UTC
 async def healthcheck_byoc_sip_trunks_task() -> dict[str, Any]:
-    # Records the test result on each active trunk but does not auto-flip
-    # status — a single failure may be transient. The "last test" field is
-    # surfaced to the operator, who decides whether to retry.
     stats = {"checked": 0, "ok": 0, "failed": 0, "skipped": 0}
 
     async with db_context() as db:

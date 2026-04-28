@@ -113,9 +113,6 @@ def test_get_default_crypto_raises_without_keys(monkeypatch):
 
 
 def test_constructor_accepts_fernet_key_without_padding():
-    # ``Fernet.generate_key()`` yields the 44-char padded form. Strip the
-    # trailing ``=`` so storage matches the project's ``token_urlsafe(32)``
-    # convention and helm ``--set`` arguments carry no special characters.
     padded = Fernet.generate_key().decode()
     assert padded.endswith("=")
     unpadded = padded.rstrip("=")
@@ -136,9 +133,6 @@ def test_constructor_accepts_fernet_key_with_padding_unchanged():
 
 
 def test_padded_and_unpadded_forms_decrypt_each_other():
-    # Same 32-byte key, written with and without ``=`` padding, must produce
-    # interchangeable Fernet instances — proves the normalisation is a
-    # shape fix, not a new key.
     padded = Fernet.generate_key().decode()
     unpadded = padded.rstrip("=")
 

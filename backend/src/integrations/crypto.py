@@ -16,18 +16,6 @@ class IntegrationCryptoError(Exception):
 
 
 def _normalize_fernet_key(value: str) -> bytes:
-    """Accept a urlsafe-base64 Fernet key with *or without* ``=`` padding.
-
-    The project-wide convention for stored secret material is urlsafe-base64
-    *without* padding — the 43-char form that ``secrets.token_urlsafe(32)``
-    emits. Fernet strictly requires the padded (44-char) form, which clashes
-    with helm's ``--set key=value`` syntax (value containing ``=`` needs an
-    escape dance) and differs from every other 32-byte key in the repo.
-
-    Re-padding on load unifies storage: ``helm/secrets-*.yaml`` and Makefile
-    ``--set`` arguments both carry the clean 43-char form, and the backend
-    tolerates both shapes without surprise.
-    """
     s = value.strip()
     padded = s + "=" * (-len(s) % 4)
     return padded.encode()
@@ -105,15 +93,6 @@ class IntegrationCrypto:
 
 
 def _load_keys_from_config() -> list[tuple[int, str]]:
-    """Load Fernet keys from config.
-
-    Only two slots exist — V1 (required) and V2 (optional, for rotation).
-    Zero-downtime rotation uses both: set V2, bump
-    ``INTEGRATION_ENCRYPTION_CURRENT_VERSION`` to 2; existing V1-encrypted
-    rows still decrypt via ``MultiFernet`` until a one-off re-encrypt pass
-    drops V1. Adding V3+ would be a deliberate schema decision, not a
-    for-loop afterthought.
-    """
     keys: list[tuple[int, str]] = []
     if CONFIG.INTEGRATION_ENCRYPTION_KEY_V1:
         keys.append((1, CONFIG.INTEGRATION_ENCRYPTION_KEY_V1))

@@ -67,9 +67,6 @@ async def check_subscription_renewals_task() -> dict[str, Any]:
 
 @broker.task(schedule=[{"cron": "*/15 * * * *"}])  # every 15 minutes
 async def reconcile_pending_payments_task() -> dict[str, Any]:
-    # Catches payments whose webhook was dropped — without this, PENDING
-    # rows stay stuck forever ("charged but no subscription"). See
-    # PaymentReconciler for the full rationale.
     try:
         from src.services.payment_reconciler import PaymentReconciler
 
@@ -109,11 +106,6 @@ async def retry_past_due_subscriptions_task() -> dict[str, Any]:
 
 @broker.task(retry_on_error=True, max_retries=2)
 async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
-    # Single-phone processor — keeps each renewal independent so a failure
-    # on one number doesn't block the rest of the daily sweep. Debit, anchor
-    # update, and CostEvent write happen in one transaction with row locks
-    # so a worker crash mid-task can't double-charge or leave the schedule
-    # out of sync with the wallet.
     pid = UUID(phone_id)
     suspended_workspace_id: UUID | None = None
 
@@ -152,9 +144,6 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
                     detail={"phone_id": str(pid), "reason": "monthly_renewal"},
                 )
             )
-            # Anchor next renewal from the previous due date, not from now.
-            # Late runs (cron drift, retries, time shift) walk forward
-            # without dropping a cycle.
             anchor = phone.next_charged_at or now
             phone.last_charged_at = now
             phone.next_charged_at = anchor + timedelta(days=30)
@@ -212,11 +201,6 @@ async def release_workspace_phones_task(workspace_id: str) -> dict[str, Any]:
 
 @broker.task(retry_on_error=True, max_retries=5)
 async def revive_workspace_suspended_phones_task(workspace_id: str) -> dict[str, Any]:
-    # Idempotent: ``revive_suspended_phones`` skips phones that are no longer
-    # SUSPENDED (e.g. the renewal cron just brought them back), so retries
-    # on transient failures are safe. Mirrors the cancellation saga's
-    # ``release_workspace_phones_task`` shape — same retry policy, same
-    # ``reconcile_pending_revives_task`` safety net for dropped enqueues.
     from src.services.phone_number import PhoneNumberService
 
     wid = UUID(workspace_id)
@@ -229,9 +213,6 @@ async def revive_workspace_suspended_phones_task(workspace_id: str) -> dict[str,
 
 @broker.task(schedule=[{"cron": "15 4 * * *"}])  # daily at 04:15 UTC, after the renewal sweep
 async def release_expired_suspended_phones_task() -> dict[str, Any]:
-    # End of the 30-day grace: stop paying Voximplant for SUSPENDED rows the
-    # customer never revived. Calls into the service so provider deactivation
-    # and audit fields land in one place.
     from src.services.phone_number import PhoneNumberService
 
     try:
@@ -263,9 +244,6 @@ async def release_expired_suspended_phones_task() -> dict[str, Any]:
 
 @broker.task(schedule=[{"cron": "45 * * * *"}])  # hourly at :45
 async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
-    # Safety net for the cancellation saga: if release_workspace_phones_task
-    # was dropped by a broker outage at cancellation time, leftover billable
-    # phones on a CANCELLED subscription would otherwise stay billed forever.
     try:
         re_enqueued = 0
 
@@ -303,10 +281,6 @@ async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
 
 @broker.task(schedule=[{"cron": "*/10 * * * *"}])  # every 10 minutes
 async def reconcile_provisioning_phones_task() -> dict[str, Any]:
-    # Saga compensation for the rental attach flow: PROVISIONING rows with
-    # no provider_resource_id older than 5 minutes mean Phase-2 (HTTP attach)
-    # was lost or Phase-3 (finalize) commit didn't land. Refund the
-    # provisional debit and remove the placeholder row.
     from src.models.cost_event import CostEvent
     from src.services.phone_number import PhoneNumberService
 
@@ -348,10 +322,6 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
 
 @broker.task(schedule=[{"cron": "*/30 * * * *"}])  # every 30 minutes
 async def reconcile_pending_revives_task() -> dict[str, Any]:
-    # Safety net for the revive task enqueue: if the broker was unreachable
-    # at the moment a credit committed, ``revive_workspace_suspended_phones_task``
-    # never enqueued and the workspace ends up with positive balance AND
-    # SUSPENDED phones. Mirrors ``reconcile_cancelled_workspaces_task``.
     from src.services.phone_number import PhoneNumberService
 
     try:
@@ -385,12 +355,6 @@ async def reconcile_pending_revives_task() -> dict[str, Any]:
 
 @broker.task(schedule=[{"cron": "30 5 * * *"}])  # daily at 05:30 UTC
 async def reconcile_voximplant_orphans_task() -> dict[str, Any]:
-    # Closes the only remaining money-loss hole in the rental saga: if
-    # ``AttachPhoneNumber`` succeeded server-side but the response was
-    # lost, Voximplant rents us a number with no matching DB row. Listed
-    # daily, deactivated. PROVISIONING rows are excluded from the orphan
-    # set because they're either mid-saga or being handled by
-    # ``reconcile_provisioning_phones_task``.
     try:
         deactivated = 0
         async with db_context() as db:

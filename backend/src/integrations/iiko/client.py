@@ -1,12 +1,3 @@
-# https://api-ru.iiko.services/api/1/
-#
-# iikoCloud (also known as iiko Transport) is the public API used by iiko
-# restaurant POS systems. Authentication is a two-step dance: the customer
-# generates an "API login" string in iikoWeb, and the client trades it for a
-# short-lived (~1 hour) Bearer token via POST /access_token. Every other
-# endpoint expects "Authorization: Bearer <token>" and a JSON body — even
-# read-only "list" endpoints are POST.
-
 import logging
 from typing import Any
 

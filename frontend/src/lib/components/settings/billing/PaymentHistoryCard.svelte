@@ -31,11 +31,6 @@
 		return p.paid_at ?? p.created_at;
 	}
 
-	// Derives a localized purpose label from structural context. Backend
-	// ``description`` is often English-only free-text from provider webhooks,
-	// so it would leak into a Russian UI if used as the primary label — we
-	// expose it as a tooltip instead (see ``paymentTooltip``) so power users
-	// still have the raw detail on hover.
 	function paymentPurpose(p: PaymentResponse): string {
 		if (p.subscription_id) return m.settings_paymentpurpose_subscription();
 		return m.settings_paymentpurpose_topup();

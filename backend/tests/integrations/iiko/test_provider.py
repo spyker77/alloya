@@ -26,9 +26,6 @@ def _patch_client(monkeypatch, handler):
 
 
 def _make_context(config: dict | None = None) -> IntegrationContext:
-    # Use ``is None`` (not ``or``) so callers can pass ``{}`` to exercise
-    # the missing-organization_id branch — an empty dict is falsy and
-    # would otherwise be silently replaced with the default below.
     if config is None:
         config = {"organization_id": "org-1"}
     return IntegrationContext(

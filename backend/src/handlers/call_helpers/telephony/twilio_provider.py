@@ -16,8 +16,6 @@ logger = logging.getLogger(__name__)
 
 
 class TwilioProvider:
-    """Twilio Media Streams adapter — JSON envelopes over WebSocket with base64 µ-law 8kHz audio."""
-
     def __init__(self) -> None:
         self._stream_sid: str | None = None
 

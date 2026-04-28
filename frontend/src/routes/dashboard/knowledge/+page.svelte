@@ -48,9 +48,6 @@
 
 	let { data } = $props();
 
-	// ============================================
-	// Tab state
-	// ============================================
 	type Tab = 'documents' | 'websites';
 	let activeTab = $state<Tab>(($page.url.searchParams.get('tab') as Tab) || 'documents');
 
@@ -65,9 +62,6 @@
 		goto(url.toString(), { replaceState: true, noScroll: true });
 	}
 
-	// ============================================
-	// Documents state
-	// ============================================
 	let knowledgeDocs = $state<KnowledgeDocument[]>([]);
 	$effect.pre(() => void (knowledgeDocs = data.documents));
 	let isLoading = $state(false);
@@ -212,9 +206,6 @@
 		return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 	}
 
-	// ============================================
-	// Websites state
-	// ============================================
 	let websiteSources = $state<WebsiteSource[]>([]);
 	let isLoadingWebsites = $state(false);
 
@@ -382,9 +373,6 @@
 		}
 	}
 
-	// ============================================
-	// WebSocket event handlers
-	// ============================================
 	onMount(() => {
 		// Document events
 		const unsubReady = liveWebSocket.on('document_ready', (event) => {

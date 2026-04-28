@@ -13,27 +13,16 @@ _BASE_URL = "https://api.voximplant.com/platform_api"
 
 
 def _is_transient_safe(exc: BaseException) -> bool:
-    # Transport errors (DNS, TCP reset, timeout) and 5xx — used for
-    # idempotent reads and idempotent mutations (DELETE-style endpoints
-    # that swallow "already gone" responses).
     if isinstance(exc, httpx.RequestError):
         return True
     return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
 
 
 def _is_transient_unsafe(exc: BaseException) -> bool:
-    # Transport errors only — for non-idempotent writes where a 5xx might
-    # mean the server already processed the request and a retry would
-    # create a duplicate. Voximplant has no idempotency keys.
     return isinstance(exc, httpx.RequestError)
 
 
 class VoximplantApi:
-    """Shared HTTP envelope, retry, and error mapping for the Voximplant
-    Platform API. Higher-level managers (numbers, rentals, calls) call
-    ``post_idempotent`` for safe reads / DELETE-style mutations and
-    ``post_non_idempotent`` for create-style writes."""
-
     def __init__(self, http_client: httpx.AsyncClient) -> None:
         self._http_client = http_client
 

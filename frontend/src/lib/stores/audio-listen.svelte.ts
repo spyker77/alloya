@@ -10,10 +10,6 @@ type ListenEvent =
 	| { type: 'audio'; audio: string }
 	| { type: 'call_ended' };
 
-/**
- * Manages a WebSocket connection for listening to live call audio.
- * Creates a dedicated per-call connection to /api/live/ws/listen/{callId}.
- */
 export class AudioListenStore {
 	#status = $state<ListenStatus>('disconnected');
 	#volume = $state(0.8);

@@ -1,32 +1,3 @@
-"""Benchmark: PDF extraction strategies for RAG knowledge base.
-
-Compares extraction strategies on the same set of PDF files and
-evaluates them across multiple dimensions:
-  - Extraction quality (text completeness, table fidelity, image handling)
-  - Chunking quality (how well chunks preserve semantic coherence)
-  - Retrieval quality (end-to-end RAG search accuracy)
-  - Performance (speed, cost)
-
-Extraction strategies:
-  1. pymupdf      — current production approach: page.get_text()
-  2. docling      — IBM Docling with CPU-only heuristic pipeline
-  3. vision       — OpenAI GPT-4o Vision: render pages as images, extract via VLM
-  4. hybrid       — PyMuPDF for text-heavy pages, GPT-4o Vision for pages with images
-  5. mistral_ocr  — Mistral OCR API: purpose-built document OCR, returns Markdown
-  6. llamaparse   — LlamaParse API: agentic document parser optimized for RAG
-
-Run:
-    cd backend && uv run python -m tests.manual.bench_extraction [--pdf-dir DIR] [--quick]
-
-Requires:
-    pip install docling       (for Docling strategy)
-    pip install mistralai     (for Mistral OCR strategy)
-    pip install llama-cloud   (for LlamaParse strategy)
-    OPENAI_API_KEY env var    (for Vision + hybrid strategies)
-    MISTRAL_API_KEY env var   (for Mistral OCR strategy)
-    LLAMAPARSE_API_KEY env var (for LlamaParse strategy)
-"""
-
 import argparse
 import asyncio
 import base64
@@ -46,9 +17,6 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Constants (matching production values in knowledge.py)
-# ---------------------------------------------------------------------------
 
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
@@ -59,15 +27,8 @@ VISION_DETAIL = "high"  # "low" = 65 tokens fixed; "high" = tiled, more accurate
 VISION_TIMEOUT = 120  # seconds per API call
 
 
-# ---------------------------------------------------------------------------
-# Result data classes
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class ExtractionResult:
-    """Result from a single extraction strategy on a single file."""
-
     strategy: str
     filename: str
     text: str
@@ -86,8 +47,6 @@ class ExtractionResult:
 
 @dataclass
 class BenchmarkReport:
-    """Aggregated benchmark report across all files and strategies."""
-
     results: list[ExtractionResult] = field(default_factory=list)
 
     def add(self, result: ExtractionResult) -> None:
@@ -106,11 +65,6 @@ class BenchmarkReport:
         return None
 
 
-# ---------------------------------------------------------------------------
-# Chunker (shared across all strategies)
-# ---------------------------------------------------------------------------
-
-
 def chunk_text(text: str) -> list[str]:
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=CHUNK_SIZE,
@@ -121,13 +75,7 @@ def chunk_text(text: str) -> list[str]:
     return splitter.split_text(text)
 
 
-# ---------------------------------------------------------------------------
-# Heuristic detectors
-# ---------------------------------------------------------------------------
-
-
 def detect_tables(text: str) -> bool:
-    """Heuristic: check if extracted text contains table-like structures."""
     lines = text.split("\n")
     # Markdown tables: lines with |
     pipe_lines = sum(1 for line in lines if line.count("|") >= 2)
@@ -139,7 +87,6 @@ def detect_tables(text: str) -> bool:
 
 
 def count_image_descriptions(text: str) -> int:
-    """Count references to images/figures/charts in extracted text."""
     markers = [
         "[image",
         "[figure",
@@ -161,25 +108,13 @@ def count_image_descriptions(text: str) -> int:
     return count
 
 
-# ---------------------------------------------------------------------------
-# Strategy 1: PyMuPDF (current production)
-# ---------------------------------------------------------------------------
-
-
 def extract_pymupdf(file_data: bytes) -> tuple[str, int]:
-    """Extract text using PyMuPDF page.get_text() — the current production approach."""
     doc = pymupdf.open(stream=file_data, filetype="pdf")
     pages = [page.get_text() for page in doc]
     return "\n\n".join(pages), len(doc)
 
 
-# ---------------------------------------------------------------------------
-# Strategy 2: Docling (CPU-only)
-# ---------------------------------------------------------------------------
-
-
 def extract_docling(file_data: bytes, filename: str) -> tuple[str, int]:
-    """Extract text using IBM Docling with default CPU pipeline."""
     try:
         from docling.document_converter import DocumentConverter
     except ImportError as e:
@@ -206,18 +141,12 @@ def extract_docling(file_data: bytes, filename: str) -> tuple[str, int]:
         Path(tmp_path).unlink()
 
 
-# ---------------------------------------------------------------------------
-# Strategy 3: OpenAI Vision (full VLM extraction)
-# ---------------------------------------------------------------------------
-
-
 async def _vision_call_with_retry(
     client: Any,
     content: list[dict[str, Any]],
     system_prompt: str,
     max_retries: int = 3,
 ) -> str:
-    """Call OpenAI Vision API with retry logic for connection errors."""
     for attempt in range(max_retries):
         try:
             response = await client.chat.completions.create(
@@ -243,7 +172,6 @@ async def _vision_call_with_retry(
 
 
 async def extract_vision(file_data: bytes) -> tuple[str, int]:
-    """Extract text by rendering each page as an image and sending to GPT-4o Vision."""
     import httpx
     from openai import AsyncOpenAI
 
@@ -287,13 +215,7 @@ async def extract_vision(file_data: bytes) -> tuple[str, int]:
     return "\n\n".join(pages_text), page_count
 
 
-# ---------------------------------------------------------------------------
-# Strategy 4: Hybrid (PyMuPDF + Vision for image-heavy pages)
-# ---------------------------------------------------------------------------
-
-
 async def extract_hybrid(file_data: bytes) -> tuple[str, int]:
-    """Hybrid: PyMuPDF for text pages, GPT-4o Vision for pages with images or no text."""
     import httpx
     from openai import AsyncOpenAI
 
@@ -352,18 +274,7 @@ async def extract_hybrid(file_data: bytes) -> tuple[str, int]:
     return "\n\n".join(text for _, text in page_results), page_count
 
 
-# ---------------------------------------------------------------------------
-# Strategy 5: Mistral OCR
-# ---------------------------------------------------------------------------
-
-
 def extract_mistral_ocr(file_data: bytes) -> tuple[str, int]:
-    """Extract text using Mistral OCR API via raw HTTP.
-
-    Uses raw HTTP instead of the SDK to access additional parameters not yet
-    exposed in the Python SDK (v2.x): table_format, extract_header, extract_footer.
-    These return richer structured data (separate tables, headers, footers, hyperlinks).
-    """
     import httpx
 
     api_key = os.environ.get("MISTRAL_API_KEY")
@@ -427,16 +338,7 @@ def extract_mistral_ocr(file_data: bytes) -> tuple[str, int]:
     return "\n\n".join(pages_text), page_count
 
 
-# ---------------------------------------------------------------------------
-# Strategy 6: LlamaParse
-# ---------------------------------------------------------------------------
-
-
 async def _llamaparse_extract(file_data: bytes, filename: str, tier: str) -> tuple[str, int]:
-    """Extract text using LlamaParse API at the specified tier.
-
-    Available tiers: cost_effective (3 cr/pg), agentic (10 cr/pg), agentic_plus (45 cr/pg).
-    """
     from llama_cloud import AsyncLlamaCloud
 
     api_key = os.environ.get("LLAMAPARSE_API_KEY")
@@ -483,34 +385,18 @@ async def _llamaparse_extract(file_data: bytes, filename: str, tier: str) -> tup
 
 
 async def extract_llamaparse_fast(file_data: bytes, filename: str) -> tuple[str, int]:
-    """LlamaParse fast tier — 1 credit/page, no AI."""
     return await _llamaparse_extract(file_data, filename, "fast")
 
 
 async def extract_llamaparse_cost_effective(file_data: bytes, filename: str) -> tuple[str, int]:
-    """LlamaParse cost_effective tier — 3 credits/page."""
     return await _llamaparse_extract(file_data, filename, "cost_effective")
 
 
 async def extract_llamaparse_agentic(file_data: bytes, filename: str) -> tuple[str, int]:
-    """LlamaParse agentic tier — 10 credits/page."""
     return await _llamaparse_extract(file_data, filename, "agentic")
 
 
-# ---------------------------------------------------------------------------
-# Cost estimators
-# ---------------------------------------------------------------------------
-
-
 def estimate_vision_cost(file_data: bytes) -> float:
-    """Estimate GPT-4o Vision API cost for a PDF file.
-
-    Pricing (as of 2025):
-      - Input image tokens: depends on resolution and detail level
-      - High detail ~765 tokens per 512x512 tile + 85 base tokens
-      - At 200 DPI, a letter-size page ~ 1700x2200 pixels ~ ~1100 tokens
-      - Input price: $2.50/1M tokens, Output: $10.00/1M tokens
-    """
     doc = pymupdf.open(stream=file_data, filetype="pdf")
     page_count = len(doc)
 
@@ -522,7 +408,6 @@ def estimate_vision_cost(file_data: bytes) -> float:
 
 
 def estimate_hybrid_cost(file_data: bytes) -> float:
-    """Estimate cost for hybrid strategy (only Vision pages incur cost)."""
     doc = pymupdf.open(stream=file_data, filetype="pdf")
     vision_pages = 0
     for page in doc:
@@ -538,11 +423,6 @@ def estimate_hybrid_cost(file_data: bytes) -> float:
 
 
 def estimate_mistral_ocr_cost(file_data: bytes) -> float:
-    """Estimate Mistral OCR API cost for a PDF file.
-
-    Pricing: $2 per 1,000 pages (standard), $1 per 1,000 pages (batch).
-    Using standard pricing here.
-    """
     doc = pymupdf.open(stream=file_data, filetype="pdf")
     return len(doc) * 0.002
 
@@ -552,15 +432,9 @@ LLAMAPARSE_DOLLAR_PER_CREDIT = 1.25 / 1000  # $0.00125
 
 
 def estimate_llamaparse_cost(file_data: bytes, tier: str = "agentic_plus") -> float:
-    """Estimate LlamaParse API cost for a PDF file based on tier."""
     doc = pymupdf.open(stream=file_data, filetype="pdf")
     credits_per_page = LLAMAPARSE_CREDITS_PER_PAGE.get(tier, 45)
     return len(doc) * credits_per_page * LLAMAPARSE_DOLLAR_PER_CREDIT
-
-
-# ---------------------------------------------------------------------------
-# Run extraction for a single file + strategy
-# ---------------------------------------------------------------------------
 
 
 async def run_extraction(
@@ -568,7 +442,6 @@ async def run_extraction(
     file_data: bytes,
     filename: str,
 ) -> ExtractionResult:
-    """Run a single extraction strategy on a single file."""
 
     start = time.perf_counter()
     error = None
@@ -627,13 +500,7 @@ async def run_extraction(
     )
 
 
-# ---------------------------------------------------------------------------
-# Quality comparison: chunk overlap analysis
-# ---------------------------------------------------------------------------
-
-
 def compute_chunk_quality_metrics(chunks: list[str]) -> dict[str, float]:
-    """Compute quality metrics for a set of chunks."""
     if not chunks:
         return {
             "avg_chunk_len": 0,
@@ -661,13 +528,7 @@ def compute_chunk_quality_metrics(chunks: list[str]) -> dict[str, float]:
     }
 
 
-# ---------------------------------------------------------------------------
-# Text diff / overlap analysis between strategies
-# ---------------------------------------------------------------------------
-
-
 def compute_text_overlap(text_a: str, text_b: str) -> float:
-    """Compute word-level Jaccard similarity between two texts."""
     if not text_a or not text_b:
         return 0.0
     words_a = set(text_a.lower().split())
@@ -680,7 +541,6 @@ def compute_text_overlap(text_a: str, text_b: str) -> float:
 
 
 def find_unique_content(text_a: str, text_b: str, min_length: int = 30) -> list[str]:
-    """Find sentences in text_a that have no close match in text_b."""
     import re
 
     sentences_a = re.split(r"[.!?]\s+", text_a)
@@ -697,13 +557,7 @@ def find_unique_content(text_a: str, text_b: str, min_length: int = 30) -> list[
     return unique[:10]  # cap at 10
 
 
-# ---------------------------------------------------------------------------
-# Report printer
-# ---------------------------------------------------------------------------
-
-
 def print_report(report: BenchmarkReport) -> None:
-    """Print a formatted benchmark report."""
     strategies = report.strategies()
     filenames = report.filenames()
 
@@ -818,7 +672,6 @@ def print_report(report: BenchmarkReport) -> None:
 
 
 def save_report_json(report: BenchmarkReport, output_path: Path) -> None:
-    """Save report data as JSON for further analysis."""
     data = [
         {
             "strategy": r.strategy,
@@ -844,13 +697,7 @@ def save_report_json(report: BenchmarkReport, output_path: Path) -> None:
     print(f"\nJSON report saved to: {output_path}")
 
 
-# ---------------------------------------------------------------------------
-# Sample PDF generator (for testing without external files)
-# ---------------------------------------------------------------------------
-
-
 def generate_sample_pdf() -> tuple[bytes, str]:
-    """Generate a sample PDF with text, a table, and an image placeholder for testing."""
     doc = pymupdf.open()
 
     # Page 1: Text content
@@ -906,11 +753,6 @@ def generate_sample_pdf() -> tuple[bytes, str]:
 
     pdf_bytes = doc.tobytes()
     return pdf_bytes, "sample_restaurant.pdf"
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 async def main() -> None:

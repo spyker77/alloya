@@ -22,13 +22,11 @@ for _byte in range(256):
 
 
 def ulaw2lin(data: bytes) -> bytes:
-    """Decode µ-law (G.711) bytes to 16-bit signed little-endian PCM."""
     indices = np.frombuffer(data, dtype=np.uint8)
     return _ULAW_TABLE[indices].tobytes()
 
 
 def lin2ulaw(data: bytes) -> bytes:
-    """Encode 16-bit signed little-endian PCM to µ-law (G.711) bytes."""
     indices = np.frombuffer(data, dtype=np.int16).astype(np.int32) + 32768
     return _LIN2ULAW_TABLE[indices].tobytes()
 
@@ -49,7 +47,6 @@ for _i in range(65536):
 
 
 def resample_pcm16(data: bytes, from_rate: int, to_rate: int) -> bytes:
-    """Resample 16-bit PCM audio using high-quality sinc interpolation (libsoxr)."""
     if from_rate == to_rate:
         return data
 
@@ -62,14 +59,12 @@ def resample_pcm16(data: bytes, from_rate: int, to_rate: int) -> bytes:
 
 
 def pcm16_mix(a: bytes, b: bytes) -> bytes:
-    """Mix two equal-length 16-bit PCM frames with saturation clamping."""
     sa = np.frombuffer(a, dtype=np.int16).astype(np.int32)
     sb = np.frombuffer(b, dtype=np.int16).astype(np.int32)
     return np.clip(sa + sb, -32768, 32767).astype(np.int16).tobytes()
 
 
 def pcm16_rms(data: bytes | bytearray) -> float:
-    """Compute the RMS amplitude of a 16-bit PCM buffer."""
     samples = np.frombuffer(data, dtype=np.int16)
     if len(samples) == 0:
         return 0.0
@@ -77,11 +72,6 @@ def pcm16_rms(data: bytes | bytearray) -> float:
 
 
 def compute_peaks(pcm_data: bytes | bytearray, num_peaks: int) -> list[float]:
-    """Compute normalized waveform peaks from raw PCM16 mono audio.
-
-    Divides the audio into ``num_peaks`` buckets, computes the RMS amplitude of
-    each bucket, then normalizes the result to the 0.0-1.0 range.
-    """
     samples = np.frombuffer(pcm_data, dtype=np.int16)
     n = len(samples)
     if n == 0:

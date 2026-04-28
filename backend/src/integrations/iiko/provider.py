@@ -44,9 +44,6 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     client = IikoCloudClient(api_login=api_login)
     organizations = await client.list_organizations()
     if not organizations:
-        # An apiLogin that authenticates but exposes zero organisations is
-        # almost always a mis-provisioned account in iikoWeb. Treat it as an
-        # auth failure so the user re-checks their credentials.
         raise IntegrationAuthError("iiko apiLogin authenticated but no organisations were returned")
 
     first = organizations[0]

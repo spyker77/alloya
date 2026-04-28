@@ -2,19 +2,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { createAuthFetch } from '$lib/api/client';
 
-// ``createAuthFetch`` is the factory form of the production ``authFetch``
-// wired into the generated hey-api client. Testing it with injected
-// dependencies lets us drive every branch without touching
-// ``$lib/storage`` or the module-level refresh state:
-//
-//   - Auth header injection (token present / absent)
-//   - Pass-through when the response is not a 401
-//   - 401 on a non-auth endpoint → refresh → retry with the new token
-//   - 401 on a non-auth endpoint, refresh fails → clear token, no retry
-//   - 401 on an auth endpoint → no refresh attempt, token cleared
-//   - 401 on retry → clear token, surface the 401 to caller
-//   - Body-bearing requests replay correctly (clone preserves the stream)
-
 function buildDeps() {
 	const getToken = vi.fn();
 	const setToken = vi.fn();

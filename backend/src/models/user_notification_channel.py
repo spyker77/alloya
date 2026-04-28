@@ -9,9 +9,6 @@ from src.models._base import AbstractBase
 
 
 class UserNotificationChannel(AbstractBase):
-    # EMAIL bindings auto-provision to ACTIVE; TELEGRAM/MAX start PENDING with an
-    # enrollment_token that /start trades for a chat id, flipping status to ACTIVE.
-    # (user_id, kind) unique — re-enrolling replaces the prior chat id rather than paralleling.
     __tablename__ = "user_notification_channels"
 
     kind: Mapped[NotificationChannelKindEnum] = mapped_column(

@@ -198,9 +198,6 @@
 		}
 	}
 
-	// Populate form fields from load function data; re-populate when data changes (e.g. after navigation).
-	// untrack prevents Svelte from deep-tracking every property read,
-	// which would cause the effect to re-fire whenever any form state changes.
 	$effect(() => {
 		const campaign_data = data.campaign;
 		untrack(() => {

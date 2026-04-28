@@ -2,15 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { integrationStatusLabel, translateKey, voiceLabel } from '$lib/i18n/lookups';
 
-/**
- * Locks the two rules ``voiceLabel`` enforces:
- *
- *   1. Yandex voices with Cyrillic equivalents render in Cyrillic (a Russian
- *      operator shouldn't parse "Masha" to recognise Маша).
- *   2. OpenAI / unknown voices pass through with capitalised first letter so
- *      a new provider voice added to ``VOICES`` in ``constants.ts`` doesn't
- *      regress to lowercase UI before the lookup table catches up.
- */
 describe('voiceLabel', () => {
 	it('renders Yandex voices in Cyrillic', () => {
 		expect(voiceLabel('masha')).toBe('Маша');
@@ -43,11 +34,6 @@ describe('voiceLabel', () => {
 	});
 });
 
-/**
- * Representative status-enum lookup. Other status labels (call, payment,
- * subscription, …) follow the same `STATUS_MAP[key]?.() ?? key` pattern,
- * so testing this one pins the contract without restating it for each.
- */
 describe('integrationStatusLabel', () => {
 	it.each(['active', 'disabled', 'error', 'needs_reauth'])(
 		'returns a non-empty translated string for known status %j',

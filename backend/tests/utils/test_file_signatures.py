@@ -1,5 +1,3 @@
-"""Tests for the magic-byte verifier used by avatar + knowledge upload endpoints."""
-
 from src.utils.file_signatures import verify_signature
 
 # Smallest valid signatures for each supported type.
@@ -64,9 +62,6 @@ def test_docx_rejects_non_zip_bytes():
 
 
 def test_text_mimes_always_pass():
-    # No reliable signature for plain text / markdown; the helper
-    # trusts them unconditionally so callers can layer their own
-    # sanitisation on top.
     assert verify_signature("text/plain", b"Hello world") is True
     assert verify_signature("text/markdown", b"# Heading\n\nBody") is True
     # Even binary-looking content passes the signature check for text

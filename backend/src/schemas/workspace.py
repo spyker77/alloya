@@ -6,11 +6,6 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, fie
 from src.enums.billing import LegalEntityProfileStatusEnum, LegalFormEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
 
-# INN length rules per Russian tax law:
-#   - ЮЛ (LLC / JSC / NКО) — 10 digits
-#   - ИП — 12 digits (the individual's personal ИНН)
-# ОГРН (ЮЛ) is 13 digits; ОГРНИП (ИП) is 15.
-# КПП is assigned only to ЮЛ — ИП do not have one.
 _LEGAL_FORMS_YUL = {LegalFormEnum.LLC, LegalFormEnum.JSC, LegalFormEnum.NONPROFIT}
 
 

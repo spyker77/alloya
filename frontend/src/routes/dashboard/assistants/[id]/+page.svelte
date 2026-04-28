@@ -579,9 +579,6 @@
 		}
 	}
 
-	// Populate form from load function data; re-populate when data changes (e.g. after cloning navigates to new ID).
-	// untrack prevents Svelte from deep-tracking every property read inside populateForm,
-	// which would cause the effect to re-fire whenever any bindable form state changes.
 	$effect(() => {
 		const assistant = data.assistant;
 		untrack(() => populateForm(assistant));

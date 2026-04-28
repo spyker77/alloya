@@ -52,9 +52,6 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     client = AmocrmClient(subdomain=subdomain, access_token=access_token)
     account = await client.get_account()
 
-    # amoCRM's /account endpoint always returns an ``id`` — fail fast if it
-    # doesn't so we surface the API-contract break instead of silently using
-    # the subdomain as the external account identifier.
     if "id" not in account:
         raise IntegrationConfigError("amoCRM /account response is missing the required 'id' field")
     account_id = account["id"]

@@ -12,13 +12,6 @@ class MessageInput:
 
 
 def _rewind_offset(offset_ms: int | None) -> int | None:
-    """Rewind an audio offset to compensate for VAD/network lookahead.
-
-    The recorded offset points to when the VAD detected speech or when
-    the first audio delta arrived — both lag behind the actual start of
-    the spoken audio.  Rewinding by ``AUDIO.OFFSET_REWIND_MS`` aligns
-    the transcript highlight with the real speech onset.
-    """
     if offset_ms is None:
         return None
     return max(0, offset_ms - AUDIO.OFFSET_REWIND_MS)

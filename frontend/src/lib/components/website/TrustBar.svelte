@@ -4,15 +4,12 @@
 	interface TrustItem {
 		icon: IconComponent;
 		label: string;
-		/** Override icon color class. Defaults to 'text-primary/70'. */
 		iconClass?: string;
-		/** Animation delay for the glow pulse (e.g. '0.5s'). Defaults to '0s'. */
 		delay?: string;
 	}
 
 	interface Props {
 		items: TrustItem[];
-		/** Optional aria-label for the section. */
 		label?: string;
 	}
 

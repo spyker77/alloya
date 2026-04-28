@@ -293,10 +293,6 @@ async def test_send_erasure_confirmation_email_task(return_value, side_effect, e
         assert kwargs["campaigns_scrubbed"] == 1
 
 
-# send_notification_email_task — lightweight transactional email composed by
-# the AI during a call (e.g. booking confirmation, price details). Non-blocking
-# from the call handler's perspective — this task does the actual SMTP-less
-# delivery via infrastructure.email.send_email.
 async def test_send_notification_email_task_success():
     with patch("src.infrastructure.email.send_email", new=AsyncMock(return_value=True)) as mock_send:
         result = await send_notification_email_task(
@@ -331,10 +327,6 @@ async def test_send_notification_email_task_exception_returns_error():
     assert "SMTP down" in result["message"]
 
 
-# Ops-email tasks (invoice_request_notification + contact_form_notification)
-# share the same four-branch structure: skipped when OPS_NOTIFICATION_EMAIL is
-# not configured, sent/failed from the delivery function, error on exception.
-# One parametrized test covers both tasks × all branches.
 def _invoke_invoice_request():
     return send_invoice_request_notification_task(
         workspace_id="ws-1",

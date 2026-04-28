@@ -31,25 +31,14 @@
 
 	let { data } = $props();
 
-	// All period-aware state derives from the single ``period`` selection.
-	// Stat cards, KPI row, and the chart all reflect the chosen window.
-	// ``data.x`` is read once to seed; subsequent updates come from
-	// ``changePeriod`` and the live WS handler, not from loader re-runs.
-	/* svelte-ignore state_referenced_locally */
 	let period = $state<DashboardPeriod>(data.initialPeriod);
-	/* svelte-ignore state_referenced_locally */
 	let summary = $state<AnalyticsSummary | null>(data.summary);
-	/* svelte-ignore state_referenced_locally */
 	let callsData = $state<AnalyticsCallsResponse | null>(data.callsData);
 	let totalAssistants = $derived(data.totalAssistants);
 	let recentCalls = $derived(data.recentCalls);
 	let isFetching = $state(false);
 	let error = $state('');
 
-	// Live phone-number state — seeded from the loader, kept in sync via the
-	// ``phone_status_changed`` event that ``revive_suspended_phones`` and the
-	// renewal cron both publish.
-	/* svelte-ignore state_referenced_locally */
 	let phoneNumbers = $state<PhoneNumberResponse[]>(data.phoneNumbers);
 	let activePhoneCount = $derived(phoneNumbers.filter((p) => p.status === 'active').length);
 	let suspendedPhoneCount = $derived(phoneNumbers.filter((p) => p.status === 'suspended').length);

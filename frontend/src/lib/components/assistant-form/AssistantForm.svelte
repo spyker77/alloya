@@ -55,26 +55,10 @@
 		autoRetryEnabled = $bindable(false),
 		autoRetryMaxAttempts = $bindable(3),
 		autoRetryDelayMinutes = $bindable(60),
-		// Integration allowlist: ``null`` = "no allowlist, every ACTIVE
-		// workspace connection is fair game" (the safe default for new
-		// assistants); ``string[]`` = explicit set of connection ids.
 		selectedIntegrationConnectionIds = $bindable<string[] | null>(null),
-		// Backend role key (e.g. ``appointment_agent``). Used to sort
-		// recommended integration providers to the top and flag them with
-		// a "Recommended" badge. Optional — omitting falls back to no
-		// preference.
 		selectedRoleKey = undefined,
 		disabled = false,
-		// Optional snippet rendered at the top of the "About" card, to the
-		// left of the name + voice grid. The detail page fills it with
-		// ``AvatarUpload`` (avatar + upload/delete buttons); the create page
-		// fills it with a seeded preview ``Avatar`` (no upload UI).
 		profileSlot = undefined,
-		// Optional "hired on …" suffix appended to the card description with
-		// a bullet separator. Detail page passes the formatted hire date;
-		// create page omits it (assistant not yet persisted). Keeps the
-		// employee-fiction detail without adding a second row to the page
-		// header.
 		hiredAtLabel = undefined
 	}: {
 		name: string;
@@ -119,14 +103,8 @@
 	let isLoadingIntegrations = $state(false);
 	let availableIntegrationConnections = $state<IntegrationConnection[]>([]);
 	let availableIntegrationProviders = $state<IntegrationProviderInfo[]>([]);
-	// "All ACTIVE workspace connections" vs "Custom subset". When the user
-	// flips to custom we materialize the current set of ids; flipping back
-	// to "all" restores the null sentinel.
 	let useAllIntegrations = $derived(selectedIntegrationConnectionIds === null);
 
-	// Providers recommended for the current role, in priority order. Empty
-	// array (``custom`` / ``support``) means "no preference — show in the
-	// original order with no badge".
 	let recommendedProviders = $derived(
 		ASSISTANT_ROLES.find((r) => r.backendKey === selectedRoleKey)?.recommendedProviders ?? []
 	);
@@ -234,9 +212,6 @@
 		if (checked) {
 			selectedIntegrationConnectionIds = null;
 		} else {
-			// Materialize current effective set: all currently active
-			// connections become the explicit allowlist so the user can
-			// then pick which to remove.
 			selectedIntegrationConnectionIds = availableIntegrationConnections
 				.filter((c) => c.status === 'active')
 				.map((c) => c.id);

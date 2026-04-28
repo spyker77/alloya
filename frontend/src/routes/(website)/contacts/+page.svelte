@@ -20,10 +20,6 @@
 	let sending = $state(false);
 	let errorMessage = $state('');
 	let fieldErrors = $state<Record<string, string>>({});
-	// Stamped on mount so the backend can reject submissions that arrive
-	// within ~2s of render (no human fills three fields that fast). Plain
-	// `let` — only read inside the submit handler, never in the template,
-	// so no reactivity is needed.
 	let renderedAtMs: number | undefined;
 
 	onMount(() => {

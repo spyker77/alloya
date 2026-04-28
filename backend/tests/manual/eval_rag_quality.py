@@ -1,32 +1,3 @@
-"""RAG quality evaluation using Pydantic Evals.
-
-Indexes a test knowledge document, runs eval cases through the full
-retrieval + generation pipeline. Reports quality and latency metrics.
-
-Test cases span 8 categories reflecting real voice call patterns:
-  - factual: clean factual lookups (baseline)
-  - conversational: spoken/informal language
-  - stt_artifacts: filler words, false starts, STT noise
-  - russian: Russian language queries
-  - vocab_gap: caller uses different terms than document
-  - ambiguous: vague or under-specified queries
-  - multi_part: compound questions
-  - negative: info NOT in the knowledge base
-
-Metrics:
-  - faithfulness (LLM judge): answer grounded in retrieved context
-  - relevancy (LLM judge): answer addresses the question
-  - contextual_precision (LLM judge): retrieved chunks are relevant
-  - retrieval_recall (assertion): required facts appear in retrieved chunks
-  - context_not_empty (assertion): at least one chunk was retrieved
-  + latency per query (embedding + Qdrant breakdown)
-
-Run via Docker:
-    docker compose exec backend python -m tests.manual.eval_rag_quality
-
-Requires OPENAI_API_KEY environment variable.
-"""
-
 import asyncio
 import contextlib
 import math
@@ -68,10 +39,6 @@ THRESHOLDS: dict[str, float] = {"faithfulness": 0.90, "relevancy": 0.80, "contex
 SCORE_METRICS = ("faithfulness", "relevancy", "contextual_precision")
 
 
-# ---------------------------------------------------------------------------
-# Query categories
-# ---------------------------------------------------------------------------
-
 QueryCategory = Literal[
     "factual",
     "conversational",
@@ -82,11 +49,6 @@ QueryCategory = Literal[
     "multi_part",
     "negative",
 ]
-
-
-# ---------------------------------------------------------------------------
-# Task I/O types
-# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -106,15 +68,8 @@ class RAGMetadata:
     must_contain: str | None = None
 
 
-# ---------------------------------------------------------------------------
-# Latency tracker
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class SearchMetrics:
-    """Collects per-query latency data across an eval run."""
-
     search_latencies_ms: list[float] = field(default_factory=list)
     embedding_latencies_ms: list[float] = field(default_factory=list)
     qdrant_latencies_ms: list[float] = field(default_factory=list)
@@ -154,15 +109,8 @@ class SearchMetrics:
             print(f"  Embedding tokens (avg):          {total_emb / n:.0f}")
 
 
-# ---------------------------------------------------------------------------
-# Custom evaluators
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class RetrievalRecall(Evaluator[RAGInput, RAGOutput, RAGMetadata]):
-    """Check that retrieved chunks contain a required factual substring."""
-
     case_sensitive: bool = False
 
     def evaluate(self, ctx: EvaluatorContext[RAGInput, RAGOutput, RAGMetadata]) -> EvaluationReason:
@@ -187,8 +135,6 @@ class RetrievalRecall(Evaluator[RAGInput, RAGOutput, RAGMetadata]):
 
 @dataclass
 class ContextNotEmpty(Evaluator[RAGInput, RAGOutput, RAGMetadata]):
-    """Assert that the retrieval returned at least one chunk."""
-
     def evaluate(self, ctx: EvaluatorContext[RAGInput, RAGOutput, RAGMetadata]) -> EvaluationReason:
         n = len(ctx.output.retrieval_context)
         if n > 0:
@@ -196,13 +142,7 @@ class ContextNotEmpty(Evaluator[RAGInput, RAGOutput, RAGMetadata]):
         return EvaluationReason(value=False, reason="Retrieval returned 0 chunks")
 
 
-# ---------------------------------------------------------------------------
-# Knowledge environment setup / teardown
-# ---------------------------------------------------------------------------
-
-
 async def setup_knowledge_env() -> dict:
-    """Create a fresh workspace and index the test document."""
     async with db_context() as db:
         slug = f"eval-{uuid.uuid4().hex[:8]}"
         workspace = Workspace(name="eval-rag", slug=slug)
@@ -269,19 +209,12 @@ async def setup_knowledge_env() -> dict:
 
 
 async def cleanup(env: dict) -> None:
-    """Clean up Qdrant collection."""
     with contextlib.suppress(Exception):
         qdrant = get_qdrant_client()
         await qdrant.delete_collection(f"workspace_{env['workspace_id']}")
 
 
-# ---------------------------------------------------------------------------
-# RAG task: search + generate
-# ---------------------------------------------------------------------------
-
-
 async def generate_answer(query: str, context_chunks: list[str], model: str = DEFAULT_CHAT_MODEL) -> str:
-    """Generate an LLM answer using retrieved context."""
     if not context_chunks:
         return "I couldn't find specific information about that in the knowledge base."
 
@@ -310,11 +243,6 @@ async def generate_answer(query: str, context_chunks: list[str], model: str = DE
     return response.choices[0].message.content or ""
 
 
-# ---------------------------------------------------------------------------
-# Instrumented search with latency breakdown
-# ---------------------------------------------------------------------------
-
-
 async def instrumented_search(
     knowledge_service: KnowledgeService,
     workspace_id: uuid.UUID,
@@ -323,7 +251,6 @@ async def instrumented_search(
     metrics: SearchMetrics,
     category: str,
 ) -> list[str]:
-    """Run knowledge search with per-stage latency instrumentation."""
     overall_start = time.perf_counter()
 
     # Wrap _get_query_embedding_cached to measure embedding latency.
@@ -367,13 +294,7 @@ async def instrumented_search(
         knowledge_service.qdrant.query_points = original_qdrant_query
 
 
-# ---------------------------------------------------------------------------
-# Eval cases — 29 cases across 8 categories
-# ---------------------------------------------------------------------------
-
-
 def build_eval_cases() -> list[Case[RAGInput, RAGOutput, RAGMetadata]]:
-    """Build the comprehensive eval case set."""
     return [
         # ── Category: factual (clean baseline) ─────────────────────────
         Case(
@@ -671,13 +592,7 @@ def build_eval_cases() -> list[Case[RAGInput, RAGOutput, RAGMetadata]]:
     ]
 
 
-# ---------------------------------------------------------------------------
-# LLM judge evaluators
-# ---------------------------------------------------------------------------
-
-
 def build_judge_evaluators() -> tuple[LLMJudge, ...]:
-    """Build LLM judge evaluators with deterministic temperature."""
     judge_settings = ModelSettings(temperature=0.0)
 
     return (
@@ -723,11 +638,6 @@ def build_judge_evaluators() -> tuple[LLMJudge, ...]:
             assertion=False,
         ),
     )
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 async def main(chat_model: str | None = None) -> None:

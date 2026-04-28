@@ -13,11 +13,9 @@
 
 	let { isAnnual }: Props = $props();
 
-	/* ── Slider state ── */
 	let callsPerDay = $state(SLIDER.CALLS_DEFAULT);
 	let avgDuration = $state(SLIDER.DURATION_DEFAULT);
 
-	/* ── Derived calculations ── */
 	const locale = $derived(getLocale());
 	const monthlyMinutes = $derived(computeMonthlyMinutes(callsPerDay, avgDuration));
 	const best = $derived(findBestTier(monthlyMinutes, isAnnual));
@@ -26,7 +24,6 @@
 	const savingsPercent = $derived(employeeCost > 0 ? Math.round((savings / employeeCost) * 100) : 0);
 	const bestTierName = $derived(pricingTierMessages(PRICING_TIERS[best.index].key)?.name() ?? '');
 
-	/** Format ₽ amounts as whole numbers (no kopecks). */
 	const fmtRub = $derived((v: number) => formatCost(v, 'RUB', 0));
 </script>
 

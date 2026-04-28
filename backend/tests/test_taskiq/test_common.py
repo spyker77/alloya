@@ -29,9 +29,6 @@ from src.taskiq.tasks.website import crawl_website_task, refresh_website_page_ta
         (process_campaign_calls_task, lambda: (str(uuid4()),), "error", "message", "не найден"),
         (crawl_website_task, lambda: (str(uuid4()),), "skipped", "message", "не найден"),
         (refresh_website_page_task, lambda: (str(uuid4()), str(uuid4())), "error", "message", "не найден"),
-        # Reflection is best-effort: a missing call is "skipped", not "error",
-        # and the reason is a machine-readable key rather than a free-text
-        # message.
         (reflect_on_call_task, lambda: (str(uuid4()),), "skipped", "reason", "call_not_found"),
     ],
     ids=[

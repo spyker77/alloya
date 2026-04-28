@@ -11,8 +11,6 @@ logger = logging.getLogger(__name__)
 
 
 class CallRecorder:
-    """Records bidirectional call audio into a single MP3 file."""
-
     @staticmethod
     def compute_peaks(pcm_data: bytes | bytearray, num_peaks: int) -> list[float]:
         return compute_peaks(pcm_data, num_peaks)
@@ -112,11 +110,7 @@ class CallRecorder:
             self.out_queue.put(pcm16_bytes)
 
     def stop_and_get_mp3(self) -> tuple[bytes | None, list[float], float]:
-        """Stop recording and return (mp3_bytes, peaks, duration_seconds).
 
-        Duration comes from PCM buffer size (ground truth: known sample rate +
-        bit depth). Peaks are pre-computed for instant waveform rendering.
-        """
         self._stop_event.set()
 
         if self._thread:

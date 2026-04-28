@@ -16,11 +16,6 @@ from src.services.numbers import (
 
 logger = logging.getLogger(__name__)
 
-# Voximplant prices arrive in major-currency RUB; we store every monetary
-# value in minor units (kopecks for RUB) throughout the rest of the
-# system, so this is the one place the conversion factor lives. When we
-# add a non-RUB Voximplant catalog (BY/KZ rentals priced in BYN/KZT) the
-# factor stays the same — RUB→kopeck, BYN→kopeika, KZT→tiyn are all 1:100.
 _MINOR_UNITS_PER_MAJOR = 100
 
 
@@ -129,9 +124,6 @@ class VoximplantRentalManager:
             raise
 
     async def list_owned(self) -> list[AttachedRental]:
-        # Voximplant ``GetPhoneNumbers`` paginates with ``offset`` / ``count``;
-        # the master account has at most a few thousand numbers in practice
-        # so a single page suffices for now. Bump ``count`` if we ever exceed it.
         response = await self._api.post_idempotent("GetPhoneNumbers", {"count": "1000"})
         items = response.get("result") or []
         owned: list[AttachedRental] = []

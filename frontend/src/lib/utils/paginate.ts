@@ -1,4 +1,3 @@
-/** Page through a list endpoint until all ``total`` items are collected. */
 export async function collectPaged<T>(
 	fetchPage: (page: number, pageSize: number) => Promise<{ items: T[]; total: number }>,
 	pageSize: number = 100

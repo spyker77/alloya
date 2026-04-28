@@ -1,14 +1,3 @@
-"""Test UniOne email sending locally.
-
-Usage:
-    # Requires UNIONE_API_KEY env var (get from https://go1.unisender.ru).
-    # No public domain needed — only the sender domain must be verified in UniOne.
-
-    uv run python tests/manual/check_email.py --to your@email.com
-    uv run python tests/manual/check_email.py --to your@email.com --reply-to support@example.com
-    uv run python tests/manual/check_email.py --to your@email.com --subject "Custom subject"
-"""
-
 import argparse
 import asyncio
 import os

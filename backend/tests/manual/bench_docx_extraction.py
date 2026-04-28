@@ -1,22 +1,3 @@
-"""Benchmark: DOCX extraction via Mistral OCR and LlamaParse.
-
-Tests both services against a complex DOCX file (Calibre demo) to evaluate:
-  - Extraction quality (text completeness, table fidelity, formatting)
-  - Chunking quality (broken sentence %, chunk length distribution)
-  - Performance (speed, cost)
-
-Strategies:
-  1. mistral_ocr  — Mistral OCR API: purpose-built document OCR, returns Markdown
-  2. llamaparse   — LlamaParse API: agentic document parser optimized for RAG
-
-Run:
-    cd backend && uv run python -m tests.manual.bench_docx_extraction [--docx FILE]
-
-Requires:
-    MISTRAL_API_KEY env var
-    LLAMAPARSE_API_KEY env var
-"""
-
 import argparse
 import asyncio
 import base64
@@ -34,9 +15,6 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Constants (matching production values in knowledge.py)
-# ---------------------------------------------------------------------------
 
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
@@ -44,15 +22,8 @@ CHUNK_OVERLAP = 200
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
-# ---------------------------------------------------------------------------
-# Result data classes
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class ExtractionResult:
-    """Result from a single extraction strategy on a single file."""
-
     strategy: str
     filename: str
     text: str
@@ -71,8 +42,6 @@ class ExtractionResult:
 
 @dataclass
 class BenchmarkReport:
-    """Aggregated benchmark report across all files and strategies."""
-
     results: list[ExtractionResult] = field(default_factory=list)
 
     def add(self, result: ExtractionResult) -> None:
@@ -91,11 +60,6 @@ class BenchmarkReport:
         return None
 
 
-# ---------------------------------------------------------------------------
-# Chunker (shared across all strategies)
-# ---------------------------------------------------------------------------
-
-
 def chunk_text(text: str) -> list[str]:
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=CHUNK_SIZE,
@@ -106,13 +70,7 @@ def chunk_text(text: str) -> list[str]:
     return splitter.split_text(text)
 
 
-# ---------------------------------------------------------------------------
-# Heuristic detectors
-# ---------------------------------------------------------------------------
-
-
 def detect_tables(text: str) -> bool:
-    """Heuristic: check if extracted text contains table-like structures."""
     lines = text.split("\n")
     pipe_lines = sum(1 for line in lines if line.count("|") >= 2)
     if pipe_lines >= 3:
@@ -122,7 +80,6 @@ def detect_tables(text: str) -> bool:
 
 
 def count_image_descriptions(text: str) -> int:
-    """Count references to images/figures/charts in extracted text."""
     markers = [
         "[image",
         "[figure",
@@ -145,17 +102,7 @@ def count_image_descriptions(text: str) -> int:
     return count
 
 
-# ---------------------------------------------------------------------------
-# Strategy 1: Mistral OCR
-# ---------------------------------------------------------------------------
-
-
 def extract_mistral_ocr(file_data: bytes) -> tuple[str, int, int]:
-    """Extract text from DOCX using Mistral OCR API (mistralai SDK v2).
-
-    Returns (text, page_count, pages_processed) where pages_processed
-    comes from the API's usage_info for accurate cost calculation.
-    """
     from mistralai.client import Mistral
 
     api_key = os.environ.get("MISTRAL_API_KEY")
@@ -208,13 +155,7 @@ def extract_mistral_ocr(file_data: bytes) -> tuple[str, int, int]:
     return "\n\n".join(pages_text), page_count, pages_processed
 
 
-# ---------------------------------------------------------------------------
-# Strategy 2: LlamaParse
-# ---------------------------------------------------------------------------
-
-
 async def _llamaparse_extract(file_data: bytes, filename: str, tier: str) -> tuple[str, int]:
-    """Extract text from DOCX using LlamaParse at the specified tier."""
     from llama_cloud import AsyncLlamaCloud
 
     api_key = os.environ.get("LLAMAPARSE_API_KEY")
@@ -258,23 +199,16 @@ async def _llamaparse_extract(file_data: bytes, filename: str, tier: str) -> tup
 
 
 async def extract_llamaparse_fast(file_data: bytes, filename: str) -> tuple[str, int]:
-    """LlamaParse fast tier — 1 credit/page, no AI."""
     return await _llamaparse_extract(file_data, filename, "fast")
 
 
 async def extract_llamaparse_cost_effective(file_data: bytes, filename: str) -> tuple[str, int]:
-    """LlamaParse cost_effective tier — 3 credits/page."""
     return await _llamaparse_extract(file_data, filename, "cost_effective")
 
 
 async def extract_llamaparse_agentic(file_data: bytes, filename: str) -> tuple[str, int]:
-    """LlamaParse agentic tier — 10 credits/page."""
     return await _llamaparse_extract(file_data, filename, "agentic")
 
-
-# ---------------------------------------------------------------------------
-# Cost estimators
-# ---------------------------------------------------------------------------
 
 # $1.25 per 1,000 credits
 LLAMAPARSE_CREDITS_PER_PAGE = {"fast": 1, "cost_effective": 3, "agentic": 10, "agentic_plus": 45}
@@ -282,19 +216,12 @@ LLAMAPARSE_DOLLAR_PER_CREDIT = 1.25 / 1000  # $0.00125
 
 
 def estimate_mistral_ocr_cost(page_count: int) -> float:
-    """Mistral OCR 3: $2 per 1,000 pages (standard), $1 per 1,000 pages (batch)."""
     return page_count * 0.002
 
 
 def estimate_llamaparse_cost(page_count: int, tier: str) -> float:
-    """LlamaParse cost based on tier credits."""
     credits_per_page = LLAMAPARSE_CREDITS_PER_PAGE.get(tier, 45)
     return page_count * credits_per_page * LLAMAPARSE_DOLLAR_PER_CREDIT
-
-
-# ---------------------------------------------------------------------------
-# Run extraction for a single file + strategy
-# ---------------------------------------------------------------------------
 
 
 async def run_extraction(
@@ -302,7 +229,6 @@ async def run_extraction(
     file_data: bytes,
     filename: str,
 ) -> ExtractionResult:
-    """Run a single extraction strategy on a single file."""
 
     start = time.perf_counter()
     error = None
@@ -351,13 +277,7 @@ async def run_extraction(
     )
 
 
-# ---------------------------------------------------------------------------
-# Quality comparison
-# ---------------------------------------------------------------------------
-
-
 def compute_chunk_quality_metrics(chunks: list[str]) -> dict[str, float]:
-    """Compute quality metrics for a set of chunks."""
     if not chunks:
         return {
             "avg_chunk_len": 0,
@@ -385,7 +305,6 @@ def compute_chunk_quality_metrics(chunks: list[str]) -> dict[str, float]:
 
 
 def compute_text_overlap(text_a: str, text_b: str) -> float:
-    """Compute word-level Jaccard similarity between two texts."""
     if not text_a or not text_b:
         return 0.0
     words_a = set(text_a.lower().split())
@@ -397,13 +316,7 @@ def compute_text_overlap(text_a: str, text_b: str) -> float:
     return len(intersection) / len(union)
 
 
-# ---------------------------------------------------------------------------
-# Report printer
-# ---------------------------------------------------------------------------
-
-
 def print_report(report: BenchmarkReport) -> None:
-    """Print a formatted benchmark report."""
     strategies = report.strategies()
     filenames = report.filenames()
 
@@ -485,7 +398,6 @@ def print_report(report: BenchmarkReport) -> None:
 
 
 def save_report_json(report: BenchmarkReport, output_path: Path) -> None:
-    """Save report data as JSON for further analysis."""
     data = [
         {
             "strategy": r.strategy,
@@ -508,11 +420,6 @@ def save_report_json(report: BenchmarkReport, output_path: Path) -> None:
 
     output_path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
     print(f"\nJSON report saved to: {output_path}")
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 async def main() -> None:

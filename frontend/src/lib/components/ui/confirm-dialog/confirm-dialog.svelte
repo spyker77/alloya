@@ -4,19 +4,13 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Dialog } from '$lib/components/ui/dialog';
 
-	/** "Are you sure?" dialog with a description + cancel/confirm footer. */
 	interface Props {
 		open: boolean;
 		title: string;
-		/** Optional body paragraph rendered between the title and the footer. */
 		description?: string;
-		/** Confirm button label. Defaults to `common_confirm`. */
 		confirmLabel?: string;
-		/** Cancel button label. Defaults to `common_cancel`. */
 		cancelLabel?: string;
-		/** Confirm button variant. Defaults to `destructive` — the common case. */
 		confirmVariant?: ButtonVariant;
-		/** When true, disables both buttons and renders a spinner in the confirm. */
 		loading?: boolean;
 		onConfirm: () => void;
 	}

@@ -1,43 +1,3 @@
-"""Benchmark transcription models — accuracy and cost comparison.
-
-Generates test audio via TTS, then transcribes with each model and compares:
-  - Keyword accuracy on domain-specific terms
-  - Latency (avg, median, p95, std dev)
-  - Cost per call (estimated)
-  - Consistency across rounds (same phrase, same result?)
-
-NOTE: Some phrases are in German. The product itself supports only EN/RU, but
-German is kept here on purpose because this benchmark specifically exercises
-Whisper's handling of umlauts (ä/ö/ü), the ß ligature, and long compound nouns
-— the hardest phonetic surface in any language the STT models see. Keeping these
-phrases lets us spot regressions in the underlying STT engine, independent of
-the product's supported UI languages.
-
-Tests gpt-4o-transcribe, gpt-4o-mini-transcribe, and whisper-1 — all three
-are supported as transcription sub-models in the Realtime API session config,
-so switching is a one-line change with no architectural impact.
-
-Two modes:
-  1. TTS mode (default) — generates clean audio via OpenAI TTS.
-     Best-case ceiling, no phone-line artifacts.
-  2. Real audio mode (--audio-dir) — uses phone-degraded recordings
-     collected by collect_real_audio.py.  Tests real mulaw/8kHz codec.
-
-Usage:
-    # TTS mode (default)
-    cd backend && uv run python -m tests.manual.bench_transcription_models --rounds 5
-
-    # Real audio mode (after running collect_real_audio.py)
-    cd backend && uv run python -m tests.manual.bench_transcription_models \
-        --audio-dir ./real_audio --rounds 3
-
-    # Specific models only
-    cd backend && uv run python -m tests.manual.bench_transcription_models \
-        --models gpt-4o-transcribe gpt-4o-mini-transcribe
-
-Requires OPENAI_API_KEY environment variable.
-"""
-
 import argparse
 import asyncio
 import math
@@ -51,22 +11,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from openai import AsyncOpenAI
-
-# ---------------------------------------------------------------------------
-# Test phrases — STT phonetic edge cases.
-#
-# Each phrase has "must_contain" keywords (case-insensitive) that target
-# known STT failure modes.  Keyword matching accepts:
-#   - ß / ss equivalence (Weißbier ↔ Weissbier)
-#   - Umlaut / digraph equivalence (ü ↔ ue, ö ↔ oe, ä ↔ ae)
-#
-# Numbers are expected as DIGITS (all STT models output "42" not "forty-two").
-#
-# German phrases below are intentionally retained even though the product
-# supports only EN/RU — they're the toughest phonetic stress test for Whisper
-# (umlauts, ß, long compound nouns). `language=None` lets Whisper autodetect
-# the language instead of forcing a product-supported code.
-# ---------------------------------------------------------------------------
 
 TEST_PHRASES = [
     # --- German compound nouns & food terms ---
@@ -316,11 +260,6 @@ CATEGORY_LABELS = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Data classes
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class TranscriptionResult:
     model: str
@@ -360,13 +299,7 @@ class ModelSummary:
     consistency_rate: float = 0.0
 
 
-# ---------------------------------------------------------------------------
-# Audio generation
-# ---------------------------------------------------------------------------
-
-
 async def generate_audio(client: AsyncOpenAI, text: str, voice: str = "echo") -> tuple[bytes, float]:
-    """Generate audio via OpenAI TTS. Returns (audio_bytes, duration_seconds)."""
     response = await client.audio.speech.create(
         model="tts-1",
         voice=voice,
@@ -380,18 +313,12 @@ async def generate_audio(client: AsyncOpenAI, text: str, voice: str = "echo") ->
     return audio_bytes, duration_s
 
 
-# ---------------------------------------------------------------------------
-# Transcription
-# ---------------------------------------------------------------------------
-
-
 async def transcribe_audio(
     client: AsyncOpenAI,
     audio_bytes: bytes,
     model: str,
     language: str | None = None,
 ) -> tuple[str, float]:
-    """Transcribe audio with the given model. Returns (text, latency_ms)."""
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
         f.write(audio_bytes)
         temp_path = f.name
@@ -409,16 +336,11 @@ async def transcribe_audio(
         Path(temp_path).unlink()
 
 
-# ---------------------------------------------------------------------------
-# Evaluation
-# ---------------------------------------------------------------------------
-
 # Build umlaut equivalence map.
 _UMLAUT_MAP = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
 
 
 def _normalize_for_match(text: str) -> str:
-    """Lowercase and expand umlauts so 'Größen' matches 'groessen'."""
     t = text.lower()
     for umlaut, digraph in _UMLAUT_MAP.items():
         t = t.replace(umlaut, digraph)
@@ -426,7 +348,6 @@ def _normalize_for_match(text: str) -> str:
 
 
 def _keyword_matches(keyword: str, transcribed_lower: str, transcribed_normalized: str) -> bool:
-    """Check if keyword appears in transcription (with umlaut/ß equivalence)."""
     kw_lower = keyword.lower()
     kw_normalized = _normalize_for_match(keyword)
 
@@ -446,7 +367,6 @@ def evaluate_transcription(
     audio_duration_s: float,
     round_num: int,
 ) -> TranscriptionResult:
-    """Evaluate a transcription against expected keywords."""
     text_lower = transcribed_text.lower()
     text_normalized = _normalize_for_match(transcribed_text)
     must_contain = phrase["must_contain"]
@@ -477,7 +397,6 @@ def evaluate_transcription(
 
 
 def _percentile(data: list[float], pct: float) -> float:
-    """Compute percentile (0-100) from sorted data."""
     if not data:
         return 0.0
     sorted_data = sorted(data)
@@ -495,7 +414,6 @@ def summarize_model(
     rounds: int,
     phrases: list[dict],
 ) -> ModelSummary:
-    """Aggregate results for a single model across all rounds."""
     total_kw = sum(len(r.must_contain) for r in results)
     found_kw = sum(len(r.keywords_found) for r in results)
     missed_kw = sum(len(r.keywords_missed) for r in results)
@@ -546,10 +464,6 @@ def summarize_model(
     )
 
 
-# ---------------------------------------------------------------------------
-# Report
-# ---------------------------------------------------------------------------
-
 W = 100
 
 
@@ -568,7 +482,6 @@ def print_report(
     phrases: list[dict] | None = None,
     audio_source: str = "tts",
 ) -> None:
-    """Print comparison report."""
     phrases = phrases or TEST_PHRASES
     models = list(summaries.keys())
     n = len(models)
@@ -773,19 +686,10 @@ def print_report(
     print()
 
 
-# ---------------------------------------------------------------------------
-# Real audio loading
-# ---------------------------------------------------------------------------
-
 _PHRASE_LOOKUP = {p["id"]: p for p in TEST_PHRASES}
 
 
 def _load_real_audio(audio_dir: Path) -> dict[str, tuple[bytes, float, list[dict]]]:
-    """Load batch recordings and their manifests from --audio-dir.
-
-    Returns {batch_name: (audio_bytes, duration_estimate, [phrase_dicts])}.
-    Each batch recording contains multiple phrases spoken sequentially.
-    """
     batches: dict[str, tuple[bytes, float, list[dict]]] = {}
 
     for mp3_path in sorted(audio_dir.glob("batch_*.mp3")):
@@ -811,11 +715,6 @@ def _load_real_audio(audio_dir: Path) -> dict[str, tuple[bytes, float, list[dict
     return batches
 
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-
-
 async def run_benchmark(models: list[str], rounds: int, audio_dir: Path | None = None) -> None:
     client = AsyncOpenAI()
 
@@ -826,7 +725,6 @@ async def run_benchmark(models: list[str], rounds: int, audio_dir: Path | None =
 
 
 async def _run_tts_benchmark(client: AsyncOpenAI, models: list[str], rounds: int) -> None:
-    """Original TTS-based benchmark."""
     n_phrases = len(TEST_PHRASES)
     n_categories = len({p.get("category") for p in TEST_PHRASES})
     total_keywords = sum(len(p["must_contain"]) for p in TEST_PHRASES)
@@ -899,13 +797,6 @@ async def _run_real_audio_benchmark(
     rounds: int,
     audio_dir: Path,
 ) -> None:
-    """Benchmark using phone-degraded batch recordings.
-
-    Each batch recording contains multiple phrases.  We transcribe the full
-    recording and check all keywords from the batch against the transcript.
-    Each phrase gets its own TranscriptionResult based on its keywords found
-    in the full-batch transcript.
-    """
     print("Transcription Model Benchmark (REAL AUDIO mode)")
     print("=" * 60)
     print(f"  Audio dir:  {audio_dir.resolve()}")

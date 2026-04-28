@@ -21,9 +21,7 @@
 	import GradientMesh from './GradientMesh.svelte';
 
 	interface Props {
-		/** Render the fuchsia+indigo orb mesh inside this ambience. Default true. */
 		mesh?: boolean;
-		/** Attach pointer listeners to the parent and track cursor. Default true. */
 		reactive?: boolean;
 	}
 

@@ -1,22 +1,3 @@
-"""Benchmark reasoning_effort impact on sentiment + outcome agents.
-
-Tests all reasoning_effort levels (none, low, medium, high) against
-real call transcripts to measure:
-  - Quality: Do results change? Does sentiment/outcome drift?
-  - Latency: How much slower is each level?
-  - Cost: Output token increase from reasoning tokens?
-
-Uses the OpenAI Responses API (``openai-responses:`` provider) which
-supports ``reasoning_effort`` with structured output / function tools
-for all GPT-5 family models (including gpt-5.4).
-
-Usage:
-    docker compose exec backend python -m tests.manual.bench_reasoning_effort
-    docker compose exec backend python -m tests.manual.bench_reasoning_effort --model gpt-5.4
-    docker compose exec backend python -m tests.manual.bench_reasoning_effort --call-id <uuid>
-    docker compose exec backend python -m tests.manual.bench_reasoning_effort --rounds 3
-"""
-
 import argparse
 import asyncio
 import os
@@ -84,12 +65,6 @@ class TranscriptData:
 
 
 def fetch_transcripts(call_id: str | None, db_url: str, limit: int = 5) -> list[TranscriptData]:
-    """Fetch call transcripts from the DB.
-
-    `calls.id` is a Postgres UUID column (see src/models/_base.py). asyncpg
-    accepts a `uuid.UUID` bound parameter directly, so we never manipulate hex
-    or use MySQL-specific `UNHEX(...)`.
-    """
 
     from uuid import UUID as UUIDType
 
@@ -134,9 +109,6 @@ def fetch_transcripts(call_id: str | None, db_url: str, limit: int = 5) -> list[
                 if not rows:
                     continue
 
-                # Labels MUST match src/ai/call_analyst.py:_format_transcript so
-                # the benchmark measures the same prompt shape the agents see in
-                # production. Any drift here silently biases the benchmark.
                 lines = []
                 caller_turns = 0
                 for row in rows:
@@ -161,7 +133,6 @@ def fetch_transcripts(call_id: str | None, db_url: str, limit: int = 5) -> list[
 
 
 def run_benchmark(transcripts: list[TranscriptData], rounds: int, model: str, model_pricing: dict) -> list[RunResult]:
-    """Run both agents at all effort levels across transcripts."""
 
     async def _run() -> list[RunResult]:
         from pydantic_ai import Agent
@@ -315,7 +286,6 @@ def _safe_stdev(values: list[float]) -> float:
 
 
 def print_report(transcripts: list[TranscriptData], results: list[RunResult], rounds: int, model: str) -> None:
-    """Print formatted comparison report."""
     W = 90
 
     print(f"\n{'=' * W}")

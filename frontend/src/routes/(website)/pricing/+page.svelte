@@ -40,10 +40,8 @@
 		}))
 	});
 
-	/* ── Shared state: monthly/annual toggle ── */
 	let isAnnual = $state(false);
 
-	/* ── Scroll-driven step activation ── */
 	let stepsEl: HTMLElement | undefined = $state();
 	let stepsProgress = $state(0);
 	const stepThresholds = [0, 0.5, 1.0];

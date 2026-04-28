@@ -2,9 +2,6 @@
 	import { cn } from '$lib/utils';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 
-	// Allow numeric bindings so `type="number"` callers can bind a `number | null`
-	// directly. Svelte's runtime coerces `<input type="number">` values to numbers
-	// on input events, so the bindable type matches whatever the caller passes.
 	type Props = Omit<HTMLInputAttributes, 'value'> & {
 		class?: string;
 		value?: string | number | null;

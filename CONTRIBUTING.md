@@ -2,27 +2,37 @@
 
 ## Development setup
 
-Start the stack:
-
 ```bash
-make up
+make up      # Start the dev stack (foreground)
+make seed    # Optional: populate demo data
 ```
+
+Run `make` (no args) anytime to see all available commands.
 
 ## Code quality
 
-Backend:
+Top-level commands run **both** sides; prefixed commands target one side.
 
 ```bash
-make lint
-make fix
-make test
+make lint    # backend + frontend lint (ruff + eslint + prettier + svelte-check)
+make fix     # auto-fix backend + frontend
+make test    # backend + frontend test suites
+make all     # everything CI runs (lint + test, both sides)
 ```
 
-Frontend:
+Single side:
 
 ```bash
-make frontend-lint
-make frontend-validate
+make backend-lint        # ruff format check + ruff check
+make backend-fix         # ruff format + ruff check --fix
+make backend-test        # backend pytest via compose.test.yml
+
+make frontend-lint       # eslint + prettier --check
+make frontend-format     # prettier --write
+make frontend-check      # svelte-check
+make frontend-test       # vitest with coverage
+make frontend-build      # production frontend build
+make frontend-generate   # regenerate openapi-ts SDK from frontend/openapi.json
 ```
 
 ## Making changes
@@ -30,10 +40,11 @@ make frontend-validate
 - Keep changes focused and small.
 - Add/adjust tests for backend behavior changes.
 - If you change an API contract, update the relevant README(s).
+- Run `make all` before pushing — CI parity, ~2 minutes.
 
 ## Submitting changes
 
-If this repo is hosted on a forge (GitHub/GitLab), open a PR/MR with:
+Open a PR with:
 
 - What changed + why
 - How to test

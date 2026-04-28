@@ -24,9 +24,6 @@ from src.integrations.bnovo.tools import (
 logger = logging.getLogger(__name__)
 
 
-# Bnovo's free /api/v1/bookings tier caps date_to - date_from at 45 days for
-# room-type availability and similar windows for booking searches. We pick
-# conservative defaults that fit inside that window.
 _DEFAULT_BOOKING_LOOKBACK_DAYS = 30
 _DEFAULT_BOOKING_LOOKAHEAD_DAYS = 60
 _AVAILABILITY_MAX_DAYS = 45

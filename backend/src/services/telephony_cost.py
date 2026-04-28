@@ -74,9 +74,6 @@ async def _fetch_twilio_call_price(call_sid: str) -> float | None:
 
 
 async def _fetch_voximplant_call_price(call_sid: str) -> float | None:
-    # Today Call.call_sid for VI is media_session_access_url, not call_session_history_id —
-    # so this lookup misses live calls and returns None (reconciler retries later).
-    # Will start working as-is once Call.call_sid carries the history ID.
     try:
         record = await get_call_manager().get_call_history(call_sid)
     except Exception as e:

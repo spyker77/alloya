@@ -1,4 +1,6 @@
 import asyncio
+import os
+import re
 from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -77,6 +79,32 @@ from src.utils.time_utils import utcnow
 @pytest.fixture(scope="session", autouse=True)
 def anyio_backend():
     return "asyncio"
+
+
+# Each pytest-xdist worker gets its own Redis DB so tests that touch the
+# rental cache (or any other shared key) can't stomp on each other across
+# parallel workers. ``master`` covers the non-xdist single-process run.
+@pytest.fixture(scope="session", autouse=True)
+def _redis_per_worker_db():
+    from _pytest.monkeypatch import MonkeyPatch
+
+    import src.infrastructure.redis as redis_mod
+    from src.config import CONFIG
+
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
+    db = int(worker[2:]) % 16 if worker.startswith("gw") else 15
+
+    new_url = (
+        re.sub(r"/\d+$", f"/{db}", CONFIG.REDIS_URL)
+        if re.search(r"/\d+$", CONFIG.REDIS_URL)
+        else f"{CONFIG.REDIS_URL.rstrip('/')}/{db}"
+    )
+    mp = MonkeyPatch()
+    mp.setattr("src.config.CONFIG.REDIS_URL", new_url)
+    redis_mod._redis_pool = None
+    yield
+    mp.undo()
+    redis_mod._redis_pool = None
 
 
 @pytest.fixture
@@ -347,9 +375,6 @@ def mock_websocket():
     ws.send_json = AsyncMock()
     ws.close = AsyncMock()
     ws.accept = AsyncMock()
-    # Block forever on receive() by default — simulates a live WebSocket waiting
-    # for data.  Tests that need disconnect detection can override with
-    # ws.receive = AsyncMock(side_effect=WebSocketDisconnect()).
     ws.receive = AsyncMock(side_effect=_block_forever)
     return ws
 
@@ -593,9 +618,6 @@ def call_tools_executor():
 
 @pytest.fixture
 async def calls_with_data(create_call, test_assistant):
-    # ``billed_cost`` is stored as integer minor currency units
-    # (kopecks for RUB). 50 / 60 / 70 kopecks sum to 180, avg 60 —
-    # small round integers keep analytics assertions readable.
     call_specs = [
         {
             "status": CallStatusEnum.COMPLETED,
@@ -724,16 +746,6 @@ async def test_billing_plan(create_billing_plan):
 
 @pytest.fixture
 async def create_subscription(db_session, test_user, test_billing_plan):
-    """Create or replace the workspace's single Subscription row.
-
-    ``UserService.create_user`` now auto-provisions a TRIALING row at
-    signup, so a workspace always has exactly one Subscription. Tests
-    that want a different shape (ACTIVE on a paid plan, PAST_DUE,
-    CANCELLED) hit a UNIQUE violation if we just INSERT another.
-    Instead we do an upsert: delete any existing row and insert the
-    test's desired state. The fixture stays a plain model-level
-    construction so tests can still override any column verbatim.
-    """
 
     async def _create(owner=None, plan=None, **overrides):
         target_user = owner or test_user
@@ -762,11 +774,6 @@ async def create_subscription(db_session, test_user, test_billing_plan):
             "current_period_end": next_billing_date(anchor_day, now, interval),
         }
         data.update(overrides)
-        # Enforce the production-shape invariants for TRIALING rows so
-        # tests that only override ``status`` don't accidentally create
-        # trial subs with a card / wall-clock expiry attached:
-        #   * CHECK ``ck_subscriptions_provider_matches_status`` requires NULL provider.
-        #   * Production trials have NULL ``current_period_end`` (no wall-clock expiry).
         if data["status"] == SubscriptionStatusEnum.TRIALING:
             if "payment_provider" not in overrides:
                 data["payment_provider"] = None
@@ -805,9 +812,6 @@ async def create_payment(db_session, test_user):
 async def create_payment_method(db_session, test_user):
     async def _create(owner=None, **overrides):
         target_user = owner or test_user
-        # Accept ``provider_token`` as a plaintext convenience arg and
-        # seal it with the real Fernet primitive before insertion, so
-        # fixtures mirror the production write path.
         plaintext_token = overrides.pop("provider_token", f"tok_{uuid4().hex[:16]}")
         crypto = get_default_crypto()
         ciphertext, key_version = crypto.encrypt_string(plaintext_token)
@@ -867,9 +871,6 @@ async def create_message(db_session):
     return _create
 
 
-#: Every module that uses ``send_email`` should be listed here. Because
-#: consumers do ``from src.infrastructure.email import send_email``, the
-#: name is rebound in each consumer's namespace and must be patched there.
 _SEND_EMAIL_CONSUMERS = (
     "src.services.email.send_email",
     "src.notifications.email.channel.send_email",
@@ -878,11 +879,6 @@ _SEND_EMAIL_CONSUMERS = (
 
 @pytest.fixture
 def mock_send_email():
-    # 1. Patch every known consumer with a shared AsyncMock that returns True.
-    # 2. Patch the source itself with a tripwire: if a new consumer is added
-    #    without updating ``_SEND_EMAIL_CONSUMERS``, it'll fall through to the
-    #    source binding and raise here instead of silently hitting the real
-    #    sender.
     mock_send = AsyncMock(return_value=True)
     tripwire = AsyncMock(
         side_effect=AssertionError(
@@ -925,10 +921,6 @@ def clean_integration_registry():
 
 @pytest.fixture
 def clean_notification_registry():
-    # Snapshot the production channels, blank the dict so each test starts
-    # from an empty registry, then restore on teardown. Tests mutate
-    # ``NOTIFICATION_CHANNELS`` directly (via ``_register_fake_channel``)
-    # instead of going through a register() helper.
     snapshot = dict(NOTIFICATION_CHANNELS)
     NOTIFICATION_CHANNELS.clear()
     yield
@@ -1010,10 +1002,6 @@ def fake_integration_spec_factory():
 
 @pytest.fixture(autouse=True)
 async def _clear_rental_catalog_cache():
-    # Valkey-backed rental catalog cache leaks across tests when a stubbed
-    # manager in one test caches a payload the next test then sees. Purge
-    # before each test; teardown is unnecessary because the next test's
-    # setup will purge again.
     async with redis_context() as redis:
         async for key in redis.scan_iter(match="phone:rental:*"):
             await redis.delete(key)
@@ -1084,10 +1072,6 @@ class FakeRentalManager:
         self.regions_calls.append((country_code, category_name))
         if self._regions is not None:
             return self._regions
-        # Default for happy-path tests: synthesise a region matching the
-        # configured ``attach`` response so the saga's pre-debit pricing
-        # lookup finds something. Tests that need different pricing pass
-        # ``regions=`` explicitly.
         if isinstance(self._attach, AttachedRental):
             return [
                 RentalRegion(

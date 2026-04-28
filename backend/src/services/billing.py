@@ -50,10 +50,6 @@ async def get_period_usage_seconds(subscription: Subscription) -> int:
 
 
 async def get_period_billed_minor(subscription: Subscription) -> int:
-    # Spend-cap input. Reads the running total maintained by every debit
-    # through ``debit_balance``. Previously this aggregated ``Call.billed_cost``
-    # only — phone fees and any future wallet-funded spend silently bypassed
-    # the cap. The column-based total is structurally future-proof.
     return subscription.period_debit_minor
 
 
@@ -104,10 +100,6 @@ async def debit_balance(
     cost_category: CostCategoryEnum | None = None,
     detail: dict | None = None,
 ) -> None:
-    # strict=False clamps at 0 (used mid-call); strict=True raises on
-    # insufficient balance (used for one-shot commitments like rentals).
-    # The raise must happen outside ``db_context()`` so it doesn't
-    # rollback a savepoint shared by the test session.
     if amount_minor <= 0:
         return
     debited = False
@@ -122,9 +114,6 @@ async def debit_balance(
             if not strict or available >= amount_minor:
                 actual_debit = min(available, amount_minor) if not strict else amount_minor
                 subscription.credit_balance = available - actual_debit
-                # Period-to-date spend tracker. Spend-cap admit reads this
-                # directly — every new debit reason (calls, phones, SMS, …)
-                # automatically counts because every debit lands here.
                 subscription.period_debit_minor += actual_debit
                 if cost_category is not None:
                     db.add(
@@ -183,11 +172,6 @@ async def compute_balance_runway(workspace_id: UUID) -> BalanceRunway:
 
 
 async def can_workspace_rent_phones(workspace_id: UUID) -> tuple[bool, str]:
-    # Renting is gated to subscriptions that have a real billing relationship.
-    # Trial accounts cannot rent — phone fees aren't part of the trial bundle
-    # and we'd otherwise be paying Voximplant for users who haven't paid us.
-    # Cancelled accounts cannot rent — same reason, plus we explicitly release
-    # rented numbers on cancellation.
     async with db_context() as db:
         result = await db.execute(select(Subscription).where(Subscription.workspace_id == workspace_id))
         subscription = result.scalar_one_or_none()
@@ -201,10 +185,6 @@ async def can_workspace_rent_phones(workspace_id: UUID) -> tuple[bool, str]:
 
 
 async def can_workspace_make_calls(workspace_id: UUID) -> tuple[bool, str]:
-    # Admit policy:
-    #   TRIALING       — allowed while bundle minutes remain
-    #   ACTIVE/PAST_DUE — bundle space → allow; else balance>0 under cap → allow; else block
-    #   spend cap reached → block; CANCELLED / missing → block
     try:
         async with db_context() as db:
             result = await db.execute(

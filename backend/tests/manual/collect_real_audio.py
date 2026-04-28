@@ -1,30 +1,3 @@
-"""Collect phone-degraded audio for transcription benchmarking.
-
-Makes real Twilio calls where one AI assistant speaks test phrases and
-another receives them.  The inbound side records the audio, which has been
-through real phone-line degradation (mulaw 8kHz, packet loss, network jitter).
-
-After all calls complete the script downloads the recordings as MP3 files
-into a local directory.  These files can then be fed into the transcription
-benchmark:
-
-    python -m tests.manual.bench_transcription_models --audio-dir ./real_audio
-
-How it works:
-  1. Creates a "Receiver" assistant — minimal, just records and says goodbye.
-  2. Creates a "Speaker" assistant per phrase batch — reads test phrases aloud.
-  3. Dials Receiver's number from Speaker.  Receiver records.
-  4. After call ends, downloads the inbound recording.
-
-Usage:
-    cd backend && uv run python -m tests.manual.collect_real_audio
-
-    # Custom output directory
-    cd backend && uv run python -m tests.manual.collect_real_audio --out ./my_audio
-
-Requires a running server with Twilio configured (make up).
-"""
-
 import argparse
 import sys
 import time
@@ -75,7 +48,6 @@ RECEIVER_CONFIG = {
 
 
 def _build_speaker_prompt(phrases: list[dict]) -> str:
-    """Build a speaker prompt that reads the given phrases aloud."""
     lines = []
     for i, p in enumerate(phrases, 1):
         lang_hint = "in Russian" if p["language"] == "ru" else "in English"
@@ -97,7 +69,6 @@ end_call tool immediately."""
 
 
 def _build_speaker_config(phrases: list[dict]) -> dict:
-    """Build assistant config for a speaker batch."""
     # Detect dominant language in this batch.
     ru_count = sum(1 for p in phrases if p["language"] == "ru")
     lang = "ru" if ru_count > len(phrases) / 2 else "en"
@@ -120,7 +91,6 @@ def _build_speaker_config(phrases: list[dict]) -> dict:
 
 
 def download_recording(auth_headers: dict, call_id: str, output_path: Path) -> bool:
-    """Download call recording MP3 to a local file."""
     try:
         response = httpx.get(
             f"{API_BASE_URL}/api/calls/{call_id}/recording",
@@ -165,7 +135,6 @@ def collect_batch(
     phone_number: str,
     output_dir: Path,
 ) -> list[Path]:
-    """Run one call batch and download the recording."""
     print(f"\n{'=' * 60}")
     print(f"Batch {batch_num}: {len(phrases)} phrases")
     for p in phrases:

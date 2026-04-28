@@ -12,7 +12,6 @@
 		{ icon: TrendingUp, key: 'optimize', color: 'bg-arc-4' }
 	];
 
-	/* ── Draw-on-scroll state ── */
 	let sectionEl: HTMLElement | undefined = $state();
 	let scrollProgress = $state(0);
 

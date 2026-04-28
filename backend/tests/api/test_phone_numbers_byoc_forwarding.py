@@ -1,9 +1,6 @@
-import pytest
-
-pytestmark = pytest.mark.xdist_group(name="rental_cache")
-
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 from tests.conftest import FakeRentalManager
 

@@ -41,11 +41,6 @@ class ToolContext:
 
 @dataclass
 class ToolDispatcher:
-    """Shared tool resolution and execution across handler types.
-
-    Separates *what tools do* (shared) from *how results are delivered* (handler-specific).
-    """
-
     ctx: ToolContext
     has_knowledge: bool = field(default=False, init=False)
     knowledge_checked: bool = field(default=False, init=False)

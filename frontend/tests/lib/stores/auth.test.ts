@@ -19,9 +19,6 @@ const mockUser = createMockUser({
 	test_call_number: null
 });
 
-// Token helpers live in the client module (storage-backed). ``tryRefresh``
-// is not exported — it's driven internally by ``authFetch`` on 401 — so
-// we don't mock or assert on it here.
 const mockGetToken = vi.fn();
 const mockSetToken = vi.fn();
 vi.mock('$lib/api/client', async () => {
@@ -241,10 +238,6 @@ describe('auth store', () => {
 			await auth.login('test@example.com', 'password');
 			mockLogout.mockRejectedValue(new Error('Network error'));
 
-			// Unlike the legacy client, logout now treats the network call
-			// as best-effort: local state is cleared even if the server
-			// request fails. This matches the old ``try/catch`` swallow
-			// that lived inside ``withAuth.logout``.
 			await expect(auth.logout()).resolves.toBeUndefined();
 			expect(auth.state.isAuthenticated).toBe(false);
 			expect(mockSetToken).toHaveBeenCalledWith(null);

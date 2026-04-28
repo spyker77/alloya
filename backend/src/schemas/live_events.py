@@ -120,9 +120,6 @@ class LiveWebsiteCrawlFailedEvent(BaseLiveEvent):
 
 
 class LivePhoneStatusChangedEvent(BaseLiveEvent):
-    # Pushed when a billable rented / BYOC FWD phone transitions between
-    # ACTIVE / SUSPENDED / RELEASED so an open Settings tab updates without
-    # a manual refresh. Mirrors the call-event pattern used elsewhere.
     type: LiveMessageTypeEnum = LiveMessageTypeEnum.PHONE_STATUS_CHANGED
     phone_id: str
     status: str

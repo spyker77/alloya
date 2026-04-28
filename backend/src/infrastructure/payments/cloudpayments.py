@@ -164,9 +164,6 @@ class CloudPaymentsProvider:
             return RefundResult(success=False, error=str(e))
 
     async def get_payment_status(self, order_id: str) -> WebhookEvent | None:
-        # Reconciler fallback for dropped webhooks — /payments/find with
-        # our order_id (sent as InvoiceId on checkout) returns the latest
-        # transaction in the same shape as a regular Pay/Fail notification.
         try:
             result = await self._post("/payments/find", {"InvoiceId": order_id})
         except httpx.HTTPError as e:

@@ -7,8 +7,6 @@ from tests.conftest import FakeNumberManager
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.services.numbers import AttachedSipTrunk, SipAuthenticationError, SipTestResult
 
-pytestmark = pytest.mark.usefixtures("fake_crypto")
-
 
 @pytest.fixture
 def stub_manager(patch_number_manager):
@@ -29,7 +27,7 @@ def _byoc_payload(**overrides) -> dict[str, Any]:
     return payload
 
 
-async def test_attach_201_on_success(test_client, auth_headers, stub_manager):
+async def test_attach_201_on_success(test_client, auth_headers, stub_manager, fake_crypto):
     payload = _byoc_payload()
     response = await test_client.post("/phone-numbers/byoc/sip", json=payload, headers=auth_headers)
 
@@ -44,7 +42,9 @@ async def test_attach_201_on_success(test_client, auth_headers, stub_manager):
     assert "sip_password_ciphertext" not in body
 
 
-async def test_attach_409_on_duplicate_number(test_client, auth_headers, create_phone_number, stub_manager):
+async def test_attach_409_on_duplicate_number(
+    test_client, auth_headers, create_phone_number, stub_manager, fake_crypto
+):
     await create_phone_number(phone_number="+74955551111")
 
     response = await test_client.post(
@@ -57,7 +57,9 @@ async def test_attach_409_on_duplicate_number(test_client, auth_headers, create_
     assert "уже зарегистрирован" in response.json()["error"]["message"].lower()
 
 
-async def test_attach_201_with_failed_status_when_provider_rejects(test_client, auth_headers, patch_number_manager):
+async def test_attach_201_with_failed_status_when_provider_rejects(
+    test_client, auth_headers, patch_number_manager, fake_crypto
+):
     manager = FakeNumberManager(attach=SipAuthenticationError("Voximplant: 401 Unauthorized"))
     patch_number_manager(manager)
 
@@ -78,20 +80,20 @@ async def test_attach_201_with_failed_status_when_provider_rejects(test_client, 
     ],
     ids=["malformed-sip-uri", "non-e164-phone"],
 )
-async def test_attach_422_on_validation_failure(test_client, auth_headers, stub_manager, field, value):
+async def test_attach_422_on_validation_failure(test_client, auth_headers, stub_manager, field, value, fake_crypto):
     response = await test_client.post(
         "/phone-numbers/byoc/sip", json=_byoc_payload(**{field: value}), headers=auth_headers
     )
     assert response.status_code == 422
 
 
-async def test_attach_unauthenticated(test_client, stub_manager):
+async def test_attach_unauthenticated(test_client, stub_manager, fake_crypto):
     response = await test_client.post("/phone-numbers/byoc/sip", json=_byoc_payload())
     assert response.status_code == 401
 
 
 async def test_post_test_returns_structured_result(
-    test_client, auth_headers, create_phone_number, patch_number_manager
+    test_client, auth_headers, create_phone_number, patch_number_manager, fake_crypto
 ):
     phone = await create_phone_number(
         phone_number="+74951230009",
@@ -115,7 +117,9 @@ async def test_post_test_returns_structured_result(
     ["/phone-numbers/{id}/test", "/phone-numbers/{id}/retry"],
     ids=["test", "retry"],
 )
-async def test_endpoints_404_for_non_byoc(test_client, auth_headers, create_phone_number, stub_manager, endpoint):
+async def test_endpoints_404_for_non_byoc(
+    test_client, auth_headers, create_phone_number, stub_manager, endpoint, fake_crypto
+):
     phone = await create_phone_number(
         phone_number=f"+74951230{uuid4().int % 1000:03d}",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
@@ -130,13 +134,13 @@ async def test_endpoints_404_for_non_byoc(test_client, auth_headers, create_phon
     ["/phone-numbers/{id}/test", "/phone-numbers/{id}/retry"],
     ids=["test", "retry"],
 )
-async def test_endpoints_404_for_missing(test_client, auth_headers, stub_manager, endpoint):
+async def test_endpoints_404_for_missing(test_client, auth_headers, stub_manager, endpoint, fake_crypto):
     response = await test_client.post(endpoint.format(id=uuid4()), headers=auth_headers)
     assert response.status_code == 404
 
 
 async def test_retry_returns_active_after_recovery(
-    test_client, auth_headers, create_phone_number, patch_number_manager
+    test_client, auth_headers, create_phone_number, patch_number_manager, fake_crypto
 ):
     phone = await create_phone_number(
         phone_number="+74951230050",
@@ -155,7 +159,9 @@ async def test_retry_returns_active_after_recovery(
     assert response.json()["status"] == "active"
 
 
-async def test_rotate_password_returns_active(test_client, auth_headers, create_phone_number, patch_number_manager):
+async def test_rotate_password_returns_active(
+    test_client, auth_headers, create_phone_number, patch_number_manager, fake_crypto
+):
     phone = await create_phone_number(
         phone_number="+74951230060",
         source=PhoneNumberSourceEnum.BYOC_SIP,
@@ -183,7 +189,9 @@ async def test_rotate_password_returns_active(test_client, auth_headers, create_
     assert "sip_password" not in body
 
 
-async def test_rotate_password_404_for_non_byoc(test_client, auth_headers, create_phone_number, stub_manager):
+async def test_rotate_password_404_for_non_byoc(
+    test_client, auth_headers, create_phone_number, stub_manager, fake_crypto
+):
     phone = await create_phone_number(
         phone_number="+74951230061",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
@@ -196,7 +204,7 @@ async def test_rotate_password_404_for_non_byoc(test_client, auth_headers, creat
 
 
 async def test_delete_byoc_calls_detach_then_removes(
-    test_client, auth_headers, create_phone_number, patch_number_manager
+    test_client, auth_headers, create_phone_number, patch_number_manager, fake_crypto
 ):
     phone = await create_phone_number(
         phone_number="+74951230011",

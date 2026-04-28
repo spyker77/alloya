@@ -1,131 +1,150 @@
-export
-
-fmt_cmd = ruff format backend --config backend/pyproject.toml
+fmt_cmd  = ruff format backend --config backend/pyproject.toml
 lint_cmd = ruff check backend --config backend/pyproject.toml
-dc = docker compose
+dc       = docker compose
 
-lint:
+.DEFAULT_GOAL := help
+
+.PHONY: help all lint fix test build \
+        backend-lint backend-fix backend-test backend-purge-test \
+        frontend-install frontend-ci frontend-generate frontend-relock \
+        frontend-dev frontend-build frontend-check frontend-lint \
+        frontend-format frontend-test frontend-tech-debt \
+        up up-d up-fresh down logs logs-frontend shell db-shell \
+        migrate-state migrate-check migrate-gen migrate-run \
+        seed generate-api \
+        purge-app purge-all \
+        k8s-prereqs k8s-build k8s-load k8s-up k8s-down \
+        k8s-logs k8s-logs-worker k8s-ps k8s-template
+
+help:  ## Show this help
+	@awk 'BEGIN{FS=":.*##"; printf "\nUsage: make \033[36m<target>\033[0m\n\n"} \
+		/^[a-z][a-z0-9_-]*:.*##/{printf "  \033[36m%-22s\033[0m %s\n",$$1,$$2} \
+		/^# === /{s=$$0; sub(/^# === /,"",s); sub(/ ===$$/,"",s); printf "\n\033[1m%s\033[0m\n", s}' $(MAKEFILE_LIST)
+
+# === Top-level (runs both backend + frontend) ===
+
+all: lint test  ## Everything CI runs (lint + test, both sides)
+
+lint: backend-lint frontend-lint frontend-check  ## Lint backend + frontend
+
+fix: backend-fix frontend-format  ## Auto-fix backend + frontend
+
+test: backend-test frontend-generate frontend-test  ## Test backend + frontend
+
+build:  ## Build all docker compose images (dev stack)
+	$(dc) build
+
+# === Backend ===
+
+backend-lint:  ## Ruff format check + lint check
 	$(fmt_cmd) --check --no-cache
 	$(lint_cmd) --no-cache
 
-fix:
+backend-fix:  ## Ruff format + lint --fix
 	$(fmt_cmd) --no-cache
 	$(lint_cmd) --fix --no-cache
 
-build:
-	$(dc) build
-
-up-d:
-	$(dc) up -d --build --force-recreate
-
-up:
-	$(dc) up --build --force-recreate
-
-down:
-	$(dc) down
-
-logs:
-	$(dc) logs -f backend
-
-logs-frontend:
-	$(dc) logs -f frontend
-
-shell:
-	$(dc) exec backend bash
-
-db-shell:
-	$(dc) exec db psql -U postgres alloya
-
-migrate-state:
-	$(dc) exec backend alembic current
-
-migrate-check:
-	$(dc) exec backend alembic check
-
-migrate-gen:
-	$(dc) exec backend alembic revision --autogenerate -m "$(desc)"
-
-migrate-run:
-	$(dc) exec backend alembic upgrade head
-
-seed:
-	$(dc) exec backend python -m scripts.seed
-
-generate-api:
-	$(dc) exec -T backend python -m scripts.export_openapi > frontend/openapi.json
-
-test:
+backend-test:  ## Full backend test suite (compose stack)
 	$(dc) -f compose.test.yml up --build --abort-on-container-exit --exit-code-from backend-test
 	$(dc) -f compose.test.yml down -v
 
-frontend-install:
-	cd frontend && npm install
-
-frontend-ci:
-	cd frontend && npm ci
-
-frontend-relock:
-	cd frontend && docker run --rm -v "$$PWD":/app -w /app node:24-alpine npm install --package-lock-only
-
-frontend-dev:
-	cd frontend && npm run dev
-
-frontend-build:
-	cd frontend && npm run build
-
-frontend-check:
-	cd frontend && npm run check
-
-frontend-lint:
-	cd frontend && npm run lint && npm run format:check
-
-frontend-format:
-	cd frontend && npm run format
-
-frontend-validate:
-	cd frontend && npm run validate
-
-frontend-test:
-	cd frontend && npm run test:coverage
-
-frontend-tech-debt:
-	cd frontend && npm run detect-duplicates
-
-purge-app:
-	$(dc) down -v --rmi all
-
-purge-test:
+backend-purge-test:  ## Tear down test stack + remove its images
 	$(dc) -f compose.test.yml down -v --rmi all
 
-purge-all: purge-app purge-test
+# === Frontend ===
 
-# -------------------------------------------------------------------------
-# Kubernetes (Docker Desktop) — same stack as `make up` but in-cluster.
-# -------------------------------------------------------------------------
+frontend-install:  ## npm install (lockfile may update)
+	cd frontend && npm install
+
+frontend-ci:  ## npm ci (clean install from lockfile)
+	cd frontend && npm ci
+
+frontend-generate:  ## Generate openapi-ts SDK from frontend/openapi.json
+	cd frontend && npm run generate:api
+
+frontend-relock:  ## Regenerate package-lock.json inside a clean Node container
+	cd frontend && docker run --rm -v "$$PWD":/app -w /app node:24-alpine npm install --package-lock-only
+
+frontend-dev:  ## Vite dev server
+	cd frontend && npm run dev
+
+frontend-build:  ## Production frontend build
+	cd frontend && npm run build
+
+frontend-check:  ## svelte-check (TS + Svelte diagnostics)
+	cd frontend && npm run check
+
+frontend-lint:  ## eslint + prettier --check
+	cd frontend && npm run lint && npm run format:check
+
+frontend-format:  ## prettier --write
+	cd frontend && npm run format
+
+frontend-test:  ## vitest with coverage
+	cd frontend && npm run test:coverage
+
+frontend-tech-debt:  ## Detect duplicated code (jscpd)
+	cd frontend && npm run detect-duplicates
+
+# === Stack lifecycle (Docker compose) ===
+
+up:  ## Start dev stack (foreground); rebuilds only changed images
+	$(dc) up --build
+
+up-d:  ## Start dev stack (detached); rebuilds only changed images
+	$(dc) up -d --build
+
+up-fresh:  ## Force-recreate everything (use after big config changes)
+	$(dc) up -d --build --force-recreate
+
+down:  ## Stop the stack (volumes preserved)
+	$(dc) down
+
+logs:  ## Tail backend logs
+	$(dc) logs -f backend
+
+logs-frontend:  ## Tail frontend logs
+	$(dc) logs -f frontend
+
+shell:  ## Shell into backend container
+	$(dc) exec backend bash
+
+db-shell:  ## psql into the alloya database
+	$(dc) exec db psql -U postgres alloya
+
+# === Database (alembic) ===
+
+migrate-state:  ## Show current alembic head
+	$(dc) exec backend alembic current
+
+migrate-check:  ## Verify no pending model changes vs. migrations
+	$(dc) exec backend alembic check
+
+migrate-gen:  ## Generate migration. Usage: make migrate-gen desc="add foo"
+	$(dc) exec backend alembic revision --autogenerate -m "$(desc)"
+
+migrate-run:  ## Apply pending migrations
+	$(dc) exec backend alembic upgrade head
+
+seed:  ## Seed demo data into the running stack
+	$(dc) exec backend python -m scripts.seed
+
+generate-api:  ## Export OpenAPI spec to frontend/openapi.json
+	$(dc) run --rm -T --no-deps backend python -m scripts.export_openapi > frontend/openapi.json
+
+# === Cleanup ===
+
+purge-app:  ## Stop dev stack + remove its images and volumes
+	$(dc) down -v --rmi all
+
+purge-all: purge-app backend-purge-test  ## Nuclear: dev + test stacks
+
+# === Kubernetes (Docker Desktop, local-only) ===
 
 helm_release = alloya
 helm_ns      = alloya-local
-# Docker Desktop's k8s runs a kind-style control-plane container with its own
-# containerd. Images built on the host daemon are NOT visible to kubelet —
-# we must pipe them into that container's containerd explicitly.
 kind_node    = desktop-control-plane
-# Tag images with the short git SHA, same scheme CI uses. Every build
-# produces a fresh tag, so ``pullPolicy: IfNotPresent`` always finds the
-# right content — no more ``pullPolicy: Never`` + ``docker rmi`` gotcha.
-# Uncommitted changes get a ``-dirty`` suffix so rebuilds don't collide.
 local_sha    := $(shell git rev-parse --short HEAD 2>/dev/null)$(shell git diff --quiet 2>/dev/null || echo -dirty)
-# Local k8s uses ``values.yaml`` (chart defaults) plus this Makefile's
-# ``--set`` overrides. Every environmental difference between "prod shape"
-# and "Docker Desktop" — including the placeholder secrets that let the
-# chart render without a SOPS age key — lives here, in one greppable
-# place. Prod lives in ``values-prod.yaml`` + ``secrets-prod.yaml``
-# (SOPS-encrypted).
-#
-# Secret shape convention: 32-byte symmetric keys are stored as urlsafe
-# base64 *without* the trailing ``=`` padding (43 chars). Matches
-# ``secrets.token_urlsafe(32)`` output and keeps ``--set`` free of the
-# ``=`` escape dance. The backend re-pads Fernet keys on load (see
-# ``src/integrations/crypto.py::_normalize_fernet_key``).
 helm_args_local = \
 	-f helm/values.yaml \
 	--set backend.image.repository=alloya-backend \
@@ -162,9 +181,7 @@ helm_args_local = \
 	--set secrets.firecrawlApiKey=local-placeholder \
 	--set secrets.mistralApiKey=local-placeholder
 
-# Install Traefik once per dev machine. Local routing uses the same
-# IngressRoute template as dev/prod — no separate NodePort path.
-k8s-prereqs:
+k8s-prereqs:  ## Install Traefik (one-time per dev machine)
 	helm repo add traefik https://traefik.github.io/charts || true
 	helm upgrade --install traefik traefik/traefik \
 		-n traefik-system --create-namespace --wait --timeout 2m
@@ -172,33 +189,33 @@ k8s-prereqs:
 	@echo "Add to /etc/hosts (one time):"
 	@echo "    127.0.0.1 alloya.local"
 
-k8s-build:
+k8s-build:  ## Build local backend + frontend images for k8s
 	docker build -t alloya-backend:$(local_sha) ./backend
 	docker build -t alloya-frontend:$(local_sha) ./frontend
 
-k8s-load: k8s-build
+k8s-load: k8s-build  ## Push host-built images into the k8s control-plane containerd
 	docker save alloya-backend:$(local_sha) | docker exec -i $(kind_node) ctr -n k8s.io images import -
 	docker save alloya-frontend:$(local_sha) | docker exec -i $(kind_node) ctr -n k8s.io images import -
 
-k8s-up: k8s-load
+k8s-up: k8s-load  ## Deploy/upgrade the chart into local k8s
 	helm upgrade --install $(helm_release) ./helm $(helm_args_local) \
 		-n $(helm_ns) --create-namespace --wait --timeout 5m
 	@echo ""
 	@echo "Chart is up. Open http://alloya.local/ in your browser."
 	@echo "(If you see ``DNS_PROBE_FINISHED_NXDOMAIN``, run ``make k8s-prereqs`` first.)"
 
-k8s-down:
+k8s-down:  ## Uninstall the chart and delete its namespace
 	helm uninstall $(helm_release) -n $(helm_ns) --ignore-not-found
 	kubectl delete namespace $(helm_ns) --wait=false --ignore-not-found
 
-k8s-logs:
+k8s-logs:  ## Tail backend pod logs
 	kubectl -n $(helm_ns) logs -f deployment/$(helm_release)-backend
 
-k8s-logs-worker:
+k8s-logs-worker:  ## Tail taskiq-worker pod logs
 	kubectl -n $(helm_ns) logs -f deployment/$(helm_release)-taskiq-worker
 
-k8s-ps:
+k8s-ps:  ## List pods in the local k8s namespace
 	kubectl -n $(helm_ns) get pods
 
-k8s-template:
+k8s-template:  ## Render the chart locally (no install) for inspection
 	helm template $(helm_release) ./helm $(helm_args_local)

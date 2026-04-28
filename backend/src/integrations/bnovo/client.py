@@ -1,11 +1,3 @@
-# https://api.pms.bnovo.ru/swagger
-#
-# Bnovo PMS exposes a JWT-authenticated REST API. The customer enables it in
-# the Bnovo cabinet under "Bnovo Octopus → API-доступ", which gives them an
-# integer account id and an api password. POST /api/v1/auth trades those for
-# a Bearer access_token that lives for ~24h. Every other call uses the same
-# Authorization: Bearer <token> header and returns a `data` envelope.
-
 import logging
 from typing import Any
 

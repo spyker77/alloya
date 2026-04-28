@@ -73,12 +73,6 @@ class WebhookEvent:
 
 
 class PaymentProvider(Protocol):
-    """Common interface implemented by CloudPayments and bePaid.
-    ``get_payment_status`` returns ``None`` for non-terminal/unknown orders
-    so the reconciler can retry; ``verify_webhook`` returns ``None`` on
-    signature-verification failure.
-    """
-
     @property
     def provider_name(self) -> PaymentProviderEnum: ...
 

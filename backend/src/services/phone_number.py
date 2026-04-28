@@ -68,9 +68,6 @@ class PhoneNumberService:
 
     @property
     def crypto(self) -> IntegrationCrypto:
-        # Lazy lookup mirrors ``IntegrationService.crypto`` (see
-        # ``src/services/integration.py:36-37``) — keeps construction cheap
-        # in tests that never touch crypto.
         if self._crypto is None:
             self._crypto = get_default_crypto()
         return self._crypto
@@ -127,9 +124,6 @@ class PhoneNumberService:
         return phone
 
     async def attach_byoc_sip(self, data: ByocSipCreate, workspace_id: UUID) -> PhoneNumber:
-        # State transitions: (none) → PENDING → PROVISIONING → ACTIVE | FAILED.
-        # Provider failures land in FAILED with ``last_test_result.reason``
-        # populated so the UI surfaces the diagnostic without re-collecting creds.
         ciphertext: bytes | None = None
         version: int | None = None
         if data.sip_password:
@@ -159,10 +153,6 @@ class PhoneNumberService:
         await self.db.commit()
         await self.db.refresh(phone)
 
-        # Now do the provider call. We persist the PROVISIONING transition
-        # before the network IO so a crashed worker leaves a row visible
-        # to operators (rather than a silent black hole). On success we
-        # advance to ACTIVE; on failure we record FAILED + the reason.
         phone.status = PhoneNumberStatusEnum.PROVISIONING
         await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone.id, phone.status)
@@ -171,9 +161,6 @@ class PhoneNumberService:
             manager = self._resolve_manager(phone.phone_number)
             attached = await manager.attach_byoc_sip(_spec_from_request(data))
         except UnsupportedCountryError as e:
-            # ``UnsupportedCountryError`` is caught first: it's a subclass
-            # of ``NumberManagementError`` so the broader handler would
-            # otherwise swallow it.
             await self._mark_failed(phone, reason=f"Unsupported country: {e}")
             return phone
         except (SipAuthenticationError, SipReachabilityError, NumberManagementError) as e:
@@ -209,9 +196,6 @@ class PhoneNumberService:
         return result
 
     async def retry_attach_byoc_sip(self, phone_number_id: UUID, workspace_id: UUID) -> PhoneNumber | None:
-        # Re-run attach against stored credentials after the customer fixed
-        # carrier-side config. Detaches any prior registration first to
-        # avoid orphan trunks on the provider side.
         phone = await self.get_phone_number_by_id(phone_number_id, workspace_id)
         if not phone or phone.source != PhoneNumberSourceEnum.BYOC_SIP:
             return None
@@ -277,9 +261,6 @@ class PhoneNumberService:
         workspace_id: UUID,
         new_password: str,
     ) -> PhoneNumber | None:
-        # Encrypt + persist the new credential, then re-run attach via
-        # retry_attach_byoc_sip so the provider-side registration picks up
-        # the new password.
         phone = await self.get_phone_number_by_id(phone_number_id, workspace_id)
         if not phone or phone.source != PhoneNumberSourceEnum.BYOC_SIP:
             return None
@@ -299,9 +280,6 @@ class PhoneNumberService:
         if not phone:
             return False
 
-        # Provider-side cleanup is best-effort — audit logs preserve the
-        # resource id, but a provider hiccup shouldn't trap a customer with
-        # a row they can't delete.
         if phone.source == PhoneNumberSourceEnum.BYOC_SIP and phone.sip_provider_resource_id:
             try:
                 manager = self._resolve_manager(phone.phone_number)
@@ -344,10 +322,6 @@ class PhoneNumberService:
         self,
         workspace_id: UUID,
     ) -> tuple[PhoneNumber | None, PhoneUnavailableReasonEnum | None]:
-        # Outbound number selection. BYOC FORWARDING is excluded because
-        # outbound from the receiver number would show our number, not the
-        # customer's marketed one — anti-spoofing rules at RU carriers make
-        # caller-ID rewrite unreliable. Forwarding rows are inbound-only.
         result = await self.db.execute(
             select(PhoneNumber).where(
                 PhoneNumber.workspace_id == workspace_id,
@@ -416,9 +390,6 @@ class PhoneNumberService:
         data: ByocForwardingCreate,
         workspace_id: UUID,
     ) -> PhoneNumber:
-        # Rent a Voximplant receiver; customer dials ``**21*<receiver>#``
-        # on their carrier to forward. BYOC FORWARDING rows are inbound-only
-        # (see ``get_available_phone_for_workspace``).
         return await self._attach_and_bill_voximplant_number(
             workspace_id=workspace_id,
             country_code=data.country_code,
@@ -444,12 +415,6 @@ class PhoneNumberService:
         capabilities: dict,
         marketed_number: str | None,
     ) -> PhoneNumber:
-        # Three-phase saga: reserve (DB) → attach (HTTP, no DB held) → finalize (DB).
-        # Voximplant's AttachPhoneNumber has no idempotency key, so we never retry
-        # it after a partial response — the saga compensates locally and accepts
-        # the (rare) Voximplant-side orphan, which a separate orphan-detection
-        # cron handles. The reconcile cron also picks up rows stuck in PROVISIONING
-        # for >5 minutes and runs the same compensation.
         ok, reason = await can_workspace_rent_phones(workspace_id)
         if not ok:
             raise PermissionError(reason)
@@ -495,9 +460,6 @@ class PhoneNumberService:
                 },
             )
         )
-        # The phone_number column is NOT NULL UNIQUE String(20). A "P-<uuid18>"
-        # placeholder fits and is collision-safe by construction. Phase 3
-        # overwrites it with the real E.164 from Voximplant.
         phone = PhoneNumber(
             id=phone_id,
             phone_number=f"P-{phone_id.hex[:18]}",
@@ -536,9 +498,6 @@ class PhoneNumberService:
         phone_result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
         finalized_phone = phone_result.scalar_one_or_none()
         if finalized_phone is None:
-            # The reconcile cron compensated us between Phase 1 and Phase 3 —
-            # release the just-attached Voximplant resource so it doesn't
-            # become an orphan.
             try:
                 await manager.deactivate(attached)
             except (NumberManagementError, UnsupportedCountryError) as e:
@@ -587,9 +546,6 @@ class PhoneNumberService:
         return finalized_phone
 
     async def _compensate_provisional_attach(self, phone_id: UUID, workspace_id: UUID, refund_minor: int) -> None:
-        # Idempotent compensation for a Phase-1 reservation whose Phase-2
-        # attach failed. Refunds the wallet and removes the placeholder
-        # phone row. Safe to call from the reconcile cron too.
         phone_result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
         phone = phone_result.scalar_one_or_none()
         if phone is None or phone.status != PhoneNumberStatusEnum.PROVISIONING:
@@ -618,9 +574,6 @@ class PhoneNumberService:
         logger.info("Compensated provisional attach for phone %s (refunded %d kopecks)", phone_id, refund_minor)
 
     async def revive_suspended_phones(self, workspace_id: UUID) -> int:
-        # Single-transaction debit + status flip with row-level locks on
-        # the subscription and SUSPENDED phones — race-free against
-        # concurrent credits and the daily renewal cron.
         sub_result = await self.db.execute(
             select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
         )
@@ -676,9 +629,6 @@ class PhoneNumberService:
         return revived
 
     async def release_workspace_rented_phones(self, workspace_id: UUID) -> int:
-        # Releases PROVIDER_RENTED and BYOC_FORWARDING (both backed by our
-        # Voximplant master account). BYOC SIP is excluded — the customer's
-        # own carrier owns it. Per-row failures don't abort the loop.
         billable_sources = [
             PhoneNumberSourceEnum.PROVIDER_RENTED,
             PhoneNumberSourceEnum.BYOC_FORWARDING,
@@ -725,11 +675,6 @@ class PhoneNumberService:
         return len(released_phones)
 
 
-# Valkey-backed cache for the Voximplant catalog. Shared across all FastAPI
-# workers in a k8s deployment so a fresh worker doesn't trigger a fresh
-# upstream call. Categories and regions change rarely (new countries, price
-# tweaks); 1h TTL propagates pricing updates within an hour without
-# hammering Voximplant on every UI refresh.
 _CATALOG_TTL_SECONDS = 3600
 
 
@@ -789,9 +734,6 @@ async def _cache_store_regions(key: str, regions: list) -> None:
 
 
 def _country_code_for(e164_phone_number: str) -> str | None:
-    # Only RU is in scope today; ``country_code`` is nullable so unknown
-    # prefixes drop to ``None`` rather than guessing. Add branches when
-    # KZ/BY rental flows ship and need disambiguation from +7.
     if e164_phone_number.startswith("+7"):
         return "RU"
     return None

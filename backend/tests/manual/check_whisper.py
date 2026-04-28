@@ -1,18 +1,3 @@
-"""Test whisper (supervisor instruction) during an active call.
-
-Usage:
-    export ALLOYA_TEST_PHONE=+79991234567   # your own answerable mobile
-    python check_whisper.py
-
-Flow:
-    1. Create/get an assistant configured for a short call.
-    2. Initiate an outbound call.
-    3. Wait for the call to reach PROCESSING status.
-    4. Send a whisper instruction via POST /api/calls/{call_id}/whisper.
-    5. Monitor the transcript for the [WHISPER] system message.
-    6. Verify the AI incorporates the instruction in its next response.
-"""
-
 import argparse
 import sys
 import time
@@ -54,7 +39,6 @@ ASSISTANT_CONFIG = {
 
 
 def wait_for_processing(base_url: str, auth_headers: dict, call_id: str, timeout: int = 30) -> bool:
-    """Wait until the call reaches PROCESSING status."""
     start = time.time()
     while time.time() - start < timeout:
         try:
@@ -73,7 +57,6 @@ def wait_for_processing(base_url: str, auth_headers: dict, call_id: str, timeout
 
 
 def send_whisper(base_url: str, auth_headers: dict, call_id: str, text: str) -> bool:
-    """Send a whisper instruction to the active call."""
     response = httpx.post(
         f"{base_url}/api/calls/{call_id}/whisper",
         headers=auth_headers,

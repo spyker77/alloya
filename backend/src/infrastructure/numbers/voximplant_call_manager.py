@@ -23,10 +23,6 @@ class VoximplantCallManager:
         call_id: str,
         ws_url: str,
     ) -> dict[str, Any]:
-        # VoxEngine receives ``script_custom_data`` and dials ``called_number``
-        # from ``outgoing_number``, then opens a WS to ``ws_url`` for
-        # bidirectional audio. Non-idempotent: a retry would launch a 2nd
-        # scenario.
         custom_data = orjson.dumps(
             {
                 "call_id": call_id,
@@ -46,9 +42,6 @@ class VoximplantCallManager:
         return result
 
     async def get_call_history(self, call_session_history_id: str) -> dict[str, Any] | None:
-        # Returns the matching ``result[0]`` record (which carries ``cost`` in
-        # account-currency major units, typically RUB) or ``None`` when no
-        # record can be found. Idempotent.
         response = await self._api.post_idempotent(
             "GetCallHistory",
             {"call_session_history_id": call_session_history_id},

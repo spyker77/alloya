@@ -27,18 +27,12 @@ def test_role_has_non_empty_prompt(role):
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
 def test_role_prompt_is_russian(role):
-    # All roles target Russian-speaking SMBs — the prompt must be written in Russian
-    # so end users can read/customize it and the LLM follows instructions in the
-    # same language it speaks.
     cfg = ROLE_CONFIGS[role]
     assert CYRILLIC_RE.search(cfg.default_prompt), f"{role.value} prompt has no Cyrillic text"
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
 def test_role_prompt_mentions_each_enabled_tool(role):
-    # Behavioral guidance about WHEN to use a tool belongs in the role prompt.
-    # If a tool is enabled but the prompt never names it, the AI has no cue to
-    # invoke it — regressing the whole point of enabling it.
     cfg = ROLE_CONFIGS[role]
     for tool in cfg.default_enabled_builtin_tools:
         assert tool.value in cfg.default_prompt, f"{role.value} enables {tool.value} but the prompt never mentions it"

@@ -1,14 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { collectPaged } from '$lib/utils/paginate';
 
-// ``collectPaged`` replaces the auto-pagination loop that used to live
-// inside the hand-written ``api.getAssistants`` / ``api.getAllFilteredCalls``
-// helpers. Tests lock in the three edge cases that matter:
-//
-//   - Single page is enough (items.length < pageSize) → 1 fetch, no overrun.
-//   - Multi-page concatenation stops exactly at ``total``.
-//   - Empty first page short-circuits (no infinite loop on weird totals).
-
 type Page<T> = { items: T[]; total: number };
 
 function pageOf<T>(items: T[], total: number): Page<T> {

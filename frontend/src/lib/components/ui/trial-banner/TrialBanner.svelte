@@ -11,7 +11,6 @@
 	import { AlertTriangle, CircleAlert, X } from 'lucide-svelte';
 	import { storage } from '$lib/storage';
 
-	/** Fire the "ending" nudge once usage crosses this fraction of the cap. */
 	const NUDGE_THRESHOLD = 0.8;
 
 	type Severity = 'ending' | 'at-cap';

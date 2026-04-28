@@ -4,7 +4,6 @@
 	import { Music } from 'lucide-svelte';
 
 	interface Props {
-		/** Call ID — the player fetches the recording via ``getCallRecording``. */
 		callId?: string;
 		peaks?: number[] | null;
 		recordingDuration?: number | null;

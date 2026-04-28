@@ -368,10 +368,6 @@ async def test_search_knowledge_dispatches_to_tool_dispatcher(call_tools_executo
     handler.provider_ws.send.assert_called()
 
 
-# send_notification_email — in-call tool that queues an async email delivery.
-# Handler itself is non-blocking; it just dispatches to taskiq and returns
-# a speakable confirmation to the AI. Full email delivery is exercised in the
-# send_notification_email_task tests.
 async def test_send_notification_email_queues_task(call_tools_executor):
     executor, _ = call_tools_executor()
     item = {
@@ -414,9 +410,6 @@ async def test_send_notification_email_logs_tool_call_and_result_messages(call_t
         mock_task.kiq = AsyncMock()
         await executor.handle_tool_call(item)
 
-    # Two transcript messages: the tool-call record (what the AI invoked) + the
-    # tool-result record (what the tool returned, so operators can see it in
-    # the transcript without inspecting the realtime stream).
     messages = [c[0][0] for c in handler.update_call_messages.call_args_list]
     speakers = [m.speaker for m in messages]
     assert SpeakerEnum.TOOL_CALL in speakers
@@ -425,9 +418,6 @@ async def test_send_notification_email_logs_tool_call_and_result_messages(call_t
     assert "client@example.com" in contents
 
 
-# schedule_callback — in-call tool that creates a real scheduled Call row.
-# Uses the test database via db_context (async_session_maker is monkeypatched
-# to the test session), so we assert against real DB state.
 async def test_schedule_callback_creates_scheduled_call(call_tools_executor, db_session, create_call, test_user):
     parent_call = await create_call(owner=test_user, direction=CallDirectionEnum.OUTGOING)
     await db_session.commit()

@@ -1,42 +1,3 @@
-"""Voice call turn-around latency benchmark.
-
-Measures real voice pipeline latency using the monotonic-clock-based
-TurnLatencyTracker embedded in the call handler.  Each "turn" captures:
-
-  pipeline_ms = last Twilio media frame → first AI audio sent to Twilio
-  frame_gap   = last media frame → OpenAI fires speech_stopped
-  inference_ms= speech_stopped → first response audio delta
-
-Two scenarios are tested:
-  A. "No tools" — simple Q&A with no knowledge search
-  B. "With tools" — Q&A that triggers knowledge base search
-
-Uses AI-to-AI loopback calls (caller assistant dials restaurant assistant)
-then pulls the precise TurnLatencyTracker summary from the DB cost_details
-JSON column.
-
-Usage:
-    # Default: 10 rounds per scenario, gpt-realtime-1.5
-    python bench_call_latency.py
-
-    # Quick test
-    python bench_call_latency.py --rounds 3
-
-    # Custom
-    python bench_call_latency.py --model gemini-3.1-flash-live-preview --rounds 5
-
-    # Compare all realtime models
-    python bench_call_latency.py --models gpt-realtime-1.5 gemini-3.1-flash-live
-
-    # Compare VAD modes (requires vad_mode field on assistant model)
-    python bench_call_latency.py --vad-mode low medium high --rounds 5
-
-Requires:
-    - Running backend (make up)
-    - Twilio credentials in environment
-    - Database accessible (port 5432 mapped)
-"""
-
 import argparse
 import contextlib
 import math
@@ -73,18 +34,11 @@ THRESHOLD_GOOD = 800  # <800ms = good for production
 THRESHOLD_ACCEPTABLE = 1200  # <1200ms = acceptable, noticeable delay
 # >1200ms = poor, clearly noticeable lag
 
-# Estimated network overhead range (ms) for user-perceived latency.
-# Covers: Twilio inbound (carrier → Twilio → our server via WebSocket),
-# Twilio outbound (server → Twilio → carrier), audio buffering.
-# Conservative estimate based on Twilio's published SLA and typical carrier latency.
 NETWORK_OVERHEAD_RANGE = (100, 200)
 
 # Knowledge document used for "with tools" scenario.
 DOC_PATH = Path(__file__).parent.parent / "restaurant_knowledge.md"
 
-# ---------------------------------------------------------------------------
-# Scenario configs
-# ---------------------------------------------------------------------------
 
 # Scenario A: No tools — pure conversation, isolates LLM + TTS latency.
 NO_TOOLS_RESTAURANT = {
@@ -178,13 +132,7 @@ WITH_TOOLS_CALLER = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 def find_inbound_call(base_url: str, auth_headers: dict, outbound_call_id: str) -> dict | None:
-    """Find the inbound call leg created when an outbound call connected."""
     response = httpx.get(
         f"{base_url}/api/calls?page_size=10&sort_by=created_at&sort_order=desc",
         headers=auth_headers,
@@ -201,7 +149,6 @@ def find_inbound_call(base_url: str, auth_headers: dict, outbound_call_id: str) 
 
 
 def extract_turn_latency(call_id: str, db_url: str) -> dict | None:
-    """Extract TurnLatencyTracker summary from DB cost_details."""
     cost_details = fetch_cost_details_from_db(call_id, db_url, max_retries=15)
     if not cost_details:
         return None
@@ -209,7 +156,6 @@ def extract_turn_latency(call_id: str, db_url: str) -> dict | None:
 
 
 def pctl(values: list[float], p: float) -> float:
-    """Compute the p-th percentile (0-100) of a list."""
     if not values:
         return 0.0
     sorted_vals = sorted(values)
@@ -222,7 +168,6 @@ def pctl(values: list[float], p: float) -> float:
 
 
 def ci95(values: list[float]) -> tuple[float, float]:
-    """95% confidence interval on the mean (t-distribution for small N)."""
     n = len(values)
     if n < 2:
         m = values[0] if values else 0.0
@@ -249,7 +194,6 @@ def ci95(values: list[float]) -> tuple[float, float]:
 
 
 def grade_latency(ms: float) -> str:
-    """Return a letter grade for a latency value."""
     if ms <= THRESHOLD_EXCELLENT:
         return "A  (< 500ms — competitive)"
     elif ms <= THRESHOLD_GOOD:
@@ -258,11 +202,6 @@ def grade_latency(ms: float) -> str:
         return "C  (< 1200ms — acceptable)"
     else:
         return "D  (> 1200ms — poor)"
-
-
-# ---------------------------------------------------------------------------
-# Run a single scenario round
-# ---------------------------------------------------------------------------
 
 
 def run_round(
@@ -275,7 +214,6 @@ def run_round(
     total_rounds: int,
     db_url: str,
 ) -> dict | None:
-    """Execute one AI-to-AI call and return turn latency data."""
     ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     label = f"[Round {round_num}/{total_rounds}]" if total_rounds > 1 else ""
     print(f"\n  {label} {ts} Dialling {phone_number}...")
@@ -391,11 +329,6 @@ def run_round(
     }
 
 
-# ---------------------------------------------------------------------------
-# Run a full scenario (N rounds)
-# ---------------------------------------------------------------------------
-
-
 def run_scenario(
     base_url: str,
     auth_headers: dict,
@@ -407,7 +340,6 @@ def run_scenario(
     db_url: str,
     doc_id: str | None = None,
 ) -> list[dict]:
-    """Run N rounds for a scenario. Returns list of per-round results."""
     print(f"\n{'=' * 70}")
     print(f"  SCENARIO: {scenario_name} | MODEL: {model}")
     print(f"{'=' * 70}")
@@ -472,10 +404,6 @@ def run_scenario(
     return results
 
 
-# ---------------------------------------------------------------------------
-# Report
-# ---------------------------------------------------------------------------
-
 W = 96
 
 
@@ -488,7 +416,6 @@ def _row(text):
 
 
 def print_methodology():
-    """Print methodology disclosure at the top of the report."""
     print(f"\n{_hline()}")
     print(f"|{'METHODOLOGY':^{W}}|")
     print(_hline("-"))
@@ -520,10 +447,6 @@ def print_methodology():
 def print_latency_report(
     all_results: dict[str, dict[str, list[dict]]],
 ) -> None:
-    """Print comprehensive latency report.
-
-    all_results: {model: {scenario: [round_data, ...]}}
-    """
     print_methodology()
 
     print(f"\n{_hline()}")
@@ -815,11 +738,6 @@ def print_latency_report(
     print(_row(""))
     print(_hline())
     print()
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 def main():

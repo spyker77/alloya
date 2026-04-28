@@ -1,12 +1,5 @@
 export type SortDirection = 'asc' | 'desc';
 
-/**
- * Generic sort toggle helper. Returns the new sort state.
- * @param currentColumn - Currently sorted column
- * @param currentDirection - Current sort direction
- * @param newColumn - Column being clicked
- * @param dateColumns - Columns that should default to descending (e.g., date columns)
- */
 export function toggleSort<T extends string>(
 	currentColumn: T | null,
 	currentDirection: SortDirection,

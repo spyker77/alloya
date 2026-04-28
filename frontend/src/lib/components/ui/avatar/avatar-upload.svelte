@@ -10,16 +10,11 @@
 
 	interface Props {
 		assistant: Assistant;
-		/** Fired after a successful upload or delete so the parent page can
-		 *  refresh its local copy without an extra GET. */
 		onchange: (updated: Assistant) => void;
 	}
 
 	let { assistant, onchange }: Props = $props();
 
-	// Mirror of backend SUPPORTED_AVATAR_MIMES / MAX_AVATAR_SIZE. Kept in
-	// sync manually — if the backend tightens these, update both sides.
-	// Errors surface through toasts, not visible hint text (hover pattern).
 	const ACCEPT = 'image/png,image/jpeg,image/webp';
 	const MAX_BYTES = 2 * 1024 * 1024;
 

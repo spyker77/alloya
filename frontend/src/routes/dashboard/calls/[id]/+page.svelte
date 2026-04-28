@@ -74,11 +74,6 @@
 	import { Input } from '$lib/components/ui/input';
 
 	let call: Call | null = $state(null);
-	// Fetched lazily once the call (and its ``assistant_id``) is known. The
-	// call payload itself only carries a snapshot of config for historical
-	// accuracy — avatar/role live on the live assistant record so we pull
-	// those separately. ``null`` keeps the UI in a graceful "no identity
-	// yet" state (DiceBear fallback keyed on id still renders).
 	let assistant: Assistant | null = $state(null);
 	let isLoading = $state(true);
 	let error = $state('');
@@ -91,10 +86,6 @@
 	let liveDurationSeconds = $state<number | null>(null);
 	let liveCost = $state<number | null>(null);
 
-	// Current locale, cached once per reactive run. ``getLocale()`` is cheap
-	// but each call still reads module state; pulling it through a ``$derived``
-	// keeps the ``toLocaleTimeString(locale, …)`` call sites below in lockstep
-	// for the moment a second locale ships (the resolver becomes dynamic).
 	const locale = $derived(getLocale());
 
 	// Derived display values — single source of truth to prevent race-condition duplicates
@@ -232,14 +223,6 @@
 		});
 	}
 
-	/** Subscribe to WebSocket events for a live/queued call.
-	 *  Returns a cleanup function that tears down all subscriptions.
-	 *
-	 *  Events may arrive before the REST call completes (`call` is still null).
-	 *  We buffer those early events and replay them once `markReady()` is called
-	 *  with the REST-loaded call object.  This eliminates the race where early
-	 *  transcript_update / call_started / call_ended events are silently dropped.
-	 */
 	function setupLiveUpdates(callId: string): {
 		cleanup: () => void;
 		markReady: (initialCall: Call) => void;
@@ -278,7 +261,6 @@
 			})
 		);
 
-		/** Append a transcript message to the current `call`, deduplicating. */
 		function appendTranscript(msg: { speaker: string; message: string; audio_offset_ms?: number | null }) {
 			if (!call || !msg.speaker) return;
 			const messages = call.messages || [];
@@ -294,7 +276,6 @@
 			call = { ...call, messages: [...messages, newMessage] };
 		}
 
-		/** Process a single event (used both live and during replay). */
 		function handleEvent(type: string, evt: unknown) {
 			if (type === 'call_started') {
 				const e = evt as Extract<import('$lib/stores/websocket.svelte').WebSocketEvent, { type: 'call_started' }>;
@@ -317,9 +298,6 @@
 			} else if (type === 'call_ended') {
 				const e = evt as Extract<import('$lib/stores/websocket.svelte').WebSocketEvent, { type: 'call_ended' }>;
 				if (e.call_id === callId && call) {
-					// Apply all available WS fields immediately for fast UI feedback.
-					// This ensures summary, mood curve, recording, etc. are visible
-					// even if the REST re-fetch below fails.
 					call = {
 						...call,
 						status: (e.data.status || CallStatus.COMPLETED) as CallStatusType,
@@ -355,7 +333,6 @@
 			}
 		}
 
-		/** Enqueue or handle immediately depending on readiness. */
 		function receive(type: string, evt: unknown) {
 			if (ready) {
 				handleEvent(type, evt);
@@ -392,10 +369,6 @@
 			})
 		);
 
-		// Re-sync after WebSocket reconnection — events may have been lost.
-		// Uses subscribe_call (same channel as live events) instead of REST
-		// to avoid the REST+WS race that the snapshot pattern was designed to prevent.
-		// The call_snapshot handler above handles subsequent snapshots directly.
 		unsubs.push(
 			liveWebSocket.on('reconnected', () => {
 				liveWebSocket.send({ type: 'subscribe_call', call_id: callId });
@@ -410,7 +383,6 @@
 			isLive = false;
 		};
 
-		/** Call once initial data is available.  Replays any buffered events. */
 		const markReady = (initialCall: Call) => {
 			call = initialCall;
 			ready = true;
@@ -526,10 +498,6 @@
 		}
 	}
 
-	// --- Sync modes ---
-	// Audio sync: playhead tracking + waveform seek (requires recording).
-	// Mood sync: click mood ↔ highlight transcript (works with or without recording).
-
 	const isAudioSyncEnabled = $derived.by(() => {
 		const c = call;
 		return (
@@ -545,9 +513,6 @@
 		return call?.messages?.filter(isConversationMessage) ?? [];
 	});
 
-	/** Map caller-only index (from mood_curve.caller_turn_index) → conversation message index.
-	 *  mood_curve uses "caller messages only" indexing, but the transcript renders all
-	 *  conversation messages (caller + assistant). This bridges the two. */
 	const callerToConvIndex = $derived.by((): number[] => {
 		const indices: number[] = [];
 		for (let i = 0; i < convMessages.length; i++) {
@@ -561,7 +526,6 @@
 		return c?.status === CallStatus.COMPLETED && (c.mood_curve?.length ?? 0) > 0 && convMessages.length > 1;
 	});
 
-	/** Combined flag: transcript messages are interactive when either sync mode is active. */
 	const isSyncEnabled = $derived(isAudioSyncEnabled || isMoodSyncEnabled);
 
 	const messageOffsets = $derived.by((): MessageOffset[] => {
@@ -598,9 +562,6 @@
 
 	// --- Audio ↔ Mood curve sync ---
 
-	/** Use the browser's actual audio duration for playhead calculations
-	 *  so the mood curve playhead stays aligned with WaveSurfer's cursor.
-	 *  Falls back to the backend's recording_duration when not yet available. */
 	const effectiveDuration = $derived.by(() => {
 		if (audioActualDuration > 0) return audioActualDuration;
 		const c = call;
@@ -627,8 +588,6 @@
 		}
 	}
 
-	/** Synced mood curve data.  Uses audio-time fractions when recording exists
-	 *  (playhead stays in lockstep with waveform), index-based fractions otherwise. */
 	const moodSyncData = $derived.by((): { points: MoodPoint[]; fractions: number[] } | undefined => {
 		const c = call;
 		if (!c?.mood_curve || c.mood_curve.length === 0) return undefined;
@@ -655,9 +614,6 @@
 		return undefined;
 	});
 
-	// Pull the live assistant record (for avatar + role tint) once we know
-	// which assistant handled the call. Silently ignore failures — the
-	// Avatar component gracefully falls back to the DiceBear seed.
 	$effect(() => {
 		const assistantId = call?.assistant_id;
 		if (!assistantId || assistant?.id === assistantId) return;

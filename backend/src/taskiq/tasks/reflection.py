@@ -42,13 +42,6 @@ def _format_transcript(messages: list[Message]) -> str:
 
 @broker.task
 async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
-    """Post-call reflection: distill behavioral guidelines from learnable calls.
-
-    Runs asynchronously. Skips if the assistant no longer has
-    ``self_improve_enabled``, if the call outcome doesn't warrant reflection,
-    if the guideline capacity is already reached, or if another reflection
-    for this assistant is already in flight (Redis lock, TTL 60s).
-    """
     call_uuid = UUID(call_id)
 
     async with db_context() as db:
@@ -70,11 +63,6 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
         if not assistant or not assistant.self_improve_enabled:
             return {"status": "skipped", "reason": "self_improve_disabled"}
 
-        # SpeakerEnum includes TOOL_CALL and SYSTEM messages that get persisted
-        # alongside CALLER/ASSISTANT turns (see src/handlers/call_helpers/messages.py).
-        # `_format_transcript` only renders CALLER+ASSISTANT, so gate on that same
-        # subset — otherwise a tool-heavy call with sparse conversation could pass
-        # the gate and burn an LLM call on a near-empty transcript.
         messages = list(call.messages)
         conversation_messages = [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
         if not should_reflect(call.outcome, call.sentiment, call.sentiment_score, len(conversation_messages)):

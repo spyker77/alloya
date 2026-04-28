@@ -6,9 +6,6 @@
 
 	interface Props {
 		data: AnalyticsCallsItem[];
-		/** Bucket size of each bar — must match the ``granularity`` sent to
-		    ``getCallsAnalytics`` so axis labels and tooltips line up with the
-		    actual data. */
 		granularity?: ChartGranularity;
 	}
 
@@ -31,18 +28,10 @@
 		}
 	}
 
-	// Stable per-bar tooltip id so `aria-describedby` on the button can point at
-	// the floating panel. Keeps screen-reader announcements in sync with the
-	// visual pop-up.
 	function tooltipId(date: string): string {
 		return `callchart-tooltip-${date}`;
 	}
 
-	// Thin out X-axis labels when the chart is dense — for the month view we
-	// have 30 daily bars at ~19px wide, so labelling every bar produces an
-	// unreadable row. We label every Nth bar instead, keeping ~5 evenly-spaced
-	// anchors regardless of period length. ``formatChartLabel`` uses the bar
-	// count to pick the right format (weekday vs. day+month).
 	function pickLabelStride(granularity: ChartGranularity, count: number): number {
 		if (granularity !== 'day') return 1;
 		if (count <= 7) return 1;

@@ -1,9 +1,3 @@
-/**
- * Named constants mirroring backend enums. Each block uses
- * ``as const satisfies Record<string, <GeneratedEnum>>`` so backend drift
- * fails the build. Frontend-only enums omit ``satisfies``.
- */
-
 import type {
 	AnsweredByEnum,
 	BuiltinToolEnum,
@@ -178,10 +172,6 @@ export const BuiltinTool = {
 
 export type BuiltinToolType = BuiltinToolEnum;
 
-// ============================================
-// Billing — mirrors backend/src/enums/billing.py
-// ============================================
-
 // Subscription Status — the backend only emits 4 states; the previous
 // ``EXPIRED`` entry was dead code (no backend path produced it).
 export const SubscriptionStatus = {
@@ -203,9 +193,6 @@ export const PaymentStatus = {
 
 export type PaymentStatusType = PaymentStatusEnum;
 
-// Invoice Status — intentionally minimal: invoices are generated as an
-// atomic side-effect of a successful renewal/plan-change, so there is no
-// draft stage. VOIDED is reserved for future refund/chargeback flows.
 export const InvoiceStatus = {
 	FINALIZED: 'finalized',
 	VOIDED: 'voided'
@@ -243,9 +230,6 @@ export const LegalEntityProfileStatus = {
 
 export type LegalEntityProfileStatusType = LegalEntityProfileStatusEnum;
 
-// Billing Plan Tier — backend tier column is free-form ``str``, not an
-// enum (ops can launch bespoke plans without a code change). No
-// ``satisfies`` clause; this mirror covers the slugs the UI understands.
 export const BillingPlanTier = {
 	SPROUT: 'sprout',
 	TREE: 'tree',
@@ -253,10 +237,6 @@ export const BillingPlanTier = {
 } as const;
 
 export type BillingPlanTierType = (typeof BillingPlanTier)[keyof typeof BillingPlanTier];
-
-// ============================================
-// Call metadata — mirrors backend/src/enums/telephony.py
-// ============================================
 
 // AnsweredBy — who picked up the phone.
 export const AnsweredBy = {
@@ -270,9 +250,6 @@ export const AnsweredBy = {
 
 export type AnsweredByType = AnsweredByEnum;
 
-// CallOutcome — 5 coarse buckets. Free-text detail lives in
-// ``Call.outcome_summary``, structured extraction in
-// ``Call.outcome_extracted_data``.
 export const CallOutcome = {
 	RESOLVED: 'resolved', // goal achieved (booked, confirmed, resolved, etc.)
 	PARTIAL: 'partial', // progress, follow-up pending
@@ -300,9 +277,6 @@ export const StatusBadgeVariant: Record<
 	[CampaignStatus.PAUSED]: 'warning',
 	[CampaignStatus.STOPPED]: 'destructive',
 	[CampaignStatus.DRAFT]: 'secondary',
-	// Subscription statuses (``CANCELLED`` shares the literal ``'cancelled'``
-	// with ``CallStatus.CANCELLED`` above — the ``outline`` variant from
-	// there applies to both; no separate entry needed.)
 	[SubscriptionStatus.TRIALING]: 'secondary',
 	[SubscriptionStatus.ACTIVE]: 'success',
 	[SubscriptionStatus.PAST_DUE]: 'warning',
@@ -319,10 +293,6 @@ export function getStatusBadgeVariant(
 ): 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' {
 	return StatusBadgeVariant[status] ?? 'secondary';
 }
-
-// ============================================
-// Assistant Configuration Options
-// ============================================
 
 // Available voices for OpenAI Realtime API
 export const VOICES = [
@@ -371,102 +341,49 @@ export const STATUS_PRIORITY: Record<string, number> = {
 	[CallStatus.ERROR]: 4
 };
 
-// ============================================
-// WebSocket Subprotocols
-// ============================================
-
 export const TOKEN_SUBPROTOCOL_PREFIX = 'access_token.';
 export const APP_SUBPROTOCOL = 'alloya.v1';
 
-// ============================================
-// Shared Validators
-// ============================================
-
-/** Basic cron expression validation (5 space-separated parts). */
 export function validateCron(expression: string): boolean {
 	if (!expression.trim()) return false;
 	const parts = expression.trim().split(/\s+/);
 	return parts.length === 5;
 }
 
-// ============================================
-// Timing Constants
-// ============================================
-
-/** Delay before removing a completed call from the live dashboard (ms) */
 export const COMPLETED_CALL_REMOVAL_DELAY_MS = 60000;
 
-// ============================================
-// Default Configuration Values
-// ============================================
-
-// Defaults are typed against the generated enums so consumers that assign
-// them into ``$state()`` inherit the narrow enum type. The literal values
-// must stay in sync with the backend's voice-provider enums — the cast is
-// safe because the backend rejects anything outside the enum at validation.
 import type { VadModeEnum, OpenAiVoiceEnum, GeminiVoiceEnum, YandexVoiceEnum, LanguageEnum } from '$lib/api/generated';
 
-/** Any valid realtime voice across the supported providers. */
 export type VoiceEnum = OpenAiVoiceEnum | GeminiVoiceEnum | YandexVoiceEnum;
 
-/** Default VAD mode for voice AI */
 export const DEFAULT_VAD_MODE: VadModeEnum = 'medium';
 
-/** Default silence timeout in seconds */
 export const DEFAULT_SILENCE_TIMEOUT_SECONDS = 30;
 
-/** Default maximum call duration in seconds (5 minutes) */
 export const DEFAULT_MAX_DURATION_SECONDS = 300;
 
-/** Default temperature for LLM */
 export const DEFAULT_TEMPERATURE = 0.7;
 
-/** Default voice for new assistants */
 export const DEFAULT_VOICE: VoiceEnum = 'alloy';
 
-/** Default model for new assistants */
 export const DEFAULT_MODEL = 'gpt-realtime-1.5';
 
-/** Default language for new assistants */
 export const DEFAULT_LANGUAGE: LanguageEnum = 'ru';
 
-// ============================================
-// WebSocket Constants
-// ============================================
-
-/** Maximum number of WebSocket reconnection attempts */
 export const MAX_RECONNECT_ATTEMPTS = 5;
 
-/** Base delay between WebSocket reconnection attempts (ms) */
 export const BASE_RECONNECT_DELAY_MS = 1000;
 
-/** Maximum delay between WebSocket reconnection attempts (ms) */
 export const MAX_RECONNECT_DELAY_MS = 30000;
 
-/** WebSocket heartbeat interval in ms — keeps connection alive through proxies */
 export const WS_HEARTBEAT_INTERVAL_MS = 15000;
 
-// ============================================
-// Audio Constants
-// ============================================
-
-/** Audio sample rate for realtime voice / playground (Hz) */
 export const AUDIO_SAMPLE_RATE = 24000;
 
-/** Audio sample rate for live call monitoring (Hz) — Twilio telephony format */
 export const LIVE_CALL_SAMPLE_RATE = 8000;
 
-/** Maximum PCM16 sample value for normalization */
 export const PCM16_MAX_VALUE = 32768;
 
-// ============================================
-// Chart / Analytics Constants
-// ============================================
-
-/** Day offsets for dashboard period calculations (period label → days to subtract).
-   The dashboard page-level selector uses ``week`` / ``month`` / ``quarter`` /
-   ``year``; chart-only legacy keys (``7d`` / ``30d`` / ``90d``) remain for
-   any callers still on the per-card pattern. */
 export const PERIOD_DAYS: Record<string, number> = {
 	'7d': 6,
 	'30d': 29,
@@ -479,14 +396,8 @@ export const PERIOD_DAYS: Record<string, number> = {
 
 export type DashboardPeriod = 'week' | 'month' | 'quarter' | 'year';
 
-/** Bucket size for chart bars and X-axis labels. Subset of the API's
-   ``GranularityEnum`` (which also has ``hour``) — the chart never plots
-   hourly buckets, so we narrow the domain at the UI boundary. */
 export type ChartGranularity = 'day' | 'week' | 'month';
 
-/** Map a dashboard period to the appropriate chart granularity so we don't
-   render 365 daily bars for the year view. Bar/label format is driven by
-   this granularity, not by the period name. */
 export const PERIOD_GRANULARITY: Record<DashboardPeriod, ChartGranularity> = {
 	week: 'day',
 	month: 'day',
@@ -494,10 +405,6 @@ export const PERIOD_GRANULARITY: Record<DashboardPeriod, ChartGranularity> = {
 	year: 'month'
 };
 
-/** Legacy ``7d/30d/90d`` selector (still used on the assistant detail page).
-   Kept as the SSOT mapping so the API call and the chart prop stay in sync —
-   previously this lived inline as a ternary, which was the same class of bug
-   that hit the dashboard chart. */
 export type LegacyChartPeriod = '7d' | '30d' | '90d';
 export const LEGACY_PERIOD_GRANULARITY: Record<LegacyChartPeriod, ChartGranularity> = {
 	'7d': 'day',
@@ -505,31 +412,16 @@ export const LEGACY_PERIOD_GRANULARITY: Record<LegacyChartPeriod, ChartGranulari
 	'90d': 'month'
 };
 
-// ============================================
-// UI Component Constants
-// ============================================
-
-/** Audio player skip forward/back duration in seconds */
 export const AUDIO_SKIP_SECONDS = 10;
 
-/** Scroll threshold (px) to detect "at bottom" in message list */
 export const SCROLL_AT_BOTTOM_THRESHOLD_PX = 50;
 
-/** Duration of copy-to-clipboard feedback toast in ms */
 export const COPY_FEEDBACK_DURATION_MS = 2000;
 
-/** Fraction threshold to extend mood curve to end (synthetic tail) */
 export const MOOD_CURVE_TAIL_THRESHOLD = 0.99;
 
-/** Live call timer update interval in ms */
 export const LIVE_TIMER_INTERVAL_MS = 1000;
 
-// ============================================
-// Website / Public API Constants
-// ============================================
-
-/** Timeout for public API calls (demo call, contact form) in ms */
 export const PUBLIC_API_TIMEOUT_MS = 15_000;
 
-/** Auto-reset delay after successful demo call in ms */
 export const TEST_CALL_SUCCESS_RESET_MS = 30_000;

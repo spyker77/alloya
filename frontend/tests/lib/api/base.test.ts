@@ -1,20 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ApiValidationError, extractFieldErrors, fieldErrorFromMessage, toApiError } from '$lib/api/client';
 
-// These tests lock in the parsing of the backend's two 422 shapes so that the
-// form layer keeps getting per-field errors even as the validation middleware
-// evolves. The contract we care about:
-//
-//   - Multi-field 422 → `error.details` is a Pydantic array → every field gets
-//     its own message.
-//   - Single-field 422 → `error.message` is `"body.<field>: <reason>"` → one
-//     entry in fieldErrors.
-//   - Non-422 or unparseable → plain `Error`, not `ApiValidationError`.
-//
-// ``toApiError`` replaces the legacy ``throwForError`` — it now returns the
-// typed error rather than throwing, so the hey-api error interceptor can
-// forward it to the global ``throwOnError: true`` runtime.
-
 describe('extractFieldErrors', () => {
 	it('parses a Pydantic-style error list into a {field: message} map', () => {
 		const details = [

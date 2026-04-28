@@ -46,9 +46,6 @@ async function init() {
 
 	const token = getToken();
 	if (!token) {
-		// No token at all (anonymous visitor) — skip refresh to avoid 401
-		// console noise. Only users who previously had a token attempt
-		// cookie-based recovery below.
 		setAnonymous();
 		return;
 	}
@@ -57,11 +54,6 @@ async function init() {
 		const user = await getMyProfile({ throwOnError: true });
 		setAuthenticated(user);
 	} catch (err) {
-		// The client's authFetch already tried refresh internally on 401.
-		// If we're here, recovery failed. Only flag "session expired" for
-		// actual 401s (the error interceptor throws ``Error('Session
-		// expired')``); network errors or 5xx should not mislead the user
-		// with a session-expired banner.
 		setToken(null);
 		const expired = err instanceof Error && err.message === 'Session expired';
 		setAnonymous(expired);

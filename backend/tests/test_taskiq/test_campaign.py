@@ -462,9 +462,6 @@ async def test_process_recurring_campaigns_task_creates_new_calls_each_trigger(
         result1 = await process_recurring_campaigns_task()
         assert result1["queued"] == 1
 
-        # Simulate first call completing AND move its created_at to a
-        # previous minute so the minute-window dedup doesn't block the
-        # next trigger (in production, triggers fire ≥1 min apart).
         calls_result = await db_session.execute(
             select(Call).where(
                 Call.campaign_id == campaign.id,

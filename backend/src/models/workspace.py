@@ -13,10 +13,6 @@ class Workspace(AbstractBase):
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
-    # Country drives payment provider, tax-ID schema, default currency,
-    # and the compliance-law citation. Defaults to RU because the launch
-    # market is Russia; new workspaces in BY / KZ set this at creation
-    # time. Once set the field rarely changes — see CountryCodeEnum docstring.
     country_code: Mapped[CountryCodeEnum] = mapped_column(
         Enum(CountryCodeEnum, native_enum=False),
         nullable=False,

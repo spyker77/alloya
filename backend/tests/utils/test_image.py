@@ -7,7 +7,6 @@ from src.utils.image import AVATAR_TARGET_SIZE, normalize_avatar
 
 
 def _png(size: tuple[int, int], color: tuple[int, int, int] = (180, 80, 40), mode: str = "RGB") -> bytes:
-    """Tiny helper to build test PNGs of arbitrary size and mode."""
     buf = io.BytesIO()
     img = Image.new(mode, size, color) if mode == "RGB" else Image.new(mode, size, (*color, 255))
     img.save(buf, format="PNG")

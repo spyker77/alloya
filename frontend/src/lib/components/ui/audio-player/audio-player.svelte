@@ -7,20 +7,12 @@
 	import { CircleAlert, Rewind, FastForward, Play, Pause } from 'lucide-svelte';
 
 	interface Props {
-		/**
-		 * Call ID to fetch the recording for. The component calls
-		 * ``getCallRecording`` to resolve a short-lived presigned URL, then
-		 * streams the audio into the WaveSurfer instance as a blob. Ignored
-		 * when ``audioUrl`` is supplied.
-		 */
 		callId?: string;
 		peaks?: number[] | null;
 		recordingDuration?: number | null;
 		currentTime?: number;
 		isLoaded?: boolean;
-		/** Actual audio duration reported by the browser (may differ from recordingDuration). */
 		audioDuration?: number;
-		/** Direct audio URL — skips the authenticated presigned-URL flow when provided. */
 		audioUrl?: string;
 	}
 
@@ -133,17 +125,11 @@
 			await tick();
 			if (!containerRef) throw new Error('No container');
 
-			// Resolve the audio URL before creating WaveSurfer so we can pass it
-			// in the constructor options. This avoids calling ws.load() separately,
-			// which WaveSurfer aborts when peaks are pre-provided.
 			let resolvedUrl: string | undefined;
 			if (audioUrl) {
 				resolvedUrl = audioUrl;
 			} else {
 				if (!callId) throw new Error('Either audioUrl or callId must be provided');
-				// The SDK attaches the bearer token via ``authFetch``; we
-				// only need to exchange the endpoint for the short-lived
-				// presigned URL, then fetch the audio bytes directly.
 				const { url: presignedUrl } = await getCallRecording({
 					path: { call_id: callId },
 					throwOnError: true
@@ -187,12 +173,6 @@
 				isLoaded = true;
 				audioDuration = ws.getDuration();
 			});
-			// Keep audioDuration in sync with WaveSurfer's internal duration.
-			// When peaks are pre-provided, 'ready' fires before decoding and
-			// getDuration() may return the pre-set options.duration.  Once
-			// decoded, getDuration() reflects the value the renderer uses for
-			// cursor positioning — keeping mood & waveform playheads aligned
-			// across all browsers (incl. Firefox).
 			ws.on('decode', () => {
 				audioDuration = ws.getDuration();
 			});

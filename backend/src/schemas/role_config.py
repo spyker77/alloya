@@ -420,10 +420,6 @@ ROLE_DEFAULT_PROMPTS: dict[AgentRoleEnum, dict[str, str]] = {
 }
 
 
-# Rationale: voice CEDAR for SALES (persuasive), MARIN elsewhere (OpenAI's top two).
-# Temperature 0.5 deterministic / 0.6 balanced / 0.7 adaptive. VAD HIGH for live-feedback roles.
-# Voicemail LEAVE_MESSAGE only when the message IS the point of the call; HANGUP otherwise.
-# Auto-retry on for outbound; SUPPORT (inbound) off.
 ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
     AgentRoleEnum.CUSTOM: RoleConfig(
         role=AgentRoleEnum.CUSTOM,

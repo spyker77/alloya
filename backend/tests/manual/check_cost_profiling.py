@@ -1,37 +1,3 @@
-"""Per-call cost profiling — revenue vs. full COGS breakdown.
-
-Uses an AI-to-AI loopback call (caller assistant → restaurant assistant with
-knowledge base) to produce representative cost data covering the full cost
-surface: realtime tokens, RAG search, embedding, outcome classification,
-and time parsing.
-
-Realtime token costs are read from the DB ``cost_details`` JSON column (not
-exposed via the public API — internal data only).  Post-call AI costs (outcome
-classification, embedding) are read from the ``cost_events``
-table.  Twilio voice costs use the actual charge from the Twilio call resource
-when available, falling back to rate-based estimation.
-
-Usage:
-    # Single round — full P&L report for both call legs
-    python check_cost_profiling.py
-
-    # 5 rounds for statistical reliability
-    python check_cost_profiling.py --rounds 5
-
-    # Analyze an existing call (no new call)
-    python check_cost_profiling.py --skip-call --call-id <uuid>
-
-    # Custom DB URL (if not using default dev compose)
-    python check_cost_profiling.py --skip-call --call-id <uuid> \\
-        --db-url "postgresql+asyncpg://postgres:postgres@localhost:5432/alloya"
-
-Requires:
-    - Running backend (make up)
-    - Database accessible from host (port 5432 mapped)
-    - Twilio credentials in environment (TWILIO_ACCOUNT_SID, TWILIO_AUTH_SID, TWILIO_AUTH_TOKEN)
-    - pip install twilio httpx  (already in backend deps)
-"""
-
 import argparse
 import math
 import os
@@ -79,13 +45,7 @@ ASSISTANT_NAME_PREFIX = "Cost Profiling"
 DEFAULT_ROUND_DELAY = 15
 
 
-# ---------------------------------------------------------------------------
-# Twilio helpers
-# ---------------------------------------------------------------------------
-
-
 def get_twilio_client():
-    """Initialize Twilio client from environment variables."""
     try:
         from twilio.rest import Client
     except ImportError:
@@ -105,7 +65,6 @@ def get_twilio_client():
 
 
 def fetch_twilio_call(client, call_sid: str) -> dict | None:
-    """Fetch call resource from Twilio REST API to get actual price."""
     if not client or not call_sid:
         return None
 
@@ -143,7 +102,6 @@ def fetch_twilio_call(client, call_sid: str) -> dict | None:
 
 
 def fetch_twilio_voice_pricing(client, country_code: str = "RU") -> dict | None:
-    """Fetch Twilio voice pricing for a country."""
     if not client:
         return None
 
@@ -178,13 +136,7 @@ def fetch_twilio_voice_pricing(client, country_code: str = "RU") -> dict | None:
         return None
 
 
-# ---------------------------------------------------------------------------
-# Call data helpers
-# ---------------------------------------------------------------------------
-
-
 def fetch_call_data(base_url: str, auth_headers: dict, call_id: str, max_retries: int = 10) -> dict | None:
-    """Fetch call data, retrying until the call reaches a terminal status."""
     print(f"\n   Fetching call data for {call_id}...")
 
     for attempt in range(max_retries):
@@ -216,7 +168,6 @@ def fetch_call_data(base_url: str, auth_headers: dict, call_id: str, max_retries
 
 
 def fetch_call_detail(base_url: str, auth_headers: dict, call_id: str) -> dict | None:
-    """Fetch the full call record (includes call_sid, direction, etc.)."""
     try:
         response = httpx.get(f"{base_url}/api/calls/{call_id}", headers=auth_headers, timeout=10)
         if response.status_code == 200:
@@ -235,7 +186,6 @@ def collect_round_data(
     monthly_calls: int,
     db_url: str,
 ) -> dict | None:
-    """Fetch all cost data for a completed call and compute breakdown."""
     # 1. Our call data (API — duration, status, messages)
     call_data = fetch_call_data(base_url, auth_headers, call_id)
     if not call_data:
@@ -269,13 +219,7 @@ def collect_round_data(
     )
 
 
-# ---------------------------------------------------------------------------
-# Cost computation
-# ---------------------------------------------------------------------------
-
-
 def _sum_cost_events(cost_events: list[dict], category: str) -> tuple[float, str, dict]:
-    """Sum cost_events for a category. Returns (total_amount, source, merged_detail)."""
     total = 0.0
     source = ""
     merged_detail: dict = {}
@@ -298,7 +242,6 @@ def compute_cost_breakdown(
     model: str,
     monthly_calls: int,
 ) -> dict:
-    """Compute full cost breakdown from all available data."""
     duration = call_data.get("duration") or 0
     duration_min = duration / 60.0
     cost_details = cost_details or {}
@@ -322,9 +265,6 @@ def compute_cost_breakdown(
     twilio_number_amortized_usd = TWILIO_DE_LOCAL_NUMBER_MONTHLY_USD / max(monthly_calls, 1)
     twilio_total_usd = twilio_call_usd + twilio_recording_usd + twilio_number_amortized_usd
 
-    # --- Post-call AI costs (from cost_events — real data) ---
-    # Named categories we display as dedicated line items.
-    # Values must match CostCategoryEnum .value strings (lowercase).
     NAMED_CATEGORIES = [
         "outcome_classification",
         "sentiment_analysis",
@@ -412,13 +352,7 @@ def compute_cost_breakdown(
     }
 
 
-# ---------------------------------------------------------------------------
-# Report printer (single call)
-# ---------------------------------------------------------------------------
-
-
 def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
-    """Print the full cost profiling report for a single call."""
     tokens = b["tokens"]
     W = 66  # inner width
 
@@ -605,10 +539,6 @@ def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
     print()
 
 
-# ---------------------------------------------------------------------------
-# Multi-round statistics
-# ---------------------------------------------------------------------------
-
 # Metrics to aggregate across rounds
 AGGREGATE_METRICS = [
     ("Duration (s)", "duration", ".0f"),
@@ -632,14 +562,12 @@ AGGREGATE_METRICS = [
 
 
 def _safe_stdev(values: list[float]) -> float:
-    """Return stdev if enough data points, else 0."""
     if len(values) < 2:
         return 0.0
     return statistics.stdev(values)
 
 
 def print_round_summary_table(breakdowns: list[dict]) -> None:
-    """Print a compact per-round summary table."""
     n = len(breakdowns)
     W = 80
 
@@ -679,7 +607,6 @@ def print_round_summary_table(breakdowns: list[dict]) -> None:
 
 
 def print_aggregate_statistics(breakdowns: list[dict]) -> None:
-    """Print aggregate statistics across rounds."""
     n = len(breakdowns)
     if n < 2:
         return
@@ -703,9 +630,6 @@ def print_aggregate_statistics(breakdowns: list[dict]) -> None:
         vmin = min(values)
         vmax = max(values)
 
-        # Format each value according to its fmt spec.
-        # ``label`` and ``fmt`` are bound as default args so the closure captures
-        # this iteration's values (ruff B023: don't close over loop variables).
         def _fmt(v: float, fmt: str = fmt, label: str = label) -> str:
             prefix = "$" if fmt.endswith("f") and "EUR" not in label and "%" not in label else ""
             if "EUR" in label:
@@ -750,10 +674,6 @@ def print_aggregate_statistics(breakdowns: list[dict]) -> None:
     print(f"+{'=' * W}+")
     print()
 
-
-# ---------------------------------------------------------------------------
-# AI-to-AI call — setup, execute, teardown
-# ---------------------------------------------------------------------------
 
 DOC_PATH = Path(__file__).parent.parent / "restaurant_knowledge.md"
 
@@ -851,13 +771,6 @@ def setup_assistants(
     variant_label: str = "",
     scenario: str = "positive",
 ) -> tuple[str, str, str, str, str | None]:
-    """Create assistants, upload knowledge, assign phone.
-
-    Args:
-        scenario: "positive" for normal booking call, "negative" for frustrated caller.
-
-    Returns (restaurant_id, caller_id, phone_id, phone_number, prev_assistant).
-    """
     if not DOC_PATH.exists():
         print(f"  Knowledge document not found: {DOC_PATH}")
         sys.exit(1)
@@ -899,7 +812,6 @@ def execute_round(
     round_num: int,
     total_rounds: int,
 ) -> list[dict]:
-    """Dial one AI-to-AI call and collect cost data for both legs."""
     label = f"[Round {round_num}/{total_rounds}] " if total_rounds > 1 else ""
     print(f"\n{'=' * 60}")
     print(f"  {label}Calling {phone_number} (AI-to-AI)...")
@@ -958,7 +870,6 @@ def execute_round(
 
 
 def restore_phone(base_url: str, auth_headers: dict, phone_id: str, prev_assistant: str | None) -> None:
-    """Restore phone number to its previous assistant."""
     if not prev_assistant:
         return
     print("\n  Restoring phone to previous assistant...")
@@ -972,11 +883,6 @@ def restore_phone(base_url: str, auth_headers: dict, phone_id: str, prev_assista
         print("  Phone restored")
     except Exception as e:
         print(f"  Could not restore phone: {e}")
-
-
-# ---------------------------------------------------------------------------
-# Variant runner
-# ---------------------------------------------------------------------------
 
 
 def _run_variant(
@@ -993,7 +899,6 @@ def _run_variant(
     *,
     variant_label: str = "",
 ) -> list[dict]:
-    """Run N rounds for a single variant, print reports, return breakdowns."""
     header = f"VARIANT {variant_label}" if variant_label else "PROFILING RUN"
     print(f"\n{'#' * 70}")
     print(f"  {header}")
@@ -1048,11 +953,6 @@ def _run_variant(
         print_cost_report(b, twilio_rates if i == 0 else None)
 
     return all_breakdowns
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 def main():

@@ -17,14 +17,6 @@ class HangupMode(StrEnum):
 
 @dataclass
 class TurnLatency:
-    """Full pipeline latency for a single conversational turn.
-
-    Measures three segments of the server-side pipeline:
-    - vad_ms:      last_media_received → speech_stopped (OpenAI VAD detection overhead)
-    - inference_ms: speech_stopped → first audio_delta received (OpenAI LLM + TTS)
-    - pipeline_ms:  last_media_received → first audio_delta sent to Twilio (full server pipeline)
-    """
-
     turn_index: int
     last_media_at: float  # monotonic: last Twilio media frame before speech_stopped
     speech_stopped_at: float  # monotonic: OpenAI fires speech_stopped
@@ -50,12 +42,6 @@ class TurnLatencyTracker:
         self._pending_last_media = self._last_media_monotonic  # snapshot the last media frame
 
     def mark_first_audio_delta(self, mono_now: float) -> TurnLatency | None:
-        """Record latency for a conversational turn.
-
-        Two modes: OpenAI (pending_speech_stop set by server VAD) measures VAD +
-        inference separately; Gemini (no speech-stop signal) anchors to last media,
-        with VAD and inference both set to the pipeline value.
-        """
         if self._pending_speech_stop is not None and self._pending_last_media is not None:
             speech_stop: float = self._pending_speech_stop
             last_media: float = self._pending_last_media
@@ -237,13 +223,6 @@ class TokenUsage:
                 self.input_text += count
 
     def calculate_cost(self, model_name: str) -> tuple[float, float, float]:
-        """Returns (text_cost_usd, audio_cost_usd, total_cost_usd).
-
-        OpenAI reports input_token_details.text_tokens as the TOTAL input text
-        tokens (including cached); cached_tokens_details.text_tokens is the
-        cached subset. Non-cached tokens are charged at the full rate; cached
-        at the discounted rate.
-        """
         pricing = get_realtime_pricing(model_name)
         non_cached_text = self.input_text - self.cached_input_text
         non_cached_audio = self.input_audio - self.cached_input_audio

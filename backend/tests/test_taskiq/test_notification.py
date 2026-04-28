@@ -181,14 +181,8 @@ async def test_notify_workspace_new_call_task_fans_out_to_every_member(
 
     _register_fake_channel(NotificationChannelKindEnum.EMAIL, sender=_sender)
 
-    # A second user in the SAME workspace should also receive the notification.
-    # UserService.create_user would create a new workspace, so we manually
-    # attach them to ``test_user``'s workspace.
     second = await create_test_user()
     second.workspace_id = test_user.workspace_id
-    # Repoint the auto-bound EMAIL row so the binding matches the user's
-    # canonical email (the ``_add_binding`` logic below is not reused here
-    # because the service auto-binds at user creation).
     await db_session.flush()
 
     call = await _make_workspace_call(create_call, "Call summary", SentimentEnum.POSITIVE, 90)
@@ -223,11 +217,6 @@ async def test_notify_workspace_new_call_task_renders_placeholders_when_fields_m
     create_call,
     clean_notification_registry,
 ):
-    # sentiment=None and summary=None are the legitimately-nullable fields
-    # per the Call model — exercise the "—" fallback branches for both.
-    # ``called_number`` is NOT NULL at the DB layer so the ``or 'unknown'``
-    # branch in the task is defensive dead code and can't be tested from
-    # integration level.
     seen: list[NotificationPayload] = []
 
     async def _sender(dest: str, payload: NotificationPayload) -> bool:
@@ -277,10 +266,6 @@ async def test_notify_workspace_new_call_task_no_members(
     create_call,
     clean_notification_registry,
 ):
-    # Move the user into a DIFFERENT (real, FK-valid) workspace so the
-    # call's original workspace is left with zero members. This is the
-    # state the NO_MEMBERS branch guards against — the last member of a
-    # workspace was deleted/reassigned before the queued task ran.
     other_workspace = Workspace(name="Empty", slug=f"empty-{uuid4().hex[:8]}")
     db_session.add(other_workspace)
     await db_session.flush()

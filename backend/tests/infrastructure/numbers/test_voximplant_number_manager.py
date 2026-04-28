@@ -18,10 +18,6 @@ from src.services.numbers import (
 
 @pytest.fixture(autouse=True)
 def _stub_voximplant_credentials(monkeypatch):
-    # Pin VoximplantNumberManager's CONFIG reads to known test values so the
-    # form-payload assertions below pass under any env (dev container's .env,
-    # .env.test under `make test`, or CI). Without this the test couples to
-    # whichever VOXIMPLANT_* values happen to be loaded.
     monkeypatch.setattr("src.config.CONFIG.VOXIMPLANT_ACCOUNT_ID", "acc-test")
     monkeypatch.setattr("src.config.CONFIG.VOXIMPLANT_API_KEY_ID", "key-test")
     monkeypatch.setattr("src.config.CONFIG.VOXIMPLANT_RULE_ID", "rule-test")

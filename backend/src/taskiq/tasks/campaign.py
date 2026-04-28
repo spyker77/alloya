@@ -166,9 +166,6 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
 
                 billing_currency = workspace.billing_currency
 
-                # Dedup: batch-check which contacts already have calls in this
-                # cron minute.  Prevents duplicate calls if the task fires twice
-                # due to scheduler overlap during k8s deployment.
                 minute_start = now.replace(second=0, microsecond=0)
                 existing_result = await db.execute(
                     select(Call.called_number).where(

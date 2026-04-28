@@ -204,9 +204,6 @@ def test_legal_form_required():
         LegalEntityProfileUpsertRequest(**payload)
 
 
-# Workspace.country_code tests — covers the contract that drives payment
-# provider selection, tax-ID schema, default currency, and compliance
-# citation. RU is the launch default and must stay implicit.
 @pytest.mark.parametrize("country_code", list(CountryCodeEnum))
 async def test_country_code_round_trips_for_every_supported_value(db_session, country_code):
     workspace = Workspace(

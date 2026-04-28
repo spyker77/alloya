@@ -5,16 +5,6 @@ import type { RequestHandler } from './$types';
 
 const E164_REGEX = /^\+[1-9]\d{6,14}$/;
 
-/**
- * Server-side proxy for website demo calls.
- *
- * Browser → SvelteKit (+server.ts) → Backend /api/calls/demo
- *
- * The browser never talks to the backend directly for this flow.
- * SvelteKit's built-in CSRF protection rejects cross-origin POSTs,
- * and the backend endpoint requires an internal API key that only
- * this server knows.
- */
 export const POST: RequestHandler = async ({ request }) => {
 	let body: { phone_number?: string; context?: string; locale?: string };
 	try {

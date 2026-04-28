@@ -57,10 +57,6 @@
 	let calls: Call[] = $state([]);
 	let assistants = $derived(data.assistants);
 	let summary = $derived(data.summary);
-	// Lookup table so the per-row avatar can pull identity (role + custom
-	// image) for the assistant who handled the call. Calls only carry
-	// ``assistant_id`` + ``assistant_config.name``, so we enrich from the
-	// list that's already loaded on this page.
 	const assistantById = $derived(new Map(assistants.map((a) => [a.id, a])));
 	let isLoading = $state(false);
 	let isExporting = $state(false);
@@ -113,9 +109,6 @@
 	// Check if any filter is active
 	const hasActiveFilters = $derived(searchQuery !== '' || statusFilter !== 'all' || directionFilter !== 'all');
 
-	// Build filter params for API calls. The status/direction strings are
-	// constrained to their enum values by the UI controls (Select options),
-	// so we assert them as the SDK enum types rather than loose strings.
 	function buildFilterParams() {
 		return {
 			search: searchQuery || undefined,

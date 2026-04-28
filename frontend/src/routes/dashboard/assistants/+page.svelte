@@ -73,9 +73,6 @@
 		return analyticsMap.get(assistantId);
 	}
 
-	// Lookup map for leaderboard subtitle avatars — the leaderboard endpoint
-	// only returns ``assistant_id`` + name + value, so we enrich with the
-	// full assistant record already loaded on this page.
 	const assistantById = $derived(new Map(assistants.map((a) => [a.id, a])));
 
 	// Pagination state

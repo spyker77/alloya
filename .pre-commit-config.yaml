@@ -7,7 +7,7 @@ repos:
         exclude: ^frontend/node_modules/
       - id: check-yaml
         name: Check YAML
-        args: [--allow-multiple-documents]
+        args: [ --allow-multiple-documents ]
         exclude: ^(helm/|frontend/node_modules/)
       - id: check-toml
         name: Check TOML
@@ -27,11 +27,11 @@ repos:
     hooks:
       - id: ruff-check
         name: Run linter (backend)
-        args: [--fix, --no-cache, --config=backend/pyproject.toml]
+        args: [ --fix, --no-cache, --config=backend/pyproject.toml ]
         files: ^backend/
       - id: ruff-format
         name: Run formatter (backend)
-        args: [--no-cache, --config=backend/pyproject.toml]
+        args: [ --no-cache, --config=backend/pyproject.toml ]
         files: ^backend/
 
   - repo: local

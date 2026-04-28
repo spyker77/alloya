@@ -20,9 +20,6 @@ class PhoneNumber(AbstractBase):
     phone_number: Mapped[str] = mapped_column(String(20), nullable=False, unique=True, index=True)
     friendly_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     country_code: Mapped[str | None] = mapped_column(String(5), nullable=True)
-    # BYOC FORWARDING only: the customer's carrier-issued number that callers
-    # actually dial. ``phone_number`` is the receiver we rent on Voximplant
-    # — the customer never advertises that one.
     marketed_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
     provider: Mapped[TelephonyProviderEnum] = mapped_column(
         Enum(TelephonyProviderEnum, native_enum=False),

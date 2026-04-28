@@ -151,9 +151,6 @@ def test_token_usage_calculate_cost_cached_tokens_not_double_counted():
 
     text_cost, audio_cost, total_cost = usage.calculate_cost("gpt-realtime-1.5")
 
-    # gpt-realtime-1.5 pricing: INPUT_TEXT=4.0, CACHED_INPUT_TEXT=0.40, OUTPUT_TEXT=16.0
-    # Non-cached text = 1000-600 = 400, cached text = 600
-    # text_cost = (400*4.0 + 600*0.40 + 800*16.0) / 1_000_000
     expected_text = (400 * 4.0 + 600 * 0.40 + 800 * 16.0) / 1_000_000
 
     # INPUT_AUDIO=32.0, CACHED_INPUT_AUDIO=0.40, OUTPUT_AUDIO=64.0

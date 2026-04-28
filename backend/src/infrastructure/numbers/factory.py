@@ -35,9 +35,6 @@ _COUNTRY_BYOC: dict[str, Callable[[], TelephonyNumberManager]] = {
     "+7": lambda: VoximplantNumberManager(http_client=_voximplant_http_client()),
 }
 
-# Rental routing is keyed by ISO country code (RU/KZ/BY) rather than E.164
-# prefix because customers pick a country in the catalog UI before any number
-# exists. Voximplant covers all three under our master account.
 _COUNTRY_RENTAL: dict[str, Callable[[], RentablePhoneNumberManager]] = {
     "RU": lambda: VoximplantRentalManager(http_client=_voximplant_http_client()),
     "KZ": lambda: VoximplantRentalManager(http_client=_voximplant_http_client()),

@@ -1,32 +1,3 @@
-"""Pre-flight check: confirm the workspace is wired for Voximplant outbound.
-
-Run this before any of the four call-placing manual scripts (``check_call``,
-``check_hangup``, ``check_transfer``, ``check_whisper``). It catches the
-common misconfigurations that would otherwise surface as cryptic mid-call
-failures:
-
-  - No phone numbers in the workspace at all.
-  - Only Twilio numbers are active (so ``/calls/dial`` would silently use
-    Twilio even though we're trying to test Voximplant).
-  - The Voximplant DID exists but is in a non-ACTIVE state (provisioning,
-    suspended, failed).
-  - Voice capability isn't enabled on the chosen DID.
-  - The destination phone (``ALLOYA_TEST_PHONE``) isn't set.
-
-Usage::
-
-    export ALLOYA_TEST_PHONE=+79991234567
-    uv run python tests/manual/check_voximplant_preflight.py
-
-Exit codes:
-  0 — workspace is ready for a Voximplant outbound test.
-  1 — server unreachable, auth failed, or workspace has no phones.
-  2 — environment misconfiguration (missing ``ALLOYA_TEST_PHONE``).
-  3 — phones exist but Voximplant is not the provider that ``/calls/dial``
-       would select. The script prints which phone *would* be picked and
-       suggests a remediation.
-"""
-
 import argparse
 import sys
 
@@ -39,11 +10,6 @@ from _helper import (
 
 API_BASE_URL = "http://localhost:8000"
 
-# Mirror of ``PhoneNumberService.get_available_phone_for_workspace`` —
-# kept in sync manually because we deliberately don't expose the picker
-# over the API (it's an internal detail of the dial flow). If the SQL
-# filter there changes, this list has to change too. The current rule:
-# ACTIVE status, any source except BYOC_FORWARDING (which is inbound-only).
 EXCLUDED_SOURCES = {"byoc_forwarding"}
 REQUIRED_STATUS = "active"
 REQUIRED_PROVIDER = "voximplant"
@@ -110,10 +76,6 @@ def main() -> int:
             f"source={p['source']}"
         )
 
-    # 4) Replicate ``get_available_phone_for_workspace``: first active phone
-    #    that isn't BYOC_FORWARDING. The API returns rows in DB order, which
-    #    is what the picker also sees, so the first match here is the one
-    #    that will actually carry the outbound leg.
     candidates = [p for p in items if p["status"] == REQUIRED_STATUS and p["source"] not in EXCLUDED_SOURCES]
     if not candidates:
         print("\n❌ No phone in ACTIVE state (and not BYOC-forwarding) — outbound is blocked.")

@@ -1,16 +1,8 @@
-/**
- * Small Svelte 5 composable that wraps ``data / error / isLoading`` +
- * ``try/catch/finally`` into a reusable resource. Works for both
- * mount-triggered loads (``immediate: true``) and user-triggered actions.
- * ``error`` is a pre-formatted display string (not ``unknown``).
- */
-
 import { getErrorMessage } from '$lib/utils';
 import * as m from '$lib/i18n/messages';
 
 export interface ResourceOptions {
 	immediate?: boolean;
-	/** Override the error-to-display-string transform. */
 	onError?: (err: unknown) => string;
 }
 
@@ -20,7 +12,6 @@ export interface Resource<T> {
 	readonly isLoading: boolean;
 	run(): Promise<T | undefined>;
 	reset(): void;
-	/** Set a display error without running the fetcher — for client validation. */
 	setError(message: string): void;
 }
 

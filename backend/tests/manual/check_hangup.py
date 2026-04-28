@@ -1,15 +1,3 @@
-"""Test hangup functionality — verifies AI correctly ends calls using only tool descriptions.
-
-This test validates that the model invokes end_call based solely on the tool's
-description (set in tool_definitions.py), without the tool name being mentioned
-in the system prompt.  This is critical because users can edit system prompts
-in the dashboard UI and might remove or misspell tool names.
-
-Self-call workflow: set ``ALLOYA_TEST_PHONE`` to your own mobile, run the
-script, pick up — the assistant should say goodbye and hang up within a
-second or two.
-"""
-
 import argparse
 import sys
 

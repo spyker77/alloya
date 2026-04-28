@@ -29,12 +29,6 @@ def create_telephony_control(provider: TelephonyProviderEnum) -> TelephonyContro
 
 
 def create_telephony_webhook_adapter(provider: TelephonyProviderEnum) -> TelephonyWebhookAdapter:
-    """Return the inbound-HTTP-webhook adapter for ``provider``.
-
-    Mirror of ``create_telephony_provider`` but for the HTTP side. Route
-    handlers in ``api/webhooks.py`` go through this so they stay agnostic
-    of which provider's contract they're serving.
-    """
     match provider:
         case TelephonyProviderEnum.TWILIO:
             return TwilioWebhookAdapter()

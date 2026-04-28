@@ -105,7 +105,6 @@ async def test_fetch_voice_price_voximplant_returns_cost(mock_factory):
 
 @patch("src.services.telephony_cost.get_call_manager")
 async def test_fetch_voice_price_voximplant_no_record(mock_factory):
-    """Record not found is "skip and retry later", not an error."""
     _stub_history(mock_factory, return_value=None)
     price = await _fetch_voice_price(TelephonyProviderEnum.VOXIMPLANT, "vox-bogus-sid")
     assert price is None
@@ -113,8 +112,6 @@ async def test_fetch_voice_price_voximplant_no_record(mock_factory):
 
 @patch("src.services.telephony_cost.get_call_manager")
 async def test_fetch_voice_price_voximplant_missing_cost_field(mock_factory):
-    """Voximplant returned a record but ``cost`` isn't populated yet —
-    cost typically appears within minutes of call end. Skip + retry."""
     _stub_history(mock_factory, return_value={"duration": 60})
     price = await _fetch_voice_price(TelephonyProviderEnum.VOXIMPLANT, "vox-sid")
     assert price is None
@@ -138,8 +135,6 @@ async def test_fetch_voice_price_voximplant_non_numeric_cost_warns(mock_factory,
 
 @patch("src.services.telephony_cost.get_call_manager")
 async def test_fetch_voice_price_voximplant_api_error_returns_none(mock_factory, caplog):
-    """Provider API throwing must NOT crash the reconciler — same posture
-    as the Twilio path which the existing tests already pin."""
     _stub_history(mock_factory, side_effect=RuntimeError("Voximplant 503"))
     with caplog.at_level("WARNING"):
         price = await _fetch_voice_price(TelephonyProviderEnum.VOXIMPLANT, "vox-sid")
@@ -148,7 +143,6 @@ async def test_fetch_voice_price_voximplant_api_error_returns_none(mock_factory,
 
 
 async def test_fetch_sms_price_voximplant_returns_none():
-    """Voximplant SMS pricing isn't reconciled; the row is skipped silently."""
     price = await _fetch_sms_price(TelephonyProviderEnum.VOXIMPLANT, "vox-sms-1")
     assert price is None
 

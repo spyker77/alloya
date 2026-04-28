@@ -1,44 +1,3 @@
-"""VAD mode comparison benchmark: server_vad vs semantic_vad.
-
-Streams identical TTS-generated speech through OpenAI's Realtime API
-with different VAD configurations to compare turn detection behaviour.
-
-Measures per turn:
-  vad_tail_ms   — last speech frame sent → speech_stopped event
-  inference_ms  — speech_stopped → first response audio delta
-  total_ms      — last speech frame → first response audio delta
-
-Also runs a "paused speech" scenario to detect false-positive interruptions
-(VAD firing mid-sentence during a natural pause).
-
-Architecture:
-  1. Pre-generate audio clips via OpenAI TTS (pcm16 24kHz)
-  2. For each VAD config, open an OpenAI Realtime WebSocket session
-  3. Stream each clip as user speech, paced at real-time
-  4. Measure speech_stopped timing and response latency
-  5. Compare across configs
-
-Usage:
-    # Default: test current (server_vad) vs semantic_vad medium/high
-    python bench_vad_modes.py
-
-    # Quick: fewer rounds
-    python bench_vad_modes.py --rounds 1
-
-    # All configs
-    python bench_vad_modes.py --configs all
-
-    # Specific configs
-    python bench_vad_modes.py --configs server_vad_0.5 semantic_medium
-
-    # Russian language questions
-    python bench_vad_modes.py --language russian
-
-Requires:
-    - OPENAI_API_KEY environment variable
-    - websockets, httpx packages (already in project deps)
-"""
-
 import argparse
 import asyncio
 import base64
@@ -53,10 +12,6 @@ from dataclasses import dataclass, field
 
 import httpx
 import websockets
-
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
 
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 WS_URL = "wss://api.openai.com/v1/realtime"
@@ -75,9 +30,6 @@ TRAILING_SILENCE_MS = 5000
 # Pause between turns (let model finish responding).
 INTER_TURN_PAUSE = 2.0
 
-# ---------------------------------------------------------------------------
-# VAD configurations to benchmark
-# ---------------------------------------------------------------------------
 
 VAD_CONFIGS: dict[str, dict] = {
     "server_vad_0.5": {
@@ -99,9 +51,6 @@ VAD_CONFIGS: dict[str, dict] = {
 
 DEFAULT_CONFIGS = ["server_vad_0.5", "semantic_medium", "semantic_high"]
 
-# ---------------------------------------------------------------------------
-# Test questions
-# ---------------------------------------------------------------------------
 
 RESPONDER_SYSTEM = (
     "You are a phone assistant for the restaurant «Золотой олень», a traditional "
@@ -124,9 +73,6 @@ QUESTIONS: dict[str, list[str]] = {
     ],
 }
 
-# Paused speech: parts joined with 800ms silence gaps.
-# server_vad may fire during the pause (false positive).
-# semantic_vad should wait for the complete thought.
 PAUSE_SILENCE_MS = 800
 
 PAUSE_PARTS: dict[str, list[tuple[str, ...]]] = {
@@ -139,11 +85,6 @@ PAUSE_PARTS: dict[str, list[tuple[str, ...]]] = {
         ("Я бы хотел забронировать столик", "на четверых", "может быть завтра вечером?"),
     ],
 }
-
-
-# ---------------------------------------------------------------------------
-# Data classes
-# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -165,21 +106,18 @@ class TurnMetrics:
 
     @property
     def vad_tail_ms(self) -> float | None:
-        """Time from last speech frame to VAD speech_stopped."""
         if self.speech_stopped_at and self.last_frame_at:
             return (self.speech_stopped_at - self.last_frame_at) * 1000
         return None
 
     @property
     def inference_ms(self) -> float | None:
-        """Time from speech_stopped to first response audio."""
         if self.first_response_at and self.speech_stopped_at:
             return (self.first_response_at - self.speech_stopped_at) * 1000
         return None
 
     @property
     def total_ms(self) -> float | None:
-        """Time from last speech frame to first response audio."""
         if self.first_response_at and self.last_frame_at:
             return (self.first_response_at - self.last_frame_at) * 1000
         return None
@@ -194,13 +132,7 @@ class ConfigResult:
     errors: list[str] = field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# TTS audio generation
-# ---------------------------------------------------------------------------
-
-
 def generate_speech(text: str, voice: str = "echo") -> bytes:
-    """Generate PCM16 24kHz mono audio via OpenAI TTS API."""
     label = f'"{text[:55]}..."' if len(text) > 55 else f'"{text}"'
     print(f"    TTS: {label}")
 
@@ -223,12 +155,10 @@ def generate_speech(text: str, voice: str = "echo") -> bytes:
 
 
 def make_silence(duration_ms: int) -> bytes:
-    """Generate silence as PCM16 zeros."""
     return b"\x00" * int(SAMPLE_RATE * BYTES_PER_SAMPLE * duration_ms / 1000)
 
 
 def generate_paused_speech(parts: tuple[str, ...], voice: str = "echo") -> bytes:
-    """Generate speech with silence gaps between parts."""
     silence = make_silence(PAUSE_SILENCE_MS)
     audio = b""
     for i, part in enumerate(parts):
@@ -240,13 +170,7 @@ def generate_paused_speech(parts: tuple[str, ...], voice: str = "echo") -> bytes
     return audio
 
 
-# ---------------------------------------------------------------------------
-# Audio framing helpers
-# ---------------------------------------------------------------------------
-
-
 def split_frames(audio: bytes) -> list[bytes]:
-    """Split PCM16 audio into 20ms frames, padding the last if needed."""
     frames = []
     for i in range(0, len(audio), FRAME_BYTES):
         chunk = audio[i : i + FRAME_BYTES]
@@ -259,13 +183,7 @@ def split_frames(audio: bytes) -> list[bytes]:
 SILENCE_FRAME_B64 = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
 
 
-# ---------------------------------------------------------------------------
-# Realtime API session
-# ---------------------------------------------------------------------------
-
-
 async def open_realtime_session(model: str, vad_config: dict):
-    """Open WebSocket, wait for session.created, configure session."""
     ws = await websockets.connect(
         f"{WS_URL}?model={model}",
         additional_headers={
@@ -308,7 +226,6 @@ async def run_turn(
     metrics: TurnMetrics,
     is_pause_test: bool = False,
 ) -> None:
-    """Stream audio to the session, measure VAD timing and response latency."""
     frames = split_frames(audio_bytes)
     got_response_done = asyncio.Event()
     sending_speech = True  # True while we are sending speech (not trailing silence)
@@ -405,11 +322,6 @@ async def run_turn(
             await listen_task
 
 
-# ---------------------------------------------------------------------------
-# Benchmark one VAD config
-# ---------------------------------------------------------------------------
-
-
 async def benchmark_config(
     config_name: str,
     vad_config: dict,
@@ -418,7 +330,6 @@ async def benchmark_config(
     model: str,
     rounds: int,
 ) -> ConfigResult:
-    """Run all turns for one VAD config across N rounds."""
     result = ConfigResult(config_name=config_name, vad_config=vad_config)
 
     for r in range(1, rounds + 1):
@@ -485,10 +396,6 @@ def _print_turn_summary(m: TurnMetrics, show_false_stops: bool = False) -> None:
         print(f'      Heard: "{m.user_transcript[:80]}"')
 
 
-# ---------------------------------------------------------------------------
-# Report
-# ---------------------------------------------------------------------------
-
 W = 96
 
 
@@ -524,7 +431,6 @@ def ci95(values: list[float]) -> tuple[float, float]:
 
 
 def print_report(results: list[ConfigResult]) -> None:
-    """Print comparison report across all VAD configurations."""
     print(f"\n{_hline()}")
     print(f"|{'VAD MODE COMPARISON BENCHMARK':^{W}}|")
     print(_hline())
@@ -716,11 +622,6 @@ def print_report(results: list[ConfigResult]) -> None:
     print(_row(""))
     print(_hline())
     print()
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 async def async_main(args: argparse.Namespace) -> int:

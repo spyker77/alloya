@@ -21,9 +21,9 @@ FastAPI backend for voice AI calls via Twilio / Voximplant + OpenAI Realtime API
 ```bash
 # From repo root
 make up              # Start all services
-make test            # Run tests
-make lint            # Lint (ruff format + ruff check)
-make fix             # Auto-fix lint issues
+make backend-test    # Run backend tests
+make backend-lint    # Lint backend (ruff format + ruff check)
+make backend-fix     # Auto-fix backend lint issues
 make migrate-run     # Apply migrations
 make migrate-gen desc="change"  # Generate migration
 make migrate-check   # Verify no pending migrations

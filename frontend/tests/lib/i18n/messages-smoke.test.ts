@@ -2,28 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import * as m from '$lib/i18n/messages';
 
-/**
- * Broad smoke coverage for the 1,879-entry message catalogue.
- *
- * The type system catches mismatched call-site argument shapes at build time,
- * but can't catch:
- *   1. Template-literal interpolation that silently drops a param
- *      (e.g. ``(p) => `hello`` instead of ``(p) => `hello ${p.name}``).
- *   2. A message function that accidentally returns non-string
- *      (copy-paste, late edit, etc.).
- *   3. A plural call site that was switched from parameterised to static
- *      (losing the ``count`` in the output).
- *
- * Walking every export with canary inputs catches all three, at essentially
- * zero maintenance cost — the canary values are distinctive enough that any
- * non-interpolated template would fail the "contains canary" assertion.
- *
- * This test complements ``plural-messages.test.ts`` (which locks in the
- * specific Russian wordings) by providing a broad "nothing throws / nothing
- * is silently broken" safety net.
- */
-
-/** Canary values distinctive enough to detect when a template drops a param. */
 const CANARIES = {
 	count: 42, // chosen to hit the ``few`` plural category (2|3|4 + not-teen)
 	name: 'CANARY_STRING_x',
@@ -52,9 +30,6 @@ describe('messages.ts smoke — all exports callable and return strings', () => 
 			if (fnAny.length === 0) {
 				result = fnAny();
 			} else {
-				// Parameterised message: supply the canary bag. Any unused canary keys
-				// are silently ignored by the function; missing ones would already
-				// fail TypeScript in the catalogue itself.
 				result = fnAny(CANARIES);
 			}
 			expect(typeof result).toBe('string');

@@ -35,9 +35,6 @@
 	let saving = $state(false);
 	let saveError = $state('');
 
-	// Delete confirm state. ``deleteTarget`` holds the connection being
-	// deleted (needed inside ``confirmDelete``); ``deleteDialogOpen`` is
-	// a separate boolean so it can be ``bind:open``'d on ConfirmDialog.
 	let deleteTarget = $state<IntegrationConnection | null>(null);
 	let deleteDialogOpen = $state(false);
 	let deleting = $state(false);

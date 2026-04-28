@@ -2,10 +2,6 @@
 	import type { SpeakerType } from '$lib/constants';
 	import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
 
-	// These types describe the shared reactive state that LiveDemoCall owns
-	// and DemoCallDialog reads. They live in this module (rather than a
-	// standalone ``.ts`` file) because DemoCallDialog is the only reader —
-	// keeping them next to the dialog keeps the surface area tight.
 	export type DemoCallStep = 'idle' | 'ringing' | 'connected' | 'ended' | 'error';
 
 	export interface DemoTranscriptMessage {
@@ -37,9 +33,6 @@
 	import { buildMoodSyncData } from '$lib/utils';
 
 	interface Props {
-		// `callState`, not `state`, because bare `state` would collide with
-		// the `$state` rune namespace and Svelte would try to subscribe to
-		// it as a store. See https://svelte.dev/e/store_rune_conflict.
 		callState: DemoCallState;
 		open?: boolean;
 		onOpenChange?: (open: boolean) => void;
@@ -54,7 +47,6 @@
 		callState.step === 'ended' && callState.moodPoints.length > 0 && callState.messages.length > 1
 	);
 
-	/** Map caller-only index (from mood_curve.caller_turn_index) → full message index. */
 	const callerToMsgIndex = $derived.by((): number[] => {
 		const indices: number[] = [];
 		for (let i = 0; i < callState.messages.length; i++) {
@@ -91,13 +83,6 @@
 	}
 
 	function handleReset() {
-		// `open = false` alone is NOT enough: bits-ui Dialog only calls
-		// `onOpenChange` for internal close paths (Escape, overlay click,
-		// Dialog.Close trigger) — external `bind:open` mutations bypass it
-		// (see node_modules/bits-ui/dist/bits/dialog/components/dialog.svelte).
-		// We explicitly fire `onOpenChange?.(false)` so the parent's
-		// handleDialogClose → resetDemoCall cascade runs and clears WS +
-		// call state. The two lines are NOT redundant.
 		activeMessageIndex = -1;
 		open = false;
 		onOpenChange?.(false);

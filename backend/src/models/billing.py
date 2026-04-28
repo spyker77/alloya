@@ -72,10 +72,6 @@ class Subscription(AbstractBase):
 
     # Proration credit in minor units (kopecks for RUB, kapejka for BYN, tiyn for KZT). Accumulates on plan downgrades; applied at renewal.
     credit_balance: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    # Running total of wallet debits inside the current period. Reset on
-    # renewal. Spend-cap admit reads this directly — every new debit reason
-    # (calls, phones, SMS, …) automatically counts because every debit flows
-    # through ``services/billing.debit_balance``.
     period_debit_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
     # Optional spend ceiling in minor units (workspace billing currency): admit blocks once period-to-date debit total crosses it.

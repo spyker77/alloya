@@ -10,9 +10,6 @@ from src.models._base import AbstractBase
 
 
 class IntegrationConnection(AbstractBase):
-    # Credentials are MultiFernet ciphertext; encryption_key_version tracks the sealing key
-    # so we can rotate keys without immediate re-encryption.
-    # (workspace_id, provider, external_account_id) unique — same external account can't connect twice.
     __tablename__ = "integration_connections"
 
     provider: Mapped[IntegrationProviderEnum] = mapped_column(

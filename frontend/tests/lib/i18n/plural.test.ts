@@ -9,15 +9,6 @@ const CALLS: RussianPluralForms = {
 	other: '{n} звонков'
 };
 
-/**
- * Russian CLDR plural rules — the tricky parts:
- *   • 11–14 are ``many`` (NOT ``one``/``few`` despite ending in 1–4)
- *   • 21 is ``one`` (resets outside the teens)
- *   • 0 is ``many``
- *   • 1.5 is ``other`` (fractional)
- *
- * Reference: https://www.unicode.org/cldr/charts/47/supplemental/language_plural_rules.html#ru
- */
 describe('plural (ru-RU)', () => {
 	describe('"one" category — integer ending in 1, NOT in the 11-19 teen band', () => {
 		it.each([1, 21, 31, 41, 51, 81, 91, 101, 121, 1001])('plural(%i) → one', (n) => {

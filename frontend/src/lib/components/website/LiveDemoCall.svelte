@@ -22,10 +22,6 @@
 	// funnels are on the same page (WCAG 4.1.1).
 	const instanceId = Math.random().toString(36).slice(2, 8);
 
-	// Demo call lifecycle state + WebSocket plumbing, inlined here rather
-	// than split into a shared store module: only this component and
-	// DemoCallDialog touch it, and each LiveDemoCall instance has its own
-	// copy anyway, so a wrapper class adds nothing but ceremony.
 	const callState: DemoCallState = $state({
 		step: 'idle',
 		errorMessage: '',
@@ -57,9 +53,6 @@
 	function connectWebSocket() {
 		if (!browser) return;
 
-		// Defensive: if a previous WS is still alive (e.g., rapid resubmit
-		// before handleDialogClose runs), tear it down so we don't leak an
-		// orphan connection whose onmessage keeps mutating callState.
 		closeWebSocket();
 
 		const baseUrl = window.location.origin.replace(/^http/, 'ws');

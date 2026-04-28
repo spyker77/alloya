@@ -1,35 +1,3 @@
-"""Test knowledge base RAG during a live voice call (production-realistic).
-
-Uses production-realistic system prompts that do NOT mention tool names.
-The prompt assembler prepends Core Voice Rules and Available Capabilities
-(including the search_knowledge tool description) — exactly as it would
-in production.  This validates whether the tool description alone is
-sufficient for the model to invoke search_knowledge when appropriate.
-
-Two separate call legs are created:
-- Outbound: "Restaurant Caller" assistant dials the restaurant's phone number
-- Inbound: "Restaurant Assistant" (with linked knowledge) answers
-
-The script monitors both legs and produces a per-turn report showing:
-- Which turns triggered search_knowledge
-- Which turns did NOT (potential missed lookups)
-- Factual accuracy of answers (cross-checked against known knowledge)
-
-Steps:
-1. Upload restaurant_knowledge.md and wait for processing
-2. Create "Restaurant Assistant" with a user-style prompt (no tool names)
-3. Link document to assistant and assign phone number
-4. Create a second assistant ("Restaurant Caller") that acts as a customer
-5. Initiate outbound call where Caller asks knowledge-specific questions
-6. Monitor outbound call for conversation progress
-7. Find the inbound call and validate search_knowledge tool usage
-
-Usage:
-    python check_knowledge.py
-    python check_knowledge.py --email demo@alloya.ru --password DemoPass0+
-    python check_knowledge.py --to +79991234567   # explicit destination
-"""
-
 import argparse
 import sys
 import time
@@ -50,9 +18,6 @@ from _helper import (
 API_BASE_URL = "http://localhost:8000"
 DOC_PATH = Path(__file__).parent.parent / "restaurant_knowledge.md"
 
-# ---------------------------------------------------------------------------
-# Assistant configs — production-realistic (no tool names in user prompts)
-# ---------------------------------------------------------------------------
 
 # The assistant that receives the call — has knowledge base linked.
 # NOTE: This prompt intentionally avoids mentioning search_knowledge or any
@@ -124,13 +89,7 @@ CALLER_ASSISTANT_CONFIG = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Monitoring
-# ---------------------------------------------------------------------------
-
-
 def monitor_knowledge_call(auth_headers: dict, outbound_job_id: str, timeout: int = 300) -> bool:
-    """Monitor outbound call, then validate knowledge usage on the inbound leg."""
     print("\n🔄 Monitoring restaurant knowledge call...")
     print("-" * 80)
     print("💡 Caller AI asks questions → Restaurant AI (should) search knowledge → answers")
@@ -225,18 +184,7 @@ def monitor_knowledge_call(auth_headers: dict, outbound_job_id: str, timeout: in
     return True
 
 
-# ---------------------------------------------------------------------------
-# Per-turn analysis
-# ---------------------------------------------------------------------------
-
-
 def _print_per_turn_analysis(inbound_messages: list[dict]) -> None:
-    """Show per-turn breakdown of tool usage on the restaurant (inbound) side.
-
-    Groups messages into conversational turns (caller speaks → assistant
-    responds, possibly with tool calls in between) to show which turns
-    triggered search_knowledge and which did not.
-    """
     print("\n  📋 Per-Turn Tool Usage (restaurant side):")
     print(f"  {'Turn':<6} {'Speaker':<12} {'Tool?':<18} {'Content (truncated)'}")
     print(f"  {'─' * 74}")
@@ -271,16 +219,10 @@ def _print_per_turn_analysis(inbound_messages: list[dict]) -> None:
     print(f"  {'─' * 74}")
 
 
-# ---------------------------------------------------------------------------
-# Validation
-# ---------------------------------------------------------------------------
-
-
 def _validate_knowledge_usage(
     outbound_messages: list[dict],
     inbound_messages: list[dict] | None,
 ) -> tuple[list[str], list[str]]:
-    """Validate that knowledge base was actually used during the call."""
     # Outbound: assistant = caller, caller = restaurant voice.
     out_content = " ".join(m.get("content", "") for m in outbound_messages).lower()
     out_assistant = [m for m in outbound_messages if m.get("speaker") == "assistant"]
@@ -301,10 +243,6 @@ def _validate_knowledge_usage(
             "Multi-turn dialogue occurred",
             lambda: len(out_assistant) >= 3 and len(out_caller) >= 3,
         ),
-        # --- Knowledge tool usage (from inbound restaurant leg) ---
-        # With production-realistic prompts (no forced "MUST use" in user prompt),
-        # the model may or may not call search_knowledge.  We still check, but
-        # the result tells us whether the tool description alone is sufficient.
         (
             "search_knowledge tool was invoked at least once",
             lambda: len(in_knowledge_calls) > 0,
@@ -346,7 +284,6 @@ def _validate_knowledge_usage(
 
 
 def _print_summary(outbound_data: dict, inbound_data: dict | None) -> None:
-    """Print call summary with knowledge validation."""
     outbound_messages = outbound_data.get("messages", [])
     # In outbound: assistant = caller AI, caller = restaurant audio.
     customer_turns = sum(1 for m in outbound_messages if m.get("speaker") == "assistant")
@@ -397,8 +334,6 @@ def _print_summary(outbound_data: dict, inbound_data: dict | None) -> None:
 
 
 def _count_turns_without_tool(inbound_messages: list[dict]) -> int:
-    """Count turns where the assistant responded after a caller question
-    without calling any tool (ignoring greeting/closing turns)."""
     count = 0
     saw_caller = False
     saw_tool = False
@@ -417,11 +352,6 @@ def _count_turns_without_tool(inbound_messages: list[dict]) -> int:
             saw_caller = False
 
     return count
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 def main():

@@ -10,19 +10,6 @@
 		description: string;
 		features: string[];
 		reverse?: boolean;
-		/**
-		 * Optional screenshot URL. When provided, replaces the gradient icon
-		 * box. The capture pipeline produces matched ``-dark.webp`` /
-		 * ``-light.webp`` pairs (see ``frontend/scripts/marketing-screenshots``);
-		 * pass the base path WITHOUT a theme suffix or extension and the
-		 * component will render both variants and let CSS hide the inactive
-		 * one based on the ``<html class="dark">`` selector. This avoids a
-		 * SSR / hydration flash that happens with JS-driven image swapping
-		 * (the server has no ``localStorage`` and would always pick light).
-		 *
-		 * Example: ``image="/images/platform/assistants"`` produces
-		 * ``assistants-dark.webp`` and ``assistants-light.webp``.
-		 */
 		image?: string;
 		imageAlt?: string;
 		class?: string;

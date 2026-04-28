@@ -1,25 +1,3 @@
-"""Test the initial message flow: recording consent + greeting combinations.
-
-Verifies that _build_initial_message() produces the correct first utterance
-across all four scenarios:
-
-  1. consent + greeting  → "This call is recorded. Hello, how can I help?"
-  2. consent only        → "This call is recorded." (caller speaks first)
-  3. greeting only       → "Hello, how can I help?" (recording off)
-  4. neither             → None → caller speaks first, VAD on immediately
-
-Each scenario creates a receiver assistant with specific config, then a
-caller assistant dials in.  The caller listens and reports back what it
-heard (or didn't hear) as the very first thing.
-
-The script validates the first assistant message in the transcript against
-the expected pattern for each scenario.
-
-Usage:
-    python check_initial_message.py
-    python check_initial_message.py --email user@example.com --password secret
-"""
-
 import argparse
 import sys
 import time
@@ -261,11 +239,6 @@ Rules:
 
 
 def _make_caller_config(scenario: Scenario) -> dict:
-    """Build caller assistant config for a given scenario.
-
-    When the receiver won't speak first (expected_first_message is None),
-    the caller must initiate — otherwise both sides wait in silence.
-    """
     caller_speaks_first = scenario.expected_first_message is None
     config: dict = {
         "description": f"Caller for: {scenario.name}",
@@ -290,7 +263,6 @@ def _make_caller_config(scenario: Scenario) -> dict:
 
 
 def _find_first_assistant_message(messages: list[dict]) -> str | None:
-    """Extract the first assistant message from a call transcript."""
     for msg in messages:
         if msg.get("speaker") == "assistant":
             return msg.get("content", "")
@@ -301,7 +273,6 @@ def _validate_scenario(
     scenario: Scenario,
     inbound_messages: list[dict],
 ) -> tuple[list[str], list[str]]:
-    """Validate the inbound call transcript against scenario expectations."""
     passed: list[str] = []
     failed: list[str] = []
 
@@ -340,9 +311,6 @@ def _validate_scenario(
 
     # For consent scenarios, verify the consent text appears.
     if scenario.receiver_config.get("recording_enabled"):
-        # The LLM speaks the initial_message — check that the transcript
-        # contains the key consent words (exact match is unreliable due to
-        # speech-to-text transcription artifacts).
         consent_keywords = ["записывается"]
         for kw in consent_keywords:
             if kw in first_lower:
@@ -374,7 +342,6 @@ def _validate_scenario(
 
 
 def _find_inbound_call(auth_headers: dict, outbound_call_id: str, max_wait: int = 10) -> dict | None:
-    """Find the inbound call leg created when an outbound call connected."""
     for _attempt in range(max_wait):
         response = httpx.get(
             f"{API_BASE_URL}/api/calls?page_size=20&sort_by=created_at&sort_order=desc",
@@ -402,7 +369,6 @@ def run_scenario(
     receiver_name_prefix: str = "InitMsg Receiver",
     caller_name_prefix: str = "InitMsg Caller",
 ) -> tuple[bool, list[str], list[str]]:
-    """Run a single scenario: create assistants, make call, validate."""
     print(f"\n{'─' * 70}")
     print(f"  Scenario: {scenario.name}")
     print(f"{'─' * 70}")

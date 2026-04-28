@@ -18,9 +18,6 @@
 		currentPlanId: string | null;
 		currentBillingInterval: BillingIntervalEnum | null;
 		currentMonthlyPrice: number | null;
-		/** True when the workspace is on a trial. Flips the confirm action from
-		 *  in-place proration (``change_plan``) to a provider-hosted checkout
-		 *  (``subscribe``) and tweaks the receipt layout + narrative. */
 		isTrial?: boolean;
 		onChanged: () => Promise<void> | void;
 	}
@@ -103,10 +100,6 @@
 		submittingPlanId = pendingPlan.id;
 		try {
 			if (isTrial) {
-				// Trial → active: the backend creates a pending payment and hands
-				// us a provider-hosted checkout URL to redirect to. On success the
-				// user returns via ``success_url`` and the subscription flips to
-				// ACTIVE via webhook.
 				const origin = window.location.origin;
 				const resp = await subscribe({
 					body: {

@@ -71,10 +71,6 @@
 		};
 	});
 
-	// Auto-connect/disconnect when switching between Chat/Voice/Phone.
-	// Wrap connect/disconnect in untrack() so reactive reads inside those
-	// functions (e.g. isConnecting, isConnected) are not tracked as
-	// dependencies — otherwise the effect re-triggers infinitely.
 	$effect(() => {
 		const currentMode = testMode;
 

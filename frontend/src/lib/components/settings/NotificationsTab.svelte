@@ -21,9 +21,6 @@
 	let bindings = $state<NotificationBinding[]>([]);
 	let isLoading = $state(true);
 	let busyKind = $state<NotificationChannelKind | null>(null);
-	// Per-kind enrollment payload returned by the backend. Holds the bot
-	// deep link until the user finishes the handshake (binding flips to
-	// ACTIVE) or the row is reset.
 	let enrollments = $state<Record<string, NotificationEnrollmentStartResponse>>({});
 
 	const KIND_DISPLAY: Record<NotificationChannelKind, string> = {
@@ -36,9 +33,6 @@
 		void loadAll();
 	});
 
-	// Lightweight polling while any binding is in PENDING. The bot
-	// handshake happens out of band, so we re-fetch every 5s until
-	// nothing is pending. Cleared on unmount or once everything settles.
 	$effect(() => {
 		const hasPending = bindings.some((b) => b.status === 'pending');
 		if (!hasPending) return;
@@ -135,9 +129,6 @@
 	function destinationFor(entry: NotificationChannelCatalogEntry): string | null {
 		const b = bindingFor(entry.kind);
 		if (b?.destination) return b.destination;
-		// EMAIL is auto-provisioned to the account email even when no
-		// binding row exists — fall back to the auth store so the user
-		// always sees where messages are going.
 		if (entry.kind === 'email') {
 			return auth.state.user?.email ?? null;
 		}

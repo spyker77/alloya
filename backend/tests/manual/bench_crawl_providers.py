@@ -1,25 +1,3 @@
-"""Benchmark: Firecrawl extraction strategies and crawl modes.
-
-Compares two approaches across the same URLs:
-  1. Firecrawl scrape    — single-page markdown extraction
-  2. Firecrawl crawl     — server-side full-site crawl (optional)
-
-Dimensions measured:
-  - Latency (multiple rounds → avg / p50 / p95)
-  - Content quality (word count, markdown length)
-  - Content overlap (Jaccard similarity between strategies)
-  - Link discovery (internal links found)
-
-Run:
-    cd backend && uv run python -m tests.manual.bench_crawl_providers \\
-        --url "https://www.enneo.ai/" \\
-        [--firecrawl-key "fc-..."]       # or set FIRECRAWL_API_KEY env var
-        [--rounds 3]                     # default: 3
-        [--extended]                     # use built-in diverse URL set
-        [--crawl-site]                   # also benchmark server-side crawl
-        [--json-output results.json]     # save raw results
-"""
-
 import argparse
 import asyncio
 import json
@@ -34,9 +12,6 @@ from urllib.parse import urlparse
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Test URL sets
-# ---------------------------------------------------------------------------
 
 DEFAULT_URLS = [
     "https://www.enneo.ai/",  # Framer SPA — animation-heavy
@@ -51,15 +26,9 @@ EXTENDED_URLS = [
     "https://www.bundesregierung.de/breg-de",  # German gov site, cookie wall
 ]
 
-# ---------------------------------------------------------------------------
-# Data classes
-# ---------------------------------------------------------------------------
-
 
 @dataclass
 class RunResult:
-    """Result from a single crawl run."""
-
     provider: str
     url: str
     round_num: int
@@ -75,8 +44,6 @@ class RunResult:
 
 @dataclass
 class AggregatedResult:
-    """Aggregated stats across multiple rounds for one provider + URL."""
-
     provider: str
     url: str
     rounds: int
@@ -94,11 +61,6 @@ class AggregatedResult:
     sample_links: list[str] = field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# Shared utilities
-# ---------------------------------------------------------------------------
-
-
 def _percentile(data: list[float], pct: float) -> float:
     if not data:
         return 0.0
@@ -111,7 +73,6 @@ def _percentile(data: list[float], pct: float) -> float:
 
 
 def _filter_internal_links(links: list, root_domain: str) -> list[str]:
-    """Filter a list of URLs/objects to only same-domain links."""
     internal: list[str] = []
     for link in links:
         href = link if isinstance(link, str) else str(link)
@@ -162,13 +123,7 @@ def aggregate_runs(runs: list[RunResult]) -> AggregatedResult:
     )
 
 
-# ---------------------------------------------------------------------------
-# Provider runners
-# ---------------------------------------------------------------------------
-
-
 async def run_firecrawl_scrape(url: str, round_num: int, client) -> RunResult:
-    """Firecrawl single-page scrape with markdown extraction."""
     root_domain = urlparse(url).netloc.lower()
     start = time.perf_counter()
     try:
@@ -196,7 +151,6 @@ async def run_firecrawl_scrape(url: str, round_num: int, client) -> RunResult:
 
 
 async def run_firecrawl_crawl_site(url: str, round_num: int, client) -> RunResult:
-    """Firecrawl server-side crawl — benchmarks full-site crawl."""
     root_domain = urlparse(url).netloc.lower()
     start = time.perf_counter()
     try:
@@ -237,10 +191,6 @@ async def run_firecrawl_crawl_site(url: str, round_num: int, client) -> RunResul
     except Exception as e:
         return _make_error_result("Firecrawl (crawl)", url, round_num, time.perf_counter() - start, str(e))
 
-
-# ---------------------------------------------------------------------------
-# Report printing
-# ---------------------------------------------------------------------------
 
 SEP = "-" * 100
 DOUBLE_SEP = "=" * 100
@@ -319,11 +269,6 @@ def save_json(aggregated: list[AggregatedResult], path: Path) -> None:
         data.append(d)
     path.write_text(json.dumps(data, indent=2))
     logger.info("Results saved to %s", path)
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 async def main() -> None:

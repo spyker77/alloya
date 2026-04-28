@@ -94,14 +94,13 @@ See `deploy/README.md` for single-server deployment with Docker Compose + Caddy.
 ## Development
 
 ```bash
-make up            # Start all services
-make down          # Stop services
-make logs          # View logs
-make seed          # Populate demo data
-make test          # Run tests
+make            # Show all available commands
+make up         # Start the dev stack
+make down       # Stop the stack
+make logs       # Tail backend logs
+make seed       # Populate demo data
+make all        # Lint + test everything CI runs
 ```
-
-See `Makefile` for full list of commands.
 
 ## Tech Stack
 
@@ -192,7 +191,7 @@ number isn't reliable across RU carriers). Forwarding rows are inbound-only.
 
 Every workspace has one `Subscription` row with two independent buckets:
 
-```
+```bash
   Plan bundle (included_minutes)        Wallet (credit_balance, kopecks)
   Resets each period                    Doesn't reset
   Pays for: call minutes only           Pays for: rentals, overflow minutes,
@@ -207,6 +206,7 @@ under rental / BYOC FWD (where the wallet covers the recurring receiver fee
 on top).
 
 **One function** does all wallet debits — `services/billing.debit_balance`:
+
 - `strict=False` clamps at 0, never raises (used mid-call so a race that
   drained the wallet doesn't cut off a live conversation)
 - `strict=True` raises `InsufficientBalanceError` (used for rentals)
@@ -216,6 +216,7 @@ on top).
   needed when SMS / future cost categories are added
 
 **One hook** runs after every wallet credit — `services/billing.on_wallet_credited`:
+
 - Card top-ups, wire-transfer reconciliation, plan-downgrade refunds, and
   future credit reasons all call this after committing
 - Currently triggers auto-revive of SUSPENDED phones when the new balance
@@ -255,7 +256,8 @@ make money on; the number is a pass-through enabler.
 **Wire-transfer flow** for legal entities: customer fills `LegalEntityProfile`
 (INN/КПП/ОГРН) → we issue an Invoice with закрывающие документы → customer
 wires → ops marks Payment paid → wallet credited. Single top-up funds plan
-+ rentals + minutes for as long as the balance lasts.
+
+- rentals + minutes for as long as the balance lasts.
 
 ### Open questions / not yet built
 

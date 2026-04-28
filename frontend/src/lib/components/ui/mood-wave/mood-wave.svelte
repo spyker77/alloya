@@ -8,18 +8,13 @@
 		points: MoodPoint[];
 		sentiment?: string | null;
 		progress?: number;
-		/** Optional time-based x positions (0–1 fractions) for each mood point.
-		 *  When provided, the curve is placed by actual audio time
-		 *  rather than evenly spaced, so the playhead stays aligned. */
 		timeFractions?: number[];
-		/** Called with a 0–1 fraction when the user clicks on the mood curve to seek. */
 		onseek?: (fraction: number) => void;
 		class?: string;
 	}
 
 	let { points, sentiment = null, progress = -1, timeFractions, onseek, class: className }: Props = $props();
 
-	/** Convert a click on the SVG to a 0–1 time fraction and fire onseek. */
 	function handleClick(e: MouseEvent) {
 		if (!onseek) return;
 		const svg = e.currentTarget as SVGSVGElement;
@@ -31,18 +26,12 @@
 	const HEIGHT = 40;
 	const PADDING_Y = 4;
 
-	/** Compute the x position for a mood point within the SVG width.
-	 *  Uses time fractions when available, otherwise evenly spaced. */
 	function pointX(index: number, total: number, width: number, fracs?: number[]): number {
 		if (total === 1) return width / 2;
 		if (fracs && fracs.length === total) return fracs[index] * width;
 		return (index / (total - 1)) * width;
 	}
 
-	/**
-	 * Build a smooth SVG path from mood points using monotone cubic interpolation.
-	 * The curve is clamped: -1 maps to bottom, 0 to center, +1 to top.
-	 */
 	function buildPath(pts: MoodPoint[], width: number, fracs?: number[]): string {
 		if (pts.length === 0) return '';
 
@@ -84,11 +73,6 @@
 		return d;
 	}
 
-	/**
-	 * Build the closed area path for the gradient fill between curve and center line.
-	 * Uses the actual first/last x coordinates of the curve so the fill doesn't
-	 * extend beyond the curve endpoints (avoiding visible straight-line artifacts).
-	 */
 	function buildAreaPath(curvePath: string, firstX: number, lastX: number): string {
 		if (!curvePath) return '';
 		const mid = HEIGHT / 2;
@@ -108,9 +92,6 @@
 
 	const playheadX = $derived(progress >= 0 && progress <= 1 ? progress * SVG_WIDTH : -1);
 
-	/**
-	 * Generate an accessible text description of the mood trend for screen readers.
-	 */
 	const ariaDescription = $derived.by(() => {
 		if (points.length === 0) return '';
 		const first = points[0].score;
@@ -141,7 +122,6 @@
 		}
 		return parts.join(' ');
 	});
-	/** Handle keyboard navigation for seek: left/right arrows move by 5%. */
 	function handleKeydown(e: KeyboardEvent) {
 		if (!onseek) return;
 		const step = 0.05;

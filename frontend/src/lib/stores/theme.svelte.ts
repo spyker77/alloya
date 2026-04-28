@@ -5,9 +5,6 @@ import { storage } from '$lib/storage';
 // resolves at read time — it is never applied to the DOM directly.
 export type Theme = 'light' | 'dark' | 'system';
 
-// The effective, on-screen theme. ``applyTheme`` and the DOM class only
-// ever deal with this concrete shape, so downstream code never has to
-// ask "what does 'system' mean right now?".
 export type ResolvedTheme = 'light' | 'dark';
 
 function getInitialPreference(): Theme {
@@ -49,10 +46,6 @@ class ThemeStore {
 	// Never read this to decide what to display; use ``resolved`` instead.
 	#preference = $state<Theme>(getInitialPreference());
 
-	// Live reflection of the OS preference. Updated by the media-query
-	// listener wired up in ``init()``. Held as ``$state`` so that
-	// ``resolved`` re-computes reactively when the user flips their OS
-	// theme while the app is open with ``preference === 'system'``.
 	#systemIsDark = $state<boolean>(systemPrefersDark());
 
 	#initialized = false;
@@ -65,28 +58,10 @@ class ThemeStore {
 		}
 	}
 
-	/**
-	 * The user's stored choice (``'light' | 'dark' | 'system'``).
-	 *
-	 * Use this only when you need to know whether the user opted into
-	 * "follow OS" — e.g. a settings page that lets them pick between
-	 * three radio buttons. Do **not** use it to render icons, labels,
-	 * or pass into components that expect a concrete theme: those will
-	 * break when the value is ``'system'``.
-	 */
 	get preference(): Theme {
 		return this.#preference;
 	}
 
-	/**
-	 * What's actually on screen (``'light' | 'dark'``).
-	 *
-	 * This is the single source of truth for the visible theme. Use it
-	 * for toggle-button icons, aria-labels, ``<Toaster theme=...>``,
-	 * and any branch that asks "are we in dark mode right now?". It
-	 * tracks both the stored preference and — when that preference is
-	 * ``'system'`` — the live OS setting.
-	 */
 	get resolved(): ResolvedTheme {
 		if (this.#preference === 'system') {
 			return this.#systemIsDark ? 'dark' : 'light';
@@ -103,14 +78,6 @@ class ThemeStore {
 	}
 
 	toggle() {
-		// Flip what the user *sees*, not what they stored. If their
-		// preference was ``'system'`` this collapses it into an explicit
-		// ``'light'`` or ``'dark'`` — matching the binary toggle UI,
-		// which has no affordance for re-entering ``'system'`` (settings
-		// owns that). Without this, a user whose OS is dark and whose
-		// stored pref is ``'system'`` (the default for first-time
-		// visitors!) would see no change on the first click: toggle
-		// would go ``'system' → 'dark'``, which is the same visual.
 		this.set(this.resolved === 'dark' ? 'light' : 'dark');
 	}
 
@@ -118,11 +85,6 @@ class ThemeStore {
 		if (!browser || this.#initialized) return;
 		this.#initialized = true;
 
-		// Listen for system theme changes. Updates ``#systemIsDark`` so
-		// ``resolved`` stays accurate for any consumer that reads it,
-		// and re-applies the DOM class only when the preference is
-		// ``'system'`` (otherwise the stored preference wins and the
-		// OS flip is irrelevant to what's displayed).
 		const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 		const handler = (e: MediaQueryListEvent) => {
 			this.#systemIsDark = e.matches;

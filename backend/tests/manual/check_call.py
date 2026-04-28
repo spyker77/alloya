@@ -1,15 +1,3 @@
-"""Test outbound call functionality.
-
-Self-call workflow: set ``ALLOYA_TEST_PHONE=+79991234567`` (your own
-verified mobile) and run::
-
-    uv run python tests/manual/check_call.py
-
-You'll get an inbound call on that mobile from the test assistant. Pick
-up and have a brief conversation to validate audio, end-call detection,
-and transcription end-to-end.
-"""
-
 import argparse
 import sys
 
@@ -72,9 +60,6 @@ def main():
     )
     args = parser.parse_args()
 
-    # Resolve the destination phone before doing anything expensive — a
-    # missing ALLOYA_TEST_PHONE is the most common reason this script
-    # exits, and we'd rather surface that than spin up the server check.
     target = resolve_test_phone(args.to)
 
     # Apply provider preset first, then individual overrides.

@@ -7,13 +7,10 @@
 	import { CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-svelte';
 
 	interface Props {
-		/** ISO datetime string (e.g. "2026-02-15T09:00") — two-way bindable */
 		value?: string;
-		/** Placeholder text when no date is selected */
 		placeholder?: string;
 		disabled?: boolean;
 		id?: string;
-		/** Optional callback when value changes */
 		onchange?: (value: string) => void;
 		class?: string;
 	}
@@ -87,9 +84,6 @@
 		}
 	});
 
-	// Russian locale convention: weeks start on Monday. Hardcoded because
-	// the app ships a single locale (see ``$lib/i18n/locales``); if we add
-	// more locales later, promote this back to a $derived expression.
 	const weekStartsOn: 0 | 1 = 1;
 </script>
 

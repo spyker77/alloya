@@ -21,7 +21,6 @@ def _make_guideline(text: str = "Подтверди номер телефона 
 
 
 async def _add_conversation(db_session, call_id):
-    """Add two messages (caller + assistant) so should_reflect returns True."""
     db_session.add(
         Message(
             call_id=call_id,

@@ -9,14 +9,6 @@ _HTTP_TIMEOUT = 10.0
 
 
 class VoximplantControlClient:
-    """Voximplant call control via HTTP API.
-
-    For most operations the preferred path is sending a JSON control message
-    through the live WebSocket to the VoxEngine scenario (see VoximplantProvider).
-    This class covers scenarios where an HTTP side-channel is necessary
-    (e.g. the WebSocket is already closed).
-    """
-
     async def terminate_call(self, call_sid: str) -> bool:
         # call_sid must be the media_session_access_url (or a Voximplant call
         # session ID from which the URL is derived).

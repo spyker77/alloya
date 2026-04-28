@@ -15,10 +15,6 @@ async def _make_connection(
     workspace_id,
     status: IntegrationStatusEnum = IntegrationStatusEnum.ACTIVE,
 ) -> IntegrationConnection:
-    # Use a unique external_account_id per invocation so parametrized tests
-    # don't collide on the (workspace_id, provider, external_account_id)
-    # unique constraint if the test session transaction hasn't fully rolled
-    # back between cases.
     account_id = f"acct-{uuid4()}"
     crypto = get_default_crypto()
     ciphertext, version = crypto.encrypt({"user_token": "abc-123"})

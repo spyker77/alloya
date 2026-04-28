@@ -106,13 +106,10 @@ export type WebSocketEvent =
 			timestamp: string;
 	  }
 	| {
-			/** Synthetic event dispatched after a WebSocket reconnection.
-			 *  Pages should re-fetch stale data when they receive this. */
 			type: 'reconnected';
 			timestamp: string;
 	  }
 	| {
-			/** Server response to a subscribe_call request with the full call state. */
 			type: 'call_snapshot';
 			call_id: string;
 			call: import('$lib/api/generated').CallResponse | null;
@@ -193,9 +190,6 @@ class WebSocketStore {
 	}
 
 	connect() {
-		// Reset retry budget — every explicit connect() starts a fresh cycle.
-		// (Automatic retries go through #attemptConnect via #scheduleReconnect
-		//  and keep their own counter.)
 		this.#reconnectAttempts = 0;
 		this.#attemptConnect();
 	}
@@ -259,12 +253,6 @@ class WebSocketStore {
 				this.#status = 'disconnected';
 				this.#ws = null;
 
-				// Token expired/invalid — try refreshing before reconnect.
-				// Code 4001 is sent by the backend handler when auth fails.
-				// Code 1006 (abnormal closure) occurs when a proxy/server rejects the
-				// HTTP upgrade (e.g., 403 for expired token) before the WebSocket is
-				// established. On first failure, attempt token refresh before falling
-				// back to exponential backoff.
 				if (event.code === 4001 || (event.code === 1006 && this.#reconnectAttempts === 0)) {
 					tryRefresh()
 						.then((refreshed: boolean) => {

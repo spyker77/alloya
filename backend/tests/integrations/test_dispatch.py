@@ -29,9 +29,6 @@ async def _make_connection(
     external_account_id: str | None = None,
     status: IntegrationStatusEnum = IntegrationStatusEnum.ACTIVE,
 ) -> IntegrationConnection:
-    # Unique account id per invocation unless a test explicitly pins one —
-    # avoids unique-constraint collisions across parametrized cases when the
-    # transaction hasn't fully rolled back yet.
     if external_account_id is None:
         external_account_id = f"acct-{uuid4()}"
     crypto = get_default_crypto()

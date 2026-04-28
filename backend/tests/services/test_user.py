@@ -192,9 +192,6 @@ async def test_list_users(db_session, create_test_user):
 
 
 async def test_list_users_pagination(db_session, create_test_user):
-    # Pagination math is what we're testing — make it independent of pre-existing
-    # rows (e.g. the demo-workspace owner created by the FastAPI lifespan in dev).
-    # The outer ``db_session`` rollback restores everything at test end.
     from sqlalchemy import delete
 
     from src.models.user import User

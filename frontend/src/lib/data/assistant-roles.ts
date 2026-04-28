@@ -12,47 +12,17 @@ import {
 } from 'lucide-svelte';
 
 export interface AssistantRole {
-	/** URL-safe slug, used in routes: /assistants/[slug] */
 	slug: string;
-	/** Backend enum value (AgentRoleEnum). */
 	backendKey: string;
-	/** Lucide icon component. */
 	icon: IconComponent;
-	/** i18n prefix — keys like `website.assistants.roles.{i18nKey}.name`. */
 	i18nKey: string;
-	/** Tailwind solid color class for accent coloring. */
 	colorClass: string;
-	/**
-	 * Matching ``ring-*`` class for the ``colorClass`` — used on avatar
-	 * outlines. Must be a literal string (not built at runtime via
-	 * ``.replace('bg-', 'ring-')``) because the Tailwind JIT scans source
-	 * text for class names; runtime-constructed classes silently drop out
-	 * of the compiled CSS. Keep in lockstep with ``colorClass``.
-	 */
 	ringClass: string;
-	/**
-	 * Matching hex (no ``#``) for the ``colorClass`` — used in places where
-	 * Tailwind isn't available (DiceBear SVG generation, canvas, email). Keep
-	 * this in lockstep with ``colorClass``: both should point at the same
-	 * Tailwind-500 token.
-	 */
 	hex: string;
-	/** Slugs of related roles, ranked by co-occurrence across industry verticals. */
 	relatedRoles: string[];
-	/**
-	 * Integration providers typically used by this role, in preference order.
-	 * Used by the assistant editor to sort the "recommended" connections to
-	 * the top of the per-assistant integration picker. Values must match
-	 * `IntegrationProvider` in `$lib/api/types`. An empty array means "no
-	 * preference" — every active workspace connection is shown equally.
-	 */
 	recommendedProviders: string[];
 }
 
-/**
- * All 9 assistant roles, matching `AgentRoleEnum` in `backend/src/enums.py`.
- * Order: custom first, then alphabetical by slug.
- */
 export const ASSISTANT_ROLES: AssistantRole[] = [
 	{
 		slug: 'custom',
@@ -155,16 +125,10 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 	}
 ];
 
-/** Look up a role by its URL slug. Returns `undefined` for unknown slugs. */
 export function getRoleBySlug(slug: string): AssistantRole | undefined {
 	return ASSISTANT_ROLES.find((r) => r.slug === slug);
 }
 
-/**
- * Look up a role by its backend enum value (e.g. ``"sales_agent"``).
- * Returns the ``custom`` fallback for unknown values so callers can rely on
- * a non-null role and drive deterministic UI (colors, icons).
- */
 export function getRoleByBackendKey(backendKey: string): AssistantRole {
 	return ASSISTANT_ROLES.find((r) => r.backendKey === backendKey) ?? ASSISTANT_ROLES[0];
 }

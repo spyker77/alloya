@@ -132,9 +132,6 @@ class CallSessionManager:
         provider = get_provider(config.llm_model)
 
         if provider == ModelProviderEnum.GOOGLE:
-            # Embed greeting in system instruction so Gemini speaks it as its natural
-            # first turn. Gemini's VAD is always active and there's no equivalent of
-            # OpenAI's response.create to force exact text output.
             system_message = self.handler.system_message
             if initial_message:
                 system_message = (

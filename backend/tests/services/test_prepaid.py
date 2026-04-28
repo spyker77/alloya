@@ -1,5 +1,3 @@
-"""Prepaid-balance coverage: topup flows, admit matrix, auto-reload."""
-
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -186,10 +184,6 @@ async def test_admit_blocks_at_spend_cap_even_with_balance(test_user, create_sub
         included_minutes=10,
         price_per_extra_minute=1_000,
     )
-    # period_debit_minor at the cap simulates a period where the cap is
-    # already spent. The structural fix means new debit reasons (calls,
-    # phones, future SMS) all count automatically because they share the
-    # ``debit_balance`` chokepoint that increments this column.
     await create_subscription(plan=plan, credit_balance=1_000_000, spend_cap=5_000, period_debit_minor=5_000)
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)

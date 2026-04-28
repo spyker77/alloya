@@ -63,9 +63,6 @@ class VoximplantNumberManager:
         )
 
     async def detach_byoc_sip(self, attached: AttachedSipTrunk) -> None:
-        # Idempotent: Voximplant returns code 102 ("not found") for an
-        # already-released registration; swallow so retries of a stuck
-        # RELEASING transition don't fail.
         try:
             await self._api.post_idempotent(
                 "DelSipRegistration",
@@ -81,9 +78,6 @@ class VoximplantNumberManager:
             raise
 
     async def test_byoc_sip(self, attached: AttachedSipTrunk) -> SipTestResult:
-        # Reads Voximplant's cached registration status; idempotent. A
-        # real synthetic call would burn minutes — cache query is good
-        # enough for the daily healthcheck signal.
         started_at = time.monotonic()
         try:
             response = await self._api.post_idempotent(

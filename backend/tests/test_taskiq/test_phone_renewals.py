@@ -1,10 +1,7 @@
-import pytest
-
-pytestmark = pytest.mark.xdist_group(name="rental_cache")
-
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from sqlalchemy import select
 from tests.conftest import FakeRentalManager
 
@@ -90,9 +87,6 @@ async def test_process_phone_renewal_renews_when_funded(
 async def test_process_phone_renewal_anchors_from_previous_due_date(
     db_session, test_user, create_subscription, create_phone_number
 ):
-    # Renewal that fires LATE (e.g. cron started 2h late) shouldn't push the
-    # next renewal forward by 2h — it should anchor from the previous due
-    # date so the cycle stays stable across runs.
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     previous_due = utcnow() - timedelta(hours=2)
     phone = await create_phone_number(

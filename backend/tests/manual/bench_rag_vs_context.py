@@ -1,22 +1,3 @@
-"""RAG vs Context Injection benchmark.
-
-Head-to-head comparison of the current RAG pipeline (Qdrant hybrid search +
-embeddings) against a simpler context injection approach (full knowledge base
-stuffed into the system prompt).
-
-Reuses the same 29 test cases and LLM judge evaluators from eval_rag_quality.py
-for an apples-to-apples quality comparison.  Additionally tracks per-query
-latency, token usage, and cost — then projects costs at scale with and without
-OpenAI prompt caching.
-
-Run via Docker:
-    docker compose exec backend python -m tests.manual.bench_rag_vs_context
-    docker compose exec backend python -m tests.manual.bench_rag_vs_context --pipeline ci
-    docker compose exec backend python -m tests.manual.bench_rag_vs_context --model gpt-4o
-
-Requires OPENAI_API_KEY environment variable.
-"""
-
 import asyncio
 import math
 import os
@@ -49,22 +30,11 @@ from src.infrastructure.db import db_context
 from src.infrastructure.openrouter import get_openrouter_client as get_openai_client
 from src.services.knowledge import KnowledgeService
 
-# ---------------------------------------------------------------------------
-# Pipeline type
-# ---------------------------------------------------------------------------
-
 Pipeline = Literal["rag", "ci"]
-
-
-# ---------------------------------------------------------------------------
-# Cost tracking
-# ---------------------------------------------------------------------------
 
 
 @dataclass
 class PipelineCosts:
-    """Tracks per-query token usage and latency for a single pipeline run."""
-
     input_tokens: list[int] = field(default_factory=list)
     output_tokens: list[int] = field(default_factory=list)
     embedding_tokens: list[int] = field(default_factory=list)
@@ -84,7 +54,6 @@ class PipelineCosts:
         return math.sqrt(sum((x - mean) ** 2 for x in lst) / (len(lst) - 1))
 
     def total_cost(self, model: str) -> float:
-        """Total cost across all queries (no caching)."""
         spec = MODEL_REGISTRY.get(model)
         if not spec:
             return 0.0
@@ -102,10 +71,6 @@ class PipelineCosts:
         return self.total_cost(model) / self.n if self.n else 0.0
 
 
-# ---------------------------------------------------------------------------
-# System prompt constants (reused by single-turn and multi-turn)
-# ---------------------------------------------------------------------------
-
 RAG_SYSTEM_PROMPT = (
     "You are a helpful restaurant assistant for «Золотой олень». "
     "Answer the user's question using ONLY the knowledge base context provided. "
@@ -115,7 +80,6 @@ RAG_SYSTEM_PROMPT = (
 
 
 def build_ci_system_prompt(full_doc_text: str) -> str:
-    """Build the CI system prompt with the full KB embedded."""
     return (
         "You are a helpful restaurant assistant for «Золотой олень». "
         "Answer the user's question using ONLY the knowledge base below. "
@@ -127,15 +91,8 @@ def build_ci_system_prompt(full_doc_text: str) -> str:
     )
 
 
-# ---------------------------------------------------------------------------
-# Multi-turn data structures
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class ConversationTurn:
-    """A single turn in a multi-turn conversation scenario."""
-
     query: str
     must_contain: str | None = None
     is_followup: bool = False  # needs prior context to answer correctly
@@ -143,8 +100,6 @@ class ConversationTurn:
 
 @dataclass
 class ConversationScenario:
-    """A multi-turn conversation scenario for benchmarking."""
-
     name: str
     description: str
     language: str
@@ -153,8 +108,6 @@ class ConversationScenario:
 
 @dataclass
 class TurnMetrics:
-    """Metrics collected for a single turn in a multi-turn conversation."""
-
     turn_number: int
     query: str
     answer: str
@@ -171,8 +124,6 @@ class TurnMetrics:
 
 @dataclass
 class ScenarioResult:
-    """Results from running a single scenario through a single pipeline."""
-
     scenario: ConversationScenario
     pipeline: str  # "rag" | "ci"
     turns: list[TurnMetrics]
@@ -180,17 +131,7 @@ class ScenarioResult:
     total_cost_rt: float  # projected Realtime API cost
 
 
-# ---------------------------------------------------------------------------
-# Multi-turn scenario definitions
-# ---------------------------------------------------------------------------
-
-
 def build_multi_turn_scenarios() -> list[ConversationScenario]:
-    """Build realistic multi-turn conversation scenarios.
-
-    Modeled on actual demo patterns from check_knowledge.py and
-    demos/scenarios/*.py, grounded in restaurant_knowledge.md content.
-    """
     return [
         # Scenario 1: Actual check_knowledge.py caller flow.
         ConversationScenario(
@@ -262,11 +203,6 @@ def build_multi_turn_scenarios() -> list[ConversationScenario]:
     ]
 
 
-# ---------------------------------------------------------------------------
-# Multi-turn: per-turn LLM judge
-# ---------------------------------------------------------------------------
-
-
 async def judge_turn(
     query: str,
     answer: str,
@@ -275,10 +211,6 @@ async def judge_turn(
     is_followup: bool,
     model: str,
 ) -> tuple[float, float]:
-    """Score a single turn's answer for faithfulness and relevancy.
-
-    Returns: (faithfulness_score, relevancy_score)  each 0.0 - 1.0
-    """
     openai = get_openai_client()
 
     async def _score(rubric: str) -> float:
@@ -327,13 +259,7 @@ async def judge_turn(
     return faithfulness, relevancy
 
 
-# ---------------------------------------------------------------------------
-# Multi-turn: cost helpers
-# ---------------------------------------------------------------------------
-
-
 def _extract_cached_tokens(usage: object) -> int:
-    """Extract cached_tokens from OpenAI API response usage object."""
     if not usage:
         return 0
     details = getattr(usage, "prompt_tokens_details", None)
@@ -343,7 +269,6 @@ def _extract_cached_tokens(usage: object) -> int:
 
 
 def calculate_turn_cost(metrics: TurnMetrics, model: str) -> float:
-    """Calculate cost for a single turn, accounting for cached tokens."""
     spec = MODEL_REGISTRY.get(model)
     if not spec:
         return 0.0
@@ -363,10 +288,6 @@ def calculate_turn_cost(metrics: TurnMetrics, model: str) -> float:
 
 
 def calculate_turn_cost_rt(metrics: TurnMetrics) -> float:
-    """Project Realtime API cost for a single turn.
-
-    Uses the 90% cached input discount ($0.40/M vs $4.00/M).
-    """
     rt_spec = MODEL_REGISTRY.get("gpt-realtime-1.5")
     if not rt_spec or not rt_spec.pricing:
         return 0.0
@@ -385,11 +306,6 @@ def calculate_turn_cost_rt(metrics: TurnMetrics) -> float:
     return input_cost + output_cost + embed_cost
 
 
-# ---------------------------------------------------------------------------
-# Multi-turn: scenario runner
-# ---------------------------------------------------------------------------
-
-
 async def run_multi_turn_scenario(
     scenario: ConversationScenario,
     pipeline: str,
@@ -398,7 +314,6 @@ async def run_multi_turn_scenario(
     workspace_id: uuid.UUID | None = None,
     assistant_id: uuid.UUID | None = None,
 ) -> ScenarioResult:
-    """Run a single conversation scenario through one pipeline."""
 
     openai_client = get_openai_client()
 
@@ -513,13 +428,7 @@ async def run_multi_turn_scenario(
     )
 
 
-# ---------------------------------------------------------------------------
-# Multi-turn: output formatting
-# ---------------------------------------------------------------------------
-
-
 def print_multi_turn_results(results: list[ScenarioResult], model: str) -> None:
-    """Print detailed per-scenario and summary results."""
 
     print(f"\n{'═' * 80}")
     print("  MULTI-TURN CONVERSATION BENCHMARK")
@@ -660,18 +569,12 @@ def print_multi_turn_results(results: list[ScenarioResult], model: str) -> None:
         print(f"{'═' * 80}")
 
 
-# ---------------------------------------------------------------------------
-# Multi-turn: orchestrator
-# ---------------------------------------------------------------------------
-
-
 async def run_multi_turn_benchmark(
     env: dict,
     full_doc_text: str,
     model: str,
     pipeline: str = "both",
 ) -> None:
-    """Run all multi-turn scenarios through the specified pipelines."""
 
     scenarios = build_multi_turn_scenarios()
     total_turns = sum(len(s.turns) for s in scenarios)
@@ -715,20 +618,11 @@ async def run_multi_turn_benchmark(
     print_multi_turn_results(all_results, model)
 
 
-# ---------------------------------------------------------------------------
-# Context Injection: answer generation with full KB in system prompt
-# ---------------------------------------------------------------------------
-
-
 async def context_injection_answer(
     query: str,
     full_document_text: str,
     model: str = DEFAULT_CHAT_MODEL,
 ) -> tuple[str, int, int]:
-    """Generate answer with the full knowledge base in the system prompt.
-
-    Returns: (answer_text, input_tokens, output_tokens)
-    """
     openai = get_openai_client()
     response = await openai.chat.completions.create(
         model=model,
@@ -747,19 +641,8 @@ async def context_injection_answer(
     )
 
 
-# ---------------------------------------------------------------------------
-# CI-specific evaluator: retrieval recall against full document
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class FullDocRetrievalRecall(Evaluator[RAGInput, RAGOutput, RAGMetadata]):
-    """Check that the full document text contains the required fact.
-
-    For context injection the "retrieval context" is the entire document,
-    so this almost always passes.  We keep it for parity with the RAG eval.
-    """
-
     case_sensitive: bool = False
 
     def evaluate(self, ctx: EvaluatorContext[RAGInput, RAGOutput, RAGMetadata]) -> EvaluationReason:
@@ -782,11 +665,6 @@ class FullDocRetrievalRecall(Evaluator[RAGInput, RAGOutput, RAGMetadata]):
         )
 
 
-# ---------------------------------------------------------------------------
-# Cost projection at scale
-# ---------------------------------------------------------------------------
-
-
 def project_costs_at_scale(
     base_doc_tokens: int,
     rag_cost_per_query: float,
@@ -797,11 +675,6 @@ def project_costs_at_scale(
     ci_output_tokens_per_query: float,
     chat_model: str,
 ) -> None:
-    """Print a cost projection table for various knowledge base sizes.
-
-    RAG cost is roughly constant regardless of KB size (embed query + search
-    top-3 chunks).  Context injection scales linearly with document size.
-    """
     scale_factors = [1, 5, 10, 50, 100, 500]
 
     chat_spec = MODEL_REGISTRY.get(chat_model)
@@ -940,11 +813,6 @@ def project_costs_at_scale(
             print("  Realtime API (cached): CI is always cheaper at projected scale")
 
 
-# ---------------------------------------------------------------------------
-# Head-to-head comparison printer
-# ---------------------------------------------------------------------------
-
-
 def print_comparison(
     rag_costs: PipelineCosts,
     ci_costs: PipelineCosts,
@@ -954,7 +822,6 @@ def print_comparison(
     ci_assertions: float,
     model: str,
 ) -> None:
-    """Print a side-by-side metrics comparison."""
     print(f"\n{'═' * 72}")
     print("  HEAD-TO-HEAD COMPARISON")
     print(f"{'═' * 72}")
@@ -999,11 +866,6 @@ def print_comparison(
     rag_cpq = rag_costs.cost_per_query(model)
     ci_cpq = ci_costs.cost_per_query(model)
     print(f"  {'cost per query':<28} ${rag_cpq:>11.6f}  ${ci_cpq:>11.6f}  ${ci_cpq - rag_cpq:>+11.6f}")
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 
 
 async def main(

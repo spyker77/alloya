@@ -431,10 +431,6 @@ class PaymentService:
 
         await self.db.commit()
 
-        # Immediate cancel: status flip is durable; provider deactivation
-        # runs as a retried saga task so transient Voximplant errors don't
-        # block the user-visible cancellation. End-of-period cancellation
-        # defers everything until the renewal task fires the same saga.
         if immediate:
             from src.taskiq.tasks.billing import release_workspace_phones_task
 
@@ -494,9 +490,6 @@ class PaymentService:
                 now,
             )
         else:
-            # Interval change (e.g. monthly→yearly): credit remaining old period, start fresh
-            # period at new interval, charge full price. Stripe-style. Period mutations are
-            # deferred until after the charge succeeds to avoid corrupting the sub on failure.
             new_prorated_cost = new_price
 
         net_charge = max(new_prorated_cost - credit_for_remaining, 0)
@@ -724,10 +717,6 @@ class PaymentService:
         event: WebhookEvent,
         payment_provider: PaymentProviderEnum,
     ) -> None:
-        # All metadata (plan existence, price match, billing interval) is validated BEFORE any
-        # mutations — payment is never marked SUCCEEDED without its corresponding subscription.
-        # If validation fails, payment stays PENDING for retry/investigation.
-        # Payment row is locked with SELECT FOR UPDATE to prevent TOCTOU on idempotency check.
         payment = await self._find_payment_by_event(event)
         if not payment:
             logger.warning("Payment not found for webhook txn %s", event.provider_transaction_id)

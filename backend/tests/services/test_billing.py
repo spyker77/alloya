@@ -35,9 +35,6 @@ async def _get_single_cost_event() -> CostEvent:
 @pytest.mark.parametrize(
     "duration,currency,expected",
     [
-        # All expected values are kopecks (integer minor units). The rate
-        # is 990 kopecks/min, so cost = duration * 990 // 60 (rounded
-        # toward zero — we never over-charge by a partial kopeck).
         (0, CurrencyEnum.RUB, 0),
         (-5, CurrencyEnum.RUB, 0),
         (1, CurrencyEnum.RUB, 16),  # 1s * 990 // 60 = 16 (floor of 16.5)
@@ -258,11 +255,6 @@ async def test_record_knowledge_cost_error_logged_not_raised(_mock_db_ctx, test_
     )
 
 
-# calculate_call_billing — every workspace now carries exactly one
-# Subscription row (TRIALING from signup), so billing always goes through
-# the plan branch. The fixture ``test_user`` comes with a trial sub that has
-# ``included_minutes=50``, ``price_per_extra_minute=0``; we use
-# ``create_subscription`` to swap that for other shapes per test.
 async def test_call_billing_trial_no_usage_is_free(test_user):
     cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
     assert cost == 0
@@ -489,9 +481,6 @@ def test_calculate_plan_cost_is_currency_agnostic(
 
 
 def test_calculate_billable_cost_requires_currency_to_be_in_rate_table():
-    # Pre-launch in BY/KZ this assertion flips — populating the dict is the
-    # explicit go-live step. Catching the gap here beats discovering a
-    # placeholder rate in production.
     assert CurrencyEnum.RUB in RATES_PER_MINUTE_MINOR
     assert CurrencyEnum.BYN not in RATES_PER_MINUTE_MINOR
     assert CurrencyEnum.KZT not in RATES_PER_MINUTE_MINOR

@@ -40,12 +40,6 @@ class WebCallState:
 
 
 class WebCallHandler:
-    """Browser-based voice call handler for testing assistants.
-
-    Differs from CallWebSocketHandler: uses PCM16 24kHz (browser-native),
-    creates no Call records, saves no recordings, stateless (no DB writes).
-    """
-
     def __init__(
         self,
         websocket: WebSocket,

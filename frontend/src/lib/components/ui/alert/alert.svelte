@@ -1,7 +1,6 @@
 <script lang="ts" module>
 	import { tv, type VariantProps } from 'tailwind-variants';
 
-	/** Inline notification surface (form errors, banners, hints). */
 	export const alertVariants = tv({
 		base: 'text-foreground/80 rounded-xl p-3 text-sm',
 		variants: {
@@ -29,7 +28,6 @@
 	interface Props {
 		class?: string;
 		variant?: AlertVariant;
-		/** Optional leading icon — rendered at `h-4 w-4` to match the text line. */
 		icon?: IconComponent;
 		children?: Snippet;
 	}

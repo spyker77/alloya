@@ -23,9 +23,6 @@
 
 	let creditBalance = $derived(subscription?.credit_balance ?? 0);
 
-	// Runway = balance ÷ monthly burn from active rented + BYOC FWD numbers.
-	// Shown only when burn > 0 — BYOC SIP customers don't see it because their
-	// numbers don't draw on our wallet.
 	let runway = $state<BalanceRunwayResponse | null>(null);
 	$effect(() => {
 		void loadRunway();
@@ -39,12 +36,6 @@
 		}
 	}
 
-	// Client-side "enabled" drafts. Seeded from the server state on change, but
-	// users can flip them freely without the toggle saving on its own — saves
-	// happen only when the user hits "Сохранить". Previously these were derived
-	// directly from server state, which created a deadlock: the inputs were
-	// gated on server-state "enabled", so users couldn't type a value before
-	// the toggle flipped on.
 	let spendCapEnabled = $state(false);
 	let autoReloadEnabled = $state(false);
 

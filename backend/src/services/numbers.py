@@ -3,8 +3,6 @@ from typing import Any, Protocol
 
 from src.enums.telephony import SipTransportEnum
 
-# ----- Errors -----------------------------------------------------------------
-
 
 class NumberManagementError(Exception):
     pass
@@ -37,9 +35,6 @@ class InsufficientBalanceError(Exception):
         self.available_minor = available_minor
 
 
-# ----- BYOC SIP DTOs ----------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class SipTrunkSpec:
     sip_uri: str
@@ -62,9 +57,6 @@ class SipTestResult:
     succeeded: bool
     reason: str | None = None
     latency_ms: int | None = None
-
-
-# ----- Rental DTOs ------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -107,9 +99,6 @@ class AttachedRental:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
-# ----- Manager Protocols ------------------------------------------------------
-
-
 class TelephonyNumberManager(Protocol):
     async def attach_byoc_sip(self, spec: SipTrunkSpec) -> AttachedSipTrunk: ...
 
@@ -127,9 +116,4 @@ class RentablePhoneNumberManager(Protocol):
 
     async def deactivate(self, attached: AttachedRental) -> None: ...
 
-    async def list_owned(self) -> list[AttachedRental]:
-        # All numbers we currently rent on the master account. Used by the
-        # orphan-detection cron to find provider-side resources with no
-        # matching DB row (e.g. a saga that succeeded server-side but lost
-        # the response).
-        ...
+    async def list_owned(self) -> list[AttachedRental]: ...

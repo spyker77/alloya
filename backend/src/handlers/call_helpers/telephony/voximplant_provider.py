@@ -16,14 +16,6 @@ logger = logging.getLogger(__name__)
 
 
 class VoximplantProvider:
-    """Voximplant VoxEngine WebSocket adapter.
-
-    The VoxEngine scenario opens a WebSocket to our server and streams base64-encoded
-    audio (ULAW 8 kHz by default) in JSON envelopes. Lifecycle events (start / stop /
-    dtmf / mark) are sent as custom JSON messages alongside the sendMediaTo audio frames.
-    """
-
-    # Voximplant media frames don't carry timestamps (unlike Twilio); we synthesise them.
     _FRAME_INTERVAL_MS = 20  # Voximplant recommended chunk duration
 
     def __init__(self) -> None:
