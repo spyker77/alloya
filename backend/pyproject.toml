@@ -28,7 +28,7 @@ dependencies = [
     "taskiq==0.12.1",
     "taskiq-redis==1.2.2",
     "taskiq-fastapi==0.4.0",
-    "aiobotocore==3.4.0",
+    "aiobotocore==3.5.0",
     "types-aiobotocore[essential]==3.4.0",
     "langchain-text-splitters==1.1.1",
     "qdrant-client==1.17.1",
