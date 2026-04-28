@@ -24,10 +24,7 @@ services:
   db-test:
     container_name: db-test
     image: postgres:18-alpine
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: alloya_test
+    env_file: .env.test
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
@@ -49,9 +46,7 @@ services:
     container_name: minio-test
     image: minio/minio:latest
     command: [ "server", "/data" ]
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+    env_file: .env.test
     healthcheck:
       test: [ "CMD", "mc", "ready", "local" ]
       interval: 5s

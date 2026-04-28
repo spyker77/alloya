@@ -40,7 +40,6 @@ async def init_storage():
                             await _set_lifecycle_policy(storage, bucket)
                         else:
                             raise
-            await _set_encryption_policy(storage, bucket)
         except RetryError:
             logger.exception(f"Failed to initialize storage bucket '{bucket}'")
 
@@ -58,22 +57,6 @@ async def _set_lifecycle_policy(storage: S3Client, bucket: str):
     }
     await storage.put_bucket_lifecycle_configuration(Bucket=bucket, LifecycleConfiguration=lifecycle_policy)
     logger.info(f"Lifecycle policy set for bucket '{bucket}': {CONFIG.STORAGE_RECORDING_EXPIRATION_DAYS} days")
-
-
-async def _set_encryption_policy(storage: S3Client, bucket: str):
-    encryption_config = {
-        "Rules": [
-            {
-                "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
-                "BucketKeyEnabled": True,
-            }
-        ]
-    }
-    try:
-        await storage.put_bucket_encryption(Bucket=bucket, ServerSideEncryptionConfiguration=encryption_config)
-        logger.info(f"Encryption at rest enabled for bucket '{bucket}' (AES-256)")
-    except ClientError:
-        logger.warning(f"Could not set encryption policy for bucket '{bucket}' (KMS key may not be configured)")
 
 
 async def save_file(key: str, data: bytes, content_type: str) -> str:
