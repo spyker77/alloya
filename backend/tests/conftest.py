@@ -167,6 +167,38 @@ async def test_client():
 
 
 @pytest.fixture
+async def root_test_client():
+    # For routes mounted at the app root (e.g. /health) instead of under /api.
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        yield ac
+
+
+@pytest.fixture
+def health_check_state(monkeypatch):
+    state = {"database": True, "redis": True, "qdrant": True, "storage": True}
+
+    from src.services.health import HealthService
+
+    async def fake_db(self) -> bool:
+        return state["database"]
+
+    async def fake_redis(self) -> bool:
+        return state["redis"]
+
+    async def fake_qdrant(self) -> bool:
+        return state["qdrant"]
+
+    async def fake_storage(self) -> bool:
+        return state["storage"]
+
+    monkeypatch.setattr(HealthService, "check_database", fake_db)
+    monkeypatch.setattr(HealthService, "check_redis", fake_redis)
+    monkeypatch.setattr(HealthService, "check_qdrant", fake_qdrant)
+    monkeypatch.setattr(HealthService, "check_storage", fake_storage)
+    return state
+
+
+@pytest.fixture
 def mock_httpx_client():
     def _build(handler) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=15.0)

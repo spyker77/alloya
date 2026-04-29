@@ -12,6 +12,11 @@
 	# Dashboard routes need microphone access for test calls / playground
 	header /dashboard/* Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=()"
 
+	# Public health probe for uptime monitors. No rate limit — pingers hit it often.
+	route /health {
+		reverse_proxy backend:8000
+	}
+
 	# Twilio webhooks - no auth, no rate limit
 	route /api/webhook/* {
 		reverse_proxy backend:8000

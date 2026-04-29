@@ -56,16 +56,18 @@
 		class:opacity-0={!showToggle}
 	>
 		<div class:pointer-events-auto={showToggle}>
-			<SegmentedControl
-				segments={[
-					{ id: 'edit', label: m.common_edit(), icon: Pencil },
-					{ id: 'preview', label: m.common_preview(), icon: Eye }
-				]}
-				value={mode}
-				onchange={(id) => (mode = id as 'edit' | 'preview')}
-				{disabled}
-				class="[&_button>span]:hidden sm:[&_button>span]:inline"
-			/>
+			<div class="glass shadow-soft border-border/50 rounded-lg border">
+				<SegmentedControl
+					segments={[
+						{ id: 'edit', label: m.common_edit(), icon: Pencil },
+						{ id: 'preview', label: m.common_preview(), icon: Eye }
+					]}
+					value={mode}
+					onchange={(id) => (mode = id as 'edit' | 'preview')}
+					{disabled}
+					class="border-0 bg-transparent [&_button>span]:hidden sm:[&_button>span]:inline"
+				/>
+			</div>
 		</div>
 	</div>
 

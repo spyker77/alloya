@@ -8,7 +8,8 @@
 	import { cn } from '$lib/utils';
 	import { onMount } from 'svelte';
 	import { Popover } from 'bits-ui';
-	import { Sun, Moon, ChevronDown } from 'lucide-svelte';
+	import { ChevronDown } from 'lucide-svelte';
+	import { ThemeIcon } from '$lib/components/ui/theme';
 	import { Logo } from '$lib/components/ui/logo';
 	import { Button } from '$lib/components/ui/button';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
@@ -247,11 +248,7 @@
 				aria-label={theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()}
 				data-pressable
 			>
-				{#if theme.resolved === 'dark'}
-					<Sun class="h-4.5 w-4.5" aria-hidden="true" />
-				{:else}
-					<Moon class="h-4.5 w-4.5" aria-hidden="true" />
-				{/if}
+				<ThemeIcon class="h-4.5 w-4.5" />
 			</button>
 
 			<!-- Auth CTA -->

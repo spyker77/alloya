@@ -418,8 +418,7 @@ export const calls_filters_searchplaceholder = (): string => 'Поиск по н
 export const calls_form_phonenumber = (): string => 'Номер телефона';
 export const calls_form_phonenumberhelp = (): string => 'Введите номер телефона для звонка.';
 export const calls_form_phonenumberinvalid = (): string =>
-	'Введите корректный номер телефона в формате E.164 (например, +7 999 123 4567)';
-export const calls_form_phonenumberplaceholder = (): string => '+7 999 123 4567';
+	'Введите корректный номер телефона в формате E.164 (например, +7 999 123-45-67)';
 export const calls_form_selectassistant = (): string => 'Выберите ассистента';
 export const calls_newcall = (): string => 'Позвонить';
 export const calls_nocalls = (): string => 'Звонков пока нет';
@@ -475,7 +474,7 @@ export const campaigns_form_cronhelp = (): string => 'Например, 0 9 * * 
 export const campaigns_form_croninvalid = (): string => 'Некорректное cron-выражение';
 export const campaigns_form_csvempty = (): string => 'CSV-файл пуст';
 export const campaigns_form_csvformatexample = (): string =>
-	'Формат: +7 999 123 4567,Иван Иванов (по одному на строку)';
+	'Формат: +7 999 123-45-67,Иван Иванов (по одному на строку)';
 export const campaigns_form_csvformathelp = (): string => 'Загрузите CSV-файл с номерами телефонов и именами.';
 export const campaigns_form_csvinvalid = (): string => 'Некорректный формат CSV';
 export const campaigns_form_csvinvalidformat = (): string => 'Некорректный формат файла. Загрузите файл .csv или .txt';
@@ -584,6 +583,7 @@ export const common_goback = (): string => 'Назад';
 export const common_home = (): string => 'Главная';
 export const common_noresults = (): string => 'Ничего не найдено';
 export const common_optional = (): string => 'необязательно';
+export const common_phone_placeholder = (): string => '999 123-45-67';
 export const common_preview = (): string => 'Предпросмотр';
 export const common_remove = (): string => 'Удалить';
 export const common_retry = (): string => 'Повторить';
@@ -1373,7 +1373,7 @@ export const settings_teammembersdesc = (p: { count: number }): string =>
 export const settings_testcallnumber = (): string => 'Номер для тестовых звонков';
 export const settings_testcallnumberdesc = (): string => 'Ваш личный номер телефона для тестирования ассистентов.';
 export const settings_testcallnumberhint = (): string =>
-	'Введите номер телефона, на который вы хотите получать тестовые звонки (напр., +7 999 123 4567)';
+	'Введите номер телефона, на который вы хотите получать тестовые звонки (напр., +7 999 123-45-67)';
 export const settings_testcallnumberupdated = (): string => 'Номер для тестовых звонков обновлён';
 export const settings_title = (): string => 'Настройки';
 export const settings_totalcalls = (): string => 'Всего звонков';
@@ -2017,7 +2017,7 @@ export const website_testcall_dialog_title = (): string => 'Демо-звоно�
 export const website_testcall_didntring = (): string => 'Не позвонили? Попробуйте ещё раз';
 export const website_testcall_errortitle = (): string => 'Не удалось подключиться';
 export const website_testcall_livelabel = (): string => 'Живой';
-export const website_testcall_phoneplaceholder = (): string => '+7 999 123 4567';
+export const website_testcall_phonelabel = (): string => 'Номер телефона';
 export const website_testcall_submit = (): string => 'Позвонить';
 export const website_testcall_success = (): string => 'Ваш телефон звонит!';
 export const website_testcall_successsubtext = (): string => 'Возьмите трубку — ваш будущий ИИ-сотрудник на проводе';

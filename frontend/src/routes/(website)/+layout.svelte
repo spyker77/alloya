@@ -10,7 +10,8 @@
 	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
-	import { Home, Layers, Briefcase, Users, CreditCard, LayoutDashboard, LogIn, Sun, Moon } from 'lucide-svelte';
+	import { Home, Layers, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from 'lucide-svelte';
+	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import WebsiteHeader from '$lib/components/website/WebsiteHeader.svelte';
 	import WebsiteFooter from '$lib/components/website/WebsiteFooter.svelte';
 
@@ -48,6 +49,7 @@
 			isActive: () => deLocalizeHref(page.url.pathname) === '/platform'
 		},
 		{
+			key: 'solutions',
 			label: () => m.website_nav_solutions(),
 			icon: Briefcase,
 			isActive: () => deLocalizeHref(page.url.pathname).startsWith('/solutions'),
@@ -63,6 +65,7 @@
 			})
 		},
 		{
+			key: 'assistants',
 			label: () => m.website_nav_assistants(),
 			icon: Users,
 			isActive: () => deLocalizeHref(page.url.pathname).startsWith('/assistants'),
@@ -84,8 +87,13 @@
 			isActive: () => deLocalizeHref(page.url.pathname) === '/pricing'
 		},
 		{
+			key: 'theme',
+			// Plain `label()` is used for `aria-label` (read by screen readers
+			// from the accessibility tree, not the DOM). The visible label uses
+			// `labelComponent` so the swap is CSS-driven and SSR-stable.
 			label: () => (theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()),
-			icon: theme.resolved === 'dark' ? Sun : Moon,
+			labelComponent: ThemeLabel,
+			icon: ThemeIcon,
 			action: () => theme.toggle()
 		},
 		{

@@ -9,7 +9,7 @@
 	import { collectPaged } from '$lib/utils/paginate';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
+	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -404,10 +404,9 @@
 					<div class="grid gap-4 md:grid-cols-2">
 						<div class="space-y-2">
 							<Label for="toNumber">{m.calls_form_phonenumber()} *</Label>
-							<Input
+							<PhoneInput
 								id="toNumber"
-								type="tel"
-								placeholder={m.calls_form_phonenumberplaceholder()}
+								placeholder={m.common_phone_placeholder()}
 								bind:value={toNumber}
 								required
 								disabled={isDialing}

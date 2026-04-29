@@ -11,20 +11,8 @@
 	import * as m from '$lib/i18n/messages';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
-	import {
-		Home,
-		BookOpen,
-		Megaphone,
-		Users,
-		Phone,
-		Activity,
-		Settings,
-		Search,
-		Sun,
-		Moon,
-		LogOut,
-		Plug
-	} from 'lucide-svelte';
+	import { Home, BookOpen, Megaphone, Users, Phone, Activity, Settings, Search, LogOut, Plug } from 'lucide-svelte';
+	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { Logo } from '$lib/components/ui/logo';
 	import { CommandPalette } from '$lib/components/ui/command-palette';
 	import { NavigationProgress } from '$lib/components/ui/navigation-progress';
@@ -51,6 +39,7 @@
 	const bottomTabItems = $derived([
 		...navItems,
 		{
+			key: 'search',
 			label: () => m.nav_search(),
 			icon: Search,
 			action: () => {
@@ -58,11 +47,16 @@
 			}
 		},
 		{
+			key: 'theme',
+			// Plain `label()` powers `aria-label`; the visible label uses
+			// `labelComponent` for an SSR-safe CSS swap via `ThemeLabel`.
 			label: () => (theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()),
-			icon: theme.resolved === 'dark' ? Sun : Moon,
+			labelComponent: ThemeLabel,
+			icon: ThemeIcon,
 			action: () => toggleTheme()
 		},
 		{
+			key: 'logout',
 			label: () => m.nav_logout(),
 			icon: LogOut,
 			action: () => handleLogout()
@@ -289,18 +283,14 @@
 						data-pressable
 						title={theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()}
 					>
-						{#if theme.resolved === 'dark'}
-							<Sun class="h-5 w-5 shrink-0" />
-						{:else}
-							<Moon class="h-5 w-5 shrink-0" />
-						{/if}
+						<ThemeIcon class="h-5 w-5 shrink-0" />
 						<span
 							class={cn(
 								'ml-3 overflow-hidden whitespace-nowrap transition-all duration-300',
 								isSidebarCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
 							)}
 						>
-							{theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()}
+							<ThemeLabel />
 						</span>
 					</button>
 

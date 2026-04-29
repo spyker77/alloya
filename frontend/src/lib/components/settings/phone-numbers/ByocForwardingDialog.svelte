@@ -13,6 +13,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
+	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -169,14 +170,11 @@
 
 		<div class="space-y-2">
 			<Label for="fwdMarketedNumber">{m.settings_phonefwd_marketed_label()} *</Label>
-			<Input
+			<PhoneInput
 				id="fwdMarketedNumber"
-				type="tel"
-				inputmode="tel"
-				autocomplete="off"
 				bind:value={marketedNumber}
 				onblur={() => (touched.marketedNumber = true)}
-				placeholder="+74951234567"
+				placeholder={m.common_phone_placeholder()}
 				disabled={isSubmitting}
 				required
 				aria-invalid={marketedError !== null}

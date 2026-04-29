@@ -1,11 +1,11 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
 	import { getLocale } from '$lib/i18n/runtime';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { cn, isConversationMessage, isValidE164 } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
+	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Phone } from 'lucide-svelte';
 	import { PUBLIC_API_TIMEOUT_MS, TOKEN_SUBPROTOCOL_PREFIX, APP_SUBPROTOCOL, type SpeakerType } from '$lib/constants';
 	import DemoCallDialog, { type DemoCallState } from './DemoCallDialog.svelte';
@@ -18,9 +18,13 @@
 
 	let { compact = false, class: className, context }: Props = $props();
 
-	// Unique ID per instance to avoid duplicate HTML IDs when multiple
-	// funnels are on the same page (WCAG 4.1.1).
-	const instanceId = Math.random().toString(36).slice(2, 8);
+	// Unique ID per instance — generated client-side after mount so SSR and
+	// initial-hydration markup match (avoids hydration-mismatch warnings when
+	// multiple funnels render on the same page; WCAG 4.1.1).
+	let instanceId = $state('');
+	onMount(() => {
+		instanceId = Math.random().toString(36).slice(2, 8);
+	});
 
 	const callState: DemoCallState = $state({
 		step: 'idle',
@@ -37,8 +41,10 @@
 	let wsToken = '';
 
 	let dialogOpen = $state(false);
+	// PhoneInput canonicalises to E.164 internally, so this is already
+	// "+79991234567" with no whitespace.
 	let phoneNumber = $state('');
-	const isPhoneValid = $derived(isValidE164(phoneNumber.replace(/\s/g, '')));
+	const isPhoneValid = $derived(isValidE164(phoneNumber));
 
 	function closeWebSocket() {
 		if (ws) {
@@ -121,7 +127,7 @@
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					phone_number: phoneNumber.replace(/\s/g, ''),
+					phone_number: phoneNumber,
 					...(context && { context }),
 					locale: getLocale()
 				}),
@@ -181,24 +187,23 @@
 		}}
 		class={cn('flex w-full gap-3', compact ? 'flex-row' : 'flex-col sm:flex-row')}
 	>
-		<div class="relative flex-1">
-			<Phone
-				class="text-muted-foreground pointer-events-none absolute top-1/2 left-3.5 h-4.5 w-4.5 -translate-y-1/2"
-				aria-hidden="true"
-			/>
-			<label for="test-call-phone-{instanceId}" class="sr-only">{m.website_testcall_phoneplaceholder()}</label>
-			<Input
+		<div class="flex-1">
+			<label for="test-call-phone-{instanceId}" class="sr-only">{m.website_testcall_phonelabel()}</label>
+			<PhoneInput
 				id="test-call-phone-{instanceId}"
-				type="tel"
 				bind:value={phoneNumber}
-				placeholder={m.website_testcall_phoneplaceholder()}
-				aria-label={m.website_testcall_phoneplaceholder()}
+				placeholder={m.common_phone_placeholder()}
+				wrapperClass={cn('text-base', compact && 'text-sm')}
 				class={cn(
-					'h-12 rounded-xl py-3 pr-4 pl-11 text-base shadow-[var(--shadow-inset)]',
+					'h-12 rounded-xl py-3 pr-4 shadow-[var(--shadow-inset)]',
 					'focus-visible:border-primary focus-visible:ring-primary/20',
-					compact && 'h-11 text-sm'
+					compact && 'h-11'
 				)}
-			/>
+			>
+				{#snippet leadingIcon()}
+					<Phone class="h-4.5 w-4.5" />
+				{/snippet}
+			</PhoneInput>
 		</div>
 		<Button
 			type="submit"

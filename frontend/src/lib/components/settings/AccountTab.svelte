@@ -12,6 +12,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -261,10 +262,9 @@
 			<CardContent class="space-y-4">
 				<div class="space-y-2">
 					<Label for="testCallNumber">{m.settings_phonenumber()}</Label>
-					<Input
+					<PhoneInput
 						id="testCallNumber"
-						type="tel"
-						placeholder={m.calls_form_phonenumberplaceholder()}
+						placeholder={m.common_phone_placeholder()}
 						bind:value={testCallNumber}
 						disabled={isUpdatingTestCallNumber}
 					/>

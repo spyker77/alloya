@@ -1,8 +1,8 @@
 import { browser } from '$app/environment';
 import { storage } from '$lib/storage';
 
-// The user-facing preference. ``'system'`` means "follow the OS" and
-// resolves at read time — it is never applied to the DOM directly.
+// User-facing preference. ``'system'`` resolves at read time — never applied
+// directly to the DOM.
 export type Theme = 'light' | 'dark' | 'system';
 
 export type ResolvedTheme = 'light' | 'dark';
@@ -15,6 +15,11 @@ function getInitialPreference(): Theme {
 	return 'system';
 }
 
+function getInitialResolved(): ResolvedTheme {
+	if (!browser) return 'light';
+	return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+}
+
 function systemPrefersDark(): boolean {
 	return browser && window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
@@ -24,14 +29,12 @@ function applyTheme(resolved: ResolvedTheme, instant = false) {
 
 	const root = document.documentElement;
 
-	// Disable transitions during theme change for instant switch
 	if (instant) {
 		root.classList.add('no-transitions');
 	}
 
 	root.classList.toggle('dark', resolved === 'dark');
 
-	// Re-enable transitions after the class change has been painted.
 	if (instant) {
 		requestAnimationFrame(() => {
 			requestAnimationFrame(() => {
@@ -42,39 +45,26 @@ function applyTheme(resolved: ResolvedTheme, instant = false) {
 }
 
 class ThemeStore {
-	// What the user chose. Can be ``'system'`` — meaning "follow OS".
-	// Never read this to decide what to display; use ``resolved`` instead.
 	#preference = $state<Theme>(getInitialPreference());
-
-	#systemIsDark = $state<boolean>(systemPrefersDark());
+	#resolved = $state<ResolvedTheme>(getInitialResolved());
 
 	#initialized = false;
 	#mediaQueryCleanup: (() => void) | null = null;
-
-	constructor() {
-		// Apply initial theme on creation (client-side only).
-		if (browser) {
-			applyTheme(this.resolved);
-		}
-	}
 
 	get preference(): Theme {
 		return this.#preference;
 	}
 
 	get resolved(): ResolvedTheme {
-		if (this.#preference === 'system') {
-			return this.#systemIsDark ? 'dark' : 'light';
-		}
-		return this.#preference;
+		return this.#resolved;
 	}
 
 	set(value: Theme) {
 		storage.set('theme', value);
 		this.#preference = value;
-		if (browser) {
-			applyTheme(this.resolved, true); // Instant switch for user actions
-		}
+		const next: ResolvedTheme = value === 'system' ? (systemPrefersDark() ? 'dark' : 'light') : value;
+		this.#resolved = next;
+		applyTheme(next, true);
 	}
 
 	toggle() {
@@ -87,16 +77,14 @@ class ThemeStore {
 
 		const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 		const handler = (e: MediaQueryListEvent) => {
-			this.#systemIsDark = e.matches;
 			if (this.#preference === 'system') {
-				applyTheme(this.resolved, true);
+				const next: ResolvedTheme = e.matches ? 'dark' : 'light';
+				this.#resolved = next;
+				applyTheme(next, true);
 			}
 		};
 		mediaQuery.addEventListener('change', handler);
 		this.#mediaQueryCleanup = () => mediaQuery.removeEventListener('change', handler);
-
-		// Apply stored theme (not instant on page load — no transition needed).
-		applyTheme(this.resolved, false);
 	}
 
 	destroy() {

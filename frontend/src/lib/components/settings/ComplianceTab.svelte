@@ -9,6 +9,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -125,13 +126,13 @@
 				<div class="space-y-2">
 					<Label for="compliancePhone">{m.settings_compliance_phonelabel()}</Label>
 					<div class="flex gap-2">
-						<Input
+						<PhoneInput
 							id="compliancePhone"
-							type="tel"
-							placeholder={m.calls_form_phonenumberplaceholder()}
+							placeholder={m.common_phone_placeholder()}
 							bind:value={phoneNumber}
 							oninput={() => (phoneError = '')}
-							class={cn('flex-1', phoneError && 'border-destructive')}
+							wrapperClass="flex-1"
+							class={cn(phoneError && 'border-destructive')}
 							aria-describedby={phoneError ? 'phone-error' : undefined}
 						/>
 						<Button variant="outline" onclick={handleSearch} disabled={isSearching || !phoneNumber.trim()}>

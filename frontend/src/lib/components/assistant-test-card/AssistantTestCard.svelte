@@ -13,6 +13,7 @@
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
@@ -376,10 +377,9 @@
 			>
 				<div class="space-y-2">
 					<Label for="testCallNumber">{m.settings_phonenumber()} *</Label>
-					<Input
+					<PhoneInput
 						id="testCallNumber"
-						type="tel"
-						placeholder={m.calls_form_phonenumberplaceholder()}
+						placeholder={m.common_phone_placeholder()}
 						bind:value={testCallNumberInput}
 						disabled={isTestCalling}
 					/>

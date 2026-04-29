@@ -95,7 +95,7 @@ up-d:  ## Start dev stack (detached); rebuilds only changed images
 	$(dc) up -d --build
 
 up-fresh:  ## Force-recreate everything (use after big config changes)
-	$(dc) up -d --build --force-recreate
+	$(dc) up --build --force-recreate
 
 down:  ## Stop the stack (volumes preserved)
 	$(dc) down

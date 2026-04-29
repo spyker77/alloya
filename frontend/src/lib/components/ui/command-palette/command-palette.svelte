@@ -17,11 +17,10 @@
 		Activity,
 		Settings,
 		Plus,
-		Sun,
-		Moon,
 		LogOut,
 		ArrowRight
 	} from 'lucide-svelte';
+	import { ThemeIcon } from '$lib/components/ui/theme';
 
 	import { resolveLabel, isToggleShortcut, isCloseShortcut, type CommandItem } from './helpers';
 
@@ -116,7 +115,7 @@
 			label: () => m.commandpalette_actions_toggletheme(),
 			group: 'actions',
 			keywords: ['dark', 'light', 'mode', 'theme', 'appearance'],
-			icon: theme.resolved === 'dark' ? Sun : Moon,
+			icon: ThemeIcon,
 			action: () => {
 				theme.toggle();
 			}

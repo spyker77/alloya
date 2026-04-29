@@ -15,6 +15,7 @@
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Input } from '$lib/components/ui/input';
+	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -350,14 +351,11 @@
 
 					<div class="space-y-2">
 						<Label for="contactPhone">{m.settings_legal_contact_phone()}</Label>
-						<Input
+						<PhoneInput
 							id="contactPhone"
-							type="tel"
-							inputmode="tel"
-							placeholder="+7 999 123 45 67"
+							placeholder={m.common_phone_placeholder()}
 							bind:value={contactPhone}
 							oninput={() => clearFieldError('contact_phone')}
-							maxlength={32}
 							disabled={isSavingLegalProfile}
 							aria-invalid={legalFieldErrors.contact_phone ? 'true' : undefined}
 						/>

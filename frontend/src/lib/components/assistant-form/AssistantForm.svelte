@@ -13,6 +13,7 @@
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Slider } from '$lib/components/ui/slider';
@@ -739,10 +740,9 @@
 			{#if enabledBuiltinTools.includes('transfer')}
 				<div class="space-y-2">
 					<Label for="forwardPhoneNumber">{m.assistants_form_forwardnumber()}</Label>
-					<Input
+					<PhoneInput
 						id="forwardPhoneNumber"
-						type="tel"
-						placeholder={m.calls_form_phonenumberplaceholder()}
+						placeholder={m.common_phone_placeholder()}
 						bind:value={forwardPhoneNumber}
 						{disabled}
 					/>

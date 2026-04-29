@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
-	import { onMount, untrack } from 'svelte';
+	import { onMount, untrack, type Component } from 'svelte';
 	import * as m from '$lib/i18n/messages';
 	import type { IconComponent } from '$lib/types';
 
@@ -15,9 +15,11 @@
 	}
 
 	interface TabItem {
+		key?: string;
 		href?: string;
 		action?: () => void;
 		label: () => string;
+		labelComponent?: Component;
 		icon: IconComponent;
 		isActive?: () => boolean;
 		children?: ChildItem[];
@@ -207,7 +209,7 @@
 				></div>
 			{/if}
 
-			{#each items as item, i (item.label)}
+			{#each items as item, i (item.key ?? item.href ?? i)}
 				{@const isActive = i === activeIndex}
 				{#if item.children}
 					<button
@@ -218,11 +220,14 @@
 							'relative flex min-h-[48px] min-w-[4.5rem] shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 px-3 py-2 text-[10px] font-medium transition-colors',
 							isActive || openChildrenIndex === i ? 'text-foreground' : 'text-muted-foreground active:text-foreground'
 						)}
+						aria-label={item.label()}
 						aria-expanded={openChildrenIndex === i}
 						aria-haspopup="menu"
 					>
 						<item.icon class="h-5 w-5 shrink-0" aria-hidden="true" />
-						<span class="leading-tight whitespace-nowrap">{item.label()}</span>
+						<span class="leading-tight whitespace-nowrap">
+							{#if item.labelComponent}<item.labelComponent />{:else}{item.label()}{/if}
+						</span>
 					</button>
 				{:else if item.action}
 					<button
@@ -236,11 +241,14 @@
 							'relative flex min-h-[48px] min-w-[4.5rem] shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 px-3 py-2 text-[10px] font-medium transition-colors',
 							isActive ? 'text-foreground' : 'text-muted-foreground active:text-foreground'
 						)}
+						aria-label={item.label()}
 						aria-expanded={isActive}
 						aria-haspopup="dialog"
 					>
 						<item.icon class="h-5 w-5 shrink-0" aria-hidden="true" />
-						<span class="leading-tight whitespace-nowrap">{item.label()}</span>
+						<span class="leading-tight whitespace-nowrap">
+							{#if item.labelComponent}<item.labelComponent />{:else}{item.label()}{/if}
+						</span>
 					</button>
 				{:else}
 					<a
@@ -252,9 +260,12 @@
 							'relative flex min-h-[48px] min-w-[4.5rem] shrink-0 flex-col items-center justify-center gap-0.5 px-3 py-2 text-[10px] font-medium transition-colors',
 							isActive ? 'text-foreground' : 'text-muted-foreground active:text-foreground'
 						)}
+						aria-label={item.label()}
 					>
 						<item.icon class="h-5 w-5 shrink-0" aria-hidden="true" />
-						<span class="leading-tight whitespace-nowrap">{item.label()}</span>
+						<span class="leading-tight whitespace-nowrap">
+							{#if item.labelComponent}<item.labelComponent />{:else}{item.label()}{/if}
+						</span>
 					</a>
 				{/if}
 			{/each}
