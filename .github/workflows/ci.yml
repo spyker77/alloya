@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
-    paths-ignore: ['**/*.md', 'docs/**', '.gitignore', 'LICENSE.md']
+    branches: [ main ]
+    paths-ignore: [ "**/*.md", "docs/**", ".gitignore", "LICENSE.md" ]
   pull_request:
-    paths-ignore: ['**/*.md', 'docs/**', '.gitignore', 'LICENSE.md']
+    paths-ignore: [ "**/*.md", "docs/**", ".gitignore", "LICENSE.md" ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -15,13 +15,13 @@ permissions:
   contents: read
 
 env:
-  RUFF_VERSION: '0.15.7'
-  NODE_VERSION: '24'
-  HELM_VERSION: 'v4.1.4'
-  # SOPS_VERSION: 'v3.12.2'
-  # AGE_VERSION: 'v1.3.1'
-  # HELM_SECRETS_VERSION: 'v4.7.6'
-  # REGISTRY: ghcr.io
+  RUFF_VERSION: "0.15.7"
+  NODE_VERSION: "24"
+  HELM_VERSION: "v4.1.4"
+  SOPS_VERSION: "v3.12.2"
+  AGE_VERSION: "v1.3.1"
+  HELM_SECRETS_VERSION: "v4.7.6"
+  REGISTRY: ghcr.io
 
 jobs:
   lint-backend:
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+          cache: "npm"
           cache-dependency-path: frontend/package-lock.json
       - run: make frontend-ci
       - run: make frontend-lint
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+          cache: "npm"
           cache-dependency-path: frontend/package-lock.json
       - run: make frontend-ci
       - run: make frontend-generate
@@ -102,7 +102,6 @@ jobs:
           name: frontend-coverage
           path: frontend/coverage/cobertura-coverage.xml
           if-no-files-found: warn
-
   # build + deploy-prod disabled; prod runs from `deploy/deploy.sh` until k8s migration.
   #
   # build:
@@ -149,8 +148,9 @@ jobs:
   #
   #     - name: Install sops + age + helm-secrets
   #       run: |
-  #         curl -LsSf "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64" -o /usr/local/bin/sops
-  #         sudo chmod +x /usr/local/bin/sops
+  #         curl -LsSf -o /tmp/sops "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
+  #         chmod +x /tmp/sops
+  #         sudo mv /tmp/sops /usr/local/bin/sops
   #         curl -LsSf "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" | tar xz -C /tmp
   #         sudo mv /tmp/age/age /tmp/age/age-keygen /usr/local/bin/
   #         helm plugin install https://github.com/jkroepke/helm-secrets --version "${HELM_SECRETS_VERSION}"

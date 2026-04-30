@@ -8,12 +8,16 @@ export default defineConfig({
 	input: './openapi.json',
 	output: {
 		path: './src/lib/api/generated',
-		// Prettier formats the generated SDK; ESLint is intentionally NOT in the
-		// post-processor list — ``eslint.config.js`` globally ignores
-		// ``src/lib/api/generated/**`` (its ``any`` surface is regenerated on
-		// every backend change, so hand-fixing would be wasted effort). Running
-		// ESLint here under that ignore would error with "all patterns ignored".
-		postProcess: ['prettier']
+		// Custom invocation: the built-in `'prettier'` preset reads
+		// `.prettierignore` (which excludes this dir to keep `format:check` quiet),
+		// so it would silently no-op. `/dev/null` bypasses the ignore at gen time.
+		postProcess: [
+			{
+				name: 'Prettier',
+				command: 'prettier',
+				args: ['--write', '{{path}}', '--ignore-path', '/dev/null']
+			}
+		]
 	},
 	plugins: [
 		// Interceptors (auth refresh, Pydantic 422 parsing) are attached

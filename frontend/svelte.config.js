@@ -8,10 +8,7 @@ const config = {
 		adapter: adapter({
 			out: 'build',
 			precompress: true
-		}),
-		alias: {
-			$components: './src/lib/components'
-		}
+		})
 	}
 };
 

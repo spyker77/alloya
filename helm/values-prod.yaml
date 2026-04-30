@@ -8,9 +8,9 @@
 backend:
   replicaCount: 3
   image:
-    # CI sets ``tag`` via --set to $CI_COMMIT_SHORT_SHA on every deploy.
-    # The ``v0.1.0`` default here is a fallback for ad-hoc `helm install`.
-    repository: registry.gitlab.com/spyker77/alloya/backend
+    # CI sets `tag` via --set to ${{ github.sha }} on every deploy.
+    # The `v0.1.0` default here is a fallback for ad-hoc `helm install`.
+    repository: ghcr.io/spyker77/alloya/backend
     tag: "v0.1.0"
   resources:
     requests:
@@ -24,7 +24,7 @@ backend:
 frontend:
   replicaCount: 2
   image:
-    repository: registry.gitlab.com/spyker77/alloya/frontend
+    repository: ghcr.io/spyker77/alloya/frontend
     tag: "v0.1.0"
   resources:
     requests:

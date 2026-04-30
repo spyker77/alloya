@@ -27,11 +27,11 @@ Frontend runs at `http://localhost` via Caddy reverse proxy when using `make up`
 
 ### What happens automatically
 
-| Trigger              | Runs                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| **pre-commit**       | `frontend-lint` + `frontend-check` + `frontend-test` (≈20 s)                               |
-| **GitLab CI**        | `frontend-lint` + `frontend-check` (job 1), `frontend-test` + `frontend-build` (job 2)     |
-| **npm run validate** | Everything above **plus** `build` + bundle-size budget check (≈30 s — for manual pre-push) |
+| Trigger                 | Runs                                                                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **pre-commit**          | `frontend-lint` + `frontend-check` + `frontend-test` (≈20 s)                                                         |
+| **CI (GitHub Actions)** | `lint-frontend` job runs `frontend-lint` + `frontend-check`; `test-frontend` runs `frontend-test` + `frontend-build` |
+| **npm run validate**    | Everything above **plus** `build` + bundle-size budget check (≈30 s — for manual pre-push)                           |
 
 You almost never need to invoke the sub-commands directly. If you want to:
 

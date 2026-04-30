@@ -21,11 +21,11 @@ AI-powered voice assistant platform using **Twilio Media Streams**, **Voximplant
 
 Users are organized into **workspaces** with role-based access:
 
-| Role | Capabilities |
-|------|--------------|
-| **Owner** | Full access, delete workspace, transfer ownership |
-| **Admin** | Manage members, invites, API keys, assistants, phone numbers |
-| **Member** | Use workspace resources, view team (read-only) |
+| Role       | Capabilities                                                 |
+| ---------- | ------------------------------------------------------------ |
+| **Owner**  | Full access, delete workspace, transfer ownership            |
+| **Admin**  | Manage members, invites, API keys, assistants, phone numbers |
+| **Member** | Use workspace resources, view team (read-only)               |
 
 - Users can belong to multiple workspaces.
 - Invite links support optional expiration and usage limits.
@@ -37,27 +37,27 @@ Users are organized into **workspaces** with role-based access:
 
 1. **Configure environment** — copy the template and fill real values:
 
-    ```bash
-    cp .env.example .env
-    $EDITOR .env    # paste real keys: OPENAI_API_KEY, YANDEX_API_KEY, TWILIO_*, SECRET_KEY, …
-    ```
+   ```bash
+   cp .env.example .env
+   $EDITOR .env    # paste real keys: OPENAI_API_KEY, YANDEX_API_KEY, TWILIO_*, SECRET_KEY, …
+   ```
 
-    `.env` is gitignored. Compose reads it via `env_file: .env` on every service.
-    Defaults in `.env.example` (database URL, storage endpoint, Redis URL) work
-    unchanged for local dev.
+   `.env` is gitignored. Compose reads it via `env_file: .env` on every service.
+   Defaults in `.env.example` (database URL, storage endpoint, Redis URL) work
+   unchanged for local dev.
 
 2. **Start services:**
 
-    ```bash
-    make up
-    make seed  # Optional: populate demo data
-    ```
+   ```bash
+   make up
+   make seed  # Optional: populate demo data
+   ```
 
 3. **Open:**
-    - App: <http://localhost>
-    - API docs: <http://localhost/docs>
-    - MinIO console: <http://localhost:9001> (minioadmin/minioadmin)
-    - Qdrant dashboard: <http://localhost:6333/dashboard>
+   - App: <http://localhost>
+   - API docs: <http://localhost/docs>
+   - MinIO console: <http://localhost:9001> (minioadmin/minioadmin)
+   - Qdrant dashboard: <http://localhost:6333/dashboard>
 
 **Demo login:** `demo@alloya.ru` / `DemoPass0+` (after `make seed`)
 
@@ -89,7 +89,10 @@ This endpoint handles incoming calls. The phone number must be registered in the
 
 ## Production Deployment
 
-See `deploy/README.md` for single-server deployment with Docker Compose + Caddy.
+- **Single-server (current)** — Docker Compose + Caddy on a VPS. See `deploy/README.md`.
+- **Kubernetes (planned)** — Helm chart in `helm/`, secrets via SOPS + age.
+  See `helm/README.md` for the first-time setup, daily workflow, and
+  GitHub Actions / SourceCraft deploy notes.
 
 ## Development
 
@@ -157,11 +160,11 @@ Every `phone_numbers` row has a `source` (`PhoneNumberSourceEnum`) that
 determines who's the legal subscriber, who pays whom, and which call
 directions are supported.
 
-| Source            | Legal subscriber  | Customer needs                 | Inbound | Outbound | Wallet fee |
-|-------------------|-------------------|--------------------------------|---------|----------|------------|
-| `byoc_sip`        | Customer's carrier| SIP trunk creds                | ✅      | ✅       | No         |
-| `byoc_forwarding` | Customer's carrier| Existing number + carrier `*21`| ✅      | ❌       | Yes        |
-| `provider_rented` | Customer (via VI) | Voximplant verification (1×)   | ✅      | ✅       | Yes        |
+| Source            | Legal subscriber   | Customer needs                  | Inbound | Outbound | Wallet fee |
+| ----------------- | ------------------ | ------------------------------- | ------- | -------- | ---------- |
+| `byoc_sip`        | Customer's carrier | SIP trunk creds                 | ✅      | ✅       | No         |
+| `byoc_forwarding` | Customer's carrier | Existing number + carrier `*21` | ✅      | ❌       | Yes        |
+| `provider_rented` | Customer (via VI)  | Voximplant verification (1×)    | ✅      | ✅       | Yes        |
 
 Picking: PBX/SIP-capable → BYOC SIP. Just a regular carrier number, want AI
 receptionist → BYOC FWD. No telephony at all → Rental.
