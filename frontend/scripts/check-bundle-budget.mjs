@@ -24,8 +24,8 @@ const BUDGETS = [
 	{
 		dir: 'server/chunks',
 		match: /^messages-.*\.js$/,
-		maxKB: 500,
-		label: 'server messages chunk (430 KB today; 500 KB budget)'
+		maxKB: 700,
+		label: 'server messages chunk (~590 KB today after legal docs; 700 KB budget)'
 	},
 	{
 		dir: 'client/_app/immutable/chunks',

@@ -13,12 +13,11 @@ type MessageModule = typeof m;
 type MessageKey = keyof MessageModule;
 
 describe('messages.ts smoke — all exports callable and return strings', () => {
-	// Separate no-arg and with-arg functions so argument-supply strategies stay readable.
 	const entries = Object.entries(m) as Array<[MessageKey, MessageModule[MessageKey]]>;
 
 	it('exports a plausible number of message functions', () => {
-		expect(entries.length).toBeGreaterThan(1800);
-		expect(entries.length).toBeLessThan(2100);
+		expect(entries.length).toBeGreaterThan(2000);
+		expect(entries.length).toBeLessThan(2500);
 	});
 
 	it.each(entries.map(([key, fn]) => [key, fn] as const))(
@@ -38,11 +37,47 @@ describe('messages.ts smoke — all exports callable and return strings', () => 
 	);
 
 	it('parameterised messages actually interpolate their argument', () => {
-		// Hand-picked sample: if interpolation silently drops, canary won't appear.
 		expect(m.dashboard_avgpercall({ value: CANARIES.value })).toContain(CANARIES.value);
 		expect(m.settings_renews_on({ date: CANARIES.date })).toContain(CANARIES.date);
-		// Plural messages must surface the count.
 		expect(m.common_callsCount({ count: CANARIES.count })).toContain(String(CANARIES.count));
 		expect(m.dashboard_errorCount({ count: CANARIES.count })).toContain(String(CANARIES.count));
+	});
+
+	it('partner track namespaces are complete for all three tiers', () => {
+		const expectedSuffixes = ['name', 'requirement', 'perk1', 'perk2', 'perk3'];
+		for (const tier of ['guide', 'integrator', 'strategist']) {
+			for (const suffix of expectedSuffixes) {
+				expect(entries.some(([k]) => k === `website_partners_track_${tier}_${suffix}`)).toBe(true);
+			}
+		}
+		expect(entries.some(([k]) => k === 'website_partners_track_share_lifetime')).toBe(true);
+	});
+
+	// Page-level h1 (`*_title`) and meta tag (`*_meta_title`) have no content peer; section titles do.
+	const sectionTitleKey = (prefix: string, k: string): boolean =>
+		k.startsWith(prefix) && k.endsWith('_title') && k !== `${prefix}title` && k !== `${prefix}meta_title`;
+
+	it('partner agreement carries every section title with a matching content', () => {
+		const prefix = 'website_legal_partneragreement_';
+		const titles = entries.map(([k]) => k).filter((k) => sectionTitleKey(prefix, k));
+		expect(titles.length).toBeGreaterThan(10);
+		const orphans = titles.filter((t) => !entries.some(([k]) => k === t.replace(/_title$/, '_content')));
+		expect(orphans).toEqual([]);
+	});
+
+	it('terms oferta carries every section title with a matching content', () => {
+		const prefix = 'website_legal_terms_';
+		const titles = entries.map(([k]) => k).filter((k) => sectionTitleKey(prefix, k));
+		expect(titles.length).toBeGreaterThan(10);
+		const orphans = titles.filter((t) => !entries.some(([k]) => k === t.replace(/_title$/, '_content')));
+		expect(orphans).toEqual([]);
+	});
+
+	it('privacy policy carries every section title with a matching content', () => {
+		const prefix = 'website_legal_privacy_';
+		const titles = entries.map(([k]) => k).filter((k) => sectionTitleKey(prefix, k));
+		expect(titles.length).toBeGreaterThan(10);
+		const orphans = titles.filter((t) => !entries.some(([k]) => k === t.replace(/_title$/, '_content')));
+		expect(orphans).toEqual([]);
 	});
 });

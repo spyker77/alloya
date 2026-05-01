@@ -403,6 +403,10 @@ const PRIVACY_SECTION = {
 		title: m.website_legal_privacy_aitransparency_title,
 		content: m.website_legal_privacy_aitransparency_content
 	},
+	biometric: {
+		title: m.website_legal_privacy_biometric_title,
+		content: m.website_legal_privacy_biometric_content
+	},
 	changes: {
 		title: m.website_legal_privacy_changes_title,
 		content: m.website_legal_privacy_changes_content
@@ -410,10 +414,6 @@ const PRIVACY_SECTION = {
 	contactforms: {
 		title: m.website_legal_privacy_contactforms_title,
 		content: m.website_legal_privacy_contactforms_content
-	},
-	operator: {
-		title: m.website_legal_privacy_operator_title,
-		content: m.website_legal_privacy_operator_content
 	},
 	cookies: {
 		title: m.website_legal_privacy_cookies_title,
@@ -427,10 +427,6 @@ const PRIVACY_SECTION = {
 		title: m.website_legal_privacy_datasharing_title,
 		content: m.website_legal_privacy_datasharing_content
 	},
-	personaldata: {
-		title: m.website_legal_privacy_personaldata_title,
-		content: m.website_legal_privacy_personaldata_content
-	},
 	democalls: {
 		title: m.website_legal_privacy_democalls_title,
 		content: m.website_legal_privacy_democalls_content
@@ -438,6 +434,18 @@ const PRIVACY_SECTION = {
 	hosting: {
 		title: m.website_legal_privacy_hosting_title,
 		content: m.website_legal_privacy_hosting_content
+	},
+	operator: {
+		title: m.website_legal_privacy_operator_title,
+		content: m.website_legal_privacy_operator_content
+	},
+	personaldata: {
+		title: m.website_legal_privacy_personaldata_title,
+		content: m.website_legal_privacy_personaldata_content
+	},
+	registry: {
+		title: m.website_legal_privacy_registry_title,
+		content: m.website_legal_privacy_registry_content
 	},
 	retention: {
 		title: m.website_legal_privacy_retention_title,

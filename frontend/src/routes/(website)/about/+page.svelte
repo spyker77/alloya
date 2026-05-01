@@ -73,6 +73,7 @@
 				bio={m.website_about_founder1_bio()}
 				initials="EP"
 				photo="/images/team/EP.webp"
+				telegram="https://t.me/ePokatashkin"
 			/>
 			<FounderCard
 				name={m.website_about_founder2_name()}
@@ -80,6 +81,7 @@
 				bio={m.website_about_founder2_bio()}
 				initials="ES"
 				photo="/images/team/ES.webp"
+				telegram="https://t.me/spyker77"
 			/>
 		</div>
 	</div>

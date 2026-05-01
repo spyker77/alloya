@@ -92,6 +92,24 @@
 					{m.website_contacts_title()}
 				</a>
 				<a
+					href={localizeHref('/partners')}
+					class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+				>
+					{m.website_partners_title()}
+				</a>
+				<a
+					href={localizeHref('/partner-agreement')}
+					class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+				>
+					{m.website_footer_partneragreement()}
+				</a>
+				<a
+					href={localizeHref('/terms')}
+					class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+				>
+					{m.website_footer_terms()}
+				</a>
+				<a
 					href={localizeHref('/privacy')}
 					class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
 				>

@@ -19,6 +19,9 @@ const pages = [
 		changefreq: 'monthly' as const
 	})),
 	{ path: '/pricing', priority: '0.8', changefreq: 'monthly' },
+	{ path: '/partners', priority: '0.8', changefreq: 'monthly' },
+	{ path: '/partner-agreement', priority: '0.5', changefreq: 'yearly' },
+	{ path: '/terms', priority: '0.5', changefreq: 'yearly' },
 	{ path: '/about', priority: '0.7', changefreq: 'monthly' },
 	{ path: '/about-company', priority: '0.3', changefreq: 'yearly' },
 	{ path: '/privacy', priority: '0.3', changefreq: 'yearly' }

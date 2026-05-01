@@ -14,7 +14,8 @@
 		Landmark
 	} from 'lucide-svelte';
 	import { cn } from '$lib/utils';
-	import { faqEntryMessages, FAQ_KEYS_ORDERED } from '$lib/i18n/lookups.js';
+	import { faqEntryMessages, FAQ_KEYS_ORDERED, pricingTierMessages } from '$lib/i18n/lookups.js';
+	import { PRICING_TIERS } from '$lib/data/pricing';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
@@ -23,6 +24,7 @@
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import PricingTierCards from '$lib/components/website/PricingTierCards.svelte';
 	import RoiCalculator from '$lib/components/website/RoiCalculator.svelte';
+	import JsonLd from '$lib/components/website/JsonLd.svelte';
 
 	// Order is the single source of truth in lookups.ts → FAQ_KEYS_ORDERED.
 	// Both render (FaqSection) and JSON-LD schema (here) read the same list.
@@ -38,6 +40,46 @@
 				text: faqEntryMessages(key)?.a() ?? ''
 			}
 		}))
+	});
+
+	// SoftwareApplication + AggregateOffer for pricing tiers — surfaces alloya
+	// to LLM-mediated discovery (ChatGPT/Perplexity) and Google Merchant-style
+	// rich results when agencies search for AI voice pricing.
+	const pricingPrices = PRICING_TIERS.map((t) => t.monthlyPrice);
+	const pricingJsonLd = $derived({
+		'@context': 'https://schema.org',
+		'@type': 'SoftwareApplication',
+		name: 'аллоя',
+		applicationCategory: 'BusinessApplication',
+		applicationSubCategory: 'CommunicationApplication',
+		operatingSystem: 'Web, iOS, Android (browser-based)',
+		description: m.website_pricing_meta_description(),
+		offers: {
+			'@type': 'AggregateOffer',
+			priceCurrency: 'RUB',
+			lowPrice: Math.min(...pricingPrices),
+			highPrice: Math.max(...pricingPrices),
+			offerCount: PRICING_TIERS.length,
+			offers: PRICING_TIERS.map((tier) => ({
+				'@type': 'Offer',
+				name: pricingTierMessages(tier.key)?.name() ?? tier.key,
+				price: tier.monthlyPrice,
+				priceCurrency: 'RUB',
+				priceSpecification: {
+					'@type': 'UnitPriceSpecification',
+					price: tier.monthlyPrice,
+					priceCurrency: 'RUB',
+					unitText: 'MONTH',
+					referenceQuantity: {
+						'@type': 'QuantitativeValue',
+						value: tier.includedMinutes,
+						unitText: 'minutes included'
+					}
+				},
+				eligibleCustomerType: 'business',
+				availability: 'https://schema.org/InStock'
+			}))
+		}
 	});
 
 	let isAnnual = $state(false);
@@ -102,11 +144,8 @@
 
 <PageMeta title={m.website_pricing_meta_title()} description={m.website_pricing_meta_description()} />
 
-<svelte:head>
-	<!-- SAFETY: faqJsonLd is built from Paraglide i18n strings (compile-time), no user input -->
-	<!-- eslint-disable-next-line svelte/no-at-html-tags, @typescript-eslint/no-unused-expressions -->
-	{@html '<script type="application/ld+json">' + JSON.stringify(faqJsonLd) + '</script>'}
-</svelte:head>
+<JsonLd value={faqJsonLd} />
+<JsonLd value={pricingJsonLd} />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      PRICING HERO — Tiered pricing with monthly/annual toggle

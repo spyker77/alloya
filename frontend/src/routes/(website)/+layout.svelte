@@ -14,25 +14,24 @@
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import WebsiteHeader from '$lib/components/website/WebsiteHeader.svelte';
 	import WebsiteFooter from '$lib/components/website/WebsiteFooter.svelte';
+	import JsonLd from '$lib/components/website/JsonLd.svelte';
 
 	let { children } = $props();
 
 	const canonicalUrl = $derived(`${page.url.origin}${page.url.pathname}`);
-	const orgJsonLd = $derived(
-		JSON.stringify({
-			'@context': 'https://schema.org',
-			'@type': 'Organization',
-			name: 'ООО «Аллоя»',
-			url: page.url.origin,
-			logo: `${page.url.origin}/og-image.png`,
-			sameAs: [],
-			contactPoint: {
-				'@type': 'ContactPoint',
-				contactType: 'sales',
-				availableLanguage: ['Russian']
-			}
-		})
-	);
+	const orgJsonLd = $derived({
+		'@context': 'https://schema.org',
+		'@type': 'Organization',
+		name: 'ООО «Аллоя»',
+		url: page.url.origin,
+		logo: `${page.url.origin}/og-image.png`,
+		sameAs: [],
+		contactPoint: {
+			'@type': 'ContactPoint',
+			contactType: 'sales',
+			availableLanguage: ['Russian']
+		}
+	});
 
 	// Scrollable website bottom tab bar: all nav items + auth
 	const websiteTabItems = $derived([
@@ -125,13 +124,10 @@
 	});
 </script>
 
+<JsonLd value={orgJsonLd} />
+
 <svelte:head>
 	<link rel="canonical" href={canonicalUrl} />
-
-	<!-- Organization structured data (JSON-LD) -->
-	<!-- SAFETY: orgJsonLd is JSON.stringify of hardcoded data with no user input -->
-	<!-- eslint-disable-next-line svelte/no-at-html-tags, @typescript-eslint/no-unused-expressions -->
-	{@html '<script type="application/ld+json">' + orgJsonLd + '</script>'}
 
 	<!-- Open Graph defaults (per-page title/description override via their own svelte:head) -->
 	<meta property="og:type" content="website" />

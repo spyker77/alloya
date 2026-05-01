@@ -171,7 +171,7 @@ def get_demo_context_addendum(context: str | None) -> str | None:
 
 _DEMO_LOCALE_OVERRIDES: dict[LanguageEnum, dict[str, str]] = {
     LanguageEnum.RU: {
-        "first_message": "Здравствуйте! Я Аллоя, ваш AI-ассистент — всегда на связи, без очереди. Чем могу помочь?",
+        "first_message": "Здравствуйте! Я Аллоя, ваш ИИ-ассистент — всегда на связи, без очереди. Чем могу помочь?",
         "recording_consent_message": "Этот звонок может быть записан в целях контроля качества.",
     },
     LanguageEnum.EN: {

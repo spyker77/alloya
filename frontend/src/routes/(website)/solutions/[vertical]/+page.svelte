@@ -13,6 +13,7 @@
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import TrustBar from '$lib/components/website/TrustBar.svelte';
 	import RoleGrid from '$lib/components/website/RoleGrid.svelte';
+	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import { ASSISTANT_ROLES, getRoleBySlug } from '$lib/data/assistant-roles';
 	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 	import type { PageData } from './$types';
@@ -31,9 +32,44 @@
 
 	// Use cases with alternating layout
 	const useCaseIcons = $derived(relevantRoles.map((r) => ({ icon: r.icon, colorClass: r.colorClass })));
+
+	// Service schema per vertical — helps LLMs surface the right vertical page
+	// when end-customers search for "AI voice for clinics in Russia" type queries.
+	const serviceJsonLd = $derived({
+		'@context': 'https://schema.org',
+		'@type': 'Service',
+		name: msgs?.heroTitle() ?? '',
+		description: msgs?.metaDescription() ?? '',
+		serviceType: 'AI Voice Assistant',
+		category: msgs?.navLabel() ?? vertical.slug,
+		provider: {
+			'@type': 'Organization',
+			name: 'ООО «Аллоя»',
+			url: 'https://alloya.ru'
+		},
+		areaServed: ['RU'],
+		audience: {
+			'@type': 'BusinessAudience',
+			audienceType: msgs?.navLabel() ?? vertical.slug
+		},
+		hasOfferCatalog: {
+			'@type': 'OfferCatalog',
+			name: msgs?.navLabel() ?? '',
+			itemListElement: relevantRoles.map((role) => ({
+				'@type': 'Offer',
+				itemOffered: {
+					'@type': 'Service',
+					name: role.slug,
+					serviceType: 'AI Voice Assistant Role'
+				}
+			}))
+		}
+	});
 </script>
 
 <PageMeta title={msgs?.metaTitle() ?? ''} description={msgs?.metaDescription() ?? ''} />
+
+<JsonLd value={serviceJsonLd} />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      1. HERO — Pain-first headline + LiveDemoCall
