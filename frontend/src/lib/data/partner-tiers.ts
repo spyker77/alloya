@@ -27,6 +27,10 @@ export const PARTNER_PROJECTOR_RANGE = {
 	ARPU_DEFAULT: 29_900
 } as const;
 
+// Starter bonus per Partner Agreement раздел 4.5 — applies to Гид/Интегратор only.
+export const STARTER_BONUS_PCT = 0.1;
+export const STARTER_BONUS_MONTHS = 3;
+
 export function qualifiedTierKey(monthlyInflow: number): PartnerTierKey {
 	for (let i = PARTNER_TIERS.length - 1; i >= 0; i--) {
 		if (monthlyInflow >= PARTNER_TIERS[i].threshold) return PARTNER_TIERS[i].key;

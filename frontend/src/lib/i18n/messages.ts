@@ -1870,7 +1870,7 @@ export const website_legal_partneragreement_ip_content = (): string =>
 
 11.4. Лицензиар не претендует на права на маркетинговые материалы, кейсы, статьи и иные творческие произведения Партнёра, созданные в процессе продвижения Сервиса аллоя, при условии что они не содержат охраняемых элементов Лицензиара за пределами пункта 11.2.`;
 export const website_legal_partneragreement_ip_title = (): string => 'Интеллектуальная собственность';
-export const website_legal_partneragreement_lastupdated = (): string => 'Последнее обновление: май 2026 · версия 2.8';
+export const website_legal_partneragreement_lastupdated = (): string => 'Последнее обновление: май 2026 · версия 2.9';
 export const website_legal_partneragreement_liability_content = (): string =>
 	`8.1. Стороны несут ответственность за неисполнение или ненадлежащее исполнение обязательств по настоящему Договору в соответствии с законодательством Российской Федерации.
 
@@ -1958,7 +1958,9 @@ export const website_legal_partneragreement_tiers_content = (): string =>
 
 4.3. Уровень «Стратег» предусматривает индивидуальный пакет условий, согласовываемый с Лицензиаром. Условия Уровня «Стратег» могут включать: совместную разработку интеграции, индивидуальный формат маркетинговой коммуникации, расширенную техническую поддержку. По умолчанию Программа открыта и не ограничивает Партнёров территорией или отраслью. В исключительных случаях по дополнительному соглашению Сторон может быть предоставлена эксклюзивность по отраслевой нише на срок 12 (двенадцать) месяцев с возможностью продления при достижении согласованных KPI. По истечении срока без продления соответствующий Уровень переводится в неэксклюзивный формат на тех же условиях по Вознаграждению Партнёра.
 
-4.4. Понижение Уровня. Если в течение трёх (3) последовательных календарных месяцев Активная месячная выручка Партнёра ниже квалификационного порога его Уровня, Лицензиар вправе понизить Уровень Партнёра до соответствующего фактическому значению Активной месячной выручки.`;
+4.4. Понижение Уровня. Если в течение трёх (3) последовательных календарных месяцев Активная месячная выручка Партнёра ниже квалификационного порога его Уровня, Лицензиар вправе понизить Уровень Партнёра до соответствующего фактическому значению Активной месячной выручки.
+
+4.5. Стартовый бонус. В течение 90 (девяноста) календарных дней с даты акцепта Оферты Партнёром размер Вознаграждения Партнёра на Уровнях «Гид» и «Интегратор» увеличивается на 10 (десять) процентных пунктов и составляет 30% и 40% соответственно. Стартовый бонус предоставляется однократно для каждого Партнёра, не суммируется с иными повышенными ставками и не применяется к Уровню «Стратег», условия которого согласовываются индивидуально (пункт 4.3). По истечении 90 (девяноста) календарных дней размер Вознаграждения автоматически возвращается к стандартной ставке текущего Уровня без необходимости получения дополнительного акцепта Партнёра.`;
 export const website_legal_partneragreement_tiers_title = (): string => 'Уровни партнёров и условия квалификации';
 export const website_legal_partneragreement_title = (): string => 'Публичная оферта о заключении партнёрского договора';
 export const website_legal_privacy_aitransparency_content = (): string =>
@@ -2372,6 +2374,8 @@ export const website_partners_projector_clients_label = (): string => 'Акти�
 export const website_partners_projector_footnote = (): string =>
 	'Расчёт ориентировочный. Реальная выплата зависит от фактических поступлений от клиентов и их удержания. Доля начисляется ежемесячно после получения денег от клиента.';
 export const website_partners_projector_locked_hint = (p: { amount: string }): string => `+${p.amount} до уровня`;
+export const website_partners_projector_starter_bonus_hint = (p: { amount: string }): string =>
+	`+${p.amount} за первые 90 дней`;
 export const website_partners_projector_monthly_inflow = (): string => 'Совокупная месячная выручка';
 export const website_partners_projector_per_month = (): string => 'в месяц';
 export const website_partners_projector_per_year = (): string => 'в год';
@@ -2379,15 +2383,15 @@ export const website_partners_projector_subtitle = (): string => 'Двигайт
 export const website_partners_projector_title = (): string => 'Сколько вы заработаете.';
 export const website_partners_title = (): string => 'Партнёрам';
 export const website_partners_track_integrator_name = (): string => 'Интегратор';
-export const website_partners_track_integrator_perk1 = (): string =>
+export const website_partners_track_integrator_perk1 = (): string => '40% в первые 90 дней';
+export const website_partners_track_integrator_perk2 = (): string =>
 	'Регистрация сделок и защита по последнему касанию';
-export const website_partners_track_integrator_perk2 = (): string => 'Доступ к тестовой среде для демонстраций';
-export const website_partners_track_integrator_perk3 = (): string => 'Совместные истории внедрений и материалы';
+export const website_partners_track_integrator_perk3 = (): string => 'Совместные истории внедрений';
 export const website_partners_track_integrator_requirement = (): string => 'Активная выручка от 100 000 ₽/мес';
 export const website_partners_track_guide_name = (): string => 'Гид';
-export const website_partners_track_guide_perk1 = (): string => 'Партнёрская ссылка с отслеживанием переходов';
-export const website_partners_track_guide_perk2 = (): string => 'Прямые ответы основателей в Telegram';
-export const website_partners_track_guide_perk3 = (): string => 'Ежемесячные выплаты после поступления оплаты';
+export const website_partners_track_guide_perk1 = (): string => '30% в первые 90 дней';
+export const website_partners_track_guide_perk2 = (): string => 'Партнёрская ссылка с отслеживанием переходов';
+export const website_partners_track_guide_perk3 = (): string => 'Связь с основателями в Telegram';
 export const website_partners_track_guide_requirement = (): string => 'Мгновенный доступ';
 export const website_partners_track_share_lifetime = (): string => 'пожизненно';
 export const website_partners_track_strategist_name = (): string => 'Стратег';

@@ -2,7 +2,13 @@
 	import * as m from '$lib/i18n/messages';
 	import { cn, formatCost } from '$lib/utils';
 	import Slider from '$lib/components/ui/slider/slider.svelte';
-	import { PARTNER_TIERS, PARTNER_PROJECTOR_RANGE as RANGE, qualifiedTierKey } from '$lib/data/partner-tiers';
+	import {
+		PARTNER_TIERS,
+		PARTNER_PROJECTOR_RANGE as RANGE,
+		qualifiedTierKey,
+		STARTER_BONUS_PCT,
+		STARTER_BONUS_MONTHS
+	} from '$lib/data/partner-tiers';
 
 	const TIER_NAMES = {
 		guide: m.website_partners_track_guide_name,
@@ -103,6 +109,12 @@
 					{#if !qualified}
 						<p class="text-muted-foreground/80 mt-3 text-xs font-medium tabular-nums">
 							{m.website_partners_projector_locked_hint({ amount: fmtRub(tier.threshold - monthlyInflow) })}
+						</p>
+					{:else if tier.key === qualifiedKey && qualifiedKey !== 'strategist'}
+						<p class="text-primary/80 mt-3 text-xs font-medium tabular-nums">
+							{m.website_partners_projector_starter_bonus_hint({
+								amount: fmtRub(monthlyInflow * STARTER_BONUS_PCT * STARTER_BONUS_MONTHS)
+							})}
 						</p>
 					{/if}
 				</div>
