@@ -10,7 +10,6 @@
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { formatDate, parseUTCDate, toggleSort, type SortDirection } from '$lib/utils';
 	import { getStatusBadgeVariant, CampaignStatus } from '$lib/constants';
-	import { Alert } from '$lib/components/ui/alert';
 	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FilterBar } from '$lib/components/ui/filter-bar';
@@ -20,8 +19,6 @@
 
 	let campaigns = $derived(data.campaigns);
 	let assistants = $derived(data.assistants);
-	let isLoading = $state(false);
-	let error = $state('');
 
 	// Filter state
 	let searchQuery = $state('');
@@ -104,11 +101,7 @@
 		</Button>
 	</div>
 
-	{#if error}
-		<Alert variant="error">{error}</Alert>
-	{/if}
-
-	{#if !isLoading && campaigns.length > 0}
+	{#if campaigns.length > 0}
 		<!-- Filters -->
 		<FilterBar
 			bind:searchValue={searchQuery}
@@ -139,30 +132,7 @@
 		</FilterBar>
 	{/if}
 
-	{#if isLoading}
-		<!-- Skeleton Loading State -->
-		<Card>
-			<CardContent class="p-6">
-				<div class="skeleton-shimmer mb-4 h-10 w-full rounded"></div>
-			</CardContent>
-		</Card>
-		<Card>
-			<div class="p-6">
-				<div class="space-y-4">
-					{#each Array(5) as _, i (i)}
-						<div class="flex items-center justify-between rounded-lg border p-4">
-							<div class="flex items-center gap-4">
-								<div class="skeleton-shimmer h-5 w-32 rounded"></div>
-								<div class="skeleton-shimmer h-5 w-24 rounded"></div>
-								<div class="skeleton-shimmer h-5 w-16 rounded-full"></div>
-							</div>
-							<div class="skeleton-shimmer h-5 w-20 rounded"></div>
-						</div>
-					{/each}
-				</div>
-			</div>
-		</Card>
-	{:else if campaigns.length === 0}
+	{#if campaigns.length === 0}
 		<!-- The header above shows "{m.campaigns_newcampaign()}" unconditionally,
 		     so the empty state only adds a CTA for the prerequisite case (no
 		     assistants yet) — otherwise we'd duplicate the header button. -->

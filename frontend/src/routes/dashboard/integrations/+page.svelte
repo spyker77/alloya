@@ -18,13 +18,13 @@
 	import { Alert } from '$lib/components/ui/alert';
 	import { Plus, Trash2 } from 'lucide-svelte';
 	import { getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 
 	let { data } = $props();
 
 	let providers = $derived<IntegrationProviderInfo[]>(data.providers);
-	// Seed local state from the loader data; future mutations happen via refreshConnections().
-	let connections = $state<IntegrationConnection[]>([]);
-	$effect.pre(() => void (connections = data.connections));
+	// Writable derived: tracks data.connections, override locally via refreshConnections().
+	let connections = $derived<IntegrationConnection[]>(data.connections);
 	let loadError = $state('');
 
 	// Connect dialog state
@@ -32,12 +32,10 @@
 	let activeProvider = $state<IntegrationProviderInfo | null>(null);
 	let displayName = $state('');
 	let credentials = $state<Record<string, string>>({});
-	let saving = $state(false);
 	let saveError = $state('');
 
 	let deleteTarget = $state<IntegrationConnection | null>(null);
 	let deleteDialogOpen = $state(false);
-	let deleting = $state(false);
 
 	function openConnectDialog(provider: IntegrationProviderInfo) {
 		activeProvider = provider;
@@ -69,11 +67,9 @@
 		}
 	}
 
-	async function submitConnect() {
-		if (!activeProvider) return;
-		saving = true;
-		saveError = '';
-		try {
+	const connectAction = createResource(
+		async () => {
+			if (!activeProvider) return;
 			await createConnection({
 				body: {
 					provider: activeProvider.provider,
@@ -85,26 +81,36 @@
 			toast.success(m.integrations_savedsuccess());
 			closeConnectDialog();
 			await refreshConnections();
-		} catch (err) {
-			saveError = getErrorMessage(err, m.integrations_savederror());
-		} finally {
-			saving = false;
-		}
-	}
+		},
+		{ onError: (err) => getErrorMessage(err, m.integrations_savederror()) }
+	);
 
-	async function confirmDelete() {
-		if (!deleteTarget) return;
-		deleting = true;
-		try {
+	$effect(() => {
+		if (connectAction.error) saveError = connectAction.error;
+	});
+
+	const deleteAction = createResource(
+		async () => {
+			if (!deleteTarget) return;
 			await deleteConnection({ path: { connection_id: deleteTarget.id }, throwOnError: true });
 			deleteDialogOpen = false;
 			deleteTarget = null;
 			await refreshConnections();
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.integrations_deleteerror()));
-		} finally {
-			deleting = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.integrations_deleteerror()) }
+	);
+
+	$effect(() => {
+		if (deleteAction.error) toast.error(deleteAction.error);
+	});
+
+	async function submitConnect() {
+		saveError = '';
+		await connectAction.run();
+	}
+
+	async function confirmDelete() {
+		await deleteAction.run();
 	}
 
 	function statusVariant(status: IntegrationStatus): BadgeVariant {
@@ -262,11 +268,11 @@
 			{/each}
 
 			<div class="flex justify-end gap-2 pt-2">
-				<Button type="button" variant="outline" onclick={closeConnectDialog} disabled={saving}>
+				<Button type="button" variant="outline" onclick={closeConnectDialog} disabled={connectAction.isLoading}>
 					{m.integrations_cancel()}
 				</Button>
-				<Button type="submit" disabled={saving}>
-					{#if saving}
+				<Button type="submit" disabled={connectAction.isLoading}>
+					{#if connectAction.isLoading}
 						<Spinner size="sm" />
 						{m.integrations_connecting()}
 					{:else}
@@ -285,6 +291,6 @@
 	description={m.integrations_confirmdeletedesc()}
 	cancelLabel={m.integrations_cancel()}
 	confirmLabel={m.integrations_delete()}
-	loading={deleting}
+	loading={deleteAction.isLoading}
 	onConfirm={confirmDelete}
 />

@@ -6,11 +6,18 @@ export interface ResourceOptions {
 	onError?: (err: unknown) => string;
 }
 
+export interface RunOptions {
+	// Skip isLoading + error toggle. For background polling/reconnect refresh
+	// where a spinner flicker would hurt UX.
+	silent?: boolean;
+}
+
 export interface Resource<T> {
 	readonly data: T | null;
 	readonly error: string;
 	readonly isLoading: boolean;
-	run(): Promise<T | undefined>;
+	run(opts?: RunOptions): Promise<T | undefined>;
+	refresh(): Promise<void>;
 	reset(): void;
 	setError(message: string): void;
 }
@@ -22,18 +29,21 @@ export function createResource<T>(fetcher: () => Promise<T>, options: ResourceOp
 	let error = $state('');
 	let isLoading = $state(false);
 
-	async function run(): Promise<T | undefined> {
-		error = '';
-		isLoading = true;
+	async function run(opts?: RunOptions): Promise<T | undefined> {
+		const silent = opts?.silent === true;
+		if (!silent) {
+			error = '';
+			isLoading = true;
+		}
 		try {
 			const result = await fetcher();
 			data = result;
 			return result;
 		} catch (err) {
-			error = onError(err);
+			if (!silent) error = onError(err);
 			return undefined;
 		} finally {
-			isLoading = false;
+			if (!silent) isLoading = false;
 		}
 	}
 
@@ -51,6 +61,10 @@ export function createResource<T>(fetcher: () => Promise<T>, options: ResourceOp
 		void run();
 	}
 
+	async function refresh(): Promise<void> {
+		await run();
+	}
+
 	return {
 		get data() {
 			return data;
@@ -62,6 +76,7 @@ export function createResource<T>(fetcher: () => Promise<T>, options: ResourceOp
 			return isLoading;
 		},
 		run,
+		refresh,
 		reset,
 		setError
 	};

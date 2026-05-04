@@ -53,6 +53,7 @@
 		CallDirection,
 		SEARCH_DEBOUNCE_MS
 	} from '$lib/constants';
+	import { createResource } from '$lib/utils/resource.svelte';
 
 	let { data } = $props();
 
@@ -64,8 +65,6 @@
 	let assistants = $derived(data.assistants);
 	let summary = $derived(data.summary);
 	const assistantById = $derived(new Map(assistants.map((a) => [a.id, a])));
-	let isLoading = $state(false);
-	let isExporting = $state(false);
 	let error = $state('');
 	let showNewCallForm = $state(false);
 	let hangingUpCallId = $state<string | null>(null);
@@ -107,9 +106,7 @@
 
 	// New call form
 	let toNumber = $state('');
-	let selectedAssistantId = $state('');
-	$effect.pre(() => void (selectedAssistantId = data.assistants[0]?.id ?? ''));
-	let isDialing = $state(false);
+	let selectedAssistantId = $derived(data.assistants[0]?.id ?? '');
 	let phoneError = $state('');
 
 	// Check if any filter is active
@@ -139,32 +136,40 @@
 	// Debounced server-side filter fetch
 	let debounceTimer: ReturnType<typeof setTimeout>;
 
-	async function fetchFiltered(resetPage = true) {
-		if (resetPage) currentPage = 1;
-		clearTimeout(debounceTimer);
+	const listFetch = createResource(
+		async () => {
+			abortController?.abort();
+			abortController = new AbortController();
+			const signal = abortController.signal;
 
-		// Cancel any in-flight request
-		abortController?.abort();
-		abortController = new AbortController();
+			await goto(updateUrl(currentPage), { replaceState: true, noScroll: true });
 
-		isLoading = true;
-		await goto(updateUrl(currentPage), { replaceState: true, noScroll: true });
-
-		try {
 			const response = await listCalls({
 				query: { page: currentPage, page_size: pageSize, ...buildFilterParams() },
-				signal: abortController.signal,
+				signal,
 				throwOnError: true
 			});
+			if (signal.aborted) return;
 			calls = response.items;
 			totalCalls = response.total;
 			currentPage = response.page;
-		} catch (err) {
-			if (err instanceof Error && err.name === 'AbortError') return;
-			error = getErrorMessage(err, m.errors_failedtoloadcalls());
-		} finally {
-			isLoading = false;
+		},
+		{
+			onError: (err) => {
+				if (err instanceof Error && err.name === 'AbortError') return '';
+				return getErrorMessage(err, m.errors_failedtoloadcalls());
+			}
 		}
+	);
+
+	$effect(() => {
+		if (listFetch.error) error = listFetch.error;
+	});
+
+	async function fetchFiltered(resetPage = true) {
+		if (resetPage) currentPage = 1;
+		clearTimeout(debounceTimer);
+		await listFetch.run();
 	}
 
 	function handleSearchInput() {
@@ -219,9 +224,8 @@
 		});
 	});
 
-	async function exportToCsv() {
-		isExporting = true;
-		try {
+	const exportAction = createResource(
+		async () => {
 			const allCalls = await collectPaged((p, ps) =>
 				listCalls({ query: { page: p, page_size: ps, ...buildFilterParams() }, throwOnError: true })
 			);
@@ -247,17 +251,24 @@
 			]);
 
 			const csvContent = buildCsv(headers, rows);
-
 			const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
 			downloadBlob(blob, `calls-export-${formatDateISO(new Date())}.csv`);
 			toast.success(m.toasts_callsexported());
-		} catch (err) {
-			if (err instanceof Error && err.name !== 'AbortError') {
-				toast.error(err.message);
+		},
+		{
+			onError: (err) => {
+				if (err instanceof Error && err.name === 'AbortError') return '';
+				return err instanceof Error ? err.message : '';
 			}
-		} finally {
-			isExporting = false;
 		}
+	);
+
+	$effect(() => {
+		if (exportAction.error) toast.error(exportAction.error);
+	});
+
+	function exportToCsv() {
+		void exportAction.run();
 	}
 
 	function clearFilters() {
@@ -267,61 +278,37 @@
 		fetchFiltered();
 	}
 
-	// Navigate to a specific page
 	async function goToPage(targetPage: number) {
 		if (targetPage < 1 || targetPage > totalPages) return;
-
-		// Cancel any in-flight request to prevent race conditions
-		abortController?.abort();
-		abortController = new AbortController();
-
-		isLoading = true;
-		await goto(updateUrl(targetPage), { replaceState: true, noScroll: true });
-
-		try {
-			const response = await listCalls({
-				query: { page: targetPage, page_size: pageSize, ...buildFilterParams() },
-				signal: abortController.signal,
-				throwOnError: true
-			});
-			calls = response.items;
-			totalCalls = response.total;
-			currentPage = response.page;
-		} catch (err) {
-			if (err instanceof Error && err.name === 'AbortError') return;
-			error = getErrorMessage(err, m.errors_failedtoloadcalls());
-		} finally {
-			isLoading = false;
-		}
+		currentPage = targetPage;
+		await listFetch.run();
 	}
 
-	async function handleNewCall(e: SubmitEvent) {
-		e.preventDefault();
-		phoneError = '';
-
-		// Validate phone number format
-		if (!isValidE164(toNumber)) {
-			phoneError = m.calls_form_phonenumberinvalid();
-			return;
-		}
-
-		if (!selectedAssistantId) return;
-
-		isDialing = true;
-
-		try {
+	const dialAction = createResource(
+		async () => {
 			const newCall = await queueDialRequest({
 				body: { called_number: toNumber, assistant_id: selectedAssistantId },
 				throwOnError: true
 			});
 			toast.success(m.toasts_callinitiated());
-			// Redirect to call details to monitor progress
 			await goto(`/dashboard/calls/${newCall.call_id}`);
-		} catch (err) {
-			const errorMessage = getErrorMessage(err, m.errors_failedtoinitiatecall());
-			toast.error(errorMessage);
-			isDialing = false;
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoinitiatecall()) }
+	);
+
+	$effect(() => {
+		if (dialAction.error) toast.error(dialAction.error);
+	});
+
+	async function handleNewCall(e: SubmitEvent) {
+		e.preventDefault();
+		phoneError = '';
+		if (!isValidE164(toNumber)) {
+			phoneError = m.calls_form_phonenumberinvalid();
+			return;
 		}
+		if (!selectedAssistantId) return;
+		await dialAction.run();
 	}
 
 	async function handleHangup(callId: string) {
@@ -380,9 +367,9 @@
 			<p class="text-muted-foreground text-pretty">{m.calls_subtitle()}</p>
 		</div>
 		<div class="flex items-center gap-2">
-			<Button variant="outline" onclick={exportToCsv} disabled={isExporting || totalCalls === 0}>
+			<Button variant="outline" onclick={exportToCsv} disabled={exportAction.isLoading || totalCalls === 0}>
 				<Download class="mr-2 h-4 w-4" />
-				{m.calls_exportcsv()}{isExporting ? '...' : ''}
+				{m.calls_exportcsv()}{exportAction.isLoading ? '...' : ''}
 			</Button>
 			<Button onclick={() => (showNewCallForm = !showNewCallForm)}>
 				{#if showNewCallForm}
@@ -415,7 +402,7 @@
 								placeholder={m.common_phone_placeholder()}
 								bind:value={toNumber}
 								required
-								disabled={isDialing}
+								disabled={dialAction.isLoading}
 								class={phoneError ? 'border-destructive' : ''}
 							/>
 							{#if phoneError}
@@ -427,24 +414,24 @@
 							<Select
 								id="assistant"
 								bind:value={selectedAssistantId}
-								disabled={isDialing}
+								disabled={dialAction.isLoading}
 								options={assistants.map((a) => ({ value: a.id, label: a.name }))}
 							/>
 						</div>
 					</div>
 
-					<Button type="submit" disabled={isDialing || !selectedAssistantId || !toNumber.trim()}>
-						{#if isDialing}
+					<Button type="submit" disabled={dialAction.isLoading || !selectedAssistantId || !toNumber.trim()}>
+						{#if dialAction.isLoading}
 							<Spinner />
 						{/if}
-						{isDialing ? m.calls_calling() : m.calls_startcall()}
+						{dialAction.isLoading ? m.calls_calling() : m.calls_startcall()}
 					</Button>
 				</form>
 			</CardContent>
 		</Card>
 	{/if}
 
-	{#if !isLoading && calls.length > 0}
+	{#if !listFetch.isLoading && calls.length > 0}
 		<!-- Stats Cards -->
 		<div class="grid gap-4 md:grid-cols-5">
 			<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
@@ -474,7 +461,7 @@
 		</div>
 	{/if}
 
-	{#if !isLoading || hasActiveFilters}
+	{#if !listFetch.isLoading || hasActiveFilters}
 		<!-- Filters -->
 		<FilterBar
 			bind:searchValue={searchQuery}
@@ -524,10 +511,10 @@
 		</FilterBar>
 	{/if}
 
-	{#if isLoading}
+	{#if listFetch.isLoading}
 		<!-- Skeleton Loading State -->
 		<div class="grid gap-4 md:grid-cols-5">
-			{#each Array(5) as _, i (i)}
+			{#each Array.from({ length: 5 }) as _, i (i)}
 				<StatCardSkeleton />
 			{/each}
 		</div>
@@ -539,7 +526,7 @@
 		<Card>
 			<div class="p-6">
 				<div class="space-y-4">
-					{#each Array(5) as _, i (i)}
+					{#each Array.from({ length: 5 }) as _, i (i)}
 						<div class="flex items-center justify-between rounded-lg border p-4">
 							<div class="flex items-center gap-4">
 								<div class="skeleton-shimmer h-4 w-4 rounded"></div>
@@ -784,6 +771,13 @@
 		</Card>
 
 		<!-- Pagination Controls -->
-		<Pagination {currentPage} {totalPages} totalItems={totalCalls} {pageSize} {isLoading} onchange={goToPage} />
+		<Pagination
+			{currentPage}
+			{totalPages}
+			totalItems={totalCalls}
+			{pageSize}
+			isLoading={listFetch.isLoading}
+			onchange={goToPage}
+		/>
 	{/if}
 </div>

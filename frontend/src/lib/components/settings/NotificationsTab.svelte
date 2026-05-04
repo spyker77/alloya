@@ -10,6 +10,7 @@
 		EnrollmentStartResponse as NotificationEnrollmentStartResponse
 	} from '$lib/api/generated';
 	import { auth } from '$lib/stores/auth.svelte';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -17,9 +18,24 @@
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Mail, Send, MessageCircle, ExternalLink } from 'lucide-svelte';
 
+	const initialLoad = createResource(
+		async () => {
+			const [catalogRes, bindingsRes] = await Promise.all([
+				listChannelCatalog({ throwOnError: true }),
+				listMyBindings({ throwOnError: true })
+			]);
+			catalog = catalogRes.items;
+			bindings = bindingsRes.items;
+		},
+		{ immediate: true, onError: () => m.settings_notifications_load_failed() }
+	);
+
+	$effect(() => {
+		if (initialLoad.error) toast.error(initialLoad.error);
+	});
+
 	let catalog = $state<NotificationChannelCatalogEntry[]>([]);
 	let bindings = $state<NotificationBinding[]>([]);
-	let isLoading = $state(true);
 	let busyKind = $state<NotificationChannelKind | null>(null);
 	let enrollments = $state<Record<string, NotificationEnrollmentStartResponse>>({});
 
@@ -29,52 +45,27 @@
 		max: 'MAX'
 	};
 
-	$effect(() => {
-		void loadAll();
+	const refreshLoad = createResource(async () => {
+		const res = await listMyBindings({ throwOnError: true });
+		bindings = res.items;
+		for (const b of res.items) {
+			if (b.status === 'active' && enrollments[b.kind]) {
+				delete enrollments[b.kind];
+				enrollments = { ...enrollments };
+			}
+		}
 	});
 
+	// Silent poll while any binding is pending — { silent: true } skips the
+	// isLoading toggle so the UI stays stable.
 	$effect(() => {
 		const hasPending = bindings.some((b) => b.status === 'pending');
 		if (!hasPending) return;
 		const id = setInterval(() => {
-			void refreshBindings();
+			void refreshLoad.run({ silent: true });
 		}, 5000);
 		return () => clearInterval(id);
 	});
-
-	async function loadAll() {
-		isLoading = true;
-		try {
-			const [catalogRes, bindingsRes] = await Promise.all([
-				listChannelCatalog({ throwOnError: true }),
-				listMyBindings({ throwOnError: true })
-			]);
-			catalog = catalogRes.items;
-			bindings = bindingsRes.items;
-		} catch (err) {
-			console.error('Failed to load notification channels:', err);
-			toast.error(m.settings_notifications_load_failed());
-		} finally {
-			isLoading = false;
-		}
-	}
-
-	async function refreshBindings() {
-		try {
-			const res = await listMyBindings({ throwOnError: true });
-			bindings = res.items;
-			// If a kind we were enrolling has flipped to ACTIVE, clear
-			// the deep link so we re-render as a connected row.
-			for (const b of res.items) {
-				if (b.status === 'active' && enrollments[b.kind]) {
-					delete enrollments[b.kind];
-					enrollments = { ...enrollments };
-				}
-			}
-		} catch (err) {
-			console.error('Failed to refresh notification bindings:', err);
-		}
-	}
 
 	function bindingFor(kind: NotificationChannelKind): NotificationBinding | undefined {
 		return bindings.find((b) => b.kind === kind);
@@ -140,7 +131,7 @@
 		try {
 			const result = await startEnrollment({ path: { kind }, throwOnError: true });
 			enrollments = { ...enrollments, [kind]: result };
-			await refreshBindings();
+			await refreshLoad.run({ silent: true });
 		} catch (err) {
 			console.error('Failed to start enrollment:', err);
 			toast.error(m.settings_notifications_enroll_failed());
@@ -155,7 +146,7 @@
 			await disableChannel({ path: { kind }, throwOnError: true });
 			delete enrollments[kind];
 			enrollments = { ...enrollments };
-			await refreshBindings();
+			await refreshLoad.run({ silent: true });
 			toast.success(m.settings_notifications_disabled_toast());
 		} catch (err) {
 			console.error('Failed to disable channel:', err);
@@ -172,7 +163,7 @@
 		<CardDescription>{m.settings_notifications_description()}</CardDescription>
 	</CardHeader>
 	<CardContent>
-		{#if isLoading}
+		{#if initialLoad.isLoading}
 			<div class="flex items-center justify-center py-8">
 				<Spinner size="md" />
 			</div>

@@ -6,6 +6,7 @@
 	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
 	import { toast } from 'svelte-sonner';
 	import { getLiveCalls, sendWhisper } from '$lib/api/generated';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -52,7 +53,7 @@
 	let now = $state(Date.now());
 	let audioListen = $state<AudioListenStore | null>(null);
 	let whisperText = $state('');
-	let isSendingWhisper = $state(false);
+	let pendingWhisperText = $state('');
 
 	const WHISPER_PRESETS = [
 		{
@@ -273,21 +274,27 @@
 		}
 	}
 
-	async function handleSendWhisper(text: string) {
-		if (!selectedCallId || !text.trim() || isSendingWhisper) return;
-		isSendingWhisper = true;
-		try {
+	const whisperAction = createResource(
+		async () => {
+			if (!selectedCallId || !pendingWhisperText.trim()) return;
 			await sendWhisper({
 				path: { call_id: selectedCallId },
-				body: { text: text.trim() },
+				body: { text: pendingWhisperText.trim() },
 				throwOnError: true
 			});
 			whisperText = '';
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtosendwhisper()));
-		} finally {
-			isSendingWhisper = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtosendwhisper()) }
+	);
+
+	$effect(() => {
+		if (whisperAction.error) toast.error(whisperAction.error);
+	});
+
+	function handleSendWhisper(text: string) {
+		if (!text.trim() || whisperAction.isLoading) return;
+		pendingWhisperText = text;
+		void whisperAction.run();
 	}
 
 	async function fetchLiveCallsFromRest() {
@@ -570,7 +577,7 @@
 								{#each WHISPER_PRESETS as preset (preset.key)}
 									<button
 										class="border-border text-muted-foreground hover:bg-muted hover:text-foreground shrink-0 cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-50"
-										disabled={isSendingWhisper}
+										disabled={whisperAction.isLoading}
 										onclick={() => handleSendWhisper(preset.instruction())}
 									>
 										{preset.label()}
@@ -582,7 +589,7 @@
 								<Input
 									bind:value={whisperText}
 									placeholder={m.whisper_placeholder()}
-									disabled={isSendingWhisper}
+									disabled={whisperAction.isLoading}
 									class="flex-1"
 									aria-label={m.whisper_inputlabel()}
 									onkeydown={(e: KeyboardEvent) => {
@@ -595,11 +602,11 @@
 								<Button
 									size="icon"
 									variant="outline"
-									disabled={!whisperText.trim() || isSendingWhisper}
+									disabled={!whisperText.trim() || whisperAction.isLoading}
 									onclick={() => handleSendWhisper(whisperText)}
 									aria-label={m.whisper_send()}
 								>
-									{#if isSendingWhisper}
+									{#if whisperAction.isLoading}
 										<Spinner size="sm" />
 									{:else}
 										<SendHorizontal class="h-4 w-4" />

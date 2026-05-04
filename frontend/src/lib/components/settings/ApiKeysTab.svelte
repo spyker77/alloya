@@ -14,12 +14,10 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { formatDate, getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { Plus, KeyRound, CircleCheck, X } from 'lucide-svelte';
 
-	// API Keys state
 	let apiKeys = $state<ApiKey[]>([]);
-	let isLoadingApiKeys = $state(false);
-	let hasLoadedApiKeys = $state(false);
 	let showCreateApiKey = $state(false);
 	let newApiKeyName = $state('');
 	let newApiKeyExpiry = $state<number | null>(null);
@@ -39,27 +37,17 @@
 		{ value: '365', label: `1 ${m.settings_year()}` }
 	]);
 
-	// Load data on mount
-	$effect(() => {
-		if (!hasLoadedApiKeys && !isLoadingApiKeys) {
-			loadApiKeys();
-		}
-	});
-
-	async function loadApiKeys() {
-		if (isLoadingApiKeys) return;
-		isLoadingApiKeys = true;
-		try {
+	const apiKeysLoad = createResource(
+		async () => {
 			const response = await listApiKeys({ query: { page: 1, page_size: 100 }, throwOnError: true });
 			apiKeys = response.items;
-		} catch (err) {
-			console.error('Failed to load API keys:', err);
-			toast.error(m.errors_loadingdata());
-		} finally {
-			isLoadingApiKeys = false;
-			hasLoadedApiKeys = true;
-		}
-	}
+		},
+		{ immediate: true, onError: () => m.errors_loadingdata() }
+	);
+
+	$effect(() => {
+		if (apiKeysLoad.error) toast.error(apiKeysLoad.error);
+	});
 
 	async function handleCreateApiKey(e: SubmitEvent) {
 		e.preventDefault();
@@ -172,7 +160,7 @@
 			</div>
 		{/if}
 
-		{#if isLoadingApiKeys}
+		{#if apiKeysLoad.isLoading}
 			<div class="flex items-center justify-center py-12">
 				<Spinner size="lg" />
 			</div>

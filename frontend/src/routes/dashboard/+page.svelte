@@ -26,6 +26,7 @@
 	} from '$lib/constants';
 	import { Alert } from '$lib/components/ui/alert';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 	import { Phone, CircleCheck, Clock, CreditCard, Users, CircleAlert, Send, Inbox, AlertTriangle } from 'lucide-svelte';
 
@@ -41,7 +42,6 @@
 	let callsData = $state<AnalyticsCallsResponse | null>(data.callsData);
 	let totalAssistants = $derived(data.totalAssistants);
 	let recentCalls = $derived(data.recentCalls);
-	let isFetching = $state(false);
 	let error = $state('');
 
 	// svelte-ignore state_referenced_locally
@@ -74,31 +74,34 @@
 					: m.dashboard_period_year_label()
 	);
 
-	async function changePeriod(next: DashboardPeriod) {
-		if (next === period || isFetching) return;
-		period = next;
-		isFetching = true;
-		try {
+	const periodFetch = createResource(
+		async () => {
 			const endDate = formatDateISO(new Date());
-			const startDate = formatDateISO(new Date(Date.now() - PERIOD_DAYS[next] * 24 * 60 * 60 * 1000));
+			const startDate = formatDateISO(new Date(Date.now() - PERIOD_DAYS[period] * 24 * 60 * 60 * 1000));
 			const [summaryRes, callsRes] = await Promise.all([
 				getAnalyticsSummary({
 					query: { start_date: startDate, end_date: endDate },
 					throwOnError: true
 				}),
 				getCallsAnalytics({
-					query: { start_date: startDate, end_date: endDate, granularity: PERIOD_GRANULARITY[next] },
+					query: { start_date: startDate, end_date: endDate, granularity: PERIOD_GRANULARITY[period] },
 					throwOnError: true
 				})
 			]);
 			summary = summaryRes;
 			callsData = callsRes;
-		} catch (err) {
-			console.error('Failed to fetch dashboard data:', err);
-			toast.error(m.errors_loadingdata());
-		} finally {
-			isFetching = false;
-		}
+		},
+		{ onError: () => m.errors_loadingdata() }
+	);
+
+	$effect(() => {
+		if (periodFetch.error) toast.error(periodFetch.error);
+	});
+
+	async function changePeriod(next: DashboardPeriod) {
+		if (next === period || periodFetch.isLoading) return;
+		period = next;
+		await periodFetch.run();
 	}
 
 	const errorRate = $derived(

@@ -22,6 +22,7 @@
 	import { KnowledgeDocumentStatus, WebsiteSourceStatus } from '$lib/constants';
 	import { Alert } from '$lib/components/ui/alert';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
+	import { createResource } from '$lib/utils/resource.svelte';
 
 	let { data } = $props();
 
@@ -37,8 +38,7 @@
 	let editingPage = $state<WebsitePageDetail | null>(null);
 	let editContent = $state('');
 	let editIsLocked = $state(false);
-	let isSavingPage = $state(false);
-	let isLoadingPageContent = $state(false);
+	let pendingOpenPageId = $state<string | null>(null);
 
 	// Delete page state
 	let showDeletePageConfirm = $state<string | null>(null);
@@ -130,43 +130,51 @@
 	// Final list for rendering: filter by collapse visibility
 	const visiblePages = $derived(sortedPages.filter(isPageVisible));
 
-	async function handleOpenEditor(page: WebsitePage) {
-		isLoadingPageContent = true;
-		try {
+	const openPageAction = createResource(
+		async () => {
+			if (!pendingOpenPageId) return;
 			const detail = await getPage({
-				path: { source_id: source.id, page_id: page.id },
+				path: { source_id: source.id, page_id: pendingOpenPageId },
 				throwOnError: true
 			});
 			editingPage = detail;
 			editContent = detail.content ?? '';
 			editIsLocked = detail.is_locked;
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoloadpages()));
-		} finally {
-			isLoadingPageContent = false;
-		}
-	}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoloadpages()) }
+	);
 
-	async function handleSavePage() {
-		if (!editingPage) return;
-		isSavingPage = true;
-		try {
+	const savePageAction = createResource(
+		async () => {
+			if (!editingPage) return;
 			const updated = await updatePage({
 				path: { source_id: source.id, page_id: editingPage.id },
 				body: { content: editContent, is_locked: editIsLocked },
 				throwOnError: true
 			});
-			// Update page in the list
 			pages = pages.map((p) =>
 				p.id === updated.id ? { ...p, is_locked: updated.is_locked, status: updated.status } : p
 			);
 			editingPage = null;
 			toast.success(m.toasts_pageupdated());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoupdatepage()));
-		} finally {
-			isSavingPage = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdatepage()) }
+	);
+
+	$effect(() => {
+		if (openPageAction.error) toast.error(openPageAction.error);
+	});
+	$effect(() => {
+		if (savePageAction.error) toast.error(savePageAction.error);
+	});
+
+	function handleOpenEditor(page: WebsitePage) {
+		pendingOpenPageId = page.id;
+		void openPageAction.run();
+	}
+
+	function handleSavePage() {
+		void savePageAction.run();
 	}
 
 	async function handleDeletePage(pageId: string) {
@@ -584,7 +592,7 @@
 	}}
 	class="max-w-2xl"
 >
-	{#if isLoadingPageContent}
+	{#if openPageAction.isLoading}
 		<div class="flex items-center justify-center py-8">
 			<Spinner size="lg" />
 		</div>
@@ -633,8 +641,8 @@
 			<Button variant="outline" onclick={() => (editingPage = null)}>
 				{m.common_cancel()}
 			</Button>
-			<Button onclick={handleSavePage} disabled={isSavingPage}>
-				{#if isSavingPage}
+			<Button onclick={handleSavePage} disabled={savePageAction.isLoading}>
+				{#if savePageAction.isLoading}
 					<Spinner size="sm" class="mr-2" />
 				{/if}
 				{m.common_save()}

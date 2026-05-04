@@ -44,6 +44,7 @@
 		type VoicemailActionType
 	} from '$lib/constants';
 	import { getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 
 	let { data } = $props();
 
@@ -72,7 +73,6 @@
 	let autoRetryEnabled = $state(false);
 	let autoRetryMaxAttempts = $state(3);
 	let autoRetryDelayMinutes = $state(60);
-	let isLoading = $state(false);
 	let selectedRole = $state<AgentRole>('custom');
 	let selectedKnowledgeDocIds = $state<string[]>([]);
 	let selectedWebsiteSourceIds = $state<string[]>([]);
@@ -82,7 +82,6 @@
 
 	// Role-based configuration — initialized from load function
 	let roles = $derived(data.roles);
-	let isLoadingRoles = $state(false);
 
 	let assistantFormRef: AssistantForm;
 
@@ -120,15 +119,8 @@
 		await assistantFormRef.loadIntegrations();
 	});
 
-	async function handleSubmit(e: SubmitEvent) {
-		e.preventDefault();
-
-		const isValid = await assistantFormRef.validate();
-		if (!isValid) return;
-
-		isLoading = true;
-
-		try {
+	const createAction = createResource(
+		async () => {
 			const payload: AssistantCreate = {
 				name,
 				description: description || null,
@@ -179,11 +171,19 @@
 
 			toast.success(m.toasts_assistantcreated());
 			goto('/dashboard/assistants');
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtocreate()));
-		} finally {
-			isLoading = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtocreate()) }
+	);
+
+	$effect(() => {
+		if (createAction.error) toast.error(createAction.error);
+	});
+
+	async function handleSubmit(e: SubmitEvent) {
+		e.preventDefault();
+		const isValid = await assistantFormRef.validate();
+		if (!isValid) return;
+		await createAction.run();
 	}
 </script>
 
@@ -205,62 +205,56 @@
 			<CardDescription>{m.assistants_roles_description()}</CardDescription>
 		</CardHeader>
 		<CardContent>
-			{#if isLoadingRoles}
-				<div class="flex items-center justify-center py-8">
-					<Spinner />
-				</div>
-			{:else}
-				<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-					{#each roles as role (role.role)}
-						<button
-							type="button"
-							onclick={() => applyRole(role)}
-							class="group card-interactive relative flex flex-col items-start rounded-lg border p-4 text-left {selectedRole ===
-							role.role
-								? 'border-primary bg-primary/5 ring-primary/20 ring-2'
-								: 'border-input hover:border-primary/50'}"
+			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+				{#each roles as role (role.role)}
+					<button
+						type="button"
+						onclick={() => applyRole(role)}
+						class="group card-interactive relative flex flex-col items-start rounded-lg border p-4 text-left {selectedRole ===
+						role.role
+							? 'border-primary bg-primary/5 ring-primary/20 ring-2'
+							: 'border-input hover:border-primary/50'}"
+					>
+						<div
+							class="mb-3 flex h-10 w-10 items-center justify-center rounded-lg {selectedRole === role.role
+								? 'bg-primary text-primary-foreground'
+								: 'bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary'}"
 						>
-							<div
-								class="mb-3 flex h-10 w-10 items-center justify-center rounded-lg {selectedRole === role.role
-									? 'bg-primary text-primary-foreground'
-									: 'bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary'}"
-							>
-								{#if role.icon === 'flask-conical' || role.icon === 'flask'}
-									<FlaskConical class="h-5 w-5" />
-								{:else if role.icon === 'trending-up'}
-									<TrendingUp class="h-5 w-5" />
-								{:else if role.icon === 'smile'}
-									<Smile class="h-5 w-5" />
-								{:else if role.icon === 'clipboard-list' || role.icon === 'clipboard'}
-									<ClipboardList class="h-5 w-5" />
-								{:else if role.icon === 'headphones' || role.icon === 'headset'}
-									<Headphones class="h-5 w-5" />
-								{:else if role.icon === 'settings'}
-									<Settings class="h-5 w-5" />
-								{:else if role.icon === 'calendar' || role.icon === 'calendar-check'}
-									<CalendarCheck class="h-5 w-5" />
-								{:else if role.icon === 'bell'}
-									<Bell class="h-5 w-5" />
-								{:else if role.icon === 'shield-check'}
-									<ShieldCheck class="h-5 w-5" />
-								{:else}
-									<Circle class="h-5 w-5" />
-								{/if}
-							</div>
-							<h4 class="font-medium">{dashboardRoleMessages(role.role)?.name()}</h4>
-							<p class="text-muted-foreground mt-1 line-clamp-2 text-sm">
-								{dashboardRoleMessages(role.role)?.description()}
-							</p>
-							<p class="text-muted-foreground/70 mt-2 text-xs">{dashboardRoleMessages(role.role)?.useCase()}</p>
-							{#if selectedRole === role.role}
-								<div class="bg-primary text-primary-foreground absolute top-2 right-2 rounded-full p-1">
-									<Check class="h-3 w-3" strokeWidth={3} />
-								</div>
+							{#if role.icon === 'flask-conical' || role.icon === 'flask'}
+								<FlaskConical class="h-5 w-5" />
+							{:else if role.icon === 'trending-up'}
+								<TrendingUp class="h-5 w-5" />
+							{:else if role.icon === 'smile'}
+								<Smile class="h-5 w-5" />
+							{:else if role.icon === 'clipboard-list' || role.icon === 'clipboard'}
+								<ClipboardList class="h-5 w-5" />
+							{:else if role.icon === 'headphones' || role.icon === 'headset'}
+								<Headphones class="h-5 w-5" />
+							{:else if role.icon === 'settings'}
+								<Settings class="h-5 w-5" />
+							{:else if role.icon === 'calendar' || role.icon === 'calendar-check'}
+								<CalendarCheck class="h-5 w-5" />
+							{:else if role.icon === 'bell'}
+								<Bell class="h-5 w-5" />
+							{:else if role.icon === 'shield-check'}
+								<ShieldCheck class="h-5 w-5" />
+							{:else}
+								<Circle class="h-5 w-5" />
 							{/if}
-						</button>
-					{/each}
-				</div>
-			{/if}
+						</div>
+						<h4 class="font-medium">{dashboardRoleMessages(role.role)?.name()}</h4>
+						<p class="text-muted-foreground mt-1 line-clamp-2 text-sm">
+							{dashboardRoleMessages(role.role)?.description()}
+						</p>
+						<p class="text-muted-foreground/70 mt-2 text-xs">{dashboardRoleMessages(role.role)?.useCase()}</p>
+						{#if selectedRole === role.role}
+							<div class="bg-primary text-primary-foreground absolute top-2 right-2 rounded-full p-1">
+								<Check class="h-3 w-3" strokeWidth={3} />
+							</div>
+						{/if}
+					</button>
+				{/each}
+			</div>
 		</CardContent>
 	</Card>
 
@@ -306,18 +300,20 @@
 			bind:autoRetryDelayMinutes
 			bind:selectedIntegrationConnectionIds
 			selectedRoleKey={selectedRole}
-			disabled={isLoading}
+			disabled={createAction.isLoading}
 			{profileSlot}
 		/>
 
 		<div class="flex gap-4">
-			<Button type="submit" disabled={isLoading}>
-				{#if isLoading}
+			<Button type="submit" disabled={createAction.isLoading}>
+				{#if createAction.isLoading}
 					<Spinner />
 				{/if}
 				{m.assistants_createassistant()}
 			</Button>
-			<Button variant="outline" href="/dashboard/assistants" disabled={isLoading}>{m.common_cancel()}</Button>
+			<Button variant="outline" href="/dashboard/assistants" disabled={createAction.isLoading}
+				>{m.common_cancel()}</Button
+			>
 		</div>
 	</form>
 </div>

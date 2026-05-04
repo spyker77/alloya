@@ -38,7 +38,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent, CardHeader } from '$lib/components/ui/card';
+	import { Card, CardContent } from '$lib/components/ui/card';
 	import { StatCard } from '$lib/components/ui/stat-card';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
@@ -58,6 +58,7 @@
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { getStatusBadgeVariant, CampaignStatus, ScheduleType, type ScheduleTypeType } from '$lib/constants';
+	import { createResource } from '$lib/utils/resource.svelte';
 
 	type Tab = 'config' | 'calls';
 
@@ -72,7 +73,6 @@
 	let callsPage = $state(1);
 	const callsPageSize = 10;
 	const totalCallPages = $derived(Math.ceil(totalCalls / callsPageSize) || 1);
-	let isLoadingCalls = $state(false);
 
 	$effect.pre(() => {
 		campaign = data.campaign;
@@ -129,38 +129,36 @@
 		});
 	});
 
-	async function fetchCalls(page: number) {
-		if (!campaign) return;
-		isLoadingCalls = true;
-		try {
+	let pendingCallsPage = $state(1);
+	const callsLoad = createResource(
+		async () => {
+			if (!campaign) return;
 			const res = await listCampaignCalls({
 				path: { campaign_id: campaign.id },
-				query: { page, page_size: callsPageSize },
+				query: { page: pendingCallsPage, page_size: callsPageSize },
 				throwOnError: true
 			});
 			calls = res.items;
 			totalCalls = res.total;
-			callsPage = page;
-		} catch {
-			toast.error(m.errors_failedtoupdate());
-		} finally {
-			isLoadingCalls = false;
-		}
-	}
+			callsPage = pendingCallsPage;
+		},
+		{ onError: () => m.errors_failedtoupdate() }
+	);
 
-	let isLoading = $state(false);
-	let isSaving = $state(false);
-	let isActioning = $state(false);
-	let isDeleting = $state(false);
-	let isCloning = $state(false);
+	$effect(() => {
+		if (callsLoad.error) toast.error(callsLoad.error);
+	});
+
+	function fetchCalls(page: number) {
+		pendingCallsPage = page;
+		void callsLoad.run();
+	}
 
 	let formRef = $state<CampaignForm>();
 
-	// Confirmation dialog state
 	let showStopDialog = $state(false);
 	let showDeleteDialog = $state(false);
 	let showRerunDialog = $state(false);
-	let isRerunning = $state(false);
 
 	// Editable form state
 	let name = $state('');
@@ -214,15 +212,14 @@
 		});
 	});
 
-	async function handleSubmit(e: SubmitEvent) {
-		e.preventDefault();
-		if (!campaign) return;
+	const onApiError = (err: unknown) => getErrorMessage(err, m.errors_failedtoupdate());
+	const surfaceErr = (msg: string) => {
+		if (msg) toast.error(msg);
+	};
 
-		const isValid = await formRef?.validate();
-		if (!isValid) return;
-
-		isSaving = true;
-		try {
+	const saveAction = createResource(
+		async () => {
+			if (!campaign) return;
 			await updateCampaign({
 				path: { campaign_id: campaign.id },
 				body: {
@@ -235,116 +232,120 @@
 				},
 				throwOnError: true
 			});
-
 			toast.success(m.toasts_campaignupdated());
 			goto('/dashboard/campaigns');
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoupdate()));
-		} finally {
-			isSaving = false;
-		}
-	}
+		},
+		{ onError: onApiError }
+	);
 
-	async function startCampaign() {
-		if (!campaign) return;
-		isActioning = true;
-		try {
+	const startAction = createResource(
+		async () => {
+			if (!campaign) return;
 			await apiStartCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
 			toast.success(m.toasts_campaignstarted());
 			await reloadData();
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoupdate()));
-		} finally {
-			isActioning = false;
-		}
-	}
+		},
+		{ onError: onApiError }
+	);
 
-	async function pauseCampaign() {
-		if (!campaign) return;
-		isActioning = true;
-		try {
+	const pauseAction = createResource(
+		async () => {
+			if (!campaign) return;
 			await apiPauseCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
 			toast.success(m.toasts_campaignpaused());
 			await reloadData();
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoupdate()));
-		} finally {
-			isActioning = false;
-		}
-	}
+		},
+		{ onError: onApiError }
+	);
 
-	function stopCampaign() {
-		if (!campaign) return;
-		showStopDialog = true;
-	}
-
-	async function confirmStopCampaign() {
-		if (!campaign) return;
-		showStopDialog = false;
-		isActioning = true;
-		try {
+	const stopAction = createResource(
+		async () => {
+			if (!campaign) return;
 			await apiStopCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
 			toast.success(m.toasts_campaignstopped());
 			await reloadData();
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoupdate()));
-		} finally {
-			isActioning = false;
-		}
-	}
+		},
+		{ onError: onApiError }
+	);
 
-	function deleteCampaign() {
-		if (!campaign) return;
-		showDeleteDialog = true;
-	}
-
-	async function confirmDeleteCampaign() {
-		if (!campaign) return;
-		showDeleteDialog = false;
-		isDeleting = true;
-		try {
+	const deleteAction = createResource(
+		async () => {
+			if (!campaign) return;
 			await apiDeleteCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
 			toast.success(m.toasts_campaigndeleted());
 			goto('/dashboard/campaigns');
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtodelete()));
-		} finally {
-			isDeleting = false;
-		}
-	}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtodelete()) }
+	);
 
-	async function handleClone() {
-		if (!campaign) return;
-		isCloning = true;
-		try {
+	const cloneAction = createResource(
+		async () => {
+			if (!campaign) return;
 			const cloned = await cloneCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
 			toast.success(m.toasts_campaigncloned());
 			goto(`/dashboard/campaigns/${cloned.id}`);
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoclonecampaign()));
-		} finally {
-			isCloning = false;
-		}
-	}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoclonecampaign()) }
+	);
 
-	function rerunCampaign() {
-		if (!campaign) return;
-		showRerunDialog = true;
-	}
-
-	async function confirmRerunCampaign() {
-		if (!campaign) return;
-		showRerunDialog = false;
-		isRerunning = true;
-		try {
+	const rerunAction = createResource(
+		async () => {
+			if (!campaign) return;
 			await apiRerunCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
 			toast.success(m.toasts_campaignrerun());
 			await reloadData();
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoupdate()));
-		} finally {
-			isRerunning = false;
-		}
+		},
+		{ onError: onApiError }
+	);
+
+	$effect(() => surfaceErr(saveAction.error));
+	$effect(() => surfaceErr(startAction.error));
+	$effect(() => surfaceErr(pauseAction.error));
+	$effect(() => surfaceErr(stopAction.error));
+	$effect(() => surfaceErr(deleteAction.error));
+	$effect(() => surfaceErr(cloneAction.error));
+	$effect(() => surfaceErr(rerunAction.error));
+
+	// Cross-disable for buttons in the action group.
+	const isActioning = $derived(startAction.isLoading || pauseAction.isLoading || stopAction.isLoading);
+
+	async function handleSubmit(e: SubmitEvent) {
+		e.preventDefault();
+		if (!campaign) return;
+		const isValid = await formRef?.validate();
+		if (!isValid) return;
+		await saveAction.run();
+	}
+
+	function startCampaign() {
+		void startAction.run();
+	}
+	function pauseCampaign() {
+		void pauseAction.run();
+	}
+	function stopCampaign() {
+		if (campaign) showStopDialog = true;
+	}
+	function confirmStopCampaign() {
+		showStopDialog = false;
+		void stopAction.run();
+	}
+	function deleteCampaign() {
+		if (campaign) showDeleteDialog = true;
+	}
+	function confirmDeleteCampaign() {
+		showDeleteDialog = false;
+		void deleteAction.run();
+	}
+	function handleClone() {
+		void cloneAction.run();
+	}
+	function rerunCampaign() {
+		if (campaign) showRerunDialog = true;
+	}
+	function confirmRerunCampaign() {
+		showRerunDialog = false;
+		void rerunAction.run();
 	}
 
 	function switchTab(tab: Tab) {
@@ -369,7 +370,7 @@
 		{#snippet actions()}
 			{#if campaign}
 				{#if campaign.status === CampaignStatus.DRAFT || campaign.status === CampaignStatus.PAUSED}
-					<Button onclick={startCampaign} disabled={isActioning || isDeleting || isSaving}>
+					<Button onclick={startCampaign} disabled={isActioning || deleteAction.isLoading || saveAction.isLoading}>
 						{#if isActioning}
 							<Spinner size="sm" class="mr-2" />
 						{:else}
@@ -379,7 +380,11 @@
 					</Button>
 				{/if}
 				{#if campaign.status === CampaignStatus.RUNNING || campaign.status === CampaignStatus.SCHEDULED}
-					<Button variant="outline" onclick={pauseCampaign} disabled={isActioning || isDeleting || isSaving}>
+					<Button
+						variant="outline"
+						onclick={pauseCampaign}
+						disabled={isActioning || deleteAction.isLoading || saveAction.isLoading}
+					>
 						{#if isActioning}
 							<Spinner size="sm" class="mr-2" />
 						{:else}
@@ -389,22 +394,34 @@
 					</Button>
 				{/if}
 				{#if campaign.status !== CampaignStatus.COMPLETED && campaign.status !== CampaignStatus.STOPPED}
-					<Button variant="outline" onclick={stopCampaign} disabled={isActioning || isDeleting || isSaving}>
+					<Button
+						variant="outline"
+						onclick={stopCampaign}
+						disabled={isActioning || deleteAction.isLoading || saveAction.isLoading}
+					>
 						<Square class="mr-2 h-4 w-4" />
 						{m.campaigns_actions_stop()}
 					</Button>
 				{/if}
 				{#if campaign.status === CampaignStatus.COMPLETED || campaign.status === CampaignStatus.STOPPED}
-					<Button variant="outline" onclick={rerunCampaign} disabled={isRerunning || isCloning || isDeleting}>
-						{#if isRerunning}
+					<Button
+						variant="outline"
+						onclick={rerunCampaign}
+						disabled={rerunAction.isLoading || cloneAction.isLoading || deleteAction.isLoading}
+					>
+						{#if rerunAction.isLoading}
 							<Spinner size="sm" class="mr-2" />
 						{:else}
 							<RefreshCw class="mr-2 h-4 w-4" />
 						{/if}
 						{m.campaigns_rerun()}
 					</Button>
-					<Button variant="outline" onclick={handleClone} disabled={isCloning || isRerunning || isDeleting}>
-						{#if isCloning}
+					<Button
+						variant="outline"
+						onclick={handleClone}
+						disabled={cloneAction.isLoading || rerunAction.isLoading || deleteAction.isLoading}
+					>
+						{#if cloneAction.isLoading}
 							<Spinner size="sm" class="mr-2" />
 						{:else}
 							<Copy class="mr-2 h-4 w-4" />
@@ -428,30 +445,7 @@
 
 	<!-- Configuration Tab -->
 	{#if activeTab === 'config'}
-		{#if isLoading}
-			<div class="space-y-6">
-				{#each Array(4) as _, i (i)}
-					<Card>
-						<CardHeader>
-							<div class="skeleton-shimmer h-6 w-32 rounded"></div>
-							<div class="skeleton-shimmer mt-1 h-4 w-48 rounded"></div>
-						</CardHeader>
-						<CardContent class="space-y-4">
-							<div class="grid gap-4 md:grid-cols-2">
-								<div class="space-y-2">
-									<div class="skeleton-shimmer h-4 w-16 rounded"></div>
-									<div class="skeleton-shimmer h-10 w-full rounded"></div>
-								</div>
-								<div class="space-y-2">
-									<div class="skeleton-shimmer h-4 w-20 rounded"></div>
-									<div class="skeleton-shimmer h-10 w-full rounded"></div>
-								</div>
-							</div>
-						</CardContent>
-					</Card>
-				{/each}
-			</div>
-		{:else if campaign}
+		{#if campaign}
 			<form onsubmit={handleSubmit} novalidate class="space-y-6">
 				<!-- Stats Cards -->
 				<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -482,27 +476,35 @@
 					bind:cronExpression
 					bind:callList
 					{assistants}
-					disabled={!canEdit || isSaving}
+					disabled={!canEdit || saveAction.isLoading}
 				/>
 
 				<!-- Actions -->
 				<div class="flex items-center justify-between">
 					<div class="flex gap-4">
 						{#if canEdit}
-							<Button type="submit" disabled={isSaving || isDeleting || isActioning}>
-								{#if isSaving}
+							<Button type="submit" disabled={saveAction.isLoading || deleteAction.isLoading || isActioning}>
+								{#if saveAction.isLoading}
 									<Spinner />
 								{/if}
 								{m.assistants_savechanges()}
 							</Button>
 						{/if}
-						<Button variant="outline" href="/dashboard/campaigns" disabled={isSaving || isDeleting}>
+						<Button
+							variant="outline"
+							href="/dashboard/campaigns"
+							disabled={saveAction.isLoading || deleteAction.isLoading}
+						>
 							{m.common_cancel()}
 						</Button>
 					</div>
 					{#if campaign.status === CampaignStatus.DRAFT || campaign.status === CampaignStatus.COMPLETED || campaign.status === CampaignStatus.STOPPED}
-						<Button variant="destructive" onclick={deleteCampaign} disabled={isSaving || isDeleting || isActioning}>
-							{#if isDeleting}
+						<Button
+							variant="destructive"
+							onclick={deleteCampaign}
+							disabled={saveAction.isLoading || deleteAction.isLoading || isActioning}
+						>
+							{#if deleteAction.isLoading}
 								<Spinner />
 							{/if}
 							{m.common_delete()}
@@ -515,7 +517,7 @@
 
 	<!-- Calls Tab -->
 	{#if activeTab === 'calls'}
-		{#if isLoadingCalls}
+		{#if callsLoad.isLoading}
 			<div class="flex items-center justify-center py-12">
 				<Spinner size="md" />
 			</div>
@@ -662,7 +664,7 @@
 					totalPages={totalCallPages}
 					totalItems={totalCalls}
 					pageSize={callsPageSize}
-					isLoading={isLoadingCalls}
+					isLoading={callsLoad.isLoading}
 					onchange={fetchCalls}
 				/>
 			{/if}
@@ -684,7 +686,7 @@
 	bind:open={showRerunDialog}
 	title={m.campaigns_confirmrerun()}
 	description={m.campaigns_confirmrerundesc()}
-	loading={isRerunning}
+	loading={rerunAction.isLoading}
 	onConfirm={confirmRerunCampaign}
 />
 
@@ -693,6 +695,6 @@
 	bind:open={showDeleteDialog}
 	title={m.campaigns_confirmdelete()}
 	description={m.campaigns_confirmdelete()}
-	loading={isDeleting}
+	loading={deleteAction.isLoading}
 	onConfirm={confirmDeleteCampaign}
 />

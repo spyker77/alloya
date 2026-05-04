@@ -12,6 +12,7 @@
 	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
@@ -77,11 +78,7 @@
 	let assistant: Assistant | null = $state(null);
 	let isLoading = $state(true);
 	let error = $state('');
-	let isDownloading = $state(false);
-	let isDownloadingTranscript = $state(false);
 	let downloadError = $state('');
-	let isHangingUp = $state(false);
-	let isCancelling = $state(false);
 	let isLive = $state(false);
 	let liveDurationSeconds = $state<number | null>(null);
 	let liveCost = $state<number | null>(null);
@@ -108,7 +105,7 @@
 
 	// Whisper state
 	let whisperText = $state('');
-	let isSendingWhisper = $state(false);
+	let pendingWhisperText = $state('');
 
 	const WHISPER_PRESETS = [
 		{
@@ -138,17 +135,27 @@
 		}
 	];
 
-	async function handleSendWhisper(text: string) {
-		if (!call?.id || !text.trim() || isSendingWhisper) return;
-		isSendingWhisper = true;
-		try {
-			await sendWhisper({ path: { call_id: call.id }, body: { text: text.trim() }, throwOnError: true });
+	const whisperAction = createResource(
+		async () => {
+			if (!call?.id || !pendingWhisperText.trim()) return;
+			await sendWhisper({
+				path: { call_id: call.id },
+				body: { text: pendingWhisperText.trim() },
+				throwOnError: true
+			});
 			whisperText = '';
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtosendwhisper()));
-		} finally {
-			isSendingWhisper = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtosendwhisper()) }
+	);
+
+	$effect(() => {
+		if (whisperAction.error) toast.error(whisperAction.error);
+	});
+
+	function handleSendWhisper(text: string) {
+		if (!text.trim() || whisperAction.isLoading) return;
+		pendingWhisperText = text;
+		void whisperAction.run();
 	}
 
 	// Audio ↔ Transcript sync
@@ -404,40 +411,29 @@
 		return callStatusLabel(status);
 	}
 
-	async function handleHangup() {
-		if (!call?.id || isHangingUp) return;
-		isHangingUp = true;
-		try {
+	const hangupAction = createResource(
+		async () => {
+			if (!call?.id) return;
 			await hangupCall({ path: { call_id: call.id }, throwOnError: true });
-			// No toast here — the call_ended WebSocket event will deliver analysis data and show the toast.
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtohangup()));
-		} finally {
-			isHangingUp = false;
-		}
-	}
+			// No toast — the call_ended WebSocket event delivers analysis data and shows the toast.
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtohangup()) }
+	);
 
-	async function handleCancel() {
-		if (!call?.id || isCancelling) return;
-		isCancelling = true;
-		try {
+	const cancelAction = createResource(
+		async () => {
+			if (!call?.id) return;
 			await cancelCall({ path: { call_id: call.id }, throwOnError: true });
 			toast.success(m.toasts_callcancelled());
-			// Refresh from server - backend has already updated the database
 			call = await getCall({ path: { call_id: page.params.id ?? '' }, throwOnError: true });
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtocancelcall()));
-		} finally {
-			isCancelling = false;
-		}
-	}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtocancelcall()) }
+	);
 
-	async function handleDownloadRecording() {
-		if (!call) return;
-		isDownloading = true;
-		downloadError = '';
-
-		try {
+	const downloadAction = createResource(
+		async () => {
+			if (!call) return;
+			downloadError = '';
 			const { url: presignedUrl } = await getCallRecording({
 				path: { call_id: call.id },
 				throwOnError: true
@@ -447,20 +443,14 @@
 			const blob = await recordingResponse.blob();
 			downloadBlob(blob, `call_${call.id}.mp3`);
 			toast.success(m.toasts_recordingdownloaded());
-		} catch (err) {
-			downloadError = getErrorMessage(err, m.errors_failedtodownload());
-		} finally {
-			isDownloading = false;
-		}
-	}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtodownload()) }
+	);
 
-	function handleDownloadTranscript() {
-		if (!call?.messages || !Array.isArray(call.messages) || call.messages.length === 0) return;
+	const downloadTranscriptAction = createResource(
+		async () => {
+			if (!call?.messages || !Array.isArray(call.messages) || call.messages.length === 0) return;
 
-		isDownloadingTranscript = true;
-
-		try {
-			// Format transcript as readable text
 			const lines: string[] = [];
 			lines.push(`${m.calls_details_transcript()}`);
 			lines.push('='.repeat(50));
@@ -473,7 +463,6 @@
 			lines.push('-'.repeat(50));
 			lines.push('');
 
-			// Only include caller and assistant messages in transcript
 			const conversationMessages = call.messages.filter(isConversationMessage);
 			for (const message of conversationMessages) {
 				const speaker = message.speaker === Speaker.CALLER ? m.calls_details_customer() : m.calls_details_aiassistant();
@@ -491,11 +480,35 @@
 			const blob = new Blob([transcriptText], { type: 'text/plain;charset=utf-8' });
 			downloadBlob(blob, `transcript-${call.id.slice(0, 8)}.txt`);
 			toast.success(m.toasts_transcriptdownloaded());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtodownload()));
-		} finally {
-			isDownloadingTranscript = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtodownload()) }
+	);
+
+	$effect(() => {
+		if (hangupAction.error) toast.error(hangupAction.error);
+	});
+	$effect(() => {
+		if (cancelAction.error) toast.error(cancelAction.error);
+	});
+	// downloadAction error goes to local downloadError (Alert pattern, like list-load failures).
+	$effect(() => {
+		if (downloadAction.error) downloadError = downloadAction.error;
+	});
+	$effect(() => {
+		if (downloadTranscriptAction.error) toast.error(downloadTranscriptAction.error);
+	});
+
+	function handleHangup() {
+		void hangupAction.run();
+	}
+	function handleCancel() {
+		void cancelAction.run();
+	}
+	function handleDownloadRecording() {
+		void downloadAction.run();
+	}
+	function handleDownloadTranscript() {
+		void downloadTranscriptAction.run();
 	}
 
 	const isAudioSyncEnabled = $derived.by(() => {
@@ -689,8 +702,8 @@
 	<PageHeader backHref="/dashboard/calls" title={m.calls_calldetails()} description={m.calls_details_callinformation()}>
 		{#snippet actions()}
 			{#if call?.status === CallStatus.COMPLETED}
-				<Button variant="outline" onclick={handleDownloadRecording} disabled={isDownloading}>
-					{#if isDownloading}
+				<Button variant="outline" onclick={handleDownloadRecording} disabled={downloadAction.isLoading}>
+					{#if downloadAction.isLoading}
 						<div class="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"></div>
 					{:else}
 						<Download class="mr-2 h-4 w-4" />
@@ -699,8 +712,8 @@
 				</Button>
 			{/if}
 			{#if call?.status !== CallStatus.PROCESSING && call?.messages && Array.isArray(call.messages) && call.messages.length > 0}
-				<Button variant="outline" onclick={handleDownloadTranscript} disabled={isDownloadingTranscript}>
-					{#if isDownloadingTranscript}
+				<Button variant="outline" onclick={handleDownloadTranscript} disabled={downloadTranscriptAction.isLoading}>
+					{#if downloadTranscriptAction.isLoading}
 						<div class="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"></div>
 					{:else}
 						<FileText class="mr-2 h-4 w-4" />
@@ -723,8 +736,8 @@
 					<Headphones class="mr-2 h-4 w-4 {audioListen?.isListening ? 'animate-pulse' : ''}" />
 					{audioListen?.isListening ? m.calls_details_stoplistening() : m.calls_details_listen()}
 				</Button>
-				<Button variant="destructive" onclick={handleHangup} disabled={isHangingUp}>
-					{#if isHangingUp}
+				<Button variant="destructive" onclick={handleHangup} disabled={hangupAction.isLoading}>
+					{#if hangupAction.isLoading}
 						<Spinner size="sm" class="mr-2" />
 						{m.calls_details_hangingup()}
 					{:else}
@@ -734,8 +747,8 @@
 				</Button>
 			{/if}
 			{#if call?.status === CallStatus.SCHEDULED || call?.status === CallStatus.QUEUED}
-				<Button variant="destructive" onclick={handleCancel} disabled={isCancelling}>
-					{#if isCancelling}
+				<Button variant="destructive" onclick={handleCancel} disabled={cancelAction.isLoading}>
+					{#if cancelAction.isLoading}
 						<Spinner size="sm" class="mr-2" />
 						{m.calls_details_cancelling()}
 					{:else}
@@ -779,12 +792,12 @@
 				<CardContent class="space-y-5">
 					<div class="skeleton-shimmer h-24 rounded-lg"></div>
 					<div class="grid grid-cols-3 gap-4">
-						{#each Array(3) as _, i (i)}
+						{#each Array.from({ length: 3 }) as _, i (i)}
 							<div class="skeleton-shimmer h-20 rounded-lg"></div>
 						{/each}
 					</div>
 					<div class="space-y-3">
-						{#each Array(2) as _, i (i)}
+						{#each Array.from({ length: 2 }) as _, i (i)}
 							<div class="skeleton-shimmer h-8 rounded"></div>
 						{/each}
 					</div>
@@ -797,7 +810,7 @@
 				</CardHeader>
 				<CardContent>
 					<div class="space-y-3">
-						{#each Array(5) as _, i (i)}
+						{#each Array.from({ length: 5 }) as _, i (i)}
 							<div class="flex gap-2">
 								<div class="skeleton-shimmer h-7 w-7 rounded-full"></div>
 								<div class="skeleton-shimmer h-16 flex-1 rounded-2xl"></div>
@@ -1122,7 +1135,7 @@
 										{#each WHISPER_PRESETS as preset (preset.key)}
 											<button
 												class="border-border text-muted-foreground hover:bg-muted hover:text-foreground shrink-0 cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-50"
-												disabled={isSendingWhisper}
+												disabled={whisperAction.isLoading}
 												onclick={() => handleSendWhisper(preset.instruction())}
 											>
 												{preset.label()}
@@ -1134,7 +1147,7 @@
 										<Input
 											bind:value={whisperText}
 											placeholder={m.whisper_placeholder()}
-											disabled={isSendingWhisper}
+											disabled={whisperAction.isLoading}
 											class="flex-1"
 											aria-label={m.whisper_inputlabel()}
 											onkeydown={(e: KeyboardEvent) => {
@@ -1147,11 +1160,11 @@
 										<Button
 											size="icon"
 											variant="outline"
-											disabled={!whisperText.trim() || isSendingWhisper}
+											disabled={!whisperText.trim() || whisperAction.isLoading}
 											onclick={() => handleSendWhisper(whisperText)}
 											aria-label={m.whisper_send()}
 										>
-											{#if isSendingWhisper}
+											{#if whisperAction.isLoading}
 												<Spinner size="sm" />
 											{:else}
 												<SendHorizontal class="h-4 w-4" />

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
 	import { cancelSubscription, getBillingOverview } from '$lib/api/generated';
-	import type { BillingOverviewResponse as BillingOverview } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
@@ -9,6 +8,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { SubscriptionStatus } from '$lib/constants';
 	import { formatDateShort, getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import BalanceCard from './billing/BalanceCard.svelte';
 	import BillingStatusBanner from './billing/BillingStatusBanner.svelte';
 	import ChangePlanDialog from './billing/ChangePlanDialog.svelte';
@@ -18,83 +18,51 @@
 	import PaymentMethodsCard from './billing/PaymentMethodsCard.svelte';
 	import TopupDialog from './billing/TopupDialog.svelte';
 
-	let billingOverview = $state<BillingOverview | null>(null);
-	let isLoadingBilling = $state(false);
-	let hasLoadedBilling = $state(false);
-
-	// Lifted here so both BalanceCard and the status banner trigger the same instance.
-	let showTopupDialog = $state(false);
-
-	let showCancelDialog = $state(false);
-	let isCancelling = $state(false);
-	let cancelMode = $state<'period_end' | 'immediate'>('period_end');
-
-	let showChangePlanDialog = $state(false);
-
-	let subscription = $derived(billingOverview?.subscription ?? null);
-	let plan = $derived(subscription?.plan ?? null);
-	let paymentMethods = $derived(billingOverview?.payment_methods ?? []);
-	let recentPayments = $derived(billingOverview?.recent_payments ?? []);
-	let trialSummary = $derived(billingOverview?.trial ?? null);
-	let hasPaymentMethod = $derived(paymentMethods.length > 0);
-
-	$effect(() => {
-		if (!hasLoadedBilling && !isLoadingBilling) {
-			loadBillingOverview();
-		}
+	const billing = createResource(() => getBillingOverview({ throwOnError: true }), {
+		immediate: true,
+		onError: () => m.errors_loadingdata()
 	});
 
-	async function loadBillingOverview() {
-		if (isLoadingBilling) return;
-		isLoadingBilling = true;
-		try {
-			billingOverview = await getBillingOverview({ throwOnError: true });
-		} catch (err) {
-			console.error('Failed to load billing overview:', err);
-			toast.error(m.errors_loadingdata());
-		} finally {
-			isLoadingBilling = false;
-			hasLoadedBilling = true;
-		}
-	}
+	let showTopupDialog = $state(false);
+	let showCancelDialog = $state(false);
+	let cancelMode = $state<'period_end' | 'immediate'>('period_end');
+	let showChangePlanDialog = $state(false);
 
-	async function handleCancelSubscription() {
-		isCancelling = true;
-		try {
+	let subscription = $derived(billing.data?.subscription ?? null);
+	let plan = $derived(subscription?.plan ?? null);
+	let paymentMethods = $derived(billing.data?.payment_methods ?? []);
+	let recentPayments = $derived(billing.data?.recent_payments ?? []);
+	let trialSummary = $derived(billing.data?.trial ?? null);
+	let hasPaymentMethod = $derived(paymentMethods.length > 0);
+
+	const cancel = createResource(
+		async () => {
 			await cancelSubscription({ body: { immediate: cancelMode === 'immediate' }, throwOnError: true });
 			showCancelDialog = false;
-			hasLoadedBilling = false; // trigger reload
 			toast.success(m.settings_cancelsubscription());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-		} finally {
-			isCancelling = false;
-		}
-	}
+			await billing.refresh();
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
+	);
+
+	$effect(() => {
+		if (cancel.error) toast.error(cancel.error);
+	});
 
 	function openCancelDialog() {
 		cancelMode = 'period_end';
 		showCancelDialog = true;
 	}
-
-	function handleMethodDeleted(methodId: string) {
-		if (billingOverview) {
-			billingOverview = {
-				...billingOverview,
-				payment_methods: billingOverview.payment_methods.filter((pm) => pm.id !== methodId)
-			};
-		}
-	}
 </script>
 
 <div class="space-y-6">
-	<BillingStatusBanner overview={billingOverview} onTopupClick={() => (showTopupDialog = true)} />
+	<BillingStatusBanner overview={billing.data} onTopupClick={() => (showTopupDialog = true)} />
 
 	<CurrentPlanCard
 		{subscription}
 		{plan}
 		{trialSummary}
-		isLoading={isLoadingBilling}
+		isLoading={billing.isLoading}
 		onCancelClick={openCancelDialog}
 		onChangePlanClick={() => (showChangePlanDialog = true)}
 	/>
@@ -102,23 +70,23 @@
 	<BalanceCard
 		{subscription}
 		{hasPaymentMethod}
-		onReload={loadBillingOverview}
+		onReload={billing.refresh}
 		onTopupClick={() => (showTopupDialog = true)}
 	/>
 
 	<PaymentMethodsCard
 		{paymentMethods}
-		isLoading={isLoadingBilling}
-		onDeleted={handleMethodDeleted}
+		isLoading={billing.isLoading}
+		onDeleted={billing.refresh}
 		onAddClick={() => (showTopupDialog = true)}
 	/>
 
-	<PaymentHistoryCard {recentPayments} isLoading={isLoadingBilling} />
+	<PaymentHistoryCard {recentPayments} isLoading={billing.isLoading} />
 
 	<LegalEntityProfileCard />
 </div>
 
-<TopupDialog bind:open={showTopupDialog} onReload={loadBillingOverview} />
+<TopupDialog bind:open={showTopupDialog} onReload={billing.refresh} />
 
 <ChangePlanDialog
 	bind:open={showChangePlanDialog}
@@ -126,7 +94,7 @@
 	currentBillingInterval={subscription?.billing_interval ?? null}
 	currentMonthlyPrice={plan?.monthly_price ?? null}
 	isTrial={subscription?.status === SubscriptionStatus.TRIALING}
-	onChanged={loadBillingOverview}
+	onChanged={billing.refresh}
 />
 
 <!-- Cancel Subscription Dialog -->
@@ -143,7 +111,7 @@
 				]}
 				value={cancelMode}
 				onchange={(id) => (cancelMode = id as 'period_end' | 'immediate')}
-				disabled={isCancelling}
+				disabled={cancel.isLoading}
 			/>
 		</div>
 
@@ -163,11 +131,11 @@
 	</div>
 	{#snippet footer()}
 		<div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
-			<Button variant="outline" onclick={() => (showCancelDialog = false)} disabled={isCancelling}>
+			<Button variant="outline" onclick={() => (showCancelDialog = false)} disabled={cancel.isLoading}>
 				{m.common_cancel()}
 			</Button>
-			<Button variant="destructive" onclick={handleCancelSubscription} disabled={isCancelling}>
-				{#if isCancelling}<Spinner size="sm" class="mr-2" />{/if}
+			<Button variant="destructive" onclick={() => cancel.run()} disabled={cancel.isLoading}>
+				{#if cancel.isLoading}<Spinner size="sm" class="mr-2" />{/if}
 				{m.settings_cancel_confirm_action()}
 			</Button>
 		</div>

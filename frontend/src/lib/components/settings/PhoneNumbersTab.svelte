@@ -41,6 +41,7 @@
 		RotateCcw
 	} from 'lucide-svelte';
 	import { formatDate, getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import ByocSipDialog from './phone-numbers/ByocSipDialog.svelte';
 	import ByocForwardingDialog from './phone-numbers/ByocForwardingDialog.svelte';
 	import ForwardingInstructionsDialog from './phone-numbers/ForwardingInstructionsDialog.svelte';
@@ -48,10 +49,10 @@
 	import RentalDialog from './phone-numbers/RentalDialog.svelte';
 	import { canRetest, diagnosticReason, isTransitioning, sourceLabel } from './phone-numbers/helpers';
 
+	// Phone list itself stays as separate $state so the WebSocket handler
+	// can mutate individual rows without going through createResource.
 	let phoneNumbers = $state<PhoneNumber[]>([]);
 	let assistants = $state<Assistant[]>([]);
-	let isLoadingPhoneNumbers = $state(false);
-	let hasLoadedPhoneNumbers = $state(false);
 
 	let showAddChooser = $state(false);
 	let showByocDialog = $state(false);
@@ -59,31 +60,35 @@
 	let showRentalDialog = $state(false);
 	let forwardingInstructionsFor = $state<PhoneNumber | null>(null);
 
-	// Edit + delete state, unchanged shape from the prior implementation.
 	let showEditPhoneNumber = $state(false);
 	let editingPhoneNumber = $state<PhoneNumber | null>(null);
 	let newPhoneFriendlyName = $state('');
 	let newPhoneAssistantId = $state<string>('');
 	let newPhoneVoiceEnabled = $state(true);
 	let newPhoneSmsEnabled = $state(false);
-	let isUpdatingPhoneNumber = $state(false);
+	// Per-row state — keyed by phone id, can't fit createResource's single boolean.
 	let isDeletingPhoneNumber = $state<string | null>(null);
 	let showDeletePhoneConfirm = $state<string | null>(null);
-
-	// Per-row "checking SIP" spinner. Keyed by phone id so multiple rows
-	// can be tested in parallel without blocking each other in the UI.
 	let testingPhoneIds = $state<Set<string>>(new Set());
 	let retryingPhoneIds = $state<Set<string>>(new Set());
 
-	// SIP password rotation dialog state.
 	let showRotatePasswordFor = $state<PhoneNumber | null>(null);
 	let rotatePasswordValue = $state('');
-	let isRotatingPassword = $state(false);
+
+	const phonesLoad = createResource(
+		async () => {
+			const [phoneResponse, assistantsData] = await Promise.all([
+				listPhoneNumbers({ throwOnError: true }),
+				collectPaged((p, ps) => listAssistants({ query: { page: p, page_size: ps }, throwOnError: true }))
+			]);
+			phoneNumbers = phoneResponse.items;
+			assistants = assistantsData;
+		},
+		{ immediate: true, onError: () => m.errors_loadingdata() }
+	);
 
 	$effect(() => {
-		if (!hasLoadedPhoneNumbers && !isLoadingPhoneNumbers) {
-			loadPhoneNumbers();
-		}
+		if (phonesLoad.error) toast.error(phonesLoad.error);
 	});
 
 	onMount(() => {
@@ -94,25 +99,6 @@
 		});
 		return off;
 	});
-
-	async function loadPhoneNumbers() {
-		if (isLoadingPhoneNumbers) return;
-		isLoadingPhoneNumbers = true;
-		try {
-			const [phoneResponse, assistantsData] = await Promise.all([
-				listPhoneNumbers({ throwOnError: true }),
-				collectPaged((p, ps) => listAssistants({ query: { page: p, page_size: ps }, throwOnError: true }))
-			]);
-			phoneNumbers = phoneResponse.items;
-			assistants = assistantsData;
-		} catch (err) {
-			console.error('Failed to load phone numbers:', err);
-			toast.error(m.errors_loadingdata());
-		} finally {
-			isLoadingPhoneNumbers = false;
-			hasLoadedPhoneNumbers = true;
-		}
-	}
 
 	function resetPhoneNumberForm() {
 		newPhoneFriendlyName = '';
@@ -151,12 +137,9 @@
 		showEditPhoneNumber = true;
 	}
 
-	async function handleUpdatePhoneNumber(e: Event) {
-		e.preventDefault();
-		if (!editingPhoneNumber || isUpdatingPhoneNumber) return;
-
-		isUpdatingPhoneNumber = true;
-		try {
+	const updateAction = createResource(
+		async () => {
+			if (!editingPhoneNumber) return;
 			const data: PhoneNumberUpdate = {
 				friendly_name: newPhoneFriendlyName || undefined,
 				assistant_id: newPhoneAssistantId || null,
@@ -172,11 +155,17 @@
 			editingPhoneNumber = null;
 			resetPhoneNumberForm();
 			toast.success(m.toasts_phonenumberupdated());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoupdatephonenumber()));
-		} finally {
-			isUpdatingPhoneNumber = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdatephonenumber()) }
+	);
+
+	$effect(() => {
+		if (updateAction.error) toast.error(updateAction.error);
+	});
+
+	async function handleUpdatePhoneNumber(e: Event) {
+		e.preventDefault();
+		await updateAction.run();
 	}
 
 	async function handleDeletePhoneNumber(phoneId: string) {
@@ -250,13 +239,10 @@
 		rotatePasswordValue = '';
 	}
 
-	async function handleRotatePassword(e: Event) {
-		e.preventDefault();
-		const phone = showRotatePasswordFor;
-		if (!phone || isRotatingPassword) return;
-
-		isRotatingPassword = true;
-		try {
+	const rotateAction = createResource(
+		async () => {
+			const phone = showRotatePasswordFor;
+			if (!phone) return;
 			const refreshed = await rotateSipPassword({
 				path: { phone_number_id: phone.id },
 				body: { sip_password: rotatePasswordValue },
@@ -269,15 +255,20 @@
 				showRotatePasswordFor = null;
 				rotatePasswordValue = '';
 			} else if (refreshed.status === 'failed') {
-				// Stay on the dialog so the customer sees the diagnostic and
-				// can correct the password without re-opening.
+				// Stay on the dialog so the customer sees the diagnostic.
 				toast.error(diagnosticReason(refreshed) ?? m.toasts_sipattachfailed_title());
 			}
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoupdate()));
-		} finally {
-			isRotatingPassword = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdate()) }
+	);
+
+	$effect(() => {
+		if (rotateAction.error) toast.error(rotateAction.error);
+	});
+
+	async function handleRotatePassword(e: Event) {
+		e.preventDefault();
+		await rotateAction.run();
 	}
 
 	function getAssistantName(assistantId: string | null): string {
@@ -306,7 +297,7 @@
 		</Button>
 	</CardHeader>
 	<CardContent>
-		{#if isLoadingPhoneNumbers}
+		{#if phonesLoad.isLoading}
 			<div class="flex items-center justify-center py-12">
 				<Spinner size="lg" />
 			</div>
@@ -708,7 +699,7 @@
 						id="editFriendlyName"
 						bind:value={newPhoneFriendlyName}
 						placeholder={m.settings_friendlynameplaceholder()}
-						disabled={isUpdatingPhoneNumber}
+						disabled={updateAction.isLoading}
 					/>
 				</div>
 				<div class="space-y-2">
@@ -716,7 +707,7 @@
 					<Select
 						id="editAssistantId"
 						bind:value={newPhoneAssistantId}
-						disabled={isUpdatingPhoneNumber}
+						disabled={updateAction.isLoading}
 						placeholder={m.settings_noassistant()}
 						options={[
 							{ value: '', label: m.settings_noassistant() },
@@ -737,14 +728,14 @@
 							<span class="text-sm font-medium">{m.settings_voicecalls()}</span>
 							<p class="text-muted-foreground text-xs">{m.settings_voicecallshint()}</p>
 						</div>
-						<Switch bind:checked={newPhoneVoiceEnabled} disabled={isUpdatingPhoneNumber} />
+						<Switch bind:checked={newPhoneVoiceEnabled} disabled={updateAction.isLoading} />
 					</div>
 					<div class="flex items-center justify-between">
 						<div>
 							<span class="text-sm font-medium">{m.settings_smsmessages()}</span>
 							<p class="text-muted-foreground text-xs">{m.settings_smsmessageshint()}</p>
 						</div>
-						<Switch bind:checked={newPhoneSmsEnabled} disabled={isUpdatingPhoneNumber} />
+						<Switch bind:checked={newPhoneSmsEnabled} disabled={updateAction.isLoading} />
 					</div>
 				</div>
 			</div>
@@ -758,12 +749,12 @@
 						editingPhoneNumber = null;
 						resetPhoneNumberForm();
 					}}
-					disabled={isUpdatingPhoneNumber}
+					disabled={updateAction.isLoading}
 				>
 					{m.common_cancel()}
 				</Button>
-				<Button type="submit" disabled={isUpdatingPhoneNumber}>
-					{#if isUpdatingPhoneNumber}
+				<Button type="submit" disabled={updateAction.isLoading}>
+					{#if updateAction.isLoading}
 						<Spinner size="sm" class="mr-2" />
 					{/if}
 					{m.common_save()}
@@ -778,7 +769,7 @@
 	open={showRotatePasswordFor !== null}
 	title={m.settings_phonebyoc_rotate_password()}
 	onOpenChange={(open) => {
-		if (!open && !isRotatingPassword) {
+		if (!open && !rotateAction.isLoading) {
 			showRotatePasswordFor = null;
 			rotatePasswordValue = '';
 		}
@@ -801,7 +792,7 @@
 					autocomplete="new-password"
 					bind:value={rotatePasswordValue}
 					placeholder={m.settings_phonebyoc_passwordplaceholder()}
-					disabled={isRotatingPassword}
+					disabled={rotateAction.isLoading}
 				/>
 				<p class="text-muted-foreground text-xs">{m.settings_phonebyoc_rotate_password_hint()}</p>
 			</div>
@@ -814,12 +805,12 @@
 						showRotatePasswordFor = null;
 						rotatePasswordValue = '';
 					}}
-					disabled={isRotatingPassword}
+					disabled={rotateAction.isLoading}
 				>
 					{m.common_cancel()}
 				</Button>
-				<Button type="submit" disabled={isRotatingPassword}>
-					{#if isRotatingPassword}
+				<Button type="submit" disabled={rotateAction.isLoading}>
+					{#if rotateAction.isLoading}
 						<Spinner size="sm" class="mr-2" />
 						{m.settings_phonebyoc_rotating_password()}
 					{:else}

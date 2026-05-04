@@ -133,7 +133,9 @@
 	<meta property="og:site_name" content="аллоя" />
 	<meta property="og:url" content={canonicalUrl} />
 
-	<!-- Pre-render same-origin links on hover/touch (Chrome+Edge; older browsers ignore). -->
+	<!-- Pre-render same-origin links on hover/touch (Chrome+Edge; older browsers ignore).
+	     Content is hardcoded JSON.stringify of a static object — no user input. -->
+	<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 	{@html `<script type="speculationrules">${JSON.stringify({
 		prerender: [{ where: { href_matches: '/*' }, eagerness: 'moderate' }]
 	})}</` + `script>`}

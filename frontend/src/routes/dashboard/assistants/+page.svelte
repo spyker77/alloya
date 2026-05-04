@@ -34,6 +34,7 @@
 		type SortDirection
 	} from '$lib/utils';
 	import { VOICES, SEARCH_DEBOUNCE_MS } from '$lib/constants';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import {
 		Plus,
 		Trophy,
@@ -50,7 +51,6 @@
 	let { data } = $props();
 
 	let assistants: Assistant[] = $state([]);
-	let isLoading = $state(false);
 	let error = $state('');
 	let leaderboard = $derived(data.leaderboard);
 	let leaderboardLoading = $state(false);
@@ -156,37 +156,44 @@
 		return url.toString();
 	}
 
-	async function fetchFiltered(resetPage = true) {
-		if (resetPage) currentPage = 1;
-		clearTimeout(debounceTimer);
+	const listFetch = createResource(
+		async () => {
+			abortController?.abort();
+			abortController = new AbortController();
+			const signal = abortController.signal;
 
-		// Cancel any in-flight request
-		abortController?.abort();
-		abortController = new AbortController();
+			await goto(updateUrl(currentPage), { replaceState: true, noScroll: true });
 
-		isLoading = true;
-
-		await goto(updateUrl(currentPage), { replaceState: true, noScroll: true });
-
-		try {
 			const [response, analytics] = await Promise.all([
 				listAssistants({
 					query: { page: currentPage, page_size: pageSize, ...buildFilterParams() },
-					signal: abortController.signal,
+					signal,
 					throwOnError: true
 				}),
 				getAssistantsAnalytics({ throwOnError: true })
 			]);
+			if (signal.aborted) return;
 			assistants = response.items;
 			totalAssistants = response.total;
 			currentPage = response.page;
 			assistantsAnalytics = analytics;
-		} catch (err) {
-			if (err instanceof Error && err.name === 'AbortError') return;
-			error = getErrorMessage(err, m.errors_failedtoloadassistants());
-		} finally {
-			isLoading = false;
+		},
+		{
+			onError: (err) => {
+				if (err instanceof Error && err.name === 'AbortError') return '';
+				return getErrorMessage(err, m.errors_failedtoloadassistants());
+			}
 		}
+	);
+
+	$effect(() => {
+		if (listFetch.error) error = listFetch.error;
+	});
+
+	async function fetchFiltered(resetPage = true) {
+		if (resetPage) currentPage = 1;
+		clearTimeout(debounceTimer);
+		await listFetch.run();
 	}
 
 	function handleSearchInput() {
@@ -206,34 +213,8 @@
 
 	async function goToPage(targetPage: number) {
 		if (targetPage < 1 || targetPage > totalPages) return;
-
-		// Cancel any in-flight request to prevent race conditions
-		abortController?.abort();
-		abortController = new AbortController();
-
-		isLoading = true;
-
-		await goto(updateUrl(targetPage), { replaceState: true, noScroll: true });
-
-		try {
-			const [response, analytics] = await Promise.all([
-				listAssistants({
-					query: { page: targetPage, page_size: pageSize, ...buildFilterParams() },
-					signal: abortController.signal,
-					throwOnError: true
-				}),
-				getAssistantsAnalytics({ throwOnError: true })
-			]);
-			assistants = response.items;
-			totalAssistants = response.total;
-			currentPage = response.page;
-			assistantsAnalytics = analytics;
-		} catch (err) {
-			if (err instanceof Error && err.name === 'AbortError') return;
-			error = getErrorMessage(err, m.errors_failedtoloadassistants());
-		} finally {
-			isLoading = false;
-		}
+		currentPage = targetPage;
+		await listFetch.run();
 	}
 
 	onMount(() => {
@@ -277,11 +258,11 @@
 		</a>
 	{/snippet}
 
-	{#if !isLoading && assistants.length > 0}
+	{#if !listFetch.isLoading && assistants.length > 0}
 		<!-- Performance Stats -->
 		{#if leaderboardLoading}
 			<div class="grid gap-4 md:grid-cols-5">
-				{#each Array(5) as _, i (i)}
+				{#each Array.from({ length: 5 }) as _, i (i)}
 					<StatCardSkeleton />
 				{/each}
 			</div>
@@ -380,7 +361,7 @@
 		{/if}
 	{/if}
 
-	{#if !isLoading || hasActiveFilters}
+	{#if !listFetch.isLoading || hasActiveFilters}
 		<!-- Filters -->
 		<FilterBar
 			bind:searchValue={searchQuery}
@@ -407,10 +388,10 @@
 		</FilterBar>
 	{/if}
 
-	{#if isLoading}
+	{#if listFetch.isLoading}
 		<!-- Skeleton Loading State -->
 		<div class="grid gap-4 md:grid-cols-3">
-			{#each Array(3) as _, i (i)}
+			{#each Array.from({ length: 3 }) as _, i (i)}
 				<Card>
 					<CardContent class="pt-6">
 						<div class="skeleton-shimmer mb-1 h-8 w-16 rounded"></div>
@@ -427,7 +408,7 @@
 		<Card>
 			<div class="p-6">
 				<div class="space-y-4">
-					{#each Array(5) as _, i (i)}
+					{#each Array.from({ length: 5 }) as _, i (i)}
 						<div class="bg-muted/30 flex items-center justify-between rounded-xl p-4">
 							<div class="flex items-center gap-4">
 								<div class="skeleton-shimmer h-5 w-32 rounded"></div>
@@ -613,6 +594,13 @@
 			</div>
 		</Card>
 
-		<Pagination {currentPage} {totalPages} totalItems={totalAssistants} {pageSize} {isLoading} onchange={goToPage} />
+		<Pagination
+			{currentPage}
+			{totalPages}
+			totalItems={totalAssistants}
+			{pageSize}
+			isLoading={listFetch.isLoading}
+			onchange={goToPage}
+		/>
 	{/if}
 </div>

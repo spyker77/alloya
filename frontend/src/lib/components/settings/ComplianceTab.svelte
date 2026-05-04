@@ -6,6 +6,7 @@
 		ErasureResponse as ComplianceErasureResponse
 	} from '$lib/api/generated';
 	import { cn, downloadBlob, formatDateISO, getErrorMessage, isValidE164 } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -17,12 +18,8 @@
 	import { Alert } from '$lib/components/ui/alert';
 	import { Download, Trash2 } from 'lucide-svelte';
 
-	// State
 	let phoneNumber = $state('');
 	let phoneError = $state('');
-	let isExporting = $state(false);
-	let isErasing = $state(false);
-	let isSearching = $state(false);
 	let exportResult = $state<ComplianceExportResponse | null>(null);
 	let erasureResult = $state<ComplianceErasureResponse | null>(null);
 	let showEraseDialog = $state(false);
@@ -38,31 +35,55 @@
 		return true;
 	}
 
-	async function handleExport() {
-		if (!validatePhone()) return;
-		isExporting = true;
-		exportResult = null;
-
-		try {
-			const result = await exportDataByPhone({
-				query: { phone_number: phoneNumber.trim() },
-				throwOnError: true
-			});
+	const exportAction = createResource(
+		async () => {
+			const result = await exportDataByPhone({ query: { phone_number: phoneNumber.trim() }, throwOnError: true });
 			exportResult = result;
-
 			if (result.total_calls === 0) {
 				toast.info(m.settings_compliance_nodatafound());
 			} else {
-				// Trigger download as JSON file.
 				const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
 				downloadBlob(blob, `data-export-${phoneNumber.trim().replace(/\+/g, '')}-${formatDateISO(new Date())}.json`);
 				toast.success(m.settings_compliance_exportcomplete({ count: result.total_calls }));
 			}
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.settings_compliance_exporterror()));
-		} finally {
-			isExporting = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.settings_compliance_exporterror()) }
+	);
+
+	const searchAction = createResource(
+		async () => {
+			exportResult = null;
+			erasureResult = null;
+			const result = await exportDataByPhone({ query: { phone_number: phoneNumber.trim() }, throwOnError: true });
+			exportResult = result;
+			if (result.total_calls === 0) {
+				toast.info(m.settings_compliance_nodatafound());
+			}
+		},
+		{ onError: (err) => getErrorMessage(err, m.settings_compliance_searcherror()) }
+	);
+
+	const eraseAction = createResource(
+		async () => {
+			const result = await eraseDataByPhone({ body: { phone_number: phoneNumber.trim() }, throwOnError: true });
+			erasureResult = result;
+			showEraseDialog = false;
+			toast.success(m.settings_compliance_erasecomplete({ count: result.calls_deleted }));
+		},
+		{ onError: (err) => getErrorMessage(err, m.settings_compliance_eraseerror()) }
+	);
+
+	const surfaceErr = (msg: string) => {
+		if (msg) toast.error(msg);
+	};
+	$effect(() => surfaceErr(exportAction.error));
+	$effect(() => surfaceErr(searchAction.error));
+	$effect(() => surfaceErr(eraseAction.error));
+
+	async function handleExport() {
+		if (!validatePhone()) return;
+		exportResult = null;
+		await exportAction.run();
 	}
 
 	function handleEraseRequest() {
@@ -73,44 +94,13 @@
 
 	async function confirmErase() {
 		if (eraseConfirmPhone !== phoneNumber.trim()) return;
-		isErasing = true;
 		erasureResult = null;
-
-		try {
-			const result = await eraseDataByPhone({
-				body: { phone_number: phoneNumber.trim() },
-				throwOnError: true
-			});
-			erasureResult = result;
-			showEraseDialog = false;
-			toast.success(m.settings_compliance_erasecomplete({ count: result.calls_deleted }));
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.settings_compliance_eraseerror()));
-		} finally {
-			isErasing = false;
-		}
+		await eraseAction.run();
 	}
 
 	async function handleSearch() {
 		if (!validatePhone()) return;
-		isSearching = true;
-		exportResult = null;
-		erasureResult = null;
-
-		try {
-			const result = await exportDataByPhone({
-				query: { phone_number: phoneNumber.trim() },
-				throwOnError: true
-			});
-			exportResult = result;
-			if (result.total_calls === 0) {
-				toast.info(m.settings_compliance_nodatafound());
-			}
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.settings_compliance_searcherror()));
-		} finally {
-			isSearching = false;
-		}
+		await searchAction.run();
 	}
 </script>
 
@@ -135,8 +125,8 @@
 							class={cn(phoneError && 'border-destructive')}
 							aria-describedby={phoneError ? 'phone-error' : undefined}
 						/>
-						<Button variant="outline" onclick={handleSearch} disabled={isSearching || !phoneNumber.trim()}>
-							{#if isSearching}
+						<Button variant="outline" onclick={handleSearch} disabled={searchAction.isLoading || !phoneNumber.trim()}>
+							{#if searchAction.isLoading}
 								<Spinner size="sm" class="mr-2" />
 							{/if}
 							{m.settings_compliance_search()}
@@ -178,8 +168,13 @@
 						<h4 class="font-medium">{m.settings_compliance_exporttitle()}</h4>
 					</div>
 					<p class="text-muted-foreground text-sm">{m.settings_compliance_exportdesc()}</p>
-					<Button variant="outline" onclick={handleExport} disabled={isExporting || !phoneNumber.trim()} class="w-full">
-						{#if isExporting}
+					<Button
+						variant="outline"
+						onclick={handleExport}
+						disabled={exportAction.isLoading || !phoneNumber.trim()}
+						class="w-full"
+					>
+						{#if exportAction.isLoading}
 							<Spinner size="sm" class="mr-2" />
 						{/if}
 						{m.settings_compliance_exportbutton()}
@@ -196,10 +191,10 @@
 					<Button
 						variant="destructive"
 						onclick={handleEraseRequest}
-						disabled={isErasing || !phoneNumber.trim()}
+						disabled={eraseAction.isLoading || !phoneNumber.trim()}
 						class="w-full"
 					>
-						{#if isErasing}
+						{#if eraseAction.isLoading}
 							<Spinner size="sm" class="mr-2" />
 						{/if}
 						{m.settings_compliance_erasebutton()}
@@ -244,9 +239,9 @@
 			<Button
 				variant="destructive"
 				onclick={confirmErase}
-				disabled={eraseConfirmPhone !== phoneNumber.trim() || isErasing}
+				disabled={eraseConfirmPhone !== phoneNumber.trim() || eraseAction.isLoading}
 			>
-				{#if isErasing}
+				{#if eraseAction.isLoading}
 					<Spinner size="sm" class="mr-2" />
 				{/if}
 				{m.settings_compliance_confirmerase()}

@@ -27,6 +27,7 @@
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { formatDate, getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { Users, UserPlus, Plus, Check, Copy } from 'lucide-svelte';
 
 	// Props
@@ -51,8 +52,7 @@
 
 	// Members state
 	let members = $state<WorkspaceMember[]>([]);
-	let isLoadingMembers = $state(false);
-	let hasLoadedMembers = $state(false);
+	// Per-row action — keyed by member id, so stays ad-hoc rather than createResource.
 	let memberActionInProgress = $state<string | null>(null);
 
 	// Remove member confirmation dialog state
@@ -62,14 +62,11 @@
 
 	// Invites state
 	let invites = $state<WorkspaceInvite[]>([]);
-	let isLoadingInvites = $state(false);
-	let hasLoadedInvites = $state(false);
 	let showCreateInvite = $state(false);
 	let newInviteRole = $state<WorkspaceRole>('member');
 	let newInviteExpiry = $state(7);
 	let newInviteMaxUses = $state<number | null>(null);
 	let newInviteEmail = $state('');
-	let isCreatingInvite = $state(false);
 	let inviteActionInProgress = $state<string | null>(null);
 	let lastCreatedInviteCode = $state<string | null>(null);
 
@@ -91,42 +88,35 @@
 		{ value: '30', label: `30 ${m.time_days()}` }
 	]);
 
-	// Load data based on active section
+	const membersLoad = createResource(
+		async () => {
+			members = await listWorkspaceMembers({ throwOnError: true });
+		},
+		{ onError: () => m.errors_loadingdata() }
+	);
+
+	const invitesLoad = createResource(
+		async () => {
+			invites = await listInvites({ throwOnError: true });
+		},
+		{ onError: () => m.errors_loadingdata() }
+	);
+
+	// Lazy-load each section's data the first time it's selected.
 	$effect(() => {
-		if (activeTeamSection === 'members' && !hasLoadedMembers && !isLoadingMembers) {
-			loadMembers();
-		} else if (activeTeamSection === 'invites' && !hasLoadedInvites && !isLoadingInvites) {
-			loadInvites();
+		if (activeTeamSection === 'members' && membersLoad.data === null && !membersLoad.isLoading) {
+			void membersLoad.run();
+		} else if (activeTeamSection === 'invites' && invitesLoad.data === null && !invitesLoad.isLoading) {
+			void invitesLoad.run();
 		}
 	});
 
-	async function loadMembers() {
-		if (isLoadingMembers) return;
-		isLoadingMembers = true;
-		try {
-			members = await listWorkspaceMembers({ throwOnError: true });
-		} catch (err) {
-			console.error('Failed to load members:', err);
-			toast.error(m.errors_loadingdata());
-		} finally {
-			isLoadingMembers = false;
-			hasLoadedMembers = true;
-		}
-	}
-
-	async function loadInvites() {
-		if (isLoadingInvites) return;
-		isLoadingInvites = true;
-		try {
-			invites = await listInvites({ throwOnError: true });
-		} catch (err) {
-			console.error('Failed to load invites:', err);
-			toast.error(m.errors_loadingdata());
-		} finally {
-			isLoadingInvites = false;
-			hasLoadedInvites = true;
-		}
-	}
+	$effect(() => {
+		if (membersLoad.error) toast.error(membersLoad.error);
+	});
+	$effect(() => {
+		if (invitesLoad.error) toast.error(invitesLoad.error);
+	});
 
 	async function handleUpdateMemberRole(memberId: string, newRole: WorkspaceRole) {
 		memberActionInProgress = memberId;
@@ -136,7 +126,7 @@
 				body: { role: newRole },
 				throwOnError: true
 			});
-			await loadMembers();
+			await membersLoad.refresh();
 			toast.success(m.settings_memberroleupdated());
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_generic()));
@@ -160,7 +150,7 @@
 		memberActionInProgress = memberId;
 		try {
 			await removeMember({ path: { user_id: memberId }, throwOnError: true });
-			await loadMembers();
+			await membersLoad.refresh();
 			toast.success(m.settings_memberremoved());
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_generic()));
@@ -169,11 +159,8 @@
 		}
 	}
 
-	async function handleCreateInvite(e: SubmitEvent) {
-		e.preventDefault();
-		isCreatingInvite = true;
-
-		try {
+	const createInviteAction = createResource(
+		async () => {
 			const emailToSend = newInviteEmail.trim() || null;
 			const invite = await createInvite({
 				body: {
@@ -187,23 +174,27 @@
 			invites = [...invites, invite];
 			lastCreatedInviteCode = invite.code;
 
-			// Reset form
 			newInviteRole = 'member';
 			newInviteExpiry = 7;
 			newInviteMaxUses = null;
 			newInviteEmail = '';
 
-			// Show appropriate success message
 			if (emailToSend) {
 				toast.success(m.settings_invitesenttoemail({ email: emailToSend }));
 			} else {
 				toast.success(m.settings_invitecreated());
 			}
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-		} finally {
-			isCreatingInvite = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
+	);
+
+	$effect(() => {
+		if (createInviteAction.error) toast.error(createInviteAction.error);
+	});
+
+	async function handleCreateInvite(e: SubmitEvent) {
+		e.preventDefault();
+		await createInviteAction.run();
 	}
 
 	async function handleDeleteInvite(inviteId: string) {
@@ -257,7 +248,7 @@
 				<CardDescription>{m.settings_teammembersdesc({ count: members.length })}</CardDescription>
 			</CardHeader>
 			<CardContent>
-				{#if isLoadingMembers}
+				{#if membersLoad.isLoading}
 					<div class="flex items-center justify-center py-12">
 						<Spinner size="lg" />
 					</div>
@@ -384,7 +375,7 @@
 				</Button>
 			</CardHeader>
 			<CardContent>
-				{#if isLoadingInvites}
+				{#if invitesLoad.isLoading}
 					<div class="flex items-center justify-center py-12">
 						<Spinner size="lg" />
 					</div>
@@ -514,7 +505,7 @@
 							type="email"
 							bind:value={newInviteEmail}
 							placeholder={m.settings_inviteemailplaceholder()}
-							disabled={isCreatingInvite}
+							disabled={createInviteAction.isLoading}
 						/>
 						<p class="text-muted-foreground text-sm">{m.settings_inviteemaildesc()}</p>
 					</div>
@@ -526,7 +517,7 @@
 							id="inviteRole"
 							bind:value={newInviteRole}
 							options={inviteRoleOptions}
-							disabled={isCreatingInvite}
+							disabled={createInviteAction.isLoading}
 						/>
 					</div>
 
@@ -538,7 +529,7 @@
 									id="inviteExpiry"
 									value={String(newInviteExpiry)}
 									options={inviteExpiryOptions}
-									disabled={isCreatingInvite}
+									disabled={createInviteAction.isLoading}
 									onchange={(v) => (newInviteExpiry = Number(v))}
 								/>
 							</div>
@@ -550,7 +541,7 @@
 									min="1"
 									bind:value={newInviteMaxUses}
 									placeholder={m.settings_unlimited()}
-									disabled={isCreatingInvite}
+									disabled={createInviteAction.isLoading}
 								/>
 							</div>
 						</div>
@@ -561,12 +552,12 @@
 							variant="outline"
 							type="button"
 							onclick={() => (showCreateInvite = false)}
-							disabled={isCreatingInvite}
+							disabled={createInviteAction.isLoading}
 						>
 							{m.common_cancel()}
 						</Button>
-						<Button type="submit" disabled={isCreatingInvite}>
-							{#if isCreatingInvite}
+						<Button type="submit" disabled={createInviteAction.isLoading}>
+							{#if createInviteAction.isLoading}
 								<Spinner size="sm" class="mr-2" />
 							{/if}
 							{#if newInviteEmail.trim()}

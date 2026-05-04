@@ -18,6 +18,7 @@
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Alert } from '$lib/components/ui/alert';
 	import { getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 
 	// Props
 	let {
@@ -37,19 +38,14 @@
 		workspaceName: string;
 	} = $props();
 
-	// Account state
 	let email = $state('');
 	let newPassword = $state('');
 	let confirmPassword = $state('');
 	let testCallNumber = $state('');
 	let error = $state('');
-	let isLoading = $state(false);
-	let isUpdatingTestCallNumber = $state(false);
-	let isUpdatingWorkspace = $state(false);
 	let showDeleteConfirm = $state(false);
 	let deleteConfirmText = $state('');
 
-	// Sync user data from props
 	$effect(() => {
 		if (currentUser) {
 			email = currentUser.email;
@@ -57,79 +53,93 @@
 		}
 	});
 
-	async function handleUpdateEmail(e: SubmitEvent) {
-		e.preventDefault();
-		isLoading = true;
+	const onApiError = (err: unknown) => getErrorMessage(err, m.errors_generic());
+	const surfaceErr = (msg: string) => {
+		if (msg) toast.error(msg);
+	};
 
-		try {
+	const updateEmail = createResource(
+		async () => {
 			const user = await updateMyProfile({ body: { email }, throwOnError: true });
 			auth.setUser(user);
 			toast.success(m.settings_emailupdated());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-		} finally {
-			isLoading = false;
-		}
-	}
+		},
+		{ onError: onApiError }
+	);
 
-	async function handleUpdatePassword(e: SubmitEvent) {
-		e.preventDefault();
-		error = '';
-
-		if (newPassword !== confirmPassword) {
-			error = m.settings_passwordmismatch();
-			return;
-		}
-
-		if (newPassword.length < 8) {
-			error = m.errors_validationerror();
-			return;
-		}
-
-		isLoading = true;
-
-		try {
+	const updatePassword = createResource(
+		async () => {
 			await updateMyProfile({ body: { password: newPassword }, throwOnError: true });
 			toast.success(m.settings_passwordupdated());
 			newPassword = '';
 			confirmPassword = '';
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-		} finally {
-			isLoading = false;
-		}
-	}
+		},
+		{ onError: onApiError }
+	);
 
-	async function handleUpdateTestCallNumber(e: SubmitEvent) {
-		e.preventDefault();
-		isUpdatingTestCallNumber = true;
-
-		try {
+	const updateTestCallNumber = createResource(
+		async () => {
 			const user = await updateMyProfile({
 				body: { test_call_number: testCallNumber || null },
 				throwOnError: true
 			});
 			auth.setUser(user);
 			toast.success(m.settings_testcallnumberupdated());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-		} finally {
-			isUpdatingTestCallNumber = false;
+		},
+		{ onError: onApiError }
+	);
+
+	const updateWorkspaceAction = createResource(
+		async () => {
+			workspace = await updateWorkspace({ body: { name: workspaceName }, throwOnError: true });
+			toast.success(m.settings_workspaceupdated());
+		},
+		{ onError: onApiError }
+	);
+
+	const deleteAccount = createResource(
+		async () => {
+			await deleteMyAccount({ throwOnError: true });
+			setToken(null);
+			auth.logout();
+			goto('/login');
+		},
+		{ onError: onApiError }
+	);
+
+	$effect(() => surfaceErr(updateEmail.error));
+	$effect(() => surfaceErr(updatePassword.error));
+	$effect(() => surfaceErr(updateTestCallNumber.error));
+	$effect(() => surfaceErr(updateWorkspaceAction.error));
+	$effect(() => surfaceErr(deleteAccount.error));
+
+	async function handleUpdateEmail(e: SubmitEvent) {
+		e.preventDefault();
+		await updateEmail.run();
+	}
+
+	async function handleUpdatePassword(e: SubmitEvent) {
+		e.preventDefault();
+		error = '';
+		if (newPassword !== confirmPassword) {
+			error = m.settings_passwordmismatch();
+			return;
 		}
+		if (newPassword.length < 8) {
+			error = m.errors_validationerror();
+			return;
+		}
+		await updatePassword.run();
+	}
+
+	async function handleUpdateTestCallNumber(e: SubmitEvent) {
+		e.preventDefault();
+		await updateTestCallNumber.run();
 	}
 
 	async function handleUpdateWorkspace(e: SubmitEvent) {
 		e.preventDefault();
-		isUpdatingWorkspace = true;
-
-		try {
-			workspace = await updateWorkspace({ body: { name: workspaceName }, throwOnError: true });
-			toast.success(m.settings_workspaceupdated());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-		} finally {
-			isUpdatingWorkspace = false;
-		}
+		await updateWorkspaceAction.run();
 	}
 
 	async function handleDeleteAccount() {
@@ -137,19 +147,8 @@
 			error = m.settings_typedelete({ email: currentUser?.email ?? '' });
 			return;
 		}
-
-		isLoading = true;
 		error = '';
-
-		try {
-			await deleteMyAccount({ throwOnError: true });
-			setToken(null);
-			auth.logout();
-			goto('/login');
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-			isLoading = false;
-		}
+		await deleteAccount.run();
 	}
 </script>
 
@@ -169,12 +168,12 @@
 				<CardContent class="space-y-4">
 					<div class="space-y-2">
 						<Label for="workspaceName">{m.settings_workspacename()}</Label>
-						<Input id="workspaceName" bind:value={workspaceName} required disabled={isUpdatingWorkspace} />
+						<Input id="workspaceName" bind:value={workspaceName} required disabled={updateWorkspaceAction.isLoading} />
 					</div>
 				</CardContent>
 				<CardFooter>
-					<Button type="submit" disabled={isUpdatingWorkspace}>
-						{#if isUpdatingWorkspace}
+					<Button type="submit" disabled={updateWorkspaceAction.isLoading}>
+						{#if updateWorkspaceAction.isLoading}
 							<Spinner size="sm" class="mr-2" />
 						{/if}
 						{m.common_save()}
@@ -195,12 +194,12 @@
 				<CardContent class="space-y-4">
 					<div class="space-y-2">
 						<Label for="email">{m.auth_email()}</Label>
-						<Input id="email" type="email" bind:value={email} required disabled={isLoading} />
+						<Input id="email" type="email" bind:value={email} required disabled={updateEmail.isLoading} />
 					</div>
 				</CardContent>
 				<CardFooter>
-					<Button type="submit" disabled={isLoading}>
-						{#if isLoading}
+					<Button type="submit" disabled={updateEmail.isLoading}>
+						{#if updateEmail.isLoading}
 							<Spinner size="sm" class="mr-2" />
 						{/if}
 						{m.settings_updateemail()}
@@ -225,7 +224,7 @@
 							placeholder="••••••••"
 							bind:value={newPassword}
 							required
-							disabled={isLoading}
+							disabled={updatePassword.isLoading}
 						/>
 					</div>
 					<div class="space-y-2">
@@ -236,13 +235,13 @@
 							placeholder="••••••••"
 							bind:value={confirmPassword}
 							required
-							disabled={isLoading}
+							disabled={updatePassword.isLoading}
 						/>
 					</div>
 				</CardContent>
 				<CardFooter>
-					<Button type="submit" disabled={isLoading}>
-						{#if isLoading}
+					<Button type="submit" disabled={updatePassword.isLoading}>
+						{#if updatePassword.isLoading}
 							<Spinner size="sm" class="mr-2" />
 						{/if}
 						{m.settings_updatepassword()}
@@ -266,7 +265,7 @@
 						id="testCallNumber"
 						placeholder={m.common_phone_placeholder()}
 						bind:value={testCallNumber}
-						disabled={isUpdatingTestCallNumber}
+						disabled={updateTestCallNumber.isLoading}
 					/>
 					<p class="text-muted-foreground text-xs">
 						{m.settings_testcallnumberhint()}
@@ -274,8 +273,8 @@
 				</div>
 			</CardContent>
 			<CardFooter>
-				<Button type="submit" disabled={isUpdatingTestCallNumber}>
-					{#if isUpdatingTestCallNumber}
+				<Button type="submit" disabled={updateTestCallNumber.isLoading}>
+					{#if updateTestCallNumber.isLoading}
 						<Spinner size="sm" class="mr-2" />
 					{/if}
 					{m.common_save()}
@@ -299,7 +298,7 @@
 					type="text"
 					placeholder={m.settings_typedelete({ email: currentUser?.email ?? '' })}
 					bind:value={deleteConfirmText}
-					disabled={isLoading}
+					disabled={deleteAccount.isLoading}
 					class="max-w-md"
 					aria-label={m.settings_typedelete({ email: currentUser?.email ?? '' })}
 				/>
@@ -310,9 +309,9 @@
 				<Button
 					variant="destructive"
 					onclick={handleDeleteAccount}
-					disabled={isLoading || !currentUser?.email || deleteConfirmText !== currentUser.email}
+					disabled={deleteAccount.isLoading || !currentUser?.email || deleteConfirmText !== currentUser.email}
 				>
-					{#if isLoading}
+					{#if deleteAccount.isLoading}
 						<Spinner size="sm" class="mr-2" />
 					{/if}
 					{m.common_confirm()}
@@ -323,7 +322,7 @@
 						showDeleteConfirm = false;
 						deleteConfirmText = '';
 					}}
-					disabled={isLoading}
+					disabled={deleteAccount.isLoading}
 				>
 					{m.common_cancel()}
 				</Button>

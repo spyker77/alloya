@@ -70,14 +70,15 @@
 		toggleSort,
 		type SortDirection
 	} from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
+	import { dequal } from 'dequal';
 
 	let { data } = $props();
 
 	type Tab = 'config' | 'analytics';
 	type CallSortColumn = 'direction' | 'number' | 'duration' | 'cost' | 'status' | 'date';
 	let activeTab: Tab = $state('config');
-	let assistant: Assistant | null = $state(null);
-	$effect.pre(() => void (assistant = data.assistant));
+	let assistant: Assistant | null = $derived(data.assistant);
 
 	// Analytics state
 	let analyticsSummary: AnalyticsSummary | null = $state(null);
@@ -227,10 +228,6 @@
 	let selectedWebsiteSourceIds = $state<string[]>([]);
 	let selectedIntegrationConnectionIds = $state<string[] | null>(null);
 	let error = $state('');
-	let isLoading = $state(false);
-	let isSaving = $state(false);
-	let isDeleting = $state(false);
-	let isCloning = $state(false);
 
 	// Test panel state
 	let showTestPanel = $state(false);
@@ -315,39 +312,8 @@
 	}
 
 	let hasUnsavedChanges = $derived.by(() => {
-		if (!savedSnapshot || isLoading) return false;
-		const current = takeSnapshot();
-		return (
-			current.name !== savedSnapshot.name ||
-			current.description !== savedSnapshot.description ||
-			current.systemPrompt !== savedSnapshot.systemPrompt ||
-			current.llmModel !== savedSnapshot.llmModel ||
-			current.temperature !== savedSnapshot.temperature ||
-			current.vadMode !== savedSnapshot.vadMode ||
-			current.silenceTimeoutSeconds !== savedSnapshot.silenceTimeoutSeconds ||
-			current.maxDurationSeconds !== savedSnapshot.maxDurationSeconds ||
-			current.voice !== savedSnapshot.voice ||
-			current.language !== savedSnapshot.language ||
-			current.sendFirstMessage !== savedSnapshot.sendFirstMessage ||
-			current.firstMessage !== savedSnapshot.firstMessage ||
-			current.toolsJson !== savedSnapshot.toolsJson ||
-			JSON.stringify(current.enabledBuiltinTools) !== JSON.stringify(savedSnapshot.enabledBuiltinTools) ||
-			current.voicemailDetection !== savedSnapshot.voicemailDetection ||
-			current.voicemailAction !== savedSnapshot.voicemailAction ||
-			current.voicemailMessage !== savedSnapshot.voicemailMessage ||
-			current.recordingEnabled !== savedSnapshot.recordingEnabled ||
-			current.recordingConsentMessage !== savedSnapshot.recordingConsentMessage ||
-			JSON.stringify(current.transcriptEmails) !== JSON.stringify(savedSnapshot.transcriptEmails) ||
-			current.forwardPhoneNumber !== savedSnapshot.forwardPhoneNumber ||
-			current.selfImproveEnabled !== savedSnapshot.selfImproveEnabled ||
-			current.autoRetryEnabled !== savedSnapshot.autoRetryEnabled ||
-			current.autoRetryMaxAttempts !== savedSnapshot.autoRetryMaxAttempts ||
-			current.autoRetryDelayMinutes !== savedSnapshot.autoRetryDelayMinutes ||
-			JSON.stringify(current.selectedKnowledgeDocIds) !== JSON.stringify(savedSnapshot.selectedKnowledgeDocIds) ||
-			JSON.stringify(current.selectedWebsiteSourceIds) !== JSON.stringify(savedSnapshot.selectedWebsiteSourceIds) ||
-			JSON.stringify(current.selectedIntegrationConnectionIds) !==
-				JSON.stringify(savedSnapshot.selectedIntegrationConnectionIds)
-		);
+		if (!savedSnapshot || isActioning) return false;
+		return !dequal(savedSnapshot, takeSnapshot());
 	});
 
 	// Navigation guard dialog state
@@ -442,16 +408,8 @@
 		});
 	}
 
-	async function handleSubmit(e: SubmitEvent) {
-		e.preventDefault();
-		error = '';
-
-		const isValid = await assistantFormRef?.validate();
-		if (!isValid) return;
-
-		isSaving = true;
-
-		try {
+	const saveAction = createResource(
+		async () => {
 			const id = page.params.id;
 			if (!id) {
 				error = m.errors_assistantnotfound();
@@ -502,76 +460,79 @@
 				);
 				await Promise.all([
 					...addedSources.map((sid) =>
-						linkAssistant({
-							path: { source_id: sid },
-							body: { assistant_id: id },
-							throwOnError: true
-						})
+						linkAssistant({ path: { source_id: sid }, body: { assistant_id: id }, throwOnError: true })
 					),
 					...removedSources.map((sid) =>
-						unlinkAssistant({
-							path: { source_id: sid },
-							body: { assistant_id: id },
-							throwOnError: true
-						})
+						unlinkAssistant({ path: { source_id: sid }, body: { assistant_id: id }, throwOnError: true })
 					)
 				]);
 			}
 
 			savedSnapshot = takeSnapshot();
 			toast.success(m.toasts_assistantupdated());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoupdate()));
-		} finally {
-			isSaving = false;
-		}
-	}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdate()) }
+	);
 
-	function handleDelete() {
-		showDeleteDialog = true;
-	}
-
-	async function confirmDelete() {
-		isDeleting = true;
-
-		try {
+	const deleteAction = createResource(
+		async () => {
 			const id = page.params.id;
 			if (!id) {
 				toast.error(m.errors_assistantnotfound());
 				return;
 			}
-
 			await deleteAssistant({ path: { assistant_id: id }, throwOnError: true });
 			savedSnapshot = null; // Prevent unsaved changes guard on navigation
 			showDeleteDialog = false;
 			toast.success(m.toasts_assistantdeleted());
 			goto('/dashboard/assistants');
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtodelete()));
-		} finally {
-			isDeleting = false;
-		}
-	}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtodelete()) }
+	);
 
-	async function handleClone() {
-		isCloning = true;
-
-		try {
+	const cloneAction = createResource(
+		async () => {
 			const id = page.params.id;
 			if (!id) {
 				toast.error(m.errors_assistantnotfound());
 				return;
 			}
-
 			const cloned = await cloneAssistant({ path: { assistant_id: id }, throwOnError: true });
-			savedSnapshot = null; // Prevent unsaved changes guard on navigation
+			savedSnapshot = null;
 			toast.success(m.toasts_assistantcloned());
 			goto(`/dashboard/assistants/${cloned.id}`);
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoclone()));
-		} finally {
-			isCloning = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoclone()) }
+	);
+
+	$effect(() => {
+		if (saveAction.error) toast.error(saveAction.error);
+	});
+	$effect(() => {
+		if (deleteAction.error) toast.error(deleteAction.error);
+	});
+	$effect(() => {
+		if (cloneAction.error) toast.error(cloneAction.error);
+	});
+
+	const isActioning = $derived(saveAction.isLoading || deleteAction.isLoading || cloneAction.isLoading);
+
+	async function handleSubmit(e: SubmitEvent) {
+		e.preventDefault();
+		error = '';
+		const isValid = await assistantFormRef?.validate();
+		if (!isValid) return;
+		await saveAction.run();
+	}
+
+	function handleDelete() {
+		showDeleteDialog = true;
+	}
+	function confirmDelete() {
+		void deleteAction.run();
+	}
+	function handleClone() {
+		void cloneAction.run();
 	}
 
 	function switchTab(tab: Tab) {
@@ -602,9 +563,13 @@
 		description={m.assistants_editassistantdesc()}
 	>
 		{#snippet actions()}
-			{#if assistant && !isLoading}
-				<Button variant="outline" onclick={handleClone} disabled={isCloning || isSaving || isDeleting}>
-					{#if isCloning}
+			{#if assistant && !isActioning}
+				<Button
+					variant="outline"
+					onclick={handleClone}
+					disabled={cloneAction.isLoading || saveAction.isLoading || deleteAction.isLoading}
+				>
+					{#if cloneAction.isLoading}
 						<Spinner class="mr-2" />
 					{/if}
 					<Copy class="mr-2 h-4 w-4" />
@@ -643,10 +608,10 @@
 
 	<!-- Configuration Tab -->
 	{#if activeTab === 'config'}
-		{#if isLoading}
+		{#if isActioning}
 			<!-- Skeleton Loading State -->
 			<div class="space-y-6">
-				{#each Array(4) as _, i (i)}
+				{#each Array.from({ length: 4 }) as _, i (i)}
 					<Card>
 						<CardHeader>
 							<div class="skeleton-shimmer h-6 w-32 rounded"></div>
@@ -720,25 +685,33 @@
 					bind:autoRetryDelayMinutes
 					bind:selectedIntegrationConnectionIds
 					selectedRoleKey={assistant?.role_type}
-					disabled={isSaving}
+					disabled={saveAction.isLoading}
 					hiredAtLabel={assistant ? m.assistants_detail_hired({ date: formatDate(assistant.created_at) }) : undefined}
 					{profileSlot}
 				/>
 
 				<div class="flex items-center justify-between">
 					<div class="flex gap-4">
-						<Button type="submit" disabled={isSaving || isDeleting}>
-							{#if isSaving}
+						<Button type="submit" disabled={saveAction.isLoading || deleteAction.isLoading}>
+							{#if saveAction.isLoading}
 								<Spinner />
 							{/if}
 							{m.assistants_savechanges()}
 						</Button>
-						<Button variant="outline" href="/dashboard/assistants" disabled={isSaving || isDeleting}>
+						<Button
+							variant="outline"
+							href="/dashboard/assistants"
+							disabled={saveAction.isLoading || deleteAction.isLoading}
+						>
 							{m.common_cancel()}
 						</Button>
 					</div>
-					<Button variant="destructive" onclick={handleDelete} disabled={isSaving || isDeleting}>
-						{#if isDeleting}
+					<Button
+						variant="destructive"
+						onclick={handleDelete}
+						disabled={saveAction.isLoading || deleteAction.isLoading}
+					>
+						{#if deleteAction.isLoading}
 							<Spinner class="mr-2" />
 						{/if}
 						{m.assistants_deleteassistant()}
@@ -754,7 +727,7 @@
 			<!-- Analytics Skeleton (only on initial load) -->
 			<div class="space-y-6">
 				<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-					{#each Array(4) as _, i (i)}
+					{#each Array.from({ length: 4 }) as _, i (i)}
 						<Card>
 							<CardContent class="p-6">
 								<div class="skeleton-shimmer h-4 w-20 rounded"></div>
@@ -1075,6 +1048,6 @@
 	bind:open={showDeleteDialog}
 	title={m.assistants_deleteassistanttitle()}
 	description={m.assistants_confirmdelete()}
-	loading={isDeleting}
+	loading={deleteAction.isLoading}
 	onConfirm={confirmDelete}
 />

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
 	import { onMount } from 'svelte';
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import {
 		createSource,
@@ -33,6 +33,7 @@
 		SortableTableHead
 	} from '$lib/components/ui/table';
 	import { formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { Alert } from '$lib/components/ui/alert';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
@@ -49,11 +50,11 @@
 	let { data } = $props();
 
 	type Tab = 'documents' | 'websites';
-	let activeTab = $state<Tab>(($page.url.searchParams.get('tab') as Tab) || 'documents');
+	let activeTab = $state<Tab>((page.url.searchParams.get('tab') as Tab) || 'documents');
 
 	function switchTab(tab: Tab) {
 		activeTab = tab;
-		const url = new URL($page.url);
+		const url = new URL(page.url);
 		if (tab === 'documents') {
 			url.searchParams.delete('tab');
 		} else {
@@ -62,14 +63,12 @@
 		goto(url.toString(), { replaceState: true, noScroll: true });
 	}
 
-	let knowledgeDocs = $state<KnowledgeDocument[]>([]);
-	$effect.pre(() => void (knowledgeDocs = data.documents));
-	let isLoading = $state(false);
+	let knowledgeDocs = $derived<KnowledgeDocument[]>(data.documents);
 	let error = $state('');
-	let isUploading = $state(false);
 	let isDeletingDocument = $state<string | null>(null);
 	let showDeleteDocConfirm = $state<string | null>(null);
 	let dragOver = $state(false);
+	let pendingFiles = $state<FileList | null>(null);
 
 	// Sorting state
 	type DocSortColumn = 'name' | 'size' | 'status' | 'created';
@@ -101,25 +100,28 @@
 		});
 	});
 
-	async function loadDocuments(silent = false) {
-		if (silent && isLoading) return;
-		if (!silent) isLoading = true;
-		try {
+	const docsLoad = createResource(
+		async () => {
 			const response = await listDocuments({
 				query: { page: 1, page_size: 50, source_type: 'upload' },
 				throwOnError: true
 			});
 			knowledgeDocs = response.items;
-		} catch (err) {
-			if (!silent) error = getErrorMessage(err, m.errors_failedtoloaddata());
-		} finally {
-			isLoading = false;
-		}
+		},
+		{ onError: () => m.errors_failedtoloaddata() }
+	);
+
+	$effect(() => {
+		if (docsLoad.error) error = docsLoad.error;
+	});
+
+	function loadDocuments(silent = false) {
+		void docsLoad.run({ silent });
 	}
 
-	async function handleFileUpload(files: FileList | null) {
+	const uploadAction = createResource(async () => {
+		const files = pendingFiles;
 		if (!files || files.length === 0) return;
-		isUploading = true;
 		let errorCount = 0;
 		const failedNames: string[] = [];
 		for (const file of files) {
@@ -132,7 +134,6 @@
 				failedNames.push(file.name);
 			}
 		}
-		isUploading = false;
 		const successCount = files.length - errorCount;
 		if (successCount > 0) {
 			toast.success(
@@ -151,6 +152,11 @@
 				})
 			);
 		}
+	});
+
+	function handleFileUpload(files: FileList | null) {
+		pendingFiles = files;
+		void uploadAction.run();
 	}
 
 	function handleDrop(e: DragEvent) {
@@ -207,7 +213,6 @@
 	}
 
 	let websiteSources = $state<WebsiteSource[]>([]);
-	let isLoadingWebsites = $state(false);
 
 	// Website pagination
 	let websitesCurrentPage = $state(1);
@@ -223,8 +228,6 @@
 	let showAddWebsite = $state(false);
 	let showDeleteWebsiteConfirm = $state<string | null>(null);
 	let isDeletingWebsite = $state<string | null>(null);
-	let isCreatingWebsite = $state(false);
-
 	// Add Website form state
 	let newWebsiteUrl = $state('');
 	let newWebsiteName = $state('');
@@ -280,10 +283,8 @@
 		}
 	}
 
-	async function loadWebsiteSources(silent = false) {
-		if (silent && isLoadingWebsites) return;
-		if (!silent) isLoadingWebsites = true;
-		try {
+	const websitesLoad = createResource(
+		async () => {
 			const response = await listSources({
 				query: { page: websitesCurrentPage, page_size: websitesPageSize },
 				throwOnError: true
@@ -291,18 +292,23 @@
 			websiteSources = response.items;
 			websitesTotal = response.total;
 			websitesCurrentPage = response.page;
-		} catch (err) {
-			if (!silent) error = getErrorMessage(err, m.errors_failedtoloaddata());
-		} finally {
-			isLoadingWebsites = false;
-		}
+		},
+		{ onError: () => m.errors_failedtoloaddata() }
+	);
+
+	$effect(() => {
+		if (websitesLoad.error) error = websitesLoad.error;
+	});
+
+	function loadWebsiteSources(silent = false) {
+		void websitesLoad.run({ silent });
 	}
 
 	async function goToWebsitesPage(targetPage: number) {
 		if (targetPage < 1 || targetPage > websitesTotalPages) return;
 		websitesCurrentPage = targetPage;
 
-		const url = new URL($page.url);
+		const url = new URL(page.url);
 		url.searchParams.set('websites_page', String(targetPage));
 		url.searchParams.set('websites_page_size', String(websitesPageSize));
 		goto(url.toString(), { replaceState: true, noScroll: true });
@@ -310,10 +316,9 @@
 		await loadWebsiteSources();
 	}
 
-	async function handleCreateWebsite() {
-		if (!newWebsiteUrl.trim()) return;
-		isCreatingWebsite = true;
-		try {
+	const createWebsiteAction = createResource(
+		async () => {
+			if (!newWebsiteUrl.trim()) return;
 			await createSource({
 				body: {
 					url: newWebsiteUrl.trim(),
@@ -327,14 +332,18 @@
 			showAddWebsite = false;
 			resetAddWebsiteForm();
 			toast.success(m.toasts_websitecreated());
-			// Reload first page to show the new source
 			websitesCurrentPage = 1;
 			await loadWebsiteSources();
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_failedtoaddwebsite()));
-		} finally {
-			isCreatingWebsite = false;
-		}
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoaddwebsite()) }
+	);
+
+	$effect(() => {
+		if (createWebsiteAction.error) toast.error(createWebsiteAction.error);
+	});
+
+	function handleCreateWebsite() {
+		void createWebsiteAction.run();
 	}
 
 	function resetAddWebsiteForm() {
@@ -494,7 +503,7 @@
 					ondragover={handleDragOver}
 					ondragleave={handleDragLeave}
 				>
-					{#if isUploading}
+					{#if uploadAction.isLoading}
 						<div class="flex flex-col items-center gap-2">
 							<Spinner size="lg" />
 							<p class="text-muted-foreground">{m.knowledge_uploading()}</p>
@@ -522,7 +531,7 @@
 				</div>
 
 				<!-- Documents List -->
-				{#if isLoading && knowledgeDocs.length === 0}
+				{#if docsLoad.isLoading && knowledgeDocs.length === 0}
 					<div class="flex items-center justify-center py-8">
 						<Spinner size="lg" />
 					</div>
@@ -717,7 +726,7 @@
 				</div>
 			</CardHeader>
 			<CardContent>
-				{#if isLoadingWebsites && websiteSources.length === 0}
+				{#if websitesLoad.isLoading && websiteSources.length === 0}
 					<div class="flex items-center justify-center py-8">
 						<Spinner size="lg" />
 					</div>
@@ -962,7 +971,7 @@
 							totalPages={websitesTotalPages}
 							totalItems={websitesTotal}
 							pageSize={websitesPageSize}
-							isLoading={isLoadingWebsites}
+							isLoading={websitesLoad.isLoading}
 							onchange={goToWebsitesPage}
 						/>
 					</div>
@@ -1156,8 +1165,8 @@
 			>
 				{m.common_cancel()}
 			</Button>
-			<Button type="submit" disabled={!newWebsiteUrl.trim() || isCreatingWebsite}>
-				{#if isCreatingWebsite}
+			<Button type="submit" disabled={!newWebsiteUrl.trim() || createWebsiteAction.isLoading}>
+				{#if createWebsiteAction.isLoading}
 					<Spinner size="sm" class="mr-2" />
 				{/if}
 				{m.knowledge_addwebsite()}
