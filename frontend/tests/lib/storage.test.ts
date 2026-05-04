@@ -29,7 +29,7 @@ describe('storage', () => {
 
 		// Re-import to get fresh module
 		vi.resetModules();
-		const module = await import('$lib/storage');
+		const module = await import('$lib/utils/storage');
 		storage = module.storage;
 	});
 
@@ -118,7 +118,7 @@ describe('storage SSR mode', () => {
 			browser: false
 		}));
 
-		const module = await import('$lib/storage');
+		const module = await import('$lib/utils/storage');
 		const ssrStorage = module.storage;
 
 		expect(ssrStorage.get('theme')).toBe('system');
@@ -131,7 +131,7 @@ describe('storage SSR mode', () => {
 			browser: false
 		}));
 
-		const module = await import('$lib/storage');
+		const module = await import('$lib/utils/storage');
 		const ssrStorage = module.storage;
 
 		// Should not throw even without localStorage

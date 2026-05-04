@@ -1,10 +1,11 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import { page } from '$app/state';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import LegalDocument from '$lib/components/website/LegalDocument.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 
-	const termsJsonLd = {
+	const termsJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'Service',
 		name: 'Сервис голосового ИИ аллоя',
@@ -13,12 +14,12 @@
 		provider: {
 			'@type': 'Organization',
 			name: 'ООО «Аллоя»',
-			url: 'https://alloya.ru'
+			url: page.url.origin
 		},
 		areaServed: ['RU'],
-		termsOfService: 'https://alloya.ru/terms',
+		termsOfService: `${page.url.origin}/terms`,
 		audience: { '@type': 'BusinessAudience' }
-	};
+	});
 
 	const sections = [
 		{ title: m.website_legal_terms_general_title, content: m.website_legal_terms_general_content },

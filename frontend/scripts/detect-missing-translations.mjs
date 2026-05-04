@@ -1,25 +1,6 @@
 #!/usr/bin/env node
-/**
- * Catches backend-emitted i18n keys that have no matching export in
- * ``src/lib/i18n/messages.ts``. Without this check a missing translation
- * silently degrades to the raw key (``translateKey()`` falls back to its
- * input), which is exactly the bug we hit when the paraglide removal in
- * 2aa9b2c dropped the ``integrations_*_name`` / ``_description`` keys —
- * the integrations page rendered ``integrations_yclients_name`` literally.
- *
- * Static ``m.foo()`` calls are already caught by TypeScript. This script
- * exists for the dynamic ``translateKey(backendKey)`` path: keys flow from
- * Python ``_i18n_key="..."`` literals through the API into the frontend,
- * so neither side knows about the other's set unilaterally — but together
- * they have to agree.
- *
- * Usage:
- *   node scripts/detect-missing-translations.mjs           # prints missing keys
- *   node scripts/detect-missing-translations.mjs --count   # count only
- *
- * Exit codes: non-zero in CI when any backend key is missing a frontend
- * translation; zero locally so it stays advisory during prototyping.
- */
+// Backend `_i18n_key="..."` literals must have matching exports in messages.ts —
+// `translateKey()` silently falls back to the raw key string otherwise.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,9 +11,6 @@ const messagesPath = join(frontendRoot, 'src/lib/i18n/messages.ts');
 const backendRoot = join(repoRoot, 'backend/src');
 
 const exportRe = /^export const (\w+)\s*=/gm;
-// Match backend literals of the form ``something_i18n_key="some_key"`` (or
-// single-quoted). The key is restricted to the lowercase-snake form we
-// actually use — keeps us from picking up unrelated assignments.
 const backendKeyRe = /[a-z_]+_i18n_key\s*=\s*["']([a-z][a-z0-9_]*)["']/g;
 
 const messagesSrc = readFileSync(messagesPath, 'utf8');
@@ -59,10 +37,7 @@ function* walk(dir) {
 	}
 }
 
-// ``required`` maps each backend key to one example source location, so the
-// output is actionable (you immediately know which provider/channel needs a
-// translation added). Multiple sites for the same key are common; we only
-// surface the first to keep noise low.
+// One example source location per key keeps output actionable.
 const required = new Map();
 for (const file of walk(backendRoot)) {
 	const src = readFileSync(file, 'utf8');

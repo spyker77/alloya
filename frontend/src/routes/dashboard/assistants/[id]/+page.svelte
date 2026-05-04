@@ -51,6 +51,8 @@
 		DEFAULT_VAD_MODE,
 		DEFAULT_SILENCE_TIMEOUT_SECONDS,
 		DEFAULT_MAX_DURATION_SECONDS,
+		DEFAULT_TEMPERATURE,
+		DEFAULT_VOICE,
 		PERIOD_DAYS,
 		LEGACY_PERIOD_GRANULARITY,
 		type LegacyChartPeriod,
@@ -200,11 +202,11 @@
 	let description = $state('');
 	let systemPrompt = $state('');
 	let llmModel = $state('');
-	let temperature = $state(0.7);
+	let temperature = $state(DEFAULT_TEMPERATURE);
 	let vadMode = $state(DEFAULT_VAD_MODE);
 	let silenceTimeoutSeconds = $state(DEFAULT_SILENCE_TIMEOUT_SECONDS);
 	let maxDurationSeconds = $state(DEFAULT_MAX_DURATION_SECONDS);
-	let voice = $state<Assistant['voice']>('alloy');
+	let voice = $state<Assistant['voice']>(DEFAULT_VOICE);
 	let language = $state<Assistant['language']>('ru');
 	let sendFirstMessage = $state(true);
 	let firstMessage = $state('');

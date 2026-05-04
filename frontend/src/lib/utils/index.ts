@@ -37,7 +37,7 @@ export {
 	findActiveMessageIndex,
 	buildMoodSyncData,
 	type MessageOffset
-} from './messages';
+} from './conversation';
 
 export { escapeCsvCell, buildCsv } from './csv';
 export { isMac, downloadBlob } from './browser';

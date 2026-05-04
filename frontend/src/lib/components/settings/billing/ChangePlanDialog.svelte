@@ -156,7 +156,7 @@
 		     Trial users skip the "current" row entirely — there's nothing to
 		     strike through — and get the checkout-redirect narrative. -->
 		<div class="space-y-4">
-			<div class="border-border/50 bg-muted/30 divide-border/40 divide-y rounded-xl border">
+			<div class="bg-muted/30 divide-border/40 divide-y rounded-xl">
 				{#if currentPlan && !isTrial}
 					<div class="flex items-center justify-between gap-3 p-3">
 						<span class="text-muted-foreground text-xs tracking-wide uppercase">
@@ -207,12 +207,7 @@
 						{@const tierMsgs = pricingTierMessages(plan.tier as PricingTierKey)}
 						{@const tierName = tierMsgs?.name() ?? plan.name}
 						{@const current = isCurrent(plan)}
-						<div
-							class={cn(
-								'flex flex-col rounded-xl border p-4',
-								current ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-muted/30'
-							)}
-						>
+						<div class={cn('flex flex-col rounded-xl p-4', current ? 'bg-primary/10' : 'bg-muted/30')}>
 							<div class="flex items-center justify-between gap-2">
 								<h3 class="font-semibold">{tierName}</h3>
 								{#if current}

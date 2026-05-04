@@ -7,3 +7,5 @@ src/lib/api/generated
 # Generated from backend's OpenAPI spec — not hand-edited,
 # reformatting on every regeneration is churn.
 openapi.json
+# Per-run perf snapshots — generated output, not hand-edited.
+.perf

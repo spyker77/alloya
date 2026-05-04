@@ -24,7 +24,6 @@
 		'@type': 'Organization',
 		name: 'ООО «Аллоя»',
 		url: page.url.origin,
-		logo: `${page.url.origin}/og-image.png`,
 		sameAs: [],
 		contactPoint: {
 			'@type': 'ContactPoint',
@@ -133,16 +132,18 @@
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="аллоя" />
 	<meta property="og:url" content={canonicalUrl} />
-	<meta property="og:image" content="{page.url.origin}/og-image.png" />
-	<meta name="twitter:card" content="summary_large_image" />
-	<meta name="twitter:image" content="{page.url.origin}/og-image.png" />
+
+	<!-- Pre-render same-origin links on hover/touch (Chrome+Edge; older browsers ignore). -->
+	{@html `<script type="speculationrules">${JSON.stringify({
+		prerender: [{ where: { href_matches: '/*' }, eagerness: 'moderate' }]
+	})}</` + `script>`}
 </svelte:head>
 
 <div class="bg-background flex min-h-dvh flex-col">
 	<!-- Skip to content link (WCAG 2.4.1) -->
 	<a
 		href="#main-content"
-		class="bg-primary text-primary-foreground fixed -top-full left-1/2 z-[100] -translate-x-1/2 rounded-lg px-4 py-2 text-sm font-medium shadow-lg transition-[top] focus:top-2"
+		class="bg-primary text-primary-foreground fixed top-2 left-1/2 z-[100] -translate-x-1/2 -translate-y-[calc(100%+1rem)] rounded-lg px-4 py-2 text-sm font-medium shadow-lg transition-transform focus:translate-y-0"
 	>
 		{m.nav_skiptocontent()}
 	</a>

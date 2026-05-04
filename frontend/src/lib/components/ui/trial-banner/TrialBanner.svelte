@@ -9,7 +9,7 @@
 	import { Alert } from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import { AlertTriangle, CircleAlert, X } from 'lucide-svelte';
-	import { storage } from '$lib/storage';
+	import { storage } from '$lib/utils/storage';
 
 	const NUDGE_THRESHOLD = 0.8;
 

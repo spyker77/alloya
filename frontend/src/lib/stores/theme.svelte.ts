@@ -1,5 +1,5 @@
 import { browser } from '$app/environment';
-import { storage } from '$lib/storage';
+import { storage } from '$lib/utils/storage';
 
 // User-facing preference. ``'system'`` resolves at read time — never applied
 // directly to the DOM.

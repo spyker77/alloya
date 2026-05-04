@@ -46,7 +46,13 @@
 		toggleSort,
 		type SortDirection
 	} from '$lib/utils';
-	import { STATUS_PRIORITY, getStatusBadgeVariant, CallStatus, CallDirection } from '$lib/constants';
+	import {
+		STATUS_PRIORITY,
+		getStatusBadgeVariant,
+		CallStatus,
+		CallDirection,
+		SEARCH_DEBOUNCE_MS
+	} from '$lib/constants';
 
 	let { data } = $props();
 
@@ -163,7 +169,7 @@
 
 	function handleSearchInput() {
 		clearTimeout(debounceTimer);
-		debounceTimer = setTimeout(() => fetchFiltered(), 300);
+		debounceTimer = setTimeout(() => fetchFiltered(), SEARCH_DEBOUNCE_MS);
 	}
 
 	function handleFilterChange() {

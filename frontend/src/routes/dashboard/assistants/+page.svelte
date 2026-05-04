@@ -33,7 +33,7 @@
 		toggleSort,
 		type SortDirection
 	} from '$lib/utils';
-	import { VOICES } from '$lib/constants';
+	import { VOICES, SEARCH_DEBOUNCE_MS } from '$lib/constants';
 	import {
 		Plus,
 		Trophy,
@@ -191,7 +191,7 @@
 
 	function handleSearchInput() {
 		clearTimeout(debounceTimer);
-		debounceTimer = setTimeout(() => fetchFiltered(), 300);
+		debounceTimer = setTimeout(() => fetchFiltered(), SEARCH_DEBOUNCE_MS);
 	}
 
 	function handleFilterChange() {

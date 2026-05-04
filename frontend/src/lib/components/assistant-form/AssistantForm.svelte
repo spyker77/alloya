@@ -24,7 +24,16 @@
 
 	import { Switch } from '$lib/components/ui/switch';
 	import { EmailListInput } from '$lib/components/ui/email-list-input';
-	import { VOICES } from '$lib/constants';
+	import {
+		VOICES,
+		DEFAULT_MODEL,
+		DEFAULT_TEMPERATURE,
+		DEFAULT_VAD_MODE,
+		DEFAULT_SILENCE_TIMEOUT_SECONDS,
+		DEFAULT_MAX_DURATION_SECONDS,
+		DEFAULT_VOICE,
+		VoicemailAction
+	} from '$lib/constants';
 	import { toolsJsonExample, toggleBuiltinTool, validateToolsJson } from './helpers';
 	import { formatDurationLong } from '$lib/utils';
 	import { Plus, FileText, Globe, ChevronDown, Check, Plug } from 'lucide-svelte';
@@ -33,18 +42,18 @@
 		name = $bindable(''),
 		description = $bindable(''),
 		systemPrompt = $bindable(''),
-		llmModel = $bindable('gpt-realtime-1.5'),
-		temperature = $bindable(0.7),
-		vadMode = $bindable('medium'),
-		silenceTimeoutSeconds = $bindable(30),
-		maxDurationSeconds = $bindable(300),
-		voice = $bindable('alloy'),
+		llmModel = $bindable(DEFAULT_MODEL),
+		temperature = $bindable(DEFAULT_TEMPERATURE),
+		vadMode = $bindable(DEFAULT_VAD_MODE),
+		silenceTimeoutSeconds = $bindable(DEFAULT_SILENCE_TIMEOUT_SECONDS),
+		maxDurationSeconds = $bindable(DEFAULT_MAX_DURATION_SECONDS),
+		voice = $bindable(DEFAULT_VOICE),
 		sendFirstMessage = $bindable(true),
 		firstMessage = $bindable(''),
 		toolsJson = $bindable(''),
 		enabledBuiltinTools = $bindable<string[]>([]),
 		voicemailDetection = $bindable(false),
-		voicemailAction = $bindable<'hangup' | 'leave_message' | 'continue'>('hangup'),
+		voicemailAction = $bindable<'hangup' | 'leave_message' | 'continue'>(VoicemailAction.HANGUP),
 		voicemailMessage = $bindable(''),
 		recordingEnabled = $bindable(true),
 		recordingConsentMessage = $bindable(''),

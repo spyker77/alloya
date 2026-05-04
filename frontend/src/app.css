@@ -100,130 +100,130 @@
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Base Colors — Warm cream whites (not cold/green-tinted)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-background: hsl(40 20% 99%);
-	--color-foreground: hsl(300 5% 8%);
+	--color-background: oklch(99.299% 0.001 84.55);
+	--color-foreground: oklch(19.174% 0.0052 325.78);
 
 	/* Borders — Warm neutrals (barely-there purple reads as warm grey) */
-	--color-border: hsl(300 5% 87%);
-	--color-input: hsl(300 5% 84%);
-	--color-ring: hsl(292 80% 50%);
+	--color-border: oklch(89.863% 0.0057 325.62);
+	--color-input: oklch(87.484% 0.0071 325.64);
+	--color-ring: oklch(61.286% 0.2812 321.37);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Brand Colors — Vivid Fuchsia with white foreground (5.2:1 AA)
 	   ───────────────────────────────────────────────────────────────────────── */
 
 	/* Primary — Vivid Fuchsia (deepened for AA contrast 5.06:1 on white) */
-	--color-primary: hsl(292 80% 46%);
-	--color-primary-foreground: hsl(0 0% 100%);
-	--color-primary-hover: hsl(292 85% 38%);
+	--color-primary: oklch(57.614% 0.2637 321.39);
+	--color-primary-foreground: oklch(100% 0 0);
+	--color-primary-hover: oklch(50.789% 0.2349 321.28);
 
 	/* Secondary — Aloe Green (plant reference) */
-	--color-secondary: hsl(142 30% 94%);
-	--color-secondary-foreground: hsl(145 40% 15%);
-	--color-secondary-hover: hsl(142 30% 88%);
+	--color-secondary: oklch(95.951% 0.0124 158.44);
+	--color-secondary-foreground: oklch(30.158% 0.0493 156.2);
+	--color-secondary-hover: oklch(91.888% 0.0249 158.12);
 
 	/* Accent — Deep Purple (premium feel) */
-	--color-accent: hsl(270 55% 40%);
-	--color-accent-foreground: hsl(0 0% 100%);
+	--color-accent: oklch(43.754% 0.1728 302.63);
+	--color-accent-foreground: oklch(100% 0 0);
 
 	/* Destructive — Warm red */
-	--color-destructive: hsl(0 80% 55%);
-	--color-destructive-foreground: hsl(0 0% 100%);
-	--color-destructive-hover: hsl(0 80% 48%);
+	--color-destructive: oklch(60.654% 0.2184 26.74);
+	--color-destructive-foreground: oklch(100% 0 0);
+	--color-destructive-hover: oklch(56.989% 0.2231 28.24);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Semantic Colors — Status indicators
 	   Success uses aloe-green (h142) so every positive state echoes the plant DNA
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-success: hsl(142 65% 35%);
-	--color-success-foreground: hsl(0 0% 100%);
-	--color-success-muted: hsl(142 65% 35% / 0.15);
+	--color-success: oklch(58.514% 0.148 150.37);
+	--color-success-foreground: oklch(100% 0 0);
+	--color-success-muted: oklch(58.514% 0.148 150.37 / 0.15);
 
-	--color-warning: hsl(42 90% 45%);
-	--color-warning-foreground: hsl(0 0% 100%);
-	--color-warning-muted: hsl(42 90% 45% / 0.15);
+	--color-warning: oklch(73.37% 0.1502 79.69);
+	--color-warning-foreground: oklch(100% 0 0);
+	--color-warning-muted: oklch(73.37% 0.1502 79.69 / 0.15);
 
-	--color-error: hsl(0 80% 55%);
-	--color-error-foreground: hsl(0 0% 100%);
-	--color-error-muted: hsl(0 80% 55% / 0.15);
+	--color-error: oklch(60.654% 0.2184 26.74);
+	--color-error-foreground: oklch(100% 0 0);
+	--color-error-muted: oklch(60.654% 0.2184 26.74 / 0.15);
 
-	--color-info: hsl(200 80% 42%);
-	--color-info-foreground: hsl(0 0% 100%);
-	--color-info-muted: hsl(200 80% 42% / 0.15);
+	--color-info: oklch(59.469% 0.1267 238.19);
+	--color-info-foreground: oklch(100% 0 0);
+	--color-info-muted: oklch(59.469% 0.1267 238.19 / 0.15);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Muted/Disabled States — WCAG compliant
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-muted: hsl(300 4% 94%);
-	--color-muted-foreground: hsl(300 3% 40%);
+	--color-muted: oklch(95.368% 0.0021 325.59);
+	--color-muted-foreground: oklch(50.718% 0.0122 325.76);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Surface Colors — Warm neutral (fuchsia is the accent, not the backdrop)
 	   ───────────────────────────────────────────────────────────────────────── */
 
 	/* Popover */
-	--color-popover: hsl(40 12% 99%);
-	--color-popover-foreground: hsl(300 5% 8%);
+	--color-popover: oklch(99.275% 0.0006 84.55);
+	--color-popover-foreground: oklch(19.174% 0.0052 325.78);
 
 	/* Card */
-	--color-card: hsl(0 0% 100%);
-	--color-card-foreground: hsl(300 5% 8%);
+	--color-card: oklch(100% 0 0);
+	--color-card-foreground: oklch(19.174% 0.0052 325.78);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Sidebar — Warm neutral for navigation clarity
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-sidebar: hsl(300 5% 96%);
-	--color-sidebar-foreground: hsl(300 5% 8%);
-	--color-sidebar-primary: hsl(292 80% 46%);
-	--color-sidebar-primary-foreground: hsl(0 0% 100%);
-	--color-sidebar-accent: hsl(300 5% 92%);
-	--color-sidebar-accent-foreground: hsl(300 5% 8%);
-	--color-sidebar-border: hsl(300 5% 89%);
-	--color-sidebar-ring: hsl(292 80% 46%);
+	--color-sidebar: oklch(96.909% 0.0017 325.59);
+	--color-sidebar-foreground: oklch(19.174% 0.0052 325.78);
+	--color-sidebar-primary: oklch(57.614% 0.2637 321.39);
+	--color-sidebar-primary-foreground: oklch(100% 0 0);
+	--color-sidebar-accent: oklch(93.793% 0.0035 325.6);
+	--color-sidebar-accent-foreground: oklch(19.174% 0.0052 325.78);
+	--color-sidebar-border: oklch(91.44% 0.0048 325.62);
+	--color-sidebar-ring: oklch(57.614% 0.2637 321.39);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Surface Elevation System — Warm neutral, widened for clear hierarchy
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-surface-0: hsl(40 10% 98%);
-	--color-surface-1: hsl(0 0% 100%);
-	--color-surface-2: hsl(40 8% 95%);
-	--color-surface-3: hsl(40 8% 91%);
+	--color-surface-0: oklch(98.538% 0.001 84.55);
+	--color-surface-1: oklch(100% 0 0);
+	--color-surface-2: oklch(96.306% 0.002 84.56);
+	--color-surface-3: oklch(93.326% 0.0035 84.56);
 
 	/* Dashboard — Deeper warm background for floating card layout */
-	--color-dashboard-bg: hsl(300 5% 93%);
+	--color-dashboard-bg: oklch(94.575% 0.003 325.6);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Brand Gradient — Warm-to-cool arc: rose → fuchsia → indigo
 	   ───────────────────────────────────────────────────────────────────────── */
-	--gradient-start: hsl(330 80% 52%);
-	--gradient-mid: hsl(292 80% 46%);
-	--gradient-end: hsl(265 60% 40%);
+	--gradient-start: oklch(61.348% 0.2336 357.6);
+	--gradient-mid: oklch(57.614% 0.2637 321.39);
+	--gradient-end: oklch(42.364% 0.183 296.71);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Brand Arc — 4 waypoints fuchsia→rose→green(pop!)→indigo
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-arc-1: hsl(292 80% 46%);
-	--color-arc-2: hsl(330 75% 50%);
-	--color-arc-3: hsl(142 65% 42%);
-	--color-arc-4: hsl(265 55% 42%);
+	--color-arc-1: oklch(57.614% 0.2637 321.39);
+	--color-arc-2: oklch(59.774% 0.2285 357.77);
+	--color-arc-3: oklch(66.861% 0.1709 150.21);
+	--color-arc-4: oklch(44.127% 0.1781 297.65);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Shadow System — Warm soft UI (dual shadows for depth)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--shadow-soft: 0 2px 8px -2px hsl(40 12% 75% / 0.6), 0 4px 16px -4px hsl(40 12% 65% / 0.3);
-	--shadow-soft-sm: 0 1px 4px -1px hsl(40 12% 75% / 0.5), 0 2px 8px -2px hsl(40 12% 65% / 0.2);
-	--shadow-soft-lg: 0 4px 16px -4px hsl(40 12% 70% / 0.5), 0 8px 32px -8px hsl(40 12% 60% / 0.3);
-	--shadow-inset: inset 0 1px 2px hsl(40 12% 80% / 0.6);
+	--shadow-soft: 0 2px 8px -2px oklch(81.468% 0.0152 84.59 / 0.6), 0 4px 16px -4px oklch(73.776% 0.0217 84.59 / 0.3);
+	--shadow-soft-sm: 0 1px 4px -1px oklch(81.468% 0.0152 84.59 / 0.5), 0 2px 8px -2px oklch(73.776% 0.0217 84.59 / 0.2);
+	--shadow-soft-lg: 0 4px 16px -4px oklch(77.645% 0.0184 84.59 / 0.5), 0 8px 32px -8px oklch(69.86% 0.0251 84.59 / 0.3);
+	--shadow-inset: inset 0 1px 2px oklch(85.25% 0.012 84.58 / 0.6);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Chart Colors — Fuchsia-first data visualization palette
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-chart-1: hsl(292 80% 46%);
-	--color-chart-2: hsl(142 65% 42%);
-	--color-chart-3: hsl(42 90% 55%);
-	--color-chart-4: hsl(210 75% 50%);
-	--color-chart-5: hsl(265 55% 42%);
-	--color-chart-6: hsl(174 55% 38%);
+	--color-chart-1: oklch(57.614% 0.2637 321.39);
+	--color-chart-2: oklch(66.861% 0.1709 150.21);
+	--color-chart-3: oklch(81.104% 0.1589 82.26);
+	--color-chart-4: oklch(59.555% 0.1682 253.09);
+	--color-chart-5: oklch(44.127% 0.1781 297.65);
+	--color-chart-6: oklch(61.207% 0.0954 185.3);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -243,109 +243,109 @@
 
 /* Dark mode — Bold and immersive, deep purple-black */
 .dark {
-	--color-border: hsl(280 18% 18%);
-	--color-input: hsl(280 18% 20%);
-	--color-ring: hsl(292 85% 55%);
-	--color-background: hsl(280 25% 5%);
-	--color-foreground: hsl(0 0% 98%);
+	--color-border: oklch(28.688% 0.0332 314.26);
+	--color-input: oklch(30.595% 0.0363 314.24);
+	--color-ring: oklch(63.96% 0.2804 321.67);
+	--color-background: oklch(15.146% 0.0151 314.35);
+	--color-foreground: oklch(98.481% 0 0);
 
 	/* Primary — Brighter fuchsia for dark mode */
-	--color-primary: hsl(292 85% 62%);
-	--color-primary-foreground: hsl(292 20% 5%);
-	--color-primary-hover: hsl(292 85% 68%);
+	--color-primary: oklch(67.475% 0.2545 322.04);
+	--color-primary-foreground: oklch(15.402% 0.0129 321.82);
+	--color-primary-hover: oklch(71.37% 0.2225 322.14);
 
 	/* Secondary */
-	--color-secondary: hsl(280 18% 12%);
-	--color-secondary-foreground: hsl(0 0% 98%);
-	--color-secondary-hover: hsl(280 18% 18%);
+	--color-secondary: oklch(22.761% 0.0235 314.32);
+	--color-secondary-foreground: oklch(98.481% 0 0);
+	--color-secondary-hover: oklch(28.688% 0.0332 314.26);
 
 	/* Accent — Brighter purple */
-	--color-accent: hsl(270 60% 50%);
-	--color-accent-foreground: hsl(280 20% 5%);
+	--color-accent: oklch(51.032% 0.2201 301.6);
+	--color-accent-foreground: oklch(15.264% 0.0121 314.44);
 
 	/* Destructive */
-	--color-destructive: hsl(0 70% 58%);
-	--color-destructive-foreground: hsl(0 0% 98%);
-	--color-destructive-hover: hsl(0 70% 65%);
+	--color-destructive: oklch(61.59% 0.1866 24.45);
+	--color-destructive-foreground: oklch(98.481% 0 0);
+	--color-destructive-hover: oklch(66.717% 0.1562 22.23);
 
 	/* Semantic colors — Brighter for dark mode (success uses aloe-green h142) */
-	--color-success: hsl(142 70% 48%);
-	--color-success-foreground: hsl(142 30% 5%);
-	--color-success-muted: hsl(142 70% 48% / 0.2);
+	--color-success: oklch(75.296% 0.2001 149.55);
+	--color-success-foreground: oklch(16.58% 0.0156 156.59);
+	--color-success-muted: oklch(75.296% 0.2001 149.55 / 0.2);
 
-	--color-warning: hsl(42 90% 55%);
-	--color-warning-foreground: hsl(142 30% 5%);
-	--color-warning-muted: hsl(42 90% 55% / 0.2);
+	--color-warning: oklch(81.104% 0.1589 82.26);
+	--color-warning-foreground: oklch(16.58% 0.0156 156.59);
+	--color-warning-muted: oklch(81.104% 0.1589 82.26 / 0.2);
 
-	--color-error: hsl(0 70% 58%);
-	--color-error-foreground: hsl(0 0% 98%);
-	--color-error-muted: hsl(0 70% 58% / 0.2);
+	--color-error: oklch(61.59% 0.1866 24.45);
+	--color-error-foreground: oklch(98.481% 0 0);
+	--color-error-muted: oklch(61.59% 0.1866 24.45 / 0.2);
 
-	--color-info: hsl(200 80% 50%);
-	--color-info-foreground: hsl(142 30% 5%);
-	--color-info-muted: hsl(200 80% 50% / 0.2);
+	--color-info: oklch(67.578% 0.1453 238.46);
+	--color-info-foreground: oklch(16.58% 0.0156 156.59);
+	--color-info-muted: oklch(67.578% 0.1453 238.46 / 0.2);
 
 	/* Muted */
-	--color-muted: hsl(280 18% 10%);
-	--color-muted-foreground: hsl(280 10% 65%);
+	--color-muted: oklch(20.703% 0.0201 314.35);
+	--color-muted-foreground: oklch(71.126% 0.0288 314.63);
 
 	/* Popover — Slightly elevated surface */
-	--color-popover: hsl(280 22% 8%);
-	--color-popover-foreground: hsl(0 0% 98%);
+	--color-popover: oklch(18.455% 0.0202 314.29);
+	--color-popover-foreground: oklch(98.481% 0 0);
 
 	/* Card — Subtle elevation from background */
-	--color-card: hsl(280 22% 7%);
-	--color-card-foreground: hsl(0 0% 98%);
+	--color-card: oklch(17.391% 0.0179 314.32);
+	--color-card-foreground: oklch(98.481% 0 0);
 
 	/* Sidebar */
-	--color-sidebar: hsl(280 25% 6%);
-	--color-sidebar-foreground: hsl(280 12% 75%);
-	--color-sidebar-primary: hsl(292 85% 62%);
-	--color-sidebar-primary-foreground: hsl(292 20% 5%);
-	--color-sidebar-accent: hsl(280 22% 12%);
-	--color-sidebar-accent-foreground: hsl(0 0% 98%);
-	--color-sidebar-border: hsl(280 18% 14%);
-	--color-sidebar-ring: hsl(292 85% 62%);
+	--color-sidebar: oklch(16.233% 0.0178 314.29);
+	--color-sidebar-foreground: oklch(79.44% 0.0241 314.68);
+	--color-sidebar-primary: oklch(67.475% 0.2545 322.04);
+	--color-sidebar-primary-foreground: oklch(15.402% 0.0129 321.82);
+	--color-sidebar-accent: oklch(22.574% 0.0287 314.2);
+	--color-sidebar-accent-foreground: oklch(98.481% 0 0);
+	--color-sidebar-border: oklch(24.775% 0.0268 314.3);
+	--color-sidebar-ring: oklch(67.475% 0.2545 322.04);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Surface Elevation System — Layered UI depth
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-surface-0: hsl(280 25% 5%);
-	--color-surface-1: hsl(280 22% 7%);
-	--color-surface-2: hsl(280 20% 10%);
-	--color-surface-3: hsl(280 18% 13%);
+	--color-surface-0: oklch(15.146% 0.0151 314.35);
+	--color-surface-1: oklch(17.391% 0.0179 314.32);
+	--color-surface-2: oklch(20.62% 0.0223 314.3);
+	--color-surface-3: oklch(23.774% 0.0252 314.31);
 
 	/* Dashboard — Deeper background for floating card layout */
-	--color-dashboard-bg: hsl(280 28% 3%);
+	--color-dashboard-bg: oklch(12.628% 0.0127 315.73);
 
 	/* Brand Gradient — Warm-to-cool: rose → fuchsia → indigo (dark mode) */
-	--gradient-start: hsl(330 85% 58%);
-	--gradient-mid: hsl(292 85% 62%);
-	--gradient-end: hsl(265 65% 50%);
+	--gradient-start: oklch(64.621% 0.2278 355.41);
+	--gradient-mid: oklch(67.475% 0.2545 322.04);
+	--gradient-end: oklch(49.378% 0.231 295.31);
 
 	/* Brand Arc — Brighter waypoints for dark mode */
-	--color-arc-1: hsl(292 85% 62%);
-	--color-arc-2: hsl(330 80% 58%);
-	--color-arc-3: hsl(142 80% 50%);
-	--color-arc-4: hsl(265 60% 50%);
+	--color-arc-1: oklch(67.475% 0.2545 322.04);
+	--color-arc-2: oklch(64.177% 0.2185 354.74);
+	--color-arc-3: oklch(80.746% 0.2261 148.48);
+	--color-arc-4: oklch(49.581% 0.2184 296.4);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Shadow System — Flat shadows for dark mode (subtle, no dual shadow)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--shadow-soft: 0 2px 8px -2px hsl(0 0% 0% / 0.5);
-	--shadow-soft-sm: 0 1px 4px -1px hsl(0 0% 0% / 0.4);
-	--shadow-soft-lg: 0 4px 16px -4px hsl(0 0% 0% / 0.6);
-	--shadow-inset: inset 0 1px 2px hsl(0 0% 0% / 0.4);
+	--shadow-soft: 0 2px 8px -2px oklch(0% 0 0 / 0.5);
+	--shadow-soft-sm: 0 1px 4px -1px oklch(0% 0 0 / 0.4);
+	--shadow-soft-lg: 0 4px 16px -4px oklch(0% 0 0 / 0.6);
+	--shadow-inset: inset 0 1px 2px oklch(0% 0 0 / 0.4);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Chart Colors — Fuchsia-first (brighter for dark mode)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-chart-1: hsl(292 85% 62%);
-	--color-chart-2: hsl(142 70% 50%);
-	--color-chart-3: hsl(42 90% 58%);
-	--color-chart-4: hsl(210 80% 55%);
-	--color-chart-5: hsl(265 60% 55%);
-	--color-chart-6: hsl(174 55% 45%);
+	--color-chart-1: oklch(67.475% 0.2545 322.04);
+	--color-chart-2: oklch(77.628% 0.2066 149.52);
+	--color-chart-3: oklch(82.189% 0.1547 83.53);
+	--color-chart-4: oklch(63.305% 0.162 252.07);
+	--color-chart-5: oklch(53.976% 0.2018 298.5);
+	--color-chart-6: oklch(69.282% 0.1088 185.22);
 }
 
 @theme {
@@ -1230,7 +1230,21 @@ input[type='range'] {
    ═══════════════════════════════════════════════════════════════════════════
    The header persists across navigations; page content cross-fades.
    Progressive enhancement — ignored in unsupported browsers.
+
+   Coverage:
+     - Same-document (SPA) navigations: triggered imperatively from
+       `onNavigate` in (website)/+layout.svelte via `document.startViewTransition`.
+     - Cross-document navigations (hard reloads, locale switch, back/forward
+       on bfcache miss): handled by the `@view-transition { navigation: auto }`
+       at-rule below — opt-in declarative API per the View Transitions Level 2
+       spec. Browsers without support ignore the rule and navigate instantly.
    ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Cross-document opt-in. Same-origin same-document navigation API still
+   handles the SPA path imperatively; this only covers full page loads. */
+@view-transition {
+	navigation: auto;
+}
 
 /* Header and bottom tab bar stay in place during transitions */
 ::view-transition-group(site-header),

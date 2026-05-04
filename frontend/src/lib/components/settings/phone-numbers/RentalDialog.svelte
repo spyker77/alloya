@@ -158,7 +158,7 @@
 	}}
 >
 	<form onsubmit={handleSubmit} class="space-y-5">
-		<div class="bg-muted/40 border-border/50 rounded-lg border p-3">
+		<div class="bg-muted/40 rounded-lg p-3">
 			<p class="text-muted-foreground text-sm">{m.settings_phonerental_intro()}</p>
 		</div>
 
@@ -221,7 +221,7 @@
 			</div>
 
 			{#if selectedCategory}
-				<div class="bg-muted/30 border-border/50 space-y-1.5 rounded-lg border p-3 text-sm">
+				<div class="bg-muted/30 space-y-1.5 rounded-lg p-3 text-sm">
 					<div class="flex justify-between">
 						<span class="text-muted-foreground">{m.settings_phonerental_costlabel()}</span>
 						<span class="font-medium">

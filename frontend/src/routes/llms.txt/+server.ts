@@ -2,12 +2,13 @@ import type { RequestHandler } from './$types';
 import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 
-const DOMAIN = 'https://alloya.ru';
+export const prerender = true;
 
 // llmstxt.org — markdown sitemap for AI agents.
-export const GET: RequestHandler = async () => {
-	const verticalLinks = INDUSTRY_VERTICALS.map((v) => `- [${v.slug}](${DOMAIN}/solutions/${v.slug})`).join('\n');
-	const roleLinks = ASSISTANT_ROLES.map((r) => `- [${r.slug}](${DOMAIN}/assistants/${r.slug})`).join('\n');
+export const GET: RequestHandler = async ({ url }) => {
+	const origin = url.origin;
+	const verticalLinks = INDUSTRY_VERTICALS.map((v) => `- [${v.slug}](${origin}/solutions/${v.slug})`).join('\n');
+	const roleLinks = ASSISTANT_ROLES.map((r) => `- [${r.slug}](${origin}/assistants/${r.slug})`).join('\n');
 
 	const body = `# аллоя
 
@@ -18,15 +19,15 @@ export const GET: RequestHandler = async () => {
 
 ## Ключевые страницы
 
-- [Главная](${DOMAIN}/)
-- [Платформа](${DOMAIN}/platform) — техническая архитектура и интеграции
-- [Цены](${DOMAIN}/pricing) — тарифы и калькулятор окупаемости
-- [Партнёрам](${DOMAIN}/partners) — партнёрская программа с прямым контактом основателей
-- [Условия использования](${DOMAIN}/terms) — публичная оферта о предоставлении доступа к сервису
-- [Партнёрский договор](${DOMAIN}/partner-agreement) — публичная оферта о заключении партнёрского договора
-- [Политика конфиденциальности](${DOMAIN}/privacy)
-- [О нас](${DOMAIN}/about)
-- [Контакты](${DOMAIN}/contacts)
+- [Главная](${origin}/)
+- [Платформа](${origin}/platform) — техническая архитектура и интеграции
+- [Цены](${origin}/pricing) — тарифы и калькулятор окупаемости
+- [Партнёрам](${origin}/partners) — партнёрская программа с прямым контактом основателей
+- [Условия использования](${origin}/terms) — публичная оферта о предоставлении доступа к сервису
+- [Партнёрский договор](${origin}/partner-agreement) — публичная оферта о заключении партнёрского договора
+- [Политика конфиденциальности](${origin}/privacy)
+- [О нас](${origin}/about)
+- [Контакты](${origin}/contacts)
 
 ## Решения по отраслям
 
@@ -43,7 +44,7 @@ ${roleLinks}
 
 ## Канонический sitemap
 
-${DOMAIN}/sitemap.xml
+${origin}/sitemap.xml
 `;
 
 	return new Response(body, {

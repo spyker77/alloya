@@ -163,7 +163,7 @@
 	}}
 >
 	<form onsubmit={handleSubmit} class="space-y-5">
-		<div class="bg-muted/40 border-border/50 flex items-start gap-3 rounded-lg border p-3">
+		<div class="bg-muted/40 flex items-start gap-3 rounded-lg p-3">
 			<PhoneForwarded class="text-primary mt-0.5 h-5 w-5 shrink-0" strokeWidth={1.75} />
 			<p class="text-muted-foreground text-sm">{m.settings_phonefwd_intro()}</p>
 		</div>
@@ -246,7 +246,7 @@
 		</div>
 
 		{#if selectedCategory}
-			<div class="bg-muted/30 border-border/50 space-y-1.5 rounded-lg border p-3 text-sm">
+			<div class="bg-muted/30 space-y-1.5 rounded-lg p-3 text-sm">
 				<div class="flex justify-between">
 					<span class="text-muted-foreground">{m.settings_phonerental_costlabel()}</span>
 					<span class="font-medium">

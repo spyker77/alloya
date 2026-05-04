@@ -163,7 +163,7 @@
 			</p>
 
 			{#if runway && runway.monthly_burn_minor > 0}
-				<div class="bg-muted/30 border-border/50 rounded-lg border p-3 text-sm">
+				<div class="bg-muted/30 rounded-lg p-3 text-sm">
 					<div class="flex justify-between gap-3">
 						<span class="text-muted-foreground">{m.billing_balance_burn_label()}</span>
 						<span class="font-medium">

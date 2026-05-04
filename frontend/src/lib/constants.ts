@@ -418,6 +418,8 @@ export const SCROLL_AT_BOTTOM_THRESHOLD_PX = 50;
 
 export const COPY_FEEDBACK_DURATION_MS = 2000;
 
+export const SEARCH_DEBOUNCE_MS = 300;
+
 export const MOOD_CURVE_TAIL_THRESHOLD = 0.99;
 
 export const LIVE_TIMER_INTERVAL_MS = 1000;

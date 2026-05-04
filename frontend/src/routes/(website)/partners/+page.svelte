@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
 	import { localizeHref } from '$lib/i18n/runtime';
+	import { page } from '$app/state';
 	import { Banknote, FileText, Handshake } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
@@ -56,7 +57,7 @@
 		}))
 	});
 
-	const programJsonLd = {
+	const programJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'Service',
 		name: 'Партнёрская программа аллоя',
@@ -64,7 +65,7 @@
 		provider: {
 			'@type': 'Organization',
 			name: 'ООО «Аллоя»',
-			url: 'https://alloya.ru',
+			url: page.url.origin,
 			founder: [
 				{
 					'@type': 'Person',
@@ -97,7 +98,7 @@
 						: `Пожизненная доля выручки ${pct}% при активной месячной выручке от ${mrr} ₽.`;
 			return { '@type': 'Offer', name, description, eligibleCustomerType: 'business' };
 		})
-	};
+	});
 </script>
 
 <PageMeta title={m.website_partners_meta_title()} description={m.website_partners_meta_description()} />

@@ -2,6 +2,7 @@
 	import * as m from '$lib/i18n/messages';
 	import { websiteVerticalMessages } from '$lib/i18n/lookups.js';
 	import { localizeHref } from '$lib/i18n/runtime';
+	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
 	import { ArrowRight, CheckCircle2, Shield, Server, Timer, Gift } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -45,7 +46,7 @@
 		provider: {
 			'@type': 'Organization',
 			name: 'ООО «Аллоя»',
-			url: 'https://alloya.ru'
+			url: page.url.origin
 		},
 		areaServed: ['RU'],
 		audience: {

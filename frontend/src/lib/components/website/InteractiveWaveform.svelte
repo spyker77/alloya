@@ -148,10 +148,45 @@
 			ctx.globalAlpha = 1;
 		};
 
-		rafId = requestAnimationFrame(draw);
+		// Pause RAF when the tab is hidden OR the canvas is scrolled out of view.
+		let tabVisible = !document.hidden;
+		let inViewport = false;
+
+		const maybeStart = () => {
+			if (tabVisible && inViewport && !rafId) {
+				rafId = requestAnimationFrame(draw);
+			}
+		};
+		const stopRaf = () => {
+			if (rafId) {
+				cancelAnimationFrame(rafId);
+				rafId = 0;
+			}
+		};
+
+		const handleVisibility = () => {
+			tabVisible = !document.hidden;
+			if (tabVisible) maybeStart();
+			else stopRaf();
+		};
+		document.addEventListener('visibilitychange', handleVisibility);
+
+		const intersectionObserver = new IntersectionObserver(
+			(entries) => {
+				inViewport = entries[0].isIntersecting;
+				if (inViewport) maybeStart();
+				else stopRaf();
+			},
+			// Generous root-margin so the canvas resumes a beat before it scrolls
+			// back into view, hiding the start-up flicker.
+			{ rootMargin: '100px' }
+		);
+		intersectionObserver.observe(wrapper);
 
 		return () => {
-			cancelAnimationFrame(rafId);
+			stopRaf();
+			document.removeEventListener('visibilitychange', handleVisibility);
+			intersectionObserver.disconnect();
 			resizeObserver.disconnect();
 			themeObserver.disconnect();
 			window.removeEventListener('pointermove', handlePointerMove);

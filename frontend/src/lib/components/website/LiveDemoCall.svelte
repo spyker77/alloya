@@ -8,7 +8,14 @@
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Phone } from 'lucide-svelte';
 	import { PUBLIC_API_TIMEOUT_MS, TOKEN_SUBPROTOCOL_PREFIX, APP_SUBPROTOCOL, type SpeakerType } from '$lib/constants';
-	import DemoCallDialog, { type DemoCallState } from './DemoCallDialog.svelte';
+	import { type DemoCallState } from './DemoCallDialog.svelte';
+	import type { Component } from 'svelte';
+
+	let DemoCallDialog: Component<{
+		callState: DemoCallState;
+		open: boolean;
+		onOpenChange: (open: boolean) => void;
+	}> | null = $state(null);
 
 	interface Props {
 		compact?: boolean;
@@ -166,6 +173,10 @@
 
 	async function handleSubmit() {
 		if (!isPhoneValid) return;
+		if (!DemoCallDialog) {
+			const mod = await import('./DemoCallDialog.svelte');
+			DemoCallDialog = mod.default;
+		}
 		dialogOpen = true;
 		await submitDemoCall();
 	}
@@ -220,4 +231,6 @@
 	</p>
 </div>
 
-<DemoCallDialog {callState} bind:open={dialogOpen} onOpenChange={handleDialogClose} />
+{#if DemoCallDialog}
+	<DemoCallDialog {callState} bind:open={dialogOpen} onOpenChange={handleDialogClose} />
+{/if}

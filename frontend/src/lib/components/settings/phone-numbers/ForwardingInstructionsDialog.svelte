@@ -5,6 +5,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Check, Copy } from 'lucide-svelte';
 	import { toast } from 'svelte-sonner';
+	import { COPY_FEEDBACK_DURATION_MS } from '$lib/constants';
 
 	interface Props {
 		phone: PhoneNumber | null;
@@ -25,7 +26,7 @@
 			await navigator.clipboard.writeText(dialCode);
 			copied = true;
 			toast.success(m.settings_phonefwd_copied());
-			setTimeout(() => (copied = false), 2000);
+			setTimeout(() => (copied = false), COPY_FEEDBACK_DURATION_MS);
 		} catch {
 			toast.error(m.settings_phonefwd_copy_failed());
 		}

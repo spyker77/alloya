@@ -137,7 +137,7 @@
 		<!-- Concise framing. Russian SMBs care that this preserves their
 			 marketed number — the intro spells that out so the customer
 			 doesn't have to guess what BYOC means. -->
-		<div class="bg-muted/40 border-border/50 flex items-start gap-3 rounded-lg border p-3">
+		<div class="bg-muted/40 flex items-start gap-3 rounded-lg p-3">
 			<Phone class="text-primary mt-0.5 h-5 w-5 shrink-0" strokeWidth={1.75} />
 			<p class="text-muted-foreground text-sm">{m.settings_phonebyoc_intro()}</p>
 		</div>

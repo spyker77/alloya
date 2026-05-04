@@ -3,7 +3,7 @@ import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 import { formatDateISO } from '$lib/utils';
 
-const DOMAIN = 'https://alloya.ru';
+export const prerender = true;
 
 const pages = [
 	{ path: '/', priority: '1.0', changefreq: 'weekly' },
@@ -27,12 +27,13 @@ const pages = [
 	{ path: '/privacy', priority: '0.3', changefreq: 'yearly' }
 ];
 
-export const GET: RequestHandler = async () => {
+export const GET: RequestHandler = async ({ url }) => {
 	const today = formatDateISO(new Date());
+	const origin = url.origin;
 
 	const urls = pages.map(
 		(page) => `  <url>
-    <loc>${DOMAIN}${page.path}</loc>
+    <loc>${origin}${page.path}</loc>
     <lastmod>${today}</lastmod>
     <changefreq>${page.changefreq}</changefreq>
     <priority>${page.priority}</priority>

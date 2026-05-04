@@ -18,7 +18,7 @@
 
 	const billingSegments = $derived([
 		{ id: 'monthly', label: m.website_pricing_toggle_monthly() },
-		{ id: 'annual', label: m.website_pricing_toggle_annual() }
+		{ id: 'yearly', label: m.website_pricing_toggle_annual() }
 	]);
 </script>
 
@@ -26,8 +26,8 @@
 <div class="mt-10 flex items-center justify-center">
 	<SegmentedControl
 		segments={billingSegments}
-		value={isAnnual ? 'annual' : 'monthly'}
-		onchange={(id) => ontoggle(id === 'annual')}
+		value={isAnnual ? 'yearly' : 'monthly'}
+		onchange={(id) => ontoggle(id === 'yearly')}
 	/>
 </div>
 

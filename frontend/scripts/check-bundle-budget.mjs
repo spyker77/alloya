@@ -1,25 +1,12 @@
 #!/usr/bin/env node
-/**
- * Asserts the built artifacts don't balloon past a sensible ceiling.
- *
- * Budgets are generous headroom above today's measured sizes (captured at
- * the end of the paraglide→plain-TS migration + orphan cleanup). They catch
- * accidental regressions (e.g. someone adds ``import * as something`` that
- * pulls in a massive new dep, or re-introduces paraglide runtime by accident)
- * without flipping red on routine copy additions.
- *
- * Run after ``npm run build``. CI-friendly: exits non-zero on overage.
- *
- * Tighten the budget when you've done a real shrink (e.g. route-splitting
- * ``messages.ts``) so the new low-water mark sticks.
- */
+// Coarse safety net catching regressions like accidental large dep imports.
+// Run after `npm run build`. Tighten ceilings after real shrinks.
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const BUILD = join(ROOT, 'build');
 
-/** Each target: a glob-like prefix to find under ``build/``, a kB ceiling, a description. */
 const BUDGETS = [
 	{
 		dir: 'server/chunks',

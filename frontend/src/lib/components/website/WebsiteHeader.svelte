@@ -76,6 +76,7 @@
 		const handleScroll = () => {
 			isScrolled = window.scrollY > 10;
 		};
+		handleScroll();
 		window.addEventListener('scroll', handleScroll, { passive: true });
 
 		// Measure on mount after fonts are loaded
@@ -85,12 +86,12 @@
 	});
 </script>
 
-<!-- Sticky Header — persists across view transitions -->
+<!-- Always-on backdrop-blur keeps the GPU layer warm; transitioning
+     backdrop-filter on scroll causes first-scroll flicker. -->
 <header
-	style:-webkit-backdrop-filter={isScrolled ? 'blur(16px)' : 'none'}
 	class={cn(
-		'absolute inset-x-0 top-0 z-50 transition-[background-color,border-color,box-shadow,backdrop-filter] duration-300 [view-transition-name:site-header] lg:fixed',
-		isScrolled ? 'lg:bg-background/60 lg:shadow-[var(--shadow-soft-sm)] lg:backdrop-blur-lg' : 'bg-transparent'
+		'absolute inset-x-0 top-0 z-50 transition-[background-color,box-shadow] duration-300 [view-transition-name:site-header] lg:fixed lg:backdrop-blur-lg',
+		isScrolled ? 'lg:bg-background/60 lg:shadow-[var(--shadow-soft-sm)]' : 'bg-transparent'
 	)}
 >
 	<nav

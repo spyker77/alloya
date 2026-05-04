@@ -6,7 +6,7 @@
 	import { theme } from '$lib/stores/theme.svelte';
 	import { trial } from '$lib/stores/trial.svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { storage } from '$lib/storage';
+	import { storage } from '$lib/utils/storage';
 	import { cn, isMac } from '$lib/utils';
 	import * as m from '$lib/i18n/messages';
 	import { Spinner } from '$lib/components/ui/spinner';

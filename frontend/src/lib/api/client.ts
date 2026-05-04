@@ -1,6 +1,6 @@
 import { browser } from '$app/environment';
 import * as m from '$lib/i18n/messages';
-import { storage } from '$lib/storage';
+import { storage } from '$lib/utils/storage';
 import { client } from './generated/client.gen';
 
 // Default is same-origin — Caddy proxies /api/* to the backend.

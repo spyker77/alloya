@@ -27,9 +27,9 @@
 		return scrollProgress >= stepThresholds[index];
 	}
 
-	function getLineProgress(segmentIndex: number): number {
-		const start = stepThresholds[segmentIndex];
-		const end = stepThresholds[segmentIndex + 1];
+	function getLineProgress(segmentIndex: number, totalSegments: number): number {
+		const start = segmentIndex / totalSegments;
+		const end = (segmentIndex + 1) / totalSegments;
 		if (scrollProgress <= start) return 0;
 		if (scrollProgress >= end) return 1;
 		return (scrollProgress - start) / (end - start);
@@ -87,7 +87,7 @@
 						<div class="border-border/50 absolute inset-0 border-t-2 border-dashed"></div>
 						<div
 							class="bg-primary absolute inset-y-0 left-0 h-0.5 w-full origin-left rounded-full transition-transform duration-300 ease-out"
-							style:transform="scaleX({getLineProgress(i)})"
+							style:transform="scaleX({getLineProgress(i, steps.length - 1)})"
 						></div>
 					</div>
 				{/if}

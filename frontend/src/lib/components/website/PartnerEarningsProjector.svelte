@@ -29,7 +29,9 @@
 	<div class="grid grid-cols-1 gap-8 sm:grid-cols-2">
 		<div>
 			<div class="mb-4 text-center">
-				<span class="text-foreground text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl">
+				<span
+					class="text-foreground inline-block min-w-[3ch] text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl"
+				>
 					{clients}
 				</span>
 				<p class="text-muted-foreground mt-1 text-sm font-medium">
@@ -45,7 +47,9 @@
 
 		<div>
 			<div class="mb-4 text-center">
-				<span class="text-foreground text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl">
+				<span
+					class="text-foreground inline-block min-w-[8ch] text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl"
+				>
 					{fmtRub(arpu)}
 				</span>
 				<p class="text-muted-foreground mt-1 text-sm font-medium">
@@ -77,7 +81,7 @@
 				{@const featured = tier.key === qualifiedKey}
 				<div
 					class={cn(
-						'border-border/30 relative flex flex-col rounded-2xl border p-5 transition-all',
+						'bg-card/50 shadow-soft relative flex flex-col rounded-2xl p-5 transition-all',
 						featured && 'glow-border',
 						!qualified && 'opacity-60'
 					)}

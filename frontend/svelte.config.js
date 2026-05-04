@@ -8,7 +8,14 @@ const config = {
 		adapter: adapter({
 			out: 'build',
 			precompress: true
-		})
+		}),
+		prerender: {
+			origin: 'https://alloya.ru',
+			handleHttpError: ({ path, message }) => {
+				if (path === '/docs') return;
+				throw new Error(message);
+			}
+		}
 	}
 };
 

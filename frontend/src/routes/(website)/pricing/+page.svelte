@@ -13,7 +13,6 @@
 		CheckCircle2,
 		Landmark
 	} from 'lucide-svelte';
-	import { cn } from '$lib/utils';
 	import { faqEntryMessages, FAQ_KEYS_ORDERED, pricingTierMessages } from '$lib/i18n/lookups.js';
 	import { PRICING_TIERS } from '$lib/data/pricing';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -24,6 +23,7 @@
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import PricingTierCards from '$lib/components/website/PricingTierCards.svelte';
 	import RoiCalculator from '$lib/components/website/RoiCalculator.svelte';
+	import ScrollSteps from '$lib/components/website/ScrollSteps.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 
 	// Order is the single source of truth in lookups.ts → FAQ_KEYS_ORDERED.
@@ -83,42 +83,6 @@
 	});
 
 	let isAnnual = $state(false);
-
-	let stepsEl: HTMLElement | undefined = $state();
-	let stepsProgress = $state(0);
-	const stepThresholds = [0, 0.5, 1.0];
-
-	function getStepLineProgress(segmentIndex: number): number {
-		const start = stepThresholds[segmentIndex];
-		const end = stepThresholds[segmentIndex + 1];
-		if (stepsProgress <= start) return 0;
-		if (stepsProgress >= end) return 1;
-		return (stepsProgress - start) / (end - start);
-	}
-
-	$effect(() => {
-		if (!stepsEl) return;
-
-		function handleScroll() {
-			if (!stepsEl) return;
-			const rect = stepsEl.getBoundingClientRect();
-			const viewH = window.innerHeight;
-			const start = viewH * 0.8;
-			const end = viewH * 0.2;
-
-			if (rect.top >= start) {
-				stepsProgress = 0;
-			} else if (rect.top <= end) {
-				stepsProgress = 1;
-			} else {
-				stepsProgress = (start - rect.top) / (start - end);
-			}
-		}
-
-		handleScroll();
-		window.addEventListener('scroll', handleScroll, { passive: true });
-		return () => window.removeEventListener('scroll', handleScroll);
-	});
 
 	const steps = [
 		{
@@ -232,70 +196,12 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      HOW IT WORKS — 3 Steps
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section bind:this={stepsEl} class="py-20 sm:py-28 lg:py-32">
+<section class="py-20 sm:py-28 lg:py-32">
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_pricing_howitworks_title()}{/snippet}
 		</SectionHeading>
-
-		<div class="grid grid-cols-1 gap-8 sm:grid-cols-3 lg:gap-6">
-			{#each steps as step, i (i)}
-				{@const isActive = stepsProgress >= stepThresholds[i]}
-				<div class="group relative text-center">
-					<div class="mb-6 flex flex-col items-center">
-						{#if i < steps.length - 1}
-							<div class="absolute top-8 left-[calc(50%+2rem)] hidden h-0.5 w-[calc(100%-4rem)] sm:block">
-								<div class="border-border/50 absolute inset-0 border-t-2 border-dashed"></div>
-								<div
-									class="bg-primary absolute inset-y-0 left-0 h-0.5 rounded-full transition-[width] duration-500 ease-out"
-									style:width="{getStepLineProgress(i) * 100}%"
-								></div>
-							</div>
-						{/if}
-
-						<div
-							class={cn(
-								'shadow-soft relative flex h-16 w-16 items-center justify-center rounded-2xl transition-colors duration-300',
-								isActive ? cn(step.color) : 'bg-muted border-border border'
-							)}
-						>
-							<step.icon
-								class={cn('h-7 w-7 transition-colors duration-300', isActive ? 'text-white' : 'text-muted-foreground')}
-								aria-hidden="true"
-							/>
-							{#if isActive}
-								<div
-									class="glow-primary-ring absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300"
-									class:opacity-40={isActive}
-								></div>
-							{/if}
-							<div
-								class={cn(
-									'absolute -right-2 -bottom-2 flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold shadow-sm transition-all duration-300',
-									isActive
-										? 'border-primary/40 bg-background text-primary animate-lifecycle-pop shadow-md'
-										: 'bg-background border-border text-muted-foreground'
-								)}
-							>
-								{i + 1}
-							</div>
-						</div>
-					</div>
-
-					<h3
-						class={cn(
-							'mb-2 text-lg font-semibold transition-colors duration-300',
-							isActive ? 'text-foreground' : 'text-muted-foreground'
-						)}
-					>
-						{step.title()}
-					</h3>
-					<p class="text-muted-foreground mx-auto max-w-xs text-sm leading-relaxed">
-						{step.description()}
-					</p>
-				</div>
-			{/each}
-		</div>
+		<ScrollSteps {steps} layout="three" />
 	</div>
 </section>
 

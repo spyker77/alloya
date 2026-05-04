@@ -1,6 +1,8 @@
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = async () => {
+export const prerender = true;
+
+export const GET: RequestHandler = async ({ url }) => {
 	const aiBots = [
 		'GPTBot',
 		'ChatGPT-User',
@@ -38,7 +40,7 @@ Disallow: /register
 Disallow: /join
 
 ${aiBotStanzas}
-Sitemap: https://alloya.ru/sitemap.xml
+Sitemap: ${url.origin}/sitemap.xml
 `;
 
 	return new Response(robotsTxt, {
