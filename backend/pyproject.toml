@@ -29,7 +29,7 @@ dependencies = [
     "taskiq-redis==1.2.2",
     "taskiq-fastapi==0.4.0",
     "aiobotocore==3.4.0",
-    "types-aiobotocore[essential]==3.4.0",
+    "types-aiobotocore[essential]==3.6.0",
     "langchain-text-splitters==1.1.1",
     "qdrant-client==1.17.1",
     "pymupdf==1.27.2.2",
