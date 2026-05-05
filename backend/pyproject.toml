@@ -25,7 +25,7 @@ dependencies = [
     "argon2-cffi==25.1.0",
     "pyjwt==2.12.1",
     "redis[hiredis]==7.4.0",
-    "taskiq==0.12.1",
+    "taskiq==0.12.3",
     "taskiq-redis==1.2.2",
     "taskiq-fastapi==0.4.0",
     "aiobotocore==3.4.0",
