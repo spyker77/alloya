@@ -535,6 +535,6 @@ async def test_send_password_reset_email_uses_correct_template():
     mock_send.assert_called_once()
     call_kwargs = mock_send.call_args.kwargs
     assert call_kwargs["to"] == "user@example.com"
-    assert call_kwargs["subject"] == "Сброс пароля Аллоя"
+    assert call_kwargs["subject"] == "Сброс пароля аллоя"
     assert "https://alloya.ru/password/reset?token=abc123" in call_kwargs["html"]
     assert "30" in call_kwargs["html"]  # expires_in_minutes

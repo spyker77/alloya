@@ -23,7 +23,7 @@ def _render_html(payload: NotificationPayload) -> str:
         parts.append(escape(payload.body_text))
     if payload.link:
         href = escape(payload.link, quote=True)
-        parts.append(f'<a href="{href}">Открыть в Аллоя</a>')
+        parts.append(f'<a href="{href}">Открыть в аллоя</a>')
     return "\n\n".join(parts)
 
 

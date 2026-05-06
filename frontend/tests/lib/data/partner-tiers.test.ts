@@ -9,7 +9,7 @@ describe('PARTNER_TIERS', () => {
 	});
 
 	it('has correct tier keys in order', () => {
-		expect(PARTNER_TIERS.map((t) => t.key)).toEqual(['guide', 'integrator', 'strategist']);
+		expect(PARTNER_TIERS.map((t) => t.key)).toEqual(['agent', 'integrator', 'strategist']);
 	});
 
 	it('has ascending share %', () => {
@@ -42,9 +42,9 @@ describe('PARTNER_TIERS', () => {
 	});
 
 	it('matches Partner Agreement §4 (20/30/50 split, 100k/1M MRR floors)', () => {
-		const guide = PARTNER_TIERS[0];
-		expect(guide.share).toBe(0.2);
-		expect(guide.threshold).toBe(0);
+		const agent = PARTNER_TIERS[0];
+		expect(agent.share).toBe(0.2);
+		expect(agent.threshold).toBe(0);
 
 		const integrator = PARTNER_TIERS[1];
 		expect(integrator.share).toBe(0.3);
@@ -64,9 +64,9 @@ describe('PARTNER_TIERS', () => {
 
 describe('qualifiedTierKey', () => {
 	it.each([
-		[0, 'guide', 'zero MRR (just registered)'],
-		[1, 'guide', 'first ruble'],
-		[99_999, 'guide', 'one ruble below Integrator threshold'],
+		[0, 'agent', 'zero MRR (just registered)'],
+		[1, 'agent', 'first ruble'],
+		[99_999, 'agent', 'one ruble below Integrator threshold'],
 		[100_000, 'integrator', 'exactly at Integrator threshold'],
 		[100_001, 'integrator', 'one ruble above Integrator threshold'],
 		[500_000, 'integrator', 'mid-Integrator band'],

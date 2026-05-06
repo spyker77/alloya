@@ -19,6 +19,7 @@
 	import { Plus, Trash2 } from 'lucide-svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { isComingSoon } from '$lib/data/integration-status';
 
 	let { data } = $props();
 
@@ -147,13 +148,16 @@
 		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 			{#each providers as provider (provider.provider)}
 				{@const providerConnections = connections.filter((c) => c.provider === provider.provider)}
-				<Card class="flex flex-col">
+				{@const comingSoon = isComingSoon(provider.provider)}
+				<Card class={comingSoon ? 'flex flex-col opacity-60' : 'flex flex-col'} aria-disabled={comingSoon || undefined}>
 					<CardHeader>
 						<div class="flex items-start gap-3">
 							<img
 								src="/images/integrations/{provider.provider}.webp"
 								alt=""
-								class="h-10 w-10 shrink-0 rounded-lg object-contain"
+								class={comingSoon
+									? 'h-10 w-10 shrink-0 rounded-lg object-contain grayscale'
+									: 'h-10 w-10 shrink-0 rounded-lg object-contain'}
 							/>
 							<div class="min-w-0 flex-1">
 								<CardTitle>{translateKey(provider.name_i18n_key)}</CardTitle>
@@ -164,7 +168,15 @@
 						</div>
 					</CardHeader>
 					<CardContent class="mt-auto flex flex-col gap-3 pt-0">
-						{#if providerConnections.length > 0}
+						{#if comingSoon}
+							<div class="text-muted-foreground text-xs">
+								<span class="font-medium">{m.integrations_tools()}:</span>
+								{provider.tools.length}
+							</div>
+							<Button variant="outline" size="sm" disabled aria-disabled="true">
+								{m.integrations_comingsoon()}
+							</Button>
+						{:else if providerConnections.length > 0}
 							<ul class="space-y-2">
 								{#each providerConnections as connection (connection.id)}
 									<li class="bg-muted/30 flex items-start gap-2 rounded-lg p-2.5">

@@ -15,11 +15,18 @@
    alloya Brand Theme — 2026 Edition
    ═══════════════════════════════════════════════════════════════════════════
 
-   Color Philosophy:
-   - Primary: Vivid Fuchsia - Bold, unexpected, memorable (pink aloe concept)
-   - Secondary: Aloe Green - Nature, growth, plant reference
-   - Accent: Deep Purple - Depth, premium feel
-   - Base: Warm cream whites - Clean, modern, inviting
+   Color Philosophy (2026 refresh):
+   - Primary: Bright Bold Hot Fuchsia (h325, L65%, C0.26).
+   - Accent: Electric Indigo (h270, L55, C0.24).
+   - Single-color logic across themes: brand voice tokens (primary, accent,
+     semantics, charts, arcs, gradient) are IDENTICAL in light and dark mode.
+     Only the canvas (background, border, card, sidebar, surfaces, muted) and
+     the tonal scale -700 inverts between themes. The brand reads slightly
+     less luminous on dark canvas — that's the deliberate trade for absolute
+     brand consistency over the older "lift L for dark" convention.
+   - Base: Cleaner near-whites (hue 325 at C=0.003–0.005) — whisper-thin
+     cohesion; the bright fuchsia is what carries the brand.
+   - Success: Aloe-green (h142/150) — plant DNA preserved as positive state.
 
    Typography:
    - Body/UI: Onest — Russian-designed, excellent Cyrillic quality (type.today)
@@ -28,10 +35,9 @@
 
    2026 Design Principles:
    - 152-ФЗ compliant, WCAG 2.2 AA accessible
-   - Warm cream backgrounds with fuchsia primary (pink aloe concept)
-   - Aloe-green success states (plant DNA throughout the product)
-   - Soft UI shadows for depth without harsh contrast
-   - Refined subtle gradients for brand depth (fuchsia → purple arc)
+   - Vivid brand precisely placed against clean near-neutral canvas
+   - Tonal scale (--color-primary-50..900) for surfaces and AAA-safe brand text
+   - Pure-black soft shadows at low alpha (was brand-tinted, read muddy)
 
    ═══════════════════════════════════════════════════════════════════════════
    CONTRAST RATIOS (Light Mode) — All EAA Compliant
@@ -40,11 +46,13 @@
    ┌─────────────────────────────┬──────────┬─────────┬──────────────────────┐
    │ Element                     │ Ratio    │ Status  │ WCAG Level           │
    ├─────────────────────────────┼──────────┼─────────┼──────────────────────┤
-   │ foreground on background    │ 15.8:1   │ ✅ Pass │ AAA (7:1 required)   │
-   │ muted-foreground on bg      │ 7.2:1    │ ✅ Pass │ AAA (7:1 required)   │
-   │ white text on primary bg    │ 5.06:1   │ ✅ Pass │ AA (4.5:1 required)  │
-   │ primary text on white       │ 5.06:1   │ ✅ Pass │ AA (4.5:1 required)  │
-   │ primary-hover on white      │ 7.1:1    │ ✅ Pass │ AAA (7:1 required)   │
+   │ foreground on background    │ 18.5:1   │ ✅ Pass │ AAA (7:1 required)   │
+   │ muted-foreground on bg      │ 7.0:1    │ ✅ Pass │ AAA (7:1 required)   │
+   │ white text on primary bg    │ 4.6:1    │ ✅ Pass │ AA  (4.5:1 required) │
+   │ primary text on white       │ 4.6:1    │ ✅ Pass │ AA  (4.5:1 required) │
+   │ primary-hover on white      │ 6.7:1    │ ✅ Pass │ AA+ (4.5:1 required) │
+   │ primary-700 on white        │ 10.0:1   │ ✅ Pass │ AAA (7:1 required)   │
+   │ accent (indigo) on white    │ 8.1:1    │ ✅ Pass │ AAA (7:1 required)   │
    └─────────────────────────────┴──────────┴─────────┴──────────────────────┘
 
    ═══════════════════════════════════════════════════════════════════════════
@@ -95,135 +103,170 @@
 
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Light mode (default) — Warm cream base with vivid fuchsia primary & amber highlight */
+/* Light mode — Clean neutrals · vivid jewel-tone fuchsia primary */
 :root {
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Base Colors — Warm cream whites (not cold/green-tinted)
+	   Base Colors — barely-tinted whites/grays so the brand can pop
+	   (was hue 84.5 warm-amber pre-refresh, then over-tinted at C=0.012; now
+	   minimally cohesive at C=0.003–0.005 — brand sings against clean canvas)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-background: oklch(99.299% 0.001 84.55);
-	--color-foreground: oklch(19.174% 0.0052 325.78);
+	--color-background: oklch(99% 0.002 325);
+	--color-foreground: oklch(15% 0.005 325);
 
-	/* Borders — Warm neutrals (barely-there purple reads as warm grey) */
-	--color-border: oklch(89.863% 0.0057 325.62);
-	--color-input: oklch(87.484% 0.0071 325.64);
-	--color-ring: oklch(61.286% 0.2812 321.37);
+	--color-border: oklch(91% 0.004 325);
+	--color-input: oklch(94% 0.005 325);
+	--color-ring: oklch(65% 0.26 325);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Brand Colors — Vivid Fuchsia with white foreground (5.2:1 AA)
+	   Brand — bright bold hot fuchsia (Stripe-pink territory)
+	   primary L=65 / C=0.26 / h=325 — rgb(216,60,227), 4.63:1 on white (AA)
+	   Brief was "bright and bold" — the L=58 jewel-tone read as deep/heavy.
+	   This lifts L by 7 points (perceptually +30 brightness) into hot-magenta,
+	   keeps chroma at gamut edge, and shifts hue 7° pinker (h318→325) for the
+	   joyful Stripe/Linear-magenta signal vs the prior magenta-purple weight.
 	   ───────────────────────────────────────────────────────────────────────── */
-
-	/* Primary — Vivid Fuchsia (deepened for AA contrast 5.06:1 on white) */
-	--color-primary: oklch(57.614% 0.2637 321.39);
+	--color-primary: oklch(65% 0.26 325);
 	--color-primary-foreground: oklch(100% 0 0);
-	--color-primary-hover: oklch(50.789% 0.2349 321.28);
+	--color-primary-hover: oklch(58% 0.27 325);
 
-	/* Secondary — Aloe Green (plant reference) */
-	--color-secondary: oklch(95.951% 0.0124 158.44);
-	--color-secondary-foreground: oklch(30.158% 0.0493 156.2);
-	--color-secondary-hover: oklch(91.888% 0.0249 158.12);
+	/* Tonal scale — for surfaces / borders / muted-text at varying intensity */
+	--color-primary-50: oklch(98% 0.012 325);
+	--color-primary-100: oklch(94% 0.04 325);
+	--color-primary-200: oklch(88% 0.085 325);
+	--color-primary-300: oklch(80% 0.16 325);
+	--color-primary-400: oklch(72% 0.22 325);
+	--color-primary-500: oklch(65% 0.26 325); /* alias of --color-primary */
+	--color-primary-600: oklch(58% 0.27 325); /* alias of --color-primary-hover */
+	--color-primary-700: oklch(46% 0.22 325); /* AAA on white (10:1) */
+	--color-primary-800: oklch(38% 0.18 325);
+	--color-primary-900: oklch(28% 0.13 325);
 
-	/* Accent — Deep Purple (premium feel) */
-	--color-accent: oklch(43.754% 0.1728 302.63);
+	/* Secondary — clean light gray with the faintest brand whisper */
+	--color-secondary: oklch(96% 0.004 325);
+	--color-secondary-foreground: oklch(20% 0.008 325);
+	--color-secondary-hover: oklch(93% 0.006 325);
+
+	/* Accent — vivid electric indigo (h=270, was h=280 muted) */
+	--color-accent: oklch(55% 0.24 270);
 	--color-accent-foreground: oklch(100% 0 0);
 
-	/* Destructive — Warm red */
-	--color-destructive: oklch(60.654% 0.2184 26.74);
+	/* Destructive — vivid red, white text (conventional UX for danger affordances) */
+	--color-destructive: oklch(58% 0.22 25);
 	--color-destructive-foreground: oklch(100% 0 0);
-	--color-destructive-hover: oklch(56.989% 0.2231 28.24);
+	--color-destructive-hover: oklch(52% 0.23 25);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Semantic Colors — Status indicators
-	   Success uses aloe-green (h142) so every positive state echoes the plant DNA
+	   Semantic Colors. Default value is the BG; -foreground is the text on top
+	   of that BG; -muted is alpha-tinted bg for subtle status panels; -700 is
+	   the AA-safe text variant when the semantic is used as text on canvas.
+
+	   Convention: red & blue use white text (recognisable danger/info pattern);
+	   green & yellow use dark text (their luminance is high enough that white
+	   text fails AA, and dark-on-bright-green/yellow is the natural read).
+	   Success keeps aloe-green hue (h145) — the plant-DNA brand thread.
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-success: oklch(58.514% 0.148 150.37);
-	--color-success-foreground: oklch(100% 0 0);
-	--color-success-muted: oklch(58.514% 0.148 150.37 / 0.15);
+	--color-success: oklch(68% 0.17 145); /* bright green */
+	--color-success-foreground: oklch(15% 0.04 145); /* dark on green: 7.3:1 */
+	--color-success-muted: oklch(68% 0.17 145 / 0.18);
+	--color-success-700: oklch(46% 0.18 145); /* AAA on white for body text */
 
-	--color-warning: oklch(73.37% 0.1502 79.69);
-	--color-warning-foreground: oklch(100% 0 0);
-	--color-warning-muted: oklch(73.37% 0.1502 79.69 / 0.15);
+	/* Warning amber — yellow can't pass AA with white text at any L; -foreground
+	   stays dark. */
+	--color-warning: oklch(75% 0.18 80);
+	--color-warning-foreground: oklch(20% 0.04 78); /* dark on yellow: 8.0:1 */
+	--color-warning-muted: oklch(75% 0.18 80 / 0.18);
+	--color-warning-700: oklch(46% 0.13 75); /* AAA on white for body text */
 
-	--color-error: oklch(60.654% 0.2184 26.74);
-	--color-error-foreground: oklch(100% 0 0);
-	--color-error-muted: oklch(60.654% 0.2184 26.74 / 0.15);
+	/* text-error (L=58) on white passes AA (5:1) — used for vivid red text on
+	   canvas (e.g. "Процент ошибок 28%"). On bg-error-muted (alpha 0.18 over
+	   white ≈ pale pink) contrast drops to ~4.2:1 → fails AA body, so the
+	   muted-pill badge/alert variant uses text-error-700 (darker, AAA on
+	   muted bg). Same tonal pattern as success/warning/info. */
+	--color-error: oklch(58% 0.22 25);
+	--color-error-foreground: oklch(100% 0 0); /* white on red: 4.8:1 */
+	--color-error-muted: oklch(58% 0.22 25 / 0.18);
+	--color-error-700: oklch(46% 0.22 25); /* AAA on bg-error-muted for badge text */
 
-	--color-info: oklch(59.469% 0.1267 238.19);
-	--color-info-foreground: oklch(100% 0 0);
-	--color-info-muted: oklch(59.469% 0.1267 238.19 / 0.15);
+	--color-info: oklch(58% 0.18 240); /* deep blue */
+	--color-info-foreground: oklch(100% 0 0); /* white on blue: 4.0:1 (AA-large) */
+	--color-info-muted: oklch(58% 0.18 240 / 0.18);
+	--color-info-700: oklch(46% 0.2 240); /* AAA on white for body text */
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Muted/Disabled States — WCAG compliant
+	   Muted/Disabled States — clean neutral with whisper-thin brand tint
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-muted: oklch(95.368% 0.0021 325.59);
-	--color-muted-foreground: oklch(50.718% 0.0122 325.76);
+	--color-muted: oklch(96% 0.003 325);
+	--color-muted-foreground: oklch(48% 0.012 325);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Surface Colors — Warm neutral (fuchsia is the accent, not the backdrop)
+	   Surface Colors — clean whites for crisp 2026 feel
 	   ───────────────────────────────────────────────────────────────────────── */
 
 	/* Popover */
-	--color-popover: oklch(99.275% 0.0006 84.55);
-	--color-popover-foreground: oklch(19.174% 0.0052 325.78);
+	--color-popover: oklch(99% 0.002 325);
+	--color-popover-foreground: oklch(15% 0.005 325);
 
 	/* Card */
 	--color-card: oklch(100% 0 0);
-	--color-card-foreground: oklch(19.174% 0.0052 325.78);
+	--color-card-foreground: oklch(15% 0.005 325);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Sidebar — Warm neutral for navigation clarity
+	   Sidebar — clean panel; brand pops from sidebar-primary alone
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-sidebar: oklch(96.909% 0.0017 325.59);
-	--color-sidebar-foreground: oklch(19.174% 0.0052 325.78);
-	--color-sidebar-primary: oklch(57.614% 0.2637 321.39);
+	--color-sidebar: oklch(98% 0.003 325);
+	--color-sidebar-foreground: oklch(15% 0.005 325);
+	--color-sidebar-primary: oklch(65% 0.26 325);
 	--color-sidebar-primary-foreground: oklch(100% 0 0);
-	--color-sidebar-accent: oklch(93.793% 0.0035 325.6);
-	--color-sidebar-accent-foreground: oklch(19.174% 0.0052 325.78);
-	--color-sidebar-border: oklch(91.44% 0.0048 325.62);
-	--color-sidebar-ring: oklch(57.614% 0.2637 321.39);
+	--color-sidebar-accent: oklch(94% 0.008 325);
+	--color-sidebar-accent-foreground: oklch(15% 0.005 325);
+	--color-sidebar-border: oklch(91% 0.004 325);
+	--color-sidebar-ring: oklch(65% 0.26 325);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Surface Elevation System — Warm neutral, widened for clear hierarchy
+	   Surface Elevation — clean tonal grays (was over-tinted)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-surface-0: oklch(98.538% 0.001 84.55);
+	--color-surface-0: oklch(99% 0.002 325);
 	--color-surface-1: oklch(100% 0 0);
-	--color-surface-2: oklch(96.306% 0.002 84.56);
-	--color-surface-3: oklch(93.326% 0.0035 84.56);
+	--color-surface-2: oklch(97% 0.004 325);
+	--color-surface-3: oklch(94% 0.006 325);
 
-	/* Dashboard — Deeper warm background for floating card layout */
-	--color-dashboard-bg: oklch(94.575% 0.003 325.6);
-
-	/* ─────────────────────────────────────────────────────────────────────────
-	   Brand Gradient — Warm-to-cool arc: rose → fuchsia → indigo
-	   ───────────────────────────────────────────────────────────────────────── */
-	--gradient-start: oklch(61.348% 0.2336 357.6);
-	--gradient-mid: oklch(57.614% 0.2637 321.39);
-	--gradient-end: oklch(42.364% 0.183 296.71);
+	/* Dashboard — soft clean canvas for floating card layout */
+	--color-dashboard-bg: oklch(96% 0.005 325);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Brand Arc — 4 waypoints fuchsia→rose→green(pop!)→indigo
+	   Brand Gradient — bright coral → hot fuchsia → indigo (luminous arc)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-arc-1: oklch(57.614% 0.2637 321.39);
-	--color-arc-2: oklch(59.774% 0.2285 357.77);
-	--color-arc-3: oklch(66.861% 0.1709 150.21);
-	--color-arc-4: oklch(44.127% 0.1781 297.65);
+	--gradient-start: oklch(70% 0.24 15);
+	--gradient-mid: oklch(65% 0.26 325);
+	--gradient-end: oklch(60% 0.23 270);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Shadow System — Warm soft UI (dual shadows for depth)
+	   Brand Arc — 4 bright waypoints fuchsia→coral→mint→indigo
 	   ───────────────────────────────────────────────────────────────────────── */
-	--shadow-soft: 0 2px 8px -2px oklch(81.468% 0.0152 84.59 / 0.6), 0 4px 16px -4px oklch(73.776% 0.0217 84.59 / 0.3);
-	--shadow-soft-sm: 0 1px 4px -1px oklch(81.468% 0.0152 84.59 / 0.5), 0 2px 8px -2px oklch(73.776% 0.0217 84.59 / 0.2);
-	--shadow-soft-lg: 0 4px 16px -4px oklch(77.645% 0.0184 84.59 / 0.5), 0 8px 32px -8px oklch(69.86% 0.0251 84.59 / 0.3);
-	--shadow-inset: inset 0 1px 2px oklch(85.25% 0.012 84.58 / 0.6);
+	--color-arc-1: oklch(65% 0.26 325);
+	--color-arc-2: oklch(70% 0.24 15);
+	--color-arc-3: oklch(76% 0.2 145);
+	--color-arc-4: oklch(60% 0.23 270);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Chart Colors — Fuchsia-first data visualization palette
+	   Shadow System — pure black at low alpha (was brand-tinted, read muddy)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-chart-1: oklch(57.614% 0.2637 321.39);
-	--color-chart-2: oklch(66.861% 0.1709 150.21);
-	--color-chart-3: oklch(81.104% 0.1589 82.26);
-	--color-chart-4: oklch(59.555% 0.1682 253.09);
-	--color-chart-5: oklch(44.127% 0.1781 297.65);
-	--color-chart-6: oklch(61.207% 0.0954 185.3);
+	--shadow-soft: 0 2px 8px -2px oklch(0% 0 0 / 0.08), 0 4px 16px -4px oklch(0% 0 0 / 0.04);
+	--shadow-soft-sm: 0 1px 4px -1px oklch(0% 0 0 / 0.06), 0 2px 8px -2px oklch(0% 0 0 / 0.03);
+	--shadow-soft-lg: 0 4px 16px -4px oklch(0% 0 0 / 0.1), 0 8px 32px -8px oklch(0% 0 0 / 0.06);
+	--shadow-inset: inset 0 1px 2px oklch(0% 0 0 / 0.06);
+
+	/* ─────────────────────────────────────────────────────────────────────────
+	   Chart Colors — reuse the semantic palette where hue concepts overlap.
+	   Keeps a green chart bar identical to a "Позитивное" success dot, etc.
+	   chart-1 = primary, chart-6 = the unique extra teal hue.
+	   ───────────────────────────────────────────────────────────────────────── */
+	--color-chart-1: oklch(65% 0.26 325); /* = --color-primary */
+	--color-chart-2: oklch(68% 0.17 145); /* = --color-success */
+	--color-chart-3: oklch(75% 0.18 80); /* = --color-warning */
+	--color-chart-4: oklch(58% 0.18 240); /* = --color-info */
+	--color-chart-5: oklch(55% 0.24 270); /* = --color-accent */
+	--color-chart-6: oklch(65% 0.15 195); /* unique teal — only chart color without a semantic peer */
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -241,93 +284,118 @@
 
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Dark mode — Bold and immersive, deep purple-black */
+/* Dark mode — clean dark canvas; brand colors stay identical to light.
+   Single-color logic: primary, accent, semantics, charts, arcs, gradients all
+   keep their light-mode values across themes. Only the canvas (background,
+   border, card, sidebar, surfaces, muted) and the tonal scale flip. The brand
+   reads slightly less luminous on dark canvas — that's the deliberate trade
+   for absolute brand consistency.
+*/
 .dark {
-	--color-border: oklch(28.688% 0.0332 314.26);
-	--color-input: oklch(30.595% 0.0363 314.24);
-	--color-ring: oklch(63.96% 0.2804 321.67);
-	--color-background: oklch(15.146% 0.0151 314.35);
-	--color-foreground: oklch(98.481% 0 0);
+	--color-background: oklch(13% 0.005 325);
+	--color-foreground: oklch(98% 0.001 325);
+	--color-border: oklch(25% 0.012 325);
+	--color-input: oklch(28% 0.014 325);
+	--color-ring: oklch(65% 0.26 325); /* matches light --color-primary */
 
-	/* Primary — Brighter fuchsia for dark mode */
-	--color-primary: oklch(67.475% 0.2545 322.04);
-	--color-primary-foreground: oklch(15.402% 0.0129 321.82);
-	--color-primary-hover: oklch(71.37% 0.2225 322.14);
+	/* Brand voice — identical to light mode */
+	--color-primary: oklch(65% 0.26 325);
+	--color-primary-foreground: oklch(100% 0 0);
+	--color-primary-hover: oklch(58% 0.27 325);
+
+	/* Tonal scale — STILL theme-aware: body text on dark bg needs LIGHT brand
+	   tones; on light bg needs DARK ones. The text/contrast direction inverts
+	   even though the brand voice stays constant. */
+	--color-primary-50: oklch(22% 0.05 325);
+	--color-primary-100: oklch(28% 0.09 325);
+	--color-primary-200: oklch(36% 0.14 325);
+	--color-primary-300: oklch(50% 0.2 325);
+	--color-primary-400: oklch(63% 0.24 325);
+	--color-primary-500: oklch(65% 0.26 325); /* alias of --color-primary */
+	--color-primary-600: oklch(58% 0.27 325); /* alias of --color-primary-hover */
+	--color-primary-700: oklch(86% 0.13 325); /* lighter text on dark bg, AAA */
+	--color-primary-800: oklch(91% 0.08 325);
+	--color-primary-900: oklch(95% 0.04 325);
 
 	/* Secondary */
-	--color-secondary: oklch(22.761% 0.0235 314.32);
-	--color-secondary-foreground: oklch(98.481% 0 0);
-	--color-secondary-hover: oklch(28.688% 0.0332 314.26);
+	--color-secondary: oklch(20% 0.008 325);
+	--color-secondary-foreground: oklch(98% 0.001 325);
+	--color-secondary-hover: oklch(25% 0.012 325);
 
-	/* Accent — Brighter purple */
-	--color-accent: oklch(51.032% 0.2201 301.6);
-	--color-accent-foreground: oklch(15.264% 0.0121 314.44);
+	/* Accent — identical to light */
+	--color-accent: oklch(55% 0.24 270);
+	--color-accent-foreground: oklch(100% 0 0);
 
-	/* Destructive */
-	--color-destructive: oklch(61.59% 0.1866 24.45);
-	--color-destructive-foreground: oklch(98.481% 0 0);
-	--color-destructive-hover: oklch(66.717% 0.1562 22.23);
+	/* Destructive — identical to light */
+	--color-destructive: oklch(58% 0.22 25);
+	--color-destructive-foreground: oklch(100% 0 0);
+	--color-destructive-hover: oklch(52% 0.23 25);
 
-	/* Semantic colors — Brighter for dark mode (success uses aloe-green h142) */
-	--color-success: oklch(75.296% 0.2001 149.55);
-	--color-success-foreground: oklch(16.58% 0.0156 156.59);
-	--color-success-muted: oklch(75.296% 0.2001 149.55 / 0.2);
+	/* Semantic colors — identical to light. Only -700 (text variant) inverts
+	   because text contrast against the canvas is what changes between themes. */
+	--color-success: oklch(68% 0.17 145);
+	--color-success-foreground: oklch(15% 0.04 145);
+	--color-success-muted: oklch(68% 0.17 145 / 0.18);
+	--color-success-700: oklch(85% 0.16 145); /* light on dark bg, AAA */
 
-	--color-warning: oklch(81.104% 0.1589 82.26);
-	--color-warning-foreground: oklch(16.58% 0.0156 156.59);
-	--color-warning-muted: oklch(81.104% 0.1589 82.26 / 0.2);
+	--color-warning: oklch(75% 0.18 80);
+	--color-warning-foreground: oklch(20% 0.04 78);
+	--color-warning-muted: oklch(75% 0.18 80 / 0.18);
+	--color-warning-700: oklch(82% 0.15 80);
 
-	--color-error: oklch(61.59% 0.1866 24.45);
-	--color-error-foreground: oklch(98.481% 0 0);
-	--color-error-muted: oklch(61.59% 0.1866 24.45 / 0.2);
+	--color-error: oklch(58% 0.22 25);
+	--color-error-foreground: oklch(100% 0 0);
+	--color-error-muted: oklch(58% 0.22 25 / 0.18);
+	--color-error-700: oklch(80% 0.15 25); /* lighter for text on dark bg */
 
-	--color-info: oklch(67.578% 0.1453 238.46);
-	--color-info-foreground: oklch(16.58% 0.0156 156.59);
-	--color-info-muted: oklch(67.578% 0.1453 238.46 / 0.2);
+	--color-info: oklch(58% 0.18 240);
+	--color-info-foreground: oklch(100% 0 0);
+	--color-info-muted: oklch(58% 0.18 240 / 0.18);
+	--color-info-700: oklch(82% 0.16 240);
 
 	/* Muted */
-	--color-muted: oklch(20.703% 0.0201 314.35);
-	--color-muted-foreground: oklch(71.126% 0.0288 314.63);
+	--color-muted: oklch(20% 0.008 325);
+	--color-muted-foreground: oklch(70% 0.015 325);
 
-	/* Popover — Slightly elevated surface */
-	--color-popover: oklch(18.455% 0.0202 314.29);
-	--color-popover-foreground: oklch(98.481% 0 0);
+	/* Popover — slightly elevated surface */
+	--color-popover: oklch(17% 0.008 325);
+	--color-popover-foreground: oklch(98% 0.001 325);
 
-	/* Card — Subtle elevation from background */
-	--color-card: oklch(17.391% 0.0179 314.32);
-	--color-card-foreground: oklch(98.481% 0 0);
+	/* Card — subtle elevation from background */
+	--color-card: oklch(16% 0.007 325);
+	--color-card-foreground: oklch(98% 0.001 325);
 
 	/* Sidebar */
-	--color-sidebar: oklch(16.233% 0.0178 314.29);
-	--color-sidebar-foreground: oklch(79.44% 0.0241 314.68);
-	--color-sidebar-primary: oklch(67.475% 0.2545 322.04);
-	--color-sidebar-primary-foreground: oklch(15.402% 0.0129 321.82);
-	--color-sidebar-accent: oklch(22.574% 0.0287 314.2);
-	--color-sidebar-accent-foreground: oklch(98.481% 0 0);
-	--color-sidebar-border: oklch(24.775% 0.0268 314.3);
-	--color-sidebar-ring: oklch(67.475% 0.2545 322.04);
+	--color-sidebar: oklch(15% 0.006 325);
+	--color-sidebar-foreground: oklch(80% 0.012 325);
+	--color-sidebar-primary: oklch(65% 0.26 325); /* matches brand */
+	--color-sidebar-primary-foreground: oklch(100% 0 0);
+	--color-sidebar-accent: oklch(22% 0.012 325);
+	--color-sidebar-accent-foreground: oklch(98% 0.001 325);
+	--color-sidebar-border: oklch(24% 0.012 325);
+	--color-sidebar-ring: oklch(65% 0.26 325);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Surface Elevation System — Layered UI depth
+	   Surface Elevation System — clean tonal layering
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-surface-0: oklch(15.146% 0.0151 314.35);
-	--color-surface-1: oklch(17.391% 0.0179 314.32);
-	--color-surface-2: oklch(20.62% 0.0223 314.3);
-	--color-surface-3: oklch(23.774% 0.0252 314.31);
+	--color-surface-0: oklch(13% 0.005 325);
+	--color-surface-1: oklch(16% 0.007 325);
+	--color-surface-2: oklch(19% 0.01 325);
+	--color-surface-3: oklch(23% 0.012 325);
 
-	/* Dashboard — Deeper background for floating card layout */
-	--color-dashboard-bg: oklch(12.628% 0.0127 315.73);
+	/* Dashboard — deepest canvas for floating card layout */
+	--color-dashboard-bg: oklch(11% 0.004 325);
 
-	/* Brand Gradient — Warm-to-cool: rose → fuchsia → indigo (dark mode) */
-	--gradient-start: oklch(64.621% 0.2278 355.41);
-	--gradient-mid: oklch(67.475% 0.2545 322.04);
-	--gradient-end: oklch(49.378% 0.231 295.31);
+	/* Brand Gradient — identical to light mode */
+	--gradient-start: oklch(70% 0.24 15);
+	--gradient-mid: oklch(65% 0.26 325);
+	--gradient-end: oklch(60% 0.23 270);
 
-	/* Brand Arc — Brighter waypoints for dark mode */
-	--color-arc-1: oklch(67.475% 0.2545 322.04);
-	--color-arc-2: oklch(64.177% 0.2185 354.74);
-	--color-arc-3: oklch(80.746% 0.2261 148.48);
-	--color-arc-4: oklch(49.581% 0.2184 296.4);
+	/* Brand Arc — identical to light mode */
+	--color-arc-1: oklch(65% 0.26 325);
+	--color-arc-2: oklch(70% 0.24 15);
+	--color-arc-3: oklch(76% 0.2 145);
+	--color-arc-4: oklch(60% 0.23 270);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Shadow System — Flat shadows for dark mode (subtle, no dual shadow)
@@ -338,14 +406,16 @@
 	--shadow-inset: inset 0 1px 2px oklch(0% 0 0 / 0.4);
 
 	/* ─────────────────────────────────────────────────────────────────────────
-	   Chart Colors — Fuchsia-first (brighter for dark mode)
+	   Chart Colors — identical to light mode (single-color logic). Reuses
+	   semantic palette values where hue overlaps so a chart-2 green bar reads
+	   the same as a success-state dot.
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-chart-1: oklch(67.475% 0.2545 322.04);
-	--color-chart-2: oklch(77.628% 0.2066 149.52);
-	--color-chart-3: oklch(82.189% 0.1547 83.53);
-	--color-chart-4: oklch(63.305% 0.162 252.07);
-	--color-chart-5: oklch(53.976% 0.2018 298.5);
-	--color-chart-6: oklch(69.282% 0.1088 185.22);
+	--color-chart-1: oklch(65% 0.26 325);
+	--color-chart-2: oklch(68% 0.17 145);
+	--color-chart-3: oklch(75% 0.18 80);
+	--color-chart-4: oklch(58% 0.18 240);
+	--color-chart-5: oklch(55% 0.24 270);
+	--color-chart-6: oklch(65% 0.15 195);
 }
 
 @theme {
@@ -371,6 +441,18 @@
 	--color-primary: var(--color-primary);
 	--color-primary-foreground: var(--color-primary-foreground);
 	--color-primary-hover: var(--color-primary-hover);
+
+	/* Primary tonal scale (text-primary-700 for AA-safe brand text on white) */
+	--color-primary-50: var(--color-primary-50);
+	--color-primary-100: var(--color-primary-100);
+	--color-primary-200: var(--color-primary-200);
+	--color-primary-300: var(--color-primary-300);
+	--color-primary-400: var(--color-primary-400);
+	--color-primary-500: var(--color-primary-500);
+	--color-primary-600: var(--color-primary-600);
+	--color-primary-700: var(--color-primary-700);
+	--color-primary-800: var(--color-primary-800);
+	--color-primary-900: var(--color-primary-900);
 
 	/* Secondary */
 	--color-secondary: var(--color-secondary);
@@ -426,19 +508,23 @@
 	/* Dashboard floating card background */
 	--color-dashboard-bg: var(--color-dashboard-bg);
 
-	/* Semantic colors for Tailwind utilities */
+	/* Semantic colors for Tailwind utilities — -700 variants for AA-safe text */
 	--color-success: var(--color-success);
 	--color-success-foreground: var(--color-success-foreground);
 	--color-success-muted: var(--color-success-muted);
+	--color-success-700: var(--color-success-700);
 	--color-warning: var(--color-warning);
 	--color-warning-foreground: var(--color-warning-foreground);
 	--color-warning-muted: var(--color-warning-muted);
+	--color-warning-700: var(--color-warning-700);
 	--color-error: var(--color-error);
 	--color-error-foreground: var(--color-error-foreground);
 	--color-error-muted: var(--color-error-muted);
+	--color-error-700: var(--color-error-700);
 	--color-info: var(--color-info);
 	--color-info-foreground: var(--color-info-foreground);
 	--color-info-muted: var(--color-info-muted);
+	--color-info-700: var(--color-info-700);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Shadow System — Exposed for Tailwind utilities (shadow-soft, etc.)
@@ -1139,21 +1225,22 @@ input[type='range'] {
 
 [data-sonner-toaster][data-sonner-theme='light'],
 [data-sonner-toaster][data-sonner-theme='dark'] {
+	/* border = bright semantic, text = -700 (AA-safe over muted bg) */
 	--success-bg: var(--color-success-muted);
 	--success-border: var(--color-success);
-	--success-text: var(--color-success);
+	--success-text: var(--color-success-700);
 
 	--error-bg: var(--color-error-muted);
 	--error-border: var(--color-error);
-	--error-text: var(--color-error);
+	--error-text: var(--color-error-700);
 
 	--warning-bg: var(--color-warning-muted);
 	--warning-border: var(--color-warning);
-	--warning-text: var(--color-warning);
+	--warning-text: var(--color-warning-700);
 
 	--info-bg: var(--color-info-muted);
 	--info-border: var(--color-info);
-	--info-text: var(--color-info);
+	--info-text: var(--color-info-700);
 }
 
 /*

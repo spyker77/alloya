@@ -8,7 +8,7 @@ from src.config import CONFIG
 logger = logging.getLogger(__name__)
 UNIONE_API_URL = "https://goapi.unisender.ru/ru/transactional/api/v1/email/send.json"
 FROM_EMAIL = "noreply@alloya.ru"
-FROM_NAME = "Аллоя"
+FROM_NAME = "аллоя"
 
 EMAIL_MAX_RETRIES = 3
 EMAIL_MIN_WAIT = 1  # seconds

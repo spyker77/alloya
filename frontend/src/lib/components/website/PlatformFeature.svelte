@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
 	import type { IconComponent } from '$lib/types';
-	import { CheckCircle2 } from 'lucide-svelte';
+	import { CircleCheck } from 'lucide-svelte';
 
 	interface Props {
 		icon: IconComponent;
@@ -42,7 +42,7 @@
 		<ul class="space-y-3">
 			{#each features as feature (feature)}
 				<li class="flex items-start gap-3">
-					<CheckCircle2 class="text-success mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+					<CircleCheck class="text-success mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
 					<span class="text-foreground text-sm">{feature}</span>
 				</li>
 			{/each}

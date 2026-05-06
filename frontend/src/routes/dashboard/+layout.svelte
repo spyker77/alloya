@@ -11,7 +11,7 @@
 	import * as m from '$lib/i18n/messages';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
-	import { Home, BookOpen, Megaphone, Users, Phone, Activity, Settings, Search, LogOut, Plug } from 'lucide-svelte';
+	import { House, BookOpen, Megaphone, Users, Phone, Activity, Settings, Search, LogOut, Plug } from 'lucide-svelte';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { Logo } from '$lib/components/ui/logo';
 	import { CommandPalette } from '$lib/components/ui/command-palette';
@@ -25,11 +25,11 @@
 	let isSidebarCollapsed = $state(storage.get('sidebar-collapsed') === 'true');
 	const modifierKey = $derived(isMac() ? '⌘' : 'Ctrl');
 	const navItems: { href: string; label: () => string; icon: IconComponent }[] = [
-		{ href: '/dashboard', label: () => m.nav_dashboard(), icon: Home },
+		{ href: '/dashboard', label: () => m.nav_dashboard(), icon: House },
 		{ href: '/dashboard/knowledge', label: () => m.nav_knowledge(), icon: BookOpen },
 		{ href: '/dashboard/integrations', label: () => m.nav_integrations(), icon: Plug },
-		{ href: '/dashboard/campaigns', label: () => m.nav_campaigns(), icon: Megaphone },
 		{ href: '/dashboard/assistants', label: () => m.nav_assistants(), icon: Users },
+		{ href: '/dashboard/campaigns', label: () => m.nav_campaigns(), icon: Megaphone },
 		{ href: '/dashboard/calls', label: () => m.nav_calls(), icon: Phone },
 		{ href: '/dashboard/live', label: () => m.nav_live(), icon: Activity },
 		{ href: '/dashboard/settings', label: () => m.nav_settings(), icon: Settings }

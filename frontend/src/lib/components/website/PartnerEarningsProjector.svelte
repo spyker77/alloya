@@ -11,7 +11,7 @@
 	} from '$lib/data/partner-tiers';
 
 	const TIER_NAMES = {
-		guide: m.website_partners_track_guide_name,
+		agent: m.website_partners_track_agent_name,
 		integrator: m.website_partners_track_integrator_name,
 		strategist: m.website_partners_track_strategist_name
 	} as const;

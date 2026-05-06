@@ -110,26 +110,29 @@ describe('formatLatency', () => {
 		expect(formatLatency(undefined)).toBe('—');
 	});
 
+	// formatLatency() now uses Intl.NumberFormat with `style: 'unit'`, so unit
+	// suffixes are localised ("мс" / "с" in ru-RU), the decimal separator is the
+	// locale-correct comma, and thousand separators get a NBSP (U+00A0).
 	it('formats zero milliseconds', () => {
-		expect(formatLatency(0)).toBe('0ms');
+		expect(formatLatency(0)).toBe('0 мс');
 	});
 
 	it('formats sub-second values as milliseconds', () => {
-		expect(formatLatency(450.3)).toBe('450ms');
-		expect(formatLatency(1)).toBe('1ms');
-		expect(formatLatency(999)).toBe('999ms');
+		expect(formatLatency(450.3)).toBe('450 мс');
+		expect(formatLatency(1)).toBe('1 мс');
+		expect(formatLatency(999)).toBe('999 мс');
 	});
 
 	it('rounds fractional milliseconds', () => {
-		expect(formatLatency(450.4)).toBe('450ms');
-		expect(formatLatency(450.5)).toBe('451ms');
-		expect(formatLatency(999.9)).toBe('1000ms');
+		expect(formatLatency(450.4)).toBe('450 мс');
+		expect(formatLatency(450.5)).toBe('451 мс');
+		expect(formatLatency(999.9)).toBe('1 000 мс');
 	});
 
-	it('formats values >= 1 second with one decimal', () => {
-		expect(formatLatency(1000)).toBe('1.0s');
-		expect(formatLatency(1234.5)).toBe('1.2s');
-		expect(formatLatency(2500)).toBe('2.5s');
+	it('formats values >= 1 second with up to one decimal', () => {
+		expect(formatLatency(1000)).toBe('1 с');
+		expect(formatLatency(1234.5)).toBe('1,2 с');
+		expect(formatLatency(2500)).toBe('2,5 с');
 	});
 });
 

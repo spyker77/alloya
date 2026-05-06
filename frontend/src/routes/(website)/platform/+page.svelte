@@ -1,6 +1,15 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
-	import { AudioLines, BookOpen, BarChart3, LayoutDashboard, Radio, Megaphone, Plug, ShieldCheck } from 'lucide-svelte';
+	import {
+		AudioLines,
+		BookOpen,
+		ChartColumn,
+		LayoutDashboard,
+		Radio,
+		Megaphone,
+		Plug,
+		ShieldCheck
+	} from 'lucide-svelte';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
@@ -65,7 +74,7 @@
 
 		<!-- Analytics — Call Detail -->
 		<PlatformFeature
-			icon={BarChart3}
+			icon={ChartColumn}
 			label={m.website_platform_analytics_label()}
 			title={m.website_platform_analytics_title()}
 			description={m.website_platform_analytics_description()}

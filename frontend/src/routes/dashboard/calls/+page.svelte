@@ -31,7 +31,7 @@
 	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FilterBar } from '$lib/components/ui/filter-bar';
-	import { Download, Phone, CircleCheck, BarChart3, Clock, CreditCard, Plus, Send, Inbox } from 'lucide-svelte';
+	import { Download, Phone, CircleCheck, ChartColumn, Clock, CreditCard, Plus, Send, Inbox } from 'lucide-svelte';
 	import {
 		buildCsv,
 		downloadBlob,
@@ -444,7 +444,7 @@
 						{m.dashboard_errorCount({ count: summary?.error_calls ?? 0 })}
 					</p>{/snippet}
 			</StatCard>
-			<StatCard title={m.dashboard_successrate()} icon={BarChart3}>
+			<StatCard title={m.dashboard_successrate()} icon={ChartColumn}>
 				{#snippet value()}{formatNumber(summary?.success_rate ?? 0, 1)}%{/snippet}
 				{#snippet subtitle()}<p class="text-muted-foreground text-xs">{m.dashboard_alltime()}</p>{/snippet}
 			</StatCard>

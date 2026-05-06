@@ -206,7 +206,7 @@
 				<div class="mt-4">
 					<Alert variant="success">
 						<div class="text-sm font-medium">{m.settings_compliance_eraseresult()}</div>
-						<ul class="text-success/80 mt-2 space-y-1 text-sm">
+						<ul class="text-success-700/80 mt-2 space-y-1 text-sm">
 							<li>{m.settings_compliance_callsdeleted({ count: erasureResult.calls_deleted })}</li>
 							<li>{m.settings_compliance_recordingsdeleted({ count: erasureResult.recordings_deleted })}</li>
 							<li>{m.settings_compliance_campaignsscrubbed({ count: erasureResult.campaigns_scrubbed })}</li>

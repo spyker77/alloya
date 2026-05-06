@@ -25,27 +25,28 @@
 		xl: 'h-24 w-24 text-2xl'
 	};
 
-	const dataUriCache = new Map<string, string>();
+	// Dicebear can't parse oklch() and naively prefixes `#`, so we feed it a
+	// sentinel hex and string-replace with `currentColor` afterward. The SVG
+	// then inherits the host's CSS color (--color-primary via text-primary).
+	// No JS-side hex literal needed — app.css remains the single source of truth.
+	const SVG_COLOR_SENTINEL = 'a1b2c3';
+	const svgCache = new Map<string, string>();
 
-	const BRAND_PRIMARY_HEX = 'BA17D3';
-
-	function generateFallback(id: string): string {
-		const cached = dataUriCache.get(id);
+	function generateIdenticonSvg(seedValue: string): string {
+		const cached = svgCache.get(seedValue);
 		if (cached) return cached;
-		const uri = createAvatar(identicon, {
-			seed: id,
-			rowColor: [BRAND_PRIMARY_HEX],
-			// No background fill — the shape sits directly on the surrounding
-			// surface, inheriting the dashboard's dark/light mood.
+		const raw = createAvatar(identicon, {
+			seed: seedValue,
+			rowColor: [SVG_COLOR_SENTINEL],
 			backgroundColor: ['transparent']
-		}).toDataUri();
-		dataUriCache.set(id, uri);
-		return uri;
+		}).toString();
+		const themed = raw.replace(new RegExp(`#${SVG_COLOR_SENTINEL}`, 'gi'), 'currentColor');
+		svgCache.set(seedValue, themed);
+		return themed;
 	}
 
-	const fallbackUrl = $derived(generateFallback(seed || id || name));
-
-	const src = $derived(avatarUrl || fallbackUrl);
+	const seedValue = $derived(seed || id || name);
+	const identiconSvg = $derived(generateIdenticonSvg(seedValue));
 	const resolvedAlt = $derived(alt ?? name);
 
 	let imgFailed = $state(false);
@@ -53,21 +54,26 @@
 		if (!imgFailed) imgFailed = true;
 	}
 
-	const resolvedSrc = $derived(imgFailed ? fallbackUrl : src);
-
-	const isFallback = $derived(resolvedSrc === fallbackUrl);
+	const showFallback = $derived(!avatarUrl || imgFailed);
 </script>
 
-<img
-	src={resolvedSrc}
-	alt={resolvedAlt}
-	class={cn(
-		'inline-block shrink-0 rounded-full object-cover',
-		isFallback ? 'bg-transparent' : 'bg-muted',
-		SIZE_CLASSES[size],
-		className
-	)}
-	loading="lazy"
-	decoding="async"
-	onerror={handleImageError}
-/>
+{#if showFallback}
+	<!-- Inline SVG so `currentColor` resolves against the wrapper's `text-primary`. -->
+	<span
+		class={cn('text-primary inline-block shrink-0', SIZE_CLASSES[size], className)}
+		role="img"
+		aria-label={resolvedAlt}
+	>
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+		{@html identiconSvg}
+	</span>
+{:else}
+	<img
+		src={avatarUrl}
+		alt={resolvedAlt}
+		class={cn('bg-muted inline-block shrink-0 rounded-full object-cover', SIZE_CLASSES[size], className)}
+		loading="lazy"
+		decoding="async"
+		onerror={handleImageError}
+	/>
+{/if}

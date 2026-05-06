@@ -51,11 +51,6 @@
 				<Spinner size="lg" />
 			</div>
 		{:else if isOnTrial && trialSummary}
-			<!-- TRIALING — usage meter instead of the regular plan card.
-				 The trial is purely minute-bounded (no wall-clock expiry),
-				 so we render "used / included" and a subscribe CTA. The
-				 regular plan card would show "0 ₽/month" which is accurate
-				 but uninformative. -->
 			<div class="space-y-6" data-testid="billing-trial-panel">
 				<div class="flex flex-wrap items-center gap-3">
 					<h3 class="text-xl font-bold">{trialSummary.plan_name}</h3>
@@ -80,15 +75,6 @@
 				</div>
 			</div>
 		{:else if subscription && plan}
-			<!--
-				Active-subscription layout: header (name + status + change-plan
-				action) → two metric tiles (included minutes, overage rate) →
-				muted footer link for cancel. Monthly price + renewal date
-				live in the header subtitle so the card has a single visual
-				hierarchy instead of two grey boxes repeating info. Cancel is
-				a text-link at the bottom, not a top-right button, because
-				destructive actions shouldn't dominate a status card.
-			-->
 			<div class="space-y-6">
 				<!-- Plan header -->
 				<div class="space-y-1">

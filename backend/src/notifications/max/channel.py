@@ -36,7 +36,7 @@ async def send(destination: str, payload: NotificationPayload) -> bool:
         user_id=destination,
         text=text,
         link_url=payload.link,
-        link_label="Открыть в Аллоя",
+        link_label="Открыть в аллоя",
         format_type="html",
     )
     return True

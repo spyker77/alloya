@@ -10,7 +10,7 @@
 	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
-	import { Home, Layers, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from 'lucide-svelte';
+	import { House, Layers, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from 'lucide-svelte';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import WebsiteHeader from '$lib/components/website/WebsiteHeader.svelte';
 	import WebsiteFooter from '$lib/components/website/WebsiteFooter.svelte';
@@ -37,7 +37,7 @@
 		{
 			href: localizeHref('/'),
 			label: () => m.website_nav_home(),
-			icon: Home,
+			icon: House,
 			isActive: () => deLocalizeHref(page.url.pathname) === '/'
 		},
 		{
@@ -132,6 +132,7 @@
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="аллоя" />
 	<meta property="og:url" content={canonicalUrl} />
+	<meta property="og:locale" content="ru_RU" />
 
 	<!-- Pre-render same-origin links on hover/touch (Chrome+Edge; older browsers ignore).
 	     Content is hardcoded JSON.stringify of a static object — no user input. -->

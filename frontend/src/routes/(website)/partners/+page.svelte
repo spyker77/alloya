@@ -41,10 +41,10 @@
 	const faqItems = [
 		{ q: m.website_partners_faq_revshare_q, a: m.website_partners_faq_revshare_a },
 		{ q: m.website_partners_faq_payout_q, a: m.website_partners_faq_payout_a },
+		{ q: m.website_partners_faq_ownership_q, a: m.website_partners_faq_ownership_a },
 		{ q: m.website_partners_faq_churn_q, a: m.website_partners_faq_churn_a },
 		{ q: m.website_partners_faq_attribution_q, a: m.website_partners_faq_attribution_a },
-		{ q: m.website_partners_faq_whitelabel_q, a: m.website_partners_faq_whitelabel_a },
-		{ q: m.website_partners_faq_ownership_q, a: m.website_partners_faq_ownership_a }
+		{ q: m.website_partners_faq_whitelabel_q, a: m.website_partners_faq_whitelabel_a }
 	] as const;
 
 	const faqJsonLd = $derived({
@@ -86,12 +86,12 @@
 			const pct = Math.round(tier.share * 100);
 			const mrr = tier.threshold.toLocaleString('ru-RU');
 			const name = {
-				guide: m.website_partners_track_guide_name,
+				agent: m.website_partners_track_agent_name,
 				integrator: m.website_partners_track_integrator_name,
 				strategist: m.website_partners_track_strategist_name
 			}[tier.key]();
 			const description =
-				tier.key === 'guide'
+				tier.key === 'agent'
 					? `Пожизненная доля выручки ${pct}% от оплат привлечённых клиентов.`
 					: tier.key === 'strategist'
 						? `Пожизненная доля выручки ${pct}% по индивидуальному соглашению либо при активной месячной выручке от ${mrr} ₽.`

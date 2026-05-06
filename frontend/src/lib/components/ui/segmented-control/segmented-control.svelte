@@ -26,7 +26,7 @@
 	);
 </script>
 
-<div class={cn('bg-muted/50 rounded-lg p-1', disabled && 'opacity-50', className)} role="radiogroup">
+<div class={cn('bg-card shadow-soft-sm rounded-lg p-1', disabled && 'opacity-50', className)} role="radiogroup">
 	<div class="relative grid" style:grid-template-columns="repeat({segments.length}, 1fr)">
 		<!-- Sliding background indicator -->
 		<div

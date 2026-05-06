@@ -128,7 +128,7 @@
 						{fmtRub(savings)}
 					</p>
 					{#if savingsPercent > 0}
-						<p class="text-success mt-1 text-sm font-semibold">
+						<p class="text-success-700 mt-1 text-sm font-semibold">
 							−{savingsPercent}%
 						</p>
 					{/if}

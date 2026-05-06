@@ -5,13 +5,13 @@
 	import { PARTNER_TIERS } from '$lib/data/partner-tiers';
 
 	const TIER_COPY = {
-		guide: {
-			name: m.website_partners_track_guide_name,
-			requirement: m.website_partners_track_guide_requirement,
+		agent: {
+			name: m.website_partners_track_agent_name,
+			requirement: m.website_partners_track_agent_requirement,
 			perks: [
-				m.website_partners_track_guide_perk1,
-				m.website_partners_track_guide_perk2,
-				m.website_partners_track_guide_perk3
+				m.website_partners_track_agent_perk1,
+				m.website_partners_track_agent_perk2,
+				m.website_partners_track_agent_perk3
 			]
 		},
 		integrator: {

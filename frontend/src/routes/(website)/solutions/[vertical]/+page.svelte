@@ -4,7 +4,7 @@
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
-	import { ArrowRight, CheckCircle2, Shield, Server, Timer, Gift } from 'lucide-svelte';
+	import { ArrowRight, CircleCheck, Shield, Server, Timer, Gift } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import IndustryStatBar from '$lib/components/website/IndustryStatBar.svelte';
@@ -33,6 +33,16 @@
 
 	// Use cases with alternating layout
 	const useCaseIcons = $derived(relevantRoles.map((r) => ({ icon: r.icon, colorClass: r.colorClass })));
+
+	const breadcrumbJsonLd = $derived({
+		'@context': 'https://schema.org',
+		'@type': 'BreadcrumbList',
+		itemListElement: [
+			{ '@type': 'ListItem', position: 1, name: m.website_nav_home(), item: `${page.url.origin}/` },
+			{ '@type': 'ListItem', position: 2, name: m.website_nav_solutions() },
+			{ '@type': 'ListItem', position: 3, name: msgs?.navLabel() ?? vertical.slug }
+		]
+	});
 
 	// Service schema per vertical — helps LLMs surface the right vertical page
 	// when end-customers search for "AI voice for clinics in Russia" type queries.
@@ -70,6 +80,7 @@
 
 <PageMeta title={msgs?.metaTitle() ?? ''} description={msgs?.metaDescription() ?? ''} />
 
+<JsonLd value={breadcrumbJsonLd} />
 <JsonLd value={serviceJsonLd} />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
@@ -167,7 +178,7 @@
 							<ul class="space-y-3">
 								{#each useCase.features as featureFn (featureFn)}
 									<li class="flex items-start gap-3">
-										<CheckCircle2 class="text-success mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+										<CircleCheck class="text-success mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
 										<span class="text-foreground text-sm">{featureFn()}</span>
 									</li>
 								{/each}

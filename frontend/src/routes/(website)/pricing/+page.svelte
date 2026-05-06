@@ -5,12 +5,12 @@
 		AudioLines,
 		Phone,
 		BookOpen,
-		BarChart3,
+		ChartColumn,
 		Plug,
 		ShieldCheck,
 		UserPlus,
 		CreditCard,
-		CheckCircle2,
+		CircleCheck,
 		Landmark
 	} from 'lucide-svelte';
 	import { faqEntryMessages, FAQ_KEYS_ORDERED, pricingTierMessages } from '$lib/i18n/lookups.js';
@@ -164,7 +164,7 @@
 				statLabel={m.website_pricing_included_knowledge_statlabel()}
 			/>
 			<FeatureCard
-				icon={BarChart3}
+				icon={ChartColumn}
 				title={m.website_pricing_included_analytics_title()}
 				description={m.website_pricing_included_analytics_description()}
 				stat={m.website_pricing_included_analytics_stat()}
@@ -229,15 +229,15 @@
 				</p>
 				<ul class="mt-6 space-y-3 text-sm">
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CheckCircle2 class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_card_feature_methods()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CheckCircle2 class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_card_feature_receipt()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CheckCircle2 class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_card_feature_refund()}
 					</li>
 				</ul>
@@ -256,15 +256,15 @@
 				</p>
 				<ul class="mt-6 space-y-3 text-sm">
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CheckCircle2 class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_wire_feature_forms()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CheckCircle2 class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_wire_feature_accounting()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CheckCircle2 class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_wire_feature_manual()}
 					</li>
 				</ul>

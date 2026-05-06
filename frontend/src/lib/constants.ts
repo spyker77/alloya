@@ -260,37 +260,34 @@ export const CallOutcome = {
 
 export type CallOutcomeType = CallOutcomeEnum;
 
-// Badge variants mapping (covers both call and campaign statuses)
-export const StatusBadgeVariant: Record<
-	string,
-	'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning'
-> = {
-	// Call statuses
-	[CallStatus.SCHEDULED]: 'secondary',
-	[CallStatus.QUEUED]: 'warning',
-	[CallStatus.PROCESSING]: 'warning',
-	[CallStatus.COMPLETED]: 'success',
-	[CallStatus.CANCELLED]: 'outline',
-	[CallStatus.ERROR]: 'destructive',
-	// Campaign statuses (shared values like 'scheduled'/'completed' are covered above)
-	[CampaignStatus.RUNNING]: 'success',
-	[CampaignStatus.PAUSED]: 'warning',
-	[CampaignStatus.STOPPED]: 'destructive',
-	[CampaignStatus.DRAFT]: 'secondary',
-	[SubscriptionStatus.TRIALING]: 'secondary',
-	[SubscriptionStatus.ACTIVE]: 'success',
-	[SubscriptionStatus.PAST_DUE]: 'warning',
-	// Payment statuses
-	[PaymentStatus.PENDING]: 'warning',
-	[PaymentStatus.SUCCEEDED]: 'success',
-	[PaymentStatus.FAILED]: 'destructive',
-	[PaymentStatus.REFUNDED]: 'outline'
-} as const;
+export const StatusBadgeVariant: Record<string, 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'error'> =
+	{
+		// Call statuses
+		[CallStatus.SCHEDULED]: 'secondary',
+		[CallStatus.QUEUED]: 'warning',
+		[CallStatus.PROCESSING]: 'warning',
+		[CallStatus.COMPLETED]: 'success',
+		[CallStatus.CANCELLED]: 'outline',
+		[CallStatus.ERROR]: 'error',
+		// Campaign statuses (shared values like 'scheduled'/'completed' are covered above)
+		[CampaignStatus.RUNNING]: 'success',
+		[CampaignStatus.PAUSED]: 'warning',
+		[CampaignStatus.STOPPED]: 'error',
+		[CampaignStatus.DRAFT]: 'secondary',
+		[SubscriptionStatus.TRIALING]: 'secondary',
+		[SubscriptionStatus.ACTIVE]: 'success',
+		[SubscriptionStatus.PAST_DUE]: 'warning',
+		// Payment statuses
+		[PaymentStatus.PENDING]: 'warning',
+		[PaymentStatus.SUCCEEDED]: 'success',
+		[PaymentStatus.FAILED]: 'error',
+		[PaymentStatus.REFUNDED]: 'outline'
+	} as const;
 
 // Helper to get badge variant from status (works for both call and campaign)
 export function getStatusBadgeVariant(
 	status: string
-): 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' {
+): 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'error' {
 	return StatusBadgeVariant[status] ?? 'secondary';
 }
 

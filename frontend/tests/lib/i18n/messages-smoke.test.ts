@@ -45,7 +45,7 @@ describe('messages.ts smoke — all exports callable and return strings', () => 
 
 	it('partner track namespaces are complete for all three tiers', () => {
 		const expectedSuffixes = ['name', 'requirement', 'perk1', 'perk2', 'perk3'];
-		for (const tier of ['guide', 'integrator', 'strategist']) {
+		for (const tier of ['agent', 'integrator', 'strategist']) {
 			for (const suffix of expectedSuffixes) {
 				expect(entries.some(([k]) => k === `website_partners_track_${tier}_${suffix}`)).toBe(true);
 			}

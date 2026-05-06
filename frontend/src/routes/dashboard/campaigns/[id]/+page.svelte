@@ -32,7 +32,7 @@
 		Phone,
 		Users,
 		CircleCheck,
-		BarChart3,
+		ChartColumn,
 		CircleX
 	} from 'lucide-svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -455,7 +455,7 @@
 					<StatCard title={m.campaigns_stats_completed()} icon={CircleCheck}>
 						{#snippet value()}{stats?.completed_calls ?? 0}{/snippet}
 					</StatCard>
-					<StatCard title={m.campaigns_stats_successful()} icon={BarChart3}>
+					<StatCard title={m.campaigns_stats_successful()} icon={ChartColumn}>
 						{#snippet value()}{stats?.successful_calls ?? 0}{/snippet}
 						{#snippet subtitle()}<p class="text-muted-foreground text-xs">
 								{formatNumber(stats?.success_rate ?? 0, 1)}%

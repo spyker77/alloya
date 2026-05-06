@@ -339,7 +339,7 @@ export const billing_topup_min_amount = (): string => 'Минимальная с
 export const billing_topup_save_card_hint = (): string => 'Карта автоматически сохранится для будущих списаний.';
 export const billing_topup_submit = (): string => 'Оплатить';
 export const billing_topup_title = (): string => 'Пополнить баланс';
-export const calls_calldetails = (): string => 'Подробности звонка';
+export const calls_calldetails = (): string => 'О звонке';
 export const calls_calling = (): string => 'Вызов...';
 export const calls_details_aiassistant = (): string => 'ИИ-ассистент';
 export const calls_details_assistantconfig = (): string => 'Настройки ассистента';
@@ -766,6 +766,7 @@ export const integrations_cancel = (): string => 'Отмена';
 export const integrations_confirmdelete = (): string => 'Отключить интеграцию?';
 export const integrations_confirmdeletedesc = (): string =>
 	'Подключённый профиль будет удалён, и ассистенты больше не смогут вызывать его инструменты.';
+export const integrations_comingsoon = (): string => 'Скоро';
 export const integrations_connect = (): string => 'Подключить';
 export const integrations_connectbutton = (): string => 'Подключить';
 export const integrations_connecting = (): string => 'Подключение…';
@@ -907,7 +908,7 @@ export const live_subtitle = (): string => 'Все звонки в реальн�
 export const live_title = (): string => 'Мониторинг';
 export const live_transcriptiontitle = (): string => 'Транскрипция в реальном времени';
 export const live_transcriptionwillappear = (): string => 'Сообщения будут появляться по ходу разговора';
-export const live_viewdetails = (): string => 'Подробности звонка';
+export const live_viewdetails = (): string => 'О звонке';
 export const live_waitingforcalls = (): string => 'Звонки появятся здесь после начала.';
 export const live_waitingfortranscription = (): string => 'Ожидание транскрипции...';
 export const markdown_nothingtopreview = (): string => 'Нечего показать';
@@ -932,10 +933,10 @@ export const nav_skiptocontent = (): string => 'Перейти к содержи
 export const notifications_channel_email_description = (): string => 'Получайте уведомления на адрес вашего аккаунта.';
 export const notifications_channel_email_name = (): string => 'Электронная почта';
 export const notifications_channel_max_description = (): string =>
-	'Получайте уведомления в мессенджере MAX через бота Аллоя.';
+	'Получайте уведомления в мессенджере MAX через бота аллоя.';
 export const notifications_channel_max_name = (): string => 'MAX';
 export const notifications_channel_telegram_description = (): string =>
-	'Получайте уведомления в Telegram через бота Аллоя.';
+	'Получайте уведомления в Telegram через бота аллоя.';
 export const notifications_channel_telegram_name = (): string => 'Telegram';
 export const pagination_firstpage = (): string => 'Первая страница';
 export const pagination_lastpage = (): string => 'Последняя страница';
@@ -1647,7 +1648,7 @@ export const website_contacts_form_title = (): string => 'Напишите на�
 export const website_contacts_info_title = (): string => 'Контактная информация';
 export const website_contacts_legal_title = (): string => 'Реквизиты';
 export const website_contacts_meta_description = (): string =>
-	'Свяжитесь с командой Аллоя. Электронная почта, адрес и форма обратной связи.';
+	'Свяжитесь с командой аллоя. Электронная почта, адрес и форма обратной связи.';
 export const website_contacts_meta_title = (): string => 'Контакты · аллоя';
 export const website_contacts_phone = (): string => '+7 (495) 000-00-00';
 export const website_contacts_subtitle = (): string => 'Вопросы, предложения, сотрудничество — мы на связи.';
@@ -1766,7 +1767,7 @@ export const website_legal_partneragreement_dataprotection_content = (): string 
 
 10.2. Партнёр, действующий как самостоятельный оператор персональных данных при работе с данными своих Клиентов и их клиентов, обязан обеспечить соблюдение требований 152-ФЗ, включая получение необходимых согласий и уведомление Роскомнадзора в установленных законом случаях.
 
-10.3. Базовое разграничение ролей. На Уровне «Гид» Партнёр не получает доступ к персональным данным Клиентов и их клиентов через инфраструктуру Лицензиара — отдельное соглашение об обработке персональных данных не требуется.
+10.3. Базовое разграничение ролей. На Уровне «Агент» Партнёр не получает доступ к персональным данным Клиентов и их клиентов через инфраструктуру Лицензиара — отдельное соглашение об обработке персональных данных не требуется.
 
 10.4. Поручение на обработку персональных данных. На Уровнях «Интегратор» и «Стратег» при предоставлении Партнёру доступа к персональным данным, обрабатываемым Лицензиаром (демонстрационные данные, данные тестовой среды, данные Клиентов в рамках совместной интеграции), Стороны заключают Соглашение об обработке персональных данных по форме Приложения № 3 к настоящему Договору. Соглашение определяет роли Сторон по статье 6 152-ФЗ, перечень обрабатываемых данных, цели обработки, меры безопасности, порядок передачи субподрядчикам и порядок прекращения поручения.
 
@@ -1937,7 +1938,7 @@ export const website_legal_partneragreement_terms_content = (): string =>
 
 Вознаграждение Партнёра — денежное вознаграждение, выплачиваемое Лицензиаром Партнёру за оказанные информационные, консультационные и маркетинговые услуги по привлечению Клиентов, рассчитываемое как процент от Оплат Привлечённых Клиентов. Размер Вознаграждения определяется Уровнем Партнёра.
 
-Уровень Партнёра — статус Партнёра в Программе: «Гид», «Интегратор» или «Стратег», от которого зависит размер Вознаграждения и условия сотрудничества.
+Уровень Партнёра — статус Партнёра в Программе: «Агент», «Интегратор» или «Стратег», от которого зависит размер Вознаграждения и условия сотрудничества.
 
 Регистрация сделки — процедура фиксации Лицензиаром факта привлечения конкретного Клиента конкретным Партнёром.
 
@@ -1946,7 +1947,7 @@ export const website_legal_partneragreement_terms_title = (): string => 'Тер�
 export const website_legal_partneragreement_tiers_content = (): string =>
 	`4.1. Программа включает три Уровня Партнёров.
 
-Уровень «Гид»: Вознаграждение Партнёра 20%. Условие квалификации — регистрация в Программе, мгновенный доступ.
+Уровень «Агент»: Вознаграждение Партнёра 20%. Условие квалификации — регистрация в Программе, мгновенный доступ.
 
 Уровень «Интегратор»: Вознаграждение Партнёра 30%. Условие квалификации — активная месячная выручка (Active MRR) от Привлечённых Клиентов не менее 100 000 ₽.
 
@@ -1960,7 +1961,7 @@ export const website_legal_partneragreement_tiers_content = (): string =>
 
 4.4. Понижение Уровня. Если в течение трёх (3) последовательных календарных месяцев Активная месячная выручка Партнёра ниже квалификационного порога его Уровня, Лицензиар вправе понизить Уровень Партнёра до соответствующего фактическому значению Активной месячной выручки.
 
-4.5. Стартовый бонус. В течение 90 (девяноста) календарных дней с даты акцепта Оферты Партнёром размер Вознаграждения Партнёра на Уровнях «Гид» и «Интегратор» увеличивается на 10 (десять) процентных пунктов и составляет 30% и 40% соответственно. Стартовый бонус предоставляется однократно для каждого Партнёра, не суммируется с иными повышенными ставками и не применяется к Уровню «Стратег», условия которого согласовываются индивидуально (пункт 4.3). По истечении 90 (девяноста) календарных дней размер Вознаграждения автоматически возвращается к стандартной ставке текущего Уровня без необходимости получения дополнительного акцепта Партнёра.`;
+4.5. Стартовый бонус. В течение 90 (девяноста) календарных дней с даты акцепта Оферты Партнёром размер Вознаграждения Партнёра на Уровнях «Агент» и «Интегратор» увеличивается на 10 (десять) процентных пунктов и составляет 30% и 40% соответственно. Стартовый бонус предоставляется однократно для каждого Партнёра, не суммируется с иными повышенными ставками и не применяется к Уровню «Стратег», условия которого согласовываются индивидуально (пункт 4.3). По истечении 90 (девяноста) календарных дней размер Вознаграждения автоматически возвращается к стандартной ставке текущего Уровня без необходимости получения дополнительного акцепта Партнёра.`;
 export const website_legal_partneragreement_tiers_title = (): string => 'Уровни партнёров и условия квалификации';
 export const website_legal_partneragreement_title = (): string => 'Публичная оферта о заключении партнёрского договора';
 export const website_legal_privacy_aitransparency_content = (): string =>
@@ -2340,7 +2341,7 @@ export const website_partners_faq_churn_a = (): string =>
 	'Доля выручки прекращается. Всё, что было выплачено до этого, остаётся вам — без откатов.';
 export const website_partners_faq_churn_q = (): string => 'Что будет, если мой клиент уйдёт?';
 export const website_partners_faq_ownership_a = (): string =>
-	'Вам. Если клиент пришёл через ваш канал — отношения за вами. Если зарегистрировался напрямую — он наш.';
+	'Клиент ваш. Мы не осуществляем прямых кросс-продаж вашим клиентам в обход вас.';
 export const website_partners_faq_ownership_q = (): string => 'Кому принадлежит клиент?';
 export const website_partners_faq_payout_a = (): string =>
 	'Ежемесячно. Расчёт около пяти рабочих дней после получения оплаты от клиента.';
@@ -2388,11 +2389,11 @@ export const website_partners_track_integrator_perk2 = (): string =>
 	'Регистрация сделок и защита по последнему касанию';
 export const website_partners_track_integrator_perk3 = (): string => 'Совместные истории внедрений';
 export const website_partners_track_integrator_requirement = (): string => 'Активная выручка от 100 000 ₽/мес';
-export const website_partners_track_guide_name = (): string => 'Гид';
-export const website_partners_track_guide_perk1 = (): string => '30% в первые 90 дней';
-export const website_partners_track_guide_perk2 = (): string => 'Партнёрская ссылка с отслеживанием переходов';
-export const website_partners_track_guide_perk3 = (): string => 'Связь с основателями в Telegram';
-export const website_partners_track_guide_requirement = (): string => 'Мгновенный доступ';
+export const website_partners_track_agent_name = (): string => 'Агент';
+export const website_partners_track_agent_perk1 = (): string => '30% в первые 90 дней';
+export const website_partners_track_agent_perk2 = (): string => 'Партнёрская ссылка с отслеживанием переходов';
+export const website_partners_track_agent_perk3 = (): string => 'Связь с основателями в Telegram';
+export const website_partners_track_agent_requirement = (): string => 'Мгновенный доступ';
 export const website_partners_track_share_lifetime = (): string => 'пожизненно';
 export const website_partners_track_strategist_name = (): string => 'Стратег';
 export const website_partners_track_strategist_perk1 = (): string => 'Индивидуальный пакет условий';

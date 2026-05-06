@@ -18,7 +18,17 @@
 	import { Switch } from '$lib/components/ui/switch';
 	import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
 	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Globe, ExternalLink, Lock, Unlock, RefreshCw, RotateCcw, Trash2, Pencil, ChevronRight } from 'lucide-svelte';
+	import {
+		Globe,
+		ExternalLink,
+		Lock,
+		LockOpen,
+		RefreshCw,
+		RotateCcw,
+		Trash2,
+		Pencil,
+		ChevronRight
+	} from 'lucide-svelte';
 	import { KnowledgeDocumentStatus, WebsiteSourceStatus } from '$lib/constants';
 	import { Alert } from '$lib/components/ui/alert';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
@@ -500,7 +510,7 @@
 										{#if pg.is_locked}
 											<Lock class="text-warning h-4 w-4" />
 										{:else}
-											<Unlock class="text-muted-foreground h-4 w-4" />
+											<LockOpen class="text-muted-foreground h-4 w-4" />
 										{/if}
 									</TableCell>
 									<TableCell>

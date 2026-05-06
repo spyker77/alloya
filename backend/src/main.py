@@ -41,7 +41,6 @@ from src.infrastructure.storage import init_storage
 from src.infrastructure.twilio import close_twilio_client
 from src.logging_config import setup_logging
 from src.middleware import RequestIDMiddleware, setup_exception_handlers
-from src.openapi_metadata import OPENAPI_TAGS
 from src.services.demo import ensure_demo_assistant
 from src.services.live import LiveConnectionManager
 from src.services.plan_catalog import reconcile_plan_catalog
@@ -100,7 +99,7 @@ def _operation_id(route: APIRoute) -> str:
 
 
 app = FastAPI(
-    title="Аллоя API",
+    title="аллоя API",
     description=(
         "REST API платформы голосовых ИИ-ассистентов «Аллоя». Позволяет управлять "
         "ассистентами, номерами, звонками и кампаниями, загружать базу знаний, "
@@ -110,7 +109,6 @@ app = FastAPI(
     ),
     version="1.0.0",
     swagger_ui_parameters={"defaultModelsExpandDepth": -1},
-    openapi_tags=OPENAPI_TAGS,
     debug=CONFIG.DEBUG,
     lifespan=lifespan,
     generate_unique_id_function=_operation_id,

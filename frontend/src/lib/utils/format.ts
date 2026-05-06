@@ -40,8 +40,20 @@ export function formatNumber(value: number | null | undefined, fractionDigits?: 
 
 export function formatLatency(ms: number | null | undefined): string {
 	if (ms === null || ms === undefined) return '—';
-	if (ms < 1000) return `${Math.round(ms)}ms`;
-	return `${(ms / 1000).toFixed(1)}s`;
+	const locale = getLocale();
+	if (ms < 1000) {
+		return new Intl.NumberFormat(locale, {
+			style: 'unit',
+			unit: 'millisecond',
+			unitDisplay: 'short'
+		}).format(Math.round(ms));
+	}
+	return new Intl.NumberFormat(locale, {
+		style: 'unit',
+		unit: 'second',
+		unitDisplay: 'short',
+		maximumFractionDigits: 1
+	}).format(ms / 1000);
 }
 
 export function parseUTCDate(dateString: string): Date {

@@ -6,23 +6,16 @@
 		<meta name="mobile-web-app-capable" content="yes" />
 		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 
-		<!-- Favicon -->
 		<link rel="icon" type="image/svg+xml" href="%sveltekit.assets%/favicon.svg" />
-		<link rel="icon" type="image/png" sizes="32x32" href="%sveltekit.assets%/favicon.png" />
 		<link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />
 
-		<!-- Static SEO (per-page title/description/OG/Twitter set dynamically via svelte:head) -->
 		<meta
 			name="keywords"
-			content="AI voice agents, голосовой бот, голосовой ИИ, автоматизация звонков, 152-ФЗ, Аллоя"
+			content="AI voice agents, голосовой бот, голосовой ИИ, автоматизация звонков, 152-ФЗ, аллоя"
 		/>
 		<meta name="author" content="ООО «Аллоя»" />
 		<meta name="robots" content="index, follow" />
-
-		<!-- Theme Color — updated dynamically by the inline script below -->
-		<meta name="theme-color" content="#fefdfb" />
-
-		<!-- Fonts: Inter + JetBrains Mono, self-hosted via @fontsource (privacy: no external CDN requests) -->
+		<meta name="theme-color" content="oklch(99% 0.002 325)" />
 
 		<!-- Prevent flash of wrong theme + sync theme-color meta -->
 		<script>
@@ -32,7 +25,7 @@
 				const isDark = stored === 'dark' || (prefersDark && (!stored || stored === 'system'));
 				if (isDark) {
 					document.documentElement.classList.add('dark');
-					document.querySelector('meta[name="theme-color"]').content = '#0a0b14';
+					document.querySelector('meta[name="theme-color"]').content = 'oklch(13% 0.005 325)';
 				}
 			})();
 		</script>

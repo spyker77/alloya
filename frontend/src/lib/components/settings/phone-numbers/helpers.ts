@@ -1,7 +1,7 @@
 import type { PhoneNumberStatusEnum, PhoneNumberSourceEnum, PhoneNumberResponse } from '$lib/api/generated';
 import type { BadgeVariant } from '$lib/components/ui/badge';
 import type { IconComponent } from '$lib/types';
-import { Activity, AlertTriangle, CheckCircle2, Clock, Loader2, XCircle } from 'lucide-svelte';
+import { Activity, TriangleAlert, CircleCheck, Clock, LoaderCircle, CircleX } from 'lucide-svelte';
 
 const SIP_URI_PATTERN = /^sips?:[A-Za-z0-9._-]+(:\d{1,5})?$/;
 
@@ -16,19 +16,19 @@ export interface StatusPresentation {
 export function statusPresentation(status: PhoneNumberStatusEnum): StatusPresentation {
 	switch (status) {
 		case 'active':
-			return { variant: 'default', icon: CheckCircle2, animated: false };
+			return { variant: 'default', icon: CircleCheck, animated: false };
 		case 'pending':
 			return { variant: 'secondary', icon: Clock, animated: false };
 		case 'provisioning':
-			return { variant: 'secondary', icon: Loader2, animated: true };
+			return { variant: 'secondary', icon: LoaderCircle, animated: true };
 		case 'suspended':
-			return { variant: 'destructive', icon: AlertTriangle, animated: false };
+			return { variant: 'destructive', icon: TriangleAlert, animated: false };
 		case 'releasing':
-			return { variant: 'secondary', icon: Loader2, animated: true };
+			return { variant: 'secondary', icon: LoaderCircle, animated: true };
 		case 'released':
-			return { variant: 'outline', icon: XCircle, animated: false };
+			return { variant: 'outline', icon: CircleX, animated: false };
 		case 'failed':
-			return { variant: 'destructive', icon: AlertTriangle, animated: false };
+			return { variant: 'destructive', icon: TriangleAlert, animated: false };
 		default: {
 			// Exhaustiveness guard: TypeScript fails the build if a new status
 			// is added without a branch here.

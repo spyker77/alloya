@@ -110,7 +110,7 @@ async def test_send_invitation_email_success(mock_send_email):
     mock_send_email.assert_called_once()
     call_kwargs = mock_send_email.call_args.kwargs
     assert call_kwargs["to"] == "newuser@example.com"
-    assert call_kwargs["subject"] == "Вас пригласили в Test Workspace на Аллоя"
+    assert call_kwargs["subject"] == "Вас пригласили в Test Workspace на аллоя"
     assert "Test Workspace" in call_kwargs["html"]
     assert "Иван Петров" in call_kwargs["html"]
     assert "ABC123" in call_kwargs["html"]
@@ -417,7 +417,7 @@ async def test_send_invoice_issued_email_success(mock_send_email):
     call_kwargs = mock_send_email.call_args.kwargs
     assert call_kwargs["to"] == "billing@romashka.ru"
     assert "TB-2026-000123" in call_kwargs["subject"]
-    assert "Аллоя" in call_kwargs["subject"]
+    assert "аллоя" in call_kwargs["subject"]
     html = call_kwargs["html"]
     assert "TB-2026-000123" in html
     assert "ООО «Ромашка»" in html

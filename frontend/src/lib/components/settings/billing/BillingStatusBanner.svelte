@@ -3,7 +3,7 @@
 	import type { BillingOverviewResponse } from '$lib/api/generated';
 	import { Alert } from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
-	import { AlertTriangle, CircleAlert } from 'lucide-svelte';
+	import { TriangleAlert, CircleAlert } from 'lucide-svelte';
 	import { SubscriptionStatus } from '$lib/constants';
 
 	interface Props {
@@ -51,7 +51,7 @@
 
 {#if banner}
 	{@const variant = banner === 'balance_low' ? 'warning' : 'error'}
-	{@const icon = banner === 'balance_low' ? AlertTriangle : CircleAlert}
+	{@const icon = banner === 'balance_low' ? TriangleAlert : CircleAlert}
 	<div data-testid="billing-status-banner" data-kind={banner}>
 		<Alert {variant} {icon} class="mb-4 flex items-start gap-3">
 			<div class="flex flex-1 items-start justify-between gap-4">

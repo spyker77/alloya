@@ -378,7 +378,7 @@
 						<span class="bg-success absolute inline-flex h-full w-full animate-ping rounded-full opacity-75"></span>
 						<span class="bg-success relative inline-flex h-3 w-3 rounded-full"></span>
 					</span>
-					<span class="text-success text-sm">{m.live_connected()}</span>
+					<span class="text-success-700 text-sm">{m.live_connected()}</span>
 				{:else}
 					<span class="relative flex h-3 w-3">
 						<span class="bg-destructive relative inline-flex h-3 w-3 rounded-full"></span>

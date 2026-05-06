@@ -33,9 +33,9 @@ _DEEP_LINK_TEMPLATES: dict[NotificationChannelKindEnum, str] = {
 
 def _bot_username_for(kind: NotificationChannelKindEnum) -> str:
     if kind is NotificationChannelKindEnum.TELEGRAM:
-        return CONFIG.TELEGRAM_BOT_USERNAME
+        return CONFIG.TELEGRAM_BOT_USERNAME.lstrip("@")
     if kind is NotificationChannelKindEnum.MAX:
-        return CONFIG.MAX_BOT_USERNAME
+        return CONFIG.MAX_BOT_USERNAME.lstrip("@")
     raise ValueError(f"No bot username configured for {kind.value}")
 
 

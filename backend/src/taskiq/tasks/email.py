@@ -345,7 +345,7 @@ async def send_notification_email_task(to: str, subject: str, body: str) -> dict
             '<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">'
             f'<div style="white-space: pre-wrap;">{body}</div>'
             '<hr style="border: none; border-top: 1px solid #eee; margin: 24px 0;">'
-            '<p style="color: #999; font-size: 12px;">Отправлено автоматически через Аллоя</p>'
+            '<p style="color: #999; font-size: 12px;">Отправлено автоматически через аллоя</p>'
             "</div>"
         )
 

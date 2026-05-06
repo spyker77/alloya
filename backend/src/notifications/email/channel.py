@@ -21,7 +21,7 @@ def _render_fallback_html(payload: NotificationPayload) -> str:
         cta = (
             f'<p style="margin-top:24px;"><a href="{href}" '
             f'style="display:inline-block;padding:10px 18px;background:#111827;color:#fff;'
-            f'text-decoration:none;border-radius:6px;">Открыть в Аллоя</a></p>'
+            f'text-decoration:none;border-radius:6px;">Открыть в аллоя</a></p>'
         )
     return (
         '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'

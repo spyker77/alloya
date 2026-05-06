@@ -11,6 +11,7 @@
 	} from '$lib/api/generated';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { isChannelComingSoon } from '$lib/data/notification-channel-status';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -174,26 +175,40 @@
 		{:else}
 			<div class="bg-muted/20 divide-y rounded-xl">
 				{#each catalog as entry (entry.kind)}
+					{@const comingSoon = isChannelComingSoon(entry.kind)}
 					{@const status = effectiveStatus(entry.kind)}
 					{@const Icon = iconFor(entry.kind)}
 					{@const destination = destinationFor(entry)}
 					{@const enrollment = enrollments[entry.kind]}
 					{@const isBusy = busyKind === entry.kind}
-					<div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
+					<div
+						class={comingSoon
+							? 'flex flex-col gap-3 p-4 opacity-60 sm:flex-row sm:items-start sm:justify-between'
+							: 'flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between'}
+						aria-disabled={comingSoon || undefined}
+					>
 						<div class="flex min-w-0 items-start gap-3">
-							<div class="bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
+							<div
+								class={comingSoon
+									? 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-lg grayscale'
+									: 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-lg'}
+							>
 								<Icon class="h-4 w-4" />
 							</div>
 							<div class="min-w-0 space-y-1">
 								<div class="flex flex-wrap items-center gap-2">
 									<span class="text-sm font-medium">{translateKey(entry.name_i18n_key)}</span>
-									<Badge variant={statusVariant(status)}>{statusLabel(status)}</Badge>
+									{#if comingSoon}
+										<Badge variant="secondary">{m.integrations_comingsoon()}</Badge>
+									{:else}
+										<Badge variant={statusVariant(status)}>{statusLabel(status)}</Badge>
+									{/if}
 								</div>
 								<p class="text-muted-foreground text-xs">{translateKey(entry.description_i18n_key)}</p>
-								{#if destination}
+								{#if destination && !comingSoon}
 									<p class="text-muted-foreground truncate font-mono text-xs">{destination}</p>
 								{/if}
-								{#if status === 'pending' && enrollment}
+								{#if !comingSoon && status === 'pending' && enrollment}
 									<div class="bg-muted/50 mt-2 space-y-2 rounded-xl p-3">
 										<p class="text-xs">
 											{m.settings_notifications_pending_instructions({ kind: KIND_DISPLAY[entry.kind] })}
@@ -213,8 +228,9 @@
 						</div>
 
 						<div class="flex shrink-0 items-center gap-2 sm:self-center">
-							{#if entry.kind === 'email'}
-								<!-- Email is auto-provisioned; no enroll/disable affordance. -->
+							{#if comingSoon || entry.kind === 'email'}
+								<!-- Coming-soon channels: badge alone is the signal, no action.
+								     Email: auto-provisioned, no enroll/disable affordance. -->
 							{:else if status === 'active'}
 								<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
 									{#if isBusy}

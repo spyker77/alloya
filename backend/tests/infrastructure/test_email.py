@@ -57,7 +57,7 @@ async def test_send_email_success(to, reply_to, expected_recipients, expected_re
     body = call_kwargs.kwargs["json"]
     assert body["message"]["recipients"] == expected_recipients
     assert body["message"]["from_email"] == "noreply@alloya.ru"
-    assert body["message"]["from_name"] == "Аллоя"
+    assert body["message"]["from_name"] == "аллоя"
     assert body["message"]["subject"] == "Test"
     assert body["message"]["body"]["html"] == "<p>Test</p>"
     if expected_reply_to:

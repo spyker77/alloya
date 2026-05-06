@@ -150,7 +150,7 @@ class CallRecorder:
                 "-metadata",
                 "comment=AI-generated voice call recorded by OOO Alloya. This audio contains synthetic speech produced by an AI system.",
                 "-metadata",
-                "artist=Аллоя AI Assistant",
+                "artist=аллоя AI Assistant",
                 "-f",
                 "mp3",
                 "pipe:1",

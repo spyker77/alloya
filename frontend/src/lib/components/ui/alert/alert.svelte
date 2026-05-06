@@ -6,9 +6,9 @@
 		variants: {
 			variant: {
 				info: 'bg-info-muted',
-				success: 'bg-success-muted text-success',
+				success: 'bg-success-muted text-success-700',
 				warning: 'bg-warning-muted',
-				error: 'bg-error-muted text-error',
+				error: 'bg-error-muted text-error-700',
 				neutral: 'bg-muted/50'
 			}
 		},

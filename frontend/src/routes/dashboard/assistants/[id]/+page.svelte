@@ -41,7 +41,7 @@
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { AvatarUpload } from '$lib/components/ui/avatar';
-	import { FlaskConical, Copy, Send, Inbox, Eye, User, BarChart3 } from 'lucide-svelte';
+	import { FlaskConical, Copy, Send, Inbox, Eye, User, ChartColumn } from 'lucide-svelte';
 	import {
 		getStatusBadgeVariant,
 		STATUS_PRIORITY,
@@ -596,7 +596,7 @@
 	<TabNavigation
 		tabs={[
 			{ id: 'config', label: m.assistants_tabs_configuration(), icon: User },
-			{ id: 'analytics', label: m.assistants_tabs_analytics(), icon: BarChart3 }
+			{ id: 'analytics', label: m.assistants_tabs_analytics(), icon: ChartColumn }
 		]}
 		{activeTab}
 		onTabChange={(tab) => switchTab(tab as Tab)}

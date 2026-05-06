@@ -172,7 +172,7 @@ async def send_invitation_email(
         year=current_year,
     )
 
-    subject = f"Вас пригласили в {workspace_name} на Аллоя"
+    subject = f"Вас пригласили в {workspace_name} на аллоя"
 
     return await send_email(to=to_email, subject=subject, html=html)
 
@@ -238,7 +238,7 @@ async def send_password_reset_email(to_email: str, reset_url: str, expires_in_mi
 
     html = template.render(reset_url=reset_url, expires_in_minutes=expires_in_minutes, year=current_year)
 
-    subject = "Сброс пароля Аллоя"
+    subject = "Сброс пароля аллоя"
 
     return await send_email(to=to_email, subject=subject, html=html)
 
@@ -312,7 +312,7 @@ async def send_invoice_issued_email(
 
     html = (
         f"<p>Здравствуйте!</p>"
-        f"<p>Счёт для оплаты подписки <b>Аллоя</b> выставлен на <b>{entity_label}</b> "
+        f"<p>Счёт для оплаты подписки выставлен на <b>{entity_label}</b> "
         f"и отправлен вам из системы Т-Банк Бизнес.</p>"
         f"<ul>"
         f"<li><b>Номер счёта:</b> {invoice_label}</li>"
@@ -320,10 +320,10 @@ async def send_invoice_issued_email(
         f"</ul>"
         f"<p>После оплаты подписка активируется автоматически в течение одного "
         f"рабочего дня после поступления средств на наш счёт.</p>"
-        f"<p>— Команда Аллоя</p>"
+        f"<p>— Команда аллоя</p>"
     )
 
-    subject = f"Счёт {invoice_number} выставлен · Аллоя"
+    subject = f"Счёт {invoice_number} выставлен · аллоя"
     return await send_email(to=to_email, subject=subject, html=html)
 
 

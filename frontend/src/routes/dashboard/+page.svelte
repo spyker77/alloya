@@ -28,7 +28,7 @@
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { Phone, CircleCheck, Clock, CreditCard, Users, CircleAlert, Send, Inbox, AlertTriangle } from 'lucide-svelte';
+	import { Phone, CircleCheck, Clock, CreditCard, Users, CircleAlert, Send, Inbox, TriangleAlert } from 'lucide-svelte';
 
 	let { data } = $props();
 
@@ -131,17 +131,14 @@
 	{/if}
 
 	{#if suspendedPhoneCount > 0}
-		<!-- Auto-revive banner — flips back to ACTIVE the moment the wallet
-		     goes positive (see ``revive_suspended_phones`` + the
-		     ``phone_status_changed`` WS event), so this banner self-clears. -->
-		<Alert variant="warning" icon={AlertTriangle}>
+		<Alert variant="warning" icon={TriangleAlert}>
 			<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
 				<div>
 					<p class="text-foreground font-medium">{m.dashboard_suspendedphones_title({ count: suspendedPhoneCount })}</p>
 					<p class="text-muted-foreground text-xs">{m.dashboard_suspendedphones_description()}</p>
 				</div>
 				<div class="flex shrink-0 gap-2">
-					<Button size="sm" variant="outline" href="/dashboard/settings?tab=phone-numbers">
+					<Button size="sm" variant="outline" href="/dashboard/settings?tab=phoneNumbers">
 						{m.dashboard_suspendedphones_view()}
 					</Button>
 					<Button size="sm" href="/dashboard/settings?tab=billing">
@@ -198,7 +195,7 @@
 		<StatCard title={m.dashboard_activephones()} icon={Phone}>
 			{#snippet value()}{activePhoneCount}{/snippet}
 			{#snippet subtitle()}<a
-					href="/dashboard/settings?tab=phone-numbers"
+					href="/dashboard/settings?tab=phoneNumbers"
 					data-sveltekit-preload-data="hover"
 					class="text-muted-foreground hover:text-primary block text-xs transition-colors"
 					>{m.dashboard_managephones()}</a

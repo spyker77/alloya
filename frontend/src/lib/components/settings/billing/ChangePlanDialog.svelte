@@ -57,11 +57,6 @@
 		}
 	}
 
-	// Mirror the marketing pricing page: prices are always shown as ``/мес``
-	// (per month). When annual is selected, divide yearly_price by 12 so the
-	// customer thinks in monthly budget. Discount framing lives in a single
-	// note below the cards ("При оплате за год — 2 месяца бесплатно") rather
-	// than as a per-tile percent — same brand voice across pricing + dashboard.
 	function priceForInterval(plan: BillingPlanResponse): number {
 		return billingInterval === 'yearly' ? plan.yearly_price / 12 : plan.monthly_price;
 	}

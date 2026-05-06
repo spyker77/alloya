@@ -2,27 +2,41 @@
 	import * as m from '$lib/i18n/messages';
 	import { websiteRoleMessages } from '$lib/i18n/lookups.js';
 	import { localizeHref } from '$lib/i18n/runtime';
+	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
-	import { CheckCircle2 } from 'lucide-svelte';
+	import { CircleCheck } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import RoleGrid from '$lib/components/website/RoleGrid.svelte';
+	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import { ASSISTANT_ROLES, getRoleBySlug } from '$lib/data/assistant-roles';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 	const role = $derived(data.role);
+	const roleMsgs = $derived(websiteRoleMessages(role.i18nKey));
 	// Related roles: resolved from co-occurrence data in assistant-roles.ts
 	const relatedRoles = $derived(
 		role.relatedRoles.map((slug) => getRoleBySlug(slug)).filter(Boolean) as typeof ASSISTANT_ROLES
 	);
 
-	const pageTitle = $derived(`${websiteRoleMessages(role.i18nKey)?.name()} · ${m.website_meta_titlesuffix()}`);
-	const pageDesc = $derived(websiteRoleMessages(role.i18nKey)?.metaDescription());
+	const pageTitle = $derived(`${roleMsgs?.name()} · ${m.website_meta_titlesuffix()}`);
+	const pageDesc = $derived(roleMsgs?.metaDescription());
+
+	const breadcrumbJsonLd = $derived({
+		'@context': 'https://schema.org',
+		'@type': 'BreadcrumbList',
+		itemListElement: [
+			{ '@type': 'ListItem', position: 1, name: m.website_nav_home(), item: `${page.url.origin}/` },
+			{ '@type': 'ListItem', position: 2, name: m.website_nav_assistants() },
+			{ '@type': 'ListItem', position: 3, name: roleMsgs?.name() ?? role.slug }
+		]
+	});
 </script>
 
 <PageMeta title={pageTitle} description={pageDesc ?? ''} />
+<JsonLd value={breadcrumbJsonLd} />
 
 <!-- Hero -->
 <section aria-label={m.website_sections_rolehero()} class="pb-16 sm:pb-20">
@@ -73,7 +87,7 @@
 					<ul class="mt-4 space-y-3">
 						{#each websiteRoleMessages(role.i18nKey)?.features ?? [] as featureFn, idx (idx)}
 							<li class="flex items-start gap-3">
-								<CheckCircle2 class="text-success mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+								<CircleCheck class="text-success mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
 								<span class="text-muted-foreground text-sm">
 									{featureFn()}
 								</span>

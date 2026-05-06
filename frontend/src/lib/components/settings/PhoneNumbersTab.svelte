@@ -29,7 +29,7 @@
 	import { Switch } from '$lib/components/ui/switch';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import {
-		AlertTriangle,
+		TriangleAlert,
 		ArrowRight,
 		Cable,
 		KeyRound,
@@ -357,7 +357,7 @@
 									class="border-error/30 bg-error/5 mt-3 flex items-start gap-2 rounded-md border p-3 text-xs"
 									role="alert"
 								>
-									<AlertTriangle class="text-error mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
+									<TriangleAlert class="text-error mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
 									<div class="text-foreground/80 break-words">{reason}</div>
 								</div>
 							{/if}
@@ -490,7 +490,7 @@
 												class="border-error/30 bg-error/5 flex max-w-xs items-start gap-1.5 rounded-md border p-2 text-xs"
 												role="alert"
 											>
-												<AlertTriangle class="text-error mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+												<TriangleAlert class="text-error mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={2} />
 												<span class="text-foreground/80 break-words">{reason}</span>
 											</div>
 										{/if}

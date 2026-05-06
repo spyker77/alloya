@@ -8,7 +8,7 @@ describe('getStatusBadgeVariant', () => {
 		[CallStatus.PROCESSING, 'warning'],
 		[CallStatus.COMPLETED, 'success'],
 		[CallStatus.CANCELLED, 'outline'],
-		[CallStatus.ERROR, 'destructive']
+		[CallStatus.ERROR, 'error']
 	] as const)('returns %s → %s', (status, expected) => {
 		expect(getStatusBadgeVariant(status)).toBe(expected);
 	});
@@ -25,7 +25,9 @@ describe('getStatusBadgeVariant', () => {
 
 describe('StatusBadgeVariant mapping', () => {
 	it('covers every CallStatus value with a valid variant', () => {
-		const validVariants = ['success', 'warning', 'destructive', 'secondary', 'outline'];
+		// `destructive` is reserved for action affordances (delete buttons), not status indicators —
+		// status badges use the muted-pill family (`success`/`warning`/`error`).
+		const validVariants = ['success', 'warning', 'error', 'secondary', 'outline'];
 		for (const status of Object.values(CallStatus)) {
 			expect(StatusBadgeVariant[status]).toBeDefined();
 			expect(validVariants).toContain(StatusBadgeVariant[status]);

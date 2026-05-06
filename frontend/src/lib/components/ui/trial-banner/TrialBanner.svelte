@@ -1,14 +1,9 @@
 <script lang="ts">
-	/**
-	 * Trial banner with two states: ``ending`` (≥80% minutes consumed,
-	 * warning tone, dismissible per-day) and ``at-cap`` (100%, error tone,
-	 * non-dismissible — calls are blocked).
-	 */
 	import * as m from '$lib/i18n/messages';
 	import { trial } from '$lib/stores/trial.svelte';
 	import { Alert } from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
-	import { AlertTriangle, CircleAlert, X } from 'lucide-svelte';
+	import { TriangleAlert, CircleAlert, X } from 'lucide-svelte';
 	import { storage } from '$lib/utils/storage';
 
 	const NUDGE_THRESHOLD = 0.8;
@@ -49,7 +44,7 @@
 
 {#if severity && !isDismissed}
 	{@const variant = severity === 'at-cap' ? 'error' : 'warning'}
-	{@const icon = severity === 'at-cap' ? CircleAlert : AlertTriangle}
+	{@const icon = severity === 'at-cap' ? CircleAlert : TriangleAlert}
 	{@const remaining = trial.state.summary?.remaining_minutes ?? 0}
 	{@const included = trial.state.summary?.included_minutes ?? 0}
 

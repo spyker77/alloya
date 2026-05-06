@@ -155,7 +155,7 @@
 								{m.common_callsCount({ count: day.calls })}
 							</div>
 							{#if day.completed > 0}
-								<div class="text-success mt-0.5">{day.completed} {m.dashboard_completed().toLowerCase()}</div>
+								<div class="text-success-700 mt-0.5">{day.completed} {m.dashboard_completed().toLowerCase()}</div>
 							{/if}
 							{#if day.errors > 0}
 								<div class="text-error mt-0.5">{day.errors} {m.dashboard_error().toLowerCase()}</div>
