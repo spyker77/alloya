@@ -1,8 +1,9 @@
 from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, status
 
 from src.dependencies import IntegrationSvc, WorkspaceAdmin, WorkspaceUser
+from src.enums.integration import IntegrationProviderEnum
 from src.integrations import registry
 from src.schemas.integration import (
     IntegrationAuthFieldSchema,
@@ -47,6 +48,7 @@ def _serialize_provider_spec(spec) -> IntegrationProviderSchema:
             )
             for t in spec.tools
         ],
+        marketplace_listing_url=spec.marketplace_listing_url,
     )
 
 
@@ -111,3 +113,32 @@ async def delete_connection(
 ) -> None:
     """Удаляет подключение. Ассистенты, использовавшие его как инструмент, больше не смогут вызывать связанные действия."""
     await service.delete_connection(workspace_id=user.workspace_id, connection_id=connection_id)
+
+
+@router.get("/{provider}/install/callback", status_code=status.HTTP_201_CREATED)
+async def marketplace_install_callback(
+    provider: IntegrationProviderEnum,
+    request: Request,
+    user: WorkspaceAdmin,
+    service: IntegrationSvc,
+    salon_id: str | None = None,
+    user_data: str | None = None,
+    user_data_sign: str | None = None,
+) -> IntegrationConnectionResponse:
+    """Принимает редирект от маркетплейса провайдера и активирует connection в рабочем пространстве.
+
+    Параметры query строки документированы выше под YCLIENTS-частный контракт
+    (`salon_id` + `user_data` + `user_data_sign`). На уровне реализации мы
+    форвардим **все** параметры запроса в установщик — будущие провайдеры с
+    другим набором параметров сразу заработают, а HMAC-подпись YCLIENTS
+    считается со всего user_data, поэтому терять параметры нельзя.
+    """
+    # Note: the named params above exist for OpenAPI typing only; the installer
+    # itself reads from query_params so any extra fields a provider appends are
+    # passed through verbatim.
+    _ = salon_id, user_data, user_data_sign
+    return await service.install_from_marketplace(
+        workspace_id=user.workspace_id,
+        provider=provider,
+        query_params=dict(request.query_params),
+    )

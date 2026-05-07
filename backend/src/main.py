@@ -16,6 +16,7 @@ from src.api.campaigns import router as campaigns_router
 from src.api.compliance import router as compliance_router
 from src.api.contact import router as contact_router
 from src.api.health import router as health_router
+from src.api.integration_webhooks import router as integration_webhooks_router
 from src.api.integrations import router as integrations_router
 from src.api.knowledge import router as knowledge_router
 from src.api.live import router as live_router
@@ -31,6 +32,7 @@ from src.api.webhooks import router as webhooks_router
 from src.api.website_knowledge import router as website_knowledge_router
 from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
+from src.enums.common import EnvironmentEnum
 from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
 from src.infrastructure.numbers.factory import close_voximplant_http_client
@@ -146,12 +148,14 @@ api_router.include_router(webhooks_router, include_in_schema=False)
 api_router.include_router(analytics_router)
 api_router.include_router(billing_router)
 api_router.include_router(payment_webhooks_router, include_in_schema=False)
+api_router.include_router(notifications_router)
 api_router.include_router(compliance_router)
 api_router.include_router(contact_router)
-api_router.include_router(notifications_router)
 api_router.include_router(notification_webhooks_router, include_in_schema=False)
+api_router.include_router(integration_webhooks_router, include_in_schema=False)
 api_router.include_router(playground_router, include_in_schema=False)
 api_router.include_router(live_router, include_in_schema=False)
-api_router.include_router(testing_router, include_in_schema=False)
+if CONFIG.ENVIRONMENT != EnvironmentEnum.PROD:
+    api_router.include_router(testing_router, include_in_schema=False)
 
 app.include_router(api_router)

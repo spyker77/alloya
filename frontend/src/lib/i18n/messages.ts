@@ -170,6 +170,7 @@ export const assistants_leaderboard_mostcosteffective = (): string => 'Самы�
 export const assistants_leaderboard_needsattention = (): string => 'Требует внимания';
 export const assistants_leaderboard_nodata = (): string => 'Недостаточно данных';
 export const assistants_leaderboard_topperformer = (): string => 'Самый эффективный';
+export const assistants_new_title = (): string => 'Новый ассистент';
 export const assistants_newassistant = (): string => 'Нанять';
 export const assistants_noassistants = (): string => 'Ассистентов пока нет';
 export const assistants_noassistantsdescription = (): string =>
@@ -444,6 +445,7 @@ export const calls_table_duration = (): string => 'Длительность';
 export const calls_table_number = (): string => 'Номер';
 export const calls_table_status = (): string => 'Статус';
 export const calls_title = (): string => 'Звонки';
+export const calls_call_title = (): string => 'Звонок';
 export const campaigns_actions_pause = (): string => 'Пауза';
 export const campaigns_actions_start = (): string => 'Запустить';
 export const campaigns_actions_stop = (): string => 'Остановить';
@@ -505,6 +507,7 @@ export const campaigns_form_showingfirst50 = (): string => 'Показаны п�
 export const campaigns_form_subtitle = (): string => 'Спланируйте следующий обзвон.';
 export const campaigns_form_total = (): string => 'всего';
 export const campaigns_form_uploadcsv = (): string => 'Перетащите CSV-файл для импорта';
+export const campaigns_new_title = (): string => 'Новая кампания';
 export const campaigns_newcampaign = (): string => 'Новая кампания';
 export const campaigns_nocampaigns = (): string => 'Кампаний пока нет';
 export const campaigns_nocampaignsdescription = (): string =>
@@ -688,6 +691,7 @@ export const dashboard_suspendedphones_description = (): string =>
 export const dashboard_suspendedphones_view = (): string => 'К номерам';
 export const dashboard_suspendedphones_topup = (): string => 'Пополнить';
 export const dashboard_title = (): string => 'Сводка';
+export const dashboard_basetitle = (): string => 'Личный кабинет';
 export const dashboard_totalassistants = (): string => 'Ассистенты';
 export const dashboard_totalcalls = (): string => 'Всего звонков';
 export const dashboard_totalcost = (): string => 'Общая стоимость';
@@ -769,6 +773,8 @@ export const integrations_confirmdeletedesc = (): string =>
 export const integrations_comingsoon = (): string => 'Скоро';
 export const integrations_connect = (): string => 'Подключить';
 export const integrations_connectbutton = (): string => 'Подключить';
+export const integrations_connectviamarketplace = (p: { provider: string | number }): string =>
+	`Открыть в маркетплейсе ${p.provider}`;
 export const integrations_connecting = (): string => 'Подключение…';
 export const integrations_connectmore = (): string => 'Подключить ещё';
 export const integrations_connectprovider = (p: { provider: string | number }): string => `Подключить ${p.provider}`;
@@ -784,6 +790,7 @@ export const integrations_iiko_field_api_login_help = (): string =>
 	'Запросите его в iikoWeb в разделе «Внешние приложения».';
 export const integrations_iiko_name = (): string => 'iiko';
 export const integrations_loaderror = (): string => 'Не удалось загрузить интеграции';
+export const integrations_opensinnewtab = (): string => 'Откроется в новой вкладке';
 export const integrations_retailcrm_description = (): string =>
 	'Создавайте заказы и ищите клиентов в retailCRM прямо во время звонка.';
 export const integrations_retailcrm_field_api_key = (): string => 'API-ключ';
@@ -801,15 +808,9 @@ export const integrations_status_error = (): string => 'Ошибка';
 export const integrations_status_needs_reauth = (): string => 'Требуется переподключение';
 export const integrations_subtitle = (): string => 'Подключите внешние CRM и системы бронирования.';
 export const integrations_title = (): string => 'Интеграции';
-export const integrations_tools = (): string => 'Доступные инструменты';
+export const integrations_install_title = (): string => 'Подключение интеграции';
 export const integrations_yclients_description = (): string =>
 	'Изучайте услуги, ищите свободное время и бронируйте посещение в YCLIENTS.';
-export const integrations_yclients_field_company_id = (): string => 'ID филиала';
-export const integrations_yclients_field_company_id_help = (): string =>
-	'Найдите его в YCLIENTS в разделе «Настройки → Аккаунт».';
-export const integrations_yclients_field_user_token = (): string => 'Пользовательский токен';
-export const integrations_yclients_field_user_token_help = (): string =>
-	'Сгенерируйте его в YCLIENTS в разделе «Настройки → Доступ к API».';
 export const integrations_yclients_name = (): string => 'YCLIENTS';
 export const knowledge_addwebsite = (): string => 'Добавить сайт';
 export const knowledge_addwebsitedesc = (): string =>
@@ -2240,7 +2241,7 @@ export const website_lifecycle_title = (): string => 'Запуск до обед
 export const website_meta_homedescription = (): string =>
 	'Голосовые ИИ-ассистенты — ответ за секунду, исходящие кампании пока вы спите. 152-ФЗ, хостинг в России. Запуск за 5 минут.';
 export const website_meta_hometitle = (): string => 'аллоя · ИИ-сотрудники, которые берут трубку.';
-export const website_meta_titlesuffix = (): string => 'аллоя';
+export const meta_titlesuffix = (): string => 'аллоя';
 export const website_nav_about = (): string => 'О нас';
 export const website_nav_api = (): string => 'API';
 export const website_nav_assistants = (): string => 'Ассистенты';

@@ -151,7 +151,7 @@ class BePaidProvider:
                 )
 
             error_msg = checkout.get("message") or "Checkout creation failed"
-            logger.warning("bePaid checkout failed: %s", error_msg)
+            logger.warning(f"bePaid checkout failed: {error_msg}")
             return CheckoutResult(success=False, error=error_msg)
 
         except httpx.HTTPError as e:
@@ -190,7 +190,7 @@ class BePaidProvider:
                 )
 
             error_msg = transaction.get("message") or f"Charge failed with status: {status}"
-            logger.warning("bePaid token charge failed: %s", error_msg)
+            logger.warning(f"bePaid token charge failed: {error_msg}")
             return ChargeResult(success=False, error=error_msg)
 
         except httpx.HTTPError as e:
@@ -219,7 +219,7 @@ class BePaidProvider:
                 return RefundResult(success=True)
 
             error_msg = transaction.get("message") or f"Refund failed with status: {status}"
-            logger.warning("bePaid refund failed: %s", error_msg)
+            logger.warning(f"bePaid refund failed: {error_msg}")
             return RefundResult(success=False, error=error_msg)
 
         except httpx.HTTPError as e:
@@ -230,7 +230,7 @@ class BePaidProvider:
         try:
             result = await self._gateway_get(f"/transactions/tracking_id/{order_id}")
         except httpx.HTTPError as e:
-            logger.warning("bePaid tracking_id lookup failed for order_id=%s: %s", order_id, e)
+            logger.warning(f"bePaid tracking_id lookup failed for order_id={order_id}: {e}")
             return None
 
         # bePaid returns the transaction directly at top level or wrapped
@@ -299,7 +299,7 @@ class BePaidProvider:
         elif status == _BePaidTxStatus.SUCCESSFUL and tx_type == _BePaidTxType.REFUND:
             event_type = WebhookEventType.REFUND_SUCCEEDED
         else:
-            logger.warning("bePaid webhook: unrecognized status=%r type=%r", status, tx_type)
+            logger.warning(f"bePaid webhook: unrecognized status={status!r} type={tx_type!r}")
             event_type = f"payment.{status}" if status else "payment.unknown"
 
         # bePaid sends amount in minimal units already.

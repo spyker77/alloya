@@ -60,7 +60,7 @@ class VoximplantProvider:
             case "dtmf":
                 return TelephonyDTMFReceived(digit=data.get("digit", ""))
             case _:
-                logger.debug("Unknown Voximplant event type: %s", event)
+                logger.debug(f"Unknown Voximplant event type: {event}")
                 return None
 
     async def send_audio(self, ws: WebSocket, audio_b64: str) -> bool:

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
 	import { createCampaign } from '$lib/api/generated';
 
@@ -58,6 +59,8 @@
 		await createAction.run();
 	}
 </script>
+
+<DashboardPageMeta title={m.campaigns_new_title()} />
 
 <div class="space-y-8">
 	<div class="flex items-center gap-4">

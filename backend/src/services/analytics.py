@@ -21,6 +21,7 @@ from src.schemas.analytics import (
     GranularityEnum,
     SentimentBreakdown,
 )
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +169,7 @@ class AnalyticsService:
         end_date: date | None = None,
     ) -> AnalyticsAssistantsResponse:
         if not end_date:
-            end_date = datetime.now(UTC).date()
+            end_date = utcnow().date()
         if not start_date:
             start_date = end_date - timedelta(days=30)
 

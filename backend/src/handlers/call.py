@@ -1184,4 +1184,4 @@ async def _maybe_trigger_auto_reload(workspace_id) -> None:
         async with db_context() as db:
             await PaymentService(db).trigger_auto_reload_if_needed(workspace_id)
     except Exception:
-        logger.exception("Auto-reload trigger failed for workspace %s", workspace_id)
+        logger.exception(f"Auto-reload trigger failed for workspace {workspace_id}")

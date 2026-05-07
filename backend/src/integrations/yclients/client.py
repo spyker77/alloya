@@ -16,7 +16,9 @@ from src.integrations.base import (
 logger = logging.getLogger(__name__)
 
 
-YCLIENTS_BASE_URL = "https://api.yclients.com/api/v1"
+# Booking endpoints sit under /api/v1/...; marketplace partner endpoints sit at root /marketplace/...
+# Methods below pass the full path including the /api/v1 prefix where required.
+YCLIENTS_BASE_URL = "https://api.yclients.com"
 YCLIENTS_ACCEPT = "application/vnd.yclients.v2+json"
 DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
@@ -31,19 +33,21 @@ class YclientsClient:
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        if not user_token:
-            raise IntegrationConfigError("YCLIENTS user token is required")
-        self._user_token = user_token
+        if not user_token and not partner_token:
+            raise IntegrationConfigError("YCLIENTS requires at least a partner_token or user_token")
+        self._user_token = user_token or ""
         self._partner_token = partner_token or None
         self._company_id = company_id
         self._timeout = timeout
         self._transport = transport
 
     def _headers(self) -> dict[str, str]:
-        # Partner integrations use "Bearer <partner>, User <user>"; personal
-        # tokens use plain "Bearer <user>".
-        if self._partner_token:
+        # Auth combinations: partner+user (full integration), partner-only
+        # (install/status/uninstall), user-only (personal API token).
+        if self._partner_token and self._user_token:
             auth = f"Bearer {self._partner_token}, User {self._user_token}"
+        elif self._partner_token:
+            auth = f"Bearer {self._partner_token}"
         else:
             auth = f"Bearer {self._user_token}"
         return {
@@ -79,11 +83,11 @@ class YclientsClient:
                     )
             except httpx.TimeoutException as exc:
                 last_exc = exc
-                logger.warning("yclients_timeout: method=%s path=%s attempt=%s", method, path, attempt + 1)
+                logger.warning(f"yclients_timeout: method={method} path={path} attempt={attempt + 1}")
                 continue
             except httpx.HTTPError as exc:
                 last_exc = exc
-                logger.warning("yclients_http_error: method=%s path=%s err=%s", method, path, exc)
+                logger.warning(f"yclients_http_error: method={method} path={path} err={exc}")
                 continue
 
             return self._handle_response(method, path, response)
@@ -122,23 +126,44 @@ class YclientsClient:
         raise IntegrationTransientError(f"YCLIENTS server error ({status}): {body_text}")
 
     async def get_company(self, company_id: int) -> dict[str, Any]:
-        data = await self._request("GET", f"/company/{company_id}")
+        data = await self._request("GET", f"/api/v1/company/{company_id}/")
         if not isinstance(data, dict):
             raise IntegrationConfigError("YCLIENTS company response is not a dict")
         return data
 
-    async def list_services(
+    async def install_application(
         self,
-        company_id: int | None = None,
-        staff_id: int | None = None,
-    ) -> list[dict[str, Any]]:
+        salon_id: int,
+        application_id: int,
+        api_key: str | None = None,
+        webhook_urls: list[str] | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"salon_id": salon_id, "application_id": application_id}
+        if api_key:
+            body["api_key"] = api_key
+        if webhook_urls:
+            body["webhook_urls"] = list(webhook_urls)
+        data = await self._request("POST", "/marketplace/partner/callback", json=body)
+        return data if isinstance(data, dict) else {}
+
+    async def get_integration_status(self, salon_id: int, application_id: int) -> dict[str, Any]:
+        data = await self._request("GET", f"/marketplace/salon/{salon_id}/application/{application_id}")
+        return data if isinstance(data, dict) else {}
+
+    async def uninstall_application(self, salon_id: int, application_id: int) -> None:
+        await self._request("POST", f"/marketplace/salon/{salon_id}/application/{application_id}/uninstall")
+
+    async def list_services(self, company_id: int | None = None, staff_id: int | None = None) -> list[dict[str, Any]]:
+        # /api/v1/book_services returns {categories: [...], services: [...]} — we want services[].
         cid = company_id or self._company_id
         if cid is None:
             raise IntegrationConfigError("company_id is required to list services")
         params: dict[str, Any] = {}
         if staff_id is not None:
             params["staff_id"] = staff_id
-        data = await self._request("GET", f"/company/{cid}/services", params or None)
+        data = await self._request("GET", f"/api/v1/book_services/{cid}", params or None)
+        if isinstance(data, dict):
+            return _ensure_list(data.get("services"))
         return _ensure_list(data)
 
     async def list_book_times(
@@ -154,11 +179,7 @@ class YclientsClient:
         params: dict[str, Any] = {"service_ids[]": service_ids, "date": date}
         if staff_id is not None:
             params["staff_id"] = staff_id
-        data = await self._request(
-            "GET",
-            f"/book_times/{cid}/{staff_id or 0}/{date}",
-            params,
-        )
+        data = await self._request("GET", f"/api/v1/book_times/{cid}/{staff_id or 0}/{date}", params)
         return _ensure_list(data)
 
     async def book_record(
@@ -172,14 +193,14 @@ class YclientsClient:
         cid = company_id or self._company_id
         if cid is None:
             raise IntegrationConfigError("company_id is required to book a record")
+        # YCLIENTS schema requires phone+fullname+email and expects phone without leading "+".
         body: dict[str, Any] = {
-            "phone": phone,
+            "phone": phone.lstrip("+").strip(),
             "fullname": fullname,
+            "email": (email or "").strip(),
             "appointments": appointments,
         }
-        if email:
-            body["email"] = email
-        data = await self._request("POST", f"/book_record/{cid}", json=body)
+        data = await self._request("POST", f"/api/v1/book_record/{cid}", json=body)
         if isinstance(data, list) and data:
             return dict(data[0])
         if isinstance(data, dict):

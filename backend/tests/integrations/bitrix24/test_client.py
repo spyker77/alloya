@@ -154,8 +154,11 @@ async def test_add_lead_accepts_string_id():
 
 async def test_find_contact_returns_first_match():
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/crm.contact.list.json")
-        return _ok([{"ID": "9", "NAME": "Anna", "LAST_NAME": "K"}])
+        if request.url.path.endswith("/crm.duplicate.findbycomm.json"):
+            return _ok({"CONTACT": [9, 12]})
+        if request.url.path.endswith("/crm.contact.get.json"):
+            return _ok({"ID": "9", "NAME": "Anna", "LAST_NAME": "K"})
+        return _ok({})
 
     client = Bitrix24Client(VALID_WEBHOOK, transport=httpx.MockTransport(handler))
     contact = await client.find_contact_by_phone("+79991234567")
@@ -166,7 +169,7 @@ async def test_find_contact_returns_first_match():
 async def test_find_contact_returns_none_when_empty():
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(lambda r: _ok([])),
+        transport=httpx.MockTransport(lambda r: _ok({})),
     )
     assert await client.find_contact_by_phone("+0") is None
 

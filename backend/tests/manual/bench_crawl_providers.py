@@ -268,7 +268,7 @@ def save_json(aggregated: list[AggregatedResult], path: Path) -> None:
         )
         data.append(d)
     path.write_text(json.dumps(data, indent=2))
-    logger.info("Results saved to %s", path)
+    logger.info(f"Results saved to {path}")
 
 
 async def main() -> None:
@@ -299,28 +299,20 @@ async def main() -> None:
         print(f"{'#' * 100}")
 
         for rnd in range(1, args.rounds + 1):
-            logger.info("--- Round %d/%d ---", rnd, args.rounds)
+            logger.info(f"--- Round {rnd}/{args.rounds} ---")
 
             # Firecrawl scrape.
             r = await run_firecrawl_scrape(url, rnd, fc_client)
             all_runs.append(r)
-            logger.info(
-                "  Firecrawl (scrape): %4d words, %.2fs%s",
-                r.word_count,
-                r.elapsed_seconds,
-                f" ERR: {r.error[:50]}" if r.error else "",
-            )
+            err = f" ERR: {r.error[:50]}" if r.error else ""
+            logger.info(f"  Firecrawl (scrape): {r.word_count:4d} words, {r.elapsed_seconds:.2f}s{err}")
 
             # Firecrawl crawl (optional).
             if args.crawl_site:
                 r = await run_firecrawl_crawl_site(url, rnd, fc_client)
                 all_runs.append(r)
-                logger.info(
-                    "  Firecrawl (crawl):  %4d words, %.2fs%s",
-                    r.word_count,
-                    r.elapsed_seconds,
-                    f" ERR: {r.error[:50]}" if r.error else "",
-                )
+                err = f" ERR: {r.error[:50]}" if r.error else ""
+                logger.info(f"  Firecrawl (crawl):  {r.word_count:4d} words, {r.elapsed_seconds:.2f}s{err}")
 
     # Aggregate.
     groups: dict[tuple[str, str], list[RunResult]] = {}

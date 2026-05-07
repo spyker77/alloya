@@ -37,10 +37,16 @@
 	const breadcrumbJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'BreadcrumbList',
+		// Each ListItem MUST have `item` (URL) — no /solutions index route exists,
+		// so we collapse to Home → Current rather than emit a phantom intermediate.
 		itemListElement: [
 			{ '@type': 'ListItem', position: 1, name: m.website_nav_home(), item: `${page.url.origin}/` },
-			{ '@type': 'ListItem', position: 2, name: m.website_nav_solutions() },
-			{ '@type': 'ListItem', position: 3, name: msgs?.navLabel() ?? vertical.slug }
+			{
+				'@type': 'ListItem',
+				position: 2,
+				name: msgs?.navLabel() ?? vertical.slug,
+				item: `${page.url.origin}${page.url.pathname}`
+			}
 		]
 	});
 

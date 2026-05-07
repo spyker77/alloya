@@ -58,7 +58,7 @@ async def check_subscription_renewals_task() -> dict[str, Any]:
                 await process_subscription_renewal_task.kiq(str(sub.id))
                 enqueued += 1
 
-        logger.info("Enqueued %d subscription renewals", enqueued)
+        logger.info(f"Enqueued {enqueued} subscription renewals")
         return {"status": "success", "enqueued": enqueued}
     except Exception as e:
         logger.exception("Error in check_subscription_renewals_task")
@@ -97,7 +97,7 @@ async def retry_past_due_subscriptions_task() -> dict[str, Any]:
                 await process_subscription_renewal_task.kiq(str(sub.id))
                 enqueued += 1
 
-        logger.info("Enqueued %d past-due subscription retries", enqueued)
+        logger.info(f"Enqueued {enqueued} past-due subscription retries")
         return {"status": "success", "enqueued": enqueued}
     except Exception as e:
         logger.exception("Error in retry_past_due_subscriptions_task")
@@ -151,7 +151,7 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
 
     if suspended_workspace_id is not None:
         await publish_phone_status_changed(suspended_workspace_id, pid, PhoneNumberStatusEnum.SUSPENDED)
-        logger.info("Phone %s suspended — insufficient balance", pid)
+        logger.info(f"Phone {pid} suspended — insufficient balance")
         return {"status": "suspended"}
     return {"status": "renewed"}
 
@@ -177,7 +177,7 @@ async def charge_phone_renewals_task() -> dict[str, Any]:
             await process_phone_renewal_task.kiq(str(pid))
             enqueued += 1
 
-        logger.info("Enqueued %d phone renewals", enqueued)
+        logger.info(f"Enqueued {enqueued} phone renewals")
         return {"status": "success", "enqueued": enqueued}
     except Exception as e:
         logger.exception("Error in charge_phone_renewals_task")
@@ -195,7 +195,7 @@ async def release_workspace_phones_task(workspace_id: str) -> dict[str, Any]:
     wid = UUID(workspace_id)
     async with db_context() as db:
         released = await PhoneNumberService(db).release_workspace_rented_phones(wid)
-    logger.info("Released %d phone(s) for cancelled workspace %s", released, wid)
+    logger.info(f"Released {released} phone(s) for cancelled workspace {wid}")
     return {"status": "success", "released": released}
 
 
@@ -207,7 +207,7 @@ async def revive_workspace_suspended_phones_task(workspace_id: str) -> dict[str,
     async with db_context() as db:
         revived = await PhoneNumberService(db).revive_suspended_phones(wid)
     if revived > 0:
-        logger.info("Revived %d phone(s) for credited workspace %s", revived, wid)
+        logger.info(f"Revived {revived} phone(s) for credited workspace {wid}")
     return {"status": "success", "revived": revived}
 
 
@@ -235,7 +235,7 @@ async def release_expired_suspended_phones_task() -> dict[str, Any]:
                 if deleted:
                     released += 1
 
-        logger.info("Released %d expired-suspended phones", released)
+        logger.info(f"Released {released} expired-suspended phones")
         return {"status": "success", "released": released}
     except Exception as e:
         logger.exception("Error in release_expired_suspended_phones_task")
@@ -272,7 +272,7 @@ async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
             re_enqueued += 1
 
         if re_enqueued > 0:
-            logger.warning("Re-enqueued release tasks for %d cancelled workspaces", re_enqueued)
+            logger.warning(f"Re-enqueued release tasks for {re_enqueued} cancelled workspaces")
         return {"status": "success", "re_enqueued": re_enqueued}
     except Exception as e:
         logger.exception("Error in reconcile_cancelled_workspaces_task")
@@ -313,7 +313,7 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                 compensated += 1
 
         if compensated > 0:
-            logger.warning("Compensated %d stuck PROVISIONING phones", compensated)
+            logger.warning(f"Compensated {compensated} stuck PROVISIONING phones")
         return {"status": "success", "compensated": compensated}
     except Exception as e:
         logger.exception("Error in reconcile_provisioning_phones_task")
@@ -346,7 +346,7 @@ async def reconcile_pending_revives_task() -> dict[str, Any]:
                 revived_workspaces += 1
 
         if revived_workspaces > 0:
-            logger.warning("Reconciled %d workspaces with stale SUSPENDED phones", revived_workspaces)
+            logger.warning(f"Reconciled {revived_workspaces} workspaces with stale SUSPENDED phones")
         return {"status": "success", "revived_workspaces": revived_workspaces}
     except Exception as e:
         logger.exception("Error in reconcile_pending_revives_task")
@@ -379,15 +379,11 @@ async def reconcile_voximplant_orphans_task() -> dict[str, Any]:
                 await manager.deactivate(attached)
             except Exception as e:
                 logger.warning(
-                    "Failed to deactivate orphan Voximplant number %s: %s",
-                    attached.provider_resource_id,
-                    e,
+                    f"Failed to deactivate orphan Voximplant number {attached.provider_resource_id}: {e}",
                 )
                 continue
             logger.warning(
-                "Deactivated orphan Voximplant number %s (%s) — no matching DB row",
-                attached.provider_resource_id,
-                attached.e164_number,
+                f"Deactivated orphan Voximplant number {attached.provider_resource_id} ({attached.e164_number}) — no matching DB row",
             )
             deactivated += 1
 

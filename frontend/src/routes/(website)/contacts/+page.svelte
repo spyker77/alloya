@@ -4,6 +4,7 @@
 	import { Mail, Phone, MapPin, Building2, Send, CircleCheck } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
+	import HoneypotField from '$lib/components/HoneypotField.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Button } from '$lib/components/ui/button';
@@ -13,9 +14,7 @@
 	let name = $state('');
 	let email = $state('');
 	let message = $state('');
-	// Honeypot — never surfaced to the user. Bots auto-fill every input,
-	// so any non-empty value here means "drop this submission".
-	let website = $state('');
+	let faxNumber = $state(''); // honeypot — bound by HoneypotField
 	let submitted = $state(false);
 	let sending = $state(false);
 	let errorMessage = $state('');
@@ -37,7 +36,7 @@
 					name,
 					email,
 					message,
-					website,
+					fax_number: faxNumber,
 					rendered_at_ms: renderedAtMs
 				},
 				throwOnError: true
@@ -181,23 +180,7 @@
 							{/if}
 						</div>
 
-						<!--
-							Honeypot: invisible to real users (absolute offscreen + aria-hidden
-							+ tabindex=-1 + autocomplete off) but most bots auto-fill every
-							``<input>`` they see. Any non-empty value silently drops the
-							submission on the backend.
-						-->
-						<div class="absolute h-0 w-0 overflow-hidden" aria-hidden="true">
-							<label for="contact-website">Website</label>
-							<input
-								id="contact-website"
-								type="text"
-								name="website"
-								bind:value={website}
-								tabindex={-1}
-								autocomplete="off"
-							/>
-						</div>
+						<HoneypotField id="contact-fax-number" bind:value={faxNumber} />
 
 						{#if errorMessage}
 							<p class="text-destructive text-sm" role="alert">{errorMessage}</p>

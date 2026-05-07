@@ -127,8 +127,11 @@ async def test_executor_create_lead_passes_phones_in_bitrix_format(monkeypatch):
 
 async def test_executor_find_contact_returns_full_name(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/crm.contact.list.json")
-        return _ok([{"ID": "42", "NAME": "Anna", "LAST_NAME": "Karenina"}])
+        if request.url.path.endswith("/crm.duplicate.findbycomm.json"):
+            return _ok({"CONTACT": [42]})
+        if request.url.path.endswith("/crm.contact.get.json"):
+            return _ok({"ID": "42", "NAME": "Anna", "LAST_NAME": "Karenina"})
+        return _ok({})
 
     _patch_client(monkeypatch, handler)
     output = await bitrix24_provider.execute_tool(
@@ -142,7 +145,7 @@ async def test_executor_find_contact_returns_full_name(monkeypatch):
 
 
 async def test_executor_find_contact_handles_no_match(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok([]))
+    _patch_client(monkeypatch, lambda r: _ok({}))
     output = await bitrix24_provider.execute_tool(
         _make_context(),
         "bitrix24_find_contact",
@@ -152,7 +155,7 @@ async def test_executor_find_contact_handles_no_match(monkeypatch):
 
 
 async def test_executor_find_contact_requires_phone(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok([]))
+    _patch_client(monkeypatch, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await bitrix24_provider.execute_tool(
             _make_context(),
@@ -180,8 +183,10 @@ async def test_executor_log_call_note_attaches_to_existing_contact(monkeypatch):
     seen_owner: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/crm.contact.list.json"):
-            return _ok([{"ID": "7", "NAME": "Anna"}])
+        if request.url.path.endswith("/crm.duplicate.findbycomm.json"):
+            return _ok({"CONTACT": [7]})
+        if request.url.path.endswith("/crm.contact.get.json"):
+            return _ok({"ID": "7", "NAME": "Anna"})
         if request.url.path.endswith("/crm.activity.add.json"):
             seen_owner["body"] = request.read().decode()
             return _ok(99)

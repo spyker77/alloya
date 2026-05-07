@@ -30,6 +30,8 @@ from src.schemas.call import (
 )
 from src.schemas.dial import DemoCallRequest, DemoCallResponse, DialRequest, DialResponse
 from src.schemas.live_events import LiveWhisperRequest
+from src.security.bot_traps import looks_like_bot
+from src.security.destination_filter import allowed_country_codes_phrase, looks_like_bad_destination
 from src.security.jwt import create_demo_token
 from src.services.billing import can_workspace_make_calls
 from src.services.demo import (
@@ -217,6 +219,20 @@ async def queue_demo_call(
     _: InternalOnly,
     call_service: CallSvc,
 ) -> DemoCallResponse:
+    if reason := looks_like_bot(request_body):
+        # Silent 503 — same shape as config-missing, no learning signal for bots.
+        logger.warning(f"demo_call_dropped reason={reason}")
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-звонки временно недоступны")
+
+    if reason := looks_like_bad_destination(request_body.phone_number):
+        logger.warning(f"demo_call_destination_blocked reason={reason}")
+        detail = (
+            f"Демо доступно только для номеров с {allowed_country_codes_phrase()}."
+            if reason == "country"
+            else "Этот номер не поддерживается для демо."
+        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
     if not CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-звонки не настроены")
 

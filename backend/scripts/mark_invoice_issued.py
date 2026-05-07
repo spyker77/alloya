@@ -68,17 +68,14 @@ async def _run(args: argparse.Namespace) -> int:
 
         if profile is None:
             logger.error(
-                "No legal entity profile for workspace %s — customer must fill in their реквизиты first.",
-                args.workspace_id,
+                f"No legal entity profile for workspace {args.workspace_id} — customer must fill in their реквизиты first.",
             )
             return 2
 
         # Idempotency: same invoice number on the same profile is a no-op.
         if profile.status == LegalEntityProfileStatusEnum.INVOICED and profile.invoice_number == args.invoice_number:
             logger.info(
-                "Profile for workspace %s is already marked invoiced with this reference (%s) — no-op.",
-                args.workspace_id,
-                args.invoice_number,
+                f"Profile for workspace {args.workspace_id} is already marked invoiced with this reference ({args.invoice_number}) — no-op.",
             )
             return 0
 
@@ -90,26 +87,19 @@ async def _run(args: argparse.Namespace) -> int:
             and not args.force
         ):
             logger.error(
-                "Profile for workspace %s already has invoice_number=%s. Pass --force to overwrite with %s.",
-                args.workspace_id,
-                profile.invoice_number,
-                args.invoice_number,
+                f"Profile for workspace {args.workspace_id} already has invoice_number={profile.invoice_number}. Pass --force to overwrite with {args.invoice_number}.",
             )
             return 3
 
         # Don't regress past ``invoiced``.
         if profile.status == LegalEntityProfileStatusEnum.PAID:
             logger.error(
-                "Profile for workspace %s is already PAID — marking it as invoiced again would regress the state machine.",
-                args.workspace_id,
+                f"Profile for workspace {args.workspace_id} is already PAID — marking it as invoiced again would regress the state machine.",
             )
             return 3
 
         logger.info(
-            "About to mark invoice issued: workspace=%s status=%s → invoiced invoice_number=%s",
-            args.workspace_id,
-            profile.status.value,
-            args.invoice_number,
+            f"About to mark invoice issued: workspace={args.workspace_id} status={profile.status.value} → invoiced invoice_number={args.invoice_number}",
         )
 
         if args.dry_run:
@@ -130,9 +120,7 @@ async def _run(args: argparse.Namespace) -> int:
         await db.commit()
 
         logger.info(
-            "Marked invoice issued for workspace %s (invoice_number=%s)",
-            args.workspace_id,
-            args.invoice_number,
+            f"Marked invoice issued for workspace {args.workspace_id} (invoice_number={args.invoice_number})",
         )
 
     # Notify the customer out-of-band (fire-and-forget — don't let a flaky
@@ -146,21 +134,15 @@ async def _run(args: argparse.Namespace) -> int:
         )
         if sent:
             logger.info(
-                "Invoice-issued notification sent to %s for workspace %s",
-                contact_email,
-                args.workspace_id,
+                f"Invoice-issued notification sent to {contact_email} for workspace {args.workspace_id}",
             )
         else:
             logger.warning(
-                "Invoice-issued notification could not be sent to %s for workspace %s",
-                contact_email,
-                args.workspace_id,
+                f"Invoice-issued notification could not be sent to {contact_email} for workspace {args.workspace_id}",
             )
     except Exception:
         logger.exception(
-            "Failed to send invoice-issued notification to %s for workspace %s",
-            contact_email,
-            args.workspace_id,
+            f"Failed to send invoice-issued notification to {contact_email} for workspace {args.workspace_id}",
         )
 
     return 0

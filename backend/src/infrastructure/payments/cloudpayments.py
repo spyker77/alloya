@@ -93,7 +93,7 @@ class CloudPaymentsProvider:
                 )
 
             error_msg = result.get("Message") or "Unknown error"
-            logger.warning("CloudPayments checkout failed: %s", error_msg)
+            logger.warning(f"CloudPayments checkout failed: {error_msg}")
             return CheckoutResult(success=False, error=error_msg)
 
         except httpx.HTTPError as e:
@@ -132,7 +132,7 @@ class CloudPaymentsProvider:
                 )
 
             error_msg = result.get("Message") or "Charge failed"
-            logger.warning("CloudPayments token charge failed: %s", error_msg)
+            logger.warning(f"CloudPayments token charge failed: {error_msg}")
             return ChargeResult(success=False, error=error_msg)
 
         except httpx.HTTPError as e:
@@ -156,7 +156,7 @@ class CloudPaymentsProvider:
                 return RefundResult(success=True)
 
             error_msg = result.get("Message") or "Refund failed"
-            logger.warning("CloudPayments refund failed: %s", error_msg)
+            logger.warning(f"CloudPayments refund failed: {error_msg}")
             return RefundResult(success=False, error=error_msg)
 
         except httpx.HTTPError as e:
@@ -167,7 +167,7 @@ class CloudPaymentsProvider:
         try:
             result = await self._post("/payments/find", {"InvoiceId": order_id})
         except httpx.HTTPError as e:
-            logger.warning("CloudPayments /payments/find failed for order_id=%s: %s", order_id, e)
+            logger.warning(f"CloudPayments /payments/find failed for order_id={order_id}: {e}")
             return None
 
         # CloudPayments returns Success=false with Model=null when no
@@ -229,7 +229,7 @@ class CloudPaymentsProvider:
         elif status == _CloudPaymentsStatus.AUTHORIZED:
             event_type = WebhookEventType.PAYMENT_AUTHORIZED
         else:
-            logger.warning("CloudPayments webhook: unrecognized Status=%r", status)
+            logger.warning(f"CloudPayments webhook: unrecognized Status={status!r}")
             event_type = f"payment.{status.lower()}" if status else "payment.unknown"
 
         # Amount comes as float from CloudPayments; convert to minimal units.
@@ -242,7 +242,7 @@ class CloudPaymentsProvider:
             try:
                 metadata = orjson.loads(json_data)
             except orjson.JSONDecodeError:
-                logger.warning("CloudPayments webhook: failed to parse JsonData: %s", json_data[:200])
+                logger.warning(f"CloudPayments webhook: failed to parse JsonData: {json_data[:200]}")
         elif isinstance(json_data, dict):
             metadata = json_data
 

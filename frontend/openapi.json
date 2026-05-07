@@ -4550,6 +4550,104 @@
         }
       }
     },
+    "/api/integrations/{provider}/install/callback": {
+      "get": {
+        "tags": [
+          "integrations"
+        ],
+        "summary": "Marketplace Install Callback",
+        "description": "Принимает редирект от маркетплейса провайдера и активирует connection в рабочем пространстве.\n\nПараметры query строки документированы выше под YCLIENTS-частный контракт\n(`salon_id` + `user_data` + `user_data_sign`). На уровне реализации мы\nфорвардим **все** параметры запроса в установщик — будущие провайдеры с\nдругим набором параметров сразу заработают, а HMAC-подпись YCLIENTS\nсчитается со всего user_data, поэтому терять параметры нельзя.",
+        "operationId": "marketplace_install_callback",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/IntegrationProviderEnum"
+            }
+          },
+          {
+            "name": "salon_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Salon Id"
+            }
+          },
+          {
+            "name": "user_data",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Data"
+            }
+          },
+          {
+            "name": "user_data_sign",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Data Sign"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationConnectionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/phone-numbers/rental/catalog": {
       "get": {
         "tags": [
@@ -6193,6 +6291,151 @@
         }
       }
     },
+    "/api/notifications/channels": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List Channel Catalog",
+        "description": "Возвращает каталог поддерживаемых каналов уведомлений (email, Telegram, MAX) с ключами локализации и флагом необходимости подключения.",
+        "operationId": "list_channel_catalog",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationChannelCatalogResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/channels/bindings": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List My Bindings",
+        "description": "Возвращает активные привязки каналов уведомлений для текущего пользователя (куда уходят уведомления).",
+        "operationId": "list_my_bindings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationBindingListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/notifications/channels/{kind}/enroll": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Start Enrollment",
+        "description": "Запускает подключение канала: возвращает deep-link для перехода в бота.\nПривязка завершается на стороне бота по действию пользователя; до этого\nмомента канал находится в процессе подключения.",
+        "operationId": "start_enrollment",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NotificationChannelKindEnum"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentStartResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/channels/{kind}": {
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Disable Channel",
+        "description": "Отключает канал уведомлений текущего пользователя. Email отключить нельзя — он привязан к аккаунту автоматически.",
+        "operationId": "disable_channel",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NotificationChannelKindEnum"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/compliance/erase": {
       "post": {
         "tags": [
@@ -6326,151 +6569,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/notifications/channels": {
-      "get": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "List Channel Catalog",
-        "description": "Возвращает каталог поддерживаемых каналов уведомлений (email, Telegram, MAX) с ключами локализации и флагом необходимости подключения.",
-        "operationId": "list_channel_catalog",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationChannelCatalogResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/notifications/channels/bindings": {
-      "get": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "List My Bindings",
-        "description": "Возвращает активные привязки каналов уведомлений для текущего пользователя (куда уходят уведомления).",
-        "operationId": "list_my_bindings",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationBindingListResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/notifications/channels/{kind}/enroll": {
-      "post": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Start Enrollment",
-        "description": "Запускает подключение канала: возвращает deep-link для перехода в бота.\nПривязка завершается на стороне бота по действию пользователя; до этого\nмомента канал находится в процессе подключения.",
-        "operationId": "start_enrollment",
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "kind",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/NotificationChannelKindEnum"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnrollmentStartResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/notifications/channels/{kind}": {
-      "delete": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Disable Channel",
-        "description": "Отключает канал уведомлений текущего пользователя. Email отключить нельзя — он привязан к аккаунту автоматически.",
-        "operationId": "disable_channel",
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "kind",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/NotificationChannelKindEnum"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -9720,6 +9818,30 @@
       },
       "ContactMessageCreate": {
         "properties": {
+          "fax_number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fax Number"
+          },
+          "rendered_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rendered At Ms"
+          },
           "name": {
             "type": "string",
             "maxLength": 200,
@@ -9736,30 +9858,6 @@
             "maxLength": 5000,
             "minLength": 1,
             "title": "Message"
-          },
-          "website": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Website"
-          },
-          "rendered_at_ms": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rendered At Ms"
           }
         },
         "type": "object",
@@ -10228,7 +10326,8 @@
           "static_token",
           "webhook_url",
           "long_lived_token",
-          "oauth2"
+          "oauth2",
+          "marketplace_install"
         ],
         "title": "IntegrationAuthTypeEnum"
       },
@@ -10455,6 +10554,17 @@
             },
             "type": "array",
             "title": "Tools"
+          },
+          "marketplace_listing_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marketplace Listing Url"
           }
         },
         "type": "object",

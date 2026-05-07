@@ -39,26 +39,20 @@ async def dispatch_to_user(
     for row in rows:
         spec = CHANNELS.get(row.kind)
         if spec is None:
-            logger.warning("notification_dispatch_unknown_channel: kind=%s", row.kind.value)
+            logger.warning(f"notification_dispatch_unknown_channel: kind={row.kind.value}")
             results[row.kind] = False
             continue
         try:
             ok = await spec.sender(row.destination, payload)
         except NotificationError as exc:
             logger.warning(
-                "notification_dispatch_failed: kind=%s user=%s err=%s",
-                row.kind.value,
-                user_id,
-                exc,
+                f"notification_dispatch_failed: kind={row.kind.value} user={user_id} err={exc}",
             )
             results[row.kind] = False
             continue
         except Exception as exc:
             logger.exception(
-                "notification_dispatch_unexpected_error: kind=%s user=%s err=%s",
-                row.kind.value,
-                user_id,
-                exc,
+                f"notification_dispatch_unexpected_error: kind={row.kind.value} user={user_id} err={exc}",
             )
             results[row.kind] = False
             continue

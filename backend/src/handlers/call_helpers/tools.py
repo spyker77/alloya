@@ -1,5 +1,4 @@
 import logging
-from datetime import UTC, datetime
 
 import orjson
 
@@ -21,7 +20,7 @@ from src.handlers.call_helpers.state import HangupMode
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.infrastructure.db import db_context
 from src.models.call import Call
-from src.utils.time_utils import utcnow
+from src.utils.time_utils import from_iso, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -240,9 +239,7 @@ class CallToolsExecutor:
         # by the AI rather than post-call by the outcome router.
         try:
             try:
-                callback_dt = datetime.fromisoformat(callback_datetime_str)
-                if callback_dt.tzinfo is None:
-                    callback_dt = callback_dt.replace(tzinfo=UTC)
+                callback_dt = from_iso(callback_datetime_str)
             except ValueError:
                 return f"Неверный формат даты и времени: {callback_datetime_str}. Используйте формат ISO 8601."
 

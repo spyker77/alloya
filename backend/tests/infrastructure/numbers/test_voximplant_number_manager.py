@@ -16,8 +16,7 @@ from src.services.numbers import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _stub_voximplant_credentials(monkeypatch):
+def _stub_voximplant_credentials(monkeypatch) -> None:
     monkeypatch.setattr("src.config.CONFIG.VOXIMPLANT_ACCOUNT_ID", "acc-test")
     monkeypatch.setattr("src.config.CONFIG.VOXIMPLANT_API_KEY_ID", "key-test")
     monkeypatch.setattr("src.config.CONFIG.VOXIMPLANT_RULE_ID", "rule-test")
@@ -33,7 +32,8 @@ def _spec(**overrides) -> SipTrunkSpec:
     return SipTrunkSpec(**base)
 
 
-async def test_attach_registers_and_binds(mock_httpx_client):
+async def test_attach_registers_and_binds(mock_httpx_client, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
     seen: list[httpx.Request] = []
 
     def handler(request):
@@ -66,7 +66,8 @@ async def test_attach_registers_and_binds(mock_httpx_client):
     assert bind_form["bind"] == "true"
 
 
-async def test_attach_ip_acl_omits_password(mock_httpx_client):
+async def test_attach_ip_acl_omits_password(mock_httpx_client, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
     captured: dict[str, Any] = {}
 
     def handler(request):
@@ -80,7 +81,8 @@ async def test_attach_ip_acl_omits_password(mock_httpx_client):
     assert "sip_password" not in captured["body"]
 
 
-async def test_attach_outbound_proxy_forwarded(mock_httpx_client):
+async def test_attach_outbound_proxy_forwarded(mock_httpx_client, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
     captured: dict[str, str] = {}
 
     def handler(request):
@@ -145,7 +147,9 @@ async def test_attach_outbound_proxy_forwarded(mock_httpx_client):
         "missing-required-field",
     ],
 )
-async def test_attach_error_mapping(mock_httpx_client, response_factory, expected_exc, reason_substring):
+async def test_attach_error_mapping(mock_httpx_client, response_factory, expected_exc, reason_substring, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
+
     def handler(request):
         result = response_factory(request)
         if isinstance(result, httpx.Response):
@@ -159,7 +163,8 @@ async def test_attach_error_mapping(mock_httpx_client, response_factory, expecte
     assert not isinstance(exc_info.value, SipAuthenticationError) or expected_exc is SipAuthenticationError
 
 
-async def test_attach_unsupported_transport_rejected_locally(mock_httpx_client):
+async def test_attach_unsupported_transport_rejected_locally(mock_httpx_client, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
     from src.infrastructure.numbers import voximplant_number_manager as vnm
 
     original = vnm._TRANSPORT_TO_VOXIMPLANT.copy()
@@ -173,7 +178,8 @@ async def test_attach_unsupported_transport_rejected_locally(mock_httpx_client):
         vnm._TRANSPORT_TO_VOXIMPLANT.update(original)
 
 
-async def test_detach_happy_path(mock_httpx_client):
+async def test_detach_happy_path(mock_httpx_client, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
     seen: list[httpx.Request] = []
 
     def handler(request):
@@ -193,7 +199,9 @@ async def test_detach_happy_path(mock_httpx_client):
     ],
     ids=["code-102", "message-not-found"],
 )
-async def test_detach_swallows_already_gone(mock_httpx_client, error_payload):
+async def test_detach_swallows_already_gone(mock_httpx_client, error_payload, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
+
     def handler(request):
         return httpx.Response(200, json=error_payload)
 
@@ -201,7 +209,9 @@ async def test_detach_swallows_already_gone(mock_httpx_client, error_payload):
     await manager.detach_byoc_sip(AttachedSipTrunk(provider_resource_id="vox-gone"))
 
 
-async def test_detach_propagates_real_failures(mock_httpx_client):
+async def test_detach_propagates_real_failures(mock_httpx_client, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
+
     def handler(request):
         return httpx.Response(200, json={"error": {"code": 500, "msg": "Internal error"}})
 
@@ -210,7 +220,9 @@ async def test_detach_propagates_real_failures(mock_httpx_client):
         await manager.detach_byoc_sip(AttachedSipTrunk(provider_resource_id="vox-99"))
 
 
-async def test_test_byoc_sip_registered(mock_httpx_client):
+async def test_test_byoc_sip_registered(mock_httpx_client, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
+
     def handler(request):
         return httpx.Response(
             200,
@@ -235,7 +247,9 @@ async def test_test_byoc_sip_registered(mock_httpx_client):
     ],
     ids=["unregistered-401", "no-record", "provider-error"],
 )
-async def test_test_byoc_sip_failure_modes(mock_httpx_client, result_payload, reason_substring):
+async def test_test_byoc_sip_failure_modes(mock_httpx_client, result_payload, reason_substring, monkeypatch):
+    _stub_voximplant_credentials(monkeypatch)
+
     def handler(request):
         return httpx.Response(200, json=result_payload)
 

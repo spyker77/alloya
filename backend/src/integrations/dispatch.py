@@ -94,19 +94,13 @@ async def dispatch_integration_tool(
     except IntegrationError as exc:
         await _flip_status(db, connection, IntegrationStatusEnum.ERROR, str(exc))
         logger.exception(
-            "integration_executor_failed: provider=%s tool=%s connection=%s",
-            spec.provider.value,
-            tool_name,
-            connection.id,
+            f"integration_executor_failed: provider={spec.provider.value} tool={tool_name} connection={connection.id}",
         )
         return "Произошла ошибка при обращении к внешнему сервису."
     except Exception as exc:
         await _flip_status(db, connection, IntegrationStatusEnum.ERROR, repr(exc))
         logger.exception(
-            "integration_executor_unexpected: provider=%s tool=%s connection=%s",
-            spec.provider.value,
-            tool_name,
-            connection.id,
+            f"integration_executor_unexpected: provider={spec.provider.value} tool={tool_name} connection={connection.id}",
         )
         return "Произошла ошибка при обращении к внешнему сервису."
 
@@ -130,5 +124,5 @@ async def _flip_status(
     try:
         await db.commit()
     except Exception:
-        logger.exception("integration_status_flip_failed: connection=%s", connection.id)
+        logger.exception(f"integration_status_flip_failed: connection={connection.id}")
         await db.rollback()

@@ -62,7 +62,7 @@ async def healthcheck_byoc_sip_trunks_task() -> dict[str, Any]:
             try:
                 manager = get_number_manager(phone.phone_number)
             except Exception as e:
-                logger.warning("BYOC healthcheck: cannot resolve manager for %s: %s", phone.id, e)
+                logger.warning(f"BYOC healthcheck: cannot resolve manager for {phone.id}: {e}")
                 stats["skipped"] += 1
                 continue
 
@@ -71,7 +71,7 @@ async def healthcheck_byoc_sip_trunks_task() -> dict[str, Any]:
                     AttachedSipTrunk(provider_resource_id=phone.sip_provider_resource_id or "")
                 )
             except Exception as e:
-                logger.warning("BYOC healthcheck: provider call failed for %s: %s", phone.id, e)
+                logger.warning(f"BYOC healthcheck: provider call failed for {phone.id}: {e}")
                 stats["skipped"] += 1
                 continue
 
@@ -86,13 +86,11 @@ async def healthcheck_byoc_sip_trunks_task() -> dict[str, Any]:
             else:
                 stats["failed"] += 1
                 logger.warning(
-                    "BYOC healthcheck: phone %s reports failed registration: %s",
-                    phone.id,
-                    result.reason,
+                    f"BYOC healthcheck: phone {phone.id} reports failed registration: {result.reason}",
                 )
 
         await db.commit()
 
     if stats["checked"]:
-        logger.info("BYOC SIP healthcheck: %s", stats)
+        logger.info(f"BYOC SIP healthcheck: {stats}")
     return stats

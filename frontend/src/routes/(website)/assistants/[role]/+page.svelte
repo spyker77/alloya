@@ -21,16 +21,23 @@
 		role.relatedRoles.map((slug) => getRoleBySlug(slug)).filter(Boolean) as typeof ASSISTANT_ROLES
 	);
 
-	const pageTitle = $derived(`${roleMsgs?.name()} · ${m.website_meta_titlesuffix()}`);
+	const pageTitle = $derived(`${roleMsgs?.name()} · ${m.meta_titlesuffix()}`);
 	const pageDesc = $derived(roleMsgs?.metaDescription());
 
 	const breadcrumbJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'BreadcrumbList',
+		// Each ListItem MUST have `item` (URL) — only the final entry may omit it,
+		// but adding it silences GSC's recommendation. No /assistants index route
+		// exists, so we don't include a phantom intermediate.
 		itemListElement: [
 			{ '@type': 'ListItem', position: 1, name: m.website_nav_home(), item: `${page.url.origin}/` },
-			{ '@type': 'ListItem', position: 2, name: m.website_nav_assistants() },
-			{ '@type': 'ListItem', position: 3, name: roleMsgs?.name() ?? role.slug }
+			{
+				'@type': 'ListItem',
+				position: 2,
+				name: roleMsgs?.name() ?? role.slug,
+				item: `${page.url.origin}${page.url.pathname}`
+			}
 		]
 	});
 </script>

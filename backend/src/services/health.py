@@ -29,10 +29,10 @@ class HealthService:
             await asyncio.wait_for(factory(), timeout=CHECK_TIMEOUT_SECONDS)
             return True
         except TimeoutError:
-            logger.warning("Health check %s timed out after %.1fs", label, CHECK_TIMEOUT_SECONDS)
+            logger.warning(f"Health check {label} timed out after {CHECK_TIMEOUT_SECONDS:.1f}s")
             return False
         except Exception:
-            logger.exception("Health check %s failed", label)
+            logger.exception(f"Health check {label} failed")
             return False
 
     async def check_database(self) -> bool:

@@ -137,9 +137,7 @@ class NotificationService:
         await self.db.commit()
 
         logger.info(
-            "notification_enrollment_complete: user=%s kind=%s",
-            binding.user_id,
-            kind.value,
+            f"notification_enrollment_complete: user={binding.user_id} kind={kind.value}",
         )
         return binding
 

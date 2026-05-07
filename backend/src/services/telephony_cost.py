@@ -36,7 +36,7 @@ async def _resolve_providers(
 
     missing = unique_ids - result.keys()
     if missing:
-        logger.warning("PhoneNumber rows missing or lacking provider: %s", sorted(missing))
+        logger.warning(f"PhoneNumber rows missing or lacking provider: {sorted(missing)}")
         for pid in missing:
             result[pid] = TelephonyProviderEnum.TWILIO
 
@@ -77,7 +77,7 @@ async def _fetch_voximplant_call_price(call_sid: str) -> float | None:
     try:
         record = await get_call_manager().get_call_history(call_sid)
     except Exception as e:
-        logger.warning("Voximplant GetCallHistory failed for sid=%s: %s", call_sid, e)
+        logger.warning(f"Voximplant GetCallHistory failed for sid={call_sid}: {e}")
         return None
 
     if record is None:
@@ -91,7 +91,7 @@ async def _fetch_voximplant_call_price(call_sid: str) -> float | None:
     try:
         return abs(float(cost))
     except TypeError, ValueError:
-        logger.warning("Voximplant returned non-numeric cost for sid=%s: %r", call_sid, cost)
+        logger.warning(f"Voximplant returned non-numeric cost for sid={call_sid}: {cost!r}")
         return None
 
 

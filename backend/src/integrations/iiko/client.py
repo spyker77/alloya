@@ -90,11 +90,11 @@ class IikoCloudClient:
                     )
             except httpx.TimeoutException as exc:
                 last_exc = exc
-                logger.warning("iiko_timeout: path=%s attempt=%s", path, attempt + 1)
+                logger.warning(f"iiko_timeout: path={path} attempt={attempt + 1}")
                 continue
             except httpx.HTTPError as exc:
                 last_exc = exc
-                logger.warning("iiko_http_error: path=%s err=%s", path, exc)
+                logger.warning(f"iiko_http_error: path={path} err={exc}")
                 continue
 
             return self._handle_response(path, response)
@@ -140,7 +140,7 @@ class IikoCloudClient:
     async def find_customer_by_phone(self, organization_id: str, phone: str) -> dict[str, Any] | None:
         try:
             data = await self._raw_post(
-                "/loyalty/iiko/customer/get_customer_info",
+                "/loyalty/iiko/customer/info",
                 body={
                     "organizationId": organization_id,
                     "type": "phone",
@@ -164,19 +164,18 @@ class IikoCloudClient:
         name: str,
         surname: str | None = None,
     ) -> str:
+        # Schema is flat — organizationId + customer fields at top level (no wrapper object).
         body: dict[str, Any] = {
             "organizationId": organization_id,
-            "customer": {
-                "phone": phone,
-                "name": name,
-            },
+            "phone": phone,
+            "name": name,
         }
         if surname:
-            body["customer"]["surName"] = surname
+            body["surName"] = surname
         data = await self._raw_post("/loyalty/iiko/customer/create_or_update", body=body)
         if not isinstance(data, dict):
             raise IntegrationConfigError("iiko create_or_update returned unexpected payload")
-        customer_id = data.get("id") or data.get("userId")
+        customer_id = data.get("id")
         if not customer_id:
             raise IntegrationConfigError(f"iiko create_or_update missing id: {data!r}")
         return str(customer_id)

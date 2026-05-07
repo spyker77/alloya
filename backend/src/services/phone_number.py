@@ -120,7 +120,7 @@ class PhoneNumberService:
             setattr(phone, key, value)
 
         await self.db.commit()
-        logger.info("Updated phone number %s", phone.id)
+        logger.info(f"Updated phone number {phone.id}")
         return phone
 
     async def attach_byoc_sip(self, data: ByocSipCreate, workspace_id: UUID) -> PhoneNumber:
@@ -171,7 +171,7 @@ class PhoneNumberService:
         phone.status = PhoneNumberStatusEnum.ACTIVE
         await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone.id, phone.status)
-        logger.info("BYOC SIP attached: phone=%s, resource_id=%s", phone.id, attached.provider_resource_id)
+        logger.info(f"BYOC SIP attached: phone={phone.id}, resource_id={attached.provider_resource_id}")
         return phone
 
     async def test_byoc_sip(self, phone_number_id: UUID, workspace_id: UUID) -> SipTestResult | None:
@@ -217,9 +217,7 @@ class PhoneNumberService:
             except (NumberManagementError, UnsupportedCountryError) as e:
                 # Same posture as ``delete_phone_number`` — log and continue.
                 logger.warning(
-                    "BYOC SIP retry: detach of old registration %s failed: %s; proceeding with re-attach",
-                    phone.sip_provider_resource_id,
-                    e,
+                    f"BYOC SIP retry: detach of old registration {phone.sip_provider_resource_id} failed: {e}; proceeding with re-attach",
                 )
             phone.sip_provider_resource_id = None
 
@@ -252,7 +250,7 @@ class PhoneNumberService:
         phone.status = PhoneNumberStatusEnum.ACTIVE
         await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone.id, phone.status)
-        logger.info("BYOC SIP retry succeeded: phone=%s, resource_id=%s", phone.id, attached.provider_resource_id)
+        logger.info(f"BYOC SIP retry succeeded: phone={phone.id}, resource_id={attached.provider_resource_id}")
         return phone
 
     async def rotate_sip_password(
@@ -269,7 +267,7 @@ class PhoneNumberService:
         phone.sip_password_ciphertext = ciphertext
         phone.sip_password_version = version
         await self.db.commit()
-        logger.info("BYOC SIP password rotated for phone %s; re-attaching", phone.id)
+        logger.info(f"BYOC SIP password rotated for phone {phone.id}; re-attaching")
 
         # Reuse the retry path so the new credential is exercised end-to-end.
         # Returns the phone in its post-attach state (ACTIVE or FAILED).
@@ -286,10 +284,7 @@ class PhoneNumberService:
                 await manager.detach_byoc_sip(AttachedSipTrunk(provider_resource_id=phone.sip_provider_resource_id))
             except (NumberManagementError, UnsupportedCountryError) as e:
                 logger.warning(
-                    "BYOC SIP detach failed for phone %s (resource_id=%s): %s",
-                    phone.id,
-                    phone.sip_provider_resource_id,
-                    e,
+                    f"BYOC SIP detach failed for phone {phone.id} (resource_id={phone.sip_provider_resource_id}): {e}",
                 )
         elif phone.source == PhoneNumberSourceEnum.PROVIDER_RENTED and phone.sip_provider_resource_id:
             try:
@@ -303,15 +298,12 @@ class PhoneNumberService:
                 )
             except (NumberManagementError, UnsupportedCountryError) as e:
                 logger.warning(
-                    "Rental deactivate failed for phone %s (resource_id=%s): %s",
-                    phone.id,
-                    phone.sip_provider_resource_id,
-                    e,
+                    f"Rental deactivate failed for phone {phone.id} (resource_id={phone.sip_provider_resource_id}): {e}",
                 )
 
         await self.db.delete(phone)
         await self.db.commit()
-        logger.info("Deleted phone number %s", phone.id)
+        logger.info(f"Deleted phone number {phone.id}")
         return True
 
     async def check_phone_number_exists(self, phone_number: str) -> bool:
@@ -346,7 +338,7 @@ class PhoneNumberService:
         phone.last_test_result = {"succeeded": False, "reason": reason}
         await self.db.commit()
         await publish_phone_status_changed(phone.workspace_id, phone.id, phone.status)
-        logger.warning("BYOC SIP attach failed for phone %s: %s", phone.id, reason)
+        logger.warning(f"BYOC SIP attach failed for phone {phone.id}: {reason}")
 
     async def list_rental_catalog(self, country_code: str) -> RentalCatalog:
         cache_key = f"phone:rental:catalog:{country_code}"
@@ -501,7 +493,7 @@ class PhoneNumberService:
             try:
                 await manager.deactivate(attached)
             except (NumberManagementError, UnsupportedCountryError) as e:
-                logger.warning("Failed to release orphan Voximplant number after reconcile race: %s", e)
+                logger.warning(f"Failed to release orphan Voximplant number after reconcile race: {e}")
             raise RuntimeError(f"Phone reservation {phone_id} was reconciled away before finalize")
 
         finalized_phone.phone_number = attached.e164_number
@@ -542,7 +534,7 @@ class PhoneNumberService:
 
         await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone_id, finalized_phone.status)
-        logger.info("Attached %s phone %s for workspace %s", source.value, finalized_phone.phone_number, workspace_id)
+        logger.info(f"Attached {source.value} phone {finalized_phone.id} for workspace {workspace_id}")
         return finalized_phone
 
     async def _compensate_provisional_attach(self, phone_id: UUID, workspace_id: UUID, refund_minor: int) -> None:
@@ -571,7 +563,7 @@ class PhoneNumberService:
 
         await self.db.delete(phone)
         await self.db.commit()
-        logger.info("Compensated provisional attach for phone %s (refunded %d kopecks)", phone_id, refund_minor)
+        logger.info(f"Compensated provisional attach for phone {phone_id} (refunded {refund_minor} kopecks)")
 
     async def revive_suspended_phones(self, workspace_id: UUID) -> int:
         sub_result = await self.db.execute(
@@ -625,7 +617,7 @@ class PhoneNumberService:
             for phone in suspended:
                 if phone.status == PhoneNumberStatusEnum.ACTIVE:
                     await publish_phone_status_changed(workspace_id, phone.id, phone.status)
-            logger.info("Revived %d suspended phone(s) for workspace %s", revived, workspace_id)
+            logger.info(f"Revived {revived} suspended phone(s) for workspace {workspace_id}")
         return revived
 
     async def release_workspace_rented_phones(self, workspace_id: UUID) -> int:
@@ -664,7 +656,7 @@ class PhoneNumberService:
                     )
                 )
             except (NumberManagementError, UnsupportedCountryError) as e:
-                logger.warning("Subscription-cancel release failed for %s: %s", phone.phone_number, e)
+                logger.warning(f"Subscription-cancel release failed for phone {phone.id}: {e}")
                 continue
             phone.status = PhoneNumberStatusEnum.RELEASED
             phone.released_at = utcnow()
@@ -683,7 +675,7 @@ async def _cache_load_catalog(key: str) -> RentalCatalog | None:
         async with redis_context() as redis:
             raw = await redis.get(key)
     except Exception as e:
-        logger.warning("Catalog cache read failed (%s); falling back to upstream", e)
+        logger.warning(f"Catalog cache read failed ({e}); falling back to upstream")
         return None
     if raw is None:
         return None
@@ -694,7 +686,7 @@ async def _cache_load_catalog(key: str) -> RentalCatalog | None:
             categories=[RentalCategory(**c) for c in data["categories"]],
         )
     except Exception as e:
-        logger.warning("Catalog cache decode failed (%s); refetching", e)
+        logger.warning(f"Catalog cache decode failed ({e}); refetching")
         return None
 
 
@@ -704,7 +696,7 @@ async def _cache_store_catalog(key: str, catalog: RentalCatalog) -> None:
         async with redis_context() as redis:
             await redis.set(key, payload, ex=_CATALOG_TTL_SECONDS)
     except Exception as e:
-        logger.warning("Catalog cache write failed (%s); continuing without cache", e)
+        logger.warning(f"Catalog cache write failed ({e}); continuing without cache")
 
 
 async def _cache_load_regions(key: str):
@@ -712,7 +704,7 @@ async def _cache_load_regions(key: str):
         async with redis_context() as redis:
             raw = await redis.get(key)
     except Exception as e:
-        logger.warning("Regions cache read failed (%s); falling back to upstream", e)
+        logger.warning(f"Regions cache read failed ({e}); falling back to upstream")
         return None
     if raw is None:
         return None
@@ -720,7 +712,7 @@ async def _cache_load_regions(key: str):
         data = orjson.loads(raw)
         return [RentalRegion(**r) for r in data]
     except Exception as e:
-        logger.warning("Regions cache decode failed (%s); refetching", e)
+        logger.warning(f"Regions cache decode failed ({e}); refetching")
         return None
 
 
@@ -730,7 +722,7 @@ async def _cache_store_regions(key: str, regions: list) -> None:
         async with redis_context() as redis:
             await redis.set(key, payload, ex=_CATALOG_TTL_SECONDS)
     except Exception as e:
-        logger.warning("Regions cache write failed (%s); continuing without cache", e)
+        logger.warning(f"Regions cache write failed ({e}); continuing without cache")
 
 
 def _country_code_for(e164_phone_number: str) -> str | None:

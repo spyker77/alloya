@@ -129,6 +129,11 @@
 	});
 </script>
 
+<!-- Fallback for pages without DashboardPageMeta. -->
+<svelte:head>
+	<title>{m.dashboard_basetitle()} · {m.meta_titlesuffix()}</title>
+</svelte:head>
+
 {#if auth.state.isLoading}
 	<div class="bg-background lg:bg-dashboard-bg flex min-h-dvh items-center justify-center">
 		<Spinner size="lg" class="text-primary" />

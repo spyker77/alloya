@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { campaignStatusLabel } from '$lib/i18n/lookups.js';
 	import { goto } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';
@@ -87,6 +88,8 @@
 		return assistantNameMap.get(assistantId) || m.common_default();
 	}
 </script>
+
+<DashboardPageMeta title={m.campaigns_title()} />
 
 <div class="space-y-6">
 	<!-- Header -->

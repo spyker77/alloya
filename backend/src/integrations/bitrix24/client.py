@@ -1,4 +1,4 @@
-# https://apidocs.bitrix24.com/api-reference/how-to-call-rest-api/
+# https://apidocs.bitrix24.com/
 
 import logging
 import re
@@ -87,11 +87,11 @@ class Bitrix24Client:
                     response = await http.post(url, json=payload or {})
             except httpx.TimeoutException as exc:
                 last_exc = exc
-                logger.warning("bitrix24_timeout: method=%s attempt=%s", method, attempt + 1)
+                logger.warning(f"bitrix24_timeout: method={method} attempt={attempt + 1}")
                 continue
             except httpx.HTTPError as exc:
                 last_exc = exc
-                logger.warning("bitrix24_http_error: method=%s err=%s", method, exc)
+                logger.warning(f"bitrix24_http_error: method={method} err={exc}")
                 continue
 
             return self._handle_response(method, response)
@@ -152,18 +152,19 @@ class Bitrix24Client:
         raise IntegrationConfigError(f"Bitrix24 crm.lead.add returned unexpected result: {result!r}")
 
     async def find_contact_by_phone(self, phone: str) -> dict[str, Any] | None:
+        # crm.contact.list filters PHONE/EMAIL only by EXACT match, so format mismatches
+        # ("+7..." vs "8..." vs digits-only) silently miss. crm.duplicate.findbycomm is
+        # the documented phone-search path and normalises on the server.
         result = await self.call(
-            "crm.contact.list",
-            {
-                "filter": {"PHONE": phone},
-                "select": ["ID", "NAME", "LAST_NAME", "PHONE"],
-            },
+            "crm.duplicate.findbycomm",
+            {"type": "PHONE", "values": [phone], "entity_type": "CONTACT"},
         )
-        if isinstance(result, list) and result:
-            first = result[0]
-            if isinstance(first, dict):
-                return first
-        return None
+        contact_ids = result.get("CONTACT") if isinstance(result, dict) else None
+        if not contact_ids:
+            return None
+        contact_id = contact_ids[0]
+        contact = await self.call("crm.contact.get", {"id": contact_id})
+        return contact if isinstance(contact, dict) else None
 
     async def add_call_activity(self, fields: dict[str, Any]) -> int:
         result = await self.call("crm.activity.add", {"fields": fields})

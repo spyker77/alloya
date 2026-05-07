@@ -38,7 +38,7 @@ class VoximplantCallManager:
                 "script_custom_data": custom_data,
             },
         )
-        logger.info("Voximplant StartScenarios for call %s OK", call_id)
+        logger.info(f"Voximplant StartScenarios for call {call_id} OK")
         return result
 
     async def get_call_history(self, call_session_history_id: str) -> dict[str, Any] | None:

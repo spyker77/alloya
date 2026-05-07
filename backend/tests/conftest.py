@@ -44,13 +44,7 @@ from src.infrastructure.rate_limiter import RateLimitConfig
 from src.infrastructure.redis import get_redis, redis_context
 from src.infrastructure.storage import init_storage, save_file
 from src.integrations import registry as integration_registry
-from src.integrations.base import (
-    AuthField,
-    AuthMethod,
-    ConnectResult,
-    IntegrationContext,
-    ProviderSpec,
-)
+from src.integrations.base import AuthField, AuthMethod, ConnectResult, IntegrationContext, ProviderSpec
 from src.integrations.crypto import get_default_crypto
 from src.main import app
 from src.models.billing import BillingPlan, Payment, PaymentMethod, Subscription
@@ -993,6 +987,9 @@ def fake_integration_spec_factory():
         tool_prefix: str = "yclients_",
         validator_result: ConnectResult | Exception | None = None,
         executor_result: str | Exception | None = None,
+        auth_type: IntegrationAuthTypeEnum = IntegrationAuthTypeEnum.STATIC_TOKEN,
+        marketplace_listing_url: str | None = None,
+        marketplace_install_result=None,
     ) -> ProviderSpec:
         if validator_result is None:
             # Unique account id per spec instance to avoid unique-constraint
@@ -1015,18 +1012,35 @@ def fake_integration_spec_factory():
                 raise executor_result
             return executor_result
 
+        installer = None
+        if marketplace_install_result is not None:
+
+            async def _installer(_query: dict[str, Any]):
+                if isinstance(marketplace_install_result, Exception):
+                    raise marketplace_install_result
+                return marketplace_install_result
+
+            installer = _installer
+
+        # Marketplace specs declare zero auth fields; the customer never
+        # pastes credentials.
+        fields: tuple[AuthField, ...] = (
+            ()
+            if auth_type == IntegrationAuthTypeEnum.MARKETPLACE_INSTALL
+            else (AuthField(key="user_token", label_i18n_key="user_token", kind="secret"),)
+        )
+
         return ProviderSpec(
             provider=provider,
             name_i18n_key="integrations_yclients_name",
             description_i18n_key="integrations_yclients_description",
-            auth_method=AuthMethod(
-                type=IntegrationAuthTypeEnum.STATIC_TOKEN,
-                fields=(AuthField(key="user_token", label_i18n_key="user_token", kind="secret"),),
-            ),
+            auth_method=AuthMethod(type=auth_type, fields=fields),
             tool_prefix=tool_prefix,
             tools=(_integration_fake_tool(),),
             validator=_validator,
             executor=_executor,
+            marketplace_listing_url=marketplace_listing_url,
+            marketplace_installer=installer,
         )
 
     return _make

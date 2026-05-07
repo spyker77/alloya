@@ -6,7 +6,13 @@ import type { RequestHandler } from './$types';
 const E164_REGEX = /^\+[1-9]\d{6,14}$/;
 
 export const POST: RequestHandler = async ({ request }) => {
-	let body: { phone_number?: string; context?: string; locale?: string };
+	let body: {
+		phone_number?: string;
+		context?: string;
+		locale?: string;
+		fax_number?: string;
+		rendered_at_ms?: number;
+	};
 	try {
 		body = await request.json();
 	} catch {
@@ -32,7 +38,9 @@ export const POST: RequestHandler = async ({ request }) => {
 			body: JSON.stringify({
 				phone_number: phone,
 				...(body.context && { context: body.context }),
-				...(body.locale && { locale: body.locale })
+				...(body.locale && { locale: body.locale }),
+				...(body.fax_number !== undefined && { fax_number: body.fax_number }),
+				...(body.rendered_at_ms !== undefined && { rendered_at_ms: body.rendered_at_ms })
 			})
 		});
 

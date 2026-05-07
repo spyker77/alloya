@@ -30,6 +30,7 @@ class Config(BaseSettings):
     ALLOWED_ORIGINS: list[str] = Field(default=["http://localhost:3000", "https://alloya.ru"])
     DOMAIN: str = Field(default="")
     PORT: int = Field(default=8000)
+    PUBLIC_BASE_URL: str = Field(default="https://alloya.ru")
 
     DATABASE_URL: str = Field(default="postgresql+asyncpg://postgres:postgres@db:5432/alloya")
 
@@ -77,8 +78,13 @@ class Config(BaseSettings):
     INTEGRATION_ENCRYPTION_KEY_V2: str = Field(default="")
     INTEGRATION_ENCRYPTION_CURRENT_VERSION: int = Field(default=1)
 
-    # When set, YCLIENTS calls authenticate as "Bearer <partner>, User <user>".
+    # YCLIENTS marketplace integration credentials (issued post partner approval).
     YCLIENTS_PARTNER_TOKEN: str = Field(default="")
+    YCLIENTS_APPLICATION_ID: int | None = Field(default=None)
+    YCLIENTS_API_KEY: str = Field(default="")
+    # Bearer token of the system user attached to our YCLIENTS application — same for
+    # every salon install; combined with each salon's company_id for scoped requests.
+    YCLIENTS_USER_TOKEN: str = Field(default="")
     ENVIRONMENT: EnvironmentEnum = Field(default=EnvironmentEnum.DEV)
     DEBUG: bool = Field(default=False)
 

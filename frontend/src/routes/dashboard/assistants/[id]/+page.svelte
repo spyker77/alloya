@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { callStatusLabel } from '$lib/i18n/lookups.js';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -548,15 +549,9 @@
 	});
 </script>
 
+<DashboardPageMeta title={assistant?.name ?? m.assistants_title()} />
+
 <div class="space-y-8">
-	<!--
-		No ``leading`` avatar here — the ``Об ассистенте`` card below is
-		already the identity surface (xl avatar + name + voice + description).
-		Rendering a second avatar in the page header made the detail view
-		repeat the same identicon twice within one viewport, and the ring/tint
-		system had to diverge between the two instances. Keeping the header
-		purely typographic: name as title, "hired on" as subtitle.
-	-->
 	<PageHeader
 		backHref="/dashboard/assistants"
 		title={assistant?.name ?? m.assistants_editassistant()}

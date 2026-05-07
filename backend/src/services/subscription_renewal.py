@@ -95,7 +95,7 @@ async def _notify_billing_event(
 ) -> None:
     # Best-effort — broker failure never blocks billing.
     if owner is None:
-        logger.warning("dunning_notification_skipped_no_owner: event=%s", event.value)
+        logger.warning(f"dunning_notification_skipped_no_owner: event={event.value}")
         return
 
     from src.taskiq.tasks.notification import dispatch_notification_task
@@ -110,10 +110,7 @@ async def _notify_billing_event(
         )
     except Exception as exc:
         logger.warning(
-            "dunning_notification_enqueue_failed: event=%s user=%s err=%s",
-            event.value,
-            owner.id,
-            exc,
+            f"dunning_notification_enqueue_failed: event={event.value} user={owner.id} err={exc}",
         )
 
 
@@ -131,11 +128,11 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
         subscription = result.scalar_one_or_none()
 
         if not subscription:
-            logger.warning("Subscription %s not found for renewal", sub_id)
+            logger.warning(f"Subscription {sub_id} not found for renewal")
             return {"status": "not_found"}
 
         if subscription.status not in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE):
-            logger.info("Subscription %s is %s, skipping renewal", sub_id, subscription.status.value)
+            logger.info(f"Subscription {sub_id} is {subscription.status.value}, skipping renewal")
             return {"status": "skipped", "reason": subscription.status.value}
 
         if subscription.cancel_at_period_end and subscription.status == SubscriptionStatusEnum.ACTIVE:
@@ -145,7 +142,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
             from src.taskiq.tasks.billing import release_workspace_phones_task
 
             await release_workspace_phones_task.kiq(str(workspace_id))
-            logger.info("Subscription %s cancelled at period end", sub_id)
+            logger.info(f"Subscription {sub_id} cancelled at period end")
             return {"status": "cancelled"}
 
         plan = subscription.plan
@@ -170,7 +167,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
             .with_for_update()
         )
         if existing_payment.scalar_one_or_none():
-            logger.info("Renewal payment already exists for subscription %s, skipping", sub_id)
+            logger.info(f"Renewal payment already exists for subscription {sub_id}, skipping")
             return {"status": "skipped", "reason": TaskSkipReasonEnum.ALREADY_PROCESSED}
 
         payment: Payment | None = None
@@ -190,7 +187,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
             if not payment_method:
                 subscription.status = SubscriptionStatusEnum.PAST_DUE
                 await db.commit()
-                logger.warning("No payment method for subscription %s, marking past_due", sub_id)
+                logger.warning(f"No payment method for subscription {sub_id}, marking past_due")
 
                 subject = "Не найден платёжный метод — подписка приостановлена"
                 body_text = (
@@ -247,12 +244,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                         days=_RETRY_DELAYS_DAYS[subscription.retry_count - 1]
                     )
                     logger.warning(
-                        "Subscription %s renewal failed (attempt %d/%d), next retry at %s: %s",
-                        sub_id,
-                        subscription.retry_count,
-                        len(_RETRY_DELAYS_DAYS),
-                        subscription.next_retry_at,
-                        charge_result.error,
+                        f"Subscription {sub_id} renewal failed (attempt {subscription.retry_count}/{len(_RETRY_DELAYS_DAYS)}), next retry at {subscription.next_retry_at}: {charge_result.error}",
                     )
                 else:
                     subscription.status = SubscriptionStatusEnum.CANCELLED
@@ -261,9 +253,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                     auto_cancelled = True
                     workspace_id_for_release = subscription.workspace_id
                     logger.warning(
-                        "Subscription %s auto-cancelled after %d failed renewal attempts",
-                        sub_id,
-                        subscription.retry_count,
+                        f"Subscription {sub_id} auto-cancelled after {subscription.retry_count} failed renewal attempts",
                     )
 
                 # Snapshot before commit — don't touch ORM after the session commits.
@@ -342,7 +332,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
             subscription.credit_balance -= credit_applied
 
         await db.commit()
-        logger.info("Subscription %s renewed successfully, invoice %s", sub_id, invoice.number)
+        logger.info(f"Subscription {sub_id} renewed successfully, invoice {invoice.number}")
         return {
             "status": "renewed",
             "payment_id": str(payment.id) if payment else None,

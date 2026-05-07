@@ -84,7 +84,7 @@ async def calculate_call_billing(workspace_id: UUID, duration_seconds: int, curr
             billable_seconds = max(0, duration_seconds - included_remaining)
             return _calculate_plan_cost(billable_seconds, plan.price_per_extra_minute)
 
-        logger.warning("calculate_call_billing: workspace %s has no active-like sub, flat-rate fallback", workspace_id)
+        logger.warning(f"calculate_call_billing: workspace {workspace_id} has no active-like sub, flat-rate fallback")
         return calculate_billable_cost(duration_seconds, currency)
 
     except Exception as e:
@@ -195,7 +195,7 @@ async def can_workspace_make_calls(workspace_id: UUID) -> tuple[bool, str]:
             subscription = result.unique().scalar_one_or_none()
 
         if not subscription:
-            logger.warning("can_workspace_make_calls: no subscription for workspace %s", workspace_id)
+            logger.warning(f"can_workspace_make_calls: no subscription for workspace {workspace_id}")
             return False, "No active subscription. Please subscribe to make calls."
 
         status = subscription.status

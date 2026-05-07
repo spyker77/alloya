@@ -9,6 +9,14 @@ def utcnow_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def from_iso(value: str) -> datetime:
+    # Parse ISO 8601 → aware datetime; naive inputs are interpreted as UTC.
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
 def is_within_calling_hours(calling_hours: dict) -> bool:
     # calling_hours validated upstream by CallingHours schema (start/end as HH:MM, days 1-7).
     now = utcnow()

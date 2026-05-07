@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { dashboardRoleMessages } from '$lib/i18n/lookups.js';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
@@ -186,6 +187,8 @@
 		await createAction.run();
 	}
 </script>
+
+<DashboardPageMeta title={m.assistants_new_title()} />
 
 <div class="space-y-8">
 	<div class="flex items-center gap-4">

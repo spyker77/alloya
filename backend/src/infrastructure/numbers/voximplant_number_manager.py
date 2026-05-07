@@ -71,8 +71,7 @@ class VoximplantNumberManager:
         except NumberManagementError as e:
             if "not found" in str(e).lower() or "code 102" in str(e).lower():
                 logger.info(
-                    "Voximplant SIP registration %s already detached; treating as success",
-                    attached.provider_resource_id,
+                    f"Voximplant SIP registration {attached.provider_resource_id} already detached; treating as success",
                 )
                 return
             raise

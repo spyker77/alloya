@@ -1,6 +1,6 @@
 import logging
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
@@ -20,6 +20,7 @@ from src.integrations.bnovo.tools import (
     CHECK_AVAILABILITY,
     FIND_BOOKING_BY_PHONE,
 )
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +183,7 @@ async def _run_find_booking_by_phone(client: BnovoClient, args: dict[str, Any]) 
     if not needle:
         raise IntegrationConfigError("phone must contain at least one digit")
 
-    today = datetime.now(UTC).date()
+    today = utcnow().date()
     date_from_raw = (args.get("date_from") or "").strip()
     date_to_raw = (args.get("date_to") or "").strip()
     date_from = (

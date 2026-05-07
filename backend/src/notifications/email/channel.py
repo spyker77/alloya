@@ -38,9 +38,7 @@ async def send(destination: str, payload: NotificationPayload) -> bool:
     success = await send_email(to=destination, subject=payload.subject, html=html)
     if not success:
         logger.warning(
-            "notification_email_delivery_failed: event=%s recipient=%s",
-            payload.event.value,
-            destination,
+            f"notification_email_delivery_failed: event={payload.event.value} recipient={destination}",
         )
     return success
 

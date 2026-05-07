@@ -30,12 +30,12 @@ def _extract_start_token(text: str | None) -> str | None:
     return parts[1].strip() or None
 
 
-@router.post("/telegram")
+@router.post("/telegram", status_code=status.HTTP_200_OK, response_class=Response)
 async def telegram_webhook(
     request: Request,
     notification_service: NotificationSvc,
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
-) -> Response:
+) -> None:
     _verify_secret(x_telegram_bot_api_secret_token, CONFIG.TELEGRAM_WEBHOOK_SECRET)
 
     update: dict[str, Any] = await request.json()
@@ -47,7 +47,7 @@ async def telegram_webhook(
 
     if token is None or chat_id is None:
         # Not an enrollment — ack so Telegram stops retrying.
-        return Response(status_code=status.HTTP_200_OK)
+        return
 
     binding = await notification_service.complete_enrollment(
         kind=NotificationChannelKindEnum.TELEGRAM,
@@ -55,17 +55,11 @@ async def telegram_webhook(
         destination=str(chat_id),
     )
     if binding is None:
-        logger.info("telegram_enrollment_token_invalid_or_expired chat_id=%s", chat_id)
-
-    return Response(status_code=status.HTTP_200_OK)
+        logger.info(f"telegram_enrollment_token_invalid_or_expired chat_id={chat_id}")
 
 
-@router.post("/max/{secret}")
-async def max_webhook(
-    secret: str,
-    request: Request,
-    notification_service: NotificationSvc,
-) -> Response:
+@router.post("/max/{secret}", status_code=status.HTTP_200_OK, response_class=Response)
+async def max_webhook(secret: str, request: Request, notification_service: NotificationSvc) -> None:
     _verify_secret(secret, CONFIG.MAX_WEBHOOK_SECRET)
 
     update: dict[str, Any] = await request.json()
@@ -79,7 +73,7 @@ async def max_webhook(
     token = _extract_start_token(text)
 
     if token is None or user_id is None:
-        return Response(status_code=status.HTTP_200_OK)
+        return
 
     binding = await notification_service.complete_enrollment(
         kind=NotificationChannelKindEnum.MAX,
@@ -87,6 +81,4 @@ async def max_webhook(
         destination=str(user_id),
     )
     if binding is None:
-        logger.info("max_enrollment_token_invalid_or_expired user_id=%s", user_id)
-
-    return Response(status_code=status.HTTP_200_OK)
+        logger.info(f"max_enrollment_token_invalid_or_expired user_id={user_id}")

@@ -27,9 +27,7 @@ class VoximplantControlClient:
                 return True
 
             logger.warning(
-                "Voximplant terminate_call received a non-URL call_sid (%s). "
-                "Ensure the VoxEngine scenario exposes media_session_access_url.",
-                call_sid,
+                f"Voximplant terminate_call received a non-URL call_sid ({call_sid}). Ensure the VoxEngine scenario exposes media_session_access_url.",
             )
             return False
 
@@ -40,7 +38,7 @@ class VoximplantControlClient:
     async def transfer_call(self, call_sid: str, to_number: str) -> bool:
         try:
             if not call_sid.startswith("http"):
-                logger.warning("transfer_call requires media_session_access_url, got: %s", call_sid)
+                logger.warning(f"transfer_call requires media_session_access_url, got: {call_sid}")
                 return False
 
             async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
@@ -57,7 +55,7 @@ class VoximplantControlClient:
     async def send_dtmf(self, call_sid: str, digits: str) -> bool:
         try:
             if not call_sid.startswith("http"):
-                logger.warning("send_dtmf requires media_session_access_url, got: %s", call_sid)
+                logger.warning(f"send_dtmf requires media_session_access_url, got: {call_sid}")
                 return False
 
             async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:

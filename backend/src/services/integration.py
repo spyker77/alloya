@@ -7,15 +7,17 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.integration import IntegrationProviderEnum, IntegrationStatusEnum
+from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum, IntegrationStatusEnum
 from src.infrastructure.db import get_db
 from src.integrations import registry
 from src.integrations.base import (
     ConnectResult,
     IntegrationAuthError,
     IntegrationConfigError,
+    IntegrationContext,
     IntegrationError,
     IntegrationTransientError,
+    MarketplaceInstall,
     ProviderSpec,
 )
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
@@ -66,6 +68,11 @@ class IntegrationService:
         credentials: dict[str, Any],
     ) -> IntegrationConnection:
         spec = self._require_spec(provider)
+        if spec.auth_method.type == IntegrationAuthTypeEnum.MARKETPLACE_INSTALL:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="provider_uses_marketplace_install",
+            )
         connect_result = await self._probe(spec, credentials)
 
         ciphertext, version = self.crypto.encrypt(credentials)
@@ -140,8 +147,117 @@ class IntegrationService:
         await self.db.refresh(connection)
         return connection
 
+    async def install_from_marketplace(
+        self,
+        workspace_id: UUID,
+        provider: IntegrationProviderEnum,
+        query_params: dict[str, Any],
+    ) -> IntegrationConnection:
+        spec = self._require_spec(provider)
+        if spec.auth_method.type != IntegrationAuthTypeEnum.MARKETPLACE_INSTALL:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="provider_does_not_support_marketplace_install",
+            )
+        if spec.marketplace_installer is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="marketplace_installer_not_configured",
+            )
+
+        try:
+            install: MarketplaceInstall = await spec.marketplace_installer(query_params)
+        except IntegrationConfigError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"integration_config_invalid:{exc}",
+            ) from exc
+        except IntegrationAuthError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"integration_auth_failed:{exc}",
+            ) from exc
+        except IntegrationTransientError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"integration_transient:{exc}",
+            ) from exc
+        except IntegrationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"integration_error:{exc}",
+            ) from exc
+
+        ciphertext, version = self.crypto.encrypt(install.credentials)
+        display_name = install.external_account_name or f"{provider.value}:{install.external_account_id}"
+
+        # Reinstall = upsert (refresh creds in place, no 409).
+        stmt = (
+            pg_insert(IntegrationConnection)
+            .values(
+                workspace_id=workspace_id,
+                provider=provider,
+                display_name=display_name,
+                external_account_id=install.external_account_id,
+                external_account_name=install.external_account_name,
+                auth_type=spec.auth_method.type,
+                encrypted_credentials=ciphertext,
+                encryption_key_version=version,
+                config=dict(install.config),
+                status=IntegrationStatusEnum.ACTIVE,
+                last_health_check_at=utcnow(),
+            )
+            .on_conflict_do_update(
+                index_elements=["workspace_id", "provider", "external_account_id"],
+                set_={
+                    "external_account_name": install.external_account_name,
+                    "encrypted_credentials": ciphertext,
+                    "encryption_key_version": version,
+                    "config": dict(install.config),
+                    "status": IntegrationStatusEnum.ACTIVE,
+                    "last_error": None,
+                    "last_health_check_at": utcnow(),
+                },
+            )
+            .returning(IntegrationConnection.id)
+        )
+        result = await self.db.execute(stmt)
+        new_id = result.scalar_one()
+        await self.db.commit()
+        # populate_existing bypasses the identity-map cache for reinstalls.
+        connection = (
+            await self.db.execute(
+                select(IntegrationConnection)
+                .where(IntegrationConnection.id == new_id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        return connection
+
     async def delete_connection(self, workspace_id: UUID, connection_id: UUID) -> None:
         connection = await self.get_connection(workspace_id, connection_id)
+
+        spec = registry.get_or_none(connection.provider)
+        if spec and spec.marketplace_uninstaller:
+            try:
+                plaintext = self.decrypt_credentials(connection)
+            except Exception:
+                plaintext = {}
+            context = IntegrationContext(
+                workspace_id=connection.workspace_id,
+                connection_id=connection.id,
+                provider=connection.provider,
+                display_name=connection.display_name,
+                config=dict(connection.config),
+                credentials=plaintext,
+            )
+            try:
+                await spec.marketplace_uninstaller(context)
+            except Exception:
+                logger.exception(
+                    f"marketplace_uninstall_failed: provider={connection.provider.value} connection={connection.id}"
+                )
+
         await self.db.delete(connection)
         await self.db.commit()
 

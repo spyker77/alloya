@@ -3,9 +3,10 @@
 	import { getLocale } from '$lib/i18n/runtime';
 	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
-	import { cn, isConversationMessage, isValidE164 } from '$lib/utils';
+	import { cn, getErrorMessage, isConversationMessage, isValidE164 } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
+	import HoneypotField from '$lib/components/HoneypotField.svelte';
 	import { Phone } from 'lucide-svelte';
 	import { PUBLIC_API_TIMEOUT_MS, TOKEN_SUBPROTOCOL_PREFIX, APP_SUBPROTOCOL, type SpeakerType } from '$lib/constants';
 	import { type DemoCallState } from './DemoCallDialog.svelte';
@@ -29,8 +30,11 @@
 	// initial-hydration markup match (avoids hydration-mismatch warnings when
 	// multiple funnels render on the same page; WCAG 4.1.1).
 	let instanceId = $state('');
+	let faxNumber = $state(''); // honeypot — bound by HoneypotField
+	let renderedAtMs: number | undefined;
 	onMount(() => {
 		instanceId = Math.random().toString(36).slice(2, 8);
+		renderedAtMs = Date.now();
 	});
 
 	const callState: DemoCallState = $state({
@@ -136,7 +140,9 @@
 				body: JSON.stringify({
 					phone_number: phoneNumber,
 					...(context && { context }),
-					locale: getLocale()
+					locale: getLocale(),
+					fax_number: faxNumber,
+					rendered_at_ms: renderedAtMs
 				}),
 				signal: controller.signal
 			});
@@ -144,7 +150,14 @@
 			clearTimeout(timeout);
 
 			if (!response.ok) {
-				throw new Error('Demo call failed');
+				let backendMessage = '';
+				try {
+					const errBody = (await response.json()) as { error?: string };
+					backendMessage = (errBody?.error ?? '').trim();
+				} catch {
+					// non-JSON body → fall through with empty message
+				}
+				throw new Error(backendMessage);
 			}
 
 			const data: { call_id: string; ws_token: string } = await response.json();
@@ -152,9 +165,9 @@
 			wsToken = data.ws_token;
 
 			connectWebSocket();
-		} catch {
+		} catch (err) {
 			callState.step = 'error';
-			callState.errorMessage = m.errors_generic();
+			callState.errorMessage = getErrorMessage(err, m.errors_generic()) || m.errors_generic();
 		}
 	}
 
@@ -198,6 +211,7 @@
 		}}
 		class={cn('flex w-full gap-3', compact ? 'flex-row' : 'flex-col sm:flex-row')}
 	>
+		<HoneypotField id="demo-call-fax-{instanceId}" bind:value={faxNumber} />
 		<div class="flex-1">
 			<label for="test-call-phone-{instanceId}" class="sr-only">{m.website_testcall_phonelabel()}</label>
 			<PhoneInput

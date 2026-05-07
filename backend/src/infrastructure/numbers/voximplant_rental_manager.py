@@ -117,8 +117,7 @@ class VoximplantRentalManager:
         except NumberManagementError as e:
             if "not found" in str(e).lower() or "code 102" in str(e).lower():
                 logger.info(
-                    "Voximplant phone %s already deactivated; treating as success",
-                    attached.provider_resource_id,
+                    f"Voximplant phone {attached.provider_resource_id} already deactivated; treating as success",
                 )
                 return
             raise

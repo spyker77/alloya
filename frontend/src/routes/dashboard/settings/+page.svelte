@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { type WorkspaceResponse as WorkspaceType } from '$lib/api/generated';
@@ -130,6 +131,8 @@
 		}
 	});
 </script>
+
+<DashboardPageMeta title={m.settings_title()} />
 
 <div class="space-y-6">
 	<!-- Header -->

@@ -82,5 +82,5 @@ class VoximplantApi:
                 raise SipAuthenticationError(f"Voximplant {action} auth failure (code {code}): {msg}")
             raise NumberManagementError(f"Voximplant {action} failed (code {code}): {msg}")
 
-        logger.info("Voximplant %s OK", action)
+        logger.info(f"Voximplant {action} OK")
         return data

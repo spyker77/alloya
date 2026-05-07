@@ -42,5 +42,5 @@ async def normalize_avatar(data: bytes) -> bytes:
     try:
         return await asyncio.to_thread(_normalize_avatar_sync, data)
     except Exception as exc:
-        logger.warning("Avatar normalization failed: %s", exc)
+        logger.warning(f"Avatar normalization failed: {exc}")
         raise ValueError("Could not decode image") from exc

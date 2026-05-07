@@ -3,6 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from src.enums.telephony import CallStatusEnum
+from src.security.bot_traps import BotTrapFields
 
 E164_PATTERN = r"^\+[1-9]\d{6,14}$"
 
@@ -18,7 +19,7 @@ class DialResponse(BaseModel):
     message: str
 
 
-class DemoCallRequest(BaseModel):
+class DemoCallRequest(BotTrapFields):
     phone_number: str = Field(..., min_length=8, max_length=16, pattern=E164_PATTERN)
     context: str | None = Field(default=None, max_length=50)
     locale: str | None = Field(default=None, max_length=5)

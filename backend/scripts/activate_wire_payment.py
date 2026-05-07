@@ -103,14 +103,7 @@ async def _run(args: argparse.Namespace) -> int:
         ).scalar_one_or_none()
 
         logger.info(
-            "About to activate: workspace=%s plan=%s interval=%s amount=%d %s ref=%s profile=%s",
-            workspace.id,
-            plan.slug,
-            interval.value,
-            amount,
-            plan.currency.value,
-            args.reference_number,
-            profile.id if profile else "none",
+            f"About to activate: workspace={workspace.id} plan={plan.slug} interval={interval.value} amount={amount} {plan.currency.value} ref={args.reference_number} profile={profile.id if profile else 'none'}",
         )
 
         if args.dry_run:
@@ -139,9 +132,7 @@ async def _run(args: argparse.Namespace) -> int:
             await db.rollback()
             if "ix_payments_provider_txn_unique" in str(e.orig):
                 logger.error(
-                    "Reference number '%s' has already been used for a BANK_TRANSFER payment. "
-                    "This run is a no-op — the earlier activation already succeeded.",
-                    args.reference_number,
+                    f"Reference number '{args.reference_number}' has already been used for a BANK_TRANSFER payment. This run is a no-op — the earlier activation already succeeded.",
                 )
                 return 3
             raise
@@ -165,11 +156,7 @@ async def _run(args: argparse.Namespace) -> int:
         await db.commit()
 
         logger.info(
-            "Activated subscription %s for workspace %s (period %s → %s)",
-            subscription.id,
-            workspace.id,
-            subscription.current_period_start.isoformat(),
-            subscription.current_period_end.isoformat(),
+            f"Activated subscription {subscription.id} for workspace {workspace.id} (period {subscription.current_period_start.isoformat()} → {subscription.current_period_end.isoformat()})",
         )
         return 0
 

@@ -12,10 +12,11 @@ class IntegrationProviderEnum(StrEnum):
 
 
 class IntegrationAuthTypeEnum(StrEnum):
-    STATIC_TOKEN = "static_token"  # long-lived bearer token (YCLIENTS)
+    STATIC_TOKEN = "static_token"  # long-lived bearer token (Bnovo, iiko, RetailCRM)
     WEBHOOK_URL = "webhook_url"  # secret URL granting API access (Bitrix24 inbound webhooks)
     LONG_LIVED_TOKEN = "long_lived_token"  # OAuth access token from provider UI (amoCRM)
     OAUTH2 = "oauth2"  # reserved for future authorization-code flows
+    MARKETPLACE_INSTALL = "marketplace_install"  # provider-initiated install (YCLIENTS marketplace)
 
 
 class IntegrationStatusEnum(StrEnum):

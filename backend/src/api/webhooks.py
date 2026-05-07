@@ -51,14 +51,12 @@ async def _handle_inbound_via_adapter(
     skip a step on one provider and not the other.
     """
     if not await adapter.verify_signature(request):
-        logger.warning("Inbound webhook signature mismatch (adapter=%s)", type(adapter).__name__)
+        logger.warning(f"Inbound webhook signature mismatch (adapter={type(adapter).__name__})")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 
     inbound = await adapter.parse_inbound(request)
     logger.info(
-        "Incoming call (adapter=%s, session_id=%s)",
-        type(adapter).__name__,
-        inbound.session_id,
+        f"Incoming call (adapter={type(adapter).__name__}, session_id={inbound.session_id})",
     )
 
     result = await call_service.process_inbound_call(
@@ -74,20 +72,17 @@ async def _handle_inbound_via_adapter(
         # response shape (TwiML <Enqueue> for Twilio, 503 problem-details
         # for Voximplant until the JS scenario learns to wait).
         if result.error_code == InboundCallErrorEnum.PHONE_AT_CAPACITY and result.phone_record:
-            logger.info("Phone at capacity, queueing caller (session_id=%s)", inbound.session_id)
-            return adapter.build_queued_response(
-                workspace_id=str(result.phone_record.workspace_id),
-                host=host,
-            )
+            logger.info(f"Phone at capacity, queueing caller (session_id={inbound.session_id})")
+            return adapter.build_queued_response(workspace_id=str(result.phone_record.workspace_id), host=host)
 
-        logger.warning("Incoming call rejected: %s", result.error_code.value)
+        logger.warning(f"Incoming call rejected: {result.error_code.value}")
         return adapter.build_rejection_response(
             error_code=result.error_code.value,
             message=result.error_message or "Сервис временно недоступен.",
         )
 
     call = result.call
-    logger.info("Created incoming call record %s for workspace %s", call.id, call.workspace_id)
+    logger.info(f"Created incoming call record {call.id} for workspace {call.workspace_id}")
 
     return adapter.build_success_response(
         call_id=str(call.id),
@@ -137,11 +132,7 @@ async def handle_voximplant_scenario_inbound(
 
 
 @router.post("/call/{call_id}/outgoing")
-async def handle_outgoing_call(
-    call_id: UUID,
-    request: Request,
-    call_service: CallSvc,
-):
+async def handle_outgoing_call(call_id: UUID, request: Request, call_service: CallSvc):
     call = await call_service.get_call_by_id(call_id)
     if not call:
         logger.warning(f"Outgoing call webhook for unknown call {call_id}")
@@ -210,49 +201,45 @@ async def handle_media_stream(call_id: UUID, websocket: WebSocket):
     await handler.handle_call()
 
 
-@router.post("/call/{call_id}/amd")
+@router.post("/call/{call_id}/amd", status_code=status.HTTP_204_NO_CONTENT)
 async def handle_amd_callback(
     call_id: UUID,
     call_service: CallSvc,
     AnsweredBy: str = Form(...),
     MachineDetectionDuration: str = Form(default="0"),
-):
+) -> None:
     # PascalCase params match Twilio form field names.
     logger.info(f"AMD callback: call_id={call_id}, AnsweredBy={AnsweredBy}, Duration={MachineDetectionDuration}ms")
 
     call = await call_service.get_call_by_id(call_id)
     if not call:
         logger.warning(f"AMD callback for unknown call: {call_id}")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return
 
     result = await call_service.handle_amd_callback(call, AnsweredBy)
     logger.info(f"AMD handled for call {call_id}: voicemail={result.is_voicemail}, action={result.action_taken}")
 
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-
-@router.post("/call/status")
+@router.post("/call/status", status_code=status.HTTP_204_NO_CONTENT)
 async def handle_call_status(
     call_service: CallSvc,
     CallSid: str = Form(...),
     CallStatus: str = Form(...),
     CallDuration: str = Form(default="0"),
-):
+) -> None:
     # PascalCase params match Twilio form field names.
     logger.info(f"Twilio status callback: CallSid={CallSid}, Status={CallStatus}, Duration={CallDuration}s")
 
     call = await call_service.get_call_by_sid(CallSid)
     if not call:
         logger.warning(f"Status callback for unknown call_sid: {CallSid}")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return
 
     await call_service.handle_status_callback(call, CallStatus, CallDuration)
 
     # When a call completes, check if there are queued callers waiting.
     if CallStatus == TwilioCallStatusEnum.COMPLETED and call.workspace_id:
         await _dequeue_next_caller(call.workspace_id)
-
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/queue/{workspace_id}/wait")

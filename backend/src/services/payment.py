@@ -339,13 +339,13 @@ class PaymentService:
             await self.db.commit()
 
             await revive_workspace_suspended_phones_task.kiq(str(workspace_id))
-            logger.info("Auto-reload charged %d kopecks for workspace %s", amount, workspace_id)
+            logger.info(f"Auto-reload charged {amount} kopecks for workspace {workspace_id}")
             return True
 
         payment.status = PaymentStatusEnum.FAILED
         payment.provider_data = {"error": charge.error}
         await self.db.commit()
-        logger.warning("Auto-reload charge failed for workspace %s: %s", workspace_id, charge.error)
+        logger.warning(f"Auto-reload charge failed for workspace {workspace_id}: {charge.error}")
         return False
 
     async def _activate_or_create_subscription(
@@ -697,10 +697,7 @@ class PaymentService:
 
     async def process_payment_webhook(self, event: WebhookEvent, payment_provider: PaymentProviderEnum) -> None:
         logger.info(
-            "Processing payment webhook: type=%s, provider=%s, txn=%s",
-            event.event_type,
-            payment_provider.value,
-            event.provider_transaction_id,
+            f"Processing payment webhook: type={event.event_type}, provider={payment_provider.value}, txn={event.provider_transaction_id}",
         )
 
         if event.event_type == WebhookEventType.PAYMENT_SUCCEEDED:
@@ -710,7 +707,7 @@ class PaymentService:
         elif event.event_type == WebhookEventType.REFUND_SUCCEEDED:
             await self._handle_refund_succeeded(event)
         else:
-            logger.debug("Ignoring webhook event type: %s", event.event_type)
+            logger.debug(f"Ignoring webhook event type: {event.event_type}")
 
     async def _handle_payment_succeeded(
         self,
@@ -719,11 +716,11 @@ class PaymentService:
     ) -> None:
         payment = await self._find_payment_by_event(event)
         if not payment:
-            logger.warning("Payment not found for webhook txn %s", event.provider_transaction_id)
+            logger.warning(f"Payment not found for webhook txn {event.provider_transaction_id}")
             return
 
         if payment.status == PaymentStatusEnum.SUCCEEDED:
-            logger.info("Payment %s already succeeded, skipping duplicate webhook", payment.id)
+            logger.info(f"Payment {payment.id} already succeeded, skipping duplicate webhook")
             return
 
         if event.amount != payment.amount or event.currency.upper() != payment.currency.value:
@@ -737,12 +734,7 @@ class PaymentService:
             }
             await self.db.commit()
             logger.warning(
-                "Webhook amount/currency mismatch for payment %s: expected %d %s, got %d %s — marked FAILED",
-                payment.id,
-                payment.amount,
-                payment.currency.value,
-                event.amount,
-                event.currency,
+                f"Webhook amount/currency mismatch for payment {payment.id}: expected {payment.amount} {payment.currency.value}, got {event.amount} {event.currency} — marked FAILED",
             )
             return
 
@@ -759,7 +751,7 @@ class PaymentService:
                 payment.status = PaymentStatusEnum.FAILED
                 payment.provider_data = {"error": "plan_not_found", "plan_id": str(plan_uuid)}
                 await self.db.commit()
-                logger.error("Plan %s not found — payment %s marked FAILED", plan_uuid, payment.id)
+                logger.error(f"Plan {plan_uuid} not found — payment {payment.id} marked FAILED")
                 return
 
             expected_price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
@@ -773,12 +765,7 @@ class PaymentService:
                 }
                 await self.db.commit()
                 logger.error(
-                    "Plan price mismatch for %s: expected=%d (%s), charged=%d — payment %s marked FAILED",
-                    plan_uuid,
-                    expected_price,
-                    billing_interval.value,
-                    event.amount,
-                    payment.id,
+                    f"Plan price mismatch for {plan_uuid}: expected={expected_price} ({billing_interval.value}), charged={event.amount} — payment {payment.id} marked FAILED",
                 )
                 return
 
@@ -828,7 +815,7 @@ class PaymentService:
         await self.db.commit()
         if credited:
             await revive_workspace_suspended_phones_task.kiq(str(payment.workspace_id))
-        logger.info("Payment %s succeeded for workspace %s", payment.id, payment.workspace_id)
+        logger.info(f"Payment {payment.id} succeeded for workspace {payment.workspace_id}")
 
     async def _handle_payment_failed(self, event: WebhookEvent) -> None:
         payment = await self._find_payment_by_event(event)
@@ -850,7 +837,7 @@ class PaymentService:
         subscription = result.scalar_one_or_none()
         if subscription:
             subscription.status = SubscriptionStatusEnum.PAST_DUE
-            logger.warning("Subscription %s marked as past_due", subscription.id)
+            logger.warning(f"Subscription {subscription.id} marked as past_due")
 
         await self.db.commit()
 
@@ -862,7 +849,7 @@ class PaymentService:
         payment.status = PaymentStatusEnum.REFUNDED
         payment.refunded_at = utcnow()
         await self.db.commit()
-        logger.info("Payment %s refunded", payment.id)
+        logger.info(f"Payment {payment.id} refunded")
 
     async def _find_payment_by_event(self, event: WebhookEvent) -> Payment | None:
         # Locks the payment row (TOCTOU defense).

@@ -84,8 +84,9 @@ async def test_executor_find_customer_returns_full_name(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
-        if request.url.path.endswith("/loyalty/iiko/customer/get_customer_info"):
-            return httpx.Response(200, json={"id": "c-42", "name": "Анна", "surName": "Karenina"})
+        if request.url.path.endswith("/loyalty/iiko/customer/info"):
+            # Quirk: response uses "surname" (lowercase n).
+            return httpx.Response(200, json={"id": "c-42", "name": "Анна", "surname": "Karenina"})
         return httpx.Response(404)
 
     _patch_client(monkeypatch, handler)
@@ -149,7 +150,7 @@ async def test_executor_find_customer_normalises_phone(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
-        if request.url.path.endswith("/loyalty/iiko/customer/get_customer_info"):
+        if request.url.path.endswith("/loyalty/iiko/customer/info"):
             captured["body"] = request.read().decode()
             return httpx.Response(200, json={"id": "c-1", "name": "Анна"})
         return httpx.Response(404)

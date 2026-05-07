@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { campaignStatusLabel, callStatusLabel } from '$lib/i18n/lookups.js';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -352,6 +353,8 @@
 		activeTab = tab;
 	}
 </script>
+
+<DashboardPageMeta title={campaign?.name ?? m.campaigns_title()} />
 
 <div class="space-y-8">
 	<!-- Header with actions -->

@@ -1,14 +1,20 @@
+import base64
+import binascii
+import hashlib
+import hmac
+import json
 import logging
 from typing import Any
 
 from src.config import CONFIG
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations.base import (
-    AuthField,
     AuthMethod,
     ConnectResult,
+    IntegrationAuthError,
     IntegrationConfigError,
     IntegrationContext,
+    MarketplaceInstall,
     ProviderSpec,
 )
 from src.integrations.yclients.client import YclientsClient
@@ -23,24 +29,9 @@ from src.integrations.yclients.tools import (
 logger = logging.getLogger(__name__)
 
 
-AUTH_METHOD = AuthMethod(
-    type=IntegrationAuthTypeEnum.STATIC_TOKEN,
-    fields=(
-        AuthField(
-            key="company_id",
-            label_i18n_key="integrations_yclients_field_company_id",
-            kind="text",
-            placeholder="123456",
-            help_i18n_key="integrations_yclients_field_company_id_help",
-        ),
-        AuthField(
-            key="user_token",
-            label_i18n_key="integrations_yclients_field_user_token",
-            kind="secret",
-            help_i18n_key="integrations_yclients_field_user_token_help",
-        ),
-    ),
-)
+AUTH_METHOD = AuthMethod(type=IntegrationAuthTypeEnum.MARKETPLACE_INSTALL, fields=())
+
+YCLIENTS_MARKETPLACE_LISTING_URL = "https://www.yclients.com/marketplace/"
 
 
 def _coerce_company_id(raw: Any) -> int:
@@ -52,36 +43,128 @@ def _coerce_company_id(raw: Any) -> int:
         raise IntegrationConfigError("company_id must be a positive integer") from exc
 
 
-async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
-    company_id = _coerce_company_id(credentials.get("company_id"))
-    user_token = str(credentials.get("user_token") or "").strip()
-    if not user_token:
-        raise IntegrationConfigError("user_token is required")
+def _require_partner_config() -> tuple[str, int, str | None]:
+    partner_token = (CONFIG.YCLIENTS_PARTNER_TOKEN or "").strip()
+    if not partner_token:
+        raise IntegrationConfigError("YCLIENTS_PARTNER_TOKEN is not configured")
+    if CONFIG.YCLIENTS_APPLICATION_ID is None:
+        raise IntegrationConfigError("YCLIENTS_APPLICATION_ID is not configured")
+    api_key = (CONFIG.YCLIENTS_API_KEY or "").strip() or None
+    return partner_token, int(CONFIG.YCLIENTS_APPLICATION_ID), api_key
 
-    client = YclientsClient(
-        user_token=user_token,
-        partner_token=CONFIG.YCLIENTS_PARTNER_TOKEN or None,
+
+async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
+    raise IntegrationConfigError("YCLIENTS uses marketplace install — connect via the YCLIENTS marketplace listing.")
+
+
+def _decode_user_data_b64(raw: str) -> bytes:
+    # Standard base64 contains '+' which form-urlencoded query parsing turns into a space.
+    # YCLIENTS may also send URL-safe alphabet ('-' / '_'). Try the obvious variants
+    # before giving up so we don't reject legitimately-signed installs.
+    candidates = [raw, raw.replace(" ", "+"), raw.replace("-", "+").replace("_", "/")]
+    for candidate in candidates:
+        try:
+            return base64.b64decode(candidate, validate=True)
+        except binascii.Error, ValueError:
+            continue
+    raise IntegrationAuthError("YCLIENTS user_data is not valid base64")
+
+
+def _verify_user_data(query: dict[str, Any], partner_token: str) -> dict[str, Any]:
+    # YCLIENTS appends `salon_id`, `user_data` (base64 JSON), `user_data_sign` (HMAC-SHA256
+    # of decoded JSON, key=partner_token, hex digest). We MUST verify the signature —
+    # without it anyone can forge an install for any salon_id.
+    user_data_b64 = (query.get("user_data") or "").strip()
+    sign = (query.get("user_data_sign") or "").strip()
+    if not user_data_b64 or not sign:
+        raise IntegrationAuthError("YCLIENTS install callback missing user_data or user_data_sign")
+    decoded = _decode_user_data_b64(user_data_b64)
+    expected = hmac.new(partner_token.encode(), decoded, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sign):
+        raise IntegrationAuthError("YCLIENTS user_data_sign mismatch")
+    try:
+        payload = json.loads(decoded)
+    except json.JSONDecodeError as exc:
+        raise IntegrationAuthError("YCLIENTS user_data is not valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise IntegrationAuthError("YCLIENTS user_data is not a JSON object")
+    return payload
+
+
+async def install_from_marketplace(query: dict[str, Any]) -> MarketplaceInstall:
+    salon_id = _coerce_company_id(query.get("salon_id"))
+    partner_token, application_id, api_key = _require_partner_config()
+
+    user_data = _verify_user_data(query, partner_token)
+    salon_name = str(user_data.get("salon_name") or "").strip() or f"Salon #{salon_id}"
+
+    # Activate the install — required within 1 hour of redirect or YCLIENTS rolls it back.
+    client = YclientsClient(user_token="", partner_token=partner_token)
+    await client.install_application(
+        salon_id=salon_id,
+        application_id=application_id,
+        api_key=api_key,
+        webhook_urls=_webhook_urls(),
     )
-    company = await client.get_company(company_id)
-    title = str(company.get("title") or company.get("short_descr") or f"Company {company_id}")
-    timezone = company.get("timezone_name") or company.get("timezone") or None
-    config: dict[str, Any] = {"company_id": company_id}
+
+    # Best-effort timezone lookup — uses the system-user token now that the install is active.
+    timezone: str | None = None
+    user_token = (CONFIG.YCLIENTS_USER_TOKEN or "").strip()
+    if user_token:
+        try:
+            company_client = YclientsClient(
+                user_token=user_token,
+                partner_token=partner_token,
+                company_id=salon_id,
+            )
+            company = await company_client.get_company(salon_id)
+            tz = company.get("timezone_name") or company.get("timezone")
+            if tz:
+                timezone = str(tz)
+        except Exception:
+            logger.exception(f"yclients_install_timezone_lookup_failed: salon={salon_id}")
+
+    config: dict[str, Any] = {"company_id": salon_id, "application_id": application_id}
     if timezone:
         config["timezone"] = timezone
-    return ConnectResult(
-        external_account_id=str(company_id),
-        external_account_name=title,
+
+    return MarketplaceInstall(
+        external_account_id=str(salon_id),
+        external_account_name=salon_name,
         config=config,
+        credentials={},  # Per-install credentials are not used; auth via env-config system-user token.
     )
+
+
+async def uninstall_from_marketplace(context: IntegrationContext) -> None:
+    salon_id = context.config.get("company_id")
+    application_id = context.config.get("application_id")
+    if salon_id is None or application_id is None:
+        return
+    partner_token = (CONFIG.YCLIENTS_PARTNER_TOKEN or "").strip()
+    if not partner_token:
+        return
+    client = YclientsClient(user_token="", partner_token=partner_token)
+    try:
+        await client.uninstall_application(int(salon_id), int(application_id))
+    except Exception:
+        logger.exception(f"yclients_uninstall_failed: salon={salon_id} app={application_id}")
+
+
+def _webhook_urls() -> list[str]:
+    base = (CONFIG.PUBLIC_BASE_URL or "").rstrip("/")
+    return [f"{base}/api/webhook/integrations/yclients"] if base else []
 
 
 def _build_client(context: IntegrationContext) -> YclientsClient:
-    creds = context.credentials
     company_id = context.config.get("company_id")
     if company_id is None:
-        company_id = _coerce_company_id(creds.get("company_id"))
+        company_id = _coerce_company_id(context.credentials.get("company_id"))
+    user_token = (CONFIG.YCLIENTS_USER_TOKEN or "").strip()
+    if not user_token:
+        raise IntegrationConfigError("YCLIENTS_USER_TOKEN is not configured")
     return YclientsClient(
-        user_token=str(creds["user_token"]),
+        user_token=user_token,
         partner_token=CONFIG.YCLIENTS_PARTNER_TOKEN or None,
         company_id=int(company_id),
     )
@@ -94,8 +177,6 @@ async def _run_search_services(client: YclientsClient, args: dict[str, Any]) -> 
         services = [s for s in services if query in (s.get("title") or "").lower()]
     if not services:
         return "У этого салона пока нет услуг для бронирования."
-    # Keep the response compact — the LLM speaks it back in Russian, so
-    # we hand it one item per line with the fields it actually needs.
     lines = []
     for s in services[:25]:
         sid = s.get("id")
@@ -192,4 +273,7 @@ SPEC = ProviderSpec(
     tools=YCLIENTS_TOOLS,
     validator=validate_credentials,
     executor=execute_tool,
+    marketplace_listing_url=YCLIENTS_MARKETPLACE_LISTING_URL,
+    marketplace_installer=install_from_marketplace,
+    marketplace_uninstaller=uninstall_from_marketplace,
 )

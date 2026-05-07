@@ -907,6 +907,148 @@ async def test_demo_call_with_context_and_locale(test_client, test_assistant):
     assert response.json()["status"] == "queued"
 
 
+@pytest.mark.parametrize(
+    "phone,expected_fragment",
+    [
+        ("+972541234567", "только для номеров с кодами"),  # Israel — DE→IL toll-fraud pattern
+        ("+491701234567", "только для номеров с кодами"),  # Germany
+        ("+14155551234", "только для номеров с кодами"),  # USA
+        ("+447400123456", "только для номеров с кодами"),  # UK
+        ("+881623432333", "только для номеров с кодами"),  # Iridium satellite
+        ("+88224001234", "только для номеров с кодами"),  # International Networks (premium)
+        ("+380441234567", "только для номеров с кодами"),  # Ukraine
+    ],
+    ids=["israel", "germany", "usa", "uk", "iridium", "intl-networks", "ukraine"],
+)
+async def test_demo_call_blocks_non_ru_country(test_client, test_assistant, phone, expected_fragment):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with patch("src.api.calls.CONFIG") as mock_config:
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": phone},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+    assert response.status_code == 400
+    assert expected_fragment in response.json()["error"]["message"].lower()
+
+
+@pytest.mark.parametrize(
+    "phone",
+    ["+78031234567", "+78041234567", "+78091234567"],
+    ids=["803-paid-info", "804-intl-cards", "809-paid-info"],
+)
+async def test_demo_call_blocks_ru_premium_prefixes(test_client, test_assistant, phone):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with patch("src.api.calls.CONFIG") as mock_config:
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": phone},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+    assert response.status_code == 400
+    assert "не поддерживается" in response.json()["error"]["message"].lower()
+
+
+async def test_demo_call_allows_ru_mobile(test_client, test_assistant):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+79991234567"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+    assert response.status_code == 200
+    assert response.json()["status"] == "queued"
+
+
+async def test_demo_call_allows_belarus(test_client, test_assistant):
+    # +375 is on the allowlist alongside +7. BY mobile/landline must pass.
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+375291234567"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+    assert response.status_code == 200
+
+
+async def test_demo_call_allows_ru_toll_free_800(test_client, test_assistant):
+    # +7 800 is RU toll-free — distinct from premium prefixes 803/804/809.
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.process_call_task") as mock_task,
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_task.kiq = AsyncMock()
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+78001234567"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+    assert response.status_code == 200
+
+
+async def test_demo_call_bot_trap_silently_drops_before_destination_check(test_client, test_assistant):
+    # Bot trap runs BEFORE destination filter — even an allowed RU number
+    # tripping the honeypot must produce the silent 503, not a 400.
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with patch("src.api.calls.CONFIG") as mock_config:
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+79991234567", "fax_number": "i-am-a-bot"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+    assert response.status_code == 503
+
+
+async def test_demo_call_bot_trap_silently_drops_for_blocked_country(test_client, test_assistant):
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    with patch("src.api.calls.CONFIG") as mock_config:
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        response = await test_client.post(
+            "/calls/demo",
+            json={"phone_number": "+972541234567", "fax_number": "x"},
+            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+        )
+    assert response.status_code == 503
+
+
 async def test_test_call_queue_failure_returns_error(test_client, auth_headers, create_assistant, db_session):
     assistant = await create_assistant()
     await db_session.commit()

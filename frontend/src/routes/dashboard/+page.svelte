@@ -13,6 +13,7 @@
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { CallChart } from '$lib/components/ui/chart';
 	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
 	import { StatCard } from '$lib/components/ui/stat-card';
@@ -109,6 +110,8 @@
 	);
 	const successPct = $derived(formatNumber(summary?.success_rate ?? 0, 1));
 </script>
+
+<DashboardPageMeta title={m.dashboard_title()} />
 
 <div class="space-y-6">
 	<!-- Header with page-level period selector. All data below derives from

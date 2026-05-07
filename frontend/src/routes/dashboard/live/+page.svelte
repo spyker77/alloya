@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { callStatusLabel, callDirectionLabel } from '$lib/i18n/lookups.js';
 	import { onMount } from 'svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
@@ -358,6 +359,8 @@
 		};
 	});
 </script>
+
+<DashboardPageMeta title={m.live_title()} />
 
 <div class="space-y-6">
 	<!-- Header -->

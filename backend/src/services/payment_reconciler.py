@@ -73,9 +73,9 @@ class PaymentReconciler:
 
             except Exception:
                 stats["errors"] += 1
-                logger.exception("Payment reconciliation failed for payment_id=%s", payment_id)
+                logger.exception(f"Payment reconciliation failed for payment_id={payment_id}")
 
         if stats["succeeded"] or stats["failed"] or stats["refunded"] or stats["errors"]:
-            logger.info("Payment reconciliation: %s", stats)
+            logger.info(f"Payment reconciliation: {stats}")
 
         return stats

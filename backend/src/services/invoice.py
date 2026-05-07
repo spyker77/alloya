@@ -78,10 +78,7 @@ class InvoiceService:
                 if "invoices_number_key" not in exc_str and "uq_invoices_number" not in exc_str:
                     raise
                 logger.warning(
-                    "Invoice number %s collision, retry %d/%d",
-                    number,
-                    attempt + 1,
-                    _MAX_NUMBER_RETRIES,
+                    f"Invoice number {number} collision, retry {attempt + 1}/{_MAX_NUMBER_RETRIES}",
                 )
         raise RuntimeError("Failed to generate unique invoice number after retries")
 

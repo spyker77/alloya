@@ -1,11 +1,12 @@
 from uuid import uuid4
 
 from src.enums.common import WorkspaceRoleEnum
-from src.enums.integration import IntegrationProviderEnum
+from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations import registry
 from src.integrations.base import (
     ConnectResult,
     IntegrationAuthError,
+    MarketplaceInstall,
     ProviderSpec,
 )
 
@@ -259,3 +260,143 @@ async def test_other_workspace_cannot_see_connection(
     list_resp = await test_client.get("/integrations/connections", headers=other_headers)
     assert list_resp.status_code == 200
     assert list_resp.json()["items"] == []
+
+
+def _register_marketplace_fake(
+    fake_integration_spec_factory,
+    install: MarketplaceInstall | Exception | None = None,
+) -> ProviderSpec:
+    if install is None:
+        install = MarketplaceInstall(
+            external_account_id=f"acct-{uuid4()}",
+            external_account_name="Test Salon",
+            config={"company_id": 42},
+            credentials={"user_token": "system-tkn"},
+        )
+    spec = fake_integration_spec_factory(
+        provider=IntegrationProviderEnum.YCLIENTS,
+        tool_prefix="yclients_",
+        auth_type=IntegrationAuthTypeEnum.MARKETPLACE_INSTALL,
+        marketplace_listing_url="https://www.yclients.com/marketplace/",
+        marketplace_install_result=install,
+    )
+    registry.register(spec)
+    return spec
+
+
+async def test_marketplace_install_callback_requires_auth(
+    test_client,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    _register_marketplace_fake(fake_integration_spec_factory)
+    response = await test_client.get("/integrations/yclients/install/callback?salon_id=42")
+    assert response.status_code == 401
+
+
+async def test_marketplace_install_callback_creates_connection(
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    install = MarketplaceInstall(
+        external_account_id="42",
+        external_account_name="Beauty Place",
+        config={"company_id": 42, "application_id": 7777, "timezone": "Europe/Moscow"},
+        credentials={"user_token": "system-tkn"},
+    )
+    _register_marketplace_fake(fake_integration_spec_factory, install=install)
+    response = await test_client.get(
+        "/integrations/yclients/install/callback?salon_id=42",
+        headers=auth_headers,
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["provider"] == "yclients"
+    assert data["external_account_id"] == "42"
+    assert data["external_account_name"] == "Beauty Place"
+    assert data["auth_type"] == "marketplace_install"
+    assert data["status"] == "active"
+
+
+async def test_marketplace_install_callback_forwards_full_query_string(
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    # Providers (e.g. YCLIENTS) sign a subset of query params (user_data + user_data_sign).
+    # The route MUST forward every query param verbatim — anything stripped breaks signature
+    # verification.
+    import dataclasses
+
+    captured: dict = {}
+    install_result = MarketplaceInstall(
+        external_account_id="42", external_account_name="X", config={"company_id": 42}, credentials={}
+    )
+
+    async def _capturing_installer(query: dict):
+        captured.update(query)
+        return install_result
+
+    base_spec = fake_integration_spec_factory(
+        auth_type=IntegrationAuthTypeEnum.MARKETPLACE_INSTALL,
+        marketplace_install_result=install_result,
+    )
+    spec = dataclasses.replace(base_spec, marketplace_installer=_capturing_installer)
+    registry.register(spec)
+
+    response = await test_client.get(
+        "/integrations/yclients/install/callback?salon_id=42&user_data=YWJj&user_data_sign=deadbeef",
+        headers=auth_headers,
+    )
+    assert response.status_code == 201
+    assert captured == {"salon_id": "42", "user_data": "YWJj", "user_data_sign": "deadbeef"}
+
+
+async def test_marketplace_install_callback_unknown_provider_400(
+    test_client,
+    auth_headers,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    response = await test_client.get(
+        "/integrations/yclients/install/callback?salon_id=42",
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+
+
+async def test_marketplace_install_callback_rejects_form_input_provider(
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    _register_fake(fake_integration_spec_factory)
+    response = await test_client.get(
+        "/integrations/yclients/install/callback?salon_id=42",
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+
+
+async def test_marketplace_install_callback_returns_provider_listing_url(
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    _register_marketplace_fake(fake_integration_spec_factory)
+    response = await test_client.get("/integrations/providers", headers=auth_headers)
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["auth_method"]["type"] == "marketplace_install"
+    assert item["auth_method"]["fields"] == []
+    assert item["marketplace_listing_url"] == "https://www.yclients.com/marketplace/"

@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Request, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from src.dependencies import PaymentSvc
@@ -11,22 +11,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhook/payment", tags=["payment-webhook"])
 
 
-def _provider_ok_response(provider_enum: PaymentProviderEnum) -> Response:
-    # CloudPayments expects {"code": 0}; bePaid expects plain HTTP 200.
-    if provider_enum == PaymentProviderEnum.CLOUDPAYMENTS:
-        return Response(
-            content='{"code":0}',
-            media_type="application/json",
-            status_code=status.HTTP_200_OK,
-        )
-    return Response(status_code=status.HTTP_200_OK)
-
-
-async def _handle_provider_webhook(
+async def _process_provider_webhook(
     request: Request,
     provider_enum: PaymentProviderEnum,
     payment_service: PaymentSvc,
-) -> Response:
+) -> None:
     body = await request.body()
     headers = dict(request.headers)
 
@@ -34,27 +23,30 @@ async def _handle_provider_webhook(
     event = provider.verify_webhook(body, headers)
 
     if event is None:
-        logger.warning("Invalid %s webhook: verification failed", provider_enum.value)
-        return Response(status_code=status.HTTP_400_BAD_REQUEST)
+        logger.warning(f"Invalid {provider_enum.value} webhook: verification failed")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_webhook")
 
     try:
         await payment_service.process_payment_webhook(event, provider_enum)
     except IntegrityError:
         # Duplicate (e.g. same sub) — don't retry.
-        logger.warning("Integrity error processing %s webhook (likely duplicate), ignoring", provider_enum.value)
-    except Exception:
-        logger.exception("Error processing %s webhook", provider_enum.value)
+        logger.warning(f"Integrity error processing {provider_enum.value} webhook (likely duplicate), ignoring")
+    except Exception as exc:
+        logger.exception(f"Error processing {provider_enum.value} webhook")
         # 500 → provider retries. Payment processing is atomic so partial state is impossible.
-        return Response(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-    return _provider_ok_response(provider_enum)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="processing_error") from exc
 
 
 @router.post("/cloudpayments")
 async def handle_cloudpayments_webhook(request: Request, payment_service: PaymentSvc) -> Response:
-    return await _handle_provider_webhook(request, PaymentProviderEnum.CLOUDPAYMENTS, payment_service)
+    # CloudPayments specifically requires a `{"code":0}` JSON body to acknowledge,
+    # so this handler returns a custom Response rather than the decorator-status pattern.
+    await _process_provider_webhook(request, PaymentProviderEnum.CLOUDPAYMENTS, payment_service)
+    return Response(content='{"code":0}', media_type="application/json")
 
 
-@router.post("/bepaid")
-async def handle_bepaid_webhook(request: Request, payment_service: PaymentSvc) -> Response:
-    return await _handle_provider_webhook(request, PaymentProviderEnum.BEPAID, payment_service)
+@router.post("/bepaid", status_code=status.HTTP_200_OK, response_class=Response)
+async def handle_bepaid_webhook(request: Request, payment_service: PaymentSvc) -> None:
+    # bePaid expects plain empty 200 (no JSON body). response_class=Response suppresses
+    # FastAPI's default JSON serialization that would otherwise emit "null".
+    await _process_provider_webhook(request, PaymentProviderEnum.BEPAID, payment_service)

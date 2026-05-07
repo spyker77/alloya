@@ -26,13 +26,11 @@ async def dispatch_notification_task(
     body_html: str | None = None,
     link: str | None = None,
 ) -> dict[str, Any]:
-    # Args are strings (not enum/UUID): TaskIQ serializes as JSON; conversion
-    # happens worker-side so an unknown event value doesn't poison the queue.
     try:
         target_user = UUID(user_id)
         target_event = NotificationEventEnum(event)
     except ValueError as exc:
-        logger.warning("dispatch_notification_task_invalid_args: %s", exc)
+        logger.warning(f"dispatch_notification_task_invalid_args: {exc}")
         return {"status": "error", "message": str(exc)}
 
     payload = NotificationPayload(
@@ -63,18 +61,16 @@ def _format_duration(seconds: int | None) -> str:
 
 @broker.task
 async def notify_workspace_new_call_task(call_id: str) -> dict[str, Any]:
-    # Members without any enrolled bot channel still get email (auto-bound
-    # at user creation) — baseline coverage is opt-out, not opt-in.
     try:
         target_call_id = UUID(call_id)
     except ValueError as exc:
-        logger.warning("notify_workspace_new_call_task_invalid_id: %s", exc)
+        logger.warning(f"notify_workspace_new_call_task_invalid_id: {exc}")
         return {"status": "error", "message": str(exc)}
 
     async with db_context() as db:
         call = (await db.execute(select(Call).where(Call.id == target_call_id))).scalar_one_or_none()
         if call is None:
-            logger.warning("notify_workspace_new_call_task_call_not_found: %s", target_call_id)
+            logger.warning(f"notify_workspace_new_call_task_call_not_found: {target_call_id}")
             return {"status": "error", "reason": TaskSkipReasonEnum.CALL_NOT_FOUND}
 
         member_ids = [

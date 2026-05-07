@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { callStatusLabel, callEndReasonLabel } from '$lib/i18n/lookups.js';
 	import { getLocale } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
@@ -697,6 +698,8 @@
 		};
 	});
 </script>
+
+<DashboardPageMeta title={m.calls_call_title()} />
 
 <div class="space-y-8">
 	<PageHeader backHref="/dashboard/calls" title={m.calls_calldetails()} description={m.calls_details_callinformation()}>

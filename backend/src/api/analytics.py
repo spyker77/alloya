@@ -1,5 +1,5 @@
 import logging
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -11,6 +11,7 @@ from src.schemas.analytics import (
     AnalyticsSummary,
     GranularityEnum,
 )
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -31,7 +32,7 @@ async def get_calls_analytics(
     умолчанию, зависящий от `granularity`.
     """
     if not end_date:
-        end_date = datetime.now(UTC).date()
+        end_date = utcnow().date()
 
     # Set appropriate date range based on granularity if not specified.
     if not start_date:
@@ -66,7 +67,7 @@ async def get_assistants_analytics(
     средняя длительность, успех, стоимость. По умолчанию — последние 30 дней.
     """
     if not end_date:
-        end_date = datetime.now(UTC).date()
+        end_date = utcnow().date()
 
     if not start_date:
         start_date = end_date - timedelta(days=30)

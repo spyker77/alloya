@@ -29,7 +29,7 @@ async def get_trial_summary(workspace_id: UUID) -> dict | None:
 
     plan = sub.plan
     if plan is None:
-        logger.warning("get_trial_summary: trialing sub %s has no plan row", sub.id)
+        logger.warning(f"get_trial_summary: trialing sub {sub.id} has no plan row")
         return {
             "plan_name": "Trial",
             "included_minutes": 0,

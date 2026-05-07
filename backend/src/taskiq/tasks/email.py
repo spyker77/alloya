@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -22,7 +22,7 @@ from src.services.email import (
     send_transcript_email,
 )
 from src.taskiq import broker
-from src.utils.time_utils import utcnow
+from src.utils.time_utils import from_iso, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -108,9 +108,7 @@ async def send_invitation_email_task(
         base_url = CONFIG.ALLOWED_ORIGINS[0]
         invite_url = f"{base_url}/join?invite={invite_code}"
 
-        expires_at = None
-        if expires_at_iso:
-            expires_at = datetime.fromisoformat(expires_at_iso)
+        expires_at = from_iso(expires_at_iso) if expires_at_iso else None
 
         success = await send_invitation_email(
             to_email=to_email,
@@ -219,13 +217,13 @@ async def send_erasure_confirmation_email_task(
             campaigns_scrubbed=campaigns_scrubbed,
         )
         if success:
-            logger.info("Erasure confirmation email sent to %s", to_email)
+            logger.info(f"Erasure confirmation email sent to {to_email}")
             return {"status": "sent"}
-        logger.warning("Failed to send erasure confirmation email to %s", to_email)
+        logger.warning(f"Failed to send erasure confirmation email to {to_email}")
         return {"status": "failed", "message": "Не удалось отправить email"}
 
     except Exception as e:
-        logger.exception("Error sending erasure confirmation email to %s", to_email)
+        logger.exception(f"Error sending erasure confirmation email to {to_email}")
         return {"status": "error", "message": str(e)}
 
 

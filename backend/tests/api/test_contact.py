@@ -45,7 +45,7 @@ async def test_submit_contact_form_honeypot_silently_dropped(test_client):
     with patch("src.api.contact.send_contact_form_notification_task") as mock_task:
         mock_task.kiq = AsyncMock()
 
-        payload = {**_VALID_PAYLOAD, "website": "https://spam.example.com"}
+        payload = {**_VALID_PAYLOAD, "fax_number": "https://spam.example.com"}
         response = await test_client.post("/contact", json=payload)
 
         assert response.status_code == 200

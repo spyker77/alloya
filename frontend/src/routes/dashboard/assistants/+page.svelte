@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
+	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { voiceLabel } from '$lib/i18n/lookups';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -224,6 +225,8 @@
 		};
 	});
 </script>
+
+<DashboardPageMeta title={m.assistants_title()} />
 
 <div class="space-y-6">
 	<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

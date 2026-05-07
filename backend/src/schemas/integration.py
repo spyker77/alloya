@@ -34,6 +34,7 @@ class IntegrationProviderSchema(BaseModel):
     auth_method: IntegrationAuthMethodSchema
     tool_prefix: str
     tools: list[IntegrationToolSchema]
+    marketplace_listing_url: str | None = None
 
 
 class IntegrationProviderListResponse(BaseModel):

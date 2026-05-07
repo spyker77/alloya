@@ -89,11 +89,11 @@ class RetailcrmClient:
                     )
             except httpx.TimeoutException as exc:
                 last_exc = exc
-                logger.warning("retailcrm_timeout: method=%s path=%s attempt=%s", method, path, attempt + 1)
+                logger.warning(f"retailcrm_timeout: method={method} path={path} attempt={attempt + 1}")
                 continue
             except httpx.HTTPError as exc:
                 last_exc = exc
-                logger.warning("retailcrm_http_error: method=%s path=%s err=%s", method, path, exc)
+                logger.warning(f"retailcrm_http_error: method={method} path={path} err={exc}")
                 continue
 
             return self._handle_response(method, path, response)

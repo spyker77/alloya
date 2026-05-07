@@ -112,16 +112,14 @@ async def test_list_organizations_unwraps_payload():
 
 
 async def test_find_customer_returns_none_when_response_lacks_id():
-    handler = _token_handler({"/loyalty/iiko/customer/get_customer_info": httpx.Response(200, json={})})
+    handler = _token_handler({"/loyalty/iiko/customer/info": httpx.Response(200, json={})})
     client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
     result = await client.find_customer_by_phone("org-1", "+79991234567")
     assert result is None
 
 
 async def test_find_customer_returns_dict_when_id_present():
-    handler = _token_handler(
-        {"/loyalty/iiko/customer/get_customer_info": httpx.Response(200, json={"id": "c-42", "name": "Анна"})}
-    )
+    handler = _token_handler({"/loyalty/iiko/customer/info": httpx.Response(200, json={"id": "c-42", "name": "Анна"})})
     client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
     result = await client.find_customer_by_phone("org-1", "+79991234567")
     assert result is not None
@@ -143,9 +141,15 @@ async def test_create_or_update_customer_returns_id():
     client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
     customer_id = await client.create_or_update_customer("org-1", phone="+79991234567", name="Анна", surname="K")
     assert customer_id == "guest-99"
-    # Both name and surName should be in the body as iiko expects.
-    assert "Анна" in captured["body"]
-    assert "surName" in captured["body"]
+    # Fields are flat at the top level — iiko's schema does not use a customer:{} wrapper.
+    import json as _json
+
+    body = _json.loads(captured["body"])
+    assert body["organizationId"] == "org-1"
+    assert body["phone"] == "+79991234567"
+    assert body["name"] == "Анна"
+    assert body["surName"] == "K"
+    assert "customer" not in body
 
 
 async def test_auth_error_clears_cached_token():

@@ -69,10 +69,7 @@ class IntegrationCrypto:
         # `version` is informational — MultiFernet probes every key so old-sealed rows still decrypt.
         if version is not None and version not in self._entries:
             logger.warning(
-                "integration_crypto: row claims version %s but only %s are loaded; "
-                "MultiFernet will still try every key",
-                version,
-                self.known_versions,
+                f"integration_crypto: row claims version {version} but only {self.known_versions} are loaded; MultiFernet will still try every key",
             )
         payload = self._multi.decrypt(ciphertext)
         return orjson.loads(payload)

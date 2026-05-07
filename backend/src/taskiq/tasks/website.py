@@ -355,9 +355,7 @@ async def process_recurring_website_crawls_task() -> dict[str, Any]:
             recovered_docs = 0
             for doc in stuck_docs:
                 logger.warning(
-                    "Recovering stuck document %s (updated_at %s)",
-                    doc.id,
-                    doc.updated_at,
+                    f"Recovering stuck document {doc.id} (updated_at {doc.updated_at})",
                 )
                 doc.status = KnowledgeDocumentStatusEnum.FAILED
                 doc.error_message = "Processing timed out — will retry on next crawl"
@@ -370,7 +368,7 @@ async def process_recurring_website_crawls_task() -> dict[str, Any]:
                 recovered_docs += 1
             if recovered_docs:
                 await db.commit()
-                logger.info("Recovered %d stuck documents", recovered_docs)
+                logger.info(f"Recovered {recovered_docs} stuck documents")
 
             stuck_cutoff = now - timedelta(minutes=_STUCK_CRAWL_TIMEOUT_MINUTES)
             stuck_result = await db.execute(
@@ -384,9 +382,7 @@ async def process_recurring_website_crawls_task() -> dict[str, Any]:
             recovered = 0
             for source in stuck_sources:
                 logger.warning(
-                    "Recovering stuck crawl for source %s (started at %s)",
-                    source.id,
-                    source.crawl_started_at,
+                    f"Recovering stuck crawl for source {source.id} (started at {source.crawl_started_at})",
                 )
                 source.status = WebsiteSourceStatusEnum.FAILED
                 source.error_message = "Crawl timed out and was automatically recovered"

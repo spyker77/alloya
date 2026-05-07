@@ -8,11 +8,6 @@ from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.services.numbers import AttachedSipTrunk, SipAuthenticationError, SipTestResult
 
 
-@pytest.fixture
-def stub_manager(patch_number_manager):
-    return patch_number_manager(FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-stub-1")))
-
-
 def _byoc_payload(**overrides) -> dict[str, Any]:
     payload = {
         "phone_number": f"+7495555{str(uuid4().int)[:4]}",
@@ -27,7 +22,8 @@ def _byoc_payload(**overrides) -> dict[str, Any]:
     return payload
 
 
-async def test_attach_201_on_success(test_client, auth_headers, stub_manager, fake_crypto):
+async def test_attach_201_on_success(test_client, auth_headers, patch_number_manager, fake_crypto):
+    patch_number_manager(FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-stub-1")))
     payload = _byoc_payload()
     response = await test_client.post("/phone-numbers/byoc/sip", json=payload, headers=auth_headers)
 
@@ -43,8 +39,9 @@ async def test_attach_201_on_success(test_client, auth_headers, stub_manager, fa
 
 
 async def test_attach_409_on_duplicate_number(
-    test_client, auth_headers, create_phone_number, stub_manager, fake_crypto
+    test_client, auth_headers, create_phone_number, patch_number_manager, fake_crypto
 ):
+    patch_number_manager(FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-stub-1")))
     await create_phone_number(phone_number="+74955551111")
 
     response = await test_client.post(
@@ -80,14 +77,18 @@ async def test_attach_201_with_failed_status_when_provider_rejects(
     ],
     ids=["malformed-sip-uri", "non-e164-phone"],
 )
-async def test_attach_422_on_validation_failure(test_client, auth_headers, stub_manager, field, value, fake_crypto):
+async def test_attach_422_on_validation_failure(
+    test_client, auth_headers, patch_number_manager, field, value, fake_crypto
+):
+    patch_number_manager(FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-stub-1")))
     response = await test_client.post(
         "/phone-numbers/byoc/sip", json=_byoc_payload(**{field: value}), headers=auth_headers
     )
     assert response.status_code == 422
 
 
-async def test_attach_unauthenticated(test_client, stub_manager, fake_crypto):
+async def test_attach_unauthenticated(test_client, patch_number_manager, fake_crypto):
+    patch_number_manager(FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-stub-1")))
     response = await test_client.post("/phone-numbers/byoc/sip", json=_byoc_payload())
     assert response.status_code == 401
 
@@ -118,8 +119,9 @@ async def test_post_test_returns_structured_result(
     ids=["test", "retry"],
 )
 async def test_endpoints_404_for_non_byoc(
-    test_client, auth_headers, create_phone_number, stub_manager, endpoint, fake_crypto
+    test_client, auth_headers, create_phone_number, patch_number_manager, endpoint, fake_crypto
 ):
+    patch_number_manager(FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-stub-1")))
     phone = await create_phone_number(
         phone_number=f"+74951230{uuid4().int % 1000:03d}",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
@@ -134,7 +136,8 @@ async def test_endpoints_404_for_non_byoc(
     ["/phone-numbers/{id}/test", "/phone-numbers/{id}/retry"],
     ids=["test", "retry"],
 )
-async def test_endpoints_404_for_missing(test_client, auth_headers, stub_manager, endpoint, fake_crypto):
+async def test_endpoints_404_for_missing(test_client, auth_headers, patch_number_manager, endpoint, fake_crypto):
+    patch_number_manager(FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-stub-1")))
     response = await test_client.post(endpoint.format(id=uuid4()), headers=auth_headers)
     assert response.status_code == 404
 
@@ -190,8 +193,9 @@ async def test_rotate_password_returns_active(
 
 
 async def test_rotate_password_404_for_non_byoc(
-    test_client, auth_headers, create_phone_number, stub_manager, fake_crypto
+    test_client, auth_headers, create_phone_number, patch_number_manager, fake_crypto
 ):
+    patch_number_manager(FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-stub-1")))
     phone = await create_phone_number(
         phone_number="+74951230061",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,

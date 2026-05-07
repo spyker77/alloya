@@ -33,6 +33,14 @@ class ConnectResult:
 
 
 @dataclass(frozen=True)
+class MarketplaceInstall:
+    external_account_id: str
+    external_account_name: str | None = None
+    config: dict[str, Any] = field(default_factory=dict)
+    credentials: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class IntegrationContext:
     workspace_id: UUID
     connection_id: UUID
@@ -44,6 +52,8 @@ class IntegrationContext:
 
 Validator = Callable[[dict[str, Any]], Awaitable[ConnectResult]]
 Executor = Callable[[IntegrationContext, str, dict[str, Any]], Awaitable[str]]
+MarketplaceInstaller = Callable[[dict[str, Any]], Awaitable[MarketplaceInstall]]
+MarketplaceUninstaller = Callable[[IntegrationContext], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -56,6 +66,10 @@ class ProviderSpec:
     tools: tuple[ToolDefinition, ...]
     validator: Validator
     executor: Executor
+    # Marketplace fields populated only when auth_method.type == MARKETPLACE_INSTALL.
+    marketplace_listing_url: str | None = None
+    marketplace_installer: MarketplaceInstaller | None = None
+    marketplace_uninstaller: MarketplaceUninstaller | None = None
 
 
 # Client methods MUST translate every external error into one of these — never raise raw httpx.
