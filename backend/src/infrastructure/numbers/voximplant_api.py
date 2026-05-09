@@ -9,7 +9,7 @@ from src.services.numbers import NumberManagementError, SipAuthenticationError, 
 
 logger = logging.getLogger(__name__)
 
-_BASE_URL = "https://api.voximplant.com/platform_api"
+BASE_URL = "https://api.voximplant.com/platform_api"
 
 
 def _is_transient_safe(exc: BaseException) -> bool:
@@ -39,9 +39,9 @@ class VoximplantApi:
         reraise=True,
     )
     async def _send_idempotent(self, action: str, form: dict[str, str]) -> httpx.Response:
-        resp = await self._http_client.post(f"{_BASE_URL}/{action}", data=form)
+        resp = await self._http_client.post(f"{BASE_URL}/{action}", data=form)
         if resp.status_code >= 500:
-            resp.raise_for_status()  # tenacity retries
+            resp.raise_for_status()
         return resp
 
     @retry(
@@ -51,9 +51,9 @@ class VoximplantApi:
         reraise=True,
     )
     async def _send_non_idempotent(self, action: str, form: dict[str, str]) -> httpx.Response:
-        return await self._http_client.post(f"{_BASE_URL}/{action}", data=form)
+        return await self._http_client.post(f"{BASE_URL}/{action}", data=form)
 
-    async def _envelope(self, action: str, params: dict[str, Any], *, sender) -> dict[str, Any]:
+    async def _envelope(self, action: str, params: dict[str, Any], sender) -> dict[str, Any]:
         form = {
             "account_id": CONFIG.VOXIMPLANT_ACCOUNT_ID,
             "api_key": CONFIG.VOXIMPLANT_API_KEY_ID,
@@ -72,8 +72,6 @@ class VoximplantApi:
             raise NumberManagementError(f"Voximplant {action} client error: HTTP {resp.status_code} {resp.text[:200]}")
 
         data = resp.json()
-        # Voximplant returns 200 OK with ``error: { code, msg }`` for
-        # application-level failures.
         error = data.get("error")
         if error:
             code = error.get("code")

@@ -2,39 +2,39 @@ import numpy as np
 import soxr
 
 # µ-law ITU-T G.711 constants.
-_LIN2ULAW_BIAS = 0x84
-_LIN2ULAW_CLIP = 32635
+LIN2ULAW_BIAS = 0x84
+LIN2ULAW_CLIP = 32635
 
 # Encode lookup table: maps every signed 16-bit value (offset by 32768) to a µ-law byte.
-_LIN2ULAW_TABLE = np.empty(65536, dtype=np.uint8)
+LIN2ULAW_TABLE = np.empty(65536, dtype=np.uint8)
 
 # Decode lookup table: µ-law byte → PCM16 sample.
-_ULAW_TABLE: np.ndarray = np.empty(256, dtype=np.int16)
+ULAW_TABLE: np.ndarray = np.empty(256, dtype=np.int16)
 
 for _byte in range(256):
     _b = ~_byte & 0xFF
     _sign = _b & 0x80
     _exponent = (_b >> 4) & 0x07
     _mantissa = _b & 0x0F
-    _sample = ((_mantissa << 3) + _LIN2ULAW_BIAS) << _exponent
-    _sample -= _LIN2ULAW_BIAS
-    _ULAW_TABLE[_byte] = np.int16(-_sample if _sign else _sample)
+    _sample = ((_mantissa << 3) + LIN2ULAW_BIAS) << _exponent
+    _sample -= LIN2ULAW_BIAS
+    ULAW_TABLE[_byte] = np.int16(-_sample if _sign else _sample)
 
 
 def ulaw2lin(data: bytes) -> bytes:
     indices = np.frombuffer(data, dtype=np.uint8)
-    return _ULAW_TABLE[indices].tobytes()
+    return ULAW_TABLE[indices].tobytes()
 
 
 def lin2ulaw(data: bytes) -> bytes:
     indices = np.frombuffer(data, dtype=np.int16).astype(np.int32) + 32768
-    return _LIN2ULAW_TABLE[indices].tobytes()
+    return LIN2ULAW_TABLE[indices].tobytes()
 
 
 for _i in range(65536):
     _sample = _i - 32768
     _sign = 0x80 if _sample < 0 else 0
-    _mag = min(abs(_sample), _LIN2ULAW_CLIP) + _LIN2ULAW_BIAS
+    _mag = min(abs(_sample), LIN2ULAW_CLIP) + LIN2ULAW_BIAS
     _exp = 7
     _exp_mask = 0x4000
     while _exp > 0:
@@ -43,7 +43,7 @@ for _i in range(65536):
         _exp -= 1
         _exp_mask >>= 1
     _man = (_mag >> (_exp + 3)) & 0x0F
-    _LIN2ULAW_TABLE[_i] = (~(_sign | (_exp << 4) | _man)) & 0xFF
+    LIN2ULAW_TABLE[_i] = (~(_sign | (_exp << 4) | _man)) & 0xFF
 
 
 def resample_pcm16(data: bytes, from_rate: int, to_rate: int) -> bytes:

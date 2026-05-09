@@ -12,17 +12,17 @@ class KnowledgeDocument(AbstractBase):
 
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
-    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(255), nullable=False)
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
     storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[KnowledgeDocumentStatusEnum] = mapped_column(
-        Enum(KnowledgeDocumentStatusEnum, native_enum=False),
+        Enum(KnowledgeDocumentStatusEnum, native_enum=False, length=64),
         default=KnowledgeDocumentStatusEnum.PROCESSING,
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_type: Mapped[KnowledgeSourceTypeEnum] = mapped_column(
-        Enum(KnowledgeSourceTypeEnum, native_enum=False),
+        Enum(KnowledgeSourceTypeEnum, native_enum=False, length=64),
         default=KnowledgeSourceTypeEnum.UPLOAD,
     )
 

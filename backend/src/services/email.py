@@ -12,11 +12,12 @@ from src.infrastructure.email import send_email
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
 _template_dir = Path(__file__).parent.parent / "templates" / "email"
 _jinja_env = Environment(loader=FileSystemLoader(_template_dir), autoescape=True)
 
 # Russian genitive month names — used in ``"15 апреля 2026"`` date formatting.
-_RU_MONTHS_GENITIVE = (
+RU_MONTHS_GENITIVE = (
     "января",
     "февраля",
     "марта",
@@ -32,11 +33,11 @@ _RU_MONTHS_GENITIVE = (
 )
 
 # CSS class hooks the ASCII enum value (sentiment-positive); label is the human-readable Russian.
-_DIRECTION_RU: dict[str, str] = {
+DIRECTION_RU: dict[str, str] = {
     CallDirectionEnum.INCOMING.value: "Входящий",
     CallDirectionEnum.OUTGOING.value: "Исходящий",
 }
-_SENTIMENT_RU: dict[str, str] = {
+SENTIMENT_RU: dict[str, str] = {
     SentimentEnum.POSITIVE.value: "Положительное",
     SentimentEnum.NEUTRAL.value: "Нейтральное",
     SentimentEnum.NEGATIVE.value: "Отрицательное",
@@ -54,12 +55,12 @@ def _format_duration(seconds: int) -> str:
 
 
 def _format_ru_datetime(dt: datetime) -> str:
-    month = _RU_MONTHS_GENITIVE[dt.month - 1]
+    month = RU_MONTHS_GENITIVE[dt.month - 1]
     return f"{dt.day} {month} {dt.year}, {dt.strftime('%H:%M')}"
 
 
 def _format_ru_date(dt: datetime) -> str:
-    month = _RU_MONTHS_GENITIVE[dt.month - 1]
+    month = RU_MONTHS_GENITIVE[dt.month - 1]
     return f"{dt.day} {month} {dt.year}"
 
 
@@ -77,7 +78,6 @@ async def send_transcript_email(
     recording_url: str | None = None,
 ) -> bool:
     if not to_emails:
-        logger.debug(f"No recipients for transcript email (call {call_id})")
         return False
 
     template = _jinja_env.get_template("call_details.html")
@@ -118,13 +118,13 @@ async def send_transcript_email(
         message["content"] = Markup(escaped.replace("\n", "<br>"))
         del message["raw_content"]
 
-    formatted_direction = _DIRECTION_RU.get(direction, direction)
+    formatted_direction = DIRECTION_RU.get(direction, direction)
     formatted_call_date = _format_ru_datetime(call_date)
     formatted_duration = _format_duration(duration)
     current_year = utcnow().year
 
     sentiment_class = sentiment.value if sentiment else None
-    sentiment_label = _SENTIMENT_RU.get(sentiment.value) if sentiment else None
+    sentiment_label = SENTIMENT_RU.get(sentiment.value) if sentiment else None
 
     html = template.render(
         assistant_name=assistant_name,
@@ -140,7 +140,7 @@ async def send_transcript_email(
         year=current_year,
     )
 
-    subject = f"Детали звонка: {called_number} ({formatted_duration})"
+    subject = f"Детали звонка: {called_number} ({formatted_duration}) · аллоя"
 
     return await send_email(to=to_emails, subject=subject, html=html)
 
@@ -172,7 +172,7 @@ async def send_invitation_email(
         year=current_year,
     )
 
-    subject = f"Вас пригласили в {workspace_name} на аллоя"
+    subject = f"Приглашение в {workspace_name} · аллоя"
 
     return await send_email(to=to_email, subject=subject, html=html)
 
@@ -227,7 +227,7 @@ async def send_daily_digest_email(
         year=current_year,
     )
 
-    subject = f"Дневная сводка: {total_calls} звонков · {date_range}"
+    subject = f"Дневная сводка: {total_calls} звонков, {date_range} · аллоя"
 
     return await send_email(to=to_emails, subject=subject, html=html)
 
@@ -238,7 +238,7 @@ async def send_password_reset_email(to_email: str, reset_url: str, expires_in_mi
 
     html = template.render(reset_url=reset_url, expires_in_minutes=expires_in_minutes, year=current_year)
 
-    subject = "Сброс пароля аллоя"
+    subject = "Сброс пароля · аллоя"
 
     return await send_email(to=to_email, subject=subject, html=html)
 
@@ -275,12 +275,7 @@ async def send_invoice_request_notification(
     return await send_email(to=to_email, subject=subject, html=html)
 
 
-async def send_contact_form_notification(
-    to_email: str,
-    sender_name: str,
-    sender_email: str,
-    message: str,
-) -> bool:
+async def send_contact_form_notification(to_email: str, sender_name: str, sender_email: str, message: str) -> bool:
     name_label = html_escape(sender_name)
     email_label = html_escape(sender_email)
     # Escape first, then newlines → <br>, so HTML in body is neutralised while formatting survives.
@@ -296,16 +291,11 @@ async def send_contact_form_notification(
         f'<p>Ответить напрямую: <a href="mailto:{email_label}">{email_label}</a>.</p>'
     )
 
-    subject = f"[аллоя контакт] {sender_name}"
+    subject = f"[аллоя ops] Контактная форма: {sender_name}"
     return await send_email(to=to_email, subject=subject, html=html)
 
 
-async def send_invoice_issued_email(
-    to_email: str,
-    workspace_name: str,
-    entity_name: str,
-    invoice_number: str,
-) -> bool:
+async def send_invoice_issued_email(to_email: str, workspace_name: str, entity_name: str, invoice_number: str) -> bool:
     workspace_label = html_escape(workspace_name)
     entity_label = html_escape(entity_name)
     invoice_label = html_escape(invoice_number)
@@ -320,7 +310,6 @@ async def send_invoice_issued_email(
         f"</ul>"
         f"<p>После оплаты подписка активируется автоматически в течение одного "
         f"рабочего дня после поступления средств на наш счёт.</p>"
-        f"<p>— Команда аллоя</p>"
     )
 
     subject = f"Счёт {invoice_number} выставлен · аллоя"
@@ -352,6 +341,6 @@ async def send_erasure_confirmation_email(
         year=current_year,
     )
 
-    subject = f"Удаление данных выполнено — {workspace_name}"
+    subject = f"Удаление данных выполнено: {workspace_name} · аллоя"
 
     return await send_email(to=to_email, subject=subject, html=html)

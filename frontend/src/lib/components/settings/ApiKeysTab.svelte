@@ -241,6 +241,8 @@
 				id="apiKeyName"
 				bind:value={newApiKeyName}
 				placeholder={m.settings_apikeynameplaceholder()}
+				autocomplete="off"
+				enterkeyhint="done"
 				required
 				disabled={isCreatingApiKey}
 			/>

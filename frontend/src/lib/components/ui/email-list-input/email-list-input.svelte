@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
+	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Plus, X } from 'lucide-svelte';
 
 	interface Props {
@@ -56,8 +56,8 @@
 
 <div class="space-y-2">
 	<div class="flex gap-2">
-		<Input
-			type="email"
+		<EmailInput
+			autocomplete="off"
 			{placeholder}
 			bind:value={newEmail}
 			{disabled}

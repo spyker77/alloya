@@ -17,7 +17,7 @@ from src.services.numbers import (
 
 logger = logging.getLogger(__name__)
 
-_TRANSPORT_TO_VOXIMPLANT: dict[SipTransportEnum, str] = {
+TRANSPORT_TO_VOXIMPLANT: dict[SipTransportEnum, str] = {
     SipTransportEnum.UDP: "udp",
     SipTransportEnum.TCP: "tcp",
     SipTransportEnum.TLS: "tls",
@@ -25,18 +25,18 @@ _TRANSPORT_TO_VOXIMPLANT: dict[SipTransportEnum, str] = {
 
 
 class VoximplantNumberManager:
-    def __init__(self, *, http_client: httpx.AsyncClient) -> None:
+    def __init__(self, http_client: httpx.AsyncClient) -> None:
         self._api = VoximplantApi(http_client)
 
     async def attach_byoc_sip(self, spec: SipTrunkSpec) -> AttachedSipTrunk:
-        if spec.transport not in _TRANSPORT_TO_VOXIMPLANT:
+        if spec.transport not in TRANSPORT_TO_VOXIMPLANT:
             raise SipTrunkInvalidError(f"Unsupported SIP transport for Voximplant: {spec.transport}")
 
         sip_payload: dict[str, Any] = {
             "sip_username": spec.auth_username or "",
             "proxy": spec.sip_uri,
             "is_persistent": "true" if spec.register_required else "false",
-            "transport": _TRANSPORT_TO_VOXIMPLANT[spec.transport],
+            "transport": TRANSPORT_TO_VOXIMPLANT[spec.transport],
         }
         if spec.auth_password:
             sip_payload["sip_password"] = spec.auth_password

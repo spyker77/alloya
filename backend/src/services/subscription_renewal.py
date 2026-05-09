@@ -15,13 +15,13 @@ from src.integrations.crypto import get_default_crypto
 from src.models.billing import BillingPlan, Payment, PaymentMethod, Subscription
 from src.models.user import User
 from src.services.invoice import InvoiceService
+from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-# Exponential backoff for dunning retries (days between attempts before auto-cancel).
-_RETRY_DELAYS_DAYS = [1, 3, 5, 7]
+RETRY_DELAYS_DAYS = [1, 3, 5, 7]
 
 
 async def get_workspace_owner(db, workspace_id: UUID) -> User | None:
@@ -29,7 +29,7 @@ async def get_workspace_owner(db, workspace_id: UUID) -> User | None:
         select(User).where(
             User.workspace_id == workspace_id,
             User.workspace_role == WorkspaceRoleEnum.OWNER,
-            User.is_active == True,
+            User.is_active,
         )
     )
     return result.scalar_one_or_none()
@@ -48,14 +48,13 @@ def _format_rubles(kopecks: int) -> str:
 
 
 def _build_dunning_payload(
-    *,
     plan: BillingPlan,
     amount_minor: int,
     retry_count: int,
     next_retry_at,
     error: str | None,
 ) -> tuple[str, str]:
-    attempts_remaining = max(len(_RETRY_DELAYS_DAYS) - retry_count, 0)
+    attempts_remaining = max(len(RETRY_DELAYS_DAYS) - retry_count, 0)
     next_retry_str = next_retry_at.strftime("%d.%m.%Y") if next_retry_at else "—"
     reason = f" ({error})" if error else ""
     subject = "Платёж не прошёл — продление подписки"
@@ -70,7 +69,7 @@ def _build_dunning_payload(
     return subject, body_text
 
 
-def _build_cancellation_payload(*, plan: BillingPlan, retry_count: int) -> tuple[str, str]:
+def _build_cancellation_payload(plan: BillingPlan, retry_count: int) -> tuple[str, str]:
     subject = "Подписка отменена — платежи не прошли"
     body_text = (
         f"Подписка «{plan.name}» отменена после {retry_count} неудачных попыток "
@@ -88,7 +87,6 @@ def _billing_link() -> str | None:
 
 async def _notify_billing_event(
     owner: User | None,
-    *,
     event: NotificationEventEnum,
     subject: str,
     body_text: str,
@@ -98,8 +96,6 @@ async def _notify_billing_event(
         logger.warning(f"dunning_notification_skipped_no_owner: event={event.value}")
         return
 
-    from src.taskiq.tasks.notification import dispatch_notification_task
-
     try:
         await dispatch_notification_task.kiq(
             user_id=str(owner.id),
@@ -108,9 +104,9 @@ async def _notify_billing_event(
             body_text=body_text,
             link=_billing_link(),
         )
-    except Exception as exc:
+    except Exception as e:
         logger.warning(
-            f"dunning_notification_enqueue_failed: event={event.value} user={owner.id} err={exc}",
+            f"dunning_notification_enqueue_failed: event={event.value} user={owner.id} err={e}",
         )
 
 
@@ -179,7 +175,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                 .where(
                     PaymentMethod.workspace_id == subscription.workspace_id,
                     PaymentMethod.payment_provider == subscription.payment_provider,
-                    PaymentMethod.is_default == True,
+                    PaymentMethod.is_default,
                 )
                 .with_for_update()
             )
@@ -239,12 +235,12 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                 subscription.retry_count += 1
 
                 auto_cancelled = False
-                if subscription.retry_count <= len(_RETRY_DELAYS_DAYS):
+                if subscription.retry_count <= len(RETRY_DELAYS_DAYS):
                     subscription.next_retry_at = utcnow() + timedelta(
-                        days=_RETRY_DELAYS_DAYS[subscription.retry_count - 1]
+                        days=RETRY_DELAYS_DAYS[subscription.retry_count - 1]
                     )
                     logger.warning(
-                        f"Subscription {sub_id} renewal failed (attempt {subscription.retry_count}/{len(_RETRY_DELAYS_DAYS)}), next retry at {subscription.next_retry_at}: {charge_result.error}",
+                        f"Subscription {sub_id} renewal failed (attempt {subscription.retry_count}/{len(RETRY_DELAYS_DAYS)}), next retry at {subscription.next_retry_at}: {charge_result.error}",
                     )
                 else:
                     subscription.status = SubscriptionStatusEnum.CANCELLED

@@ -138,7 +138,7 @@ async def test_list_calls_filter_by_assistant_id(test_user, create_call, create_
     assert all(c.assistant_id == assistant.id for c in calls)
 
 
-async def test_get_queue_stats(create_call, db_session):
+async def test_get_queue_stats(create_call, test_user, db_session):
     call_service = CallService(db_session)
     await create_call(status=CallStatusEnum.QUEUED)
     await create_call(status=CallStatusEnum.PROCESSING)
@@ -147,13 +147,28 @@ async def test_get_queue_stats(create_call, db_session):
     await create_call(status=CallStatusEnum.ERROR)
     await db_session.commit()
 
-    stats = await call_service.get_queue_stats()
+    stats = await call_service.get_queue_stats(test_user.workspace_id)
 
-    assert stats.total_calls >= 5
-    assert stats.queued >= 1
-    assert stats.processing >= 1
-    assert stats.completed >= 2
-    assert stats.error >= 1
+    assert stats.total_calls == 5
+    assert stats.queued == 1
+    assert stats.processing == 1
+    assert stats.completed == 2
+    assert stats.error == 1
+
+
+async def test_get_queue_stats_isolates_workspaces(create_call, test_user, create_test_user, db_session):
+    call_service = CallService(db_session)
+    other = await create_test_user()
+    await create_call(status=CallStatusEnum.PROCESSING, workspace_id=other.workspace_id)
+    await create_call(status=CallStatusEnum.PROCESSING, workspace_id=other.workspace_id)
+    await create_call(status=CallStatusEnum.QUEUED)
+    await db_session.commit()
+
+    stats = await call_service.get_queue_stats(test_user.workspace_id)
+    assert stats.total_calls == 1
+    assert stats.queued == 1
+    assert stats.processing == 0
+    assert stats.active_calls == []
 
 
 async def test_create_outbound_call(create_assistant, assistant_config_factory, create_phone_number, db_session):

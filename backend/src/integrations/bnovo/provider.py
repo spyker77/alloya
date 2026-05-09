@@ -14,20 +14,15 @@ from src.integrations.base import (
     ProviderSpec,
 )
 from src.integrations.bnovo.client import BnovoClient
-from src.integrations.bnovo.tools import (
-    BNOVO_TOOL_PREFIX,
-    BNOVO_TOOLS,
-    CHECK_AVAILABILITY,
-    FIND_BOOKING_BY_PHONE,
-)
+from src.integrations.bnovo.tools import BNOVO_TOOL_PREFIX, BNOVO_TOOLS, CHECK_AVAILABILITY, FIND_BOOKING_BY_PHONE
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
 
-_DEFAULT_BOOKING_LOOKBACK_DAYS = 30
-_DEFAULT_BOOKING_LOOKAHEAD_DAYS = 60
-_AVAILABILITY_MAX_DAYS = 45
+DEFAULT_BOOKING_LOOKBACK_DAYS = 30
+DEFAULT_BOOKING_LOOKAHEAD_DAYS = 60
+AVAILABILITY_MAX_DAYS = 45
 
 
 AUTH_METHOD = AuthMethod(
@@ -55,8 +50,8 @@ def _parse_account_id(raw: Any) -> int:
         raise IntegrationConfigError("Bnovo account_id is required")
     try:
         return int(str(raw).strip())
-    except (TypeError, ValueError) as exc:
-        raise IntegrationConfigError("Bnovo account_id must be an integer") from exc
+    except (TypeError, ValueError) as e:
+        raise IntegrationConfigError("Bnovo account_id must be an integer") from e
 
 
 async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
@@ -101,22 +96,17 @@ def _build_client(context: IntegrationContext) -> BnovoClient:
 
 
 def _normalise_phone(phone: str) -> str:
-    # Bnovo stores phones in raw form (e.g. "+7(901)123-34-56"). To compare
-    # against caller numbers we strip everything that isn't a digit.
     return re.sub(r"\D+", "", phone or "")
 
 
 def _validate_iso_date(value: str) -> date:
     try:
         return date.fromisoformat(value)
-    except ValueError as exc:
-        raise IntegrationConfigError(f"Invalid ISO date: {value!r}") from exc
+    except ValueError as e:
+        raise IntegrationConfigError(f"Invalid ISO date: {value!r}") from e
 
 
-def _format_room_types_summary(
-    availability: dict[str, Any],
-    type_names: dict[int, str],
-) -> str:
+def _format_room_types_summary(availability: dict[str, Any], type_names: dict[int, str]) -> str:
     if not availability:
         return "По указанным датам свободных номеров нет."
 
@@ -157,8 +147,8 @@ async def _run_check_availability(client: BnovoClient, args: dict[str, Any]) -> 
     date_to = _validate_iso_date(date_to_raw)
     if date_to <= date_from:
         raise IntegrationConfigError("date_to must be after date_from")
-    if (date_to - date_from).days > _AVAILABILITY_MAX_DAYS:
-        raise IntegrationConfigError(f"date range cannot exceed {_AVAILABILITY_MAX_DAYS} days")
+    if (date_to - date_from).days > AVAILABILITY_MAX_DAYS:
+        raise IntegrationConfigError(f"date range cannot exceed {AVAILABILITY_MAX_DAYS} days")
 
     availability = await client.list_room_type_availability(date_from.isoformat(), date_to.isoformat())
     room_types = await client.list_room_types(limit=30, offset=0)
@@ -187,11 +177,9 @@ async def _run_find_booking_by_phone(client: BnovoClient, args: dict[str, Any]) 
     date_from_raw = (args.get("date_from") or "").strip()
     date_to_raw = (args.get("date_to") or "").strip()
     date_from = (
-        _validate_iso_date(date_from_raw) if date_from_raw else today - timedelta(days=_DEFAULT_BOOKING_LOOKBACK_DAYS)
+        _validate_iso_date(date_from_raw) if date_from_raw else today - timedelta(days=DEFAULT_BOOKING_LOOKBACK_DAYS)
     )
-    date_to = (
-        _validate_iso_date(date_to_raw) if date_to_raw else today + timedelta(days=_DEFAULT_BOOKING_LOOKAHEAD_DAYS)
-    )
+    date_to = _validate_iso_date(date_to_raw) if date_to_raw else today + timedelta(days=DEFAULT_BOOKING_LOOKAHEAD_DAYS)
     if date_to <= date_from:
         raise IntegrationConfigError("date_to must be after date_from")
 
@@ -215,10 +203,7 @@ async def _run_find_booking_by_phone(client: BnovoClient, args: dict[str, Any]) 
             name = (
                 " ".join(
                     p
-                    for p in (
-                        str(customer.get("name") or "").strip(),
-                        str(customer.get("surname") or "").strip(),
-                    )
+                    for p in (str(customer.get("name") or "").strip(), str(customer.get("surname") or "").strip())
                     if p
                 )
                 or "(без имени)"
@@ -233,18 +218,14 @@ async def _run_find_booking_by_phone(client: BnovoClient, args: dict[str, Any]) 
     return f"Бронирований по номеру {phone} в этот период не нашлось."
 
 
-_TOOL_HANDLERS = {
+TOOL_HANDLERS = {
     CHECK_AVAILABILITY.name: _run_check_availability,
     FIND_BOOKING_BY_PHONE.name: _run_find_booking_by_phone,
 }
 
 
-async def execute_tool(
-    context: IntegrationContext,
-    tool_name: str,
-    arguments: dict[str, Any],
-) -> str:
-    handler = _TOOL_HANDLERS.get(tool_name)
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+    handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown Bnovo tool: {tool_name}")
     client = _build_client(context)

@@ -17,7 +17,7 @@ class WebsiteSource(AbstractBase):
     max_depth: Mapped[int] = mapped_column(Integer, default=3)
     max_pages: Mapped[int] = mapped_column(Integer, default=100)
     status: Mapped[WebsiteSourceStatusEnum] = mapped_column(
-        Enum(WebsiteSourceStatusEnum, native_enum=False),
+        Enum(WebsiteSourceStatusEnum, native_enum=False, length=64),
         default=WebsiteSourceStatusEnum.IDLE,
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

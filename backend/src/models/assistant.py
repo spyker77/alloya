@@ -4,7 +4,7 @@ from sqlalchemy import Column, Enum, ForeignKey, Integer, String, Table, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from src.enums.assistant import AgentRoleEnum, VadModeEnum
+from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VadModeEnum
 from src.enums.common import LanguageEnum
 from src.enums.telephony import VoicemailActionEnum
 from src.models._base import AbstractBase, Base
@@ -25,24 +25,27 @@ class Assistant(AbstractBase):
     # S3 object key (not a URL) — render through storage.get_file_url. None → DiceBear fallback.
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
-    llm_model: Mapped[str] = mapped_column(String(50), nullable=False)
+    llm_model: Mapped[str] = mapped_column(String(100), nullable=False)
     temperature: Mapped[float] = mapped_column(default=0.8)
     vad_mode: Mapped[VadModeEnum] = mapped_column(
-        Enum(VadModeEnum, native_enum=False),
+        Enum(VadModeEnum, native_enum=False, length=64),
         nullable=False,
         default=VadModeEnum.MEDIUM,
     )
     silence_timeout_seconds: Mapped[int] = mapped_column(Integer, default=30)
     max_duration_seconds: Mapped[int] = mapped_column(Integer, default=300)
-    voice: Mapped[str] = mapped_column(String(50), nullable=False)
-    language: Mapped[LanguageEnum] = mapped_column(Enum(LanguageEnum, native_enum=False), nullable=False)
+    voice: Mapped[str] = mapped_column(String(100), nullable=False)
+    language: Mapped[LanguageEnum] = mapped_column(Enum(LanguageEnum, native_enum=False, length=64), nullable=False)
     tools: Mapped[list] = mapped_column(JSONB, default=list)
     enabled_builtin_tools: Mapped[list] = mapped_column(JSONB, default=list)
-    first_message_mode: Mapped[str] = mapped_column(String(50), nullable=False)
+    first_message_mode: Mapped[FirstMessageModeEnum] = mapped_column(
+        Enum(FirstMessageModeEnum, native_enum=False, length=64),
+        nullable=False,
+    )
     first_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     voicemail_detection: Mapped[bool] = mapped_column(default=False)
     voicemail_action: Mapped[VoicemailActionEnum] = mapped_column(
-        Enum(VoicemailActionEnum, native_enum=False),
+        Enum(VoicemailActionEnum, native_enum=False, length=64),
         nullable=False,
         default=VoicemailActionEnum.HANGUP,
     )
@@ -50,7 +53,7 @@ class Assistant(AbstractBase):
     recording_enabled: Mapped[bool] = mapped_column(nullable=False)
     recording_consent_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     role_type: Mapped[AgentRoleEnum] = mapped_column(
-        Enum(AgentRoleEnum, native_enum=False),
+        Enum(AgentRoleEnum, native_enum=False, length=64),
         nullable=False,
         default=AgentRoleEnum.CUSTOM,
         index=True,

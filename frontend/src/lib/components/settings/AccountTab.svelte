@@ -11,7 +11,9 @@
 	import { auth } from '$lib/stores/auth.svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
+	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
+	import { PasswordInput } from '$lib/components/ui/password-input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -194,7 +196,14 @@
 				<CardContent class="space-y-4">
 					<div class="space-y-2">
 						<Label for="email">{m.auth_email()}</Label>
-						<Input id="email" type="email" bind:value={email} required disabled={updateEmail.isLoading} />
+						<EmailInput
+							id="email"
+							autocomplete="email"
+							enterkeyhint="done"
+							bind:value={email}
+							required
+							disabled={updateEmail.isLoading}
+						/>
 					</div>
 				</CardContent>
 				<CardFooter>
@@ -218,9 +227,10 @@
 				<CardContent class="space-y-4">
 					<div class="space-y-2">
 						<Label for="newPassword">{m.settings_newpassword()}</Label>
-						<Input
+						<PasswordInput
 							id="newPassword"
-							type="password"
+							autocomplete="new-password"
+							enterkeyhint="next"
 							placeholder="••••••••"
 							bind:value={newPassword}
 							required
@@ -229,9 +239,10 @@
 					</div>
 					<div class="space-y-2">
 						<Label for="confirmPassword">{m.settings_confirmnewpassword()}</Label>
-						<Input
+						<PasswordInput
 							id="confirmPassword"
-							type="password"
+							autocomplete="new-password"
+							enterkeyhint="done"
 							placeholder="••••••••"
 							bind:value={confirmPassword}
 							required

@@ -13,7 +13,8 @@ from src.models.billing import BillingPlan, Invoice, Subscription
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
-_MAX_NUMBER_RETRIES = 5
+
+MAX_NUMBER_RETRIES = 5
 
 
 class InvoiceService:
@@ -50,7 +51,7 @@ class InvoiceService:
         payment_id: UUID | None = None,
     ) -> Invoice:
         # On concurrent number collision, retries in a SAVEPOINT so the outer txn is unaffected.
-        for attempt in range(_MAX_NUMBER_RETRIES):
+        for attempt in range(MAX_NUMBER_RETRIES):
             number = await self._generate_invoice_number()
             invoice = Invoice(
                 number=number,
@@ -72,13 +73,13 @@ class InvoiceService:
                     self.db.add(invoice)
                     await self.db.flush()
                 return invoice
-            except IntegrityError as exc:
+            except IntegrityError as e:
                 # Only retry on number-uniqueness violations.
-                exc_str = str(exc)
+                exc_str = str(e)
                 if "invoices_number_key" not in exc_str and "uq_invoices_number" not in exc_str:
                     raise
                 logger.warning(
-                    f"Invoice number {number} collision, retry {attempt + 1}/{_MAX_NUMBER_RETRIES}",
+                    f"Invoice number {number} collision, retry {attempt + 1}/{MAX_NUMBER_RETRIES}",
                 )
         raise RuntimeError("Failed to generate unique invoice number after retries")
 
@@ -176,12 +177,7 @@ class InvoiceService:
             payment_id=payment_id,
         )
 
-    async def list_invoices(
-        self,
-        workspace_id: UUID,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> list[Invoice]:
+    async def list_invoices(self, workspace_id: UUID, limit: int = 50, offset: int = 0) -> list[Invoice]:
         result = await self.db.execute(
             select(Invoice)
             .where(Invoice.workspace_id == workspace_id)
@@ -191,11 +187,7 @@ class InvoiceService:
         )
         return list(result.scalars().all())
 
-    async def get_invoice_by_id(
-        self,
-        invoice_id: UUID,
-        workspace_id: UUID,
-    ) -> Invoice | None:
+    async def get_invoice_by_id(self, invoice_id: UUID, workspace_id: UUID) -> Invoice | None:
         result = await self.db.execute(
             select(Invoice).where(
                 Invoice.id == invoice_id,

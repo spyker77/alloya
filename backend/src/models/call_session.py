@@ -14,7 +14,7 @@ class CallSession(AbstractBase):
     __tablename__ = "call_sessions"
 
     status: Mapped[CallSessionStatusEnum] = mapped_column(
-        Enum(CallSessionStatusEnum, native_enum=False),
+        Enum(CallSessionStatusEnum, native_enum=False, length=64),
         nullable=False,
         index=True,
         default=CallSessionStatusEnum.CONNECTING,
@@ -38,7 +38,7 @@ class CallSession(AbstractBase):
     )
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     disconnect_reason: Mapped[EndCallReasonEnum | None] = mapped_column(
-        Enum(EndCallReasonEnum, native_enum=False),
+        Enum(EndCallReasonEnum, native_enum=False, length=64),
         nullable=True,
     )
     session_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

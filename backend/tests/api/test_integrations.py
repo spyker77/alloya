@@ -1,14 +1,10 @@
+import dataclasses
 from uuid import uuid4
 
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations import registry
-from src.integrations.base import (
-    ConnectResult,
-    IntegrationAuthError,
-    MarketplaceInstall,
-    ProviderSpec,
-)
+from src.integrations.base import ConnectResult, IntegrationAuthError, MarketplaceInstall, ProviderSpec
 
 
 def _register_fake(
@@ -38,7 +34,11 @@ async def test_list_providers_requires_auth(test_client, integration_crypto_keys
 
 
 async def test_list_providers_returns_registered(
-    test_client, auth_headers, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     _register_fake(fake_integration_spec_factory)
     response = await test_client.get("/integrations/providers", headers=auth_headers)
@@ -54,7 +54,10 @@ async def test_list_providers_returns_registered(
 
 
 async def test_list_providers_empty_when_none_registered(
-    test_client, auth_headers, integration_crypto_keys, clean_integration_registry
+    test_client,
+    auth_headers,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     response = await test_client.get("/integrations/providers", headers=auth_headers)
     assert response.status_code == 200
@@ -70,7 +73,11 @@ async def test_list_connections_starts_empty(
 
 
 async def test_create_connection_happy_path(
-    test_client, auth_headers, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     # Pin the account id so we can assert the validator result flows through
     # to the API response.
@@ -96,7 +103,11 @@ async def test_create_connection_happy_path(
 
 
 async def test_create_connection_invalid_credentials_returns_401(
-    test_client, auth_headers, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     _register_fake(fake_integration_spec_factory, validator_result=IntegrationAuthError("rejected"))
     payload = {
@@ -137,7 +148,11 @@ async def test_create_connection_unauthenticated(test_client, integration_crypto
 
 
 async def test_create_then_list_returns_one(
-    test_client, auth_headers, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     _register_fake(fake_integration_spec_factory)
     create_resp = await test_client.post(
@@ -159,7 +174,11 @@ async def test_create_then_list_returns_one(
 
 
 async def test_create_duplicate_returns_409(
-    test_client, auth_headers, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     _register_fake(fake_integration_spec_factory)
     payload = {
@@ -178,7 +197,11 @@ async def test_create_duplicate_returns_409(
 
 
 async def test_patch_connection_renames(
-    test_client, auth_headers, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     _register_fake(fake_integration_spec_factory)
     create = await test_client.post(
@@ -202,7 +225,11 @@ async def test_patch_connection_renames(
 
 
 async def test_delete_connection(
-    test_client, auth_headers, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     _register_fake(fake_integration_spec_factory)
     create = await test_client.post(
@@ -227,7 +254,10 @@ async def test_delete_connection(
 
 
 async def test_delete_connection_unknown_404(
-    test_client, auth_headers, integration_crypto_keys, clean_integration_registry
+    test_client,
+    auth_headers,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     response = await test_client.delete(
         f"/integrations/connections/{uuid4()}",
@@ -332,8 +362,6 @@ async def test_marketplace_install_callback_forwards_full_query_string(
     # Providers (e.g. YCLIENTS) sign a subset of query params (user_data + user_data_sign).
     # The route MUST forward every query param verbatim — anything stripped breaks signature
     # verification.
-    import dataclasses
-
     captured: dict = {}
     install_result = MarketplaceInstall(
         external_account_id="42", external_account_name="X", config={"company_id": 42}, credentials={}

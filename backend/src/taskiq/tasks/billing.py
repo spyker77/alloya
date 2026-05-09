@@ -14,6 +14,7 @@ from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.services.live import publish_phone_status_changed
+from src.services.phone_number import PhoneNumberService
 from src.taskiq import broker
 from src.utils.time_utils import utcnow
 
@@ -25,7 +26,7 @@ PHONE_SUSPEND_GRACE_DAYS = 30
 
 # Sources that incur a monthly Voximplant fee. BYOC SIP excluded — the
 # customer's own carrier owns that number.
-_BILLABLE_RENTED_SOURCES = (
+BILLABLE_RENTED_SOURCES = (
     PhoneNumberSourceEnum.PROVIDER_RENTED,
     PhoneNumberSourceEnum.BYOC_FORWARDING,
 )
@@ -112,7 +113,7 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
     async with db_context() as db:
         phone_result = await db.execute(select(PhoneNumber).where(PhoneNumber.id == pid).with_for_update())
         phone = phone_result.scalar_one_or_none()
-        if phone is None or phone.source not in _BILLABLE_RENTED_SOURCES:
+        if phone is None or phone.source not in BILLABLE_RENTED_SOURCES:
             return {"status": "skipped"}
         if phone.status != PhoneNumberStatusEnum.ACTIVE:
             return {"status": "skipped", "reason": phone.status.value}
@@ -165,7 +166,7 @@ async def charge_phone_renewals_task() -> dict[str, Any]:
         async with db_context() as db:
             result = await db.execute(
                 select(PhoneNumber.id).where(
-                    PhoneNumber.source.in_(_BILLABLE_RENTED_SOURCES),
+                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
                     PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
                     PhoneNumber.next_charged_at.isnot(None),
                     PhoneNumber.next_charged_at <= now,
@@ -188,10 +189,6 @@ async def charge_phone_renewals_task() -> dict[str, Any]:
 async def release_workspace_phones_task(workspace_id: str) -> dict[str, Any]:
     # Idempotent: ``release_workspace_rented_phones`` swallows Voximplant
     # "already deactivated" errors, so retries on transient failures are safe.
-    from uuid import UUID
-
-    from src.services.phone_number import PhoneNumberService
-
     wid = UUID(workspace_id)
     async with db_context() as db:
         released = await PhoneNumberService(db).release_workspace_rented_phones(wid)
@@ -201,8 +198,6 @@ async def release_workspace_phones_task(workspace_id: str) -> dict[str, Any]:
 
 @broker.task(retry_on_error=True, max_retries=5)
 async def revive_workspace_suspended_phones_task(workspace_id: str) -> dict[str, Any]:
-    from src.services.phone_number import PhoneNumberService
-
     wid = UUID(workspace_id)
     async with db_context() as db:
         revived = await PhoneNumberService(db).revive_suspended_phones(wid)
@@ -213,8 +208,6 @@ async def revive_workspace_suspended_phones_task(workspace_id: str) -> dict[str,
 
 @broker.task(schedule=[{"cron": "15 4 * * *"}])  # daily at 04:15 UTC, after the renewal sweep
 async def release_expired_suspended_phones_task() -> dict[str, Any]:
-    from src.services.phone_number import PhoneNumberService
-
     try:
         now = utcnow()
         released = 0
@@ -222,7 +215,7 @@ async def release_expired_suspended_phones_task() -> dict[str, Any]:
         async with db_context() as db:
             result = await db.execute(
                 select(PhoneNumber).where(
-                    PhoneNumber.source.in_(_BILLABLE_RENTED_SOURCES),
+                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
                     PhoneNumber.status == PhoneNumberStatusEnum.SUSPENDED,
                     PhoneNumber.suspended_until.isnot(None),
                     PhoneNumber.suspended_until <= now,
@@ -253,7 +246,7 @@ async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
                 .join(PhoneNumber, PhoneNumber.workspace_id == Subscription.workspace_id)
                 .where(
                     Subscription.status == SubscriptionStatusEnum.CANCELLED,
-                    PhoneNumber.source.in_(_BILLABLE_RENTED_SOURCES),
+                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
                     PhoneNumber.status.in_(
                         [
                             PhoneNumberStatusEnum.ACTIVE,
@@ -281,9 +274,6 @@ async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
 
 @broker.task(schedule=[{"cron": "*/10 * * * *"}])  # every 10 minutes
 async def reconcile_provisioning_phones_task() -> dict[str, Any]:
-    from src.models.cost_event import CostEvent
-    from src.services.phone_number import PhoneNumberService
-
     try:
         cutoff = utcnow() - timedelta(minutes=5)
         compensated = 0
@@ -322,8 +312,6 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
 
 @broker.task(schedule=[{"cron": "*/30 * * * *"}])  # every 30 minutes
 async def reconcile_pending_revives_task() -> dict[str, Any]:
-    from src.services.phone_number import PhoneNumberService
-
     try:
         async with db_context() as db:
             result = await db.execute(
@@ -331,7 +319,7 @@ async def reconcile_pending_revives_task() -> dict[str, Any]:
                 .join(PhoneNumber, PhoneNumber.workspace_id == Subscription.workspace_id)
                 .where(
                     Subscription.credit_balance > 0,
-                    PhoneNumber.source.in_(_BILLABLE_RENTED_SOURCES),
+                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
                     PhoneNumber.status == PhoneNumberStatusEnum.SUSPENDED,
                 )
                 .distinct()
@@ -360,7 +348,7 @@ async def reconcile_voximplant_orphans_task() -> dict[str, Any]:
         async with db_context() as db:
             known = await db.execute(
                 select(PhoneNumber.sip_provider_resource_id).where(
-                    PhoneNumber.source.in_(_BILLABLE_RENTED_SOURCES),
+                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
                     PhoneNumber.sip_provider_resource_id.is_not(None),
                     PhoneNumber.status != PhoneNumberStatusEnum.RELEASED,
                 )

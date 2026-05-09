@@ -10,7 +10,11 @@ from src.models._base import AbstractBase
 class Message(AbstractBase):
     __tablename__ = "messages"
 
-    speaker: Mapped[SpeakerEnum] = mapped_column(Enum(SpeakerEnum, native_enum=False), nullable=False, index=True)
+    speaker: Mapped[SpeakerEnum] = mapped_column(
+        Enum(SpeakerEnum, native_enum=False, length=64),
+        nullable=False,
+        index=True,
+    )
     content: Mapped[str] = mapped_column(Text, nullable=False)
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     audio_offset_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)

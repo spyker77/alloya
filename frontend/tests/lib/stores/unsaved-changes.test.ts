@@ -1,12 +1,14 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
-
-beforeEach(() => {
-	unsavedChanges.clearAll();
-});
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 describe('unsavedChanges', () => {
+	let unsavedChanges: Awaited<typeof import('$lib/stores/unsaved-changes.svelte')>['unsavedChanges'];
+
+	beforeEach(async () => {
+		vi.resetModules();
+		const module = await import('$lib/stores/unsaved-changes.svelte');
+		unsavedChanges = module.unsavedChanges;
+	});
+
 	it('reports no dirty flags when empty', () => {
 		expect(unsavedChanges.hasAny).toBe(false);
 	});

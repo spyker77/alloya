@@ -89,7 +89,7 @@ async def test_fetch_voice_price_unknown_provider():
     assert price is None
 
 
-def _stub_history(mock_factory, *, return_value=None, side_effect=None):
+def _stub_history(mock_factory, return_value=None, side_effect=None):
     history = AsyncMock(return_value=return_value, side_effect=side_effect)
     mock_factory.return_value.get_call_history = history
     return history

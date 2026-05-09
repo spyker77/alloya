@@ -74,24 +74,15 @@ class AmocrmClient:
         attempts = DEFAULT_RETRIES if method.upper() == "GET" else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(
-                    timeout=self._timeout,
-                    transport=self._transport,
-                ) as http:
-                    response = await http.request(
-                        method,
-                        url,
-                        params=params,
-                        json=json,
-                        headers=self._headers(),
-                    )
-            except httpx.TimeoutException as exc:
-                last_exc = exc
+                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                    response = await http.request(method, url, params=params, json=json, headers=self._headers())
+            except httpx.TimeoutException as e:
+                last_exc = e
                 logger.warning(f"amocrm_timeout: method={method} path={path} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as exc:
-                last_exc = exc
-                logger.warning(f"amocrm_http_error: method={method} path={path} err={exc}")
+            except httpx.HTTPError as e:
+                last_exc = e
+                logger.warning(f"amocrm_http_error: method={method} path={path} err={e}")
                 continue
 
             return self._handle_response(method, path, response)
@@ -107,8 +98,8 @@ class AmocrmClient:
                 return None
             try:
                 return response.json()
-            except ValueError as exc:
-                raise IntegrationTransientError(f"amoCRM returned non-JSON body: {exc}") from exc
+            except ValueError as e:
+                raise IntegrationTransientError(f"amoCRM returned non-JSON body: {e}") from e
 
         if status in (401, 403):
             raise IntegrationAuthError(f"amoCRM rejected credentials ({status}): {body_text}")
@@ -145,11 +136,7 @@ class AmocrmClient:
 
     async def find_contact_by_query(self, query: str) -> dict[str, Any] | None:
         try:
-            data = await self._request(
-                "GET",
-                "/contacts",
-                params={"query": query, "limit": 1},
-            )
+            data = await self._request("GET", "/contacts", params={"query": query, "limit": 1})
         except IntegrationNotFoundError:
             return None
         # amoCRM returns 204 with empty body when there are no matches.

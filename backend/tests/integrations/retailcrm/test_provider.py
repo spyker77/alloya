@@ -5,28 +5,13 @@ import pytest
 
 from src.enums.integration import IntegrationProviderEnum
 from src.integrations import registry
-from src.integrations.base import (
-    IntegrationAuthError,
-    IntegrationConfigError,
-    IntegrationContext,
-)
+from src.integrations.base import IntegrationAuthError, IntegrationConfigError, IntegrationContext
 from src.integrations.retailcrm import provider as retailcrm_provider
 from src.integrations.retailcrm.client import RetailcrmClient
 
 
 def _ok(payload: dict) -> httpx.Response:
     return httpx.Response(200, json={"success": True, **payload})
-
-
-def _patch_client(monkeypatch, handler):
-    transport = httpx.MockTransport(handler)
-    real_init = RetailcrmClient.__init__
-
-    def _wrapped(self, *args, **kwargs):
-        kwargs["transport"] = transport
-        real_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(RetailcrmClient, "__init__", _wrapped)
 
 
 def _make_context(config: dict | None = None) -> IntegrationContext:
@@ -40,7 +25,7 @@ def _make_context(config: dict | None = None) -> IntegrationContext:
     )
 
 
-async def test_validator_returns_connect_result(monkeypatch):
+async def test_validator_returns_connect_result(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/credentials"):
             return _ok({"siteAccess": "access_full"})
@@ -48,7 +33,7 @@ async def test_validator_returns_connect_result(monkeypatch):
             return _ok({"sites": {"main": {"code": "main", "name": "Main store"}}})
         return _ok({})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(RetailcrmClient, handler)
     result = await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
     assert result.external_account_id == "acme:main"
     assert "Main store" in (result.external_account_name or "")
@@ -56,7 +41,7 @@ async def test_validator_returns_connect_result(monkeypatch):
     assert result.config["site_code"] == "main"
 
 
-async def test_validator_falls_back_to_subdomain_when_no_sites(monkeypatch):
+async def test_validator_falls_back_to_subdomain_when_no_sites(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/credentials"):
             return _ok({})
@@ -64,7 +49,7 @@ async def test_validator_falls_back_to_subdomain_when_no_sites(monkeypatch):
             return _ok({"sites": {}})
         return _ok({})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(RetailcrmClient, handler)
     result = await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
     assert result.external_account_id == "acme:default"
     assert result.external_account_name == "acme"
@@ -77,19 +62,19 @@ async def test_validator_falls_back_to_subdomain_when_no_sites(monkeypatch):
         {"subdomain": "acme", "api_key": ""},
     ],
 )
-async def test_validator_rejects_missing_fields(monkeypatch, credentials):
-    _patch_client(monkeypatch, lambda r: _ok({}))
+async def test_validator_rejects_missing_fields(patch_integration_client, credentials):
+    patch_integration_client(RetailcrmClient, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await retailcrm_provider.validate_credentials(credentials)
 
 
-async def test_validator_propagates_auth_error(monkeypatch):
-    _patch_client(monkeypatch, lambda r: httpx.Response(401, json={}))
+async def test_validator_propagates_auth_error(patch_integration_client):
+    patch_integration_client(RetailcrmClient, lambda r: httpx.Response(401, json={}))
     with pytest.raises(IntegrationAuthError):
         await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
 
 
-async def test_executor_create_order_returns_id(monkeypatch):
+async def test_executor_create_order_returns_id(patch_integration_client):
     captured: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -98,7 +83,7 @@ async def test_executor_create_order_returns_id(monkeypatch):
             return _ok({"id": 5555})
         return _ok({})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(RetailcrmClient, handler)
     output = await retailcrm_provider.execute_tool(
         _make_context(),
         "retailcrm_create_order",
@@ -110,8 +95,7 @@ async def test_executor_create_order_returns_id(monkeypatch):
         },
     )
     assert "5555" in output
-    # Order payload must carry the caller's phone inside the embedded customer.
-    # The body is x-www-form-urlencoded so "+" is encoded as "%2B".
+    # x-www-form-urlencoded body — "+" is encoded as "%2B".
     assert "%2B79991234567" in captured["body"]
     assert "site=main" in captured["body"]
 
@@ -123,17 +107,17 @@ async def test_executor_create_order_returns_id(monkeypatch):
         {"first_name": "Ivan"},  # missing phone
     ],
 )
-async def test_executor_create_order_validates_required_fields(monkeypatch, arguments):
-    _patch_client(monkeypatch, lambda r: _ok({"id": 1}))
+async def test_executor_create_order_validates_required_fields(patch_integration_client, arguments):
+    patch_integration_client(RetailcrmClient, lambda r: _ok({"id": 1}))
     with pytest.raises(IntegrationConfigError):
         await retailcrm_provider.execute_tool(_make_context(), "retailcrm_create_order", arguments)
 
 
-async def test_executor_find_customer_returns_full_name(monkeypatch):
+async def test_executor_find_customer_returns_full_name(patch_integration_client):
     def handler(_request: httpx.Request) -> httpx.Response:
         return _ok({"customers": [{"id": 42, "firstName": "Anna", "lastName": "Karenina"}]})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(RetailcrmClient, handler)
     output = await retailcrm_provider.execute_tool(
         _make_context(),
         "retailcrm_find_customer",
@@ -144,8 +128,8 @@ async def test_executor_find_customer_returns_full_name(monkeypatch):
     assert "42" in output
 
 
-async def test_executor_find_customer_handles_no_match(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok({"customers": []}))
+async def test_executor_find_customer_handles_no_match(patch_integration_client):
+    patch_integration_client(RetailcrmClient, lambda r: _ok({"customers": []}))
     output = await retailcrm_provider.execute_tool(
         _make_context(),
         "retailcrm_find_customer",
@@ -154,19 +138,19 @@ async def test_executor_find_customer_handles_no_match(monkeypatch):
     assert "не найден" in output.lower()
 
 
-async def test_executor_find_customer_requires_phone(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok({"customers": []}))
+async def test_executor_find_customer_requires_phone(patch_integration_client):
+    patch_integration_client(RetailcrmClient, lambda r: _ok({"customers": []}))
     with pytest.raises(IntegrationConfigError):
         await retailcrm_provider.execute_tool(_make_context(), "retailcrm_find_customer", {})
 
 
-async def test_executor_log_call_note_creates_task(monkeypatch):
+async def test_executor_log_call_note_creates_task(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/tasks/create"):
             return _ok({"id": 8888})
         return _ok({"customers": []})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(RetailcrmClient, handler)
     output = await retailcrm_provider.execute_tool(
         _make_context(),
         "retailcrm_log_call_note",
@@ -175,7 +159,7 @@ async def test_executor_log_call_note_creates_task(monkeypatch):
     assert "8888" in output
 
 
-async def test_executor_log_call_note_attaches_to_existing_customer(monkeypatch):
+async def test_executor_log_call_note_attaches_to_existing_customer(patch_integration_client):
     captured: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -186,14 +170,13 @@ async def test_executor_log_call_note_attaches_to_existing_customer(monkeypatch)
             return _ok({"id": 99})
         return _ok({})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(RetailcrmClient, handler)
     await retailcrm_provider.execute_tool(
         _make_context(),
         "retailcrm_log_call_note",
         {"subject": "x", "description": "y", "phone": "+79991234567"},
     )
-    # Customer id 7 must end up inside the task payload's customer reference.
-    # The body is x-www-form-urlencoded JSON, so `"id":7` becomes `%22id%22%3A7`.
+    # x-www-form-urlencoded JSON: `"id":7` → `%22id%22%3A7`.
     assert "%22customer%22" in captured["body"]
     assert "%22id%22%3A7" in captured["body"]
 
@@ -205,14 +188,14 @@ async def test_executor_log_call_note_attaches_to_existing_customer(monkeypatch)
         {"description": "only description"},
     ],
 )
-async def test_executor_log_call_note_validates_required_fields(monkeypatch, arguments):
-    _patch_client(monkeypatch, lambda r: _ok({}))
+async def test_executor_log_call_note_validates_required_fields(patch_integration_client, arguments):
+    patch_integration_client(RetailcrmClient, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await retailcrm_provider.execute_tool(_make_context(), "retailcrm_log_call_note", arguments)
 
 
-async def test_executor_unknown_tool_raises_config_error(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok({}))
+async def test_executor_unknown_tool_raises_config_error(patch_integration_client):
+    patch_integration_client(RetailcrmClient, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await retailcrm_provider.execute_tool(_make_context(), "retailcrm_does_not_exist", {})
 

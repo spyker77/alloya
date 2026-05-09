@@ -17,7 +17,7 @@ class AssistantGuideline(AbstractBase):
     transcript_excerpt: Mapped[str] = mapped_column(Text, nullable=False)
 
     status: Mapped[AssistantGuidelineStatusEnum] = mapped_column(
-        Enum(AssistantGuidelineStatusEnum, native_enum=False),
+        Enum(AssistantGuidelineStatusEnum, native_enum=False, length=64),
         nullable=False,
         default=AssistantGuidelineStatusEnum.ACTIVE,
         index=True,
@@ -36,6 +36,7 @@ class AssistantGuideline(AbstractBase):
     source_call_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("calls.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
 
     assistant: Mapped["Assistant"] = relationship("Assistant", back_populates="guidelines", lazy="raise")

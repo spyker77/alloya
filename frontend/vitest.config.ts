@@ -11,7 +11,13 @@ export default defineConfig({
 			provider: 'v8',
 			reporter: ['text', 'json', 'html', 'cobertura'],
 			include: ['src/lib/**/*.{js,ts}'],
-			exclude: ['src/lib/components/**/*.svelte']
+			exclude: ['src/lib/components/**/*.svelte', 'src/lib/api/generated/**'],
+			thresholds: {
+				statements: 80,
+				branches: 80,
+				functions: 80,
+				lines: 80
+			}
 		}
 	}
 });

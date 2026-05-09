@@ -14,13 +14,13 @@ class Workspace(AbstractBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
     country_code: Mapped[CountryCodeEnum] = mapped_column(
-        Enum(CountryCodeEnum, native_enum=False),
+        Enum(CountryCodeEnum, native_enum=False, length=64),
         nullable=False,
         default=CountryCodeEnum.RU,
         server_default=CountryCodeEnum.RU.value,
     )
     billing_currency: Mapped[CurrencyEnum] = mapped_column(
-        Enum(CurrencyEnum, native_enum=False),
+        Enum(CurrencyEnum, native_enum=False, length=64),
         nullable=False,
         default=CurrencyEnum.RUB,
     )
@@ -120,7 +120,7 @@ class WorkspaceInvite(AbstractBase):
 
     code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
     role: Mapped[WorkspaceRoleEnum] = mapped_column(
-        Enum(WorkspaceRoleEnum, native_enum=False),
+        Enum(WorkspaceRoleEnum, native_enum=False, length=64),
         nullable=False,
         default=WorkspaceRoleEnum.MEMBER,
     )
@@ -136,6 +136,7 @@ class WorkspaceInvite(AbstractBase):
     created_by_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="invites", lazy="raise")

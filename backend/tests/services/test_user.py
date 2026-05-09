@@ -3,9 +3,10 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from src.enums.common import WorkspaceRoleEnum
+from src.models.user import User
 from src.models.workspace import Workspace
 from src.schemas.user import UserUpdate
 from src.services.email import send_password_reset_email
@@ -192,10 +193,6 @@ async def test_list_users(db_session, create_test_user):
 
 
 async def test_list_users_pagination(db_session, create_test_user):
-    from sqlalchemy import delete
-
-    from src.models.user import User
-
     await db_session.execute(delete(User))
     await db_session.flush()
 
@@ -535,6 +532,6 @@ async def test_send_password_reset_email_uses_correct_template():
     mock_send.assert_called_once()
     call_kwargs = mock_send.call_args.kwargs
     assert call_kwargs["to"] == "user@example.com"
-    assert call_kwargs["subject"] == "Сброс пароля аллоя"
+    assert call_kwargs["subject"] == "Сброс пароля · аллоя"
     assert "https://alloya.ru/password/reset?token=abc123" in call_kwargs["html"]
     assert "30" in call_kwargs["html"]  # expires_in_minutes

@@ -2,7 +2,7 @@ import time
 
 from pydantic import BaseModel, Field
 
-_MIN_FILL_TIME_MS = 2_000
+MIN_FILL_TIME_MS = 2_000
 
 
 class BotTrapFields(BaseModel):
@@ -15,6 +15,6 @@ def looks_like_bot(payload: BotTrapFields) -> str | None:
         return "honeypot"
     if payload.rendered_at_ms is not None:
         elapsed_ms = int(time.time() * 1000) - payload.rendered_at_ms
-        if 0 <= elapsed_ms < _MIN_FILL_TIME_MS:
+        if 0 <= elapsed_ms < MIN_FILL_TIME_MS:
             return "timing"
     return None

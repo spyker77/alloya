@@ -86,11 +86,7 @@ async def get_assistant_leaderboard(
 
 
 @router.get("/{assistant_id}")
-async def get_assistant(
-    assistant_id: UUID,
-    user: WorkspaceUser,
-    assistant_service: AssistantSvc,
-) -> AssistantResponse:
+async def get_assistant(assistant_id: UUID, user: WorkspaceUser, assistant_service: AssistantSvc) -> AssistantResponse:
     """Возвращает конфигурацию ассистента и подписанный URL его аватара."""
     assistant = await assistant_service.get_assistant_by_id(assistant_id, user.workspace_id)
     if not assistant:
@@ -180,7 +176,7 @@ async def upload_avatar(
         )
 
     data = await file.read()
-    if len(data) == 0:
+    if not data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Файл пуст")
     if len(data) > MAX_AVATAR_SIZE:
         raise HTTPException(
@@ -196,12 +192,12 @@ async def upload_avatar(
 
     try:
         assistant = await assistant_service.set_avatar(assistant_id, user.workspace_id, data, content_type)
-    except ValueError as exc:
+    except ValueError as e:
         # Corrupt/truncated/wrong-mime upload.
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Загруженный файл не является валидным изображением",
-        ) from exc
+        ) from e
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await _build_response(assistant)
@@ -221,11 +217,7 @@ async def delete_avatar(
 
 
 @router.delete("/{assistant_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_assistant(
-    assistant_id: UUID,
-    user: WorkspaceAdmin,
-    assistant_service: AssistantSvc,
-):
+async def delete_assistant(assistant_id: UUID, user: WorkspaceAdmin, assistant_service: AssistantSvc):
     """Удаляет ассистента. Связанные номера автоматически отвязываются; исторические звонки сохраняются."""
     deleted = await assistant_service.delete_assistant(assistant_id, user.workspace_id)
     if not deleted:

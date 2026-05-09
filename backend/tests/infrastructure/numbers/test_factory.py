@@ -30,7 +30,7 @@ def test_unsupported_country_message_is_actionable():
 
 def test_longest_prefix_wins(monkeypatch):
     sentinel_class = type("SentinelManager", (), {})
-    monkeypatch.setitem(factory._COUNTRY_BYOC, "+7-7", lambda: sentinel_class())
+    monkeypatch.setitem(factory.COUNTRY_BYOC, "+7-7", lambda: sentinel_class())
 
     assert isinstance(factory.get_number_manager("+74951234567"), VoximplantNumberManager)
     assert isinstance(factory.get_number_manager("+7-77011234567"), sentinel_class)
@@ -42,7 +42,7 @@ def test_rental_manager_routes_supported_countries(country_code):
 
 
 def test_rental_manager_rejects_unsupported_country():
-    with pytest.raises(UnsupportedCountryError) as exc:
+    with pytest.raises(UnsupportedCountryError) as e:
         factory.get_rental_manager("US")
-    assert "US" in str(exc.value)
-    assert "factory.py" in str(exc.value)
+    assert "US" in str(e.value)
+    assert "factory.py" in str(e.value)

@@ -153,19 +153,15 @@ async def _run_log_call_note(client: Bitrix24Client, args: dict[str, Any]) -> st
     return f"Заметка о звонке записана в Bitrix24. id={activity_id}."
 
 
-_TOOL_HANDLERS = {
+TOOL_HANDLERS = {
     CREATE_LEAD.name: _run_create_lead,
     FIND_CONTACT.name: _run_find_contact,
     LOG_CALL_NOTE.name: _run_log_call_note,
 }
 
 
-async def execute_tool(
-    context: IntegrationContext,
-    tool_name: str,
-    arguments: dict[str, Any],
-) -> str:
-    handler = _TOOL_HANDLERS.get(tool_name)
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+    handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown Bitrix24 tool: {tool_name}")
     client = _build_client(context)

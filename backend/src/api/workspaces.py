@@ -24,10 +24,7 @@ router = APIRouter(prefix="/workspace", tags=["workspace"])
 
 
 @router.get("")
-async def get_current_workspace(
-    user: WorkspaceUser,
-    workspace_service: WorkspaceSvc,
-) -> WorkspaceResponse:
+async def get_current_workspace(user: WorkspaceUser, workspace_service: WorkspaceSvc) -> WorkspaceResponse:
     """Возвращает данные рабочего пространства текущего пользователя."""
     workspace = await workspace_service.get_workspace_by_id(user.workspace_id)
     if not workspace:
@@ -49,10 +46,7 @@ async def update_workspace(
 
 
 @router.get("/members")
-async def list_workspace_members(
-    user: WorkspaceUser,
-    workspace_service: WorkspaceSvc,
-) -> list[WorkspaceMemberResponse]:
+async def list_workspace_members(user: WorkspaceUser, workspace_service: WorkspaceSvc) -> list[WorkspaceMemberResponse]:
     """Возвращает список участников рабочего пространства с их ролями."""
     return await workspace_service.list_workspace_users(user.workspace_id)
 
@@ -142,10 +136,7 @@ async def create_invite(
 
 
 @router.get("/invites")
-async def list_invites(
-    user: WorkspaceAdmin,
-    workspace_service: WorkspaceSvc,
-) -> list[InviteResponse]:
+async def list_invites(user: WorkspaceAdmin, workspace_service: WorkspaceSvc) -> list[InviteResponse]:
     """Возвращает все активные приглашения рабочего пространства."""
     return await workspace_service.list_invites(user.workspace_id)
 
@@ -190,10 +181,7 @@ async def join_workspace(
 
 
 @router.post("/leave", status_code=status.HTTP_204_NO_CONTENT)
-async def leave_workspace(
-    user: WorkspaceUser,
-    workspace_service: WorkspaceSvc,
-):
+async def leave_workspace(user: WorkspaceUser, workspace_service: WorkspaceSvc):
     """
     Выход текущего пользователя из рабочего пространства. Единственный владелец
     не может выйти — сначала передайте права другому участнику.
@@ -233,10 +221,7 @@ async def upsert_legal_entity_profile(
 
 
 @router.post("/request-invoice")
-async def request_invoice(
-    user: WorkspaceOwner,
-    workspace_service: WorkspaceSvc,
-) -> LegalEntityProfileResponse:
+async def request_invoice(user: WorkspaceOwner, workspace_service: WorkspaceSvc) -> LegalEntityProfileResponse:
     """
     Запрашивает выставление счёта по безналу. Требует заполненных реквизитов
     юр. лица. Счёт формируется менеджером вручную после запроса.

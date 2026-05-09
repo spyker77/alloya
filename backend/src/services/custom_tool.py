@@ -13,6 +13,7 @@ from src.schemas.tool import CustomToolDefinition, ToolExecutionRequest, ToolSer
 from src.utils.time_utils import utcnow, utcnow_iso
 
 logger = logging.getLogger(__name__)
+
 TOOL_EXECUTION_MAX_RETRIES = 2  # fewer retries than webhooks since this is real-time
 TOOL_DEFAULT_TIMEOUT = 10.0
 TOOL_MIN_WAIT = 0.5
@@ -98,13 +99,8 @@ class CustomToolService:
                 ):
                     with attempt:
                         attempts = attempt.retry_state.attempt_number
-                        logger.debug(f"Tool {tool_name} execution attempt {attempts} for call {call_id}")
 
-                        response = await client.post(
-                            server.url,
-                            json=payload_dict,
-                            headers=headers,
-                        )
+                        response = await client.post(server.url, json=payload_dict, headers=headers)
                         last_status_code = response.status_code
 
                         latency_ms = (utcnow() - start_time).total_seconds() * 1000

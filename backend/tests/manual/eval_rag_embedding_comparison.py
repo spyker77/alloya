@@ -357,8 +357,8 @@ async def fetch_pricing(client: AsyncOpenAI) -> dict[str, dict[str, float]]:
             for m in models
             if "pricing" in m and "id" in m
         }
-    except Exception as exc:
-        print(f"  ⚠️  Pricing fetch failed ({exc}); cost columns will show N/A.")
+    except Exception as e:
+        print(f"  ⚠️  Pricing fetch failed ({e}); cost columns will show N/A.")
         return {}
 
 

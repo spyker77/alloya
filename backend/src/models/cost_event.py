@@ -16,7 +16,7 @@ class CostEvent(AbstractBase):
     category: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     amount: Mapped[float] = mapped_column(Float, nullable=False)
     currency: Mapped[CurrencyEnum] = mapped_column(
-        Enum(CurrencyEnum, native_enum=False),
+        Enum(CurrencyEnum, native_enum=False, length=64),
         nullable=False,
         default=CurrencyEnum.RUB,
     )

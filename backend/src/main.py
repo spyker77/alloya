@@ -49,6 +49,7 @@ from src.services.plan_catalog import reconcile_plan_catalog
 from src.taskiq import broker
 
 setup_logging()
+
 logger = logging.getLogger(__name__)
 
 shutdown_event = asyncio.Event()

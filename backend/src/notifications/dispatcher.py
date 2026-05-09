@@ -5,10 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.notification import (
-    NotificationChannelKindEnum,
-    NotificationChannelStatusEnum,
-)
+from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum
 from src.models.user_notification_channel import UserNotificationChannel
 from src.notifications.base import NotificationError, NotificationPayload
 from src.notifications.registry import CHANNELS
@@ -22,8 +19,6 @@ async def dispatch_to_user(
     payload: NotificationPayload,
     only_kinds: Iterable[NotificationChannelKindEnum] | None = None,
 ) -> dict[NotificationChannelKindEnum, bool]:
-    # Each channel runs independently; a Telegram outage mustn't block the email delivery.
-    # Exceptions are logged, not propagated.
     stmt = select(UserNotificationChannel).where(
         UserNotificationChannel.user_id == user_id,
         UserNotificationChannel.status == NotificationChannelStatusEnum.ACTIVE,
@@ -44,15 +39,15 @@ async def dispatch_to_user(
             continue
         try:
             ok = await spec.sender(row.destination, payload)
-        except NotificationError as exc:
+        except NotificationError as e:
             logger.warning(
-                f"notification_dispatch_failed: kind={row.kind.value} user={user_id} err={exc}",
+                f"notification_dispatch_failed: kind={row.kind.value} user={user_id} err={e}",
             )
             results[row.kind] = False
             continue
-        except Exception as exc:
+        except Exception as e:
             logger.exception(
-                f"notification_dispatch_unexpected_error: kind={row.kind.value} user={user_id} err={exc}",
+                f"notification_dispatch_unexpected_error: kind={row.kind.value} user={user_id} err={e}",
             )
             results[row.kind] = False
             continue

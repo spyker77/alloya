@@ -169,19 +169,15 @@ async def _run_log_call_note(client: RetailcrmClient, context: IntegrationContex
     return f"Заметка о звонке записана в retailCRM. id={task_id}."
 
 
-_TOOL_HANDLERS = {
+TOOL_HANDLERS = {
     CREATE_ORDER.name: _run_create_order,
     FIND_CUSTOMER.name: _run_find_customer,
     LOG_CALL_NOTE.name: _run_log_call_note,
 }
 
 
-async def execute_tool(
-    context: IntegrationContext,
-    tool_name: str,
-    arguments: dict[str, Any],
-) -> str:
-    handler = _TOOL_HANDLERS.get(tool_name)
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+    handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown retailCRM tool: {tool_name}")
     client = _build_client(context)

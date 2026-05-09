@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, select
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
-from src.infrastructure.numbers.voximplant_rental_manager import _MINOR_UNITS_PER_MAJOR, _major_to_minor
+from src.infrastructure.numbers.voximplant_rental_manager import MINOR_UNITS_PER_MAJOR, _major_to_minor
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.services.billing import (
@@ -457,7 +457,7 @@ def test_major_to_minor_uses_consistent_100x_ratio(major, expected_minor):
 
 
 def test_minor_units_per_major_is_documented_value():
-    assert _MINOR_UNITS_PER_MAJOR == 100
+    assert MINOR_UNITS_PER_MAJOR == 100
 
 
 @pytest.mark.parametrize(

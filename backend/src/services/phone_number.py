@@ -54,7 +54,6 @@ class PhoneNumberService:
     def __init__(
         self,
         db: AsyncSession,
-        *,
         number_manager_factory: type | None = None,
         rental_manager_factory: type | None = None,
         crypto: IntegrationCrypto | None = None,
@@ -332,7 +331,7 @@ class PhoneNumberService:
     def _resolve_rental_manager(self, country_code: str) -> RentablePhoneNumberManager:
         return self._rental_manager_factory(country_code)
 
-    async def _mark_failed(self, phone: PhoneNumber, *, reason: str) -> None:
+    async def _mark_failed(self, phone: PhoneNumber, reason: str) -> None:
         phone.status = PhoneNumberStatusEnum.FAILED
         phone.last_test_at = utcnow()
         phone.last_test_result = {"succeeded": False, "reason": reason}
@@ -360,11 +359,7 @@ class PhoneNumberService:
         await _cache_store_regions(cache_key, regions)
         return regions
 
-    async def rent_phone_number(
-        self,
-        data: PhoneNumberRentalRequest,
-        workspace_id: UUID,
-    ) -> PhoneNumber:
+    async def rent_phone_number(self, data: PhoneNumberRentalRequest, workspace_id: UUID) -> PhoneNumber:
         return await self._attach_and_bill_voximplant_number(
             workspace_id=workspace_id,
             country_code=data.country_code,
@@ -377,11 +372,7 @@ class PhoneNumberService:
             marketed_number=None,
         )
 
-    async def attach_byoc_forwarding(
-        self,
-        data: ByocForwardingCreate,
-        workspace_id: UUID,
-    ) -> PhoneNumber:
+    async def attach_byoc_forwarding(self, data: ByocForwardingCreate, workspace_id: UUID) -> PhoneNumber:
         return await self._attach_and_bill_voximplant_number(
             workspace_id=workspace_id,
             country_code=data.country_code,
@@ -396,7 +387,6 @@ class PhoneNumberService:
 
     async def _attach_and_bill_voximplant_number(
         self,
-        *,
         workspace_id: UUID,
         country_code: str,
         category_name: str,
@@ -667,7 +657,7 @@ class PhoneNumberService:
         return len(released_phones)
 
 
-_CATALOG_TTL_SECONDS = 3600
+CATALOG_TTL_SECONDS = 3600
 
 
 async def _cache_load_catalog(key: str) -> RentalCatalog | None:
@@ -694,7 +684,7 @@ async def _cache_store_catalog(key: str, catalog: RentalCatalog) -> None:
     try:
         payload = orjson.dumps(asdict(catalog))
         async with redis_context() as redis:
-            await redis.set(key, payload, ex=_CATALOG_TTL_SECONDS)
+            await redis.set(key, payload, ex=CATALOG_TTL_SECONDS)
     except Exception as e:
         logger.warning(f"Catalog cache write failed ({e}); continuing without cache")
 
@@ -720,7 +710,7 @@ async def _cache_store_regions(key: str, regions: list) -> None:
     try:
         payload = orjson.dumps([asdict(r) for r in regions])
         async with redis_context() as redis:
-            await redis.set(key, payload, ex=_CATALOG_TTL_SECONDS)
+            await redis.set(key, payload, ex=CATALOG_TTL_SECONDS)
     except Exception as e:
         logger.warning(f"Regions cache write failed ({e}); continuing without cache")
 

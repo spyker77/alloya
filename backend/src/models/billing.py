@@ -29,7 +29,7 @@ class BillingPlan(AbstractBase):
     monthly_price: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     yearly_price: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     currency: Mapped[CurrencyEnum] = mapped_column(
-        Enum(CurrencyEnum, native_enum=False), nullable=False, default=CurrencyEnum.RUB
+        Enum(CurrencyEnum, native_enum=False, length=64), nullable=False, default=CurrencyEnum.RUB
     )
 
     included_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -45,18 +45,18 @@ class Subscription(AbstractBase):
     __tablename__ = "subscriptions"
 
     status: Mapped[SubscriptionStatusEnum] = mapped_column(
-        Enum(SubscriptionStatusEnum, native_enum=False),
+        Enum(SubscriptionStatusEnum, native_enum=False, length=64),
         nullable=False,
         default=SubscriptionStatusEnum.TRIALING,
         index=True,
     )
     payment_provider: Mapped[PaymentProviderEnum | None] = mapped_column(
-        Enum(PaymentProviderEnum, native_enum=False), nullable=True
+        Enum(PaymentProviderEnum, native_enum=False, length=64), nullable=True
     )
 
     billing_anchor_day: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     billing_interval: Mapped[BillingIntervalEnum] = mapped_column(
-        Enum(BillingIntervalEnum, native_enum=False),
+        Enum(BillingIntervalEnum, native_enum=False, length=64),
         nullable=False,
         default=BillingIntervalEnum.MONTHLY,
     )
@@ -72,7 +72,7 @@ class Subscription(AbstractBase):
 
     # Proration credit in minor units (kopecks for RUB, kapejka for BYN, tiyn for KZT). Accumulates on plan downgrades; applied at renewal.
     credit_balance: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    period_debit_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    period_debit_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # Optional spend ceiling in minor units (workspace billing currency): admit blocks once period-to-date debit total crosses it.
     spend_cap: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -104,7 +104,7 @@ class PaymentMethod(AbstractBase):
     __tablename__ = "payment_methods"
 
     payment_provider: Mapped[PaymentProviderEnum] = mapped_column(
-        Enum(PaymentProviderEnum, native_enum=False), nullable=False
+        Enum(PaymentProviderEnum, native_enum=False, length=64), nullable=False
     )
     # key_version lets us rotate Fernet without re-encrypting.
     provider_token_encrypted: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
@@ -139,9 +139,9 @@ class Payment(AbstractBase):
     )
 
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
-    currency: Mapped[CurrencyEnum] = mapped_column(Enum(CurrencyEnum, native_enum=False), nullable=False)
+    currency: Mapped[CurrencyEnum] = mapped_column(Enum(CurrencyEnum, native_enum=False, length=64), nullable=False)
     status: Mapped[PaymentStatusEnum] = mapped_column(
-        Enum(PaymentStatusEnum, native_enum=False),
+        Enum(PaymentStatusEnum, native_enum=False, length=64),
         nullable=False,
         default=PaymentStatusEnum.PENDING,
         index=True,
@@ -152,11 +152,11 @@ class Payment(AbstractBase):
         ForeignKey("billing_plans.id", ondelete="SET NULL"), nullable=True, index=True
     )
     billing_interval: Mapped[BillingIntervalEnum | None] = mapped_column(
-        Enum(BillingIntervalEnum, native_enum=False), nullable=True
+        Enum(BillingIntervalEnum, native_enum=False, length=64), nullable=True
     )
 
     payment_provider: Mapped[PaymentProviderEnum] = mapped_column(
-        Enum(PaymentProviderEnum, native_enum=False), nullable=False
+        Enum(PaymentProviderEnum, native_enum=False, length=64), nullable=False
     )
     provider_transaction_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     provider_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
@@ -189,11 +189,11 @@ class Invoice(AbstractBase):
     credit_applied: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     currency: Mapped[CurrencyEnum] = mapped_column(
-        Enum(CurrencyEnum, native_enum=False), nullable=False, default=CurrencyEnum.RUB
+        Enum(CurrencyEnum, native_enum=False, length=64), nullable=False, default=CurrencyEnum.RUB
     )
 
     status: Mapped[InvoiceStatusEnum] = mapped_column(
-        Enum(InvoiceStatusEnum, native_enum=False), nullable=False, index=True
+        Enum(InvoiceStatusEnum, native_enum=False, length=64), nullable=False, index=True
     )
     issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -215,7 +215,7 @@ class Invoice(AbstractBase):
 class LegalEntityProfile(AbstractBase):
     __tablename__ = "legal_entity_profiles"
 
-    legal_form: Mapped[LegalFormEnum] = mapped_column(Enum(LegalFormEnum, native_enum=False), nullable=False)
+    legal_form: Mapped[LegalFormEnum] = mapped_column(Enum(LegalFormEnum, native_enum=False, length=64), nullable=False)
     entity_name: Mapped[str] = mapped_column(String(500), nullable=False)
     inn: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
     kpp: Mapped[str | None] = mapped_column(String(9), nullable=True)
@@ -227,7 +227,7 @@ class LegalEntityProfile(AbstractBase):
     contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     status: Mapped[LegalEntityProfileStatusEnum] = mapped_column(
-        Enum(LegalEntityProfileStatusEnum, native_enum=False),
+        Enum(LegalEntityProfileStatusEnum, native_enum=False, length=64),
         nullable=False,
         default=LegalEntityProfileStatusEnum.DRAFT,
         index=True,

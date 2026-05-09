@@ -60,9 +60,6 @@ async def _run_with_disconnect_detection(forward_coro, websocket: WebSocket) -> 
 
     # Forward task raised a non-disconnect exception — propagate it.
     if forward_task in done:
-        # Capture the exception object in a local so the narrowing sticks for the
-        # ``raise``; two separate ``.exception()`` calls each return ``BaseException | None``
-        # independently, which isn't a narrowing pyright/mypy can carry across.
         exc = forward_task.exception()
         if exc is not None:
             raise exc
@@ -195,7 +192,6 @@ async def _websocket_message_loop(websocket: WebSocket, user: User) -> None:
     while True:
         try:
             data = await websocket.receive_json()
-            logger.debug(f"Received message from user {user.id}: {data}")
 
             msg_type = data.get("type")
             if msg_type == "ping":
@@ -217,8 +213,8 @@ async def _websocket_message_loop(websocket: WebSocket, user: User) -> None:
                     )
         except WebSocketDisconnect:
             raise
-        except Exception:
-            logger.debug("Error in WebSocket message loop")
+        except Exception as e:
+            logger.warning(f"Live monitoring WS message loop dropped for user {user.id}: {e}")
             break
 
 
@@ -303,7 +299,8 @@ async def _forward_demo_events(pubsub, call_id: str, websocket: WebSocket) -> No
 
         try:
             event = orjson.loads(message["data"])
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Malformed pubsub event on demo channel: {e}")
             continue
 
         if event.get("call_id") != call_id:

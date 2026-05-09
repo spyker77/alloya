@@ -3,15 +3,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from src.enums.telephony import (
-    PhoneNumberSourceEnum,
-    PhoneNumberStatusEnum,
-    SipTransportEnum,
-    TelephonyProviderEnum,
-)
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum, TelephonyProviderEnum
 from src.schemas.dial import E164_PATTERN
 
-_SIP_URI_PATTERN = r"^sips?:[A-Za-z0-9._\-]+(:\d{1,5})?$"
+SIP_URI_PATTERN = r"^sips?:[A-Za-z0-9._\-]+(:\d{1,5})?$"
 
 
 class PhoneCapabilities(BaseModel):
@@ -31,7 +26,7 @@ class ByocSipCreate(BaseModel):
         ...,
         min_length=5,
         max_length=255,
-        pattern=_SIP_URI_PATTERN,
+        pattern=SIP_URI_PATTERN,
         description='SIP server URI, e.g. "sip:trunk.mts.ru:5060"',
     )
     sip_transport: SipTransportEnum = Field(

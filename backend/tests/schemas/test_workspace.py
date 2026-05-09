@@ -239,7 +239,7 @@ def test_workspace_response_serialises_country_code():
 
 
 def test_workspace_response_rejects_unsupported_country_code():
-    with pytest.raises(ValidationError) as exc:
+    with pytest.raises(ValidationError) as e:
         WorkspaceResponse(
             id="00000000-0000-0000-0000-000000000001",
             name="x",
@@ -249,4 +249,4 @@ def test_workspace_response_rejects_unsupported_country_code():
             created_at="2026-04-28T00:00:00Z",
             updated_at="2026-04-28T00:00:00Z",
         )
-    assert "country_code" in str(exc.value)
+    assert "country_code" in str(e.value)

@@ -29,6 +29,7 @@ from src.services.custom_tool import CustomToolService, ToolExecutionResult, get
 from src.services.knowledge import KnowledgeService
 
 logger = logging.getLogger(__name__)
+
 ToolFormat = Literal["realtime", "chat"]
 
 
@@ -114,8 +115,8 @@ class ToolDispatcher:
                     stmt = stmt.where(IntegrationConnection.id.in_(allowlist))
                 result = await db.execute(stmt.distinct())
                 providers = [row[0] for row in result.all()]
-        except Exception as exc:
-            logger.warning(f"Session {self.ctx.session_id} - integration tool lookup failed: {exc}")
+        except Exception as e:
+            logger.warning(f"Session {self.ctx.session_id} - integration tool lookup failed: {e}")
             return []
 
         tool_defs = []
@@ -126,11 +127,7 @@ class ToolDispatcher:
             tool_defs.extend(spec.tools)
         return tool_defs
 
-    async def execute_integration_tool(
-        self,
-        tool_name: str,
-        arguments: dict,
-    ) -> str | None:
+    async def execute_integration_tool(self, tool_name: str, arguments: dict) -> str | None:
         # Returns None when no provider owns tool_name so the caller can
         # fall through to custom-tool handling.
         if integration_registry.find_by_tool_name(tool_name) is None:
@@ -145,8 +142,8 @@ class ToolDispatcher:
                     arguments=arguments,
                     enabled_connection_ids=config.enabled_integration_connection_ids,
                 )
-        except Exception as exc:
-            logger.exception(f"Session {self.ctx.session_id} - integration tool '{tool_name}' crashed: {exc}")
+        except Exception as e:
+            logger.exception(f"Session {self.ctx.session_id} - integration tool '{tool_name}' crashed: {e}")
             return "Не удалось обратиться к внешней системе. Попробуйте чуть позже."
 
     async def check_knowledge(self) -> bool:

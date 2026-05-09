@@ -9,11 +9,7 @@ from fastapi import Depends
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.billing import (
-    TRIAL_PLAN_SLUG,
-    BillingIntervalEnum,
-    SubscriptionStatusEnum,
-)
+from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, SubscriptionStatusEnum
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum
 from src.infrastructure.db import get_db
@@ -28,8 +24,11 @@ from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
 RESET_TOKEN_TTL = 30 * 60  # 30 minutes
 RESET_TOKEN_PREFIX = "password_reset:"
+
+DUMMY_PASSWORD_HASH = get_password_hash(secrets.token_urlsafe(32))
 
 
 @dataclass(frozen=True)
@@ -148,6 +147,9 @@ class UserService:
     async def authenticate_user(self, email: str, password: str) -> User | None:
         user = await self.get_user_by_email(email)
         if not user:
+            # Run a throwaway verify to equalize timing with the user-exists path,
+            # so an attacker can't distinguish registered emails by response time.
+            verify_password(password, DUMMY_PASSWORD_HASH)
             return None
 
         if not verify_password(password, user.password_hash):

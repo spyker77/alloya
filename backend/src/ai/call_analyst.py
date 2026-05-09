@@ -12,6 +12,7 @@ from src.handlers.call_helpers.messages import MessageInput
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
 SENTIMENT_TIMEOUT = 30.0
 
 
@@ -67,12 +68,13 @@ async def classify_call_outcome(
     messages: list[MessageInput],
     answered_by: str | None,
     end_reason: str | None,
+    system_prompt: str,
 ) -> ClassificationResult | None:
     # LLM path with ≥2 conversation messages, rule-based metadata fallback otherwise.
     conversation = _get_conversation_messages(messages)
 
     if len(conversation) >= 2:
-        result = await _classify_with_llm(conversation)
+        result = await _classify_with_llm(conversation, system_prompt)
         if result:
             return result
 
@@ -88,14 +90,12 @@ async def classify_call_outcome(
     )
 
 
-async def _classify_with_llm(conversation: list[MessageInput]) -> ClassificationResult | None:
+async def _classify_with_llm(conversation: list[MessageInput], system_prompt: str) -> ClassificationResult | None:
     try:
         transcript = _format_transcript(conversation)
-        deps = OutcomeDeps(current_time=utcnow())
-        result = await asyncio.wait_for(
-            outcome_agent.run(f"Классифицируй итог этого звонка:\n\n{transcript}", deps=deps),
-            timeout=ANALYSIS.OUTCOME_TIMEOUT,
-        )
+        deps = OutcomeDeps(current_time=utcnow(), system_prompt=system_prompt)
+        async with asyncio.timeout(ANALYSIS.OUTCOME_TIMEOUT):
+            result = await outcome_agent.run(f"Классифицируй итог этого звонка:\n\n{transcript}", deps=deps)
         logger.info(
             f"LLM outcome classification: {result.output.outcome.value} "
             f"(confidence={result.output.confidence:.2f}) — {result.output.summary}"
@@ -116,10 +116,8 @@ async def analyze_sentiment(messages: list[MessageInput]) -> SentimentAnalysisRe
 
     try:
         transcript = _format_transcript(conversation)
-        result = await asyncio.wait_for(
-            sentiment_agent.run(f"Проанализируй тональность этого звонка:\n\n{transcript}"),
-            timeout=SENTIMENT_TIMEOUT,
-        )
+        async with asyncio.timeout(SENTIMENT_TIMEOUT):
+            result = await sentiment_agent.run(f"Проанализируй тональность этого звонка:\n\n{transcript}")
         logger.info(f"Sentiment analysis: {result.output.sentiment.value}, score={result.output.sentiment_score:.2f}")
         return SentimentAnalysisResult(result=result.output, usage=result.usage())
     except TimeoutError:

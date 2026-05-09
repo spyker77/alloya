@@ -20,6 +20,7 @@ from src.handlers.call_helpers.state import HangupMode
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.infrastructure.db import db_context
 from src.models.call import Call
+from src.taskiq.tasks.email import send_notification_email_task
 from src.utils.time_utils import from_iso, utcnow
 
 logger = logging.getLogger(__name__)
@@ -49,8 +50,6 @@ class CallToolsExecutor:
         try:
             name = item.get("name") or (item.get("function") or {}).get("name")
             args_raw = item.get("arguments")
-
-            logger.debug(f"Call {self.handler.call_id} - Handling tool call: {name}")
 
             if isinstance(args_raw, str):
                 try:
@@ -293,8 +292,6 @@ class CallToolsExecutor:
     async def _handle_send_notification_email(self, to: str, subject: str, body: str) -> str:
         # Non-blocking: enqueues via TaskIQ so the caller experiences no silence during delivery.
         try:
-            from src.taskiq.tasks.email import send_notification_email_task
-
             await send_notification_email_task.kiq(to, subject, body)
             logger.info(f"Call {self.handler.call_id} - Notification email queued for {to}")
             return f"Письмо скоро будет отправлено на {to}."

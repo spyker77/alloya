@@ -5,7 +5,8 @@
 	import { auth } from '$lib/stores/auth.svelte';
 	import { getMyProfile, joinWorkspace } from '$lib/api/generated';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
+	import { EmailInput } from '$lib/components/ui/email-input';
+	import { PasswordInput } from '$lib/components/ui/password-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Alert } from '$lib/components/ui/alert';
@@ -73,38 +74,45 @@
 		{/if}
 
 		{#if login.error}
-			<Alert variant="error">{login.error}</Alert>
+			<Alert variant="error" id="login-error">{login.error}</Alert>
 		{/if}
 
 		<div class="space-y-2">
 			<Label for="email" class="text-foreground/70">{m.auth_email()}</Label>
-			<Input
+			<EmailInput
 				id="email"
-				type="email"
+				autocomplete="email webauthn"
+				enterkeyhint="next"
+				autofocus
 				placeholder={m.auth_emailplaceholder()}
 				bind:value={email}
 				required
 				disabled={login.isLoading}
+				aria-invalid={login.error ? true : undefined}
+				aria-describedby={login.error ? 'login-error' : undefined}
 				class="focus-visible:border-primary focus-visible:ring-primary/30 border-input bg-background/50 text-foreground placeholder:text-muted-foreground"
 			/>
 		</div>
 
 		<div class="space-y-2">
-			<div class="flex items-center justify-between">
-				<Label for="password" class="text-foreground/70">{m.auth_password()}</Label>
-				<a href="/password/forgot" class="text-primary text-sm font-medium transition-colors hover:brightness-125"
-					>{m.auth_forgotpassword()}</a
-				>
-			</div>
-			<Input
+			<Label for="password" class="text-foreground/70">{m.auth_password()}</Label>
+			<PasswordInput
 				id="password"
-				type="password"
+				autocomplete="current-password"
+				enterkeyhint="done"
 				placeholder="••••••••"
 				bind:value={password}
 				required
 				disabled={login.isLoading}
+				aria-invalid={login.error ? true : undefined}
+				aria-describedby={login.error ? 'login-error' : undefined}
 				class="focus-visible:border-primary focus-visible:ring-primary/30 border-input bg-background/50 text-foreground placeholder:text-muted-foreground"
 			/>
+			<div class="flex justify-end">
+				<a href="/password/forgot" class="text-primary text-sm font-medium transition-colors hover:brightness-125">
+					{m.auth_forgotpassword()}
+				</a>
+			</div>
 		</div>
 	</CardContent>
 

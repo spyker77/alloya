@@ -17,7 +17,7 @@ class WebsitePage(AbstractBase):
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_locked: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[KnowledgeDocumentStatusEnum] = mapped_column(
-        Enum(KnowledgeDocumentStatusEnum, native_enum=False),
+        Enum(KnowledgeDocumentStatusEnum, native_enum=False, length=64),
         default=KnowledgeDocumentStatusEnum.PROCESSING,
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -294,7 +294,7 @@ async def test_send_erasure_confirmation_email_task(return_value, side_effect, e
 
 
 async def test_send_notification_email_task_success():
-    with patch("src.infrastructure.email.send_email", new=AsyncMock(return_value=True)) as mock_send:
+    with patch("src.taskiq.tasks.email.send_email", new=AsyncMock(return_value=True)) as mock_send:
         result = await send_notification_email_task(
             "client@example.com",
             "Подтверждение записи",
@@ -312,7 +312,7 @@ async def test_send_notification_email_task_success():
 
 
 async def test_send_notification_email_task_delivery_failed():
-    with patch("src.infrastructure.email.send_email", new=AsyncMock(return_value=False)):
+    with patch("src.taskiq.tasks.email.send_email", new=AsyncMock(return_value=False)):
         result = await send_notification_email_task("client@example.com", "Subj", "Body")
 
     assert result["status"] == "failed"
@@ -320,7 +320,7 @@ async def test_send_notification_email_task_delivery_failed():
 
 
 async def test_send_notification_email_task_exception_returns_error():
-    with patch("src.infrastructure.email.send_email", new=AsyncMock(side_effect=RuntimeError("SMTP down"))):
+    with patch("src.taskiq.tasks.email.send_email", new=AsyncMock(side_effect=RuntimeError("SMTP down"))):
         result = await send_notification_email_task("client@example.com", "Subj", "Body")
 
     assert result["status"] == "error"
@@ -347,19 +347,6 @@ def _invoke_contact_form():
 
 
 @pytest.mark.parametrize(
-    "invoke",
-    [_invoke_invoice_request, _invoke_contact_form],
-    ids=["invoice_request", "contact_form"],
-)
-async def test_ops_email_task_skipped_when_config_missing(invoke):
-    with patch("src.taskiq.tasks.email.CONFIG.OPS_NOTIFICATION_EMAIL", ""):
-        result = await invoke()
-
-    assert result["status"] == "skipped"
-    assert "OPS_NOTIFICATION_EMAIL" in result["message"]
-
-
-@pytest.mark.parametrize(
     "invoke,delivery_fn",
     [
         (_invoke_invoice_request, "send_invoice_request_notification"),
@@ -368,10 +355,7 @@ async def test_ops_email_task_skipped_when_config_missing(invoke):
     ids=["invoice_request", "contact_form"],
 )
 async def test_ops_email_task_success(invoke, delivery_fn):
-    with (
-        patch("src.taskiq.tasks.email.CONFIG.OPS_NOTIFICATION_EMAIL", "ops@alloya.ru"),
-        patch(f"src.taskiq.tasks.email.{delivery_fn}", new=AsyncMock(return_value=True)),
-    ):
+    with patch(f"src.taskiq.tasks.email.{delivery_fn}", new=AsyncMock(return_value=True)):
         result = await invoke()
 
     assert result["status"] == "sent"
@@ -386,10 +370,7 @@ async def test_ops_email_task_success(invoke, delivery_fn):
     ids=["invoice_request", "contact_form"],
 )
 async def test_ops_email_task_delivery_failure(invoke, delivery_fn):
-    with (
-        patch("src.taskiq.tasks.email.CONFIG.OPS_NOTIFICATION_EMAIL", "ops@alloya.ru"),
-        patch(f"src.taskiq.tasks.email.{delivery_fn}", new=AsyncMock(return_value=False)),
-    ):
+    with patch(f"src.taskiq.tasks.email.{delivery_fn}", new=AsyncMock(return_value=False)):
         result = await invoke()
 
     assert result["status"] == "failed"
@@ -404,10 +385,7 @@ async def test_ops_email_task_delivery_failure(invoke, delivery_fn):
     ids=["invoice_request", "contact_form"],
 )
 async def test_ops_email_task_exception_returns_error(invoke, delivery_fn):
-    with (
-        patch("src.taskiq.tasks.email.CONFIG.OPS_NOTIFICATION_EMAIL", "ops@alloya.ru"),
-        patch(f"src.taskiq.tasks.email.{delivery_fn}", new=AsyncMock(side_effect=RuntimeError("boom"))),
-    ):
+    with patch(f"src.taskiq.tasks.email.{delivery_fn}", new=AsyncMock(side_effect=RuntimeError("boom"))):
         result = await invoke()
 
     assert result["status"] == "error"

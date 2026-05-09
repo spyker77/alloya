@@ -6,10 +6,7 @@ import pytest
 
 from src.enums.integration import IntegrationProviderEnum
 from src.integrations import registry
-from src.integrations.base import (
-    IntegrationConfigError,
-    IntegrationContext,
-)
+from src.integrations.base import IntegrationConfigError, IntegrationContext
 from src.integrations.bnovo import provider as bnovo_provider
 from src.integrations.bnovo.client import BnovoClient
 
@@ -25,17 +22,6 @@ def _wrap(payload: dict) -> dict:
     return {"data": payload}
 
 
-def _patch_client(monkeypatch, handler):
-    transport = httpx.MockTransport(handler)
-    real_init = BnovoClient.__init__
-
-    def _wrapped(self, *args, **kwargs):
-        kwargs["transport"] = transport
-        real_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(BnovoClient, "__init__", _wrapped)
-
-
 def _make_context(config: dict | None = None) -> IntegrationContext:
     return IntegrationContext(
         workspace_id=uuid4(),
@@ -47,7 +33,7 @@ def _make_context(config: dict | None = None) -> IntegrationContext:
     )
 
 
-async def test_validator_returns_connect_result_with_hotel_id(monkeypatch):
+async def test_validator_returns_connect_result_with_hotel_id(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
@@ -63,14 +49,14 @@ async def test_validator_returns_connect_result_with_hotel_id(monkeypatch):
             )
         return httpx.Response(404)
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(BnovoClient, handler)
     result = await bnovo_provider.validate_credentials({"account_id": 32145, "api_password": "secret"})
     assert result.external_account_id == "32145"
     assert "24" in result.external_account_name
     assert result.config["account_id"] == 32145
 
 
-async def test_validator_falls_back_when_room_types_empty(monkeypatch):
+async def test_validator_falls_back_when_room_types_empty(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
@@ -78,7 +64,7 @@ async def test_validator_falls_back_when_room_types_empty(monkeypatch):
             return httpx.Response(200, json=_wrap({"room_types": [], "meta": {}}))
         return httpx.Response(404)
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(BnovoClient, handler)
     result = await bnovo_provider.validate_credentials({"account_id": 32145, "api_password": "secret"})
     assert result.external_account_id == "32145"
     assert "32145" in result.external_account_name
@@ -92,13 +78,13 @@ async def test_validator_falls_back_when_room_types_empty(monkeypatch):
         {"account_id": 32145, "api_password": ""},
     ],
 )
-async def test_validator_rejects_bad_credentials(monkeypatch, credentials):
-    _patch_client(monkeypatch, lambda r: _auth_response())
+async def test_validator_rejects_bad_credentials(patch_integration_client, credentials):
+    patch_integration_client(BnovoClient, lambda r: _auth_response())
     with pytest.raises(IntegrationConfigError):
         await bnovo_provider.validate_credentials(credentials)
 
 
-async def test_check_availability_returns_free_room_types(monkeypatch):
+async def test_check_availability_returns_free_room_types(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
@@ -135,7 +121,7 @@ async def test_check_availability_returns_free_room_types(monkeypatch):
             )
         return httpx.Response(404)
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
         _make_context(),
         "bnovo_check_availability",
@@ -147,7 +133,7 @@ async def test_check_availability_returns_free_room_types(monkeypatch):
     assert "Делюкс" not in output
 
 
-async def test_check_availability_handles_no_free_rooms(monkeypatch):
+async def test_check_availability_handles_no_free_rooms(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
@@ -157,7 +143,7 @@ async def test_check_availability_handles_no_free_rooms(monkeypatch):
             return httpx.Response(200, json=_wrap({"room_types": [], "meta": {}}))
         return httpx.Response(404)
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
         _make_context(),
         "bnovo_check_availability",
@@ -176,13 +162,13 @@ async def test_check_availability_handles_no_free_rooms(monkeypatch):
         {"date_from": "2026-01-01", "date_to": "2026-12-31"},  # > 45 days
     ],
 )
-async def test_check_availability_validates_dates(monkeypatch, arguments):
-    _patch_client(monkeypatch, lambda r: _auth_response())
+async def test_check_availability_validates_dates(patch_integration_client, arguments):
+    patch_integration_client(BnovoClient, lambda r: _auth_response())
     with pytest.raises(IntegrationConfigError):
         await bnovo_provider.execute_tool(_make_context(), "bnovo_check_availability", arguments)
 
 
-async def test_find_booking_by_phone_matches_on_last_10_digits(monkeypatch):
+async def test_find_booking_by_phone_matches_on_last_10_digits(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
@@ -210,8 +196,6 @@ async def test_find_booking_by_phone_matches_on_last_10_digits(monkeypatch):
                                 "customer": {
                                     "name": "Анна",
                                     "surname": "Каренина",
-                                    # Bnovo stores phones with formatting; the
-                                    # client must normalise both sides.
                                     "phone": "+7(901)123-34-56",
                                 },
                                 "dates": {"arrival": "2026-05-10 14:00:00+03", "departure": "2026-05-12 12:00:00+03"},
@@ -223,7 +207,7 @@ async def test_find_booking_by_phone_matches_on_last_10_digits(monkeypatch):
             )
         return httpx.Response(404)
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
         _make_context(),
         "bnovo_find_booking_by_phone",
@@ -235,7 +219,7 @@ async def test_find_booking_by_phone_matches_on_last_10_digits(monkeypatch):
     assert "Lux 12" in output
 
 
-async def test_find_booking_by_phone_handles_no_match(monkeypatch):
+async def test_find_booking_by_phone_handles_no_match(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
@@ -243,7 +227,7 @@ async def test_find_booking_by_phone_handles_no_match(monkeypatch):
             return httpx.Response(200, json=_wrap({"bookings": [], "meta": {"total": 0}}))
         return httpx.Response(404)
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
         _make_context(),
         "bnovo_find_booking_by_phone",
@@ -252,7 +236,7 @@ async def test_find_booking_by_phone_handles_no_match(monkeypatch):
     assert "не нашлось" in output.lower()
 
 
-async def test_find_booking_by_phone_uses_default_date_window(monkeypatch):
+async def test_find_booking_by_phone_uses_default_date_window(patch_integration_client):
     seen: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -263,7 +247,7 @@ async def test_find_booking_by_phone_uses_default_date_window(monkeypatch):
             return httpx.Response(200, json=_wrap({"bookings": [], "meta": {}}))
         return httpx.Response(404)
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(BnovoClient, handler)
     await bnovo_provider.execute_tool(
         _make_context(),
         "bnovo_find_booking_by_phone",
@@ -283,14 +267,14 @@ async def test_find_booking_by_phone_uses_default_date_window(monkeypatch):
         {"phone": "no-digits"},
     ],
 )
-async def test_find_booking_by_phone_validates_phone(monkeypatch, arguments):
-    _patch_client(monkeypatch, lambda r: _auth_response())
+async def test_find_booking_by_phone_validates_phone(patch_integration_client, arguments):
+    patch_integration_client(BnovoClient, lambda r: _auth_response())
     with pytest.raises(IntegrationConfigError):
         await bnovo_provider.execute_tool(_make_context(), "bnovo_find_booking_by_phone", arguments)
 
 
-async def test_executor_unknown_tool_raises(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _auth_response())
+async def test_executor_unknown_tool_raises(patch_integration_client):
+    patch_integration_client(BnovoClient, lambda r: _auth_response())
     with pytest.raises(IntegrationConfigError):
         await bnovo_provider.execute_tool(_make_context(), "bnovo_does_not_exist", {})
 
@@ -299,7 +283,4 @@ async def test_spec_self_registers():
     registry.register(bnovo_provider.SPEC)
     spec = registry.get(IntegrationProviderEnum.BNOVO)
     assert spec.tool_prefix == "bnovo_"
-    assert {t.name for t in spec.tools} == {
-        "bnovo_check_availability",
-        "bnovo_find_booking_by_phone",
-    }
+    assert {t.name for t in spec.tools} == {"bnovo_check_availability", "bnovo_find_booking_by_phone"}

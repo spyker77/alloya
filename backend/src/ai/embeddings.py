@@ -10,21 +10,14 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_EMBEDDING_DIMENSION = 1536
 DEFAULT_BATCH_SIZE = 20
-
-_EMBEDDING_MODELS: frozenset[str] = frozenset(
-    {
-        "text-embedding-3-small",
-        "text-search-doc",
-        "text-search-query",
-    }
-)
+EMBEDDING_MODELS = ("text-embedding-3-small", "text-search-doc", "text-search-query")
 
 
 class UnsupportedProviderError(RuntimeError):
     pass
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class EmbeddingResult:
     vectors: list[list[float]]
     model: str
@@ -41,13 +34,12 @@ async def create_embedding(
     dimension: int | None,
     batch_size: int,
 ) -> EmbeddingResult:
-    # Yandex uses `mode` to pick text-search-doc vs text-search-query; OpenAI treats it as metadata.
     model_id = model if model is not None else DEFAULT_EMBEDDING_MODEL
     if model_id not in MODEL_REGISTRY:
         raise KeyError(f"Unknown model '{model_id}'. Available: {sorted(MODEL_REGISTRY)}")
-    if model_id not in _EMBEDDING_MODELS:
+    if model_id not in EMBEDDING_MODELS:
         raise ValueError(
-            f"Model '{model_id}' is not a registered embedding model. Embedding models: {sorted(_EMBEDDING_MODELS)}"
+            f"Model '{model_id}' is not a registered embedding model. Embedding models: {sorted(EMBEDDING_MODELS)}"
         )
 
     spec = MODEL_REGISTRY[model_id]

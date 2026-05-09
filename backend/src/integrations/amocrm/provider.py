@@ -3,12 +3,7 @@ from typing import Any
 
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations.amocrm.client import AmocrmClient
-from src.integrations.amocrm.tools import (
-    AMOCRM_TOOL_PREFIX,
-    AMOCRM_TOOLS,
-    CREATE_LEAD,
-    FIND_CONTACT,
-)
+from src.integrations.amocrm.tools import AMOCRM_TOOL_PREFIX, AMOCRM_TOOLS, CREATE_LEAD, FIND_CONTACT
 from src.integrations.base import (
     AuthField,
     AuthMethod,
@@ -79,10 +74,7 @@ def _build_client(context: IntegrationContext) -> AmocrmClient:
 
 
 def _phone_custom_field(phone: str) -> dict[str, Any]:
-    return {
-        "field_code": "PHONE",
-        "values": [{"value": phone, "enum_code": "WORK"}],
-    }
+    return {"field_code": "PHONE", "values": [{"value": phone, "enum_code": "WORK"}]}
 
 
 async def _run_create_lead(client: AmocrmClient, args: dict[str, Any]) -> str:
@@ -92,20 +84,14 @@ async def _run_create_lead(client: AmocrmClient, args: dict[str, Any]) -> str:
     if not title or not name or not phone:
         raise IntegrationConfigError("title, name and phone are required to create a lead")
 
-    contact: dict[str, Any] = {
-        "first_name": name,
-        "custom_fields_values": [_phone_custom_field(phone)],
-    }
+    contact: dict[str, Any] = {"first_name": name, "custom_fields_values": [_phone_custom_field(phone)]}
 
-    lead: dict[str, Any] = {
-        "name": title,
-        "_embedded": {"contacts": [contact]},
-    }
+    lead: dict[str, Any] = {"name": title, "_embedded": {"contacts": [contact]}}
     if (price := args.get("price")) is not None:
         try:
             lead["price"] = int(price)
-        except (TypeError, ValueError) as exc:
-            raise IntegrationConfigError("price must be an integer") from exc
+        except (TypeError, ValueError) as e:
+            raise IntegrationConfigError("price must be an integer") from e
     if comment := (args.get("comment") or "").strip():
         lead["name"] = f"{title} — {comment}"
 
@@ -127,18 +113,11 @@ async def _run_find_contact(client: AmocrmClient, args: dict[str, Any]) -> str:
     return f"Найден контакт: {name} (id={contact_id})."
 
 
-_TOOL_HANDLERS = {
-    CREATE_LEAD.name: _run_create_lead,
-    FIND_CONTACT.name: _run_find_contact,
-}
+TOOL_HANDLERS = {CREATE_LEAD.name: _run_create_lead, FIND_CONTACT.name: _run_find_contact}
 
 
-async def execute_tool(
-    context: IntegrationContext,
-    tool_name: str,
-    arguments: dict[str, Any],
-) -> str:
-    handler = _TOOL_HANDLERS.get(tool_name)
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+    handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown amoCRM tool: {tool_name}")
     client = _build_client(context)

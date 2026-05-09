@@ -68,37 +68,40 @@ async def dispatch_integration_tool(
 
     try:
         context = await load_integration_context(db, workspace_id, connection.id)
-    except IntegrationAuthError:
+    except IntegrationAuthError as e:
+        await _flip_status(db, connection, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
+        logger.warning(
+            f"integration_credentials_invalid: provider={spec.provider.value} connection={connection.id}: {e}"
+        )
         return _stale_credentials_message(spec.provider.value)
     except LookupError:
-        # Race: connection deleted between resolve and load.
         return f"Интеграция «{spec.provider.value}» больше недоступна."
 
     try:
         return await spec.executor(context, tool_name, arguments)
-    except IntegrationAuthError as exc:
-        await _flip_status(db, connection, IntegrationStatusEnum.NEEDS_REAUTH, str(exc))
+    except IntegrationAuthError as e:
+        await _flip_status(db, connection, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
         return _stale_credentials_message(spec.provider.value)
-    except IntegrationRateLimitError as exc:
+    except IntegrationRateLimitError as e:
         retry_msg = ""
-        if exc.retry_after_seconds:
-            retry_msg = f" Попробуйте через {exc.retry_after_seconds} секунд."
+        if e.retry_after_seconds:
+            retry_msg = f" Попробуйте через {e.retry_after_seconds} секунд."
         return f"Сервис временно ограничивает запросы.{retry_msg}"
-    except IntegrationConfigError as exc:
-        # Don't degrade status — config errors are per-call (bad args / missing scope); connection is fine.
-        return f"Не удалось выполнить запрос: {exc}"
-    except IntegrationNotFoundError as exc:
-        return f"Не нашёл то, что вы запросили: {exc}"
-    except IntegrationTransientError:
+    except IntegrationConfigError as e:
+        return f"Не удалось выполнить запрос: {e}"
+    except IntegrationNotFoundError as e:
+        return f"Не нашёл то, что вы запросили: {e}"
+    except IntegrationTransientError as e:
+        logger.warning(f"integration_transient_failure: provider={spec.provider.value} tool={tool_name}: {e}")
         return "Внешний сервис сейчас недоступен. Попробуйте, пожалуйста, ещё раз через минуту."
-    except IntegrationError as exc:
-        await _flip_status(db, connection, IntegrationStatusEnum.ERROR, str(exc))
+    except IntegrationError as e:
+        await _flip_status(db, connection, IntegrationStatusEnum.ERROR, str(e))
         logger.exception(
             f"integration_executor_failed: provider={spec.provider.value} tool={tool_name} connection={connection.id}",
         )
         return "Произошла ошибка при обращении к внешнему сервису."
-    except Exception as exc:
-        await _flip_status(db, connection, IntegrationStatusEnum.ERROR, repr(exc))
+    except Exception as e:
+        await _flip_status(db, connection, IntegrationStatusEnum.ERROR, repr(e))
         logger.exception(
             f"integration_executor_unexpected: provider={spec.provider.value} tool={tool_name} connection={connection.id}",
         )

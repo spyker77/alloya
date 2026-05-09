@@ -15,6 +15,7 @@ from src.security.jwt import decode_demo_token, decode_token, verify_token
 from src.services.api_key import APIKeyService, get_api_key_service
 
 logger = logging.getLogger(__name__)
+
 TOKEN_SUBPROTOCOL_PREFIX = "access_token."
 APP_SUBPROTOCOL = "alloya.v1"
 
@@ -67,12 +68,7 @@ async def get_user_from_api_key(api_key: str, api_key_service: APIKeyService, db
 
     # API keys are workspace-scoped; pick any active user from the workspace.
     result = await db.execute(
-        select(User)
-        .where(
-            User.workspace_id == api_key_obj.workspace_id,
-            User.is_active == True,
-        )
-        .limit(1)
+        select(User).where(User.workspace_id == api_key_obj.workspace_id, User.is_active).limit(1)
     )
     return result.scalar_one_or_none()
 

@@ -13,7 +13,7 @@ class IntegrationConnection(AbstractBase):
     __tablename__ = "integration_connections"
 
     provider: Mapped[IntegrationProviderEnum] = mapped_column(
-        Enum(IntegrationProviderEnum, native_enum=False),
+        Enum(IntegrationProviderEnum, native_enum=False, length=64),
         nullable=False,
         index=True,
     )
@@ -21,14 +21,14 @@ class IntegrationConnection(AbstractBase):
     external_account_id: Mapped[str] = mapped_column(String(255), nullable=False)
     external_account_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     auth_type: Mapped[IntegrationAuthTypeEnum] = mapped_column(
-        Enum(IntegrationAuthTypeEnum, native_enum=False),
+        Enum(IntegrationAuthTypeEnum, native_enum=False, length=64),
         nullable=False,
     )
     encrypted_credentials: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     encryption_key_version: Mapped[int] = mapped_column(Integer, nullable=False)
     config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     status: Mapped[IntegrationStatusEnum] = mapped_column(
-        Enum(IntegrationStatusEnum, native_enum=False),
+        Enum(IntegrationStatusEnum, native_enum=False, length=64),
         nullable=False,
         default=IntegrationStatusEnum.ACTIVE,
         index=True,

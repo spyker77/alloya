@@ -10,14 +10,15 @@ from src.services.numbers import RentablePhoneNumberManager, TelephonyNumberMana
 
 logger = logging.getLogger(__name__)
 
-_HTTP_TIMEOUT = 15.0
+HTTP_TIMEOUT = 15.0
+
 _voximplant_http_client_singleton: httpx.AsyncClient | None = None
 
 
 def _voximplant_http_client() -> httpx.AsyncClient:
     global _voximplant_http_client_singleton
     if _voximplant_http_client_singleton is None:
-        _voximplant_http_client_singleton = httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+        _voximplant_http_client_singleton = httpx.AsyncClient(timeout=HTTP_TIMEOUT)
     return _voximplant_http_client_singleton
 
 
@@ -31,11 +32,11 @@ async def close_voximplant_http_client() -> None:
 
 # Add a row to extend country coverage. Longest matching prefix wins, so a
 # future "+7-7" entry beats the "+7" catch-all without changing logic below.
-_COUNTRY_BYOC: dict[str, Callable[[], TelephonyNumberManager]] = {
+COUNTRY_BYOC: dict[str, Callable[[], TelephonyNumberManager]] = {
     "+7": lambda: VoximplantNumberManager(http_client=_voximplant_http_client()),
 }
 
-_COUNTRY_RENTAL: dict[str, Callable[[], RentablePhoneNumberManager]] = {
+COUNTRY_RENTAL: dict[str, Callable[[], RentablePhoneNumberManager]] = {
     "RU": lambda: VoximplantRentalManager(http_client=_voximplant_http_client()),
     "KZ": lambda: VoximplantRentalManager(http_client=_voximplant_http_client()),
     "BY": lambda: VoximplantRentalManager(http_client=_voximplant_http_client()),
@@ -46,9 +47,9 @@ def get_number_manager(e164_phone_number: str) -> TelephonyNumberManager:
     if not e164_phone_number.startswith("+"):
         raise UnsupportedCountryError(f"Phone number must be E.164 (start with +): {e164_phone_number!r}")
 
-    for prefix in sorted(_COUNTRY_BYOC, key=len, reverse=True):
+    for prefix in sorted(COUNTRY_BYOC, key=len, reverse=True):
         if e164_phone_number.startswith(prefix):
-            return _COUNTRY_BYOC[prefix]()
+            return COUNTRY_BYOC[prefix]()
 
     raise UnsupportedCountryError(
         f"No telephony manager configured for prefix of {e164_phone_number!r}; "
@@ -57,7 +58,7 @@ def get_number_manager(e164_phone_number: str) -> TelephonyNumberManager:
 
 
 def get_rental_manager(country_code: str) -> RentablePhoneNumberManager:
-    factory = _COUNTRY_RENTAL.get(country_code.upper())
+    factory = COUNTRY_RENTAL.get(country_code.upper())
     if factory is None:
         raise UnsupportedCountryError(
             f"No rental manager configured for country {country_code!r}; "
@@ -67,6 +68,4 @@ def get_rental_manager(country_code: str) -> RentablePhoneNumberManager:
 
 
 def get_call_manager() -> VoximplantCallManager:
-    # Voximplant is currently the only outbound call provider that uses this
-    # path; Twilio has its own direct client. No country routing needed.
     return VoximplantCallManager(http_client=_voximplant_http_client())

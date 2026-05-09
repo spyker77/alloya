@@ -5,7 +5,7 @@ import pytest
 
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum
 from src.infrastructure.payments import WebhookEvent
-from src.services.payment_reconciler import PaymentReconciler
+from src.services.payment_reconciler import STALE_AFTER, PaymentReconciler
 from src.utils.time_utils import utcnow
 
 
@@ -19,7 +19,7 @@ def _make_provider(event: WebhookEvent | None = None, raise_exc: Exception | Non
 
 
 async def _make_stale_payment(create_payment, **overrides):
-    stale_created = utcnow() - (PaymentReconciler._STALE_AFTER + timedelta(minutes=1))
+    stale_created = utcnow() - (STALE_AFTER + timedelta(minutes=1))
     data = {
         "status": PaymentStatusEnum.PENDING,
         "payment_provider": PaymentProviderEnum.CLOUDPAYMENTS,

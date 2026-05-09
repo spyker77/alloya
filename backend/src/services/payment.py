@@ -23,11 +23,13 @@ from src.models.workspace import Workspace
 from src.schemas.billing import ChangePlanResponse, CheckoutResponse, InvoiceResponse, SubscriptionResponse
 from src.services.invoice import InvoiceService
 from src.services.subscription_renewal import get_workspace_owner_email
-from src.taskiq.tasks.billing import revive_workspace_suspended_phones_task
+from src.taskiq.tasks.billing import release_workspace_phones_task, revive_workspace_suspended_phones_task
 from src.utils.billing_dates import next_billing_date, prorate_amount
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
+TOPUP_MIN_KOPECKS = 10_000  # 100 ₽ — guardrail against accidental tiny topups
 
 
 class PaymentService:
@@ -38,7 +40,7 @@ class PaymentService:
 
     async def list_active_plans(self) -> list[BillingPlan]:
         result = await self.db.execute(
-            select(BillingPlan).where(BillingPlan.is_active == True).order_by(BillingPlan.sort_order)
+            select(BillingPlan).where(BillingPlan.is_active).order_by(BillingPlan.sort_order)
         )
         return list(result.scalars().all())
 
@@ -133,8 +135,6 @@ class PaymentService:
             payment_id=payment.id,
         )
 
-    _TOPUP_MIN_KOPECKS = 10_000  # 100 ₽ — guardrail against accidental tiny topups.
-
     async def create_topup(
         self,
         workspace_id: UUID,
@@ -145,8 +145,8 @@ class PaymentService:
         fail_url: str,
     ) -> CheckoutResponse:
         # Card: checkout + webhook credit. Wire: needs LegalEntityProfile; creates PENDING for ops.
-        if amount < self._TOPUP_MIN_KOPECKS:
-            raise ValueError(f"Минимальная сумма пополнения — {self._TOPUP_MIN_KOPECKS} копеек")
+        if amount < TOPUP_MIN_KOPECKS:
+            raise ValueError(f"Минимальная сумма пополнения — {TOPUP_MIN_KOPECKS} копеек")
 
         if payment_provider == PaymentProviderEnum.BANK_TRANSFER:
             return await self._create_wire_topup(workspace_id, amount, customer_email)
@@ -259,7 +259,7 @@ class PaymentService:
             enabled
             and threshold_minor is not None
             and amount_minor is not None
-            and (threshold_minor < 0 or amount_minor < self._TOPUP_MIN_KOPECKS)
+            and (threshold_minor < 0 or amount_minor < TOPUP_MIN_KOPECKS)
         ):
             raise ValueError("Некорректные значения автопополнения")
 
@@ -298,7 +298,7 @@ class PaymentService:
             select(PaymentMethod).where(
                 PaymentMethod.workspace_id == workspace_id,
                 PaymentMethod.payment_provider == subscription.payment_provider,
-                PaymentMethod.is_default == True,
+                PaymentMethod.is_default,
             )
         )
         payment_method = pm_result.scalar_one_or_none()
@@ -432,8 +432,6 @@ class PaymentService:
         await self.db.commit()
 
         if immediate:
-            from src.taskiq.tasks.billing import release_workspace_phones_task
-
             await release_workspace_phones_task.kiq(str(workspace_id))
 
         return subscription
@@ -503,7 +501,7 @@ class PaymentService:
                 .where(
                     PaymentMethod.workspace_id == workspace_id,
                     PaymentMethod.payment_provider == subscription.payment_provider,
-                    PaymentMethod.is_default == True,
+                    PaymentMethod.is_default,
                 )
                 .with_for_update()
             )
@@ -626,7 +624,7 @@ class PaymentService:
             .where(
                 PaymentMethod.workspace_id == workspace_id,
                 PaymentMethod.payment_provider == payment_provider,
-                PaymentMethod.is_default == True,
+                PaymentMethod.is_default,
             )
             .with_for_update()
         )
@@ -668,7 +666,7 @@ class PaymentService:
                 select(PaymentMethod).where(
                     PaymentMethod.workspace_id == workspace_id,
                     PaymentMethod.payment_provider == method.payment_provider,
-                    PaymentMethod.is_default == True,
+                    PaymentMethod.is_default,
                     PaymentMethod.id != method_id,
                 )
             )
@@ -690,7 +688,7 @@ class PaymentService:
             select(PaymentMethod).where(
                 PaymentMethod.workspace_id == workspace_id,
                 PaymentMethod.payment_provider == payment_provider,
-                PaymentMethod.is_default == True,
+                PaymentMethod.is_default,
             )
         )
         return result.scalar_one_or_none()
@@ -706,8 +704,6 @@ class PaymentService:
             await self._handle_payment_failed(event)
         elif event.event_type == WebhookEventType.REFUND_SUCCEEDED:
             await self._handle_refund_succeeded(event)
-        else:
-            logger.debug(f"Ignoring webhook event type: {event.event_type}")
 
     async def _handle_payment_succeeded(
         self,

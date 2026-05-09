@@ -1,14 +1,25 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockUser } from '../../setup';
 
-// Mock $app/environment
-vi.mock('$app/environment', () => ({
-	browser: true
+const { mockGetToken, mockSetToken, mockLogin, mockRegister, mockLogout, mockGetMyProfile } = vi.hoisted(() => ({
+	mockGetToken: vi.fn(),
+	mockSetToken: vi.fn(),
+	mockLogin: vi.fn(),
+	mockRegister: vi.fn(),
+	mockLogout: vi.fn(),
+	mockGetMyProfile: vi.fn()
 }));
 
-// Mock $app/navigation
-vi.mock('$app/navigation', () => ({
-	goto: vi.fn()
+vi.mock('$lib/api/client', async () => {
+	const actual = await vi.importActual<typeof import('$lib/api/client')>('$lib/api/client');
+	return { ...actual, getToken: mockGetToken, setToken: mockSetToken };
+});
+
+vi.mock('$lib/api/generated', () => ({
+	login: mockLogin,
+	register: mockRegister,
+	logout: mockLogout,
+	getMyProfile: mockGetMyProfile
 }));
 
 const mockUser = createMockUser({
@@ -19,50 +30,17 @@ const mockUser = createMockUser({
 	test_call_number: null
 });
 
-const mockGetToken = vi.fn();
-const mockSetToken = vi.fn();
-vi.mock('$lib/api/client', async () => {
-	const actual = await vi.importActual<typeof import('$lib/api/client')>('$lib/api/client');
-	return {
-		...actual,
-		getToken: mockGetToken,
-		setToken: mockSetToken
-	};
-});
-
-// The auth store consumes the generated SDK for the actual network calls.
-// Stub each method so tests can drive the store's state transitions.
-const mockLogin = vi.fn();
-const mockRegister = vi.fn();
-const mockLogout = vi.fn();
-const mockGetMyProfile = vi.fn();
-vi.mock('$lib/api/generated', () => ({
-	login: mockLogin,
-	register: mockRegister,
-	logout: mockLogout,
-	getMyProfile: mockGetMyProfile
-}));
-
 describe('auth store', () => {
 	let auth: Awaited<typeof import('$lib/stores/auth.svelte')>['auth'];
 
 	beforeEach(async () => {
 		vi.resetModules();
-		mockGetToken.mockReset();
-		mockSetToken.mockReset();
-		mockLogin.mockReset();
-		mockRegister.mockReset();
-		mockLogout.mockReset();
-		mockGetMyProfile.mockReset();
-
-		// Default mocks
 		mockGetToken.mockReturnValue(null);
 		mockGetMyProfile.mockResolvedValue(mockUser);
 		mockLogin.mockResolvedValue({ access_token: 'new-token', user: mockUser });
 		mockRegister.mockResolvedValue({ access_token: 'new-token', user: mockUser });
 		mockLogout.mockResolvedValue(undefined);
 
-		// Re-import to get fresh store (module-level singleton requires this)
 		const module = await import('$lib/stores/auth.svelte');
 		auth = module.auth;
 	});
@@ -157,13 +135,11 @@ describe('auth store', () => {
 		});
 
 		it('resets sessionExpired on successful login', async () => {
-			// Simulate expired session first
 			mockGetToken.mockReturnValue('old-token');
 			mockGetMyProfile.mockRejectedValue(new Error('Session expired'));
 			await auth.init();
 			expect(auth.state.sessionExpired).toBe(true);
 
-			// Now login should clear it
 			mockGetMyProfile.mockResolvedValue(mockUser);
 			await auth.login('test@example.com', 'password123');
 			expect(auth.state.sessionExpired).toBe(false);
@@ -222,13 +198,11 @@ describe('auth store', () => {
 		});
 
 		it('resets sessionExpired on logout', async () => {
-			// Simulate expired session first
 			mockGetToken.mockReturnValue('old-token');
 			mockGetMyProfile.mockRejectedValue(new Error('Session expired'));
 			await auth.init();
 			expect(auth.state.sessionExpired).toBe(true);
 
-			// Logout should clear it
 			mockGetMyProfile.mockResolvedValue(mockUser);
 			await auth.logout();
 			expect(auth.state.sessionExpired).toBe(false);

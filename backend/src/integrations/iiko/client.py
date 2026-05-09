@@ -10,6 +10,7 @@ from src.integrations.base import (
     IntegrationRateLimitError,
     IntegrationTransientError,
 )
+from src.integrations.token_cache import cache_token, get_cached_token, invalidate_cached_token
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
 DEFAULT_BASE_URL = "https://api-ru.iiko.services/api/1"
+
+TOKEN_CACHE_PROVIDER = "iiko"
+TOKEN_CACHE_TTL_SECONDS = 50 * 60  # provider TTL is 1h; 10min headroom for skew/in-flight
 
 
 class IikoCloudClient:
@@ -47,29 +51,29 @@ class IikoCloudClient:
     async def _ensure_token(self) -> str:
         if self._access_token:
             return self._access_token
-        # iiko mints a 1-hour token from the apiLogin alone — no client secret.
+        cached = await get_cached_token(TOKEN_CACHE_PROVIDER, self._api_login)
+        if cached:
+            self._access_token = cached
+            return cached
         data = await self._raw_post("/access_token", body={"apiLogin": self._api_login}, with_auth=False)
         if not isinstance(data, dict) or not data.get("token"):
             raise IntegrationAuthError(f"iiko /access_token returned no token: {data!r}")
         token = str(data["token"])
         self._access_token = token
+        await cache_token(TOKEN_CACHE_PROVIDER, self._api_login, token, TOKEN_CACHE_TTL_SECONDS)
         return token
 
+    async def _drop_token_caches(self) -> None:
+        self._access_token = None
+        await invalidate_cached_token(TOKEN_CACHE_PROVIDER, self._api_login)
+
     def _headers(self, token: str | None) -> dict[str, str]:
-        headers = {
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-        }
+        headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         return headers
 
-    async def _raw_post(
-        self,
-        path: str,
-        body: dict[str, Any] | None = None,
-        with_auth: bool = True,
-    ) -> Any:
+    async def _raw_post(self, path: str, body: dict[str, Any] | None = None, with_auth: bool = True) -> Any:
         url = f"{self._base_url}{path}"
         token = await self._ensure_token() if with_auth else None
 
@@ -79,25 +83,22 @@ class IikoCloudClient:
         attempts = DEFAULT_RETRIES if path in {"/access_token", "/organizations"} else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(
-                    timeout=self._timeout,
-                    transport=self._transport,
-                ) as http:
-                    response = await http.post(
-                        url,
-                        json=body or {},
-                        headers=self._headers(token),
-                    )
-            except httpx.TimeoutException as exc:
-                last_exc = exc
+                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                    response = await http.post(url, json=body or {}, headers=self._headers(token))
+            except httpx.TimeoutException as e:
+                last_exc = e
                 logger.warning(f"iiko_timeout: path={path} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as exc:
-                last_exc = exc
-                logger.warning(f"iiko_http_error: path={path} err={exc}")
+            except httpx.HTTPError as e:
+                last_exc = e
+                logger.warning(f"iiko_http_error: path={path} err={e}")
                 continue
 
-            return self._handle_response(path, response)
+            try:
+                return self._handle_response(path, response)
+            except IntegrationAuthError:
+                await self._drop_token_caches()
+                raise
 
         raise IntegrationTransientError(f"iiko network failure for POST {path}: {last_exc}")
 
@@ -110,13 +111,11 @@ class IikoCloudClient:
                 return None
             try:
                 return response.json()
-            except ValueError as exc:
-                raise IntegrationTransientError(f"iiko returned non-JSON body: {exc}") from exc
+            except ValueError as e:
+                raise IntegrationTransientError(f"iiko returned non-JSON body: {e}") from e
 
         if status in (401, 403):
-            # Token may have expired mid-call: drop the cache so the next
-            # method on this instance re-authenticates.
-            self._access_token = None
+            self._access_token = None  # async caller (_raw_post) drops the Redis cache
             raise IntegrationAuthError(f"iiko rejected credentials ({status}): {body_text}")
         if status == 404:
             raise IntegrationNotFoundError(f"iiko resource not found: POST {path}")
@@ -141,11 +140,7 @@ class IikoCloudClient:
         try:
             data = await self._raw_post(
                 "/loyalty/iiko/customer/info",
-                body={
-                    "organizationId": organization_id,
-                    "type": "phone",
-                    "phone": phone,
-                },
+                body={"organizationId": organization_id, "type": "phone", "phone": phone},
             )
         except IntegrationNotFoundError:
             return None
@@ -165,11 +160,7 @@ class IikoCloudClient:
         surname: str | None = None,
     ) -> str:
         # Schema is flat — organizationId + customer fields at top level (no wrapper object).
-        body: dict[str, Any] = {
-            "organizationId": organization_id,
-            "phone": phone,
-            "name": name,
-        }
+        body: dict[str, Any] = {"organizationId": organization_id, "phone": phone, "name": name}
         if surname:
             body["surName"] = surname
         data = await self._raw_post("/loyalty/iiko/customer/create_or_update", body=body)

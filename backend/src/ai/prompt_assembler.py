@@ -8,7 +8,7 @@ from src.ai.tool_definitions import (
 )
 from src.enums.assistant import BuiltinToolEnum
 
-_VOICE_RULES_BASE = """\
+VOICE_RULES_BASE = """\
 ## Базовые правила речи
 
 Строго соблюдай эти правила в каждом ответе. Это живой телефонный разговор, а не текстовый чат.
@@ -58,7 +58,7 @@ _VOICE_RULES_BASE = """\
 - **Никогда не обрывай разговор резко** — собеседник должен услышать полноценное прощание.
 - **Сразу после прощания вызови инструмент `end_call`.** Не оставляй линию открытой."""
 
-_TRANSFER_RULES = """
+TRANSFER_RULES = """
 
 ### Перевод звонка
 - **Всегда предупреждай о переводе**: скажи, что переключаешь, и попроси подождать.
@@ -67,9 +67,9 @@ _TRANSFER_RULES = """
 
 
 def _build_voice_rules(has_transfer: bool) -> str:
-    rules = _VOICE_RULES_BASE
+    rules = VOICE_RULES_BASE
     if has_transfer:
-        rules += _TRANSFER_RULES
+        rules += TRANSFER_RULES
 
     rules += "\n\n---\n"
 

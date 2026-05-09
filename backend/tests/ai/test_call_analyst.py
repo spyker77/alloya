@@ -69,6 +69,7 @@ async def test_classify_call_outcome_no_conversation_uses_metadata():
         messages,
         answered_by="voicemail",
         end_reason=None,
+        system_prompt="",
     )
 
     assert result is not None
@@ -98,6 +99,7 @@ async def test_classify_call_outcome_with_conversation_uses_llm(monkeypatch):
         messages,
         answered_by="human",
         end_reason=None,
+        system_prompt="",
     )
 
     assert result is not None
@@ -121,6 +123,7 @@ async def test_classify_call_outcome_llm_fails_falls_back_to_metadata(monkeypatc
         messages,
         answered_by=None,
         end_reason="user_hangup",
+        system_prompt="",
     )
 
     # Falls back to metadata classification. "user_hangup" matches no special
@@ -138,6 +141,7 @@ async def test_classify_call_outcome_short_conversation_uses_metadata():
         messages,
         answered_by=None,
         end_reason="timeout",
+        system_prompt="",
     )
 
     assert result is not None
@@ -147,22 +151,35 @@ async def test_classify_call_outcome_short_conversation_uses_metadata():
 
 def test_outcome_agent_build_instructions():
     test_time = datetime(2025, 6, 15, 14, 30, 0, tzinfo=UTC)
-    deps = OutcomeDeps(current_time=test_time)
+    deps = OutcomeDeps(current_time=test_time, system_prompt="")
     ctx = MagicMock(spec=RunContext)
     ctx.deps = deps
 
     instructions = build_instructions(ctx)
 
-    # Should include current time.
     assert "2025-06-15 14:30:00" in instructions
-
-    # Should list all five coarse buckets.
     for bucket in ("resolved", "partial", "unresolved", "no_connection", "error"):
         assert bucket in instructions
-
-    # Should be a string with proper formatting.
     assert isinstance(instructions, str)
-    assert len(instructions) > 100  # should be reasonably long
+    assert len(instructions) > 100
+    # Empty system_prompt → no assistant context block.
+    assert "Инструкции ассистента:" not in instructions
+
+
+def test_outcome_agent_build_instructions_includes_system_prompt():
+    deps = OutcomeDeps(
+        current_time=datetime(2025, 6, 15, 14, 30, 0, tzinfo=UTC),
+        system_prompt="  Запиши клиента к парикмахеру. Не предлагай скидки.  ",
+    )
+    ctx = MagicMock(spec=RunContext)
+    ctx.deps = deps
+
+    instructions = build_instructions(ctx)
+
+    assert "Инструкции ассистента:" in instructions
+    assert "Запиши клиента к парикмахеру. Не предлагай скидки." in instructions
+    # Surrounding whitespace stripped.
+    assert "Инструкции ассистента:\n---\nЗапиши" in instructions
 
 
 async def test_analyze_sentiment_too_few_messages():

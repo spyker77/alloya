@@ -8,6 +8,7 @@ from src.enums.telephony import TelephonyProviderEnum
 from src.infrastructure.redis import redis_context
 
 logger = logging.getLogger(__name__)
+
 # Atomic token-bucket in a single Redis round trip — no race conditions.
 TOKEN_BUCKET_SCRIPT = """
 local tokens_key = KEYS[1]

@@ -286,8 +286,8 @@ async def run_config(client: AsyncOpenAI, config: JudgeConfig) -> ConfigResult:
     try:
         case_results = await asyncio.gather(*[judge_fn(client, config, c) for c in CALIBRATION_CASES])
         return ConfigResult(label=config.label, case_results=list(case_results))
-    except Exception as exc:
-        return ConfigResult(label=config.label, error=f"{type(exc).__name__}: {exc}")
+    except Exception as e:
+        return ConfigResult(label=config.label, error=f"{type(e).__name__}: {e}")
 
 
 def _abs_err(actual: JudgeScores, case: CalibrationCase) -> tuple[float, float, float]:

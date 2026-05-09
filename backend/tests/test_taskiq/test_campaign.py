@@ -49,7 +49,7 @@ async def test_process_campaign_calls_task_success(db_session, test_user, create
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -74,7 +74,7 @@ async def test_process_campaign_calls_task_outside_calling_hours(
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=False),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -179,7 +179,7 @@ async def test_process_scheduled_calls_task_queues_ready_calls(db_session, creat
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.call.process_call_task") as mock_call_task:
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
 
         result = await process_scheduled_calls_task()
@@ -198,7 +198,7 @@ async def test_process_scheduled_calls_task_processes_old_calls(db_session, crea
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.call.process_call_task") as mock_call_task:
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
 
         result = await process_scheduled_calls_task()
@@ -218,7 +218,7 @@ async def test_process_scheduled_calls_task_ignores_future_calls(db_session, cre
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.call.process_call_task") as mock_call_task:
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
 
         result = await process_scheduled_calls_task()
@@ -243,7 +243,7 @@ async def test_process_campaign_pending_calls_task_queues_calls(db_session, crea
 
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.call.process_call_task") as mock_call_task:
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
 
         result = await process_campaign_pending_calls_task()
@@ -266,7 +266,7 @@ async def test_process_campaign_pending_calls_task_respects_calling_hours(db_ses
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=False),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -317,7 +317,7 @@ async def test_process_campaign_calls_task_skip_missing_phone_field(
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -347,7 +347,7 @@ async def test_process_campaign_calls_task_skip_duplicate_calls(
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.call.process_call_task") as mock_call_task:
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
 
         result = await process_campaign_calls_task(str(campaign.id))
@@ -371,7 +371,7 @@ async def test_process_campaign_calls_task_outside_calling_hours_scheduled(
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=False),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -404,7 +404,7 @@ async def test_process_recurring_campaigns_task_cron_not_matching(
     )
     await db_session.commit()
 
-    with patch("src.utils.cron_utils.cron_matches_now", return_value=False):
+    with patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=False):
         result = await process_recurring_campaigns_task()
 
     assert result["queued"] == 0
@@ -426,8 +426,8 @@ async def test_process_recurring_campaigns_task_creates_calls_when_cron_matches(
     await db_session.commit()
 
     with (
-        patch("src.utils.cron_utils.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -453,8 +453,8 @@ async def test_process_recurring_campaigns_task_creates_new_calls_each_trigger(
     await db_session.commit()
 
     with (
-        patch("src.utils.cron_utils.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -494,9 +494,9 @@ async def test_process_recurring_campaigns_task_respects_calling_hours(
     await db_session.commit()
 
     with (
-        patch("src.utils.cron_utils.cron_matches_now", return_value=True),
+        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=False),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -517,8 +517,8 @@ async def test_process_recurring_campaigns_task_no_phone_available(db_session, c
     await db_session.commit()
 
     with (
-        patch("src.utils.cron_utils.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -534,7 +534,7 @@ async def test_process_campaign_pending_calls_task_queue_failure(db_session, cre
     await create_call(campaign_id=campaign.id, assistant_id=campaign.assistant_id, status=CallStatusEnum.QUEUED)
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.call.process_call_task") as mock_call_task:
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock(side_effect=Exception("Broker unavailable"))
 
         result = await process_campaign_pending_calls_task()
@@ -553,8 +553,8 @@ async def test_process_recurring_campaigns_task_no_call_list(db_session, create_
     await db_session.commit()
 
     with (
-        patch("src.utils.cron_utils.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -579,8 +579,8 @@ async def test_process_recurring_campaigns_task_contact_missing_phone(
     await db_session.commit()
 
     with (
-        patch("src.utils.cron_utils.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -605,8 +605,8 @@ async def test_process_recurring_campaigns_task_queue_failure(
     await db_session.commit()
 
     with (
-        patch("src.utils.cron_utils.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.call.process_call_task") as mock_call_task,
+        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock(side_effect=Exception("Broker down"))
 
@@ -625,7 +625,7 @@ async def test_process_scheduled_calls_task_queue_failure(db_session, create_cal
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.call.process_call_task") as mock_call_task:
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock(side_effect=Exception("Queue full"))
 
         result = await process_scheduled_calls_task()
@@ -647,7 +647,7 @@ async def test_process_campaign_calls_task_scheduled_type(db_session, test_user,
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.call.process_call_task") as mock_call_task:
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
 
         result = await process_campaign_calls_task(str(campaign.id))

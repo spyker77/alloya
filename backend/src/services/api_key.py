@@ -17,6 +17,7 @@ from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
 API_KEY_CACHE_TTL = 300  # 5 minutes
 
 API_KEY_CACHE_PREFIX = "api_key:"

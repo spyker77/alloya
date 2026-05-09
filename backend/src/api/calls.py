@@ -77,10 +77,7 @@ async def list_calls(
 
 
 @router.get("/live")
-async def get_live_calls(
-    user: WorkspaceUser,
-    session_service: CallSessionSvc,
-) -> list[LiveCallData]:
+async def get_live_calls(user: WorkspaceUser, session_service: CallSessionSvc) -> list[LiveCallData]:
     """
     Возвращает текущие активные звонки рабочего пространства. Для потокового
     приёма событий — подпишитесь на live-WebSocket.
@@ -89,12 +86,9 @@ async def get_live_calls(
 
 
 @router.get("/queue")
-async def get_queue_status(
-    user: WorkspaceUser,
-    call_service: CallSvc,
-) -> QueueStatus:
+async def get_queue_status(user: WorkspaceUser, call_service: CallSvc) -> QueueStatus:
     """Возвращает агрегированные счётчики очереди набора (pending / processing) и среднее время ожидания."""
-    return await call_service.get_queue_stats()
+    return await call_service.get_queue_stats(user.workspace_id)
 
 
 @router.post("/dial")
@@ -165,11 +159,7 @@ async def queue_dial_request(
 
 
 @router.post("/test")
-async def queue_test_call(
-    request: DialRequest,
-    user: JwtUser,
-    call_service: CallSvc,
-) -> DialResponse:
+async def queue_test_call(request: DialRequest, user: JwtUser, call_service: CallSvc) -> DialResponse:
     """
     Делает тестовый звонок на номер из профиля пользователя — минуя биллинг и
     пул номеров рабочего пространства. Предназначен для проверки настроек
@@ -300,11 +290,7 @@ async def queue_demo_call(
 
 
 @router.get("/{call_id}/status")
-async def get_call_status(
-    call_id: UUID,
-    user: WorkspaceUser,
-    call_service: CallSvc,
-) -> CallStatusResponse:
+async def get_call_status(call_id: UUID, user: WorkspaceUser, call_service: CallSvc) -> CallStatusResponse:
     """
     Возвращает минимальный статус звонка: текущее состояние, длительность,
     причину завершения. Облегчённая версия — подходит для опроса в ожидании
@@ -319,11 +305,7 @@ async def get_call_status(
 
 
 @router.get("/{call_id}/recording")
-async def get_call_recording(
-    call_id: UUID,
-    user: WorkspaceUser,
-    call_service: CallSvc,
-) -> RecordingResponse:
+async def get_call_recording(call_id: UUID, user: WorkspaceUser, call_service: CallSvc) -> RecordingResponse:
     """
     Возвращает подписанный URL для скачивания аудиозаписи звонка. Ссылка
     действует ограниченное время; для звонков без сохранённой записи
@@ -346,11 +328,7 @@ async def get_call_recording(
 
 
 @router.get("/{call_id}")
-async def get_call(
-    call_id: UUID,
-    user: WorkspaceUser,
-    call_service: CallSvc,
-) -> CallResponse:
+async def get_call(call_id: UUID, user: WorkspaceUser, call_service: CallSvc) -> CallResponse:
     """Возвращает полную информацию о звонке: метаданные, транскрипция, результаты ИИ-анализа, ссылка на запись."""
     call = await call_service.get_call_for_workspace(call_id, user.workspace_id)
 
@@ -361,11 +339,7 @@ async def get_call(
 
 
 @router.post("/{call_id}/hangup")
-async def hangup_call(
-    call_id: UUID,
-    user: WorkspaceMember,
-    call_service: CallSvc,
-) -> HangupResponse:
+async def hangup_call(call_id: UUID, user: WorkspaceMember, call_service: CallSvc) -> HangupResponse:
     """Завершает активный (идущий) звонок. Звонки, которые ещё не начались, отменяются через отдельный эндпоинт."""
     call = await call_service.get_call_for_workspace(call_id, user.workspace_id)
 
@@ -382,11 +356,7 @@ async def hangup_call(
 
 
 @router.post("/{call_id}/cancel")
-async def cancel_call(
-    call_id: UUID,
-    user: WorkspaceMember,
-    call_service: CallSvc,
-) -> CallResponse:
+async def cancel_call(call_id: UUID, user: WorkspaceMember, call_service: CallSvc) -> CallResponse:
     """Отменяет запланированный или ожидающий звонок. Активные (идущие) звонки завершаются через отдельный эндпоинт."""
     call = await call_service.get_call_for_workspace(call_id, user.workspace_id)
 
@@ -404,12 +374,7 @@ async def cancel_call(
 
 
 @router.post("/{call_id}/whisper")
-async def send_whisper(
-    call_id: UUID,
-    body: LiveWhisperRequest,
-    user: WorkspaceAdmin,
-    call_service: CallSvc,
-):
+async def send_whisper(call_id: UUID, body: LiveWhisperRequest, user: WorkspaceAdmin, call_service: CallSvc):
     """
     Отправляет подсказку («whisper») ассистенту во время активного звонка —
     попадает в контекст модели, но не озвучивается клиенту. Доступно только

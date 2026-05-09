@@ -11,6 +11,7 @@ from src.infrastructure.db import db_context
 from src.models.cost_event import CostEvent
 
 logger = logging.getLogger(__name__)
+
 COST_PRECISION = 6
 
 # Approximate USD → RUB rate for converting provider costs (update periodically).

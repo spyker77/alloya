@@ -162,8 +162,7 @@ class LiveConnectionManager:
             for connection in connections:
                 try:
                     await connection.send_json(message)
-                except Exception as e:
-                    logger.debug(f"Failed to send to connection: {e}")
+                except Exception:
                     dead_connections.append(connection)
 
             for dead in dead_connections:

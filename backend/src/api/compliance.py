@@ -32,7 +32,7 @@ async def erase_data_by_phone(
         # Shouldn't happen: the user authenticated as a member of this workspace.
         # If we somehow reach this with a deleted workspace, fail loud rather than
         # crash on AttributeError mid-email-enqueue.
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рабочее пространство не найдено")
     await send_erasure_confirmation_email_task.kiq(
         to_email=user.email,
         workspace_name=workspace.name,

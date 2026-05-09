@@ -29,10 +29,11 @@
 		class?: string;
 		variant?: AlertVariant;
 		icon?: IconComponent;
+		id?: string;
 		children?: Snippet;
 	}
 
-	let { class: className, variant = 'info', icon: Icon, children }: Props = $props();
+	let { class: className, variant = 'info', icon: Icon, id, children }: Props = $props();
 
 	// Icon color follows the variant's foreground — error/success use their own
 	// text color, info/warning tint the icon to the semantic hue so the alert
@@ -53,7 +54,7 @@
 	});
 </script>
 
-<div class={cn(alertVariants({ variant }), className)} role="alert">
+<div {id} class={cn(alertVariants({ variant }), className)} role="alert">
 	{#if Icon}
 		<div class="flex items-center gap-2">
 			<Icon class={cn('h-4 w-4 shrink-0', iconClass)} aria-hidden="true" />

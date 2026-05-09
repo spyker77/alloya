@@ -1,5 +1,3 @@
-# Source of truth for the BillingPlan catalog. UPSERT by slug, never DELETE.
-
 from dataclasses import asdict, dataclass
 
 from sqlalchemy import select, update
@@ -84,7 +82,7 @@ PLAN_CATALOG: tuple[PlanSpec, ...] = (
 )
 
 
-_SYNC_FIELDS = (
+SYNC_FIELDS = (
     "name",
     "tier",
     "description",
@@ -106,14 +104,14 @@ async def _reconcile(db: AsyncSession) -> None:
         stmt = insert(BillingPlan).values(**row_values)
         stmt = stmt.on_conflict_do_update(
             index_elements=["slug"],
-            set_={f: getattr(stmt.excluded, f) for f in _SYNC_FIELDS},
+            set_={f: getattr(stmt.excluded, f) for f in SYNC_FIELDS},
         )
         await db.execute(stmt)
 
     # Retired (not deleted): subscriptions FK with ondelete=RESTRICT.
     catalog_slugs = {spec.slug for spec in PLAN_CATALOG}
     dead = await db.execute(
-        select(BillingPlan.slug).where(BillingPlan.slug.notin_(catalog_slugs), BillingPlan.is_active == True)
+        select(BillingPlan.slug).where(BillingPlan.slug.notin_(catalog_slugs), BillingPlan.is_active)
     )
     dead_slugs = [row[0] for row in dead.all()]
     if dead_slugs:

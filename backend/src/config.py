@@ -1,11 +1,15 @@
+from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.enums.common import EnvironmentEnum
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+
 
 class Config(BaseSettings):
-    model_config = SettingsConfigDict(env_file=(".env"), extra="ignore")
+    model_config = SettingsConfigDict(env_file=str(PROJECT_ROOT / ".env"), extra="ignore")
 
     OPENAI_API_KEY: str = Field(default="")
     GOOGLE_API_KEY: str = Field(default="")
@@ -22,9 +26,6 @@ class Config(BaseSettings):
     VOXIMPLANT_API_KEY_ID: str = Field(default="")
     VOXIMPLANT_RULE_ID: str = Field(default="")
     VOXIMPLANT_REGULATION_ADDRESS_ID: str = Field(default="")
-    # Shared HMAC secret between the VoxEngine inbound scenario JS and our
-    # backend webhook adapter. Empty in dev / tests (signature check is
-    # skipped with a warning); MUST be set in prod to prevent webhook spoofing.
     VOXIMPLANT_WEBHOOK_SECRET: str = Field(default="")
 
     ALLOWED_ORIGINS: list[str] = Field(default=["http://localhost:3000", "https://alloya.ru"])
@@ -51,8 +52,6 @@ class Config(BaseSettings):
     LLAMAPARSE_API_KEY: str = Field(default="")
     EMAIL_ENABLED: bool = Field(default=True)
 
-    # *_WEBHOOK_SECRET MUST differ from the bot token — token grants full Bot API access
-    # and would leak into proxy/CDN logs if reused as a webhook secret.
     TELEGRAM_BOT_TOKEN: str = Field(default="")
     TELEGRAM_BOT_USERNAME: str = Field(default="")
     TELEGRAM_WEBHOOK_SECRET: str = Field(default="")
@@ -65,9 +64,6 @@ class Config(BaseSettings):
     BEPAID_SHOP_ID: str = Field(default="")
     BEPAID_SECRET_KEY: str = Field(default="")
 
-    # Ops inbox for manual workflows (wire-invoice requests, etc.).
-    OPS_NOTIFICATION_EMAIL: str = Field(default="")
-
     SECRET_KEY: str = Field(default="dev-secret-key-change-in-production")
     INTERNAL_API_KEY: str = Field(default="dev-internal-api-key-change-in-production")
 
@@ -78,12 +74,9 @@ class Config(BaseSettings):
     INTEGRATION_ENCRYPTION_KEY_V2: str = Field(default="")
     INTEGRATION_ENCRYPTION_CURRENT_VERSION: int = Field(default=1)
 
-    # YCLIENTS marketplace integration credentials (issued post partner approval).
     YCLIENTS_PARTNER_TOKEN: str = Field(default="")
     YCLIENTS_APPLICATION_ID: int | None = Field(default=None)
     YCLIENTS_API_KEY: str = Field(default="")
-    # Bearer token of the system user attached to our YCLIENTS application — same for
-    # every salon install; combined with each salon's company_id for scoped requests.
     YCLIENTS_USER_TOKEN: str = Field(default="")
     ENVIRONMENT: EnvironmentEnum = Field(default=EnvironmentEnum.DEV)
     DEBUG: bool = Field(default=False)

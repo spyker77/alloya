@@ -196,6 +196,7 @@
 					id="name"
 					placeholder={m.campaigns_form_nameplaceholder()}
 					bind:value={name}
+					enterkeyhint="next"
 					required
 					{disabled}
 					class={nameError ? 'border-destructive' : ''}

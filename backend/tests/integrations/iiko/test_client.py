@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 
@@ -9,6 +11,7 @@ from src.integrations.base import (
     IntegrationTransientError,
 )
 from src.integrations.iiko.client import IikoCloudClient
+from src.integrations.token_cache import invalidate_cached_token
 
 
 def _http_status(status: int, body: dict | None = None) -> httpx.Response:
@@ -65,6 +68,30 @@ async def test_access_token_is_minted_lazily_and_cached():
     token_hits = [c for c in calls if c.endswith("/access_token")]
     assert len(token_hits) == 1
     assert client.access_token == "tok-1"
+
+
+async def test_access_token_is_shared_across_client_instances(redis_client):
+    # A fresh client instance reads the cached token from Redis instead of re-minting.
+    await invalidate_cached_token("iiko", "login-shared")
+
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path.endswith("/access_token"):
+            return httpx.Response(200, json={"token": "shared-tok"})
+        return httpx.Response(200, json={"organizations": []})
+
+    transport = httpx.MockTransport(handler)
+    client_a = IikoCloudClient(api_login="login-shared", transport=transport)
+    await client_a.list_organizations()
+
+    client_b = IikoCloudClient(api_login="login-shared", transport=transport)
+    await client_b.list_organizations()
+
+    token_hits = [c for c in calls if c.endswith("/access_token")]
+    assert len(token_hits) == 1, "Second client should reuse Redis-cached token"
+    assert client_b.access_token == "shared-tok"
 
 
 async def test_access_token_missing_token_field_raises_auth_error():
@@ -142,9 +169,7 @@ async def test_create_or_update_customer_returns_id():
     customer_id = await client.create_or_update_customer("org-1", phone="+79991234567", name="Анна", surname="K")
     assert customer_id == "guest-99"
     # Fields are flat at the top level — iiko's schema does not use a customer:{} wrapper.
-    import json as _json
-
-    body = _json.loads(captured["body"])
+    body = json.loads(captured["body"])
     assert body["organizationId"] == "org-1"
     assert body["phone"] == "+79991234567"
     assert body["name"] == "Анна"
@@ -161,8 +186,7 @@ async def test_auth_error_clears_cached_token():
     client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
     with pytest.raises(IntegrationAuthError):
         await client.list_organizations()
-    # After a 401 the cached token should be invalidated so the next call
-    # can re-authenticate cleanly.
+    # 401 should invalidate the cached token so the next call re-mints.
     assert client.access_token is None
 
 

@@ -5,11 +5,17 @@
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
+	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Button } from '$lib/components/ui/button';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { ApiValidationError } from '$lib/api/client';
 	import { submitContactForm } from '$lib/api/generated';
+	import { CONTACTS } from '$lib/identity';
+	import { LEGAL } from '$lib/legal';
+
+	const MESSAGE_MAX = 5000;
 
 	let name = $state('');
 	let email = $state('');
@@ -45,9 +51,9 @@
 		} catch (err) {
 			if (err instanceof ApiValidationError) {
 				fieldErrors = err.fieldErrors;
-				errorMessage = m.website_contacts_form_error();
+				errorMessage = m.website_contacts_form_error({ email: CONTACTS.SUPPORT_EMAIL });
 			} else {
-				errorMessage = m.website_contacts_form_error();
+				errorMessage = m.website_contacts_form_error({ email: CONTACTS.SUPPORT_EMAIL });
 			}
 		} finally {
 			sending = false;
@@ -71,24 +77,24 @@
 
 					<div class="space-y-4">
 						<a
-							href="mailto:{m.website_contacts_email()}"
+							href="mailto:{CONTACTS.SUPPORT_EMAIL}"
 							class="text-muted-foreground hover:text-foreground flex items-center gap-3 transition-colors"
 						>
 							<Mail class="text-primary h-5 w-5 shrink-0" />
-							<span>{m.website_contacts_email()}</span>
+							<span>{CONTACTS.SUPPORT_EMAIL}</span>
 						</a>
 
 						<a
-							href="tel:{m.website_contacts_phone().replace(/[\s()-]/g, '')}"
+							href="tel:{CONTACTS.SUPPORT_PHONE.replace(/[\s()-]/g, '')}"
 							class="text-muted-foreground hover:text-foreground flex items-center gap-3 transition-colors"
 						>
 							<Phone class="text-primary h-5 w-5 shrink-0" />
-							<span>{m.website_contacts_phone()}</span>
+							<span>{CONTACTS.SUPPORT_PHONE}</span>
 						</a>
 
 						<div class="text-muted-foreground flex items-start gap-3">
 							<MapPin class="text-primary mt-0.5 h-5 w-5 shrink-0" />
-							<span>{m.website_legal_company_address()}</span>
+							<span>{LEGAL.ADDRESS}</span>
 						</div>
 					</div>
 				</div>
@@ -101,21 +107,21 @@
 						<div class="space-y-3 text-sm">
 							<div class="flex items-center gap-3">
 								<Building2 class="text-muted-foreground h-4 w-4 shrink-0" />
-								<span class="text-foreground font-medium">{m.website_legal_company_name()}</span>
+								<span class="text-foreground font-medium">{LEGAL.ENTITY_NAME}</span>
 							</div>
 
 							<div class="text-muted-foreground grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 pl-7">
 								<span>{m.website_legal_company_director_label()}</span>
-								<span class="text-foreground">{m.website_legal_company_director()}</span>
+								<span class="text-foreground">{LEGAL.DIRECTOR}</span>
 
 								<span>{m.website_legal_company_ogrn_label()}</span>
-								<span class="text-foreground">{m.website_legal_company_ogrn()}</span>
+								<span class="text-foreground">{LEGAL.OGRN}</span>
 
 								<span>{m.website_legal_company_inn_label()}</span>
-								<span class="text-foreground">{m.website_legal_company_inn()}</span>
+								<span class="text-foreground">{LEGAL.INN}</span>
 
 								<span>{m.website_legal_company_kpp_label()}</span>
-								<span class="text-foreground">{m.website_legal_company_kpp()}</span>
+								<span class="text-foreground">{LEGAL.KPP}</span>
 							</div>
 						</div>
 					</div>
@@ -125,8 +131,8 @@
 			<!-- Right: Contact form -->
 			<div class="glass border-border/30 shadow-soft rounded-2xl border p-6 sm:p-8">
 				{#if submitted}
-					<div class="flex flex-col items-center justify-center py-12 text-center">
-						<CircleCheck class="text-primary mb-4 h-12 w-12" />
+					<div class="flex flex-col items-center justify-center py-12 text-center" role="status" aria-live="polite">
+						<CircleCheck class="text-primary mb-4 h-12 w-12" aria-hidden="true" />
 						<p class="text-foreground text-lg font-semibold">{m.website_contacts_form_success()}</p>
 					</div>
 				{:else}
@@ -141,10 +147,15 @@
 								id="contact-name"
 								bind:value={name}
 								placeholder={m.website_contacts_form_name_placeholder()}
+								autocomplete="name"
+								enterkeyhint="next"
 								required
+								disabled={sending}
+								aria-invalid={fieldErrors.name ? true : undefined}
+								aria-describedby={fieldErrors.name ? 'contact-name-error' : undefined}
 							/>
 							{#if fieldErrors.name}
-								<p class="text-destructive mt-1 text-sm">{fieldErrors.name}</p>
+								<p id="contact-name-error" class="text-destructive mt-1 text-sm">{fieldErrors.name}</p>
 							{/if}
 						</div>
 
@@ -152,31 +163,48 @@
 							<label for="contact-email" class="text-foreground mb-1.5 block text-sm font-medium">
 								{m.website_contacts_form_email_label()}
 							</label>
-							<Input
+							<EmailInput
 								id="contact-email"
-								type="email"
+								autocomplete="email"
+								enterkeyhint="next"
 								bind:value={email}
 								placeholder={m.website_contacts_form_email_placeholder()}
 								required
+								disabled={sending}
+								aria-invalid={fieldErrors.email ? true : undefined}
+								aria-describedby={fieldErrors.email ? 'contact-email-error' : undefined}
 							/>
 							{#if fieldErrors.email}
-								<p class="text-destructive mt-1 text-sm">{fieldErrors.email}</p>
+								<p id="contact-email-error" class="text-destructive mt-1 text-sm">{fieldErrors.email}</p>
 							{/if}
 						</div>
 
 						<div>
-							<label for="contact-message" class="text-foreground mb-1.5 block text-sm font-medium">
-								{m.website_contacts_form_message_label()}
-							</label>
+							<div class="mb-1.5 flex items-baseline justify-between gap-2">
+								<label for="contact-message" class="text-foreground block text-sm font-medium">
+									{m.website_contacts_form_message_label()}
+								</label>
+								<span
+									class="text-xs {message.length > MESSAGE_MAX ? 'text-destructive' : 'text-muted-foreground'}"
+									aria-live="polite"
+								>
+									{message.length}/{MESSAGE_MAX}
+								</span>
+							</div>
 							<Textarea
 								id="contact-message"
 								bind:value={message}
 								placeholder={m.website_contacts_form_message_placeholder()}
 								rows={5}
+								maxlength={MESSAGE_MAX}
+								enterkeyhint="send"
 								required
+								disabled={sending}
+								aria-invalid={fieldErrors.message ? true : undefined}
+								aria-describedby={fieldErrors.message ? 'contact-message-error' : undefined}
 							/>
 							{#if fieldErrors.message}
-								<p class="text-destructive mt-1 text-sm">{fieldErrors.message}</p>
+								<p id="contact-message-error" class="text-destructive mt-1 text-sm">{fieldErrors.message}</p>
 							{/if}
 						</div>
 
@@ -186,9 +214,21 @@
 							<p class="text-destructive text-sm" role="alert">{errorMessage}</p>
 						{/if}
 
-						<Button type="submit" variant="gradient" size="lg" class="w-full rounded-xl" disabled={sending}>
-							<Send class="mr-2 h-4 w-4" />
-							{m.website_contacts_form_submit()}
+						<Button
+							type="submit"
+							variant="gradient"
+							size="lg"
+							class="w-full rounded-xl"
+							disabled={sending}
+							aria-busy={sending}
+						>
+							{#if sending}
+								<Spinner class="mr-2" />
+								{m.website_contacts_form_sending()}
+							{:else}
+								<Send class="mr-2 h-4 w-4" />
+								{m.website_contacts_form_submit()}
+							{/if}
 						</Button>
 					</form>
 				{/if}

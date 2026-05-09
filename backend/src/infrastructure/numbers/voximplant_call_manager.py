@@ -11,12 +11,11 @@ logger = logging.getLogger(__name__)
 
 
 class VoximplantCallManager:
-    def __init__(self, *, http_client: httpx.AsyncClient) -> None:
+    def __init__(self, http_client: httpx.AsyncClient) -> None:
         self._api = VoximplantApi(http_client)
 
     async def start_outbound_call(
         self,
-        *,
         rule_id: str,
         called_number: str,
         outgoing_number: str,

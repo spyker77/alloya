@@ -19,13 +19,10 @@ class CallDTMFHandler:
             if not digit:
                 return
 
-            logger.debug(f"Call {self.handler.call_id} - DTMF digit received")
-
             if digit == DTMF.TERMINATION_CHAR:
                 await self._flush_buffer(provider_ws)
             else:
                 self.buffer.append(digit)
-                logger.debug(f"Call {self.handler.call_id} - DTMF buffer: {len(self.buffer)} digits")
 
         except Exception:
             logger.exception(f"Error handling DTMF for call {self.handler.call_id}")

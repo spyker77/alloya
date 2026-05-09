@@ -20,8 +20,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
-
-_WEBHOOK_PATH_RE = re.compile(r"/rest/(?P<user_id>\d+)/(?P<code>[A-Za-z0-9]+)/?$")
+WEBHOOK_PATH_RE = re.compile(r"/rest/(?P<user_id>\d+)/(?P<code>[A-Za-z0-9]+)/?$")
 
 
 class Bitrix24WebhookCredentials:
@@ -43,7 +42,7 @@ class Bitrix24WebhookCredentials:
             raise IntegrationConfigError("Bitrix24 webhook URL must include https://")
         if not parsed.netloc:
             raise IntegrationConfigError("Bitrix24 webhook URL is missing a portal hostname")
-        match = _WEBHOOK_PATH_RE.search(parsed.path)
+        match = WEBHOOK_PATH_RE.search(parsed.path)
         if not match:
             raise IntegrationConfigError(
                 "Bitrix24 webhook URL must look like https://<portal>.bitrix24.<tld>/rest/<user_id>/<code>/"
@@ -80,18 +79,15 @@ class Bitrix24Client:
         attempts = DEFAULT_RETRIES if payload is None else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(
-                    timeout=self._timeout,
-                    transport=self._transport,
-                ) as http:
+                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
                     response = await http.post(url, json=payload or {})
-            except httpx.TimeoutException as exc:
-                last_exc = exc
+            except httpx.TimeoutException as e:
+                last_exc = e
                 logger.warning(f"bitrix24_timeout: method={method} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as exc:
-                last_exc = exc
-                logger.warning(f"bitrix24_http_error: method={method} err={exc}")
+            except httpx.HTTPError as e:
+                last_exc = e
+                logger.warning(f"bitrix24_http_error: method={method} err={e}")
                 continue
 
             return self._handle_response(method, response)
@@ -108,8 +104,6 @@ class Bitrix24Client:
 
         if 200 <= status < 300:
             if isinstance(payload, dict) and "error" in payload:
-                # Bitrix24 returns 200 with an error envelope for bad input; map the
-                # canonical codes so the dispatcher reacts appropriately.
                 error_code = str(payload.get("error") or "")
                 description = str(payload.get("error_description") or error_code or "Bitrix24 error")
                 self._raise_for_error(method, error_code, description)
@@ -118,7 +112,6 @@ class Bitrix24Client:
         if status in (401, 403):
             raise IntegrationAuthError(f"Bitrix24 rejected the webhook ({status}): {body_text}")
         if status == 404:
-            # 404 from Bitrix typically means the webhook URL was deleted — auth, not entity.
             raise IntegrationAuthError(f"Bitrix24 webhook not found (404): {body_text}")
         if status == 429:
             raise IntegrationRateLimitError("Bitrix24 rate limit hit", retry_after_seconds=None)
@@ -152,9 +145,6 @@ class Bitrix24Client:
         raise IntegrationConfigError(f"Bitrix24 crm.lead.add returned unexpected result: {result!r}")
 
     async def find_contact_by_phone(self, phone: str) -> dict[str, Any] | None:
-        # crm.contact.list filters PHONE/EMAIL only by EXACT match, so format mismatches
-        # ("+7..." vs "8..." vs digits-only) silently miss. crm.duplicate.findbycomm is
-        # the documented phone-search path and normalises on the server.
         result = await self.call(
             "crm.duplicate.findbycomm",
             {"type": "PHONE", "values": [phone], "entity_type": "CONTACT"},

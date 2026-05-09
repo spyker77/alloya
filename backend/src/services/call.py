@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from twilio.twiml.voice_response import VoiceResponse
@@ -207,7 +207,6 @@ class CallService:
                 return StatusCallbackResult(processed=False, previous_status=previous_status)
 
         if call.status not in (CallStatusEnum.QUEUED, CallStatusEnum.PROCESSING):
-            logger.debug(f"Call {call.id} already finalized (status={call.status}), ignoring callback")
             return StatusCallbackResult(processed=False, previous_status=previous_status)
 
         duration = int(call_duration) if call_duration.isdigit() else 0
@@ -351,33 +350,32 @@ class CallService:
 
         return InboundCallResult(success=True, call=call)
 
-    async def get_queue_stats(self) -> QueueStatus:
-        total = (await self.db.execute(select(func.count()).select_from(Call))).scalar() or 0
-        queued = (
-            await self.db.execute(select(func.count()).select_from(Call).where(Call.status == CallStatusEnum.QUEUED))
-        ).scalar() or 0
-        processing = (
-            await self.db.execute(
-                select(func.count()).select_from(Call).where(Call.status == CallStatusEnum.PROCESSING)
-            )
-        ).scalar() or 0
-        completed = (
-            await self.db.execute(select(func.count()).select_from(Call).where(Call.status == CallStatusEnum.COMPLETED))
-        ).scalar() or 0
-        error = (
-            await self.db.execute(select(func.count()).select_from(Call).where(Call.status == CallStatusEnum.ERROR))
-        ).scalar() or 0
+    async def get_queue_stats(self, workspace_id: UUID) -> QueueStatus:
+        counts_result = await self.db.execute(
+            select(
+                func.count(Call.id).label("total"),
+                func.sum(case((Call.status == CallStatusEnum.QUEUED, 1), else_=0)).label("queued"),
+                func.sum(case((Call.status == CallStatusEnum.PROCESSING, 1), else_=0)).label("processing"),
+                func.sum(case((Call.status == CallStatusEnum.COMPLETED, 1), else_=0)).label("completed"),
+                func.sum(case((Call.status == CallStatusEnum.ERROR, 1), else_=0)).label("error"),
+            ).where(Call.workspace_id == workspace_id)
+        )
+        row = counts_result.one()
 
-        processing_result = await self.db.execute(select(Call.id).where(Call.status == CallStatusEnum.PROCESSING))
-        active_call_ids = [row[0] for row in processing_result.fetchall()]
+        active_result = await self.db.execute(
+            select(Call.id).where(
+                Call.workspace_id == workspace_id,
+                Call.status == CallStatusEnum.PROCESSING,
+            )
+        )
 
         return QueueStatus(
-            total_calls=total,
-            queued=queued,
-            processing=processing,
-            completed=completed,
-            error=error,
-            active_calls=active_call_ids,
+            total_calls=row.total or 0,
+            queued=int(row.queued or 0),
+            processing=int(row.processing or 0),
+            completed=int(row.completed or 0),
+            error=int(row.error or 0),
+            active_calls=[r[0] for r in active_result.fetchall()],
         )
 
     async def list_calls_for_workspace(

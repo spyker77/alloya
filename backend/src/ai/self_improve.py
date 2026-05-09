@@ -18,7 +18,7 @@ REFLECTION_TIMEOUT = 30.0
 REFLECTION_LOCK_TTL = 60  # seconds — Redis lock so two concurrent calls don't reflect in parallel
 
 # Reflect on RESOLVED calls when the caller was unhappy despite meeting the goal.
-_NEGATIVE_SENTIMENT_SCORE_THRESHOLD = -0.3
+NEGATIVE_SENTIMENT_SCORE_THRESHOLD = -0.3
 
 
 def should_reflect(
@@ -34,7 +34,7 @@ def should_reflect(
     if outcome == CallOutcomeEnum.RESOLVED:
         if sentiment == SentimentEnum.NEGATIVE:
             return True
-        return sentiment_score is not None and sentiment_score < _NEGATIVE_SENTIMENT_SCORE_THRESHOLD
+        return sentiment_score is not None and sentiment_score < NEGATIVE_SENTIMENT_SCORE_THRESHOLD
     return True
 
 
@@ -51,7 +51,6 @@ def build_enhanced_prompt(base_prompt: str, active_guidelines: list[str]) -> str
 
 
 async def run_reflection(
-    *,
     role: AgentRoleEnum,
     role_name: str,
     transcript: str,
@@ -71,10 +70,8 @@ async def run_reflection(
         existing_guidelines=existing_guidelines,
     )
     try:
-        result = await asyncio.wait_for(
-            reflection_agent.run(f"Проанализируй расшифровку этого звонка:\n\n{transcript}", deps=deps),
-            timeout=REFLECTION_TIMEOUT,
-        )
+        async with asyncio.timeout(REFLECTION_TIMEOUT):
+            result = await reflection_agent.run(f"Проанализируй расшифровку этого звонка:\n\n{transcript}", deps=deps)
     except TimeoutError:
         logger.warning(f"Reflection timed out after {REFLECTION_TIMEOUT}s")
         return None, None

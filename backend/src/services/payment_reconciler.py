@@ -15,12 +15,12 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
+STALE_AFTER = timedelta(minutes=10)
+LOOKBACK = timedelta(days=7)
+BATCH_SIZE = 100
+
 
 class PaymentReconciler:
-    _STALE_AFTER = timedelta(minutes=10)
-    _LOOKBACK = timedelta(days=7)
-    _BATCH_SIZE = 100
-
     async def reconcile(self) -> dict[str, int]:
         stats = {
             "checked": 0,
@@ -32,8 +32,8 @@ class PaymentReconciler:
         }
 
         now = utcnow()
-        stale_cutoff = now - self._STALE_AFTER
-        lookback_cutoff = now - self._LOOKBACK
+        stale_cutoff = now - STALE_AFTER
+        lookback_cutoff = now - LOOKBACK
 
         async with db_context() as db:
             result = await db.execute(
@@ -44,7 +44,7 @@ class PaymentReconciler:
                     Payment.created_at >= lookback_cutoff,
                 )
                 .order_by(Payment.created_at.asc())
-                .limit(self._BATCH_SIZE)
+                .limit(BATCH_SIZE)
             )
             work = [(payment_id, provider) for payment_id, provider in result.all()]
 

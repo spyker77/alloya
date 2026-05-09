@@ -10,19 +10,17 @@ _logging_configured = False
 # Query params whose values must NEVER appear in access logs. Most are PII or secret
 # material that arrives via redirect URLs (e.g. YCLIENTS install callback signs the
 # user's id/name/email/phone into base64+HMAC and appends them as ?user_data=...).
-_SENSITIVE_QUERY_PARAMS = frozenset(
-    {
-        "user_data",
-        "user_data_sign",
-        "code",
-        "token",
-        "api_key",
-        "apikey",
-        "secret",
-        "password",
-        "auth",
-    }
-)
+SENSITIVE_QUERY_PARAMS = {
+    "user_data",
+    "user_data_sign",
+    "code",
+    "token",
+    "api_key",
+    "apikey",
+    "secret",
+    "password",
+    "auth",
+}
 
 
 def _redact_query(value: str) -> str:
@@ -36,7 +34,7 @@ def _redact_query(value: str) -> str:
         return value
     # Build the query manually — urlencode would percent-encode the asterisks
     # in "***" as %2A%2A%2A, defeating the readability we want in logs.
-    parts = [f"{k}=***" if k.lower() in _SENSITIVE_QUERY_PARAMS else f"{k}={v}" for k, v in params]
+    parts = [f"{k}=***" if k.lower() in SENSITIVE_QUERY_PARAMS else f"{k}={v}" for k, v in params]
     return f"{path}?{'&'.join(parts)}"
 
 

@@ -18,17 +18,6 @@ def _ok(payload) -> httpx.Response:
     return httpx.Response(200, json=payload)
 
 
-def _patch_client(monkeypatch, handler):
-    transport = httpx.MockTransport(handler)
-    real_init = AmocrmClient.__init__
-
-    def _wrapped(self, *args, **kwargs):
-        kwargs["transport"] = transport
-        real_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(AmocrmClient, "__init__", _wrapped)
-
-
 def _make_context() -> IntegrationContext:
     return IntegrationContext(
         workspace_id=uuid4(),
@@ -40,7 +29,7 @@ def _make_context() -> IntegrationContext:
     )
 
 
-async def test_validator_returns_connect_result(monkeypatch):
+async def test_validator_returns_connect_result(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v4/account"
         return _ok(
@@ -52,7 +41,7 @@ async def test_validator_returns_connect_result(monkeypatch):
             }
         )
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(AmocrmClient, handler)
     result = await amocrm_provider.validate_credentials({"subdomain": "acme", "access_token": "tkn"})
     assert result.external_account_id == "99"
     assert result.external_account_name == "Ромашка Продажи"
@@ -68,19 +57,19 @@ async def test_validator_returns_connect_result(monkeypatch):
         {"subdomain": "acme", "access_token": ""},
     ],
 )
-async def test_validator_rejects_missing_fields(monkeypatch, payload):
-    _patch_client(monkeypatch, lambda r: _ok({}))
+async def test_validator_rejects_missing_fields(patch_integration_client, payload):
+    patch_integration_client(AmocrmClient, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await amocrm_provider.validate_credentials(payload)
 
 
-async def test_validator_propagates_auth_error(monkeypatch):
-    _patch_client(monkeypatch, lambda r: httpx.Response(401, json={}))
+async def test_validator_propagates_auth_error(patch_integration_client):
+    patch_integration_client(AmocrmClient, lambda r: httpx.Response(401, json={}))
     with pytest.raises(IntegrationAuthError):
         await amocrm_provider.validate_credentials({"subdomain": "acme", "access_token": "tkn"})
 
 
-async def test_executor_create_lead_returns_id(monkeypatch):
+async def test_executor_create_lead_returns_id(patch_integration_client):
     captured: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -88,7 +77,7 @@ async def test_executor_create_lead_returns_id(monkeypatch):
         captured["body"] = request.read().decode()
         return _ok({"_embedded": {"leads": [{"id": 4242}]}})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(AmocrmClient, handler)
     output = await amocrm_provider.execute_tool(
         _make_context(),
         "amocrm_create_lead",
@@ -113,8 +102,8 @@ async def test_executor_create_lead_returns_id(monkeypatch):
         {"title": "x", "name": "y", "phone": "+79991234567", "price": "not a number"},
     ],
 )
-async def test_executor_create_lead_validates_input(monkeypatch, args):
-    _patch_client(monkeypatch, lambda r: _ok({"_embedded": {"leads": [{"id": 1}]}}))
+async def test_executor_create_lead_validates_input(patch_integration_client, args):
+    patch_integration_client(AmocrmClient, lambda r: _ok({"_embedded": {"leads": [{"id": 1}]}}))
     with pytest.raises(IntegrationConfigError):
         await amocrm_provider.execute_tool(
             _make_context(),
@@ -123,14 +112,14 @@ async def test_executor_create_lead_validates_input(monkeypatch, args):
         )
 
 
-async def test_executor_create_lead_appends_comment_to_title(monkeypatch):
+async def test_executor_create_lead_appends_comment_to_title(patch_integration_client):
     captured: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured["body"] = request.read().decode()
         return _ok({"_embedded": {"leads": [{"id": 1}]}})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(AmocrmClient, handler)
     await amocrm_provider.execute_tool(
         _make_context(),
         "amocrm_create_lead",
@@ -144,12 +133,12 @@ async def test_executor_create_lead_appends_comment_to_title(monkeypatch):
     assert "хочет цены" in captured["body"]
 
 
-async def test_executor_find_contact_returns_match(monkeypatch):
+async def test_executor_find_contact_returns_match(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v4/contacts"
         return _ok({"_embedded": {"contacts": [{"id": 99, "name": "Анна"}]}})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(AmocrmClient, handler)
     output = await amocrm_provider.execute_tool(
         _make_context(),
         "amocrm_find_contact",
@@ -159,8 +148,8 @@ async def test_executor_find_contact_returns_match(monkeypatch):
     assert "99" in output
 
 
-async def test_executor_find_contact_handles_no_match(monkeypatch):
-    _patch_client(monkeypatch, lambda r: httpx.Response(204))
+async def test_executor_find_contact_handles_no_match(patch_integration_client):
+    patch_integration_client(AmocrmClient, lambda r: httpx.Response(204))
     output = await amocrm_provider.execute_tool(
         _make_context(),
         "amocrm_find_contact",
@@ -169,8 +158,8 @@ async def test_executor_find_contact_handles_no_match(monkeypatch):
     assert "не найден" in output.lower()
 
 
-async def test_executor_find_contact_requires_query(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok({"_embedded": {"contacts": []}}))
+async def test_executor_find_contact_requires_query(patch_integration_client):
+    patch_integration_client(AmocrmClient, lambda r: _ok({"_embedded": {"contacts": []}}))
     with pytest.raises(IntegrationConfigError):
         await amocrm_provider.execute_tool(
             _make_context(),
@@ -179,8 +168,8 @@ async def test_executor_find_contact_requires_query(monkeypatch):
         )
 
 
-async def test_executor_unknown_tool_raises_config_error(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok({}))
+async def test_executor_unknown_tool_raises_config_error(patch_integration_client):
+    patch_integration_client(AmocrmClient, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await amocrm_provider.execute_tool(
             _make_context(),

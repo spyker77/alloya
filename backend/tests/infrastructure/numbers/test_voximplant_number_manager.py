@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from src.enums.telephony import SipTransportEnum
+from src.infrastructure.numbers import voximplant_number_manager as vnm
 from src.infrastructure.numbers.voximplant_number_manager import VoximplantNumberManager
 from src.services.numbers import (
     AttachedSipTrunk,
@@ -165,17 +166,15 @@ async def test_attach_error_mapping(mock_httpx_client, response_factory, expecte
 
 async def test_attach_unsupported_transport_rejected_locally(mock_httpx_client, monkeypatch):
     _stub_voximplant_credentials(monkeypatch)
-    from src.infrastructure.numbers import voximplant_number_manager as vnm
-
-    original = vnm._TRANSPORT_TO_VOXIMPLANT.copy()
+    original = vnm.TRANSPORT_TO_VOXIMPLANT.copy()
     try:
-        vnm._TRANSPORT_TO_VOXIMPLANT.pop(SipTransportEnum.TLS, None)
+        vnm.TRANSPORT_TO_VOXIMPLANT.pop(SipTransportEnum.TLS, None)
         manager = VoximplantNumberManager(http_client=mock_httpx_client(lambda r: httpx.Response(200)))
         with pytest.raises(SipTrunkInvalidError):
             await manager.attach_byoc_sip(_spec(transport=SipTransportEnum.TLS))
     finally:
-        vnm._TRANSPORT_TO_VOXIMPLANT.clear()
-        vnm._TRANSPORT_TO_VOXIMPLANT.update(original)
+        vnm.TRANSPORT_TO_VOXIMPLANT.clear()
+        vnm.TRANSPORT_TO_VOXIMPLANT.update(original)
 
 
 async def test_detach_happy_path(mock_httpx_client, monkeypatch):

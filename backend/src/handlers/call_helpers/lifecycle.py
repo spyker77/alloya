@@ -42,8 +42,8 @@ class CallLifecycleManager:
                 time.monotonic() - self.handler.hangup_state.last_audio_out_monotonic
             ) < TIMEOUTS.AUDIO_DRAIN_GRACE and time.monotonic() < deadline:
                 await asyncio.sleep(TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL)
-        except Exception:
-            logger.debug(f"Error during hangup grace period for call {self.handler.call_id}")
+        except Exception as e:
+            logger.warning(f"Hangup grace poll failed for call {self.handler.call_id}: {e}")
 
         logger.info(f"Hangup timeout reached for call {self.handler.call_id}, proceeding with termination")
 
@@ -98,7 +98,6 @@ class CallLifecycleManager:
     async def enforce_max_call_length(self):
         try:
             max_seconds = self.handler.assistant_config.max_duration_seconds
-            logger.debug(f"Max call duration set to {max_seconds} seconds for call {self.handler.call_id}")
             await asyncio.sleep(max_seconds)
 
             if not self.handler.state.finalized:
@@ -112,7 +111,6 @@ class CallLifecycleManager:
 
     async def master_failsafe_termination(self, delay_seconds: int):
         try:
-            logger.debug(f"Master failsafe armed for call {self.handler.call_id}, triggers in {delay_seconds}s")
             await asyncio.sleep(delay_seconds)
 
             if not self.handler.state.finalized:

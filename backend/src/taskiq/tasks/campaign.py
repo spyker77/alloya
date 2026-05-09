@@ -16,6 +16,8 @@ from src.schemas.call import AssistantConfig
 from src.services.campaign import CampaignService
 from src.services.phone_number import PhoneNumberService
 from src.taskiq import broker
+from src.taskiq.tasks.call import process_call_task
+from src.utils.cron_utils import cron_matches_now
 from src.utils.time_utils import is_within_calling_hours, utcnow
 
 logger = logging.getLogger(__name__)
@@ -71,8 +73,6 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
             return {"status": "error", "message": str(e)}
 
     # Enqueue outside the DB transaction.
-    from src.taskiq.tasks.call import process_call_task
-
     total_queued = 0
     for cid in call_ids_to_queue:
         try:
@@ -89,8 +89,6 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
 
 @broker.task(schedule=[{"cron": "* * * * *"}])  # every minute
 async def process_recurring_campaigns_task() -> dict[str, Any]:
-    from src.utils.cron_utils import cron_matches_now
-
     async with db_context() as db:
         try:
             now = utcnow()
@@ -118,7 +116,6 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                     continue
 
                 if campaign.calling_hours and not is_within_calling_hours(campaign.calling_hours):
-                    logger.debug(f"Campaign {campaign.id} cron matched but outside calling hours")
                     continue
 
                 if not campaign.call_list or not campaign.assistant:
@@ -206,8 +203,6 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
             logger.exception("Error processing recurring campaigns")
             return {"status": "error", "message": str(e)}
 
-    from src.taskiq.tasks.call import process_call_task
-
     for call_id in all_new_call_ids:
         try:
             await process_call_task.kiq(str(call_id))
@@ -272,8 +267,6 @@ async def process_scheduled_calls_task() -> dict[str, Any]:
 
     if not call_ids_to_queue:
         return {"processed": 0, "campaigns_activated": campaigns_activated}
-
-    from src.taskiq.tasks.call import process_call_task
 
     processed = 0
     for cid in call_ids_to_queue:
@@ -400,8 +393,6 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
                     select(Call).where(Call.campaign_id == campaign.id, Call.status == CallStatusEnum.QUEUED)
                 )
                 calls_to_queue = list(result.scalars().all())
-
-                from src.taskiq.tasks.call import process_call_task
 
                 queued = 0
                 for call in calls_to_queue:

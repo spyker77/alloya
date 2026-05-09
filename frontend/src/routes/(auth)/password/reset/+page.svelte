@@ -4,13 +4,13 @@
 	import { goto } from '$app/navigation';
 	import { resetPassword as apiResetPassword } from '$lib/api/generated';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
+	import { PasswordInput } from '$lib/components/ui/password-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Alert } from '$lib/components/ui/alert';
 	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Logo } from '$lib/components/ui/logo';
-	import { CircleCheck, CircleAlert } from 'lucide-svelte';
+	import { CircleCheck, CircleAlert, Check, X } from 'lucide-svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { getErrorMessage } from '$lib/utils';
 
@@ -19,6 +19,9 @@
 	let resetDone = $state(false);
 
 	const token = $derived(page.url.searchParams.get('token'));
+
+	const passwordsMatch = $derived(password.length > 0 && confirmPassword.length > 0 && password === confirmPassword);
+	const passwordsMismatch = $derived(password.length > 0 && confirmPassword.length > 0 && password !== confirmPassword);
 
 	const resetPassword = createResource(
 		async () => {
@@ -102,33 +105,55 @@
 	<form onsubmit={handleSubmit}>
 		<CardContent class="space-y-4">
 			{#if resetPassword.error}
-				<Alert variant="error">{resetPassword.error}</Alert>
+				<Alert variant="error" id="reset-error">{resetPassword.error}</Alert>
 			{/if}
 
 			<div class="space-y-2">
 				<Label for="password" class="text-foreground/70">{m.auth_newpassword()}</Label>
-				<Input
+				<PasswordInput
 					id="password"
-					type="password"
+					autocomplete="new-password"
+					enterkeyhint="next"
+					autofocus
 					placeholder="••••••••"
 					bind:value={password}
 					required
 					disabled={resetPassword.isLoading}
+					aria-invalid={resetPassword.error ? true : undefined}
+					aria-describedby={resetPassword.error ? 'reset-error' : undefined}
 					class="focus-visible:border-primary focus-visible:ring-primary/30 border-input bg-background/50 text-foreground placeholder:text-muted-foreground"
 				/>
 			</div>
 
 			<div class="space-y-2">
 				<Label for="confirmPassword" class="text-foreground/70">{m.auth_confirmnewpassword()}</Label>
-				<Input
+				<PasswordInput
 					id="confirmPassword"
-					type="password"
+					autocomplete="new-password"
+					enterkeyhint="done"
 					placeholder="••••••••"
 					bind:value={confirmPassword}
 					required
 					disabled={resetPassword.isLoading}
+					aria-invalid={passwordsMismatch ? true : undefined}
+					aria-describedby={passwordsMismatch ? 'reset-confirm-mismatch' : undefined}
 					class="focus-visible:border-primary focus-visible:ring-primary/30 border-input bg-background/50 text-foreground placeholder:text-muted-foreground"
 				/>
+				<p
+					id="reset-confirm-mismatch"
+					class="flex items-center gap-1 text-xs"
+					class:text-success={passwordsMatch}
+					class:text-error={passwordsMismatch}
+					aria-live="polite"
+				>
+					{#if passwordsMatch}
+						<Check class="h-3 w-3" aria-hidden="true" />
+						{m.auth_passwordsmatch()}
+					{:else if passwordsMismatch}
+						<X class="h-3 w-3" aria-hidden="true" />
+						{m.auth_passwordsmismatch_inline()}
+					{/if}
+				</p>
 			</div>
 		</CardContent>
 

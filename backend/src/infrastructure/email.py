@@ -6,9 +6,11 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ra
 from src.config import CONFIG
 
 logger = logging.getLogger(__name__)
+
 UNIONE_API_URL = "https://goapi.unisender.ru/ru/transactional/api/v1/email/send.json"
-FROM_EMAIL = "noreply@alloya.ru"
+FROM_EMAIL = "hello@alloya.ru"
 FROM_NAME = "аллоя"
+OPS_NOTIFICATION_EMAIL = "support@alloya.ru"
 
 EMAIL_MAX_RETRIES = 3
 EMAIL_MIN_WAIT = 1  # seconds
@@ -17,7 +19,6 @@ EMAIL_MAX_WAIT = 10  # seconds
 
 async def send_email(to: str | list[str], subject: str, html: str, reply_to: str | None = None) -> bool:
     if not CONFIG.EMAIL_ENABLED:
-        logger.debug(f"Email disabled, skipping send: {subject}")
         return False
 
     if not CONFIG.UNIONE_API_KEY:

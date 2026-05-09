@@ -77,23 +77,15 @@ class RetailcrmClient:
         attempts = DEFAULT_RETRIES if method.upper() == "GET" else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(
-                    timeout=self._timeout,
-                    transport=self._transport,
-                ) as http:
-                    response = await http.request(
-                        method,
-                        url,
-                        params=query,
-                        data=data,
-                    )
-            except httpx.TimeoutException as exc:
-                last_exc = exc
+                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                    response = await http.request(method, url, params=query, data=data)
+            except httpx.TimeoutException as e:
+                last_exc = e
                 logger.warning(f"retailcrm_timeout: method={method} path={path} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as exc:
-                last_exc = exc
-                logger.warning(f"retailcrm_http_error: method={method} path={path} err={exc}")
+            except httpx.HTTPError as e:
+                last_exc = e
+                logger.warning(f"retailcrm_http_error: method={method} path={path} err={e}")
                 continue
 
             return self._handle_response(method, path, response)
@@ -146,11 +138,7 @@ class RetailcrmClient:
 
     async def find_customer_by_phone(self, phone: str) -> dict[str, Any] | None:
         try:
-            data = await self._request(
-                "GET",
-                "/customers",
-                params={"filter[name]": phone, "limit": 1},
-            )
+            data = await self._request("GET", "/customers", params={"filter[name]": phone, "limit": 1})
         except IntegrationNotFoundError:
             return None
         if not isinstance(data, dict):

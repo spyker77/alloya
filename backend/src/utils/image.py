@@ -7,7 +7,7 @@ from PIL import Image, ImageOps
 logger = logging.getLogger(__name__)
 
 AVATAR_TARGET_SIZE = 512
-_WEBP_QUALITY = 85
+WEBP_QUALITY = 85
 
 
 def _normalize_avatar_sync(data: bytes) -> bytes:
@@ -34,13 +34,13 @@ def _normalize_avatar_sync(data: bytes) -> bytes:
 
         buffer = io.BytesIO()
         # method=6 is slowest/best — acceptable cost at upload time.
-        img.save(buffer, format="WEBP", quality=_WEBP_QUALITY, method=6)
+        img.save(buffer, format="WEBP", quality=WEBP_QUALITY, method=6)
         return buffer.getvalue()
 
 
 async def normalize_avatar(data: bytes) -> bytes:
     try:
         return await asyncio.to_thread(_normalize_avatar_sync, data)
-    except Exception as exc:
-        logger.warning(f"Avatar normalization failed: {exc}")
-        raise ValueError("Could not decode image") from exc
+    except Exception as e:
+        logger.warning(f"Avatar normalization failed: {e}")
+        raise ValueError("Could not decode image") from e

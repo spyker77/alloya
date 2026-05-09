@@ -1,0 +1,4 @@
+Contact: mailto:security@alloya.ru
+Expires: 2027-05-09T23:59:59.000Z
+Preferred-Languages: ru, en
+Canonical: https://alloya.ru/.well-known/security.txt

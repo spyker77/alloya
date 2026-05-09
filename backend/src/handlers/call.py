@@ -67,6 +67,7 @@ from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, CallSessionSer
 from src.services.cost_tracking import CostService
 from src.services.live import LiveConnectionManager, publish_workspace_event
 from src.services.payment import PaymentService
+from src.taskiq.tasks.email import send_transcript_email_task
 from src.taskiq.tasks.notification import notify_workspace_new_call_task
 from src.taskiq.tasks.reflection import reflect_on_call_task
 from src.utils.text_utils import substitute_variables
@@ -174,7 +175,6 @@ class CallWebSocketHandler:
         if self.state.messages:
             last_msg = self.state.messages[-1]
             if last_msg.speaker == message.speaker and last_msg.content == message.content:
-                logger.debug(f"Skipping duplicate message for call {self.call_id}: {message.content[:50]}...")
                 return
 
         # Use in-memory list length (before append) to avoid lazy loading self.call.messages.
@@ -192,8 +192,6 @@ class CallWebSocketHandler:
         async with db_context() as db:
             db.add(message)
             await db.commit()
-
-        logger.debug(f"Saved message {sequence} for call {self.call_id}")
 
         if self.call.workspace_id:
             await publish_workspace_event(
@@ -276,8 +274,8 @@ class CallWebSocketHandler:
                     self.recorder.enqueue_in(pcm16_bytes)
                 if self.live_manager:
                     await self.live_manager.publish_audio(self.call.id, base64.b64encode(pcm16_bytes).decode())
-            except Exception:
-                logger.debug("Failed to process incoming audio for recording")
+            except Exception as e:
+                logger.warning(f"Inbound audio frame dropped for call {self.call_id}: {e}")
 
     async def _handle_start_event(self, event: TelephonyStreamStarted) -> None:
         self.state.call_start_time = utcnow()
@@ -438,11 +436,9 @@ class CallWebSocketHandler:
 
         # Race: Twilio's stop can arrive before OpenAI's response.done with token usage.
         if self.state.response_in_progress:
-            logger.debug(f"Waiting for pending response.done for call {self.call_id}")
-            try:
-                await asyncio.wait_for(self.state.pending_response_event.wait(), timeout=1.0)
-            except TimeoutError:
-                logger.debug(f"Timeout waiting for response.done for call {self.call_id}")
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(1.0):
+                    await self.state.pending_response_event.wait()
 
         await self.finalize_call_once()
 
@@ -519,8 +515,8 @@ class CallWebSocketHandler:
                                 "delta": base64.b64encode(mulaw).decode(),
                             }
                         )
-                    except Exception:
-                        logger.debug("Failed to convert Gemini audio")
+                    except Exception as e:
+                        logger.warning(f"Gemini audio→μ-law conversion failed for call {self.call_id}: {e}")
 
         input_tx = server_content.get("inputTranscription", {})
         if input_tx.get("text"):
@@ -533,8 +529,6 @@ class CallWebSocketHandler:
 
         # Don't dispatch outputTranscription — we extract from response.done.
         output_tx = server_content.get("outputTranscription", {})
-        if output_tx.get("text"):
-            logger.debug(f"Call {self.call_id} - Gemini output transcript: {output_tx['text'][:100]}")
 
         if server_content.get("interrupted"):
             events.append({"type": "input_audio_buffer.speech_started"})
@@ -578,8 +572,8 @@ class CallWebSocketHandler:
                         "type": "response.output_audio.delta",
                         "delta": base64.b64encode(mulaw).decode(),
                     }
-                except Exception:
-                    logger.debug("Failed to convert Yandex audio")
+                except Exception as e:
+                    logger.warning(f"Yandex audio→μ-law conversion failed for call {self.call_id}: {e}")
                     return msg
 
         return msg
@@ -674,8 +668,8 @@ class CallWebSocketHandler:
                             data=LiveCallStatusUpdateData(billed_cost=running_cost, currency=self.call.currency),
                         ),
                     )
-                except Exception:
-                    logger.debug(f"Failed to broadcast running cost for call {self.call_id}")
+                except Exception as e:
+                    logger.warning(f"Failed to broadcast running cost for call {self.call_id}: {e}")
 
             if self.state.waiting_for_initial_greeting:
                 self.state.waiting_for_initial_greeting = False
@@ -711,8 +705,8 @@ class CallWebSocketHandler:
                 self.recorder.enqueue_out(pcm16_bytes)
             if self.live_manager:
                 await self.live_manager.publish_audio(self.call.id, base64.b64encode(pcm16_bytes).decode())
-        except Exception:
-            logger.debug("Failed to process outgoing audio for recording")
+        except Exception as e:
+            logger.warning(f"Outbound audio frame dropped for call {self.call_id}: {e}")
 
         if response.get("item_id") and response["item_id"] != self.state.last_assistant_item:
             self.state.response_start_timestamp = self.state.latest_media_timestamp
@@ -744,7 +738,6 @@ class CallWebSocketHandler:
                 }
                 try:
                     await self.provider_ws.send(orjson.dumps(truncate_event).decode())
-                    logger.debug(f"Sent truncate event for call {self.call_id}")
                 except Exception:
                     logger.exception("Error sending truncate event")
 
@@ -811,7 +804,6 @@ class CallWebSocketHandler:
 
         self.state.finalized = True
         self.tasks.cancel_all()
-        logger.debug(f"Cancelled background tasks for call {self.call_id}")
 
         if self.state.call_end_time is None:
             self.state.call_end_time = utcnow()
@@ -969,6 +961,7 @@ class CallWebSocketHandler:
                 messages,
                 answered_by,
                 end_call_reason.value if end_call_reason else None,
+                system_prompt=self.system_message,
             )
 
             if classification:
@@ -1000,8 +993,6 @@ class CallWebSocketHandler:
         try:
             recipients = self.assistant_config.transcript_email_recipients
             if recipients:
-                from src.taskiq.tasks.email import send_transcript_email_task
-
                 await send_transcript_email_task.kiq(str(self.call.id), recipients)
                 logger.info(f"Call {self.call_id} - Post-call email queued for {recipients}")
         except Exception:

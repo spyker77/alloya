@@ -11,8 +11,10 @@ from src.security.jwt import (
     create_access_token,
     create_demo_token,
     create_refresh_token,
+    create_stream_token,
     decode_demo_token,
     decode_refresh_token,
+    decode_stream_token,
     decode_token,
     verify_token,
 )
@@ -248,3 +250,52 @@ def test_verify_token_rejects_wrong_type(make_token):
 
     assert exc_info.value.status_code == 401
     assert "Недействительный тип токена" in exc_info.value.detail
+
+
+def test_create_stream_token():
+    call_id = uuid4()
+
+    token = create_stream_token(call_id)
+
+    assert isinstance(token, str)
+    assert len(token) > 50
+    payload = jwt.decode(token, CONFIG.SECRET_KEY, algorithms=["HS256"])
+    assert payload["sub"] == str(call_id)
+    assert payload["type"] == "stream"
+    assert "exp" in payload
+    assert "iat" in payload
+
+
+def test_decode_stream_token_valid():
+    call_id = uuid4()
+    token = create_stream_token(call_id)
+
+    assert decode_stream_token(token) == call_id
+
+
+@pytest.mark.parametrize(
+    "make_token",
+    [
+        pytest.param(lambda: create_access_token(uuid4()), id="access_token"),
+        pytest.param(lambda: create_demo_token(uuid4()), id="demo_token"),
+        pytest.param(
+            lambda: jwt.encode(
+                {"sub": str(uuid4()), "type": "stream", "exp": 1, "iat": 0},
+                CONFIG.SECRET_KEY,
+                algorithm="HS256",
+            ),
+            id="expired",
+        ),
+        pytest.param(
+            lambda: jwt.encode(
+                {"type": "stream", "exp": 9999999999, "iat": 1234567890},
+                CONFIG.SECRET_KEY,
+                algorithm="HS256",
+            ),
+            id="missing_sub",
+        ),
+        pytest.param(lambda: "not.a.valid.token", id="invalid"),
+    ],
+)
+def test_decode_stream_token_returns_none(make_token):
+    assert decode_stream_token(make_token()) is None

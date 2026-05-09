@@ -1070,6 +1070,11 @@
 			<Input
 				id="website-url"
 				type="url"
+				inputmode="url"
+				autocapitalize="off"
+				autocorrect="off"
+				spellcheck={false}
+				enterkeyhint="next"
 				bind:value={newWebsiteUrl}
 				placeholder={m.knowledge_websiteurlplaceholder()}
 				required
@@ -1082,7 +1087,12 @@
 				{m.knowledge_websitename()}
 				<span class="text-muted-foreground font-normal">({m.common_optional()})</span>
 			</label>
-			<Input id="website-name" bind:value={newWebsiteName} placeholder={m.knowledge_websitenameplaceholder()} />
+			<Input
+				id="website-name"
+				bind:value={newWebsiteName}
+				placeholder={m.knowledge_websitenameplaceholder()}
+				enterkeyhint="done"
+			/>
 		</div>
 
 		<!-- Advanced options toggle -->

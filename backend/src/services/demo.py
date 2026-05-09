@@ -15,6 +15,7 @@ from src.schemas.role_config import ROLE_CONFIGS
 from src.security.password import get_password_hash
 
 logger = logging.getLogger(__name__)
+
 DEMO_USER_EMAIL = "demo@alloya.ru"
 DEMO_WORKSPACE_NAME = "Demo Workspace"
 DEMO_WORKSPACE_SLUG = "demo-workspace"
@@ -169,7 +170,7 @@ def get_demo_context_addendum(context: str | None) -> str | None:
     return VERTICAL_CONTEXT.get(context) if context else None
 
 
-_DEMO_LOCALE_OVERRIDES: dict[LanguageEnum, dict[str, str]] = {
+DEMO_LOCALE_OVERRIDES: dict[LanguageEnum, dict[str, str]] = {
     LanguageEnum.RU: {
         "first_message": "Здравствуйте! Я аллоя, ваш ИИ-ассистент — всегда на связи, без очереди. Чем могу помочь?",
         "recording_consent_message": "Этот звонок может быть записан в целях контроля качества.",
@@ -182,4 +183,4 @@ _DEMO_LOCALE_OVERRIDES: dict[LanguageEnum, dict[str, str]] = {
 
 
 def get_demo_locale_overrides(language: LanguageEnum) -> dict[str, str] | None:
-    return _DEMO_LOCALE_OVERRIDES.get(language)
+    return DEMO_LOCALE_OVERRIDES.get(language)

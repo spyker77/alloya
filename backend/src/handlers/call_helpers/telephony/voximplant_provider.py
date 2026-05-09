@@ -14,10 +14,10 @@ from src.handlers.call_helpers.telephony.events import (
 
 logger = logging.getLogger(__name__)
 
+FRAME_INTERVAL_MS = 20  # Voximplant recommended chunk duration
+
 
 class VoximplantProvider:
-    _FRAME_INTERVAL_MS = 20  # Voximplant recommended chunk duration
-
     def __init__(self) -> None:
         self._stream_id: str | None = None
         self._frame_counter: int = 0
@@ -39,7 +39,7 @@ class VoximplantProvider:
         media = data.get("media")
         if media and isinstance(media, dict) and "payload" in media:
             self._frame_counter += 1
-            timestamp = media.get("timestamp", self._frame_counter * self._FRAME_INTERVAL_MS)
+            timestamp = media.get("timestamp", self._frame_counter * FRAME_INTERVAL_MS)
             return TelephonyMediaReceived(
                 audio_payload=media["payload"],
                 timestamp=int(timestamp),
@@ -60,41 +60,26 @@ class VoximplantProvider:
             case "dtmf":
                 return TelephonyDTMFReceived(digit=data.get("digit", ""))
             case _:
-                logger.debug(f"Unknown Voximplant event type: {event}")
                 return None
 
     async def send_audio(self, ws: WebSocket, audio_b64: str) -> bool:
         # VoxEngine receives this via webSocket.onmessage and plays it via webSocket.sendMediaTo(call).
         try:
-            await ws.send_json(
-                {
-                    "event": "media",
-                    "media": {"payload": audio_b64},
-                }
-            )
+            await ws.send_json({"event": "media", "media": {"payload": audio_b64}})
             return True
         except Exception:
             return False
 
     async def send_mark(self, ws: WebSocket, name: str) -> bool:
         try:
-            await ws.send_json(
-                {
-                    "event": "mark",
-                    "mark": {"name": name},
-                }
-            )
+            await ws.send_json({"event": "mark", "mark": {"name": name}})
             return True
         except Exception:
             return False
 
     async def send_clear(self, ws: WebSocket) -> bool:
         try:
-            await ws.send_json(
-                {
-                    "event": "clear",
-                }
-            )
+            await ws.send_json({"event": "clear"})
             return True
         except Exception:
             return False

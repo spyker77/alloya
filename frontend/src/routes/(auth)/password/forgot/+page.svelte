@@ -2,7 +2,7 @@
 	import * as m from '$lib/i18n/messages';
 	import { forgotPassword as apiForgotPassword } from '$lib/api/generated';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
+	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Alert } from '$lib/components/ui/alert';
@@ -80,18 +80,22 @@
 	<form onsubmit={handleSubmit}>
 		<CardContent class="space-y-4">
 			{#if forgotPassword.error}
-				<Alert variant="error">{forgotPassword.error}</Alert>
+				<Alert variant="error" id="forgot-error">{forgotPassword.error}</Alert>
 			{/if}
 
 			<div class="space-y-2">
 				<Label for="email" class="text-foreground/70">{m.auth_email()}</Label>
-				<Input
+				<EmailInput
 					id="email"
-					type="email"
+					autocomplete="email"
+					enterkeyhint="done"
+					autofocus
 					placeholder={m.auth_emailplaceholder()}
 					bind:value={email}
 					required
 					disabled={forgotPassword.isLoading}
+					aria-invalid={forgotPassword.error ? true : undefined}
+					aria-describedby={forgotPassword.error ? 'forgot-error' : undefined}
 					class="focus-visible:border-primary focus-visible:ring-primary/30 border-input bg-background/50 text-foreground placeholder:text-muted-foreground"
 				/>
 			</div>

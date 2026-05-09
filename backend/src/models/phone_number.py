@@ -5,12 +5,7 @@ from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, LargeBinary
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from src.enums.telephony import (
-    PhoneNumberSourceEnum,
-    PhoneNumberStatusEnum,
-    SipTransportEnum,
-    TelephonyProviderEnum,
-)
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum, TelephonyProviderEnum
 from src.models._base import AbstractBase
 
 
@@ -22,18 +17,18 @@ class PhoneNumber(AbstractBase):
     country_code: Mapped[str | None] = mapped_column(String(5), nullable=True)
     marketed_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
     provider: Mapped[TelephonyProviderEnum] = mapped_column(
-        Enum(TelephonyProviderEnum, native_enum=False),
+        Enum(TelephonyProviderEnum, native_enum=False, length=64),
         nullable=False,
         default=TelephonyProviderEnum.TWILIO,
     )
 
     source: Mapped[PhoneNumberSourceEnum] = mapped_column(
-        Enum(PhoneNumberSourceEnum, native_enum=False),
+        Enum(PhoneNumberSourceEnum, native_enum=False, length=64),
         nullable=False,
         index=True,
     )
     status: Mapped[PhoneNumberStatusEnum] = mapped_column(
-        Enum(PhoneNumberStatusEnum, native_enum=False),
+        Enum(PhoneNumberStatusEnum, native_enum=False, length=64),
         nullable=False,
         index=True,
     )
@@ -46,7 +41,7 @@ class PhoneNumber(AbstractBase):
     sip_password_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     sip_password_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sip_transport: Mapped[SipTransportEnum | None] = mapped_column(
-        Enum(SipTransportEnum, native_enum=False),
+        Enum(SipTransportEnum, native_enum=False, length=64),
         nullable=True,
     )
     sip_register_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
@@ -56,7 +51,7 @@ class PhoneNumber(AbstractBase):
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_test_result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    monthly_fee_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    monthly_fee_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # Rental billing anchors. NULL on BYOC rows — only ``provider_rented`` is
     # debited from ``Subscription.credit_balance`` on a monthly cycle.
@@ -72,6 +67,7 @@ class PhoneNumber(AbstractBase):
     assistant_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("assistants.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="phone_numbers", lazy="raise")
     assistant: Mapped["Assistant | None"] = relationship("Assistant", back_populates="phone_numbers", lazy="raise")

@@ -57,16 +57,9 @@ async def upload_document(
             detail=f"Файл слишком большой. Максимум: {MAX_FILE_SIZE // 1024 // 1024} МБ",
         )
 
-    if len(file_data) == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Файл пуст",
-        )
+    if not file_data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Файл пуст")
 
-    # Magic-byte check for binary formats (PDF, DOCX). Text/markdown
-    # always pass — no reliable signature — so ``verify_signature``
-    # returns True for them and the downstream text pipeline handles
-    # sanitisation.
     if not verify_signature(content_type, file_data):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -80,7 +73,6 @@ async def upload_document(
         file_data=file_data,
     )
 
-    # Invalidate knowledge cache so new calls see the updated documents.
     await KnowledgeService.invalidate_cache(user.workspace_id)
 
     return doc
@@ -114,17 +106,12 @@ async def get_document(
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_document(
-    document_id: UUID,
-    user: WorkspaceAdmin,
-    service: KnowledgeSvc,
-):
+async def delete_document(document_id: UUID, user: WorkspaceAdmin, service: KnowledgeSvc):
     """Удаляет документ и все его индексные записи. Ассистенты перестают использовать его в ответах сразу."""
     deleted = await service.delete_document(document_id, user.workspace_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Документ не найден")
 
-    # Invalidate knowledge cache so new calls see the updated state.
     await KnowledgeService.invalidate_cache(user.workspace_id)
 
 
@@ -138,6 +125,5 @@ async def download_document(
     doc = await service.get_document_by_id(document_id, user.workspace_id)
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Документ не найден")
-    # TTL governed by ``PRESIGNED_URL_TTL_SECONDS`` in ``infrastructure/storage.py``.
     url = await get_file_url(doc.storage_key)
     return KnowledgeDocumentDownloadResponse(url=url)

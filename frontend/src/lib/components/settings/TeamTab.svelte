@@ -16,6 +16,7 @@
 	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
+	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
@@ -500,9 +501,10 @@
 					<!-- Email Field (Primary) -->
 					<div class="space-y-2">
 						<Label for="inviteEmail">{m.settings_inviteemail()}</Label>
-						<Input
+						<EmailInput
 							id="inviteEmail"
-							type="email"
+							autocomplete="off"
+							enterkeyhint="send"
 							bind:value={newInviteEmail}
 							placeholder={m.settings_inviteemailplaceholder()}
 							disabled={createInviteAction.isLoading}

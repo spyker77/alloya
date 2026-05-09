@@ -318,5 +318,5 @@ class ChatPlaygroundHandler:
     async def send_to_browser(self, data: dict) -> None:
         try:
             await self.websocket.send_json(data)
-        except Exception:
-            logger.debug("Failed to send to browser")
+        except Exception as e:
+            logger.warning(f"Failed to send to chat browser (session={self.session_id}): {e}")

@@ -95,7 +95,6 @@ async def calculate_call_billing(workspace_id: UUID, duration_seconds: int, curr
 async def debit_balance(
     workspace_id: UUID,
     amount_minor: int,
-    *,
     strict: bool = False,
     cost_category: CostCategoryEnum | None = None,
     detail: dict | None = None,

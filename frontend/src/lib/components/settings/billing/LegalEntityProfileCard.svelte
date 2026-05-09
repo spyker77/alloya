@@ -14,6 +14,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
@@ -333,9 +334,9 @@
 
 					<div class="space-y-2">
 						<Label for="billingContactEmail">{m.settings_legal_contact_email()}</Label>
-						<Input
+						<EmailInput
 							id="billingContactEmail"
-							type="email"
+							autocomplete="email"
 							placeholder={m.settings_legal_contact_email_placeholder()}
 							bind:value={billingContactEmail}
 							oninput={() => clearFieldError('contact_email')}

@@ -5,6 +5,7 @@ from qdrant_client import AsyncQdrantClient
 from src.config import CONFIG
 
 logger = logging.getLogger(__name__)
+
 _client: AsyncQdrantClient | None = None
 
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import type { PhoneNumberResponse } from '$lib/api/generated';
 import {
 	canRetest,
 	canSubmitByocForm,
@@ -11,6 +10,7 @@ import {
 	validateE164,
 	validateSipUri
 } from '$lib/components/settings/phone-numbers/helpers';
+import { createMockPhoneNumber as phoneFixture } from '../../setup';
 
 // -- statusPresentation -------------------------------------------------- //
 
@@ -47,33 +47,6 @@ describe('isTransitioning', () => {
 });
 
 // -- canRetest ----------------------------------------------------------- //
-
-const phoneFixture = (over: Partial<PhoneNumberResponse> = {}): PhoneNumberResponse =>
-	({
-		id: 'p1',
-		phone_number: '+74951234567',
-		friendly_name: null,
-		workspace_id: 'w1',
-		assistant_id: null,
-		provider: 'voximplant',
-		provider_sid: null,
-		source: 'byoc_sip',
-		status: 'active',
-		capabilities: { voice: true, sms: false },
-		country_code: 'RU',
-		monthly_fee_minor: 0,
-		last_test_at: null,
-		last_test_result: null,
-		created_at: '2026-04-01T00:00:00Z',
-		updated_at: '2026-04-01T00:00:00Z',
-		sip_uri: 'sip:trunk.mts.ru:5060',
-		sip_username: 'u',
-		sip_transport: 'udp',
-		sip_register_required: true,
-		sip_outbound_proxy: null,
-		is_active: true,
-		...over
-	}) as PhoneNumberResponse;
 
 describe('canRetest', () => {
 	it('allows re-test for active BYOC numbers', () => {

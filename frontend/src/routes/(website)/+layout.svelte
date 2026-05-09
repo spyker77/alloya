@@ -24,7 +24,7 @@
 		'@type': 'Organization',
 		name: 'ООО «Аллоя»',
 		url: page.url.origin,
-		sameAs: [],
+		sameAs: ['https://www.linkedin.com/company/%D0%B0%D0%BB%D0%BB%D0%BE%D1%8F', 'https://t.me/alloya_ai_bot'],
 		contactPoint: {
 			'@type': 'ContactPoint',
 			contactType: 'sales',
@@ -32,7 +32,6 @@
 		}
 	});
 
-	// Scrollable website bottom tab bar: all nav items + auth
 	const websiteTabItems = $derived([
 		{
 			href: localizeHref('/'),
@@ -86,9 +85,6 @@
 		},
 		{
 			key: 'theme',
-			// Plain `label()` is used for `aria-label` (read by screen readers
-			// from the accessibility tree, not the DOM). The visible label uses
-			// `labelComponent` so the swap is CSS-driven and SSR-stable.
 			label: () => (theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()),
 			labelComponent: ThemeLabel,
 			icon: ThemeIcon,
@@ -101,8 +97,6 @@
 		}
 	]);
 
-	// View Transitions API — smooth cross-fade between page navigations.
-	// Progressive enhancement: falls back to instant navigation in unsupported browsers.
 	onNavigate((navigation) => {
 		if (!document.startViewTransition) return;
 		return new Promise((resolve) => {
@@ -113,7 +107,6 @@
 		});
 	});
 
-	// Restore scroll position after locale switch (full-page reload)
 	onMount(() => {
 		const saved = sessionStorage.getItem('__locale_scroll');
 		if (saved) {
@@ -128,14 +121,11 @@
 <svelte:head>
 	<link rel="canonical" href={canonicalUrl} />
 
-	<!-- Open Graph defaults (per-page title/description override via their own svelte:head) -->
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="аллоя" />
 	<meta property="og:url" content={canonicalUrl} />
 	<meta property="og:locale" content="ru_RU" />
 
-	<!-- Pre-render same-origin links on hover/touch (Chrome+Edge; older browsers ignore).
-	     Content is hardcoded JSON.stringify of a static object — no user input. -->
 	<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 	{@html `<script type="speculationrules">${JSON.stringify({
 		prerender: [{ where: { href_matches: '/*' }, eagerness: 'moderate' }]
@@ -143,7 +133,6 @@
 </svelte:head>
 
 <div class="bg-background flex min-h-dvh flex-col">
-	<!-- Skip to content link (WCAG 2.4.1) -->
 	<a
 		href="#main-content"
 		class="bg-primary text-primary-foreground fixed top-2 left-1/2 z-[100] -translate-x-1/2 -translate-y-[calc(100%+1rem)] rounded-lg px-4 py-2 text-sm font-medium shadow-lg transition-transform focus:translate-y-0"
@@ -155,6 +144,5 @@
 		{@render children()}
 	</main>
 	<WebsiteFooter />
-	<!-- Mobile bottom tab bar (website navigation) -->
 	<BottomTabBar items={websiteTabItems} />
 </div>

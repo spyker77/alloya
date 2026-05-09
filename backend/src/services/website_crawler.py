@@ -20,11 +20,12 @@ from src.services.knowledge import KnowledgeService
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
 # Non-content paths excluded from crawl — waste credits and pollute RAG.
-_EXCLUDE_PATHS = ["/404", "/search", "/admin", "/login", "/api"]
+EXCLUDE_PATHS = ["/404", "/search", "/admin", "/login", "/api"]
 
 # Below this → redirect stubs, login walls, etc.
-_MIN_WORD_COUNT = 15
+MIN_WORD_COUNT = 15
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,7 @@ class WebsiteCrawlerService:
         self.client = client
 
     async def start_crawl(self, config: CrawlConfig) -> str:
-        exclude = list(set(_EXCLUDE_PATHS + (config.exclude_paths or [])))
+        exclude = list(set(EXCLUDE_PATHS + (config.exclude_paths or [])))
         include = config.include_paths if config.include_paths else None
 
         webhook_url = f"https://{CONFIG.DOMAIN}/api/webhook/crawl"
@@ -111,7 +112,7 @@ class WebsiteCrawlerService:
         for doc in raw_data:
             markdown = str(doc.markdown) if doc.markdown else ""
             word_count = len(markdown.split())
-            if not markdown.strip() or word_count < _MIN_WORD_COUNT:
+            if not markdown.strip() or word_count < MIN_WORD_COUNT:
                 continue
 
             meta = doc.metadata
@@ -155,14 +156,11 @@ class WebsiteCrawlerService:
                     existing_page.status = KnowledgeDocumentStatusEnum.PROCESSING
                     existing_page.last_crawled_at = utcnow()
                     docs_to_dispatch_locked.append((existing_page.knowledge_document_id, config.workspace_id))
-                else:
-                    logger.debug(f"Page is locked, skipping: {page.url}")
                 continue
 
             # Skip unchanged pages UNLESS previous processing failed.
             if existing_page and existing_page.content_hash == page.content_hash:
                 if existing_page.status != KnowledgeDocumentStatusEnum.FAILED:
-                    logger.debug(f"Content unchanged for: {page.url}")
                     existing_page.last_crawled_at = utcnow()
                     continue
                 logger.info(f"Retrying failed page with unchanged content: {page.url}")

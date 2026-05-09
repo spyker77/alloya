@@ -5,7 +5,8 @@ import httpx
 from src.config import CONFIG
 
 logger = logging.getLogger(__name__)
-_HTTP_TIMEOUT = 10.0
+
+HTTP_TIMEOUT = 10.0
 
 
 class VoximplantControlClient:
@@ -18,11 +19,8 @@ class VoximplantControlClient:
                 return False
 
             if call_sid.startswith("http"):
-                async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-                    resp = await client.post(
-                        call_sid,
-                        json={"command": "hangup"},
-                    )
+                async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+                    resp = await client.post(call_sid, json={"command": "hangup"})
                     resp.raise_for_status()
                 return True
 
@@ -41,11 +39,8 @@ class VoximplantControlClient:
                 logger.warning(f"transfer_call requires media_session_access_url, got: {call_sid}")
                 return False
 
-            async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-                resp = await client.post(
-                    call_sid,
-                    json={"command": "transfer", "to_number": to_number},
-                )
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+                resp = await client.post(call_sid, json={"command": "transfer", "to_number": to_number})
                 resp.raise_for_status()
             return True
         except Exception:
@@ -58,11 +53,8 @@ class VoximplantControlClient:
                 logger.warning(f"send_dtmf requires media_session_access_url, got: {call_sid}")
                 return False
 
-            async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-                resp = await client.post(
-                    call_sid,
-                    json={"command": "dtmf", "digits": digits},
-                )
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+                resp = await client.post(call_sid, json={"command": "dtmf", "digits": digits})
                 resp.raise_for_status()
             return True
         except Exception:
@@ -76,7 +68,7 @@ class VoximplantControlClient:
                 logger.warning("Missing Voximplant credentials, cannot send SMS")
                 return None
 
-            async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
                 resp = await client.post(
                     "https://api.voximplant.com/platform_api/SendSmsMessage",
                     data={

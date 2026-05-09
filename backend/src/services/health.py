@@ -26,7 +26,8 @@ class HealthService:
 
     async def _run(self, factory: Callable[[], Awaitable[object]], label: str) -> bool:
         try:
-            await asyncio.wait_for(factory(), timeout=CHECK_TIMEOUT_SECONDS)
+            async with asyncio.timeout(CHECK_TIMEOUT_SECONDS):
+                await factory()
             return True
         except TimeoutError:
             logger.warning(f"Health check {label} timed out after {CHECK_TIMEOUT_SECONDS:.1f}s")

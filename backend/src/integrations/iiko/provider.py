@@ -13,12 +13,7 @@ from src.integrations.base import (
     ProviderSpec,
 )
 from src.integrations.iiko.client import IikoCloudClient
-from src.integrations.iiko.tools import (
-    CREATE_GUEST,
-    FIND_CUSTOMER,
-    IIKO_TOOL_PREFIX,
-    IIKO_TOOLS,
-)
+from src.integrations.iiko.tools import CREATE_GUEST, FIND_CUSTOMER, IIKO_TOOL_PREFIX, IIKO_TOOLS
 
 logger = logging.getLogger(__name__)
 
@@ -55,10 +50,7 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     return ConnectResult(
         external_account_id=organization_id,
         external_account_name=organization_name,
-        config={
-            "organization_id": organization_id,
-            "organization_name": organization_name,
-        },
+        config={"organization_id": organization_id, "organization_name": organization_name},
     )
 
 
@@ -77,30 +69,45 @@ def _organization_id(context: IntegrationContext) -> str:
 
 
 def _normalise_phone(phone: str) -> str:
-    # iiko matches phones as opaque strings — collapse to digits, preserve leading `+`.
     if not phone:
         return ""
-    has_plus = phone.lstrip().startswith("+")
     digits = re.sub(r"\D+", "", phone)
     if not digits:
         return ""
-    return f"+{digits}" if has_plus else digits
+    if len(digits) == 11 and digits.startswith("8"):
+        digits = "7" + digits[1:]
+    return f"+{digits}"
+
+
+def _phone_lookup_variants(phone: str) -> list[str]:
+    canonical = _normalise_phone(phone)
+    if not canonical:
+        return []
+    digits = canonical.lstrip("+")
+    variants = [canonical, digits]
+    if len(digits) == 11 and digits.startswith("7"):
+        variants.append("8" + digits[1:])
+    # De-duplicate while preserving order.
+    seen: set[str] = set()
+    return [v for v in variants if not (v in seen or seen.add(v))]
 
 
 async def _run_find_customer(client: IikoCloudClient, context: IntegrationContext, args: dict[str, Any]) -> str:
-    phone = _normalise_phone(args.get("phone") or "")
-    if not phone:
+    raw_phone = (args.get("phone") or "").strip()
+    canonical = _normalise_phone(raw_phone)
+    if not canonical:
         raise IntegrationConfigError("phone is required")
 
-    customer = await client.find_customer_by_phone(_organization_id(context), phone)
+    customer: dict[str, Any] | None = None
+    for variant in _phone_lookup_variants(raw_phone):
+        customer = await client.find_customer_by_phone(_organization_id(context), variant)
+        if customer is not None:
+            break
     if customer is None:
-        return f"Гость с номером {phone} не найден в iiko."
+        return f"Гость с номером {canonical} не найден в iiko."
 
     # Quirk: response uses "surname" (lowercase n) but the create/update request uses "surName".
-    name_bits = [
-        str(customer.get("name") or "").strip(),
-        str(customer.get("surname") or "").strip(),
-    ]
+    name_bits = [str(customer.get("name") or "").strip(), str(customer.get("surname") or "").strip()]
     full_name = " ".join(p for p in name_bits if p) or "(без имени)"
     return f"Найден гость: {full_name} (id={customer.get('id')})."
 
@@ -121,18 +128,11 @@ async def _run_create_guest(client: IikoCloudClient, context: IntegrationContext
     return f"Гость сохранён в iiko. id={customer_id}."
 
 
-_TOOL_HANDLERS = {
-    FIND_CUSTOMER.name: _run_find_customer,
-    CREATE_GUEST.name: _run_create_guest,
-}
+TOOL_HANDLERS = {FIND_CUSTOMER.name: _run_find_customer, CREATE_GUEST.name: _run_create_guest}
 
 
-async def execute_tool(
-    context: IntegrationContext,
-    tool_name: str,
-    arguments: dict[str, Any],
-) -> str:
-    handler = _TOOL_HANDLERS.get(tool_name)
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+    handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown iiko tool: {tool_name}")
     client = _build_client(context)

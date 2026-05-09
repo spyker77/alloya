@@ -50,11 +50,7 @@ class YclientsClient:
             auth = f"Bearer {self._partner_token}"
         else:
             auth = f"Bearer {self._user_token}"
-        return {
-            "Accept": YCLIENTS_ACCEPT,
-            "Authorization": auth,
-            "Content-Type": "application/json",
-        }
+        return {"Accept": YCLIENTS_ACCEPT, "Authorization": auth, "Content-Type": "application/json"}
 
     async def _request(
         self,
@@ -70,24 +66,15 @@ class YclientsClient:
         attempts = DEFAULT_RETRIES if method.upper() == "GET" else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(
-                    timeout=self._timeout,
-                    transport=self._transport,
-                ) as http:
-                    response = await http.request(
-                        method,
-                        url,
-                        params=params,
-                        json=json,
-                        headers=headers,
-                    )
-            except httpx.TimeoutException as exc:
-                last_exc = exc
+                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                    response = await http.request(method, url, params=params, json=json, headers=headers)
+            except httpx.TimeoutException as e:
+                last_exc = e
                 logger.warning(f"yclients_timeout: method={method} path={path} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as exc:
-                last_exc = exc
-                logger.warning(f"yclients_http_error: method={method} path={path} err={exc}")
+            except httpx.HTTPError as e:
+                last_exc = e
+                logger.warning(f"yclients_http_error: method={method} path={path} err={e}")
                 continue
 
             return self._handle_response(method, path, response)
@@ -99,8 +86,8 @@ class YclientsClient:
         if 200 <= status < 300:
             try:
                 payload = response.json()
-            except ValueError as exc:
-                raise IntegrationTransientError(f"YCLIENTS returned non-JSON body: {exc}") from exc
+            except ValueError as e:
+                raise IntegrationTransientError(f"YCLIENTS returned non-JSON body: {e}") from e
             # YCLIENTS responses are wrapped in {"success": bool, "data": ..., "meta": ...}
             if isinstance(payload, dict) and "success" in payload:
                 if not payload.get("success", True):
@@ -193,13 +180,10 @@ class YclientsClient:
         cid = company_id or self._company_id
         if cid is None:
             raise IntegrationConfigError("company_id is required to book a record")
-        # YCLIENTS schema requires phone+fullname+email and expects phone without leading "+".
-        body: dict[str, Any] = {
-            "phone": phone.lstrip("+").strip(),
-            "fullname": fullname,
-            "email": (email or "").strip(),
-            "appointments": appointments,
-        }
+        body: dict[str, Any] = {"phone": phone.lstrip("+").strip(), "fullname": fullname, "appointments": appointments}
+        clean_email = (email or "").strip()
+        if clean_email:
+            body["email"] = clean_email
         data = await self._request("POST", f"/api/v1/book_record/{cid}", json=body)
         if isinstance(data, list) and data:
             return dict(data[0])

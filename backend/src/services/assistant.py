@@ -28,7 +28,7 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-_MIN_CALLS_FOR_RANKING = 3
+MIN_CALLS_FOR_RANKING = 3
 
 # Avatars render in every list → kept small to save bandwidth.
 MAX_AVATAR_SIZE = 2 * 1024 * 1024  # 2MB
@@ -62,13 +62,13 @@ def _rank_leaderboard_rows(rows) -> dict:
         success_rate = (completed / total * 100) if total > 0 else 0
         entry_kwargs = {"assistant_id": row.assistant_id, "assistant_name": row.assistant_name}
 
-        if total >= _MIN_CALLS_FOR_RANKING and success_rate > best_success_rate:
+        if total >= MIN_CALLS_FOR_RANKING and success_rate > best_success_rate:
             best_success_rate = success_rate
             top_performer = AssistantLeaderboardEntry(
                 **entry_kwargs, value=success_rate, formatted_value=f"{success_rate:.0f}%"
             )
 
-        if total >= _MIN_CALLS_FOR_RANKING and success_rate < worst_success_rate:
+        if total >= MIN_CALLS_FOR_RANKING and success_rate < worst_success_rate:
             worst_success_rate = success_rate
             negative_ratio = (negative / total * 100) if total > 0 else 0
             if success_rate < 70 or negative_ratio > 30:
@@ -76,7 +76,7 @@ def _rank_leaderboard_rows(rows) -> dict:
                     **entry_kwargs, value=success_rate, formatted_value=f"{success_rate:.0f}%"
                 )
 
-        if avg_dur is not None and avg_dur > 0 and completed >= _MIN_CALLS_FOR_RANKING and avg_dur < shortest_duration:
+        if avg_dur is not None and avg_dur > 0 and completed >= MIN_CALLS_FOR_RANKING and avg_dur < shortest_duration:
             shortest_duration = avg_dur
             minutes, seconds = int(avg_dur // 60), int(avg_dur % 60)
             formatted = f"{minutes}м {seconds}с" if minutes > 0 else f"{seconds}с"
@@ -84,7 +84,7 @@ def _rank_leaderboard_rows(rows) -> dict:
                 **entry_kwargs, value=float(avg_dur), formatted_value=formatted
             )
 
-        if avg_cost is not None and avg_cost > 0 and total >= _MIN_CALLS_FOR_RANKING and avg_cost < lowest_cost:
+        if avg_cost is not None and avg_cost > 0 and total >= MIN_CALLS_FOR_RANKING and avg_cost < lowest_cost:
             lowest_cost = avg_cost
             rubles = float(avg_cost) / 100
             # Russian decimal separator is a comma.
@@ -173,12 +173,7 @@ class AssistantService:
 
         return await self.get_assistant_by_id(assistant.id, workspace_id)
 
-    async def update_assistant(
-        self,
-        assistant_id: UUID,
-        data: AssistantUpdate,
-        workspace_id: UUID,
-    ) -> Assistant | None:
+    async def update_assistant(self, assistant_id: UUID, data: AssistantUpdate, workspace_id: UUID) -> Assistant | None:
         assistant = await self.get_assistant_by_id(assistant_id, workspace_id)
         if not assistant:
             return None

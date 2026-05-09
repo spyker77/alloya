@@ -28,8 +28,9 @@ from src.utils.cron_utils import cron_matches_now
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
-_STUCK_CRAWL_TIMEOUT_MINUTES = 30
-_STUCK_PROCESSING_TIMEOUT_MINUTES = 10
+
+STUCK_CRAWL_TIMEOUT_MINUTES = 30
+STUCK_PROCESSING_TIMEOUT_MINUTES = 10
 
 
 @broker.task(retry_on_error=True, max_retries=2)
@@ -202,7 +203,7 @@ async def handle_crawl_failure_task(website_source_id: str, error: str) -> dict[
 
 @broker.task(retry_on_error=True, max_retries=2)
 async def refresh_website_page_task(page_id: str, workspace_id: str) -> dict[str, Any]:
-    from src.services.website_crawler import _MIN_WORD_COUNT, WebsiteCrawlerService  # circular: imports tasks
+    from src.services.website_crawler import MIN_WORD_COUNT, WebsiteCrawlerService  # circular: imports tasks
 
     ws_id = UUID(workspace_id)
     pg_id = UUID(page_id)
@@ -270,7 +271,7 @@ async def refresh_website_page_task(page_id: str, workspace_id: str) -> dict[str
             if not page:
                 return {"status": "error", "message": "Page disappeared"}
 
-            if not markdown.strip() or word_count < _MIN_WORD_COUNT:
+            if not markdown.strip() or word_count < MIN_WORD_COUNT:
                 page.status = KnowledgeDocumentStatusEnum.FAILED
                 page.error_message = "Page returned insufficient content"
                 await db.commit()
@@ -344,7 +345,7 @@ async def process_recurring_website_crawls_task() -> dict[str, Any]:
             now = utcnow()
 
             # Recover documents stuck in PROCESSING (worker crash / OOM).
-            doc_cutoff = now - timedelta(minutes=_STUCK_PROCESSING_TIMEOUT_MINUTES)
+            doc_cutoff = now - timedelta(minutes=STUCK_PROCESSING_TIMEOUT_MINUTES)
             stuck_docs_result = await db.execute(
                 select(KnowledgeDocument).where(
                     KnowledgeDocument.status == KnowledgeDocumentStatusEnum.PROCESSING,
@@ -370,7 +371,7 @@ async def process_recurring_website_crawls_task() -> dict[str, Any]:
                 await db.commit()
                 logger.info(f"Recovered {recovered_docs} stuck documents")
 
-            stuck_cutoff = now - timedelta(minutes=_STUCK_CRAWL_TIMEOUT_MINUTES)
+            stuck_cutoff = now - timedelta(minutes=STUCK_CRAWL_TIMEOUT_MINUTES)
             stuck_result = await db.execute(
                 select(WebsiteSource).where(
                     WebsiteSource.status == WebsiteSourceStatusEnum.CRAWLING,

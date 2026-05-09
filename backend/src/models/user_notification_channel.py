@@ -12,12 +12,12 @@ class UserNotificationChannel(AbstractBase):
     __tablename__ = "user_notification_channels"
 
     kind: Mapped[NotificationChannelKindEnum] = mapped_column(
-        Enum(NotificationChannelKindEnum, native_enum=False),
+        Enum(NotificationChannelKindEnum, native_enum=False, length=64),
         nullable=False,
         index=True,
     )
     status: Mapped[NotificationChannelStatusEnum] = mapped_column(
-        Enum(NotificationChannelStatusEnum, native_enum=False),
+        Enum(NotificationChannelStatusEnum, native_enum=False, length=64),
         nullable=False,
         default=NotificationChannelStatusEnum.PENDING,
         index=True,

@@ -22,14 +22,14 @@ class Call(AbstractBase):
     __tablename__ = "calls"
 
     direction: Mapped[CallDirectionEnum] = mapped_column(
-        Enum(CallDirectionEnum, native_enum=False),
+        Enum(CallDirectionEnum, native_enum=False, length=64),
         nullable=False,
         default=CallDirectionEnum.OUTGOING,
     )
     called_number: Mapped[str] = mapped_column(String(20), nullable=False)
     outgoing_number: Mapped[str] = mapped_column(String(20), nullable=False)
     answered_by: Mapped[AnsweredByEnum | None] = mapped_column(
-        Enum(AnsweredByEnum, native_enum=False),
+        Enum(AnsweredByEnum, native_enum=False, length=64),
         nullable=True,
     )
     recording_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -39,26 +39,26 @@ class Call(AbstractBase):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     end_call_reason: Mapped[EndCallReasonEnum | None] = mapped_column(
-        Enum(EndCallReasonEnum, native_enum=False),
+        Enum(EndCallReasonEnum, native_enum=False, length=64),
         nullable=True,
     )
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     sentiment: Mapped[SentimentEnum | None] = mapped_column(
-        Enum(SentimentEnum, native_enum=False),
+        Enum(SentimentEnum, native_enum=False, length=64),
         nullable=True,
     )
     sentiment_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     mood_curve: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     outcome: Mapped[CallOutcomeEnum | None] = mapped_column(
-        Enum(CallOutcomeEnum, native_enum=False),
+        Enum(CallOutcomeEnum, native_enum=False, length=64),
         nullable=True,
         index=True,
     )
-    outcome_summary: Mapped[str | None] = mapped_column(String(280), nullable=True)
+    outcome_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome_extracted_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     schedule_type: Mapped[ScheduleTypeEnum] = mapped_column(
-        Enum(ScheduleTypeEnum, native_enum=False),
+        Enum(ScheduleTypeEnum, native_enum=False, length=64),
         nullable=False,
         default=ScheduleTypeEnum.IMMEDIATE,
     )
@@ -69,14 +69,14 @@ class Call(AbstractBase):
     # Stored in minor currency units (kopecks for RUB, kapejka for BYN, tiyn for KZT). Integer to avoid IEEE-754 drift on analytics sums.
     billed_cost: Mapped[int | None] = mapped_column(Integer, default=0)
     currency: Mapped[CurrencyEnum] = mapped_column(
-        Enum(CurrencyEnum, native_enum=False),
+        Enum(CurrencyEnum, native_enum=False, length=64),
         nullable=False,
         default=CurrencyEnum.RUB,
     )
     cost_details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[CallStatusEnum] = mapped_column(
-        Enum(CallStatusEnum, native_enum=False),
+        Enum(CallStatusEnum, native_enum=False, length=64),
         nullable=False,
         index=True,
         default=CallStatusEnum.QUEUED,

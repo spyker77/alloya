@@ -37,6 +37,7 @@ class TokenTypeEnum(StrEnum):
     ACCESS = "access"
     REFRESH = "refresh"
     DEMO = "demo"
+    STREAM = "stream"
 
 
 class TaskSkipReasonEnum(StrEnum):

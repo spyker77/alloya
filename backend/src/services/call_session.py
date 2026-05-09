@@ -15,6 +15,7 @@ from src.models.call_session import CallSession
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
 HEARTBEAT_INTERVAL_SECONDS = 30
 STALE_THRESHOLD_SECONDS = 90
 HANDLER_ID = f"{os.getpid()}@{os.uname().nodename}"  # per-process identifier

@@ -55,6 +55,7 @@ from src.services.document_extraction import ExtractionResult, extract_mistral_o
 from src.utils.db_utils import paginate
 
 logger = logging.getLogger(__name__)
+
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20MB
 EMBEDDING_DIMENSION = 1536
 
@@ -238,7 +239,6 @@ class KnowledgeService:
             async with redis_context() as redis:
                 cached = await redis.get(cache_key)
                 if cached:
-                    logger.debug(f"Query embedding cache hit for: {query[:50]}...")
                     return orjson.loads(cached), 0
         except Exception:
             logger.warning("Redis cache read failed")
@@ -306,10 +306,9 @@ class KnowledgeService:
                 optimizers_config=OptimizersConfigDiff(indexing_threshold=5000),
             )
             created = True
-        except UnexpectedResponse as exc:
-            if exc.status_code != 409:
+        except UnexpectedResponse as e:
+            if e.status_code != 409:
                 raise
-            logger.debug(f"Collection {collection_name} created by concurrent task")
 
         await self.qdrant.create_payload_index(
             collection_name=collection_name,
@@ -359,7 +358,6 @@ class KnowledgeService:
             if assistant_id:
                 doc_ids = await self._get_assistant_document_ids(assistant_id)
                 if not doc_ids:
-                    logger.debug(f"No knowledge documents assigned to assistant {assistant_id}")
                     return empty
                 search_filter = Filter(
                     should=[FieldCondition(key="document_id", match=MatchValue(value=doc_id)) for doc_id in doc_ids]
@@ -394,10 +392,6 @@ class KnowledgeService:
             qdrant_ms = (time.monotonic() - t_qdr) * 1000.0
 
             points = response.points
-            if points:
-                scores = [r.score for r in points]
-                logger.debug(f"Knowledge hybrid search scores: {scores}")
-
             results = [
                 SearchResult(
                     text=r.payload["text"],
@@ -424,7 +418,6 @@ class KnowledgeService:
         except Exception as e:
             error_str = str(e).lower()
             if "not found" in error_str or "doesn't exist" in error_str:
-                logger.debug(f"No knowledge collection for workspace {workspace_id}")
                 await self._schedule_sync_check(workspace_id, reason=KnowledgeSyncReasonEnum.COLLECTION_MISSING)
             else:
                 logger.warning(f"Knowledge search failed for workspace {workspace_id}")
@@ -683,7 +676,6 @@ class KnowledgeService:
         try:
             async with redis_context() as redis:
                 await redis.delete(cache_key)
-            logger.debug(f"Invalidated knowledge cache for workspace {workspace_id}")
         except Exception:
             logger.warning("Failed to invalidate knowledge cache")
 

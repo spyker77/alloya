@@ -12,7 +12,6 @@ SALON_ID = 12345
 async def _create_yclients_connection(
     db_session,
     workspace_id,
-    *,
     salon_id: int = SALON_ID,
     status: IntegrationStatusEnum = IntegrationStatusEnum.ACTIVE,
 ):

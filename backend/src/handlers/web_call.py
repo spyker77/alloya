@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -275,7 +276,7 @@ class WebCallHandler:
             case "input_audio_buffer.speech_stopped":
                 await self.send_to_browser({"type": "user_speaking", "speaking": False})
             case "session.created" | "session.updated":
-                logger.debug(f"Web call {self.session_id} - {event_type}")
+                pass
 
     async def _handle_gemini_message(self, msg: dict) -> None:
         if "setupComplete" in msg:
@@ -424,8 +425,8 @@ class WebCallHandler:
             await asyncio.sleep(TIMEOUTS.VAD_ENABLE_GRACE)
             if self.provider_ws and not self.state.finalized:
                 await self._enable_turn_detection()
-        except Exception:
-            logger.debug(f"Web call {self.session_id} - Error enabling turn detection")
+        except Exception as e:
+            logger.warning(f"Failed to enable turn detection for session {self.session_id}: {e}")
 
     async def _enable_turn_detection(self) -> None:
         if self.provider == ModelProviderEnum.GOOGLE:
@@ -468,7 +469,5 @@ class WebCallHandler:
         logger.info(f"Web call {self.session_id} - Recorded test session cost: ${price_total:.6f}")
 
     async def send_to_browser(self, data: dict) -> None:
-        try:
+        with contextlib.suppress(Exception):
             await self.websocket.send_json(data)
-        except Exception:
-            logger.debug("Failed to send to browser")

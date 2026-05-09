@@ -15,7 +15,7 @@ class Campaign(AbstractBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     schedule_type: Mapped[ScheduleTypeEnum] = mapped_column(
-        Enum(ScheduleTypeEnum, native_enum=False),
+        Enum(ScheduleTypeEnum, native_enum=False, length=64),
         nullable=False,
         default=ScheduleTypeEnum.IMMEDIATE,
     )
@@ -24,7 +24,7 @@ class Campaign(AbstractBase):
     call_list: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     calling_hours: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     status: Mapped[CampaignStatusEnum] = mapped_column(
-        Enum(CampaignStatusEnum, native_enum=False),
+        Enum(CampaignStatusEnum, native_enum=False, length=64),
         nullable=False,
         default=CampaignStatusEnum.DRAFT,
         index=True,
@@ -46,6 +46,7 @@ class Campaign(AbstractBase):
     created_by_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="campaigns", lazy="raise")

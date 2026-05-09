@@ -9,6 +9,7 @@ from sqlalchemy.orm import joinedload
 from src.config import CONFIG
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import db_context
+from src.infrastructure.email import OPS_NOTIFICATION_EMAIL, send_email
 from src.infrastructure.storage import get_file_url, make_absolute_url
 from src.models.call import Call
 from src.models.workspace import Workspace
@@ -142,13 +143,9 @@ async def send_invoice_request_notification_task(
     contact_email: str,
     requester_email: str,
 ) -> dict[str, Any]:
-    if not CONFIG.OPS_NOTIFICATION_EMAIL:
-        logger.warning(f"OPS_NOTIFICATION_EMAIL not configured, dropping invoice request for workspace {workspace_id}")
-        return {"status": "skipped", "message": "OPS_NOTIFICATION_EMAIL не настроен"}
-
     try:
         success = await send_invoice_request_notification(
-            to_email=CONFIG.OPS_NOTIFICATION_EMAIL,
+            to_email=OPS_NOTIFICATION_EMAIL,
             workspace_id=workspace_id,
             workspace_name=workspace_name,
             entity_name=entity_name,
@@ -167,20 +164,10 @@ async def send_invoice_request_notification_task(
 
 
 @broker.task
-async def send_contact_form_notification_task(
-    sender_name: str,
-    sender_email: str,
-    message: str,
-) -> dict[str, Any]:
-    # Silently skipped if OPS_NOTIFICATION_EMAIL is unset — the public /contact
-    # endpoint returns the same 200 either way so config state isn't leaked.
-    if not CONFIG.OPS_NOTIFICATION_EMAIL:
-        logger.warning("OPS_NOTIFICATION_EMAIL not configured, dropping contact form submission")
-        return {"status": "skipped", "message": "OPS_NOTIFICATION_EMAIL не настроен"}
-
+async def send_contact_form_notification_task(sender_name: str, sender_email: str, message: str) -> dict[str, Any]:
     try:
         success = await send_contact_form_notification(
-            to_email=CONFIG.OPS_NOTIFICATION_EMAIL,
+            to_email=OPS_NOTIFICATION_EMAIL,
             sender_name=sender_name,
             sender_email=sender_email,
             message=message,
@@ -337,8 +324,6 @@ async def send_notification_email_task(to: str, subject: str, body: str) -> dict
     # Non-blocking AI-composed in-call email — enqueued so the caller hears
     # no silence during SMTP delivery.
     try:
-        from src.infrastructure.email import send_email
-
         html_body = (
             '<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">'
             f'<div style="white-space: pre-wrap;">{body}</div>'

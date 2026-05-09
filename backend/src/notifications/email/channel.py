@@ -3,11 +3,7 @@ from html import escape
 
 from src.enums.notification import NotificationChannelKindEnum
 from src.infrastructure.email import send_email
-from src.notifications.base import (
-    ChannelSpec,
-    NotificationDeliveryError,
-    NotificationPayload,
-)
+from src.notifications.base import ChannelSpec, NotificationDeliveryError, NotificationPayload
 
 logger = logging.getLogger(__name__)
 

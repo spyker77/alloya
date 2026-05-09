@@ -218,6 +218,7 @@
 				id="test-call-phone-{instanceId}"
 				bind:value={phoneNumber}
 				placeholder={m.common_phone_placeholder()}
+				enterkeyhint="send"
 				wrapperClass={cn('text-base', compact && 'text-sm')}
 				class={cn(
 					'h-12 rounded-xl py-3 pr-4 shadow-[var(--shadow-inset)]',

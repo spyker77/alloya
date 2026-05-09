@@ -45,11 +45,12 @@ class OutcomeResult(BaseModel):
 @dataclass(frozen=True)
 class OutcomeDeps:
     current_time: datetime
+    system_prompt: str
 
 
 INSTRUCTIONS = """\
 Определи итог звонка. Текущее время: {current_time} UTC.
-
+{assistant_context}
 Нужно вернуть три значения:
 
 1. **outcome** — одна из пяти крупных категорий:
@@ -84,6 +85,8 @@ promised_payment_amount, booking_id и т. п. Если извлекать не�
 прямым словам собеседника.
 - Если расшифровка пуста, слишком коротка для классификации или неразборчива, \
 верни `error` с summary, где объяснено, чего не хватило.
+- Если выше указаны инструкции ассистента, используй их как авторитетный контекст для \
+понимания, что считается успехом, а что — неудачей именно в этом сценарии.
 
 ## Стиль summary (важно)
 
@@ -106,4 +109,6 @@ outcome_agent = Agent(
 @outcome_agent.instructions
 def build_instructions(ctx: RunContext[OutcomeDeps]) -> str:
     current_time = ctx.deps.current_time.strftime("%Y-%m-%d %H:%M:%S")
-    return INSTRUCTIONS.format(current_time=current_time)
+    system_prompt = ctx.deps.system_prompt.strip()
+    assistant_context = f"\nИнструкции ассистента:\n---\n{system_prompt}\n---\n" if system_prompt else ""
+    return INSTRUCTIONS.format(current_time=current_time, assistant_context=assistant_context)

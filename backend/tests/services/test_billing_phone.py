@@ -2,15 +2,13 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
+from tests.conftest import FakeRentalManager
 
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
-from src.services.billing import (
-    can_workspace_rent_phones,
-    compute_balance_runway,
-    debit_balance,
-)
+from src.services.billing import can_workspace_rent_phones, compute_balance_runway, debit_balance
 from src.services.numbers import InsufficientBalanceError
 from src.taskiq.tasks.billing import revive_workspace_suspended_phones_task
 
@@ -51,13 +49,11 @@ async def test_debit_balance_strict_raises_when_short_and_does_not_mutate(db_ses
     workspace_id = test_user.workspace_id
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100)
 
-    with pytest.raises(InsufficientBalanceError) as exc:
+    with pytest.raises(InsufficientBalanceError) as e:
         await debit_balance(workspace_id, 37_000, strict=True, cost_category=CostCategoryEnum.PHONE_NUMBER_RENTAL)
 
-    assert exc.value.required_minor == 37_000
-    assert exc.value.available_minor == 100
-    from src.models.billing import Subscription
-
+    assert e.value.required_minor == 37_000
+    assert e.value.available_minor == 100
     refreshed = (
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == workspace_id))
     ).scalar_one()
@@ -108,7 +104,10 @@ async def test_compute_balance_runway_no_phones(db_session, test_user, create_su
 
 
 async def test_compute_balance_runway_sums_active_rented_only(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
 
@@ -154,7 +153,11 @@ async def test_compute_balance_runway_sums_active_rented_only(
     ],
 )
 async def test_can_workspace_rent_phones_subscription_status_gating(
-    db_session, test_user, create_subscription, status, expected
+    db_session,
+    test_user,
+    create_subscription,
+    status,
+    expected,
 ):
     await create_subscription(status=status)
 
@@ -172,7 +175,9 @@ async def test_debit_balance_increments_period_debit_minor(db_session, test_user
 
 
 async def test_debit_balance_strict_does_not_increment_period_debit_when_short(
-    db_session, test_user, create_subscription
+    db_session,
+    test_user,
+    create_subscription,
 ):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100, period_debit_minor=0)
 
@@ -186,10 +191,12 @@ async def test_debit_balance_strict_does_not_increment_period_debit_when_short(
 
 
 async def test_revive_task_revives_suspended_phone_after_credit(
-    db_session, test_user, create_subscription, create_phone_number, monkeypatch
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+    monkeypatch,
 ):
-    from tests.conftest import FakeRentalManager
-
     monkeypatch.setattr("src.services.phone_number.get_rental_manager", lambda _c: FakeRentalManager())
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
     phone = await create_phone_number(
@@ -211,10 +218,12 @@ async def test_revive_task_revives_suspended_phone_after_credit(
 
 
 async def test_revive_task_leaves_phone_suspended_if_credit_too_small(
-    db_session, test_user, create_subscription, create_phone_number, monkeypatch
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+    monkeypatch,
 ):
-    from tests.conftest import FakeRentalManager
-
     monkeypatch.setattr("src.services.phone_number.get_rental_manager", lambda _c: FakeRentalManager())
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100)
     phone = await create_phone_number(

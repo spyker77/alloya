@@ -21,8 +21,9 @@ from src.infrastructure.payments import (
 )
 
 logger = logging.getLogger(__name__)
-_BASE_URL = "https://api.cloudpayments.ru"
-_HTTP_TIMEOUT = 15.0
+
+BASE_URL = "https://api.cloudpayments.ru"
+HTTP_TIMEOUT = 15.0
 
 
 class _CloudPaymentsStatus(StrEnum):
@@ -44,12 +45,8 @@ class CloudPaymentsProvider:
 
     @retry_transient
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT, transport=self._transport) as client:
-            resp = await client.post(
-                f"{_BASE_URL}{path}",
-                json=payload,
-                auth=self._auth(),
-            )
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+            resp = await client.post(f"{BASE_URL}{path}", json=payload, auth=self._auth())
             resp.raise_for_status()
             return resp.json()
 
@@ -126,10 +123,7 @@ class CloudPaymentsProvider:
 
             if result.get("Success"):
                 model = result.get("Model", {})
-                return ChargeResult(
-                    success=True,
-                    provider_transaction_id=str(model.get("TransactionId", "")),
-                )
+                return ChargeResult(success=True, provider_transaction_id=str(model.get("TransactionId", "")))
 
             error_msg = result.get("Message") or "Charge failed"
             logger.warning(f"CloudPayments token charge failed: {error_msg}")
@@ -139,11 +133,7 @@ class CloudPaymentsProvider:
             logger.exception("CloudPayments API error during token charge")
             return ChargeResult(success=False, error=str(e))
 
-    async def refund(
-        self,
-        provider_transaction_id: str,
-        amount: int,
-    ) -> RefundResult:
+    async def refund(self, provider_transaction_id: str, amount: int) -> RefundResult:
         try:
             decimal_amount = amount / 100
 
@@ -186,11 +176,7 @@ class CloudPaymentsProvider:
 
         return self._parse_webhook_data(model)
 
-    def verify_webhook(
-        self,
-        body: bytes,
-        headers: dict[str, str],
-    ) -> WebhookEvent | None:
+    def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         # CloudPayments signs the raw POST body with HMAC-SHA256 using
         # api_secret and sends Base64(digest) in the Content-HMAC header.
         expected_hmac = headers.get("Content-HMAC") or headers.get("content-hmac")
@@ -198,13 +184,7 @@ class CloudPaymentsProvider:
             logger.warning("CloudPayments webhook missing Content-HMAC header")
             return None
 
-        computed = b64encode(
-            hmac.new(
-                CONFIG.CLOUDPAYMENTS_API_SECRET.encode(),
-                body,
-                hashlib.sha256,
-            ).digest()
-        ).decode()
+        computed = b64encode(hmac.new(CONFIG.CLOUDPAYMENTS_API_SECRET.encode(), body, hashlib.sha256).digest()).decode()
 
         if not hmac.compare_digest(computed, expected_hmac):
             logger.warning("CloudPayments webhook HMAC mismatch")

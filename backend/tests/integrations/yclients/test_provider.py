@@ -26,17 +26,6 @@ def _ok(payload: dict | list) -> httpx.Response:
     return httpx.Response(200, json={"success": True, "data": payload, "meta": {}})
 
 
-def _patch_client(monkeypatch, handler):
-    transport = httpx.MockTransport(handler)
-    real_init = YclientsClient.__init__
-
-    def _wrapped(self, *args, **kwargs):
-        kwargs["transport"] = transport
-        real_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(YclientsClient, "__init__", _wrapped)
-
-
 def _signed_install_query(
     salon_id: str = "42",
     salon_name: str = "Beauty Place",
@@ -75,7 +64,7 @@ async def test_validator_refuses_manual_creds():
         await yclients_provider.validate_credentials({"company_id": "42", "user_token": "x"})
 
 
-async def test_marketplace_installer_completes(monkeypatch):
+async def test_marketplace_installer_completes(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     seen: list[tuple[str, str]] = []
 
@@ -87,7 +76,7 @@ async def test_marketplace_installer_completes(monkeypatch):
             return _ok({"id": 42, "title": "Beauty Place", "timezone_name": "Europe/Moscow"})
         return _ok({})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     install = await yclients_provider.install_from_marketplace(_signed_install_query())
 
     assert install.external_account_id == "42"
@@ -99,20 +88,20 @@ async def test_marketplace_installer_completes(monkeypatch):
     assert ("POST", "/marketplace/partner/callback") in seen
 
 
-async def test_marketplace_installer_rejects_unsigned_query(monkeypatch):
+async def test_marketplace_installer_rejects_unsigned_query(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     with pytest.raises(IntegrationAuthError):
         await yclients_provider.install_from_marketplace({"salon_id": "42"})
 
 
-async def test_marketplace_installer_rejects_bad_signature(monkeypatch):
+async def test_marketplace_installer_rejects_bad_signature(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     query = _signed_install_query(partner_token="WRONG-TOKEN")
     with pytest.raises(IntegrationAuthError):
         await yclients_provider.install_from_marketplace(query)
 
 
-async def test_marketplace_installer_rejects_invalid_base64(monkeypatch):
+async def test_marketplace_installer_rejects_invalid_base64(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     with pytest.raises(IntegrationAuthError):
         await yclients_provider.install_from_marketplace(
@@ -120,63 +109,60 @@ async def test_marketplace_installer_rejects_invalid_base64(monkeypatch):
         )
 
 
-async def test_marketplace_installer_accepts_user_data_with_spaces_for_plus(monkeypatch):
+async def test_marketplace_installer_accepts_user_data_with_spaces_for_plus(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    # Form-urlencoded query strings decode '+' as space. Standard base64 contains '+',
-    # so legitimate user_data may arrive with spaces in place of plus signs.
-    _patch_client(monkeypatch, lambda r: _ok({}))
+    # '+' decodes to space in form-urlencoded queries; verifier must tolerate it.
+    patch_integration_client(YclientsClient, lambda r: _ok({}))
     query = _signed_install_query()
     query["user_data"] = query["user_data"].replace("+", " ")
     install = await yclients_provider.install_from_marketplace(query)
     assert install.external_account_id == "42"
 
 
-async def test_marketplace_installer_accepts_urlsafe_base64(monkeypatch):
+async def test_marketplace_installer_accepts_urlsafe_base64(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    # YCLIENTS could emit URL-safe base64 ('-' '_'); the verifier should still accept it.
-    import base64 as _b64
-
-    _patch_client(monkeypatch, lambda r: _ok({}))
+    # URL-safe base64 ('-' '_') must verify the same as standard base64.
+    patch_integration_client(YclientsClient, lambda r: _ok({}))
     query = _signed_install_query()
-    standard = _b64.b64decode(query["user_data"])
-    query["user_data"] = _b64.urlsafe_b64encode(standard).decode()
+    standard = base64.b64decode(query["user_data"])
+    query["user_data"] = base64.urlsafe_b64encode(standard).decode()
     install = await yclients_provider.install_from_marketplace(query)
     assert install.external_account_id == "42"
 
 
-async def test_marketplace_installer_requires_partner_config(monkeypatch):
+async def test_marketplace_installer_requires_partner_config(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", "")
     with pytest.raises(IntegrationConfigError):
         await yclients_provider.install_from_marketplace(_signed_install_query())
 
 
-async def test_marketplace_installer_requires_application_id(monkeypatch):
+async def test_marketplace_installer_requires_application_id(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_APPLICATION_ID", None)
     with pytest.raises(IntegrationConfigError):
         await yclients_provider.install_from_marketplace(_signed_install_query())
 
 
-async def test_marketplace_installer_rejects_non_numeric_salon_id(monkeypatch):
+async def test_marketplace_installer_rejects_non_numeric_salon_id(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     query = _signed_install_query(salon_id="abc")
     with pytest.raises(IntegrationConfigError):
         await yclients_provider.install_from_marketplace(query)
 
 
-async def test_marketplace_installer_propagates_auth_error(monkeypatch):
+async def test_marketplace_installer_propagates_auth_error(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(401, json={"meta": {"message": "bad partner token"}})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     with pytest.raises(IntegrationAuthError):
         await yclients_provider.install_from_marketplace(_signed_install_query())
 
 
-async def test_marketplace_installer_falls_back_when_company_lookup_fails(monkeypatch):
+async def test_marketplace_installer_falls_back_when_company_lookup_fails(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
     # Timezone lookup is best-effort; install should still succeed if get_company errors out.
@@ -185,13 +171,13 @@ async def test_marketplace_installer_falls_back_when_company_lookup_fails(monkey
             return _ok({"installed": True})
         return httpx.Response(500, json={"meta": {"message": "boom"}})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     install = await yclients_provider.install_from_marketplace(_signed_install_query())
     assert install.external_account_name == "Beauty Place"
     assert "timezone" not in install.config
 
 
-async def test_executor_search_services_returns_lines(monkeypatch):
+async def test_executor_search_services_returns_lines(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -206,7 +192,7 @@ async def test_executor_search_services_returns_lines(monkeypatch):
             }
         )
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     output = await yclients_provider.execute_tool(_make_context(), "yclients_search_services", {})
     assert "Маникюр" in output
     assert "Стрижка" in output
@@ -214,39 +200,39 @@ async def test_executor_search_services_returns_lines(monkeypatch):
     assert "1500 ₽" in output
 
 
-async def test_executor_search_services_filters_by_query(monkeypatch):
+async def test_executor_search_services_filters_by_query(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
     def handler(_request: httpx.Request) -> httpx.Response:
         return _ok({"services": [{"id": 1, "title": "Маникюр"}, {"id": 2, "title": "Стрижка"}]})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     output = await yclients_provider.execute_tool(_make_context(), "yclients_search_services", {"query": "маник"})
     assert "Маникюр" in output
     assert "Стрижка" not in output
 
 
-async def test_executor_search_services_empty_returns_friendly_message(monkeypatch):
+async def test_executor_search_services_empty_returns_friendly_message(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    _patch_client(monkeypatch, lambda r: _ok({"services": []}))
+    patch_integration_client(YclientsClient, lambda r: _ok({"services": []}))
     output = await yclients_provider.execute_tool(_make_context(), "yclients_search_services", {})
     assert "услуг" in output.lower()
 
 
-async def test_executor_search_services_requires_user_token(monkeypatch):
+async def test_executor_search_services_requires_user_token(monkeypatch, patch_integration_client):
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_USER_TOKEN", "")
     with pytest.raises(IntegrationConfigError):
         await yclients_provider.execute_tool(_make_context(), "yclients_search_services", {})
 
 
-async def test_executor_find_slots_returns_times(monkeypatch):
+async def test_executor_find_slots_returns_times(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.startswith("/api/v1/book_times/")
         return _ok([{"time": "11:00"}, {"time": "12:30"}, {"time": "15:00"}])
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     output = await yclients_provider.execute_tool(
         _make_context(), "yclients_find_available_slots", {"service_id": 1, "date": "2026-04-15"}
     )
@@ -255,23 +241,23 @@ async def test_executor_find_slots_returns_times(monkeypatch):
     assert "15:00" in output
 
 
-async def test_executor_find_slots_empty_returns_friendly_message(monkeypatch):
+async def test_executor_find_slots_empty_returns_friendly_message(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    _patch_client(monkeypatch, lambda r: _ok([]))
+    patch_integration_client(YclientsClient, lambda r: _ok([]))
     output = await yclients_provider.execute_tool(
         _make_context(), "yclients_find_available_slots", {"service_id": 1, "date": "2026-04-15"}
     )
     assert "слотов нет" in output.lower()
 
 
-async def test_executor_find_slots_requires_service_and_date(monkeypatch):
+async def test_executor_find_slots_requires_service_and_date(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    _patch_client(monkeypatch, lambda r: _ok([]))
+    patch_integration_client(YclientsClient, lambda r: _ok([]))
     with pytest.raises(IntegrationConfigError):
         await yclients_provider.execute_tool(_make_context(), "yclients_find_available_slots", {"date": "2026-04-15"})
 
 
-async def test_executor_book_appointment_returns_record_id(monkeypatch):
+async def test_executor_book_appointment_returns_record_id(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     seen_body: dict = {}
 
@@ -281,7 +267,7 @@ async def test_executor_book_appointment_returns_record_id(monkeypatch):
         seen_body.update(json.loads(request.content))
         return _ok([{"id": 9999}])
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     output = await yclients_provider.execute_tool(
         _make_context(),
         "yclients_book_appointment",
@@ -294,15 +280,15 @@ async def test_executor_book_appointment_returns_record_id(monkeypatch):
     )
     assert "9999" in output
     assert "подтверждена" in output.lower()
-    # YCLIENTS expects phone without "+" and an explicit (possibly empty) email field.
+    # YCLIENTS wants phone sans "+"; email is omitted (not empty) for salons that don't enforce it.
     assert seen_body["phone"] == "79991234567"
-    assert seen_body["email"] == ""
+    assert "email" not in seen_body
     assert seen_body["fullname"] == "Иван Иванов"
 
 
-async def test_executor_book_appointment_validates_required_fields(monkeypatch):
+async def test_executor_book_appointment_validates_required_fields(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    _patch_client(monkeypatch, lambda r: _ok({}))
+    patch_integration_client(YclientsClient, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await yclients_provider.execute_tool(
             _make_context(),
@@ -311,9 +297,9 @@ async def test_executor_book_appointment_validates_required_fields(monkeypatch):
         )
 
 
-async def test_executor_book_appointment_propagates_not_found(monkeypatch):
+async def test_executor_book_appointment_propagates_not_found(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    _patch_client(monkeypatch, lambda r: httpx.Response(404, json={}))
+    patch_integration_client(YclientsClient, lambda r: httpx.Response(404, json={}))
     with pytest.raises(IntegrationNotFoundError):
         await yclients_provider.execute_tool(
             _make_context(),
@@ -327,9 +313,84 @@ async def test_executor_book_appointment_propagates_not_found(monkeypatch):
         )
 
 
-async def test_executor_unknown_tool_raises_config_error(monkeypatch):
+async def test_executor_book_appointment_includes_email_when_provided(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    _patch_client(monkeypatch, lambda r: _ok({}))
+    seen_body: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_body.update(json.loads(request.content))
+        return _ok([{"id": 1}])
+
+    patch_integration_client(YclientsClient, handler)
+    await yclients_provider.execute_tool(
+        _make_context(),
+        "yclients_book_appointment",
+        {
+            "service_id": 1,
+            "datetime": "2026-04-15T11:00:00",
+            "fullname": "Иван",
+            "phone": "+79991234567",
+            "email": "ivan@example.com",
+        },
+    )
+    assert seen_body["email"] == "ivan@example.com"
+
+
+@pytest.mark.parametrize(
+    "yclients_message,expected_phrase",
+    [
+        ("Поле email обязательно для заполнения", "электронную почту"),
+        ("email is required", "электронную почту"),
+        ("phone_conformation enabled, smscode missing", "SMS-подтверждение"),
+        ("Не передан код подтверждения", "SMS-подтверждение"),
+    ],
+    ids=["email-ru", "email-en", "smscode-en", "smscode-ru"],
+)
+async def test_executor_book_appointment_translates_known_rejections(
+    monkeypatch, patch_integration_client, yclients_message, expected_phrase
+):
+    _set_yclients_env(monkeypatch)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": False, "data": None, "meta": {"message": yclients_message}})
+
+    patch_integration_client(YclientsClient, handler)
+    output = await yclients_provider.execute_tool(
+        _make_context(),
+        "yclients_book_appointment",
+        {
+            "service_id": 1,
+            "datetime": "2026-04-15T11:00:00",
+            "fullname": "Иван",
+            "phone": "+79991234567",
+        },
+    )
+    assert expected_phrase in output
+
+
+async def test_executor_book_appointment_propagates_unrecognised_rejections(monkeypatch, patch_integration_client):
+    _set_yclients_env(monkeypatch)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": False, "data": None, "meta": {"message": "Internal validation X"}})
+
+    patch_integration_client(YclientsClient, handler)
+    with pytest.raises(IntegrationConfigError):
+        await yclients_provider.execute_tool(
+            _make_context(),
+            "yclients_book_appointment",
+            {
+                "service_id": 1,
+                "datetime": "2026-04-15T11:00:00",
+                "fullname": "Иван",
+                "phone": "+79991234567",
+            },
+        )
+
+
+async def test_executor_unknown_tool_raises_config_error(monkeypatch, patch_integration_client):
+    _set_yclients_env(monkeypatch)
+    patch_integration_client(YclientsClient, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await yclients_provider.execute_tool(_make_context(), "yclients_does_not_exist", {})
 
@@ -356,7 +417,7 @@ def _make_uninstall_context(config: dict) -> IntegrationContext:
     )
 
 
-async def test_uninstall_calls_partner_endpoint_on_happy_path(monkeypatch):
+async def test_uninstall_calls_partner_endpoint_on_happy_path(monkeypatch, patch_integration_client):
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", PARTNER_TOKEN)
     seen: list[tuple[str, str]] = []
 
@@ -364,7 +425,7 @@ async def test_uninstall_calls_partner_endpoint_on_happy_path(monkeypatch):
         seen.append((request.method, request.url.path))
         return _ok({"uninstalled": True})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     await yclients_provider.uninstall_from_marketplace(
         _make_uninstall_context({"company_id": 42, "application_id": 7777})
     )
@@ -380,7 +441,7 @@ async def test_uninstall_calls_partner_endpoint_on_happy_path(monkeypatch):
     ],
     ids=["no-salon-id", "no-application-id", "no-config"],
 )
-async def test_uninstall_short_circuits_when_config_incomplete(monkeypatch, config):
+async def test_uninstall_short_circuits_when_config_incomplete(monkeypatch, patch_integration_client, config):
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", PARTNER_TOKEN)
     called = False
 
@@ -389,12 +450,12 @@ async def test_uninstall_short_circuits_when_config_incomplete(monkeypatch, conf
         called = True
         return _ok({})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     await yclients_provider.uninstall_from_marketplace(_make_uninstall_context(config))
     assert called is False
 
 
-async def test_uninstall_short_circuits_when_partner_token_missing(monkeypatch):
+async def test_uninstall_short_circuits_when_partner_token_missing(monkeypatch, patch_integration_client):
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", "")
     called = False
 
@@ -403,20 +464,20 @@ async def test_uninstall_short_circuits_when_partner_token_missing(monkeypatch):
         called = True
         return _ok({})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     await yclients_provider.uninstall_from_marketplace(
         _make_uninstall_context({"company_id": 42, "application_id": 7777})
     )
     assert called is False
 
 
-async def test_uninstall_swallows_client_errors(monkeypatch):
+async def test_uninstall_swallows_client_errors(monkeypatch, patch_integration_client):
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", PARTNER_TOKEN)
 
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, json={"meta": {"message": "boom"}})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(YclientsClient, handler)
     await yclients_provider.uninstall_from_marketplace(
         _make_uninstall_context({"company_id": 42, "application_id": 7777})
     )

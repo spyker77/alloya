@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, fie
 from src.enums.billing import LegalEntityProfileStatusEnum, LegalFormEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
 
-_LEGAL_FORMS_YUL = {LegalFormEnum.LLC, LegalFormEnum.JSC, LegalFormEnum.NONPROFIT}
+LEGAL_FORMS_YUL = {LegalFormEnum.LLC, LegalFormEnum.JSC, LegalFormEnum.NONPROFIT}
 
 
 class WorkspaceResponse(BaseModel):
@@ -88,7 +88,7 @@ class LegalEntityProfileUpsertRequest(BaseModel):
         if not stripped.isdigit():
             raise ValueError("ИНН должен содержать только цифры")
         legal_form = info.data.get("legal_form")
-        if legal_form in _LEGAL_FORMS_YUL and len(stripped) != 10:
+        if legal_form in LEGAL_FORMS_YUL and len(stripped) != 10:
             raise ValueError("ИНН для ЮЛ должен содержать ровно 10 цифр")
         if legal_form == LegalFormEnum.IP and len(stripped) != 12:
             raise ValueError("ИНН для ИП должен содержать ровно 12 цифр")
@@ -99,7 +99,7 @@ class LegalEntityProfileUpsertRequest(BaseModel):
     def _validate_kpp(cls, v: str | None, info: ValidationInfo) -> str | None:
         stripped = v.strip() if v else ""
         legal_form = info.data.get("legal_form")
-        if legal_form in _LEGAL_FORMS_YUL:
+        if legal_form in LEGAL_FORMS_YUL:
             if not stripped:
                 raise ValueError("КПП обязателен для ЮЛ")
             if not stripped.isdigit():
@@ -121,7 +121,7 @@ class LegalEntityProfileUpsertRequest(BaseModel):
         if not stripped.isdigit():
             raise ValueError("ОГРН должен содержать только цифры")
         legal_form = info.data.get("legal_form")
-        if legal_form in _LEGAL_FORMS_YUL and len(stripped) != 13:
+        if legal_form in LEGAL_FORMS_YUL and len(stripped) != 13:
             raise ValueError("ОГРН для ЮЛ должен содержать ровно 13 цифр")
         if legal_form == LegalFormEnum.IP and len(stripped) != 15:
             raise ValueError("ОГРНИП должен содержать ровно 15 цифр")

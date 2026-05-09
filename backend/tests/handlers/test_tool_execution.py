@@ -376,7 +376,7 @@ async def test_send_notification_email_queues_task(call_tools_executor):
         "call_id": "c1",
     }
 
-    with patch("src.taskiq.tasks.email.send_notification_email_task") as mock_task:
+    with patch("src.handlers.call_helpers.tools.send_notification_email_task") as mock_task:
         mock_task.kiq = AsyncMock()
         await executor.handle_tool_call(item)
 
@@ -391,7 +391,7 @@ async def test_send_notification_email_missing_fields_skips(call_tools_executor)
         "call_id": "c1",
     }
 
-    with patch("src.taskiq.tasks.email.send_notification_email_task") as mock_task:
+    with patch("src.handlers.call_helpers.tools.send_notification_email_task") as mock_task:
         mock_task.kiq = AsyncMock()
         await executor.handle_tool_call(item)
 
@@ -406,7 +406,7 @@ async def test_send_notification_email_logs_tool_call_and_result_messages(call_t
         "call_id": "c1",
     }
 
-    with patch("src.taskiq.tasks.email.send_notification_email_task") as mock_task:
+    with patch("src.handlers.call_helpers.tools.send_notification_email_task") as mock_task:
         mock_task.kiq = AsyncMock()
         await executor.handle_tool_call(item)
 

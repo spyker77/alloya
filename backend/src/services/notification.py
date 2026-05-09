@@ -25,7 +25,7 @@ ENROLLMENT_TOKEN_TTL = timedelta(minutes=15)
 ENROLLMENT_TOKEN_BYTES = 24
 
 # EMAIL omitted — auto-bound on user creation, no enrollment.
-_DEEP_LINK_TEMPLATES: dict[NotificationChannelKindEnum, str] = {
+DEEP_LINK_TEMPLATES: dict[NotificationChannelKindEnum, str] = {
     NotificationChannelKindEnum.TELEGRAM: "https://t.me/{username}?start={token}",
     NotificationChannelKindEnum.MAX: "https://max.ru/{username}?start={token}",
 }
@@ -51,11 +51,7 @@ class NotificationService:
         )
         return list(result.scalars().all())
 
-    async def start_enrollment(
-        self,
-        user_id: UUID,
-        kind: NotificationChannelKindEnum,
-    ) -> VerificationStartResult:
+    async def start_enrollment(self, user_id: UUID, kind: NotificationChannelKindEnum) -> VerificationStartResult:
         # Re-enrollment idempotent at row level: (user_id, kind) unique; ACTIVE flips to PENDING.
         spec = CHANNELS.get(kind)
         if spec is None:
@@ -98,7 +94,7 @@ class NotificationService:
 
         await self.db.commit()
 
-        deep_link = _DEEP_LINK_TEMPLATES[kind].format(username=bot_username, token=token)
+        deep_link = DEEP_LINK_TEMPLATES[kind].format(username=bot_username, token=token)
         return VerificationStartResult(
             deep_link=deep_link,
             bot_username=bot_username,
@@ -152,11 +148,7 @@ class NotificationService:
         await self.db.commit()
         return (result.rowcount or 0) > 0
 
-    async def _get_binding(
-        self,
-        user_id: UUID,
-        kind: NotificationChannelKindEnum,
-    ) -> UserNotificationChannel | None:
+    async def _get_binding(self, user_id: UUID, kind: NotificationChannelKindEnum) -> UserNotificationChannel | None:
         result = await self.db.execute(
             select(UserNotificationChannel).where(
                 UserNotificationChannel.user_id == user_id,

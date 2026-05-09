@@ -10,6 +10,7 @@ from src.integrations.base import (
     IntegrationRateLimitError,
     IntegrationTransientError,
 )
+from src.integrations.token_cache import cache_token, get_cached_token, invalidate_cached_token
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
 DEFAULT_BASE_URL = "https://api.pms.bnovo.ru"
+
+TOKEN_CACHE_PROVIDER = "bnovo"
+TOKEN_CACHE_TTL_SECONDS = 23 * 60 * 60  # provider TTL is 24h; 1h headroom for skew/in-flight
 
 
 class BnovoClient:
@@ -51,23 +55,26 @@ class BnovoClient:
     def access_token(self) -> str | None:
         return self._access_token
 
+    @property
+    def _cache_credential(self) -> str:
+        return f"{self._account_id}:{self._api_password}"
+
     async def _ensure_token(self) -> str:
         if self._access_token:
             return self._access_token
-        # Bnovo's auth endpoint takes integer id + password and returns the
-        # JWT inside a `data` envelope. The token is valid for ~24h.
-        async with httpx.AsyncClient(
-            timeout=self._timeout,
-            transport=self._transport,
-        ) as http:
+        cached = await get_cached_token(TOKEN_CACHE_PROVIDER, self._cache_credential)
+        if cached:
+            self._access_token = cached
+            return cached
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
             try:
                 response = await http.post(
                     f"{self._base_url}/api/v1/auth",
                     json={"id": self._account_id, "password": self._api_password},
                     headers={"Accept": "application/json", "Content-Type": "application/json"},
                 )
-            except httpx.HTTPError as exc:
-                raise IntegrationTransientError(f"Bnovo auth network failure: {exc}") from exc
+            except httpx.HTTPError as e:
+                raise IntegrationTransientError(f"Bnovo auth network failure: {e}") from e
 
         if response.status_code in (401, 403, 404):
             raise IntegrationAuthError(f"Bnovo rejected credentials ({response.status_code}): {response.text[:300]}")
@@ -81,21 +88,23 @@ class BnovoClient:
 
         try:
             payload = response.json()
-        except ValueError as exc:
-            raise IntegrationTransientError(f"Bnovo auth returned non-JSON body: {exc}") from exc
+        except ValueError as e:
+            raise IntegrationTransientError(f"Bnovo auth returned non-JSON body: {e}") from e
 
         data = payload.get("data") if isinstance(payload, dict) else None
         token = data.get("access_token") if isinstance(data, dict) else None
         if not token:
             raise IntegrationAuthError(f"Bnovo /auth response missing access_token: {payload!r}")
         self._access_token = str(token)
+        await cache_token(TOKEN_CACHE_PROVIDER, self._cache_credential, self._access_token, TOKEN_CACHE_TTL_SECONDS)
         return self._access_token
 
+    async def _drop_token_caches(self) -> None:
+        self._access_token = None
+        await invalidate_cached_token(TOKEN_CACHE_PROVIDER, self._cache_credential)
+
     def _headers(self, token: str) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-        }
+        return {"Authorization": f"Bearer {token}", "Accept": "application/json"}
 
     async def _request(
         self,
@@ -111,10 +120,7 @@ class BnovoClient:
         attempts = DEFAULT_RETRIES if method.upper() == "GET" else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(
-                    timeout=self._timeout,
-                    transport=self._transport,
-                ) as http:
+                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
                     response = await http.request(
                         method,
                         url,
@@ -122,16 +128,20 @@ class BnovoClient:
                         json=json_body,
                         headers=self._headers(token),
                     )
-            except httpx.TimeoutException as exc:
-                last_exc = exc
+            except httpx.TimeoutException as e:
+                last_exc = e
                 logger.warning(f"bnovo_timeout: method={method} path={path} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as exc:
-                last_exc = exc
-                logger.warning(f"bnovo_http_error: method={method} path={path} err={exc}")
+            except httpx.HTTPError as e:
+                last_exc = e
+                logger.warning(f"bnovo_http_error: method={method} path={path} err={e}")
                 continue
 
-            return self._handle_response(method, path, response)
+            try:
+                return self._handle_response(method, path, response)
+            except IntegrationAuthError:
+                await self._drop_token_caches()
+                raise
 
         raise IntegrationTransientError(f"Bnovo network failure for {method} {path}: {last_exc}")
 
@@ -144,8 +154,8 @@ class BnovoClient:
                 return None
             try:
                 return response.json()
-            except ValueError as exc:
-                raise IntegrationTransientError(f"Bnovo returned non-JSON body: {exc}") from exc
+            except ValueError as e:
+                raise IntegrationTransientError(f"Bnovo returned non-JSON body: {e}") from e
 
         if status in (401, 403):
             # Token may have expired mid-call: drop the cache so the next
@@ -169,12 +179,7 @@ class BnovoClient:
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
-        params: dict[str, Any] = {
-            "date_from": date_from,
-            "date_to": date_to,
-            "limit": limit,
-            "offset": offset,
-        }
+        params: dict[str, Any] = {"date_from": date_from, "date_to": date_to, "limit": limit, "offset": offset}
         if data_type:
             params["data_type"] = data_type
         data = await self._request("GET", "/api/v1/bookings", params=params)
@@ -195,11 +200,7 @@ class BnovoClient:
         return envelope if isinstance(envelope, dict) else {}
 
     async def list_room_types(self, limit: int = 30, offset: int = 0) -> list[dict[str, Any]]:
-        data = await self._request(
-            "GET",
-            "/api/v1/roomtypes",
-            params={"limit": limit, "offset": offset},
-        )
+        data = await self._request("GET", "/api/v1/roomtypes", params={"limit": limit, "offset": offset})
         if not isinstance(data, dict):
             return []
         envelope = data.get("data") or {}

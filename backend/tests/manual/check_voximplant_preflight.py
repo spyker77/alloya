@@ -55,8 +55,8 @@ def main() -> int:
             timeout=10,
         )
         response.raise_for_status()
-    except httpx.HTTPError as exc:
-        print(f"❌ Failed to list workspace phones: {exc}")
+    except httpx.HTTPError as e:
+        print(f"❌ Failed to list workspace phones: {e}")
         return 1
 
     items = response.json().get("items", [])

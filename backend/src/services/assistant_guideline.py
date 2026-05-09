@@ -42,7 +42,6 @@ class AssistantGuidelineService:
 
     async def create_guideline(
         self,
-        *,
         workspace_id: UUID,
         assistant_id: UUID,
         source_call_id: UUID | None,

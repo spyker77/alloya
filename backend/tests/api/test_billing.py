@@ -314,9 +314,6 @@ async def test_delete_blocked_with_active_subscription(
     assert "Нельзя удалить" in response.text
 
 
-# --- Topup ----------------------------------------------------------------
-
-
 async def test_topup_success(test_client, auth_headers):
     mock_provider = AsyncMock()
     mock_provider.create_checkout = AsyncMock(
@@ -384,11 +381,12 @@ async def test_topup_requires_owner(test_client, create_auth_headers):
     assert response.status_code == 403
 
 
-# --- Auto-reload ----------------------------------------------------------
-
-
 async def test_set_auto_reload_enables_with_valid_thresholds(
-    test_client, auth_headers, create_billing_plan, create_subscription, create_payment_method
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+    create_payment_method,
 ):
     plan = await create_billing_plan()
     await create_subscription(plan=plan)
@@ -407,11 +405,18 @@ async def test_set_auto_reload_enables_with_valid_thresholds(
 
 
 async def test_set_auto_reload_disables_clears_thresholds(
-    test_client, auth_headers, create_billing_plan, create_subscription, create_payment_method
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+    create_payment_method,
 ):
     plan = await create_billing_plan()
     await create_subscription(
-        plan=plan, auto_reload_enabled=True, auto_reload_threshold_minor=1, auto_reload_amount_minor=10_000
+        plan=plan,
+        auto_reload_enabled=True,
+        auto_reload_threshold_minor=1,
+        auto_reload_amount_minor=10_000,
     )
     await create_payment_method()
 
@@ -435,7 +440,12 @@ async def test_set_auto_reload_disables_clears_thresholds(
     ],
 )
 async def test_set_auto_reload_rejects_invalid_combinations(
-    test_client, auth_headers, create_billing_plan, create_subscription, payload, reason
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+    payload,
+    reason,
 ):
     plan = await create_billing_plan()
     await create_subscription(plan=plan)
@@ -452,9 +462,6 @@ async def test_set_auto_reload_404_when_no_subscription(test_client, auth_header
         headers=auth_headers,
     )
     assert response.status_code == 404
-
-
-# --- Spend cap -------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -484,9 +491,6 @@ async def test_set_spend_cap_rejects_negative(test_client, auth_headers, create_
     assert response.status_code == 422
 
 
-# --- Change plan -----------------------------------------------------------
-
-
 async def test_change_plan_400_when_no_active_subscription(test_client, auth_headers, create_billing_plan):
     plan = await create_billing_plan()
     response = await test_client.post(
@@ -498,7 +502,10 @@ async def test_change_plan_400_when_no_active_subscription(test_client, auth_hea
 
 
 async def test_change_plan_400_when_target_plan_missing(
-    test_client, auth_headers, create_billing_plan, create_subscription
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
 ):
     plan = await create_billing_plan()
     await create_subscription(plan=plan)
@@ -521,11 +528,11 @@ async def test_change_plan_requires_owner(test_client, create_auth_headers, crea
     assert response.status_code == 403
 
 
-# --- Invoices --------------------------------------------------------------
-
-
 async def _create_invoice(
-    db_session, workspace_id, *, status: InvoiceStatusEnum = InvoiceStatusEnum.FINALIZED, **overrides
+    db_session,
+    workspace_id,
+    status: InvoiceStatusEnum = InvoiceStatusEnum.FINALIZED,
+    **overrides,
 ):
     now = utcnow()
     invoice = Invoice(
@@ -549,7 +556,11 @@ async def _create_invoice(
 
 
 async def test_list_invoices_returns_only_workspace_rows(
-    test_client, auth_headers, db_session, test_user, create_test_user
+    test_client,
+    auth_headers,
+    db_session,
+    test_user,
+    create_test_user,
 ):
     await _create_invoice(db_session, test_user.workspace_id, number="INV-OURS")
     other_user = await create_test_user()
@@ -573,7 +584,13 @@ async def test_list_invoices_returns_only_workspace_rows(
     ids=["all", "limit-2", "offset-2"],
 )
 async def test_list_invoices_pagination(
-    test_client, auth_headers, db_session, test_user, limit, offset, expected_count
+    test_client,
+    auth_headers,
+    db_session,
+    test_user,
+    limit,
+    offset,
+    expected_count,
 ):
     for i in range(3):
         await _create_invoice(db_session, test_user.workspace_id, number=f"INV-{i}")

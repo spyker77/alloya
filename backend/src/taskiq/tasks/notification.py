@@ -29,9 +29,9 @@ async def dispatch_notification_task(
     try:
         target_user = UUID(user_id)
         target_event = NotificationEventEnum(event)
-    except ValueError as exc:
-        logger.warning(f"dispatch_notification_task_invalid_args: {exc}")
-        return {"status": "error", "message": str(exc)}
+    except ValueError as e:
+        logger.warning(f"dispatch_notification_task_invalid_args: {e}")
+        return {"status": "error", "message": str(e)}
 
     payload = NotificationPayload(
         event=target_event,
@@ -63,9 +63,9 @@ def _format_duration(seconds: int | None) -> str:
 async def notify_workspace_new_call_task(call_id: str) -> dict[str, Any]:
     try:
         target_call_id = UUID(call_id)
-    except ValueError as exc:
-        logger.warning(f"notify_workspace_new_call_task_invalid_id: {exc}")
-        return {"status": "error", "message": str(exc)}
+    except ValueError as e:
+        logger.warning(f"notify_workspace_new_call_task_invalid_id: {e}")
+        return {"status": "error", "message": str(e)}
 
     async with db_context() as db:
         call = (await db.execute(select(Call).where(Call.id == target_call_id))).scalar_one_or_none()

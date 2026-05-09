@@ -8,6 +8,7 @@ from src.services.numbers import (
     RentalAttachSpec,
     RentalCategoryUnavailableError,
     SipAuthenticationError,
+    SipReachabilityError,
 )
 
 
@@ -210,12 +211,10 @@ async def test_transport_errors_become_reachability_errors(mock_httpx_client, ex
     def handler(request: httpx.Request) -> httpx.Response:
         raise exception_factory(request)
 
-    from src.services.numbers import SipReachabilityError
-
     manager = VoximplantRentalManager(http_client=mock_httpx_client(handler))
-    with pytest.raises(SipReachabilityError) as exc:
+    with pytest.raises(SipReachabilityError) as e:
         await manager.list_catalog("RU")
-    assert expected_substring in str(exc.value)
+    assert expected_substring in str(e.value)
 
 
 @pytest.mark.parametrize(
@@ -231,9 +230,9 @@ async def test_http_status_errors_propagate(mock_httpx_client, status_code, expe
         return httpx.Response(status_code, text="upstream said no")
 
     manager = VoximplantRentalManager(http_client=mock_httpx_client(handler))
-    with pytest.raises(NumberManagementError) as exc:
+    with pytest.raises(NumberManagementError) as e:
         await manager.list_catalog("RU")
-    assert expected_substring in str(exc.value)
+    assert expected_substring in str(e.value)
 
 
 async def test_transient_errors_retry_then_succeed(mock_httpx_client):
@@ -255,8 +254,6 @@ async def test_transient_errors_retry_then_succeed(mock_httpx_client):
 
 
 async def test_transient_errors_propagate_after_exhausting_retries(mock_httpx_client):
-    from src.services.numbers import SipReachabilityError
-
     attempt = {"count": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:

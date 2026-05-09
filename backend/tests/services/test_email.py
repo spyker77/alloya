@@ -89,7 +89,7 @@ async def test_send_transcript_email_sentiment_variations(sentiment, mock_send_e
 
     assert result is True
     call_kwargs = mock_send_email.call_args.kwargs
-    assert call_kwargs["subject"] == "Детали звонка: +1234567890 (30 с)"
+    assert call_kwargs["subject"] == "Детали звонка: +1234567890 (30 с) · аллоя"
 
 
 async def test_send_invitation_email_success(mock_send_email):
@@ -110,7 +110,7 @@ async def test_send_invitation_email_success(mock_send_email):
     mock_send_email.assert_called_once()
     call_kwargs = mock_send_email.call_args.kwargs
     assert call_kwargs["to"] == "newuser@example.com"
-    assert call_kwargs["subject"] == "Вас пригласили в Test Workspace на аллоя"
+    assert call_kwargs["subject"] == "Приглашение в Test Workspace · аллоя"
     assert "Test Workspace" in call_kwargs["html"]
     assert "Иван Петров" in call_kwargs["html"]
     assert "ABC123" in call_kwargs["html"]
@@ -461,7 +461,7 @@ async def test_send_erasure_confirmation_email_minimal(mock_send_email):
 async def test_send_invoice_request_notification_renders_all_fields(mock_send_email):
     workspace_id = str(uuid4())
     result = await send_invoice_request_notification(
-        to_email="ops@alloya.ru",
+        to_email="support@alloya.ru",
         workspace_id=workspace_id,
         workspace_name="Ромашка",
         entity_name="ООО «Ромашка»",
@@ -473,7 +473,7 @@ async def test_send_invoice_request_notification_renders_all_fields(mock_send_em
     assert result is True
     mock_send_email.assert_called_once()
     call_kwargs = mock_send_email.call_args.kwargs
-    assert call_kwargs["to"] == "ops@alloya.ru"
+    assert call_kwargs["to"] == "support@alloya.ru"
     assert "Запрос счёта" in call_kwargs["subject"]
     assert "Ромашка" in call_kwargs["subject"]
     html = call_kwargs["html"]
@@ -483,7 +483,7 @@ async def test_send_invoice_request_notification_renders_all_fields(mock_send_em
 
 async def test_send_invoice_request_notification_escapes_html_injection(mock_send_email):
     await send_invoice_request_notification(
-        to_email="ops@alloya.ru",
+        to_email="support@alloya.ru",
         workspace_id="w-1",
         workspace_name="OK",
         entity_name="<script>bad()</script>",
@@ -500,7 +500,7 @@ async def test_send_invoice_request_notification_escapes_html_injection(mock_sen
 
 async def test_send_contact_form_notification_renders_sender_and_message(mock_send_email):
     result = await send_contact_form_notification(
-        to_email="ops@alloya.ru",
+        to_email="support@alloya.ru",
         sender_name="Анна Петрова",
         sender_email="jane@example.com",
         message="Line one.\nLine two.",
@@ -508,7 +508,7 @@ async def test_send_contact_form_notification_renders_sender_and_message(mock_se
 
     assert result is True
     call_kwargs = mock_send_email.call_args.kwargs
-    assert call_kwargs["to"] == "ops@alloya.ru"
+    assert call_kwargs["to"] == "support@alloya.ru"
     assert "Анна Петрова" in call_kwargs["subject"]
     html = call_kwargs["html"]
     assert "Анна Петрова" in html
@@ -521,7 +521,7 @@ async def test_send_contact_form_notification_renders_sender_and_message(mock_se
 
 async def test_send_contact_form_notification_escapes_html_in_body(mock_send_email):
     await send_contact_form_notification(
-        to_email="ops@alloya.ru",
+        to_email="support@alloya.ru",
         sender_name="<b>Mallory</b>",
         sender_email="m@evil.com",
         message="<script>alert('xss')</script>\nsecond line",

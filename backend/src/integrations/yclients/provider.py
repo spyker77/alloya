@@ -2,9 +2,10 @@ import base64
 import binascii
 import hashlib
 import hmac
-import json
 import logging
 from typing import Any
+
+import orjson
 
 from src.config import CONFIG
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
@@ -28,7 +29,6 @@ from src.integrations.yclients.tools import (
 
 logger = logging.getLogger(__name__)
 
-
 AUTH_METHOD = AuthMethod(type=IntegrationAuthTypeEnum.MARKETPLACE_INSTALL, fields=())
 
 YCLIENTS_MARKETPLACE_LISTING_URL = "https://www.yclients.com/marketplace/"
@@ -39,8 +39,8 @@ def _coerce_company_id(raw: Any) -> int:
         return raw
     try:
         return int(str(raw).strip())
-    except (TypeError, ValueError) as exc:
-        raise IntegrationConfigError("company_id must be a positive integer") from exc
+    except (TypeError, ValueError) as e:
+        raise IntegrationConfigError("company_id must be a positive integer") from e
 
 
 def _require_partner_config() -> tuple[str, int, str | None]:
@@ -58,9 +58,6 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
 
 
 def _decode_user_data_b64(raw: str) -> bytes:
-    # Standard base64 contains '+' which form-urlencoded query parsing turns into a space.
-    # YCLIENTS may also send URL-safe alphabet ('-' / '_'). Try the obvious variants
-    # before giving up so we don't reject legitimately-signed installs.
     candidates = [raw, raw.replace(" ", "+"), raw.replace("-", "+").replace("_", "/")]
     for candidate in candidates:
         try:
@@ -71,9 +68,6 @@ def _decode_user_data_b64(raw: str) -> bytes:
 
 
 def _verify_user_data(query: dict[str, Any], partner_token: str) -> dict[str, Any]:
-    # YCLIENTS appends `salon_id`, `user_data` (base64 JSON), `user_data_sign` (HMAC-SHA256
-    # of decoded JSON, key=partner_token, hex digest). We MUST verify the signature —
-    # without it anyone can forge an install for any salon_id.
     user_data_b64 = (query.get("user_data") or "").strip()
     sign = (query.get("user_data_sign") or "").strip()
     if not user_data_b64 or not sign:
@@ -83,9 +77,9 @@ def _verify_user_data(query: dict[str, Any], partner_token: str) -> dict[str, An
     if not hmac.compare_digest(expected, sign):
         raise IntegrationAuthError("YCLIENTS user_data_sign mismatch")
     try:
-        payload = json.loads(decoded)
-    except json.JSONDecodeError as exc:
-        raise IntegrationAuthError("YCLIENTS user_data is not valid JSON") from exc
+        payload = orjson.loads(decoded)
+    except orjson.JSONDecodeError as e:
+        raise IntegrationAuthError("YCLIENTS user_data is not valid JSON") from e
     if not isinstance(payload, dict):
         raise IntegrationAuthError("YCLIENTS user_data is not a JSON object")
     return payload
@@ -112,11 +106,7 @@ async def install_from_marketplace(query: dict[str, Any]) -> MarketplaceInstall:
     user_token = (CONFIG.YCLIENTS_USER_TOKEN or "").strip()
     if user_token:
         try:
-            company_client = YclientsClient(
-                user_token=user_token,
-                partner_token=partner_token,
-                company_id=salon_id,
-            )
+            company_client = YclientsClient(user_token=user_token, partner_token=partner_token, company_id=salon_id)
             company = await company_client.get_company(salon_id)
             tz = company.get("timezone_name") or company.get("timezone")
             if tz:
@@ -132,7 +122,7 @@ async def install_from_marketplace(query: dict[str, Any]) -> MarketplaceInstall:
         external_account_id=str(salon_id),
         external_account_name=salon_name,
         config=config,
-        credentials={},  # Per-install credentials are not used; auth via env-config system-user token.
+        credentials={},  # per-install credentials are not used; auth via env-config system-user token
     )
 
 
@@ -219,6 +209,18 @@ async def _run_find_slots(client: YclientsClient, args: dict[str, Any]) -> str:
     return f"Свободные слоты на {date}: " + ", ".join(slots)
 
 
+def _translate_book_error(message: str) -> str | None:
+    text = message.lower()
+    if "email" in text or "почт" in text or "e-mail" in text:
+        return "Этот салон требует электронную почту для записи. Спросите у клиента email и попробуйте снова."
+    if "phone_conformation" in text or "phone_confirmation" in text or "код" in text or "smscode" in text:
+        return (
+            "Этот салон требует SMS-подтверждение для записи через систему. "
+            "Передайте номер салону — они оформят запись вручную."
+        )
+    return None
+
+
 async def _run_book_appointment(client: YclientsClient, args: dict[str, Any]) -> str:
     service_id = args.get("service_id")
     when = args.get("datetime")
@@ -233,31 +235,33 @@ async def _run_book_appointment(client: YclientsClient, args: dict[str, Any]) ->
     }
     if args.get("staff_id") is not None:
         appointment["staff_id"] = int(args["staff_id"])
-    record = await client.book_record(
-        phone=phone,
-        fullname=fullname,
-        email=args.get("email"),
-        appointments=[appointment],
-    )
+    try:
+        record = await client.book_record(
+            phone=phone,
+            fullname=fullname,
+            email=args.get("email"),
+            appointments=[appointment],
+        )
+    except IntegrationConfigError as e:
+        hint = _translate_book_error(str(e))
+        if hint is None:
+            raise
+        return hint
     record_id = record.get("id") or record.get("record_id") or record.get("hash")
     if record_id:
         return f"Запись подтверждена. Номер брони: {record_id}."
     return "Запись подтверждена."
 
 
-_TOOL_HANDLERS = {
+TOOL_HANDLERS = {
     SEARCH_SERVICES.name: _run_search_services,
     FIND_AVAILABLE_SLOTS.name: _run_find_slots,
     BOOK_APPOINTMENT.name: _run_book_appointment,
 }
 
 
-async def execute_tool(
-    context: IntegrationContext,
-    tool_name: str,
-    arguments: dict[str, Any],
-) -> str:
-    handler = _TOOL_HANDLERS.get(tool_name)
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+    handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown YCLIENTS tool: {tool_name}")
     client = _build_client(context)

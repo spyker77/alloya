@@ -5,17 +5,12 @@ from typing import Any
 
 import httpx
 
-from src.notifications.base import (
-    NotificationAuthError,
-    NotificationConfigError,
-    NotificationDeliveryError,
-)
+from src.notifications.base import NotificationAuthError, NotificationConfigError, NotificationDeliveryError
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_SECONDS = 8.0
 MAX_API_BASE = "https://platform-api.max.ru"
-# 4000 char limit — truncate rather than drop the whole delivery.
 MAX_TEXT_LENGTH = 4000
 
 
@@ -39,10 +34,7 @@ class MaxBotClient:
         return MAX_API_BASE
 
     def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": self._bot_token,
-            "Content-Type": "application/json",
-        }
+        return {"Authorization": self._bot_token, "Content-Type": "application/json"}
 
     async def _request(
         self,
@@ -59,8 +51,8 @@ class MaxBotClient:
                 headers=self._headers(),
             ) as http:
                 response = await http.request(method, url, params=params, json=json_body)
-        except httpx.HTTPError as exc:
-            raise NotificationDeliveryError(f"MAX network failure for {method} {path}: {exc}") from exc
+        except httpx.HTTPError as e:
+            raise NotificationDeliveryError(f"MAX network failure for {method} {path}: {e}") from e
 
         return self._handle_response(method, path, response)
 
@@ -99,33 +91,15 @@ class MaxBotClient:
         link_label: str | None = None,
         format_type: str = "html",
     ) -> dict[str, Any]:
-        body: dict[str, Any] = {
-            "text": text[:MAX_TEXT_LENGTH],
-            "format": format_type,
-        }
+        body: dict[str, Any] = {"text": text[:MAX_TEXT_LENGTH], "format": format_type}
         if link_url:
             body["attachments"] = [
                 {
                     "type": "inline_keyboard",
-                    "payload": {
-                        "buttons": [
-                            [
-                                {
-                                    "type": "link",
-                                    "text": link_label or "Открыть",
-                                    "url": link_url,
-                                }
-                            ]
-                        ]
-                    },
+                    "payload": {"buttons": [[{"type": "link", "text": link_label or "Открыть", "url": link_url}]]},
                 }
             ]
-        result = await self._request(
-            "POST",
-            "/messages",
-            params={"user_id": user_id},
-            json_body=body,
-        )
+        result = await self._request("POST", "/messages", params={"user_id": user_id}, json_body=body)
         if not isinstance(result, dict):
             raise NotificationDeliveryError("MAX /messages returned unexpected payload")
         return result

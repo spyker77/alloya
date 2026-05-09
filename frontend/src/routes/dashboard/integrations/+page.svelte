@@ -263,6 +263,8 @@
 					id="integration-display-name"
 					bind:value={displayName}
 					placeholder={m.integrations_displaynameplaceholder()}
+					autocomplete="off"
+					enterkeyhint="next"
 					required
 				/>
 				<p class="text-muted-foreground text-xs">{m.integrations_displaynamehelp()}</p>
@@ -280,6 +282,8 @@
 						placeholder={field.placeholder}
 						required={field.required}
 						autocomplete="off"
+						spellcheck={false}
+						enterkeyhint="next"
 					/>
 					{#if field.help_i18n_key}
 						<p class="text-muted-foreground text-xs">{translateKey(field.help_i18n_key)}</p>

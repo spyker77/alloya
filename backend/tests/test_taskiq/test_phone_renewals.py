@@ -1,13 +1,18 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 from tests.conftest import FakeRentalManager
 
-from src.enums.billing import SubscriptionStatusEnum
+from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.common import CurrencyEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.models.billing import Subscription
+from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
+from src.services.numbers import AttachedRental
 from src.taskiq.tasks.billing import (
     PHONE_SUSPEND_GRACE_DAYS,
     charge_phone_renewals_task,
@@ -22,7 +27,10 @@ from src.utils.time_utils import utcnow
 
 
 async def test_charge_phone_renewals_task_enqueues_due_active_rented_only(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     now = utcnow()
@@ -62,7 +70,10 @@ async def test_charge_phone_renewals_task_enqueues_due_active_rented_only(
 
 
 async def test_process_phone_renewal_renews_when_funded(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     now = utcnow()
@@ -85,7 +96,10 @@ async def test_process_phone_renewal_renews_when_funded(
 
 
 async def test_process_phone_renewal_anchors_from_previous_due_date(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     previous_due = utcnow() - timedelta(hours=2)
@@ -106,7 +120,10 @@ async def test_process_phone_renewal_anchors_from_previous_due_date(
 
 
 async def test_process_phone_renewal_suspends_on_insufficient_balance(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100)
     phone = await create_phone_number(
@@ -128,8 +145,6 @@ async def test_process_phone_renewal_suspends_on_insufficient_balance(
 
 async def test_process_phone_renewal_skips_when_phone_missing(db_session, test_user, create_subscription):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
-    from uuid import uuid4
-
     result = await process_phone_renewal_task(str(uuid4()))
     assert result == {"status": "skipped"}
 
@@ -151,7 +166,11 @@ async def test_process_phone_renewal_skips_byoc_rows(db_session, test_user, crea
     [PhoneNumberStatusEnum.SUSPENDED, PhoneNumberStatusEnum.RELEASED, PhoneNumberStatusEnum.FAILED],
 )
 async def test_process_phone_renewal_skips_non_active(
-    db_session, test_user, create_subscription, create_phone_number, status
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+    status,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     phone = await create_phone_number(
@@ -168,7 +187,10 @@ async def test_process_phone_renewal_skips_non_active(
 
 
 async def test_charge_phone_renewals_task_includes_byoc_forwarding(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     now = utcnow()
@@ -201,7 +223,10 @@ async def test_charge_phone_renewals_task_includes_byoc_forwarding(
 
 
 async def test_process_phone_renewal_renews_byoc_forwarding(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     phone = await create_phone_number(
@@ -221,7 +246,10 @@ async def test_process_phone_renewal_renews_byoc_forwarding(
 
 
 async def test_release_expired_suspended_phones_releases_via_provider(
-    db_session, test_user, create_phone_number, monkeypatch
+    db_session,
+    test_user,
+    create_phone_number,
+    monkeypatch,
 ):
     fake = FakeRentalManager()
     monkeypatch.setattr("src.services.phone_number.get_rental_manager", lambda _c: fake)
@@ -260,7 +288,10 @@ async def test_release_expired_suspended_phones_releases_via_provider(
 
 
 async def test_release_workspace_phones_task_releases_billable_only(
-    db_session, test_user, create_phone_number, monkeypatch
+    db_session,
+    test_user,
+    create_phone_number,
+    monkeypatch,
 ):
     fake = FakeRentalManager()
     monkeypatch.setattr("src.services.phone_number.get_rental_manager", lambda _c: fake)
@@ -300,13 +331,11 @@ async def test_release_workspace_phones_task_releases_billable_only(
 
 
 async def test_reconcile_provisioning_phones_compensates_stuck_rows(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
-    from src.enums.billing import CostCategoryEnum
-    from src.enums.common import CurrencyEnum
-    from src.models.billing import Subscription
-    from src.models.cost_event import CostEvent
-
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
     starting_balance = sub.credit_balance
 
@@ -357,10 +386,11 @@ async def test_reconcile_provisioning_phones_compensates_stuck_rows(
 
 
 async def test_reconcile_voximplant_orphans_deactivates_unknown_numbers(
-    db_session, test_user, create_phone_number, monkeypatch
+    db_session,
+    test_user,
+    create_phone_number,
+    monkeypatch,
 ):
-    from src.services.numbers import AttachedRental
-
     # We own ``vox-known``; the rest are orphans on the Voximplant side.
     await create_phone_number(
         phone_number="+74950000301",
@@ -387,10 +417,11 @@ async def test_reconcile_voximplant_orphans_deactivates_unknown_numbers(
 
 
 async def test_reconcile_voximplant_orphans_skips_when_all_known(
-    db_session, test_user, create_phone_number, monkeypatch
+    db_session,
+    test_user,
+    create_phone_number,
+    monkeypatch,
 ):
-    from src.services.numbers import AttachedRental
-
     await create_phone_number(
         phone_number="+74950000302",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
@@ -413,7 +444,10 @@ async def test_reconcile_voximplant_orphans_skips_when_all_known(
 
 
 async def test_reconcile_pending_revives_task_revives_when_balance_covers_fee(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
     suspended = await create_phone_number(
@@ -437,7 +471,10 @@ async def test_reconcile_pending_revives_task_revives_when_balance_covers_fee(
 
 
 async def test_reconcile_pending_revives_task_skips_when_balance_too_low(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     # Balance > 0 but < monthly fee — workspace returned by the query but
     # ``revive_suspended_phones`` declines to revive (returns 0).
@@ -460,7 +497,10 @@ async def test_reconcile_pending_revives_task_skips_when_balance_too_low(
 
 
 async def test_reconcile_pending_revives_task_no_op_when_no_suspended(
-    db_session, test_user, create_subscription, create_phone_number
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
 ):
     # Workspaces with positive balance + only ACTIVE phones aren't touched.
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)

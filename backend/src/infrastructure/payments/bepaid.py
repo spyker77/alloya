@@ -21,10 +21,11 @@ from src.infrastructure.payments import (
 )
 
 logger = logging.getLogger(__name__)
-_CHECKOUT_URL = "https://checkout.bepaid.by/ctp/api/checkouts"
-_GATEWAY_URL = "https://gateway.bepaid.by"
-_HTTP_TIMEOUT = 15.0
-_API_VERSION = "2"
+
+CHECKOUT_URL = "https://checkout.bepaid.by/ctp/api/checkouts"
+GATEWAY_URL = "https://gateway.bepaid.by"
+HTTP_TIMEOUT = 15.0
+API_VERSION = "2"
 
 
 class _BePaidTxStatus(StrEnum):
@@ -50,15 +51,15 @@ class BePaidProvider:
 
     @retry_transient
     async def _checkout_post(self, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.post(
-                _CHECKOUT_URL,
+                CHECKOUT_URL,
                 json=payload,
                 auth=self._auth(),
                 headers={
                     "Content-Type": "application/json",
                     "Accept": "application/json",
-                    "X-API-Version": _API_VERSION,
+                    "X-API-Version": API_VERSION,
                 },
             )
             resp.raise_for_status()
@@ -66,23 +67,20 @@ class BePaidProvider:
 
     @retry_transient
     async def _gateway_get(self, path: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.get(
-                f"{_GATEWAY_URL}{path}",
+                f"{GATEWAY_URL}{path}",
                 auth=self._auth(),
-                headers={
-                    "Accept": "application/json",
-                    "X-API-Version": "3",
-                },
+                headers={"Accept": "application/json", "X-API-Version": "3"},
             )
             resp.raise_for_status()
             return resp.json()
 
     @retry_transient
     async def _gateway_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.post(
-                f"{_GATEWAY_URL}{path}",
+                f"{GATEWAY_URL}{path}",
                 json=payload,
                 auth=self._auth(),
                 headers={
@@ -197,11 +195,7 @@ class BePaidProvider:
             logger.exception("bePaid API error during token charge")
             return ChargeResult(success=False, error=str(e))
 
-    async def refund(
-        self,
-        provider_transaction_id: str,
-        amount: int,
-    ) -> RefundResult:
+    async def refund(self, provider_transaction_id: str, amount: int) -> RefundResult:
         try:
             payload: dict[str, Any] = {
                 "request": {
@@ -253,11 +247,7 @@ class BePaidProvider:
 
         return self._parse_webhook_data(transaction)
 
-    def verify_webhook(
-        self,
-        body: bytes,
-        headers: dict[str, str],
-    ) -> WebhookEvent | None:
+    def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         # bePaid authenticates webhooks via HTTP Basic Auth
         # (shop_id:secret_key in the Authorization header).
         if not self._verify_auth(headers):

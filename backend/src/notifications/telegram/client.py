@@ -5,11 +5,7 @@ from typing import Any
 
 import httpx
 
-from src.notifications.base import (
-    NotificationAuthError,
-    NotificationConfigError,
-    NotificationDeliveryError,
-)
+from src.notifications.base import NotificationAuthError, NotificationConfigError, NotificationDeliveryError
 
 logger = logging.getLogger(__name__)
 
@@ -40,13 +36,10 @@ class TelegramBotClient:
     async def _call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
         url = f"{self.base_url}/{method}"
         try:
-            async with httpx.AsyncClient(
-                timeout=self._timeout,
-                transport=self._transport,
-            ) as http:
+            async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
                 response = await http.post(url, json=payload or {})
-        except httpx.HTTPError as exc:
-            raise NotificationDeliveryError(f"Telegram network failure for {method}: {exc}") from exc
+        except httpx.HTTPError as e:
+            raise NotificationDeliveryError(f"Telegram network failure for {method}: {e}") from e
 
         return self._handle_response(method, response)
 

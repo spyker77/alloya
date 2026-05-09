@@ -8,10 +8,12 @@ from sqlalchemy.orm import joinedload
 from src.config import CONFIG
 from src.enums.telephony import CallStatusEnum, TelephonyProviderEnum
 from src.infrastructure.db import db_context
+from src.infrastructure.numbers.factory import get_call_manager
 from src.infrastructure.rate_limiter import RateLimitConfig, RateLimiter
 from src.infrastructure.twilio import get_twilio_client
 from src.models.call import Call
 from src.schemas.call import AssistantConfig
+from src.security.jwt import create_stream_token
 from src.taskiq import broker
 
 logger = logging.getLogger(__name__)
@@ -79,7 +81,10 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
 
 
 async def _initiate_twilio_call(
-    job_id: UUID, called_number: str, outgoing_number: str, assistant_config: dict | None
+    job_id: UUID,
+    called_number: str,
+    outgoing_number: str,
+    assistant_config: dict | None,
 ) -> str:
     call_params: dict[str, Any] = {
         "to": called_number,
@@ -105,9 +110,8 @@ async def _initiate_twilio_call(
 
 
 async def _initiate_voximplant_call(job_id: UUID, called_number: str, outgoing_number: str) -> str:
-    from src.infrastructure.numbers.factory import get_call_manager
-
-    ws_url = f"wss://{CONFIG.DOMAIN}/api/webhook/call/{job_id}/media-stream"
+    token = create_stream_token(job_id)
+    ws_url = f"wss://{CONFIG.DOMAIN}/api/webhook/call/{job_id}/media-stream?token={token}"
 
     result = await get_call_manager().start_outbound_call(
         rule_id=CONFIG.VOXIMPLANT_RULE_ID,

@@ -23,7 +23,7 @@ class VoximplantInboundResponse(BaseModel):
     ws_url: str = Field(description="``wss://`` URL the scenario should connect for bidirectional audio")
 
 
-def _problem_detail(*, status_code: int, title: str, detail: str, error_code: str | None = None) -> JSONResponse:
+def _problem_detail(status_code: int, title: str, detail: str, error_code: str | None = None) -> JSONResponse:
     body: dict[str, object] = {
         "type": f"https://alloya.ru/problems/{error_code or 'unknown'}",
         "title": title,
@@ -48,11 +48,7 @@ class VoximplantWebhookAdapter:
             return False
 
         body = await request.body()
-        expected = hmac.new(
-            CONFIG.VOXIMPLANT_WEBHOOK_SECRET.encode("utf-8"),
-            body,
-            hashlib.sha256,
-        ).hexdigest()
+        expected = hmac.new(CONFIG.VOXIMPLANT_WEBHOOK_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
         # Constant-time compare — guards against the timing-attack class
         # of weakness even though hex digests are short.
         return hmac.compare_digest(expected, signature)
@@ -60,15 +56,15 @@ class VoximplantWebhookAdapter:
     async def parse_inbound(self, request: Request) -> InboundCallWebhook:
         try:
             payload = await request.json()
-        except ValueError as exc:
+        except ValueError as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Voximplant webhook body is not valid JSON: {exc}",
-            ) from exc
+                detail=f"Voximplant webhook body is not valid JSON: {e}",
+            ) from e
         try:
             parsed = VoximplantInboundRequest.model_validate(payload)
-        except ValidationError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.errors()) from exc
+        except ValidationError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.errors()) from e
 
         return InboundCallWebhook(called=parsed.called, caller=parsed.caller, session_id=parsed.session_id)
 
@@ -76,7 +72,7 @@ class VoximplantWebhookAdapter:
         body = VoximplantInboundResponse(call_id=call_id, ws_url=ws_url)
         return JSONResponse(content=body.model_dump(), status_code=status.HTTP_200_OK)
 
-    def build_rejection_response(self, *, error_code: str, message: str) -> Response:
+    def build_rejection_response(self, error_code: str, message: str) -> Response:
         return _problem_detail(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             title="Inbound call rejected",
@@ -84,7 +80,7 @@ class VoximplantWebhookAdapter:
             error_code=error_code,
         )
 
-    def build_queued_response(self, *, workspace_id: str, host: str) -> Response:
+    def build_queued_response(self, workspace_id: str, host: str) -> Response:
         return _problem_detail(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             title="No capacity",

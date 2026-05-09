@@ -29,7 +29,7 @@ class RentalCategoryUnavailableError(NumberManagementError):
 
 
 class InsufficientBalanceError(Exception):
-    def __init__(self, *, required_minor: int, available_minor: int) -> None:
+    def __init__(self, required_minor: int, available_minor: int) -> None:
         super().__init__(f"Insufficient balance: need {required_minor} kopecks, have {available_minor}")
         self.required_minor = required_minor
         self.available_minor = available_minor

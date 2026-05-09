@@ -16,7 +16,7 @@ class User(AbstractBase):
     name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False, server_default="0")
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     test_call_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     workspace_id: Mapped[UUID | None] = mapped_column(
@@ -25,7 +25,7 @@ class User(AbstractBase):
         index=True,
     )
     workspace_role: Mapped[WorkspaceRoleEnum] = mapped_column(
-        Enum(WorkspaceRoleEnum, native_enum=False),
+        Enum(WorkspaceRoleEnum, native_enum=False, length=64),
         nullable=False,
         default=WorkspaceRoleEnum.MEMBER,
     )

@@ -1,0 +1,207 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Mock } from 'vitest';
+
+const { mockGetToken, mockGetListenWebSocketUrl, playMock, destroyMock, volumeSetter } = vi.hoisted(() => ({
+	mockGetToken: vi.fn(),
+	mockGetListenWebSocketUrl: vi.fn(),
+	playMock: vi.fn(),
+	destroyMock: vi.fn(),
+	volumeSetter: vi.fn()
+}));
+
+vi.mock('$lib/api/client', () => ({
+	getToken: mockGetToken,
+	getListenWebSocketUrl: mockGetListenWebSocketUrl
+}));
+
+vi.mock('$lib/utils/pcm-player', () => {
+	class FakePCMPlayer {
+		play = playMock;
+		destroy = destroyMock;
+		get volume() {
+			return 1;
+		}
+		set volume(v: number) {
+			volumeSetter(v);
+		}
+	}
+	return { PCMPlayer: FakePCMPlayer };
+});
+
+import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
+
+interface FakeSocket {
+	url: string;
+	protocols: string[];
+	onopen: ((ev?: unknown) => void) | null;
+	onmessage: ((ev: { data: string }) => void) | null;
+	onerror: (() => void) | null;
+	onclose: ((ev?: { code: number }) => void) | null;
+	close: Mock;
+}
+
+let sockets: FakeSocket[] = [];
+
+class FakeWS {
+	url: string;
+	protocols: string[];
+	onopen: FakeSocket['onopen'] = null;
+	onmessage: FakeSocket['onmessage'] = null;
+	onerror: FakeSocket['onerror'] = null;
+	onclose: FakeSocket['onclose'] = null;
+	close = vi.fn();
+
+	constructor(url: string, protocols: string[] = []) {
+		this.url = url;
+		this.protocols = protocols;
+		sockets.push(this as unknown as FakeSocket);
+	}
+}
+
+beforeEach(() => {
+	sockets = [];
+	playMock.mockReset();
+	destroyMock.mockReset();
+	volumeSetter.mockReset();
+	mockGetToken.mockReset();
+	mockGetListenWebSocketUrl.mockReset();
+
+	mockGetToken.mockReturnValue('access-tok');
+	mockGetListenWebSocketUrl.mockReturnValue('ws://test/listen/abc');
+
+	vi.stubGlobal('WebSocket', FakeWS);
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe('AudioListenStore', () => {
+	it('starts disconnected', () => {
+		const store = new AudioListenStore();
+		expect(store.status).toBe('disconnected');
+		expect(store.isListening).toBe(false);
+	});
+
+	it('opens a WS with bearer subprotocol and transitions through connecting → connected', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+
+		expect(sockets).toHaveLength(1);
+		expect(sockets[0].protocols).toEqual(['access_token.access-tok', 'alloya.v1']);
+		expect(store.status).toBe('connecting');
+
+		sockets[0].onopen?.();
+		expect(store.status).toBe('connected');
+		expect(store.isListening).toBe(true);
+	});
+
+	it('connects without auth subprotocol when no token is present', () => {
+		mockGetToken.mockReturnValue(null);
+		const store = new AudioListenStore();
+		store.connect('call-1');
+
+		expect(sockets[0].protocols).toEqual([]);
+	});
+
+	it('routes audio frames to the PCM player and ignores other event types', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onopen?.();
+
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'audio', audio: 'b64' }) });
+		expect(playMock).toHaveBeenCalledWith('b64');
+
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
+		expect(playMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('disconnects when receiving call_ended', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onopen?.();
+
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'call_ended' }) });
+
+		expect(destroyMock).toHaveBeenCalled();
+		expect(store.status).toBe('disconnected');
+	});
+
+	it('logs and ignores malformed messages', () => {
+		const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onopen?.();
+
+		sockets[0].onmessage?.({ data: 'not-json' });
+
+		expect(errSpy).toHaveBeenCalled();
+		expect(store.status).toBe('connected'); // still alive
+	});
+
+	it('disconnects on socket error', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onerror?.();
+
+		expect(store.status).toBe('disconnected');
+	});
+
+	it('detaches all handlers and closes with code 1000 on disconnect', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onopen?.();
+		const sock = sockets[0];
+
+		store.disconnect();
+
+		expect(sock.onopen).toBeNull();
+		expect(sock.onmessage).toBeNull();
+		expect(sock.onerror).toBeNull();
+		expect(sock.onclose).toBeNull();
+		expect(sock.close).toHaveBeenCalledWith(1000);
+		expect(store.status).toBe('disconnected');
+	});
+
+	it('reconnect closes the prior socket before opening a new one', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onopen?.();
+		store.connect('call-2');
+
+		expect(sockets).toHaveLength(2);
+		expect(sockets[0].close).toHaveBeenCalled();
+	});
+
+	it('clamps volume to [0, 1] and forwards to the active player', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onopen?.();
+
+		store.volume = 0.4;
+		expect(store.volume).toBe(0.4);
+		expect(volumeSetter).toHaveBeenLastCalledWith(0.4);
+
+		store.volume = 5;
+		expect(store.volume).toBe(1);
+
+		store.volume = -2;
+		expect(store.volume).toBe(0);
+	});
+
+	it('volume can be set before any connection (no player to forward to)', () => {
+		const store = new AudioListenStore();
+		store.volume = 0.25;
+		expect(store.volume).toBe(0.25);
+		expect(volumeSetter).not.toHaveBeenCalled();
+	});
+
+	it('onclose transitions back to disconnected', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onopen?.();
+		sockets[0].onclose?.();
+
+		expect(store.status).toBe('disconnected');
+	});
+});

@@ -52,7 +52,7 @@ class TwilioWebhookAdapter:
         response.append(connect)
         return HTMLResponse(content=str(response), media_type="application/xml")
 
-    def build_rejection_response(self, *, error_code: str, message: str) -> Response:
+    def build_rejection_response(self, error_code: str, message: str) -> Response:
         # Twilio's contract is "speak this, then hang up". The end user
         # hears the message; ``error_code`` is for our logs only.
         response = VoiceResponse()
@@ -60,7 +60,7 @@ class TwilioWebhookAdapter:
         response.hangup()
         return HTMLResponse(content=str(response), media_type="application/xml")
 
-    def build_queued_response(self, *, workspace_id: str, host: str) -> Response:
+    def build_queued_response(self, workspace_id: str, host: str) -> Response:
         response = VoiceResponse()
         response.enqueue(
             f"workspace_{workspace_id}",

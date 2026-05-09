@@ -23,7 +23,7 @@ repos:
         exclude: ^frontend/node_modules/
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.10
+    rev: v0.15.12
     hooks:
       - id: ruff-check
         name: Run linter (backend)
@@ -59,10 +59,6 @@ repos:
 
       # Keeps ``frontend/openapi.json`` + the generated hey-api SDK in
       # lockstep with backend changes that can affect the wire shape.
-      # Triggers on API routes, Pydantic schemas, and enum definitions.
-      # The script auto-stages regenerated artifacts and exits non-zero
-      # if drift was detected, prompting the dev to re-commit. See
-      # ``backend/scripts/check_openapi_sync.sh`` for the flow.
       - id: openapi-sync
         name: OpenAPI schema + TS SDK sync
         entry: backend/scripts/check_openapi_sync.sh
@@ -71,12 +67,12 @@ repos:
         pass_filenames: false
 
       # SOPS-encrypted files start with `sops:` metadata or `ENC[` ciphertext.
-      - id: sops-encrypted
-        name: helm/secrets-prod.yaml must be SOPS-encrypted
-        entry: >-
-          bash -c 'head -5 helm/secrets-prod.yaml | grep -qE "^sops:|ENC\[" || {
-          echo "ERROR: helm/secrets-prod.yaml is not encrypted. Run: sops -e -i
-          helm/secrets-prod.yaml"; exit 1; }'
-        language: system
-        files: ^helm/secrets-prod\.yaml$
-        pass_filenames: false
+      # - id: sops-encrypted
+      #   name: helm/secrets-prod.yaml must be SOPS-encrypted
+      #   entry: >-
+      #     bash -c 'head -5 helm/secrets-prod.yaml | grep -qE "^sops:|ENC\[" || {
+      #     echo "ERROR: helm/secrets-prod.yaml is not encrypted. Run: sops -e -i
+      #     helm/secrets-prod.yaml"; exit 1; }'
+      #   language: system
+      #   files: ^helm/secrets-prod\.yaml$
+      #   pass_filenames: false

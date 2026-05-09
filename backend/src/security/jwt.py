@@ -66,6 +66,32 @@ def decode_demo_token(token: str) -> UUID | None:
         return None
 
 
+def create_stream_token(call_id: UUID) -> str:
+    # Short-lived per-call token for media-stream WebSocket auth. Embedded in the wss://
+    # URL we hand to Twilio/Voximplant; verified on connect to bind the WS to one call.
+    expire = utcnow() + timedelta(minutes=10)
+    to_encode = {
+        "sub": str(call_id),
+        "type": TokenTypeEnum.STREAM,
+        "exp": expire,
+        "iat": utcnow(),
+    }
+    return jwt.encode(to_encode, CONFIG.SECRET_KEY, algorithm="HS256")
+
+
+def decode_stream_token(token: str) -> UUID | None:
+    try:
+        payload = jwt.decode(token, CONFIG.SECRET_KEY, algorithms=["HS256"])
+        if payload.get("type") != TokenTypeEnum.STREAM:
+            return None
+        call_id = payload.get("sub")
+        if call_id is None:
+            return None
+        return UUID(call_id)
+    except jwt.ExpiredSignatureError, jwt.InvalidTokenError:
+        return None
+
+
 def decode_refresh_token(token: str) -> tuple[UUID, int] | None:
     try:
         payload = jwt.decode(token, CONFIG.SECRET_KEY, algorithms=["HS256"])

@@ -16,17 +16,17 @@ from src.services.numbers import (
 
 logger = logging.getLogger(__name__)
 
-_MINOR_UNITS_PER_MAJOR = 100
+MINOR_UNITS_PER_MAJOR = 100
 
 
 def _major_to_minor(value: Any) -> int:
     if value is None:
         return 0
-    return round(float(value) * _MINOR_UNITS_PER_MAJOR)
+    return round(float(value) * MINOR_UNITS_PER_MAJOR)
 
 
 class VoximplantRentalManager:
-    def __init__(self, *, http_client: httpx.AsyncClient) -> None:
+    def __init__(self, http_client: httpx.AsyncClient) -> None:
         self._api = VoximplantApi(http_client)
 
     async def list_catalog(self, country_code: str) -> RentalCatalog:

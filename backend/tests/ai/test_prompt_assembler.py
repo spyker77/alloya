@@ -1,6 +1,6 @@
 import pytest
 
-from src.ai.prompt_assembler import _TRANSFER_RULES, _VOICE_RULES_BASE, assemble_system_prompt
+from src.ai.prompt_assembler import TRANSFER_RULES, VOICE_RULES_BASE, assemble_system_prompt
 from src.ai.tool_definitions import (
     SCHEDULE_CALLBACK,
     SEARCH_KNOWLEDGE,
@@ -24,8 +24,8 @@ def test_voice_rules_constants_have_required_sections():
         "### Работа с инструментами",
         "### Завершение разговора",
     ):
-        assert section in _VOICE_RULES_BASE
-    assert "### Перевод звонка" in _TRANSFER_RULES
+        assert section in VOICE_RULES_BASE
+    assert "### Перевод звонка" in TRANSFER_RULES
 
 
 def test_voice_rules_end_with_separator():
@@ -34,7 +34,7 @@ def test_voice_rules_end_with_separator():
 
 
 def test_callback_not_in_base_voice_rules():
-    assert "обратн" not in _VOICE_RULES_BASE.lower()
+    assert "обратн" not in VOICE_RULES_BASE.lower()
 
 
 def test_transfer_section_included_when_enabled():

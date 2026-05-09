@@ -20,17 +20,6 @@ def _ok(result) -> httpx.Response:
     return httpx.Response(200, json={"result": result, "time": {"start": 0, "finish": 0}})
 
 
-def _patch_client(monkeypatch, handler):
-    transport = httpx.MockTransport(handler)
-    real_init = Bitrix24Client.__init__
-
-    def _wrapped(self, *args, **kwargs):
-        kwargs["transport"] = transport
-        real_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(Bitrix24Client, "__init__", _wrapped)
-
-
 def _make_context() -> IntegrationContext:
     return IntegrationContext(
         workspace_id=uuid4(),
@@ -42,12 +31,12 @@ def _make_context() -> IntegrationContext:
     )
 
 
-async def test_validator_returns_connect_result(monkeypatch):
+async def test_validator_returns_connect_result(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/user.current.json")
         return _ok({"ID": 12, "NAME": "Иван", "LAST_NAME": "Петров", "TIME_ZONE": "Europe/Moscow"})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(Bitrix24Client, handler)
     result = await bitrix24_provider.validate_credentials({"webhook_url": VALID_WEBHOOK})
     assert result.external_account_id == "acme.bitrix24.ru:12"
     assert "Иван Петров" in (result.external_account_name or "")
@@ -56,8 +45,8 @@ async def test_validator_returns_connect_result(monkeypatch):
     assert result.config["timezone"] == "Europe/Moscow"
 
 
-async def test_validator_falls_back_to_portal_name_when_user_anonymous(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok({"ID": 1}))
+async def test_validator_falls_back_to_portal_name_when_user_anonymous(patch_integration_client):
+    patch_integration_client(Bitrix24Client, lambda r: _ok({"ID": 1}))
     result = await bitrix24_provider.validate_credentials({"webhook_url": VALID_WEBHOOK})
     assert "acme.bitrix24.ru" in (result.external_account_name or "")
 
@@ -66,24 +55,24 @@ async def test_validator_falls_back_to_portal_name_when_user_anonymous(monkeypat
     "webhook_url",
     ["", "https://example.com/not-a-rest-url"],
 )
-async def test_validator_rejects_invalid_url(monkeypatch, webhook_url):
-    _patch_client(monkeypatch, lambda r: _ok({}))
+async def test_validator_rejects_invalid_url(patch_integration_client, webhook_url):
+    patch_integration_client(Bitrix24Client, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await bitrix24_provider.validate_credentials({"webhook_url": webhook_url})
 
 
-async def test_validator_propagates_auth_error(monkeypatch):
-    _patch_client(monkeypatch, lambda r: httpx.Response(401, json={}))
+async def test_validator_propagates_auth_error(patch_integration_client):
+    patch_integration_client(Bitrix24Client, lambda r: httpx.Response(401, json={}))
     with pytest.raises(IntegrationAuthError):
         await bitrix24_provider.validate_credentials({"webhook_url": VALID_WEBHOOK})
 
 
-async def test_executor_create_lead_returns_id(monkeypatch):
+async def test_executor_create_lead_returns_id(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/crm.lead.add.json")
         return _ok(5555)
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(Bitrix24Client, handler)
     output = await bitrix24_provider.execute_tool(
         _make_context(),
         "bitrix24_create_lead",
@@ -98,8 +87,8 @@ async def test_executor_create_lead_returns_id(monkeypatch):
     assert "Лид" in output
 
 
-async def test_executor_create_lead_validates_required_fields(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok(1))
+async def test_executor_create_lead_validates_required_fields(patch_integration_client):
+    patch_integration_client(Bitrix24Client, lambda r: _ok(1))
     with pytest.raises(IntegrationConfigError):
         await bitrix24_provider.execute_tool(
             _make_context(),
@@ -108,14 +97,14 @@ async def test_executor_create_lead_validates_required_fields(monkeypatch):
         )
 
 
-async def test_executor_create_lead_passes_phones_in_bitrix_format(monkeypatch):
+async def test_executor_create_lead_passes_phones_in_bitrix_format(patch_integration_client):
     captured: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured["body"] = request.read().decode()
         return _ok(1)
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(Bitrix24Client, handler)
     await bitrix24_provider.execute_tool(
         _make_context(),
         "bitrix24_create_lead",
@@ -125,7 +114,7 @@ async def test_executor_create_lead_passes_phones_in_bitrix_format(monkeypatch):
     assert "VALUE_TYPE" in captured["body"]
 
 
-async def test_executor_find_contact_returns_full_name(monkeypatch):
+async def test_executor_find_contact_returns_full_name(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/crm.duplicate.findbycomm.json"):
             return _ok({"CONTACT": [42]})
@@ -133,7 +122,7 @@ async def test_executor_find_contact_returns_full_name(monkeypatch):
             return _ok({"ID": "42", "NAME": "Anna", "LAST_NAME": "Karenina"})
         return _ok({})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(Bitrix24Client, handler)
     output = await bitrix24_provider.execute_tool(
         _make_context(),
         "bitrix24_find_contact",
@@ -144,8 +133,8 @@ async def test_executor_find_contact_returns_full_name(monkeypatch):
     assert "42" in output
 
 
-async def test_executor_find_contact_handles_no_match(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok({}))
+async def test_executor_find_contact_handles_no_match(patch_integration_client):
+    patch_integration_client(Bitrix24Client, lambda r: _ok({}))
     output = await bitrix24_provider.execute_tool(
         _make_context(),
         "bitrix24_find_contact",
@@ -154,8 +143,8 @@ async def test_executor_find_contact_handles_no_match(monkeypatch):
     assert "не найден" in output.lower()
 
 
-async def test_executor_find_contact_requires_phone(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok({}))
+async def test_executor_find_contact_requires_phone(patch_integration_client):
+    patch_integration_client(Bitrix24Client, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await bitrix24_provider.execute_tool(
             _make_context(),
@@ -164,13 +153,13 @@ async def test_executor_find_contact_requires_phone(monkeypatch):
         )
 
 
-async def test_executor_log_call_note_creates_activity(monkeypatch):
+async def test_executor_log_call_note_creates_activity(patch_integration_client):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/crm.activity.add.json"):
             return _ok(8888)
         return _ok([])
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(Bitrix24Client, handler)
     output = await bitrix24_provider.execute_tool(
         _make_context(),
         "bitrix24_log_call_note",
@@ -179,7 +168,7 @@ async def test_executor_log_call_note_creates_activity(monkeypatch):
     assert "8888" in output
 
 
-async def test_executor_log_call_note_attaches_to_existing_contact(monkeypatch):
+async def test_executor_log_call_note_attaches_to_existing_contact(patch_integration_client):
     seen_owner: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -192,7 +181,7 @@ async def test_executor_log_call_note_attaches_to_existing_contact(monkeypatch):
             return _ok(99)
         return _ok({})
 
-    _patch_client(monkeypatch, handler)
+    patch_integration_client(Bitrix24Client, handler)
     await bitrix24_provider.execute_tool(
         _make_context(),
         "bitrix24_log_call_note",
@@ -202,8 +191,8 @@ async def test_executor_log_call_note_attaches_to_existing_contact(monkeypatch):
     assert "OWNER_ID" in seen_owner["body"]
 
 
-async def test_executor_log_call_note_validates_required_fields(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok(1))
+async def test_executor_log_call_note_validates_required_fields(patch_integration_client):
+    patch_integration_client(Bitrix24Client, lambda r: _ok(1))
     with pytest.raises(IntegrationConfigError):
         await bitrix24_provider.execute_tool(
             _make_context(),
@@ -212,8 +201,8 @@ async def test_executor_log_call_note_validates_required_fields(monkeypatch):
         )
 
 
-async def test_executor_unknown_tool_raises_config_error(monkeypatch):
-    _patch_client(monkeypatch, lambda r: _ok({}))
+async def test_executor_unknown_tool_raises_config_error(patch_integration_client):
+    patch_integration_client(Bitrix24Client, lambda r: _ok({}))
     with pytest.raises(IntegrationConfigError):
         await bitrix24_provider.execute_tool(
             _make_context(),

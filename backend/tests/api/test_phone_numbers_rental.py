@@ -14,6 +14,7 @@ from src.services.numbers import (
     RentalCategory,
     RentalCategoryUnavailableError,
     RentalRegion,
+    UnsupportedCountryError,
 )
 
 
@@ -71,8 +72,6 @@ async def test_catalog_502_on_provider_failure(test_client, auth_headers, patch_
 
 
 async def test_catalog_400_on_unsupported_country(test_client, auth_headers, monkeypatch):
-    from src.services.numbers import UnsupportedCountryError
-
     def _raise(_c):
         raise UnsupportedCountryError("No rental manager configured for country 'XX'")
 
@@ -84,8 +83,6 @@ async def test_catalog_400_on_unsupported_country(test_client, auth_headers, mon
 
 
 async def test_regions_400_on_unsupported_country(test_client, auth_headers, monkeypatch):
-    from src.services.numbers import UnsupportedCountryError
-
     def _raise(_c):
         raise UnsupportedCountryError("No rental manager configured for country 'XX'")
 
@@ -137,7 +134,12 @@ async def test_regions_returns_kopecks(test_client, auth_headers, patch_rental_m
 
 
 async def test_rent_201_debits_balance_and_persists_active(
-    db_session, test_client, auth_headers, test_user, create_subscription, patch_rental_manager
+    db_session,
+    test_client,
+    auth_headers,
+    test_user,
+    create_subscription,
+    patch_rental_manager,
 ):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     patch_rental_manager(
@@ -172,7 +174,11 @@ async def test_rent_201_debits_balance_and_persists_active(
 
 
 async def test_rent_402_when_balance_too_low(
-    test_client, auth_headers, test_user, create_subscription, patch_rental_manager
+    test_client,
+    auth_headers,
+    test_user,
+    create_subscription,
+    patch_rental_manager,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100)
     patch_rental_manager(
@@ -192,7 +198,10 @@ async def test_rent_402_when_balance_too_low(
 
 
 async def test_rent_409_when_category_out_of_stock(
-    test_client, auth_headers, create_subscription, patch_rental_manager
+    test_client,
+    auth_headers,
+    create_subscription,
+    patch_rental_manager,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     patch_rental_manager(FakeRentalManager(attach=RentalCategoryUnavailableError("no available phone numbers")))
@@ -210,10 +219,13 @@ async def test_rent_409_when_category_out_of_stock(
     ],
 )
 async def test_rent_provider_errors_mapped_to_http_status(
-    test_client, auth_headers, create_subscription, monkeypatch, exc, expected_status
+    test_client,
+    auth_headers,
+    create_subscription,
+    monkeypatch,
+    exc,
+    expected_status,
 ):
-    from src.services.numbers import UnsupportedCountryError
-
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     raised = (
         UnsupportedCountryError("No rental manager configured for country 'XX'")
@@ -237,7 +249,12 @@ async def test_rent_provider_errors_mapped_to_http_status(
     ids=["trialing", "cancelled"],
 )
 async def test_rent_403_when_subscription_status_blocks(
-    test_client, auth_headers, create_subscription, patch_rental_manager, status, expected_status
+    test_client,
+    auth_headers,
+    create_subscription,
+    patch_rental_manager,
+    status,
+    expected_status,
 ):
     await create_subscription(status=status)
     manager = FakeRentalManager()

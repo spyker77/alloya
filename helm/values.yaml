@@ -243,5 +243,3 @@ secrets:
   maxBotToken: ""
   maxBotUsername: ""
   maxWebhookSecret: ""
-
-  opsNotificationEmail: ""

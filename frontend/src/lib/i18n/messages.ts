@@ -245,7 +245,8 @@ export const audioplayer_playerlabel = (): string => 'Аудиоплеер';
 export const audioplayer_retry = (): string => 'Повторить';
 export const audioplayer_skipback = (): string => 'Назад на 10 секунд';
 export const audioplayer_skipforward = (): string => 'Вперёд на 10 секунд';
-export const auth_backtologin = (): string => 'Вернуться ко входу';
+export const auth_backtologin = (): string => 'Вернуться обратно';
+export const auth_capslockon = (): string => 'Включён Caps Lock';
 export const auth_checkspam = (): string => 'Проверьте папку «Спам» или';
 export const auth_checkyouremail = (): string => 'Проверьте почту';
 export const auth_checkyouremail_desc = (): string =>
@@ -260,6 +261,9 @@ export const auth_forgotpassword = (): string => 'Забыли пароль?';
 export const auth_forgotpassword_subtitle = (): string => 'Введите свою почту, и мы отправим ссылку для сброса.';
 export const auth_forgotpassword_title = (): string => 'Забыли пароль?';
 export const auth_hasaccount = (): string => 'Уже есть профиль?';
+export const auth_hidepassword = (): string => 'Скрыть пароль';
+export const auth_passwordsmatch = (): string => 'Пароли совпадают';
+export const auth_passwordsmismatch_inline = (): string => 'Пароли не совпадают';
 export const auth_invalidresetlink = (): string => 'Недействительная или просроченная ссылка';
 export const auth_invalidresetlink_desc = (): string =>
 	'Срок действия ссылки мог истечь, или она уже была использована.';
@@ -284,6 +288,7 @@ export const auth_resettingpassword = (): string => 'Сброс...';
 export const auth_sendingresetlink = (): string => 'Отправка...';
 export const auth_sendresetlink = (): string => 'Отправить ссылку';
 export const auth_sessionexpired = (): string => 'Сессия истекла. Войдите снова.';
+export const auth_showpassword = (): string => 'Показать пароль';
 export const auth_signin = (): string => 'Войти';
 export const auth_signingin = (): string => 'Вход...';
 export const auth_signup = (): string => 'Зарегистрироваться';
@@ -1634,15 +1639,15 @@ export const website_assistants_roles_support_metadescription = (): string =>
 export const website_assistants_roles_support_name = (): string => 'Поддержка';
 export const website_assistants_roles_support_tagline = (): string =>
 	'Отвечайте на вопросы, устраняйте проблемы и маршрутизируйте сложные случаи — 24/7.';
-export const website_contacts_email = (): string => 'info@alloya.ru';
 export const website_contacts_form_email_label = (): string => 'Ваша почта';
 export const website_contacts_form_email_placeholder = (): string => 'you@company.ru';
-export const website_contacts_form_error = (): string =>
-	'Не удалось отправить сообщение. Попробуйте позже или напишите нам на info@alloya.ru.';
+export const website_contacts_form_error = (params: { email: string }): string =>
+	`Не удалось отправить сообщение. Попробуйте позже или напишите нам на ${params.email}.`;
 export const website_contacts_form_message_label = (): string => 'Сообщение';
 export const website_contacts_form_message_placeholder = (): string => 'Расскажите, чем мы можем помочь...';
 export const website_contacts_form_name_label = (): string => 'Имя';
 export const website_contacts_form_name_placeholder = (): string => 'Иван Иванов';
+export const website_contacts_form_sending = (): string => 'Отправляем…';
 export const website_contacts_form_submit = (): string => 'Отправить';
 export const website_contacts_form_success = (): string => 'Спасибо! Мы свяжемся с вами в ближайшее время.';
 export const website_contacts_form_title = (): string => 'Напишите нам';
@@ -1651,7 +1656,6 @@ export const website_contacts_legal_title = (): string => 'Реквизиты';
 export const website_contacts_meta_description = (): string =>
 	'Свяжитесь с командой аллоя. Электронная почта, адрес и форма обратной связи.';
 export const website_contacts_meta_title = (): string => 'Контакты · аллоя';
-export const website_contacts_phone = (): string => '+7 (495) 000-00-00';
 export const website_contacts_subtitle = (): string => 'Вопросы, предложения, сотрудничество — мы на связи.';
 export const website_contacts_title = (): string => 'Контакты';
 export const website_cta_primary = (): string => 'Узнать цены';
@@ -1683,7 +1687,7 @@ export const website_footer_companycolumn = (): string => 'Компания';
 export const website_footer_copyright = (): string => 'ООО «Аллоя»';
 export const website_footer_madein = (): string => 'Сделано с душой.';
 export const website_footer_partneragreement = (): string => 'Партнёрский договор';
-export const website_footer_privacy = (): string => 'Приватность';
+export const website_footer_privacy = (): string => 'Конфиденциальность';
 export const website_footer_productcolumn = (): string => 'Продукт';
 export const website_footer_tagline = (): string => 'ИИ, который берёт трубку — чтобы вам не пришлось.';
 export const website_footer_terms = (): string => 'Условия использования';
@@ -1693,15 +1697,9 @@ export const website_hero_secondarycta = (): string => 'ИИ-сотрудник�
 export const website_hero_subtitle = (): string => '*и не уходит на обед';
 export const website_hero_titlehighlight = (): string => 'слушаю.»';
 export const website_hero_titleline1 = (): string => '«Алло, я ';
-export const website_legal_company_address = (): string => 'уточняется';
-export const website_legal_company_director = (): string => 'Покаташкин Евгений Александрович';
 export const website_legal_company_director_label = (): string => 'Генеральный директор';
-export const website_legal_company_inn = (): string => 'уточняется';
 export const website_legal_company_inn_label = (): string => 'ИНН';
-export const website_legal_company_kpp = (): string => 'уточняется';
 export const website_legal_company_kpp_label = (): string => 'КПП';
-export const website_legal_company_name = (): string => 'ООО «Аллоя»';
-export const website_legal_company_ogrn = (): string => 'уточняется';
 export const website_legal_company_ogrn_label = (): string => 'ОГРН';
 export const website_legal_partneragreement_appendices_content = (): string =>
 	`Приложение № 1. Брендбук партнёра — правила использования логотипа, цветовых схем, шрифтов. В разработке.
@@ -2513,9 +2511,8 @@ export const website_pricing_included_security_description = (): string =>
 export const website_pricing_included_security_stat = (): string => 'RU';
 export const website_pricing_included_security_statlabel = (): string => 'хостинг';
 export const website_pricing_included_security_title = (): string => '152-ФЗ и безопасность';
-export const website_pricing_included_subtitle = (): string =>
-	'Без скрытых доплат. Все возможности доступны в каждом тарифе.';
-export const website_pricing_included_title = (): string => 'Все функции. Всегда.';
+export const website_pricing_included_subtitle = (): string => 'Без скрытых доплат.';
+export const website_pricing_included_title = (): string => 'Все возможности. Всегда.';
 export const website_pricing_meta_description = (): string =>
 	'Голосовые ИИ-ассистенты — три тарифа с включёнными минутами. Неограниченное число ассистентов. Соответствует 152-ФЗ, хостинг в России.';
 export const website_pricing_meta_title = (): string => 'Цены · аллоя';

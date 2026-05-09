@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 from sqlalchemy import select
 from tests.conftest import FakeRentalManager
@@ -271,8 +273,6 @@ async def test_compensate_provisional_attach_is_idempotent(db_session, test_user
         .scalars()
         .all()
     )
-
-    from uuid import uuid4
 
     await service._compensate_provisional_attach(uuid4(), test_user.workspace_id, 37_000)
 

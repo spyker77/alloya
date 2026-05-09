@@ -1,4 +1,5 @@
 import logging
+from contextlib import suppress
 from uuid import UUID
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
@@ -54,15 +55,11 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
         logger.info("Web call WebSocket disconnected")
     except Exception as e:
         logger.exception("Error in web call WebSocket")
-        try:
+        with suppress(Exception):
             await websocket.send_json({"type": "error", "message": str(e)})
-        except Exception as send_error:
-            logger.debug(f"Failed to send error to client: {send_error}")
     finally:
-        try:
+        with suppress(Exception):
             await websocket.close()
-        except Exception as close_error:
-            logger.debug(f"Failed to close WebSocket: {close_error}")
 
 
 @router.websocket("/chat")
@@ -106,12 +103,8 @@ async def chat_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)):
         logger.info("Chat WebSocket disconnected")
     except Exception as e:
         logger.exception("Error in chat WebSocket")
-        try:
+        with suppress(Exception):
             await websocket.send_json({"type": "error", "message": str(e)})
-        except Exception as send_error:
-            logger.debug(f"Failed to send error to client: {send_error}")
     finally:
-        try:
+        with suppress(Exception):
             await websocket.close()
-        except Exception as close_error:
-            logger.debug(f"Failed to close WebSocket: {close_error}")

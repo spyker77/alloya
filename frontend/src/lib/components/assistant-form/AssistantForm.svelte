@@ -309,6 +309,7 @@
 					id="name"
 					placeholder={m.assistants_form_nameplaceholder()}
 					bind:value={name}
+					enterkeyhint="next"
 					required
 					{disabled}
 					class={nameError ? 'border-destructive' : ''}

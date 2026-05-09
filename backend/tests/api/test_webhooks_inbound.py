@@ -1,8 +1,12 @@
 import hashlib
 import hmac
-from uuid import UUID
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import orjson
+
+from src.api.webhooks import handle_media_stream
+from src.security.jwt import create_stream_token
 
 
 async def test_twilio_inbound_unsigned_returns_401_when_secret_configured(test_client, monkeypatch):
@@ -161,3 +165,88 @@ async def test_voximplant_inbound_success_returns_call_id_and_ws_url(
     UUID(data["call_id"])
     assert data["ws_url"].startswith("wss://")
     assert f"/api/webhook/call/{data['call_id']}/media-stream" in data["ws_url"]
+    assert "?token=" in data["ws_url"]
+
+
+async def test_outgoing_webhook_rejects_unsigned_when_token_configured(test_client, monkeypatch, create_call):
+    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "secret-token")
+    call = await create_call()
+
+    response = await test_client.post(f"/webhook/call/{call.id}/outgoing")
+
+    assert response.status_code == 401
+
+
+async def test_outgoing_webhook_returns_twiml_when_token_unset(test_client, monkeypatch, create_call):
+    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "")
+    call = await create_call()
+
+    response = await test_client.post(f"/webhook/call/{call.id}/outgoing")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/xml")
+
+
+async def test_amd_webhook_rejects_unsigned_when_token_configured(test_client, monkeypatch, create_call):
+    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "secret-token")
+    call = await create_call()
+
+    response = await test_client.post(
+        f"/webhook/call/{call.id}/amd",
+        data={"AnsweredBy": "human", "MachineDetectionDuration": "1500"},
+    )
+
+    assert response.status_code == 401
+
+
+async def test_amd_webhook_accepts_when_token_unset(test_client, monkeypatch, create_call):
+    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "")
+    call = await create_call()
+
+    response = await test_client.post(
+        f"/webhook/call/{call.id}/amd",
+        data={"AnsweredBy": "human", "MachineDetectionDuration": "1500"},
+    )
+
+    assert response.status_code == 204
+
+
+def _stream_ws(token: str | None) -> AsyncMock:
+    ws = AsyncMock()
+    ws.query_params = {"token": token} if token is not None else {}
+    return ws
+
+
+async def test_media_stream_rejects_missing_token():
+    ws = _stream_ws(None)
+    await handle_media_stream(uuid4(), ws)
+    ws.accept.assert_not_called()
+    ws.close.assert_called_once()
+    assert ws.close.call_args.kwargs["code"] == 1008  # WS_1008_POLICY_VIOLATION
+
+
+async def test_media_stream_rejects_invalid_token():
+    ws = _stream_ws("not.a.valid.token")
+    await handle_media_stream(uuid4(), ws)
+    ws.accept.assert_not_called()
+    ws.close.assert_called_once()
+
+
+async def test_media_stream_rejects_token_for_different_call():
+    other_call_id = uuid4()
+    ws = _stream_ws(create_stream_token(other_call_id))
+    await handle_media_stream(uuid4(), ws)  # path call_id != token call_id
+    ws.accept.assert_not_called()
+    ws.close.assert_called_once()
+
+
+async def test_media_stream_passes_auth_gate_with_valid_token():
+    # Valid token but call doesn't exist → handler reaches the DB lookup and closes 4004.
+    # The signal we want: accept() WAS called (auth passed), close code is 4004 (not found),
+    # not 1008 (policy violation).
+    call_id = uuid4()
+    ws = _stream_ws(create_stream_token(call_id))
+    await handle_media_stream(call_id, ws)
+    ws.accept.assert_called_once()
+    ws.close.assert_called_once()
+    assert ws.close.call_args.kwargs["code"] == 4004

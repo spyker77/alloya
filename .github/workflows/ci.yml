@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  RUFF_VERSION: "0.15.7"
+  RUFF_VERSION: "0.15.12"
   NODE_VERSION: "24"
   HELM_VERSION: "v4.1.4"
   SOPS_VERSION: "v3.12.2"

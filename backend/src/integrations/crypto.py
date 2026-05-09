@@ -41,8 +41,8 @@ class IntegrationCrypto:
         for version, raw in keys:
             try:
                 self._entries[version] = _KeyEntry(version=version, fernet=Fernet(_normalize_fernet_key(raw)))
-            except (ValueError, TypeError) as exc:
-                raise IntegrationCryptoError(f"encryption key v{version} is not a valid Fernet key") from exc
+            except (ValueError, TypeError) as e:
+                raise IntegrationCryptoError(f"encryption key v{version} is not a valid Fernet key") from e
 
         # MultiFernet probes keys in order; put current first so freshly written rows short-circuit,
         # then others in descending version order (newer keys tried before older).
