@@ -1,17 +1,17 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
 	import { cn } from '$lib/utils';
-	import { Check } from 'lucide-svelte';
+	import { CircleCheck } from 'lucide-svelte';
 	import { PARTNER_TIERS } from '$lib/data/partner-tiers';
 
 	const TIER_COPY = {
-		agent: {
-			name: m.website_partners_track_agent_name,
-			requirement: m.website_partners_track_agent_requirement,
+		consultant: {
+			name: m.website_partners_track_consultant_name,
+			requirement: m.website_partners_track_consultant_requirement,
 			perks: [
-				m.website_partners_track_agent_perk1,
-				m.website_partners_track_agent_perk2,
-				m.website_partners_track_agent_perk3
+				m.website_partners_track_consultant_perk1,
+				m.website_partners_track_consultant_perk2,
+				m.website_partners_track_consultant_perk3
 			]
 		},
 		integrator: {
@@ -60,7 +60,7 @@
 				<ul class="space-y-3 text-sm">
 					{#each copy.perks as perk, i (i)}
 						<li class="flex items-start gap-2">
-							<Check class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+							<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 							<span class="text-muted-foreground">{perk()}</span>
 						</li>
 					{/each}

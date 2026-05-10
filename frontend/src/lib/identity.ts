@@ -4,7 +4,8 @@ export const CONTACTS = {
 	BILLING_EMAIL: 'billing@alloya.ru',
 	PRIVACY_EMAIL: 'privacy@alloya.ru',
 	SECURITY_EMAIL: 'security@alloya.ru',
-	SUPPORT_PHONE: '+7 (495) 000-00-00'
+	CEO_TELEGRAM_URL: 'https://t.me/ePokatashkin',
+	CTO_TELEGRAM_URL: 'https://t.me/spyker77'
 } as const;
 
 export const BRAND = {

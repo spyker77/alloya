@@ -119,9 +119,9 @@ export const assistants_form_selfimproveenabled = (): string => 'Включит�
 export const assistants_form_sendfirstmessage = (): string => 'Начать звонок с приветствия';
 export const assistants_form_silencetimeout = (): string => 'Терпение';
 export const assistants_form_silencetimeoutdesc = (): string => 'Время ожидания до завершения тихого звонка.';
-export const assistants_form_smstool = (): string => 'Отправка SMS';
+export const assistants_form_smstool = (): string => 'Отправка СМС';
 export const assistants_form_smstooldesc = (): string =>
-	'Разрешить ассистенту отправлять SMS со ссылками и подробностями.';
+	'Разрешить ассистенту отправлять СМС со ссылками и подробностями.';
 export const assistants_form_systemprompt = (): string => 'Инструкции';
 export const assistants_form_systempromptdesc = (): string => 'Как ваш ассистент должен себя вести.';
 export const assistants_form_systempromptplaceholder = (): string =>
@@ -304,7 +304,7 @@ export const billing_auto_reload_title = (): string => 'Автопополнен
 export const billing_balance_burn_label = (): string => 'Списание за активные номера';
 export const billing_balance_burn_value = (p: { amount: string | number }): string => `${p.amount}/мес`;
 export const billing_balance_description = (): string =>
-	'Предоплаченный баланс. Списывается за минуты сверх включённых, аренду номеров и SMS.';
+	'Предоплаченный баланс. Списывается за минуты сверх включённых, аренду номеров и СМС.';
 export const billing_balance_runway_days = (p: { days: number }): string =>
 	plural(p.days, {
 		one: `Хватит примерно на ${p.days} день при текущем расходе`,
@@ -1146,7 +1146,7 @@ export const settings_legal_inn = (): string => 'ИНН';
 export const settings_legal_inn_hint_ip = (): string => '12 цифр — личный ИНН индивидуального предпринимателя';
 export const settings_legal_inn_hint_yul = (): string => '10 цифр — ИНН юридического лица';
 export const settings_legal_invoice_request_confirm = (): string =>
-	'Передать реквизиты в бухгалтерию? Мы выставим счёт в T-Bank и пришлём его на указанную почту — обычно в течение одного рабочего дня.';
+	'Передать реквизиты в бухгалтерию? Мы выставим счёт в Т-Банк и пришлём его на указанную почту — обычно в течение одного рабочего дня.';
 export const settings_legal_invoice_request_failed = (): string => 'Не удалось отправить запрос. Попробуйте ещё раз.';
 export const settings_legal_invoice_request_success = (): string =>
 	'Запрос отправлен — мы пришлём счёт на указанную почту.';
@@ -1156,7 +1156,7 @@ export const settings_legal_ogrn = (): string => 'ОГРН / ОГРНИП';
 export const settings_legal_ogrn_hint_ip = (): string => '15 цифр — ОГРНИП индивидуального предпринимателя';
 export const settings_legal_ogrn_hint_yul = (): string => '13 цифр — основной государственный регистрационный номер';
 export const settings_legal_profile_description = (): string =>
-	'Укажите реквизиты вашей компании, чтобы оплачивать подписку по безналу через расчётный счёт. Мы выставим счёт в T-Bank Бизнес и активируем подписку после поступления платежа.';
+	'Укажите реквизиты вашей компании, чтобы оплачивать подписку по безналу через расчётный счёт. Мы выставим счёт в Т-Банк Бизнес и активируем подписку после поступления платежа.';
 export const settings_legal_profile_save_failed = (): string =>
 	'Не удалось сохранить реквизиты. Проверьте поля и попробуйте ещё раз.';
 export const settings_legal_profile_saved = (): string => 'Реквизиты сохранены';
@@ -1364,8 +1364,8 @@ export const settings_rotate = (): string => 'Обновить';
 export const settings_rotateapikey_title = (): string => 'Обновить API-ключ';
 export const settings_sendinvite = (): string => 'Отправить приглашение';
 export const settings_signintojoin = (): string => 'Войдите или создайте профиль, чтобы принять приглашение';
-export const settings_smsmessages = (): string => 'SMS-сообщения';
-export const settings_smsmessageshint = (): string => 'Включить SMS-сообщения.';
+export const settings_smsmessages = (): string => 'СМС-сообщения';
+export const settings_smsmessageshint = (): string => 'Включить СМС-сообщения.';
 export const settings_subtitle = (): string => 'Управление профилем и настройками рабочего пространства.';
 export const settings_successrate = (): string => 'Процент успеха';
 export const settings_team = (): string => 'Команда';
@@ -1504,8 +1504,6 @@ export const website_assistants_roles_appointment_features_f2 = (): string =>
 	'Перенос и отмена — без лишних сложностей';
 export const website_assistants_roles_appointment_features_f3 = (): string =>
 	'Автоматически отправляет подтверждения и напоминания';
-export const website_assistants_roles_appointment_features_f4 = (): string =>
-	'Чёткие результаты: записан, перенесён, отменён или в листе ожидания';
 export const website_assistants_roles_appointment_metadescription = (): string =>
 	'ИИ-ассистент для записи на приём: бронирование, перенос и подтверждение по телефону. Меньше неявок, ноль затрат на персонал.';
 export const website_assistants_roles_appointment_name = (): string => 'Запись на приём';
@@ -1521,25 +1519,21 @@ export const website_assistants_roles_confirmation_features_f2 = (): string =>
 	'Обнаруживает изменения и обновляет данные на месте';
 export const website_assistants_roles_confirmation_features_f3 = (): string =>
 	'Автоматическое обновление статуса в CRM или системе бронирования';
-export const website_assistants_roles_confirmation_features_f4 = (): string =>
-	'Чёткие результаты: подтверждено, отменено, перенесено или требуется перезвон';
 export const website_assistants_roles_confirmation_metadescription = (): string =>
 	'ИИ-ассистент подтверждения заказов и бронирований по телефону. Подтверждает детали, фиксирует изменения и снижает процент отмен.';
 export const website_assistants_roles_confirmation_name = (): string => 'Подтверждение';
 export const website_assistants_roles_confirmation_tagline = (): string =>
 	'Подтвердите детали. Зафиксируйте изменения. Без ручной работы.';
 export const website_assistants_roles_custom_aboutdescription = (): string =>
-	'Полный контроль, никаких лишних ограничений. Напишите свои инструкции, выберите голос, задайте правила, определите результаты — и создайте ассистента, который идеально вписывается в ваш рабочий процесс. Для команд, которые точно знают, что им нужно.';
+	'Полный контроль, никаких лишних ограничений. Напишите свои инструкции, выберите голос, задайте правила и тон — и создайте ассистента, который идеально вписывается в ваш рабочий процесс. Для команд, которые точно знают, что им нужно.';
 export const website_assistants_roles_custom_abouttitle = (): string => 'Ваши правила, ваш ассистент.';
 export const website_assistants_roles_custom_features_f1 = (): string =>
 	'Напишите свои инструкции с динамическими переменными';
 export const website_assistants_roles_custom_features_f2 = (): string => 'Десятки ИИ-голосов и языков на выбор';
 export const website_assistants_roles_custom_features_f3 = (): string =>
 	'Тонкая настройка того, как ваш ИИ слушает и отвечает';
-export const website_assistants_roles_custom_features_f4 = (): string =>
-	'Определите собственные результаты звонков и критерии успеха';
 export const website_assistants_roles_custom_metadescription = (): string =>
-	'Создайте собственного ИИ-голосового ассистента со своими инструкциями, голосом и результатами. Полный контроль для команд, которые знают, что им нужно.';
+	'Создайте собственного ИИ-голосового ассистента со своими инструкциями, голосом и правилами. Полный контроль для команд, которые знают, что им нужно.';
 export const website_assistants_roles_custom_name = (): string => 'Свой';
 export const website_assistants_roles_custom_tagline = (): string => 'Ваши правила. Ваш голос. Ваш процесс.';
 export const website_assistants_roles_qualification_aboutdescription = (): string =>
@@ -1552,8 +1546,6 @@ export const website_assistants_roles_qualification_features_f2 = (): string =>
 	'Автоматическая оценка и приоритизация каждого клиента';
 export const website_assistants_roles_qualification_features_f3 = (): string =>
 	'Мгновенная передача горячих клиентов менеджерам с полным контекстом';
-export const website_assistants_roles_qualification_features_f4 = (): string =>
-	'Чёткие результаты: квалифицирован, не целевой, требует повторного контакта или перезвон';
 export const website_assistants_roles_qualification_metadescription = (): string =>
 	'ИИ-ассистент квалификации клиентов по телефону. Оценивает потребности, фильтрует нецелевых, передаёт горячих клиентов менеджерам.';
 export const website_assistants_roles_qualification_name = (): string => 'Квалификация клиентов';
@@ -1568,8 +1560,6 @@ export const website_assistants_roles_reactivation_features_f2 = (): string =>
 	'Персонализированные предложения на основе истории клиента';
 export const website_assistants_roles_reactivation_features_f3 = (): string =>
 	'Выявление причин ухода и передача обратной связи в CRM';
-export const website_assistants_roles_reactivation_features_f4 = (): string =>
-	'Чёткие результаты: реактивирован, отказ, требует повторного контакта или эскалация';
 export const website_assistants_roles_reactivation_metadescription = (): string =>
 	'ИИ-ассистент реактивации клиентов по телефону. Возвращает спящих клиентов, выясняет причины ухода и предлагает персональные условия.';
 export const website_assistants_roles_reactivation_name = (): string => 'Реактивация клиентов';
@@ -1583,8 +1573,6 @@ export const website_assistants_roles_reminder_features_f1 = (): string =>
 export const website_assistants_roles_reminder_features_f2 = (): string => 'Переносы и отмены обрабатываются на месте';
 export const website_assistants_roles_reminder_features_f3 = (): string =>
 	'Автоматически перезванивает, если никто не берёт трубку';
-export const website_assistants_roles_reminder_features_f4 = (): string =>
-	'Чёткие результаты: подтверждено, перенесено, отказ или оставлено голосовое сообщение';
 export const website_assistants_roles_reminder_metadescription = (): string =>
 	'ИИ-ассистент для напоминаний, который звонит людям до того, как они забудут. Меньше неявок, меньше просрочек, ноль усилий.';
 export const website_assistants_roles_reminder_name = (): string => 'Напоминания';
@@ -1595,13 +1583,11 @@ export const website_assistants_roles_sales_aboutdescription = (): string =>
 export const website_assistants_roles_sales_abouttitle = (): string =>
 	'Каждый клиент получает вашу лучшую презентацию.';
 export const website_assistants_roles_sales_features_f1 = (): string =>
-	'Квалификация клиентов по вашим собственным правилам скоринга';
+	'Квалификация клиентов по вашим собственным правилам оценки';
 export const website_assistants_roles_sales_features_f2 = (): string =>
 	'Обработка возражений с ответами, которые вы определяете';
 export const website_assistants_roles_sales_features_f3 = (): string =>
 	'Бронирование демо и встреч прямо в ваш календарь';
-export const website_assistants_roles_sales_features_f4 = (): string =>
-	'Чёткие результаты: квалифицирован, не подходит, демо забронировано или нужен повторный контакт';
 export const website_assistants_roles_sales_metadescription = (): string =>
 	'ИИ-ассистент по продажам, который квалифицирует клиентов, презентует ваш продукт и бронирует демо — 24/7. Каждый клиент получает вашу лучшую презентацию.';
 export const website_assistants_roles_sales_name = (): string => 'Продажи';
@@ -1616,8 +1602,6 @@ export const website_assistants_roles_satisfaction_features_f2 = (): string =>
 	'Сбор открытой обратной связи с анализом настроения';
 export const website_assistants_roles_satisfaction_features_f3 = (): string =>
 	'Недовольные клиенты автоматически эскалируются';
-export const website_assistants_roles_satisfaction_features_f4 = (): string =>
-	'Чёткие результаты: промоутер, нейтральный, критик или эскалировано';
 export const website_assistants_roles_satisfaction_metadescription = (): string =>
 	'ИИ-ассистент удовлетворённости, который звонит клиентам и спрашивает, как дела. Настоящие разговоры, настоящая обратная связь — не просто галочки.';
 export const website_assistants_roles_satisfaction_name = (): string => 'Удовлетворённость';
@@ -1632,8 +1616,6 @@ export const website_assistants_roles_support_features_f2 = (): string =>
 	'Пошаговое устранение неполадок вместе со звонящим';
 export const website_assistants_roles_support_features_f3 = (): string =>
 	'Эскалация на людей с полным контекстом — без повторений';
-export const website_assistants_roles_support_features_f4 = (): string =>
-	'Чёткие результаты: решено, эскалировано, перезвон запланирован или информация отправлена';
 export const website_assistants_roles_support_metadescription = (): string =>
 	'ИИ-ассистент поддержки, который отвечает на вопросы, решает проблемы и маршрутизирует остальное. 24/7, на любом языке.';
 export const website_assistants_roles_support_name = (): string => 'Поддержка';
@@ -1653,6 +1635,8 @@ export const website_contacts_form_success = (): string => 'Спасибо! Мы
 export const website_contacts_form_title = (): string => 'Напишите нам';
 export const website_contacts_info_title = (): string => 'Контактная информация';
 export const website_contacts_legal_title = (): string => 'Реквизиты';
+export const website_contacts_telegram_ceo_label = (): string => 'Написать CEO';
+export const website_contacts_telegram_cto_label = (): string => 'Написать CTO';
 export const website_contacts_meta_description = (): string =>
 	'Свяжитесь с командой аллоя. Электронная почта, адрес и форма обратной связи.';
 export const website_contacts_meta_title = (): string => 'Контакты · аллоя';
@@ -1697,7 +1681,6 @@ export const website_hero_secondarycta = (): string => 'ИИ-сотрудник�
 export const website_hero_subtitle = (): string => '*и не уходит на обед';
 export const website_hero_titlehighlight = (): string => 'слушаю.»';
 export const website_hero_titleline1 = (): string => '«Алло, я ';
-export const website_legal_company_director_label = (): string => 'Генеральный директор';
 export const website_legal_company_inn_label = (): string => 'ИНН';
 export const website_legal_company_kpp_label = (): string => 'КПП';
 export const website_legal_company_ogrn_label = (): string => 'ОГРН';
@@ -1721,7 +1704,7 @@ export const website_legal_partneragreement_attribution_content = (): string =>
 
 7.5. Прямые обращения Клиентов. Если Клиент обратился к Лицензиару напрямую (через сайт, формы обратной связи, не указав конкретного Партнёра как источник) и при этом такой Клиент не находится в Окне атрибуции какого-либо Партнёра, такой Клиент считается прямым Клиентом Лицензиара, и Вознаграждение Партнёра за него никому не начисляется.
 
-7.6. Спорные случаи. В случае спора о принадлежности Клиента двум и более Партнёрам, решающее значение имеет: (а) дата и время первой Регистрации сделки; (б) при равенстве — дата и время первого подтверждённого контакта Партнёра с Клиентом, доказанного перепиской, кейс-стади или иными документами.
+7.6. Спорные случаи. В случае спора о принадлежности Клиента двум и более Партнёрам, решающее значение имеет: (а) дата и время первой Регистрации сделки; (б) при равенстве — дата и время первого подтверждённого контакта Партнёра с Клиентом, доказанного перепиской, практическими примерами или иными документами.
 
 7.7. Лицензиар оставляет за собой право принимать окончательное решение по спорным случаям атрибуции с учётом баланса добросовестности всех вовлечённых Партнёров.
 
@@ -1766,7 +1749,7 @@ export const website_legal_partneragreement_dataprotection_content = (): string 
 
 10.2. Партнёр, действующий как самостоятельный оператор персональных данных при работе с данными своих Клиентов и их клиентов, обязан обеспечить соблюдение требований 152-ФЗ, включая получение необходимых согласий и уведомление Роскомнадзора в установленных законом случаях.
 
-10.3. Базовое разграничение ролей. На Уровне «Агент» Партнёр не получает доступ к персональным данным Клиентов и их клиентов через инфраструктуру Лицензиара — отдельное соглашение об обработке персональных данных не требуется.
+10.3. Базовое разграничение ролей. На Уровне «Консультант» Партнёр не получает доступ к персональным данным Клиентов и их клиентов через инфраструктуру Лицензиара — отдельное соглашение об обработке персональных данных не требуется.
 
 10.4. Поручение на обработку персональных данных. На Уровнях «Интегратор» и «Стратег» при предоставлении Партнёру доступа к персональным данным, обрабатываемым Лицензиаром (демонстрационные данные, данные тестовой среды, данные Клиентов в рамках совместной интеграции), Стороны заключают Соглашение об обработке персональных данных по форме Приложения № 3 к настоящему Договору. Соглашение определяет роли Сторон по статье 6 152-ФЗ, перечень обрабатываемых данных, цели обработки, меры безопасности, порядок передачи субподрядчикам и порядок прекращения поручения.
 
@@ -1788,7 +1771,7 @@ export const website_legal_partneragreement_duties_content = (): string =>
 
 5.1.2. Своевременно регистрировать сделки в порядке раздела 7 настоящего Договора.
 
-5.1.3. Не использовать запрещённые методы продвижения Сервиса аллоя, включая (но не ограничиваясь): спам-рассылки, кликфрод, ложные отзывы, использование чужих товарных знаков без согласия правообладателей.
+5.1.3. Не использовать запрещённые методы продвижения Сервиса аллоя, включая (но не ограничиваясь): спам-рассылки, мошенничество с переходами, ложные отзывы, использование чужих товарных знаков без согласия правообладателей.
 
 5.1.4. При работе с персональными данными Клиентов и их клиентов соблюдать требования Федерального закона от 27.07.2006 № 152-ФЗ «О персональных данных» и иного применимого законодательства РФ.
 
@@ -1868,7 +1851,7 @@ export const website_legal_partneragreement_ip_content = (): string =>
 
 11.3. Партнёр не приобретает каких-либо иных прав на интеллектуальную собственность Лицензиара, включая право сублицензирования, модификации, декомпиляции.
 
-11.4. Лицензиар не претендует на права на маркетинговые материалы, кейсы, статьи и иные творческие произведения Партнёра, созданные в процессе продвижения Сервиса аллоя, при условии что они не содержат охраняемых элементов Лицензиара за пределами пункта 11.2.`;
+11.4. Лицензиар не претендует на права на маркетинговые материалы, истории внедрений, статьи и иные творческие произведения Партнёра, созданные в процессе продвижения Сервиса аллоя, при условии что они не содержат охраняемых элементов Лицензиара за пределами пункта 11.2.`;
 export const website_legal_partneragreement_ip_title = (): string => 'Интеллектуальная собственность';
 export const website_legal_partneragreement_lastupdated = (): string => 'Последнее обновление: май 2026 · версия 2.9';
 export const website_legal_partneragreement_liability_content = (): string =>
@@ -1937,7 +1920,7 @@ export const website_legal_partneragreement_terms_content = (): string =>
 
 Вознаграждение Партнёра — денежное вознаграждение, выплачиваемое Лицензиаром Партнёру за оказанные информационные, консультационные и маркетинговые услуги по привлечению Клиентов, рассчитываемое как процент от Оплат Привлечённых Клиентов. Размер Вознаграждения определяется Уровнем Партнёра.
 
-Уровень Партнёра — статус Партнёра в Программе: «Агент», «Интегратор» или «Стратег», от которого зависит размер Вознаграждения и условия сотрудничества.
+Уровень Партнёра — статус Партнёра в Программе: «Консультант», «Интегратор» или «Стратег», от которого зависит размер Вознаграждения и условия сотрудничества.
 
 Регистрация сделки — процедура фиксации Лицензиаром факта привлечения конкретного Клиента конкретным Партнёром.
 
@@ -1946,7 +1929,7 @@ export const website_legal_partneragreement_terms_title = (): string => 'Тер�
 export const website_legal_partneragreement_tiers_content = (): string =>
 	`4.1. Программа включает три Уровня Партнёров.
 
-Уровень «Агент»: Вознаграждение Партнёра 20%. Условие квалификации — регистрация в Программе, мгновенный доступ.
+Уровень «Консультант»: Вознаграждение Партнёра 20%. Условие квалификации — регистрация в Программе, мгновенный доступ.
 
 Уровень «Интегратор»: Вознаграждение Партнёра 30%. Условие квалификации — активная месячная выручка (Active MRR) от Привлечённых Клиентов не менее 100 000 ₽.
 
@@ -1956,11 +1939,11 @@ export const website_legal_partneragreement_tiers_content = (): string =>
 
 4.2. Переход на следующий Уровень осуществляется автоматически по достижении квалификационного порога Активной месячной выручки. Партнёру направляется уведомление, и обновлённый размер Вознаграждения Партнёра применяется со следующего Расчётного периода.
 
-4.3. Уровень «Стратег» предусматривает индивидуальный пакет условий, согласовываемый с Лицензиаром. Условия Уровня «Стратег» могут включать: совместную разработку интеграции, индивидуальный формат маркетинговой коммуникации, расширенную техническую поддержку. По умолчанию Программа открыта и не ограничивает Партнёров территорией или отраслью. В исключительных случаях по дополнительному соглашению Сторон может быть предоставлена эксклюзивность по отраслевой нише на срок 12 (двенадцать) месяцев с возможностью продления при достижении согласованных KPI. По истечении срока без продления соответствующий Уровень переводится в неэксклюзивный формат на тех же условиях по Вознаграждению Партнёра.
+4.3. Уровень «Стратег» предусматривает индивидуальный пакет условий, согласовываемый с Лицензиаром. Условия Уровня «Стратег» могут включать: совместную разработку интеграции, индивидуальный формат маркетинговой коммуникации, расширенную техническую поддержку. По умолчанию Программа открыта и не ограничивает Партнёров территорией или отраслью. В исключительных случаях по дополнительному соглашению Сторон может быть предоставлена эксклюзивность по отраслевой нише на срок 12 (двенадцать) месяцев с возможностью продления при достижении согласованных ключевых показателей. По истечении срока без продления соответствующий Уровень переводится в неэксклюзивный формат на тех же условиях по Вознаграждению Партнёра.
 
 4.4. Понижение Уровня. Если в течение трёх (3) последовательных календарных месяцев Активная месячная выручка Партнёра ниже квалификационного порога его Уровня, Лицензиар вправе понизить Уровень Партнёра до соответствующего фактическому значению Активной месячной выручки.
 
-4.5. Стартовый бонус. В течение 90 (девяноста) календарных дней с даты акцепта Оферты Партнёром размер Вознаграждения Партнёра на Уровнях «Агент» и «Интегратор» увеличивается на 10 (десять) процентных пунктов и составляет 30% и 40% соответственно. Стартовый бонус предоставляется однократно для каждого Партнёра, не суммируется с иными повышенными ставками и не применяется к Уровню «Стратег», условия которого согласовываются индивидуально (пункт 4.3). По истечении 90 (девяноста) календарных дней размер Вознаграждения автоматически возвращается к стандартной ставке текущего Уровня без необходимости получения дополнительного акцепта Партнёра.`;
+4.5. Стартовый бонус. В течение 90 (девяноста) календарных дней с даты акцепта Оферты Партнёром размер Вознаграждения Партнёра на Уровнях «Консультант» и «Интегратор» увеличивается на 10 (десять) процентных пунктов и составляет 30% и 40% соответственно. Стартовый бонус предоставляется однократно для каждого Партнёра, не суммируется с иными повышенными ставками и не применяется к Уровню «Стратег», условия которого согласовываются индивидуально (пункт 4.3). По истечении 90 (девяноста) календарных дней размер Вознаграждения автоматически возвращается к стандартной ставке текущего Уровня без необходимости получения дополнительного акцепта Партнёра.`;
 export const website_legal_partneragreement_tiers_title = (): string => 'Уровни партнёров и условия квалификации';
 export const website_legal_partneragreement_title = (): string => 'Публичная оферта о заключении партнёрского договора';
 export const website_legal_privacy_aitransparency_content = (): string =>
@@ -2237,7 +2220,7 @@ export const website_lifecycle_optimize_title = (): string => 'Улучшайт�
 export const website_lifecycle_subtitle = (): string => 'От найма до первого звонка — за одно утро.';
 export const website_lifecycle_title = (): string => 'Запуск до обеда.';
 export const website_meta_homedescription = (): string =>
-	'Голосовые ИИ-ассистенты — ответ за секунду, исходящие кампании пока вы спите. 152-ФЗ, хостинг в России. Запуск за 5 минут.';
+	'Голосовые ИИ-ассистенты для бизнеса: запись клиентов, обработка пропущенных звонков 24/7, автообзвон. Ответ за 800 мс, 152-ФЗ, хостинг в России. Попробуйте бесплатно.';
 export const website_meta_hometitle = (): string => 'аллоя · ИИ-сотрудники, которые берут трубку.';
 export const meta_titlesuffix = (): string => 'аллоя';
 export const website_nav_about = (): string => 'О нас';
@@ -2250,13 +2233,14 @@ export const website_nav_platform = (): string => 'Платформа';
 export const website_nav_pricing = (): string => 'Цены';
 export const website_nav_solutions = (): string => 'Решения';
 export const website_platform_analytics_description = (): string =>
-	'Каждый звонок — как на ладони: настроение, успех, результаты, тенденции. Выявляйте проблемы до того, как они станут закономерностью. Принимайте решения на основе данных, а не интуиции.';
-export const website_platform_analytics_feature1 = (): string => 'Анализ настроения на протяжении звонка';
-export const website_platform_analytics_feature2 = (): string => 'Десятки отслеживаемых результатов звонков';
-export const website_platform_analytics_feature3 = (): string => 'Панели производительности и тенденции';
+	'Каждый звонок — как на ладони. Запись, полная транскрипция, кривая настроения и краткое резюме на одной странице. Клик по сообщению прокручивает запись к нужному моменту.';
+export const website_platform_analytics_feature1 = (): string => 'Кривая настроения на протяжении звонка';
+export const website_platform_analytics_feature2 = (): string =>
+	'Запись и полная транскрипция с синхронизацией по клику';
+export const website_platform_analytics_feature3 = (): string => 'Краткое резюме и ключевые показатели эффективности';
 export const website_platform_analytics_imagealt = (): string =>
 	'Детальный просмотр звонка с полной транскрипцией и анализом настроения';
-export const website_platform_analytics_label = (): string => 'Аналитика';
+export const website_platform_analytics_label = (): string => 'Детализация';
 export const website_platform_analytics_title = (): string => 'Понимайте каждый разговор.';
 export const website_platform_campaigns_description = (): string =>
 	'Загрузите список контактов и запустите. Напоминания о записи, контроль оплаты, опросы клиентов — ИИ аллоя справится со всем.';
@@ -2270,12 +2254,12 @@ export const website_platform_campaigns_title = (): string => 'Сотни зво
 export const website_platform_dashboard_description = (): string =>
 	'Звонки, успех, длительность, расходы — всё на одном экране. Разбивка по неделям, настроение, история звонков. Один экран — полный контроль.';
 export const website_platform_dashboard_feature1 = (): string =>
-	'KPI на одном экране — звонки, процент успеха, расходы';
+	'Ключевые показатели на одном экране — звонки, процент успеха, расходы';
 export const website_platform_dashboard_feature2 = (): string => 'Графики объёма звонков и настроений';
-export const website_platform_dashboard_feature3 = (): string => 'Лента последних звонков с результатами и стоимостью';
+export const website_platform_dashboard_feature3 = (): string => 'Лента последних звонков';
 export const website_platform_dashboard_imagealt = (): string =>
-	'Обзор панели управления с KPI звонков и графиками активности';
-export const website_platform_dashboard_label = (): string => 'Панель';
+	'Обзор панели управления с ключевыми показателями звонков и графиками активности';
+export const website_platform_dashboard_label = (): string => 'Аналитика';
 export const website_platform_dashboard_title = (): string => 'Ваш центр управления.';
 export const website_platform_hero_subtitle = (): string =>
 	'Нанимайте ИИ. Обучайте под свой бизнес. Направляйте вживую. Каждый звонок — лучше предыдущего.';
@@ -2285,12 +2269,11 @@ export const website_platform_integrations_description = (): string =>
 export const website_platform_integrations_feature1 = (): string => 'Получайте уведомление в момент окончания звонка';
 export const website_platform_integrations_feature2 = (): string => 'Подтягивайте данные клиентов во время звонка';
 export const website_platform_integrations_feature3 = (): string => 'Подключайте свою систему через API';
-export const website_platform_integrations_imagealt = (): string =>
-	'Интерактивная документация API со справочником адресов API';
+export const website_platform_integrations_imagealt = (): string => 'Готовые интеграции и доступ к REST API';
 export const website_platform_integrations_label = (): string => 'Интеграции';
 export const website_platform_integrations_title = (): string => 'Легко работает с вашими инструментами.';
 export const website_platform_knowledge_description = (): string =>
-	'Загрузите FAQ, документацию и прайсы — ИИ читает всё и отвечает по ним прямо во время звонка. Точные ответы клиентам. Меньше повторных обращений вам.';
+	'Загрузите ответы на частые вопросы, документацию и цены — ИИ читает всё и отвечает по ним прямо во время звонка. Точные ответы клиентам. Меньше повторных обращений вам.';
 export const website_platform_knowledge_feature1 = (): string => 'Загрузка документов и сайтов';
 export const website_platform_knowledge_feature2 = (): string => 'Автоматическое разбиение и индексация';
 export const website_platform_knowledge_feature3 = (): string =>
@@ -2299,13 +2282,13 @@ export const website_platform_knowledge_imagealt = (): string => 'Интерфе
 export const website_platform_knowledge_label = (): string => 'База знаний';
 export const website_platform_knowledge_title = (): string => 'Ваши знания, их экспертиза.';
 export const website_platform_meta_description = (): string =>
-	'Нанимайте, обучайте и направляйте ИИ-голосовых ассистентов для среднего бизнеса. Анализ настроения, мониторинг в реальном времени, кампании и интеграции. Сделано в России.';
+	'Платформа голосовых ИИ-ассистентов для бизнеса: автоматизация звонков, мониторинг в реальном времени, кампании, интеграции с amoCRM, YCLIENTS, Bitrix24, iiko, Bnovo, RetailCRM. Соответствует 152-ФЗ, хостинг в России.';
 export const website_platform_meta_title = (): string => 'Платформа · аллоя';
 export const website_platform_monitoring_description = (): string =>
 	'Активные звонки с транскрипцией в реальном времени. Обе стороны — прямо перед глазами. Шепните подсказку ИИ посреди разговора — как наставник новичку, но который никогда не нервничает.';
 export const website_platform_monitoring_feature1 = (): string => 'Транскрипция звонков в реальном времени';
 export const website_platform_monitoring_feature2 = (): string => 'Подсказки ассистенту во время звонка';
-export const website_platform_monitoring_feature3 = (): string => 'Перехват звонка в реальном времени';
+export const website_platform_monitoring_feature3 = (): string => 'Прослушивание звонка в прямом эфире';
 export const website_platform_monitoring_imagealt = (): string =>
 	'Мониторинг звонков в реальном времени с транскрипцией';
 export const website_platform_monitoring_label = (): string => 'Мониторинг';
@@ -2326,7 +2309,7 @@ export const website_platform_voiceagents_feature2 = (): string => 'Мульти
 export const website_platform_voiceagents_feature3 = (): string => 'Настройка голоса и характера';
 export const website_platform_voiceagents_imagealt = (): string =>
 	'Сетка выбора ролей со специализированными типами ИИ-ассистентов';
-export const website_platform_voiceagents_label = (): string => 'Голосовые ассистенты';
+export const website_platform_voiceagents_label = (): string => 'Голосовые ИИ-агенты';
 export const website_platform_voiceagents_title = (): string => 'Специалист для каждой задачи.';
 export const website_partners_alt_cta_apply = (): string => 'Подать заявку';
 export const website_partners_alt_cta_dm = (): string => 'Написать в Telegram';
@@ -2340,18 +2323,18 @@ export const website_partners_faq_churn_a = (): string =>
 	'Доля выручки прекращается. Всё, что было выплачено до этого, остаётся вам — без откатов.';
 export const website_partners_faq_churn_q = (): string => 'Что будет, если мой клиент уйдёт?';
 export const website_partners_faq_ownership_a = (): string =>
-	'Клиент ваш. Мы не осуществляем прямых кросс-продаж вашим клиентам в обход вас.';
+	'Клиент ваш. Мы не осуществляем прямых перекрёстных продаж вашим клиентам в обход вас.';
 export const website_partners_faq_ownership_q = (): string => 'Кому принадлежит клиент?';
 export const website_partners_faq_payout_a = (): string =>
 	'Ежемесячно. Расчёт около пяти рабочих дней после получения оплаты от клиента.';
 export const website_partners_faq_payout_q = (): string => 'Когда выплачиваете?';
 export const website_partners_faq_revshare_a = (): string =>
-	'Процент от того, что мы фактически получили от вашего клиента за месяц. Не от подписки, не от прогноза — от поступивших денег.';
+	'Процент от того, что мы фактически получили от вашего клиента за месяц. Не от подписки, не от прогноза — от поступившей оплаты.';
 export const website_partners_faq_revshare_q = (): string => 'Как считаете долю выручки?';
 export const website_partners_faq_subtitle = (): string => 'Если что-то не покрыли — напишите, ответим лично.';
 export const website_partners_faq_title = (): string => 'Частые вопросы.';
 export const website_partners_faq_whitelabel_a = (): string =>
-	'На уровне «Стратег» обсуждаем индивидуальные форматы партнёрства, включая совместный брендинг. Условия — по запросу основателям.';
+	'На уровне «Стратег» обсуждаем индивидуальные форматы партнёрства, включая работу под общим брендом. Условия — по запросу основателям.';
 export const website_partners_faq_whitelabel_q = (): string => 'Можно работать под своим брендом?';
 export const website_partners_hero_subtitle = (): string =>
 	'Получайте долю с каждого платежа. Пишите основателям напрямую.';
@@ -2372,7 +2355,7 @@ export const website_partners_meta_title = (): string => 'Партнёрам · 
 export const website_partners_projector_arpu_label = (): string => 'Средний платёж';
 export const website_partners_projector_clients_label = (): string => 'Активных клиентов';
 export const website_partners_projector_footnote = (): string =>
-	'Расчёт ориентировочный. Реальная выплата зависит от фактических поступлений от клиентов и их удержания. Доля начисляется ежемесячно после получения денег от клиента.';
+	'Расчёт ориентировочный. Реальная выплата зависит от фактических поступлений от клиентов и их удержания. Доля начисляется ежемесячно после получения оплаты от клиента.';
 export const website_partners_projector_locked_hint = (p: { amount: string }): string => `+${p.amount} до уровня`;
 export const website_partners_projector_starter_bonus_hint = (p: { amount: string }): string =>
 	`+${p.amount} за первые 90 дней`;
@@ -2388,11 +2371,11 @@ export const website_partners_track_integrator_perk2 = (): string =>
 	'Регистрация сделок и защита по последнему касанию';
 export const website_partners_track_integrator_perk3 = (): string => 'Совместные истории внедрений';
 export const website_partners_track_integrator_requirement = (): string => 'Активная выручка от 100 000 ₽/мес';
-export const website_partners_track_agent_name = (): string => 'Агент';
-export const website_partners_track_agent_perk1 = (): string => '30% в первые 90 дней';
-export const website_partners_track_agent_perk2 = (): string => 'Партнёрская ссылка с отслеживанием переходов';
-export const website_partners_track_agent_perk3 = (): string => 'Связь с основателями в Telegram';
-export const website_partners_track_agent_requirement = (): string => 'Мгновенный доступ';
+export const website_partners_track_consultant_name = (): string => 'Консультант';
+export const website_partners_track_consultant_perk1 = (): string => '30% в первые 90 дней';
+export const website_partners_track_consultant_perk2 = (): string => 'Партнёрская ссылка с отслеживанием переходов';
+export const website_partners_track_consultant_perk3 = (): string => 'Связь с основателями в Telegram';
+export const website_partners_track_consultant_requirement = (): string => 'Мгновенный доступ';
 export const website_partners_track_share_lifetime = (): string => 'пожизненно';
 export const website_partners_track_strategist_name = (): string => 'Стратег';
 export const website_partners_track_strategist_perk1 = (): string => 'Индивидуальный пакет условий';
@@ -2426,10 +2409,10 @@ export const website_pricing_faq_cancel_a = (): string =>
 	'Да, в любой момент. Без штрафов, без скрытых условий. Неиспользованные минуты сохраняются до конца периода.';
 export const website_pricing_faq_cancel_q = (): string => 'Можно ли отменить подписку?';
 export const website_pricing_faq_integrations_a = (): string =>
-	'Да — готовые интеграции с популярными CRM, действия в реальном времени для задач во время разговора и полный REST API. Подключайте свою CRM, календарь, систему запросов или что угодно ещё.';
+	'Да — готовые интеграции с популярными CRM, действия в реальном времени для задач во время разговора и полный REST API. Подключайте свою CRM, календарь, систему обработки заявок или что угодно ещё.';
 export const website_pricing_faq_integrations_q = (): string => 'Можно ли интегрировать с моими инструментами?';
 export const website_pricing_faq_legalentity_a = (): string =>
-	'Да. Для безналичного расчёта поддерживаются ООО, ИП, АО и НКО. Вы указываете реквизиты в личном кабинете и запрашиваете счёт — мы выставляем его в T-Bank Бизнес на ваш ИНН. После оплаты подписка активируется автоматически; акт и счёт-фактура приходят на электронную почту бухгалтерии.';
+	'Да. Для безналичного расчёта поддерживаются ООО, ИП, АО и НКО. Вы указываете реквизиты в личном кабинете и запрашиваете счёт — мы выставляем его в Т-Банк Бизнес на ваш ИНН. После оплаты подписка активируется автоматически; акт и счёт-фактура приходят на электронную почту бухгалтерии.';
 export const website_pricing_faq_legalentity_q = (): string =>
 	'У меня ООО или ИП — можно получить счёт и закрывающие документы?';
 export const website_pricing_faq_metering_a = (): string =>
@@ -2442,7 +2425,11 @@ export const website_pricing_faq_numbers_a = (): string =>
 	'Нет — тариф покрывает работу ИИ и минуты разговора. Сам номер арендуется у оператора связи: стоимость зависит от типа (городской, федеральный 8-800, международный) и региона. Подключайте сколько угодно номеров — мы не ограничиваем их количество и не берём наценку за аренду.';
 export const website_pricing_faq_numbers_q = (): string => 'Входит ли аренда телефонного номера в тариф?';
 export const website_pricing_faq_paymentmethods_a = (): string =>
-	'Доступны два способа. 1) Онлайн через CloudPayments — картой, по СБП, T‑Pay, SberPay или MIR Pay. Подходит для малого бизнеса, автосписания и чек 54-ФЗ приходят на email. 2) По безналу через T-Bank Бизнес — для ООО, ИП и АО. Заполняете реквизиты в настройках, запрашиваете счёт, оплачиваете с расчётного счёта — подписка активируется автоматически после поступления средств.';
+	'Доступны два способа. 1) Онлайн через CloudPayments — картой, по СБП, T‑Pay, SberPay или MIR Pay. Подходит для малого бизнеса, автосписания и чек 54-ФЗ приходят на почту. 2) По безналу через Т-Банк Бизнес — для ООО, ИП и АО. Заполняете реквизиты в настройках, запрашиваете счёт, оплачиваете с расчётного счёта — подписка активируется автоматически после поступления средств.';
+// Card-only variant rendered when the wire-transfer rail is marked coming-soon
+// (see `payment-rail-status.ts`). Drop the bullet about Т-Банк Бизнес.
+export const website_pricing_faq_paymentmethods_a_card_only = (): string =>
+	'Онлайн через CloudPayments — картой, по СБП, T‑Pay, SberPay или MIR Pay. Подходит для физлиц, самозанятых и ИП. Автосписания и чек 54-ФЗ приходят на почту.';
 export const website_pricing_faq_numbersuspension_a = (): string =>
 	'Если на балансе не хватит на месячную плату за номер, он переходит в статус «приостановлен» — звонки на него не принимаются, но номер закреплён за вашим аккаунтом 30 дней. После пополнения баланса он автоматически возвращается в работу — без обращения в поддержку. По истечении 30 дней без оплаты номер освобождается обратно к оператору. Своих SIP-номеров это не касается — там вы платите оператору напрямую.';
 export const website_pricing_faq_numbersuspension_q = (): string =>
@@ -2456,15 +2443,15 @@ export const website_pricing_faq_privacy_a = (): string =>
 	'Полностью. Все персональные данные хранятся на серверах в России в соответствии с 152-ФЗ. Мы обеспечиваем шифрование при передаче и хранении, соглашения на обработку данных и полный экспорт данных — всё, что вы ожидаете.';
 export const website_pricing_faq_privacy_q = (): string => 'Соответствует ли платформа 152-ФЗ?';
 export const website_pricing_faq_scripts_a = (): string =>
-	'Нет. Мы ненавидим жесткие сценарии — они звучат неестественно. Вы просто даете ИИ ссылку на ваш сайт, прайс-лист или документ с описанием услуг. Он сам изучит базу знаний за пару минут и начнет общаться свободно, как хорошо обученный стажер.';
+	'Нет. Мы ненавидим жесткие сценарии — они звучат неестественно. Вы просто даете ИИ ссылку на ваш сайт, страницу с ценами или документ с описанием услуг. Он сам изучит базу знаний за пару минут и начнет общаться свободно, как хорошо обученный стажер.';
 export const website_pricing_faq_scripts_q = (): string => 'Нужно ли мне писать для него сценарии?';
 export const website_pricing_faq_setup_a = (): string =>
-	'Большинство команд запускаются менее чем за 5 минут. Выберите роль, поделитесь знаниями, назначьте номер телефона — готово. Без программирования, без IT-отдела.';
+	'Большинство команд запускаются менее чем за 5 минут. Выберите роль, поделитесь знаниями, назначьте номер телефона — готово. Без программирования, без ИТ-отдела.';
 export const website_pricing_faq_setup_q = (): string => 'Сколько времени занимает настройка?';
 export const website_pricing_faq_subtitle = (): string => 'Что у нас обычно спрашивают.';
 export const website_pricing_faq_title = (): string => 'Вопросы? Отвечаем.';
 export const website_pricing_faq_transfer_a = (): string =>
-	'ИИ мгновенно переведет звонок на вашего живого сотрудника или, если все заняты, вежливо попрощается и пришлёт вам на почту расшифровку разговора. Вы не потеряете ни одного горячего клиента.';
+	'ИИ мгновенно переведет звонок на вашего живого сотрудника или, если все заняты, вежливо попрощается и пришлёт вам на почту транскрипцию разговора. Вы не потеряете ни одного горячего клиента.';
 export const website_pricing_faq_transfer_q = (): string => 'А если клиент попросит позвать менеджера?';
 export const website_pricing_faq_trial_a = (): string =>
 	'После регистрации вы сразу получаете 50 бесплатных минут разговора — без карты и без ограничения по времени. Создавайте ассистентов, подключайте номера, тестируйте сценарии. Когда минуты закончатся, выберите тариф и продолжайте работать — все настройки сохраняются.';
@@ -2487,12 +2474,12 @@ export const website_pricing_included_analytics_stat = (): string => '24/7';
 export const website_pricing_included_analytics_statlabel = (): string => 'мониторинг';
 export const website_pricing_included_analytics_title = (): string => 'Аналитика';
 export const website_pricing_included_api_description = (): string =>
-	'Подключайте CRM, календарь или тикет-систему. Действия во время разговора включены.';
+	'Записывайте клиентов, обновляйте сделки и отправляйте СМС прямо во время звонка.';
 export const website_pricing_included_api_stat = (): string => 'API';
 export const website_pricing_included_api_statlabel = (): string => 'доступ';
 export const website_pricing_included_api_title = (): string => 'Интеграция через REST API';
 export const website_pricing_included_assistants_description = (): string =>
-	'Создавайте столько ассистентов, сколько нужно — для каждого отдела, локации и задачи.';
+	'Создавайте столько ассистентов, сколько нужно — для каждого отдела, филиала и задачи.';
 export const website_pricing_included_assistants_stat = (): string => '∞';
 export const website_pricing_included_assistants_statlabel = (): string => 'ассистентов';
 export const website_pricing_included_assistants_title = (): string => 'Безлимит ассистентов';
@@ -2502,7 +2489,7 @@ export const website_pricing_included_knowledge_stat = (): string => 'RAG';
 export const website_pricing_included_knowledge_statlabel = (): string => 'контекст';
 export const website_pricing_included_knowledge_title = (): string => 'База знаний';
 export const website_pricing_included_numbers_description = (): string =>
-	'Подключайте городские, федеральные 8-800 и международные номера — сколько нужно.';
+	'Подключайте свои или покупайте новые мобильные и федеральные номера — сколько нужно.';
 export const website_pricing_included_numbers_stat = (): string => '∞';
 export const website_pricing_included_numbers_statlabel = (): string => 'номеров';
 export const website_pricing_included_numbers_title = (): string => 'Безлимит номеров';
@@ -2523,15 +2510,16 @@ export const website_pricing_rails_card_feature_receipt = (): string => 'Эле�
 export const website_pricing_rails_card_feature_refund = (): string => 'Возврат в течение 14 дней';
 export const website_pricing_rails_card_title = (): string => 'Онлайн-оплата';
 export const website_pricing_rails_subtitle = (): string =>
-	'Выберите подходящий для вашей бухгалтерии способ — тариф и включённые минуты одинаковы.';
+	'Выберите подходящий — тариф и включённые минуты одинаковы.';
 export const website_pricing_rails_title = (): string => 'Два способа оплаты.';
 export const website_pricing_rails_wire_description = (): string =>
-	'Счёт в T-Bank Бизнес для ООО, ИП и АО. Подписка активируется автоматически после поступления средств на расчётный счёт.';
+	'Счёт в Т-Банк Бизнес для ООО, ИП и АО. Подписка активируется автоматически после поступления средств на расчётный счёт.';
 export const website_pricing_rails_wire_feature_accounting = (): string => 'Акт и счёт-фактура для бухгалтерии';
 export const website_pricing_rails_wire_feature_forms = (): string => 'Для ООО, ИП, АО и НКО';
 export const website_pricing_rails_wire_feature_manual = (): string => 'Активация по факту поступления';
 export const website_pricing_rails_wire_title = (): string => 'Безналичный расчёт';
-export const website_pricing_tier_annual_note = (): string => 'При оплате за год — 2 месяца бесплатно.';
+export const website_pricing_tier_annual_note = (params: { form: 'short' | 'full' }): string =>
+	params.form === 'short' ? '2 месяца бесплатно' : '2 месяца бесплатно при оплате за год';
 export const website_pricing_tier_cta = (): string => 'Начать бесплатно';
 export const website_pricing_tier_feature_all = (): string => 'Все функции включены';
 export const website_pricing_tier_included = (): string => 'минут включено';
@@ -2572,7 +2560,7 @@ export const website_testcall_successsubtext = (): string => 'Возьмите �
 export const website_testcall_tryagain = (): string => 'Попробовать снова';
 export const website_trust_152fz = (): string => 'Соответствует 152-ФЗ';
 export const website_trust_freetrial = (): string => '50 бесплатных минут';
-export const website_trust_latency = (): string => 'Ответ менее чем за секунду';
+export const website_trust_latency = (): string => 'Ответ за 800 мс';
 export const website_trust_ruhosted = (): string => 'Хостинг в России';
 export const website_verticals_avtosalony_cta_subtitle = (): string =>
 	'Послушайте, как естественно ИИ-ассистент общается с вашими клиентами. Без контракта, без платы за подключение.';
@@ -2712,16 +2700,16 @@ export const website_verticals_avtoservisy_usecases_uc4_title = (): string =>
 export const website_verticals_byuti_cta_subtitle = (): string =>
 	'Без контракта, без платы за настройку. Позвоните и оцените сами.';
 export const website_verticals_byuti_cta_title = (): string => 'Послушайте, как ИИ записывает на маникюр.';
-export const website_verticals_byuti_hero_badge = (): string => 'Для салонов красоты и SPA';
+export const website_verticals_byuti_hero_badge = (): string => 'Для салонов красоты и СПА';
 export const website_verticals_byuti_hero_subtitle = (): string =>
-	'Рынок бьюти-услуг в России достиг 273 млрд рублей, при этом почти 10% салонов закрываются ежегодно. Каждый пропущенный звонок — это потерянная запись и шаг к закрытию.';
+	'Рынок индустрии красоты в России достиг 273 млрд рублей, при этом почти 10% салонов закрываются ежегодно. Каждый пропущенный звонок — это потерянная запись и шаг к закрытию.';
 export const website_verticals_byuti_hero_title = (): string =>
 	'Пока вы стрижёте — клиенты звонят. И уходят к конкурентам.';
 export const website_verticals_byuti_meta_description = (): string =>
 	'ИИ-ассистент для салонов красоты — автоматическая запись через YCLIENTS 24/7, напоминания и ответы на вопросы клиентов. Соответствует 152-ФЗ, сделано в России.';
 export const website_verticals_byuti_meta_title = (): string =>
-	'ИИ-телефонный ассистент для салонов красоты и SPA · аллоя';
-export const website_verticals_byuti_nav_label = (): string => 'Бьюти';
+	'ИИ-телефонный ассистент для салонов красоты и СПА · аллоя';
+export const website_verticals_byuti_nav_label = (): string => 'Красота';
 export const website_verticals_byuti_nav_tagline = (): string => 'Ни один звонок клиента без ответа.';
 export const website_verticals_byuti_roles_title = (): string => 'Ассистенты, созданные для вашего салона.';
 export const website_verticals_byuti_stats_s1 = (): string => '109 тыс.';
@@ -2776,7 +2764,7 @@ export const website_verticals_internetmagaziny_cta_title = (): string =>
 	'Послушайте, как ИИ обрабатывает звонок покупателя.';
 export const website_verticals_internetmagaziny_hero_badge = (): string => 'Для интернет-магазинов';
 export const website_verticals_internetmagaziny_hero_subtitle = (): string =>
-	'Рынок электронной коммерции достиг 11,5 трлн рублей при 8,3 млрд заказов, но стоимость привлечения клиента выросла на 46% за год. ИИ-ассистент снижает нагрузку на колл-центр и удерживает покупателей.';
+	'Рынок электронной коммерции достиг 11,5 трлн рублей при 8,3 млрд заказов, но стоимость привлечения клиента выросла на 46% за год. ИИ-ассистент снижает нагрузку на контакт-центр и удерживает покупателей.';
 export const website_verticals_internetmagaziny_hero_title = (): string =>
 	'Ваши клиенты не хотят ждать на линии — они хотят знать, где их заказ.';
 export const website_verticals_internetmagaziny_meta_description = (): string =>
@@ -2875,7 +2863,7 @@ export const website_verticals_kliniki_usecases_uc1_description = (): string =>
 export const website_verticals_kliniki_usecases_uc1_f1 = (): string =>
 	'Проверка и бронирование свободных слотов в реальном времени';
 export const website_verticals_kliniki_usecases_uc1_f2 = (): string => 'Подбор врача по специализации и загруженности';
-export const website_verticals_kliniki_usecases_uc1_f3 = (): string => 'Подтверждение записи и отправка SMS с деталями';
+export const website_verticals_kliniki_usecases_uc1_f3 = (): string => 'Подтверждение записи и отправка СМС с деталями';
 export const website_verticals_kliniki_usecases_uc1_label = (): string => 'Запись на приём';
 export const website_verticals_kliniki_usecases_uc1_title = (): string => 'Записывайте пациентов — круглосуточно.';
 export const website_verticals_kliniki_usecases_uc2_description = (): string =>
@@ -2981,22 +2969,23 @@ export const website_verticals_obrazovanie_cta_subtitle = (): string =>
 export const website_verticals_obrazovanie_cta_title = (): string => 'Оцените разницу — за 30 секунд.';
 export const website_verticals_obrazovanie_hero_badge = (): string => 'Для онлайн-школ и инфобизнеса';
 export const website_verticals_obrazovanie_hero_subtitle = (): string =>
-	'Рынок EdTech достиг 149 млрд ₽, но рост замедлился с 32% до 12% за два года, а 8,1 млн студентов выбирают между десятками школ. Голосовой ИИ-ассистент выделит вас среди конкурентов.';
+	'Рынок образовательных технологий достиг 149 млрд ₽, но рост замедлился с 32% до 12% за два года, а 8,1 млн студентов выбирают между десятками школ. Голосовой ИИ-ассистент выделит вас среди конкурентов.';
 export const website_verticals_obrazovanie_hero_title = (): string =>
 	'Ваши менеджеры не успевают обзвонить 1 000 клиентов за час. А аллоя — успевает.';
 export const website_verticals_obrazovanie_meta_description = (): string =>
-	'Голосовой ИИ-ассистент для онлайн-образования — квалификация клиентов, напоминания о вебинарах, онбординг студентов и сбор обратной связи. Интеграция с amoCRM и Bitrix24.';
+	'Голосовой ИИ-ассистент для онлайн-образования — квалификация клиентов, напоминания о вебинарах, адаптация студентов и сбор обратной связи. Интеграция с amoCRM и Bitrix24.';
 export const website_verticals_obrazovanie_meta_title = (): string =>
-	'ИИ-телефонный ассистент для онлайн-школ и EdTech · аллоя';
+	'ИИ-телефонный ассистент для онлайн-школ и инфобизнеса · аллоя';
 export const website_verticals_obrazovanie_nav_label = (): string => 'Образование';
 export const website_verticals_obrazovanie_nav_tagline = (): string =>
 	'Каждый клиент обработан, каждый студент на связи.';
 export const website_verticals_obrazovanie_roles_title = (): string => 'Ассистенты, созданные для онлайн-образования.';
 export const website_verticals_obrazovanie_stats_s1 = (): string => '149 млрд ₽';
-export const website_verticals_obrazovanie_stats_s1label = (): string => 'объём российского рынка EdTech в 2024 году';
+export const website_verticals_obrazovanie_stats_s1label = (): string =>
+	'объём российского рынка образовательных технологий в 2024 году';
 export const website_verticals_obrazovanie_stats_s2 = (): string => '32% → 12%';
 export const website_verticals_obrazovanie_stats_s2label = (): string =>
-	'темпы роста EdTech замедлились с 32% до 12% за два года — конкуренция обостряется';
+	'темпы роста рынка образовательных технологий замедлились с 32% до 12% за два года — конкуренция обостряется';
 export const website_verticals_obrazovanie_stats_s3 = (): string => '8,1 млн';
 export const website_verticals_obrazovanie_stats_s3label = (): string =>
 	'человек обучаются на онлайн-курсах в России — каждый пятый пользователь интернета';
@@ -3033,7 +3022,7 @@ export const website_verticals_obrazovanie_usecases_uc3_f1 = (): string =>
 export const website_verticals_obrazovanie_usecases_uc3_f2 = (): string =>
 	'Напоминание о расписании первых уроков и сроках';
 export const website_verticals_obrazovanie_usecases_uc3_f3 = (): string => 'Ответы на типовые организационные вопросы';
-export const website_verticals_obrazovanie_usecases_uc3_label = (): string => 'Зачисление и онбординг';
+export const website_verticals_obrazovanie_usecases_uc3_label = (): string => 'Зачисление и адаптация';
 export const website_verticals_obrazovanie_usecases_uc3_title = (): string => 'Сопровождайте студентов с первого дня.';
 export const website_verticals_obrazovanie_usecases_uc4_description = (): string =>
 	'ИИ-ассистент проводит телефонные опросы после завершения модуля или курса, собирает оценку NPS и фиксирует конкретные замечания для улучшения продукта.';

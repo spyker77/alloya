@@ -15,6 +15,8 @@
 	} from 'lucide-svelte';
 	import { faqEntryMessages, FAQ_KEYS_ORDERED, pricingTierMessages } from '$lib/i18n/lookups.js';
 	import { PRICING_TIERS } from '$lib/data/pricing';
+	import { isPaymentRailComingSoon } from '$lib/data/payment-rail-status';
+	import { Badge } from '$lib/components/ui/badge';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
@@ -26,18 +28,30 @@
 	import ScrollSteps from '$lib/components/website/ScrollSteps.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 
+	const wireSoon = isPaymentRailComingSoon('wire');
+
 	// Order is the single source of truth in lookups.ts → FAQ_KEYS_ORDERED.
 	// Both render (FaqSection) and JSON-LD schema (here) read the same list.
-	const faqKeys = FAQ_KEYS_ORDERED;
+	// When wire is coming-soon the legalentity Q&A is dropped and the
+	// paymentmethods answer is swapped to the card-only variant.
+	const faqKeys = wireSoon ? FAQ_KEYS_ORDERED.filter((k) => k !== 'legalentity') : FAQ_KEYS_ORDERED;
+	const faqAnswerFor = (key: string) =>
+		wireSoon && key === 'paymentmethods'
+			? m.website_pricing_faq_paymentmethods_a_card_only
+			: (faqEntryMessages(key)?.a ?? (() => ''));
+	const faqQuestionFor = (key: string) => faqEntryMessages(key)?.q ?? (() => '');
+	const customFaqItems = wireSoon
+		? faqKeys.map((key) => ({ q: faqQuestionFor(key), a: faqAnswerFor(key) }))
+		: undefined;
 	const faqJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'FAQPage',
 		mainEntity: faqKeys.map((key) => ({
 			'@type': 'Question',
-			name: faqEntryMessages(key)?.q() ?? '',
+			name: faqQuestionFor(key)(),
 			acceptedAnswer: {
 				'@type': 'Answer',
-				text: faqEntryMessages(key)?.a() ?? ''
+				text: faqAnswerFor(key)()
 			}
 		}))
 	});
@@ -244,12 +258,20 @@
 			</div>
 
 			<!-- Wire transfer rail -->
-			<div class="bg-card/50 shadow-soft rounded-2xl p-6 backdrop-blur-sm sm:p-8">
+			<div
+				class={wireSoon
+					? 'bg-card/50 shadow-soft rounded-2xl p-6 opacity-60 backdrop-blur-sm sm:p-8'
+					: 'bg-card/50 shadow-soft rounded-2xl p-6 backdrop-blur-sm sm:p-8'}
+				aria-disabled={wireSoon || undefined}
+			>
 				<div class="mb-4 flex items-center gap-3">
-					<div class="bg-accent/10 rounded-xl p-2.5">
+					<div class={wireSoon ? 'bg-accent/10 rounded-xl p-2.5 grayscale' : 'bg-accent/10 rounded-xl p-2.5'}>
 						<Landmark class="text-accent h-6 w-6" aria-hidden="true" />
 					</div>
 					<h3 class="text-foreground text-xl font-semibold">{m.website_pricing_rails_wire_title()}</h3>
+					{#if wireSoon}
+						<Badge variant="secondary">{m.integrations_comingsoon()}</Badge>
+					{/if}
 				</div>
 				<p class="text-muted-foreground text-sm leading-relaxed">
 					{m.website_pricing_rails_wire_description()}
@@ -276,7 +298,7 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      FAQ
      ═══════════════════════════════════════════════════════════════════════════ -->
-<FaqSection />
+<FaqSection items={customFaqItems} />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      BOTTOM CTA

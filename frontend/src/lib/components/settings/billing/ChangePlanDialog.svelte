@@ -250,7 +250,7 @@
 				</div>
 				{#if billingInterval === 'yearly'}
 					<p class="text-muted-foreground mt-2 text-center text-sm">
-						{m.website_pricing_tier_annual_note()}
+						{m.website_pricing_tier_annual_note({ form: 'full' })}
 					</p>
 				{/if}
 			{/if}

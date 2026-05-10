@@ -17,13 +17,14 @@ describe('routes/(website)/contacts/+page.svelte contract', () => {
 
 	it('renders contact addresses from CONTACTS, not literals', () => {
 		expect(source).toContain('CONTACTS.SUPPORT_EMAIL');
-		expect(source).toContain('CONTACTS.SUPPORT_PHONE');
+		expect(source).toContain('CONTACTS.CEO_TELEGRAM_URL');
+		expect(source).toContain('CONTACTS.CTO_TELEGRAM_URL');
 	});
 
 	it('renders legal entity fields from LEGAL, not literals', () => {
 		expect(source).toContain('LEGAL.ENTITY_NAME');
-		expect(source).toContain('LEGAL.DIRECTOR');
 		expect(source).toContain('LEGAL.INN');
+		expect(source).toContain('LEGAL.KPP');
 		expect(source).toContain('LEGAL.OGRN');
 	});
 
@@ -33,7 +34,8 @@ describe('routes/(website)/contacts/+page.svelte contract', () => {
 
 	it('CONTACTS / LEGAL / BRAND have non-empty canonical values', () => {
 		expect(CONTACTS.SUPPORT_EMAIL).toMatch(/@alloya\.ru$/);
-		expect(CONTACTS.SUPPORT_PHONE).toMatch(/^\+7/);
+		expect(CONTACTS.CEO_TELEGRAM_URL).toMatch(/^https:\/\/t\.me\//);
+		expect(CONTACTS.CTO_TELEGRAM_URL).toMatch(/^https:\/\/t\.me\//);
 		expect(BRAND.DOMAIN).toBe('alloya.ru');
 		expect(LEGAL.ENTITY_NAME).toBeTruthy();
 	});

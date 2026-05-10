@@ -153,8 +153,7 @@ const WEBSITE_ROLE = {
 		features: [
 			m.website_assistants_roles_appointment_features_f1,
 			m.website_assistants_roles_appointment_features_f2,
-			m.website_assistants_roles_appointment_features_f3,
-			m.website_assistants_roles_appointment_features_f4
+			m.website_assistants_roles_appointment_features_f3
 		]
 	},
 	custom: {
@@ -166,8 +165,7 @@ const WEBSITE_ROLE = {
 		features: [
 			m.website_assistants_roles_custom_features_f1,
 			m.website_assistants_roles_custom_features_f2,
-			m.website_assistants_roles_custom_features_f3,
-			m.website_assistants_roles_custom_features_f4
+			m.website_assistants_roles_custom_features_f3
 		]
 	},
 	confirmation: {
@@ -179,8 +177,7 @@ const WEBSITE_ROLE = {
 		features: [
 			m.website_assistants_roles_confirmation_features_f1,
 			m.website_assistants_roles_confirmation_features_f2,
-			m.website_assistants_roles_confirmation_features_f3,
-			m.website_assistants_roles_confirmation_features_f4
+			m.website_assistants_roles_confirmation_features_f3
 		]
 	},
 	qualification: {
@@ -192,8 +189,7 @@ const WEBSITE_ROLE = {
 		features: [
 			m.website_assistants_roles_qualification_features_f1,
 			m.website_assistants_roles_qualification_features_f2,
-			m.website_assistants_roles_qualification_features_f3,
-			m.website_assistants_roles_qualification_features_f4
+			m.website_assistants_roles_qualification_features_f3
 		]
 	},
 	reactivation: {
@@ -205,8 +201,7 @@ const WEBSITE_ROLE = {
 		features: [
 			m.website_assistants_roles_reactivation_features_f1,
 			m.website_assistants_roles_reactivation_features_f2,
-			m.website_assistants_roles_reactivation_features_f3,
-			m.website_assistants_roles_reactivation_features_f4
+			m.website_assistants_roles_reactivation_features_f3
 		]
 	},
 	reminder: {
@@ -218,8 +213,7 @@ const WEBSITE_ROLE = {
 		features: [
 			m.website_assistants_roles_reminder_features_f1,
 			m.website_assistants_roles_reminder_features_f2,
-			m.website_assistants_roles_reminder_features_f3,
-			m.website_assistants_roles_reminder_features_f4
+			m.website_assistants_roles_reminder_features_f3
 		]
 	},
 	sales: {
@@ -231,8 +225,7 @@ const WEBSITE_ROLE = {
 		features: [
 			m.website_assistants_roles_sales_features_f1,
 			m.website_assistants_roles_sales_features_f2,
-			m.website_assistants_roles_sales_features_f3,
-			m.website_assistants_roles_sales_features_f4
+			m.website_assistants_roles_sales_features_f3
 		]
 	},
 	satisfaction: {
@@ -244,8 +237,7 @@ const WEBSITE_ROLE = {
 		features: [
 			m.website_assistants_roles_satisfaction_features_f1,
 			m.website_assistants_roles_satisfaction_features_f2,
-			m.website_assistants_roles_satisfaction_features_f3,
-			m.website_assistants_roles_satisfaction_features_f4
+			m.website_assistants_roles_satisfaction_features_f3
 		]
 	},
 	support: {
@@ -257,8 +249,7 @@ const WEBSITE_ROLE = {
 		features: [
 			m.website_assistants_roles_support_features_f1,
 			m.website_assistants_roles_support_features_f2,
-			m.website_assistants_roles_support_features_f3,
-			m.website_assistants_roles_support_features_f4
+			m.website_assistants_roles_support_features_f3
 		]
 	}
 } as const;

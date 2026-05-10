@@ -4,7 +4,7 @@
 	import { pricingTierMessages } from '$lib/i18n/lookups.js';
 	import { cn, formatCost } from '$lib/utils';
 	import { PRICING_TIERS } from '$lib/data/pricing';
-	import { Check } from 'lucide-svelte';
+	import { CircleCheck, Gift } from 'lucide-svelte';
 	import SegmentedControl from '$lib/components/ui/segmented-control/segmented-control.svelte';
 
 	interface Props {
@@ -22,13 +22,28 @@
 	]);
 </script>
 
-<!-- Monthly / Annual toggle -->
-<div class="mt-10 flex items-center justify-center">
-	<SegmentedControl
-		segments={billingSegments}
-		value={isAnnual ? 'yearly' : 'monthly'}
-		onchange={(id) => ontoggle(id === 'yearly')}
-	/>
+{#snippet savingsBadge(text: string, layout: string)}
+	<span class={cn('text-success items-center gap-1.5 text-sm font-medium whitespace-nowrap', layout)}>
+		<Gift class="h-4 w-4" aria-hidden="true" />
+		<span>{text}</span>
+	</span>
+{/snippet}
+
+<!-- 3-col grid centers toggle; col 3 holds desktop badge or stays empty 1fr on mobile. -->
+<div class="mt-10 flex flex-col items-center gap-3">
+	<div class="grid w-full max-w-2xl grid-cols-[1fr_auto_1fr] items-center gap-3">
+		<div aria-hidden="true"></div>
+		<SegmentedControl
+			segments={billingSegments}
+			value={isAnnual ? 'yearly' : 'monthly'}
+			onchange={(id) => ontoggle(id === 'yearly')}
+		/>
+		{@render savingsBadge(
+			m.website_pricing_tier_annual_note({ form: 'short' }),
+			'hidden justify-self-start sm:inline-flex'
+		)}
+	</div>
+	{@render savingsBadge(m.website_pricing_tier_annual_note({ form: 'full' }), 'flex sm:hidden')}
 </div>
 
 <!-- Tier cards -->
@@ -71,26 +86,21 @@
 			<!-- Key metrics -->
 			<ul class="text-muted-foreground mt-6 space-y-3 text-sm">
 				<li class="flex items-center gap-2">
-					<Check class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
+					<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
 					<span
 						><strong class="text-foreground">{tier.includedMinutes.toLocaleString(locale)}</strong>
 						{m.website_pricing_tier_included()}</span
 					>
 				</li>
 				<li class="flex items-center gap-2">
-					<Check class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
+					<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
 					<span><strong class="text-foreground">{tier.overageRate} ₽</strong> {m.website_pricing_tier_overage()}</span>
 				</li>
 				<li class="flex items-center gap-2">
-					<Check class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
+					<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
 					{m.website_pricing_tier_feature_all()}
 				</li>
 			</ul>
 		</div>
 	{/each}
 </div>
-
-<!-- Annual savings note -->
-<p class="text-muted-foreground mt-6 text-sm">
-	{m.website_pricing_tier_annual_note()}
-</p>

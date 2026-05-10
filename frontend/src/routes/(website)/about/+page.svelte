@@ -7,6 +7,7 @@
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
 	import FounderCard from '$lib/components/website/FounderCard.svelte';
+	import { CONTACTS } from '$lib/identity';
 	const values = [
 		{ key: 'humanity', icon: Heart },
 		{ key: 'simplicity', icon: Zap },
@@ -73,7 +74,7 @@
 				bio={m.website_about_founder1_bio()}
 				initials="EP"
 				photo="/images/team/EP.webp"
-				telegram="https://t.me/ePokatashkin"
+				telegram={CONTACTS.CEO_TELEGRAM_URL}
 			/>
 			<FounderCard
 				name={m.website_about_founder2_name()}
@@ -81,7 +82,7 @@
 				bio={m.website_about_founder2_bio()}
 				initials="ES"
 				photo="/images/team/ES.webp"
-				telegram="https://t.me/spyker77"
+				telegram={CONTACTS.CTO_TELEGRAM_URL}
 			/>
 		</div>
 	</div>

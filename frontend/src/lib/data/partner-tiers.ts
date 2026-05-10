@@ -1,6 +1,6 @@
 // Mirrors Partner Agreement §4 — keep in sync when the agreement bumps.
 
-export type PartnerTierKey = 'agent' | 'integrator' | 'strategist';
+export type PartnerTierKey = 'consultant' | 'integrator' | 'strategist';
 
 export interface PartnerTier {
 	key: PartnerTierKey;
@@ -11,7 +11,7 @@ export interface PartnerTier {
 }
 
 export const PARTNER_TIERS: readonly PartnerTier[] = [
-	{ key: 'agent', share: 0.2, threshold: 0, color: 'bg-arc-1', featured: false },
+	{ key: 'consultant', share: 0.2, threshold: 0, color: 'bg-arc-1', featured: false },
 	{ key: 'integrator', share: 0.3, threshold: 100_000, color: 'bg-arc-2', featured: false },
 	{ key: 'strategist', share: 0.5, threshold: 1_000_000, color: 'bg-arc-4', featured: true }
 ] as const;
@@ -27,7 +27,7 @@ export const PARTNER_PROJECTOR_RANGE = {
 	ARPU_DEFAULT: 29_900
 } as const;
 
-// Starter bonus per Partner Agreement раздел 4.5 — applies to Агент/Интегратор only.
+// Starter bonus per Partner Agreement раздел 4.5 — applies to Консультант/Интегратор only.
 export const STARTER_BONUS_PCT = 0.1;
 export const STARTER_BONUS_MONTHS = 3;
 

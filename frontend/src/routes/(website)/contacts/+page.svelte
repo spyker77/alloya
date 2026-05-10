@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import * as m from '$lib/i18n/messages';
-	import { Mail, Phone, MapPin, Building2, Send, CircleCheck } from 'lucide-svelte';
+	import { Mail, MapPin, Building2, Hash, KeyRound, BadgeCheck, Send, CircleCheck } from 'lucide-svelte';
+	import TelegramIcon from '$lib/components/icons/TelegramIcon.svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
@@ -85,11 +86,23 @@
 						</a>
 
 						<a
-							href="tel:{CONTACTS.SUPPORT_PHONE.replace(/[\s()-]/g, '')}"
+							href={CONTACTS.CEO_TELEGRAM_URL}
+							target="_blank"
+							rel="noopener noreferrer"
 							class="text-muted-foreground hover:text-foreground flex items-center gap-3 transition-colors"
 						>
-							<Phone class="text-primary h-5 w-5 shrink-0" />
-							<span>{CONTACTS.SUPPORT_PHONE}</span>
+							<TelegramIcon class="text-primary h-5 w-5 shrink-0" />
+							<span>{m.website_contacts_telegram_ceo_label()}</span>
+						</a>
+
+						<a
+							href={CONTACTS.CTO_TELEGRAM_URL}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="text-muted-foreground hover:text-foreground flex items-center gap-3 transition-colors"
+						>
+							<TelegramIcon class="text-primary h-5 w-5 shrink-0" />
+							<span>{m.website_contacts_telegram_cto_label()}</span>
 						</a>
 
 						<div class="text-muted-foreground flex items-start gap-3">
@@ -100,29 +113,28 @@
 				</div>
 
 				<!-- Legal / Company details -->
-				<div class="space-y-4">
+				<div class="space-y-5">
 					<h2 class="text-foreground text-lg font-semibold">{m.website_contacts_legal_title()}</h2>
 
-					<div class="border-border/40 rounded-xl border p-5">
-						<div class="space-y-3 text-sm">
-							<div class="flex items-center gap-3">
-								<Building2 class="text-muted-foreground h-4 w-4 shrink-0" />
-								<span class="text-foreground font-medium">{LEGAL.ENTITY_NAME}</span>
-							</div>
+					<div class="space-y-4">
+						<div class="text-muted-foreground flex items-center gap-3">
+							<Building2 class="text-primary h-5 w-5 shrink-0" />
+							<span class="text-foreground font-medium">{LEGAL.ENTITY_NAME}</span>
+						</div>
 
-							<div class="text-muted-foreground grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 pl-7">
-								<span>{m.website_legal_company_director_label()}</span>
-								<span class="text-foreground">{LEGAL.DIRECTOR}</span>
+						<div class="text-muted-foreground flex items-center gap-3">
+							<Hash class="text-primary h-5 w-5 shrink-0" />
+							<span>{m.website_legal_company_inn_label()} {LEGAL.INN}</span>
+						</div>
 
-								<span>{m.website_legal_company_ogrn_label()}</span>
-								<span class="text-foreground">{LEGAL.OGRN}</span>
+						<div class="text-muted-foreground flex items-center gap-3">
+							<KeyRound class="text-primary h-5 w-5 shrink-0" />
+							<span>{m.website_legal_company_kpp_label()} {LEGAL.KPP}</span>
+						</div>
 
-								<span>{m.website_legal_company_inn_label()}</span>
-								<span class="text-foreground">{LEGAL.INN}</span>
-
-								<span>{m.website_legal_company_kpp_label()}</span>
-								<span class="text-foreground">{LEGAL.KPP}</span>
-							</div>
+						<div class="text-muted-foreground flex items-center gap-3">
+							<BadgeCheck class="text-primary h-5 w-5 shrink-0" />
+							<span>{m.website_legal_company_ogrn_label()} {LEGAL.OGRN}</span>
 						</div>
 					</div>
 				</div>

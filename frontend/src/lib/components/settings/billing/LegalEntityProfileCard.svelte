@@ -23,6 +23,9 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { cn, getErrorMessage } from '$lib/utils';
 	import { LegalForm as LegalFormEnum } from '$lib/constants';
+	import { isPaymentRailComingSoon } from '$lib/data/payment-rail-status';
+
+	const wireSoon = isPaymentRailComingSoon('wire');
 
 	interface Props {
 		onProfileChange?: (profile: LegalEntityProfile | null) => void;
@@ -187,12 +190,14 @@
 	}
 </script>
 
-<Card>
+<Card class={wireSoon ? 'opacity-60' : ''} aria-disabled={wireSoon || undefined}>
 	<form onsubmit={handleSubmit}>
 		<CardHeader>
 			<div class="flex flex-wrap items-center gap-2">
 				<CardTitle>{m.settings_legal_profile_title()}</CardTitle>
-				{#if legalProfile}
+				{#if wireSoon}
+					<Badge variant="secondary">{m.integrations_comingsoon()}</Badge>
+				{:else if legalProfile}
 					<Badge variant={legalStatusVariant(legalProfile.status)}>
 						{legalStatusLabel(legalProfile.status)}
 					</Badge>
@@ -200,191 +205,193 @@
 			</div>
 			<CardDescription>{m.settings_legal_profile_description()}</CardDescription>
 		</CardHeader>
-		<CardContent class="space-y-4">
-			{#if !isOwner}
-				<p class="text-muted-foreground text-sm">{m.settings_legal_requires_owner()}</p>
-			{:else if isLoadingLegalProfile}
-				<div class="flex items-center justify-center py-12">
-					<Spinner size="lg" />
-				</div>
-			{:else}
-				<div class="grid gap-4 md:grid-cols-2">
-					<div class="space-y-2 md:col-span-2">
-						<Label for="legalForm">{m.settings_legal_form()}</Label>
-						<Select
-							id="legalForm"
-							bind:value={legalForm}
-							onchange={() => {
-								// Clear errors across fields whose rules depend on
-								// legal_form — they'll be re-validated on next submit.
-								clearFieldError('legal_form');
-								clearFieldError('inn');
-								clearFieldError('kpp');
-								clearFieldError('ogrn');
-							}}
-							options={legalFormOptions}
-							placeholder={m.settings_legal_form()}
-							required
-							disabled={isSavingLegalProfile}
-						/>
-						{#if legalFieldErrors.legal_form}
-							<p class="text-destructive text-xs">{legalFieldErrors.legal_form}</p>
-						{/if}
+		{#if !wireSoon}
+			<CardContent class="space-y-4">
+				{#if !isOwner}
+					<p class="text-muted-foreground text-sm">{m.settings_legal_requires_owner()}</p>
+				{:else if isLoadingLegalProfile}
+					<div class="flex items-center justify-center py-12">
+						<Spinner size="lg" />
 					</div>
-
-					<div class="space-y-2 md:col-span-2">
-						<Label for="entityName">{m.settings_legal_entity_name()}</Label>
-						<Input
-							id="entityName"
-							type="text"
-							placeholder={m.settings_legal_entity_name_placeholder()}
-							bind:value={entityName}
-							oninput={() => clearFieldError('entity_name')}
-							required
-							maxlength={500}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.entity_name ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.entity_name}
-							<p class="text-destructive text-xs">{legalFieldErrors.entity_name}</p>
-						{/if}
-					</div>
-
-					<div class={cn('space-y-2', isIndividualEntrepreneur && 'md:col-span-2')}>
-						<Label for="inn">{m.settings_legal_inn()}</Label>
-						<Input
-							id="inn"
-							type="text"
-							inputmode="numeric"
-							placeholder={isIndividualEntrepreneur ? '123456789012' : '7712345678'}
-							bind:value={inn}
-							oninput={() => clearFieldError('inn')}
-							required
-							maxlength={12}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.inn ? 'true' : undefined}
-						/>
-						<p class="text-muted-foreground text-xs">
-							{isIndividualEntrepreneur ? m.settings_legal_inn_hint_ip() : m.settings_legal_inn_hint_yul()}
-						</p>
-						{#if legalFieldErrors.inn}
-							<p class="text-destructive text-xs">{legalFieldErrors.inn}</p>
-						{/if}
-					</div>
-
-					{#if !isIndividualEntrepreneur}
-						<div class="space-y-2">
-							<Label for="kpp">{m.settings_legal_kpp()}</Label>
-							<Input
-								id="kpp"
-								type="text"
-								inputmode="numeric"
-								placeholder="770101001"
-								bind:value={kpp}
-								oninput={() => clearFieldError('kpp')}
+				{:else}
+					<div class="grid gap-4 md:grid-cols-2">
+						<div class="space-y-2 md:col-span-2">
+							<Label for="legalForm">{m.settings_legal_form()}</Label>
+							<Select
+								id="legalForm"
+								bind:value={legalForm}
+								onchange={() => {
+									// Clear errors across fields whose rules depend on
+									// legal_form — they'll be re-validated on next submit.
+									clearFieldError('legal_form');
+									clearFieldError('inn');
+									clearFieldError('kpp');
+									clearFieldError('ogrn');
+								}}
+								options={legalFormOptions}
+								placeholder={m.settings_legal_form()}
 								required
-								maxlength={9}
 								disabled={isSavingLegalProfile}
-								aria-invalid={legalFieldErrors.kpp ? 'true' : undefined}
 							/>
-							<p class="text-muted-foreground text-xs">{m.settings_legal_kpp_hint()}</p>
-							{#if legalFieldErrors.kpp}
-								<p class="text-destructive text-xs">{legalFieldErrors.kpp}</p>
+							{#if legalFieldErrors.legal_form}
+								<p class="text-destructive text-xs">{legalFieldErrors.legal_form}</p>
 							{/if}
 						</div>
-					{/if}
 
-					<div class="space-y-2 md:col-span-2">
-						<Label for="ogrn">{m.settings_legal_ogrn()}</Label>
-						<Input
-							id="ogrn"
-							type="text"
-							inputmode="numeric"
-							placeholder={isIndividualEntrepreneur ? '123456789012345' : '1234567890123'}
-							bind:value={ogrn}
-							oninput={() => clearFieldError('ogrn')}
-							maxlength={15}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.ogrn ? 'true' : undefined}
-						/>
-						<p class="text-muted-foreground text-xs">
-							{isIndividualEntrepreneur ? m.settings_legal_ogrn_hint_ip() : m.settings_legal_ogrn_hint_yul()}
-						</p>
-						{#if legalFieldErrors.ogrn}
-							<p class="text-destructive text-xs">{legalFieldErrors.ogrn}</p>
-						{/if}
-					</div>
+						<div class="space-y-2 md:col-span-2">
+							<Label for="entityName">{m.settings_legal_entity_name()}</Label>
+							<Input
+								id="entityName"
+								type="text"
+								placeholder={m.settings_legal_entity_name_placeholder()}
+								bind:value={entityName}
+								oninput={() => clearFieldError('entity_name')}
+								required
+								maxlength={500}
+								disabled={isSavingLegalProfile}
+								aria-invalid={legalFieldErrors.entity_name ? 'true' : undefined}
+							/>
+							{#if legalFieldErrors.entity_name}
+								<p class="text-destructive text-xs">{legalFieldErrors.entity_name}</p>
+							{/if}
+						</div>
 
-					<div class="space-y-2 md:col-span-2">
-						<Label for="legalAddress">{m.settings_legal_address()}</Label>
-						<Textarea
-							id="legalAddress"
-							placeholder={m.settings_legal_address_placeholder()}
-							bind:value={legalAddress}
-							oninput={() => clearFieldError('legal_address')}
-							required
-							rows={2}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.legal_address ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.legal_address}
-							<p class="text-destructive text-xs">{legalFieldErrors.legal_address}</p>
-						{/if}
-					</div>
+						<div class={cn('space-y-2', isIndividualEntrepreneur && 'md:col-span-2')}>
+							<Label for="inn">{m.settings_legal_inn()}</Label>
+							<Input
+								id="inn"
+								type="text"
+								inputmode="numeric"
+								placeholder={isIndividualEntrepreneur ? '123456789012' : '7712345678'}
+								bind:value={inn}
+								oninput={() => clearFieldError('inn')}
+								required
+								maxlength={12}
+								disabled={isSavingLegalProfile}
+								aria-invalid={legalFieldErrors.inn ? 'true' : undefined}
+							/>
+							<p class="text-muted-foreground text-xs">
+								{isIndividualEntrepreneur ? m.settings_legal_inn_hint_ip() : m.settings_legal_inn_hint_yul()}
+							</p>
+							{#if legalFieldErrors.inn}
+								<p class="text-destructive text-xs">{legalFieldErrors.inn}</p>
+							{/if}
+						</div>
 
-					<div class="space-y-2">
-						<Label for="billingContactEmail">{m.settings_legal_contact_email()}</Label>
-						<EmailInput
-							id="billingContactEmail"
-							autocomplete="email"
-							placeholder={m.settings_legal_contact_email_placeholder()}
-							bind:value={billingContactEmail}
-							oninput={() => clearFieldError('contact_email')}
-							required
-							maxlength={255}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.contact_email ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.contact_email}
-							<p class="text-destructive text-xs">{legalFieldErrors.contact_email}</p>
+						{#if !isIndividualEntrepreneur}
+							<div class="space-y-2">
+								<Label for="kpp">{m.settings_legal_kpp()}</Label>
+								<Input
+									id="kpp"
+									type="text"
+									inputmode="numeric"
+									placeholder="770101001"
+									bind:value={kpp}
+									oninput={() => clearFieldError('kpp')}
+									required
+									maxlength={9}
+									disabled={isSavingLegalProfile}
+									aria-invalid={legalFieldErrors.kpp ? 'true' : undefined}
+								/>
+								<p class="text-muted-foreground text-xs">{m.settings_legal_kpp_hint()}</p>
+								{#if legalFieldErrors.kpp}
+									<p class="text-destructive text-xs">{legalFieldErrors.kpp}</p>
+								{/if}
+							</div>
 						{/if}
-					</div>
 
-					<div class="space-y-2">
-						<Label for="contactPhone">{m.settings_legal_contact_phone()}</Label>
-						<PhoneInput
-							id="contactPhone"
-							placeholder={m.common_phone_placeholder()}
-							bind:value={contactPhone}
-							oninput={() => clearFieldError('contact_phone')}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.contact_phone ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.contact_phone}
-							<p class="text-destructive text-xs">{legalFieldErrors.contact_phone}</p>
-						{/if}
-					</div>
+						<div class="space-y-2 md:col-span-2">
+							<Label for="ogrn">{m.settings_legal_ogrn()}</Label>
+							<Input
+								id="ogrn"
+								type="text"
+								inputmode="numeric"
+								placeholder={isIndividualEntrepreneur ? '123456789012345' : '1234567890123'}
+								bind:value={ogrn}
+								oninput={() => clearFieldError('ogrn')}
+								maxlength={15}
+								disabled={isSavingLegalProfile}
+								aria-invalid={legalFieldErrors.ogrn ? 'true' : undefined}
+							/>
+							<p class="text-muted-foreground text-xs">
+								{isIndividualEntrepreneur ? m.settings_legal_ogrn_hint_ip() : m.settings_legal_ogrn_hint_yul()}
+							</p>
+							{#if legalFieldErrors.ogrn}
+								<p class="text-destructive text-xs">{legalFieldErrors.ogrn}</p>
+							{/if}
+						</div>
 
-					<div class="space-y-2 md:col-span-2">
-						<Label for="contactName">{m.settings_legal_contact_name()}</Label>
-						<Input
-							id="contactName"
-							type="text"
-							placeholder={m.settings_legal_contact_name_placeholder()}
-							bind:value={contactName}
-							oninput={() => clearFieldError('contact_name')}
-							maxlength={255}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.contact_name ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.contact_name}
-							<p class="text-destructive text-xs">{legalFieldErrors.contact_name}</p>
-						{/if}
+						<div class="space-y-2 md:col-span-2">
+							<Label for="legalAddress">{m.settings_legal_address()}</Label>
+							<Textarea
+								id="legalAddress"
+								placeholder={m.settings_legal_address_placeholder()}
+								bind:value={legalAddress}
+								oninput={() => clearFieldError('legal_address')}
+								required
+								rows={2}
+								disabled={isSavingLegalProfile}
+								aria-invalid={legalFieldErrors.legal_address ? 'true' : undefined}
+							/>
+							{#if legalFieldErrors.legal_address}
+								<p class="text-destructive text-xs">{legalFieldErrors.legal_address}</p>
+							{/if}
+						</div>
+
+						<div class="space-y-2">
+							<Label for="billingContactEmail">{m.settings_legal_contact_email()}</Label>
+							<EmailInput
+								id="billingContactEmail"
+								autocomplete="email"
+								placeholder={m.settings_legal_contact_email_placeholder()}
+								bind:value={billingContactEmail}
+								oninput={() => clearFieldError('contact_email')}
+								required
+								maxlength={255}
+								disabled={isSavingLegalProfile}
+								aria-invalid={legalFieldErrors.contact_email ? 'true' : undefined}
+							/>
+							{#if legalFieldErrors.contact_email}
+								<p class="text-destructive text-xs">{legalFieldErrors.contact_email}</p>
+							{/if}
+						</div>
+
+						<div class="space-y-2">
+							<Label for="contactPhone">{m.settings_legal_contact_phone()}</Label>
+							<PhoneInput
+								id="contactPhone"
+								placeholder={m.common_phone_placeholder()}
+								bind:value={contactPhone}
+								oninput={() => clearFieldError('contact_phone')}
+								disabled={isSavingLegalProfile}
+								aria-invalid={legalFieldErrors.contact_phone ? 'true' : undefined}
+							/>
+							{#if legalFieldErrors.contact_phone}
+								<p class="text-destructive text-xs">{legalFieldErrors.contact_phone}</p>
+							{/if}
+						</div>
+
+						<div class="space-y-2 md:col-span-2">
+							<Label for="contactName">{m.settings_legal_contact_name()}</Label>
+							<Input
+								id="contactName"
+								type="text"
+								placeholder={m.settings_legal_contact_name_placeholder()}
+								bind:value={contactName}
+								oninput={() => clearFieldError('contact_name')}
+								maxlength={255}
+								disabled={isSavingLegalProfile}
+								aria-invalid={legalFieldErrors.contact_name ? 'true' : undefined}
+							/>
+							{#if legalFieldErrors.contact_name}
+								<p class="text-destructive text-xs">{legalFieldErrors.contact_name}</p>
+							{/if}
+						</div>
 					</div>
-				</div>
-			{/if}
-		</CardContent>
-		{#if isOwner && !isLoadingLegalProfile}
+				{/if}
+			</CardContent>
+		{/if}
+		{#if !wireSoon && isOwner && !isLoadingLegalProfile}
 			<CardFooter class="flex flex-wrap gap-3">
 				<Button type="submit" disabled={isSavingLegalProfile}>
 					{#if isSavingLegalProfile}

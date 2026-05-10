@@ -86,12 +86,12 @@
 			const pct = Math.round(tier.share * 100);
 			const mrr = tier.threshold.toLocaleString('ru-RU');
 			const name = {
-				agent: m.website_partners_track_agent_name,
+				consultant: m.website_partners_track_consultant_name,
 				integrator: m.website_partners_track_integrator_name,
 				strategist: m.website_partners_track_strategist_name
 			}[tier.key]();
 			const description =
-				tier.key === 'agent'
+				tier.key === 'consultant'
 					? `Пожизненная доля выручки ${pct}% от оплат привлечённых клиентов.`
 					: tier.key === 'strategist'
 						? `Пожизненная доля выручки ${pct}% по индивидуальному соглашению либо при активной месячной выручке от ${mrr} ₽.`
