@@ -128,13 +128,6 @@
 	});
 </script>
 
-<!--
-	Bottom Tab Bar — primary mobile navigation.
-	Horizontally scrollable when items exceed screen width.
-	Sliding pill indicator behind the active tab (iOS-style).
-	48px min touch targets, safe-area-inset-bottom.
-	Supports link tabs (href), action tabs (button), and expandable tabs (children).
--->
 <div
 	bind:this={navEl}
 	class={cn(
@@ -144,10 +137,7 @@
 >
 	<!-- Sub-menu flyout card -->
 	{#if openChildren}
-		<div
-			class="glass shadow-soft-lg border-border/50 mb-2 max-h-[60vh] overflow-y-auto rounded-xl border p-2"
-			role="menu"
-		>
+		<div class="glass shadow-soft-lg border-border mb-2 max-h-[60vh] overflow-y-auto rounded-xl border p-2" role="menu">
 			{#each openChildren as child, ci (child.href ?? `action-${ci}`)}
 				{#if child.href}
 					<a
@@ -193,7 +183,7 @@
 	<!-- Tab bar -->
 	<nav
 		class={cn(
-			'glass shadow-soft-lg border-border/50 overflow-hidden rounded-xl border transition-opacity duration-200',
+			'glass shadow-soft-lg border-border overflow-hidden rounded-xl border transition-opacity duration-200',
 			className
 		)}
 		aria-label={m.aria_navigation()}

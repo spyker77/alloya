@@ -81,7 +81,7 @@
 							type="button"
 							onclick={dismiss}
 							aria-label={m.trial_banner_dismiss()}
-							class="text-foreground/50 hover:text-foreground cursor-pointer rounded p-1"
+							class="text-foreground/50 hover:text-foreground cursor-pointer rounded-sm p-1"
 							data-testid="trial-banner-dismiss"
 						>
 							<X class="h-4 w-4" />

@@ -2,6 +2,7 @@
 	import { cn } from '$lib/utils';
 	import type { IconComponent } from '$lib/types';
 	import { CircleCheck } from 'lucide-svelte';
+	import TagBadge from './TagBadge.svelte';
 
 	interface Props {
 		icon: IconComponent;
@@ -31,12 +32,7 @@
 <div class={cn('grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-16', className)}>
 	<!-- Text side — sticky on desktop (text is shorter than screenshots) -->
 	<div class="lg:sticky lg:top-28 lg:py-8">
-		<div
-			class="text-primary border-primary/20 bg-primary/5 mb-3 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium"
-		>
-			<Icon class="h-3.5 w-3.5" aria-hidden="true" />
-			{label}
-		</div>
+		<TagBadge icon={Icon} {label} size="sm" class="mb-3" />
 		<h2 class="text-foreground mb-3 text-2xl font-bold tracking-tight sm:text-3xl">{title}</h2>
 		<p class="text-muted-foreground mb-6 text-base leading-relaxed sm:text-lg">{description}</p>
 		<ul class="space-y-3">
@@ -60,8 +56,7 @@
 			     keeps it ``display: none`` for dark-mode users so the
 			     bytes still come down with ``loading="lazy"`` but never
 			     paint). -->
-			<div class="glass-subtle shadow-soft relative w-full overflow-hidden rounded-2xl sm:rounded-3xl">
-				<div class="bg-primary/15 absolute -inset-[1px] -z-10 rounded-2xl sm:rounded-3xl" aria-hidden="true"></div>
+			<div class="glass-frosted shadow-soft relative w-full overflow-hidden rounded-2xl sm:rounded-3xl">
 				<img
 					src="{image}-dark.webp"
 					alt={imageAlt}
@@ -81,7 +76,7 @@
 			</div>
 		{:else}
 			<!-- Abstract gradient representation -->
-			<div class="glass-subtle relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl">
+			<div class="glass-frosted relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl">
 				<div class="bg-primary/10 absolute inset-0 rounded-3xl"></div>
 				<div class="relative flex flex-col items-center gap-4">
 					<div class="bg-primary shadow-soft flex h-20 w-20 items-center justify-center rounded-2xl">

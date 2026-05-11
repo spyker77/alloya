@@ -66,7 +66,7 @@
 		{content}
 		{#if timestamp}
 			<span
-				class="glass text-popover-foreground pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 rounded px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity group-hover/msg:opacity-100"
+				class="glass text-popover-foreground pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 rounded-sm px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity group-hover/msg:opacity-100"
 			>
 				{timestamp}
 			</span>

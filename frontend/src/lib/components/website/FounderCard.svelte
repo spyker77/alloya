@@ -16,7 +16,7 @@
 	let { name, role, bio, initials, photo, telegram, class: className }: Props = $props();
 </script>
 
-<div class={cn('glass-subtle card-interactive group relative overflow-hidden rounded-2xl', className)}>
+<div class={cn('glass-frosted card-interactive group relative overflow-hidden rounded-2xl', className)}>
 	<!-- Photo -->
 	<div class="relative aspect-square overflow-hidden">
 		{#if photo}

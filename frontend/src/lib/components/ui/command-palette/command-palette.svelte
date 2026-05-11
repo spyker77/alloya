@@ -224,7 +224,7 @@
 			aria-label={m.commandpalette_title()}
 		>
 			<Command.Root
-				class="glass border-border sm:shadow-soft-lg flex h-full w-full flex-col overflow-hidden sm:h-auto sm:rounded-xl sm:border"
+				class="glass border-border flex h-full w-full flex-col overflow-hidden sm:h-auto sm:rounded-xl sm:border sm:shadow-xl"
 				shouldFilter={true}
 				loop={true}
 			>
@@ -247,7 +247,7 @@
 						{m.commandpalette_footer_close()}
 					</button>
 					<kbd
-						class="bg-muted text-muted-foreground pointer-events-none hidden h-5 items-center gap-1 rounded border px-1.5 font-mono text-[10px] font-medium sm:inline-flex"
+						class="bg-muted text-muted-foreground pointer-events-none hidden h-5 items-center gap-1 rounded-sm border px-1.5 font-mono text-[10px] font-medium sm:inline-flex"
 					>
 						ESC
 					</kbd>
@@ -374,16 +374,16 @@
 				>
 					<div class="flex items-center gap-3">
 						<span class="flex items-center gap-1">
-							<kbd class="bg-muted rounded border px-1 py-0.5 font-mono text-[10px]">↑↓</kbd>
+							<kbd class="bg-muted rounded-sm border px-1 py-0.5 font-mono text-[10px]">↑↓</kbd>
 							{m.commandpalette_footer_navigate()}
 						</span>
 						<span class="flex items-center gap-1">
-							<kbd class="bg-muted rounded border px-1 py-0.5 font-mono text-[10px]">↵</kbd>
+							<kbd class="bg-muted rounded-sm border px-1 py-0.5 font-mono text-[10px]">↵</kbd>
 							{m.commandpalette_footer_select()}
 						</span>
 					</div>
 					<span class="flex items-center gap-1">
-						<kbd class="bg-muted rounded border px-1 py-0.5 font-mono text-[10px]">esc</kbd>
+						<kbd class="bg-muted rounded-sm border px-1 py-0.5 font-mono text-[10px]">esc</kbd>
 						{m.commandpalette_footer_close()}
 					</span>
 				</div>

@@ -402,7 +402,7 @@
 								{#each invites as invite (invite.id)}
 									<TableRow>
 										<TableCell>
-											<code class="bg-muted rounded px-2 py-1 font-mono text-sm">{invite.code}</code>
+											<code class="bg-muted rounded-sm px-2 py-1 font-mono text-sm">{invite.code}</code>
 										</TableCell>
 										<TableCell>
 											<Badge variant={getRoleBadgeVariant(invite.role)}>

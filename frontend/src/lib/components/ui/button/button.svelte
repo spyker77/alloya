@@ -10,8 +10,7 @@
 				outline: 'btn-outline border border-input bg-background text-foreground',
 				secondary: 'btn-secondary bg-secondary text-secondary-foreground border border-input',
 				ghost: 'btn-ghost bg-transparent text-foreground',
-				link: 'text-primary underline-offset-4 hover:underline',
-				gradient: 'btn-gradient gradient-bg text-primary-foreground border-0'
+				link: 'text-primary underline-offset-4 hover:underline'
 			},
 			size: {
 				default: 'h-11 px-4 py-2.5',
@@ -73,8 +72,7 @@
 
 <style>
 	/* Primary buttons get a subtle brand glow (adapts to theme via CSS variable) */
-	:global(.btn-default),
-	:global(.btn-gradient) {
+	:global(.btn-default) {
 		box-shadow: 0 2px 10px color-mix(in srgb, var(--color-primary) 30%, transparent);
 	}
 
@@ -91,19 +89,9 @@
 		background-color: var(--color-secondary-hover);
 	}
 
-	/* Outline and ghost are neutral surfaces, not the filled aloe-green
-	   secondary — they should tint toward the page background, not the brand
-	   palette. Keeps hovers from flashing green on pages with no other green.
-	   Buttons opting into a destructive tint (``text-destructive`` + Tailwind
-	   ``hover:bg-destructive/10``) override this — we skip them here so the
-	   lower-specificity utility wins. */
 	:global(.btn-outline:not(.text-destructive):hover:not(:disabled)),
 	:global(.btn-ghost:not(.text-destructive):hover:not(:disabled)) {
 		background-color: var(--color-muted);
-	}
-
-	:global(.btn-gradient:hover:not(:disabled)) {
-		filter: brightness(1.1);
 	}
 
 	/* Active states for touch feedback - scale + subtle push down */
@@ -123,12 +111,6 @@
 	:global(.btn-secondary:active:not(:disabled)),
 	:global(.btn-ghost:active:not(:disabled)) {
 		background-color: var(--color-muted);
-		transform: scale(0.98) translateY(1px);
-	}
-
-	:global(.btn-gradient:active:not(:disabled)) {
-		background-color: var(--color-primary);
-		opacity: 0.9;
 		transform: scale(0.98) translateY(1px);
 	}
 </style>

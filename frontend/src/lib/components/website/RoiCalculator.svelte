@@ -82,12 +82,12 @@
 
 			<!-- ── Monthly volume indicator ── -->
 			<div class="my-8 flex items-center gap-3">
-				<div class="border-border/50 flex-1 border-t"></div>
+				<div class="border-border flex-1 border-t"></div>
 				<span class="text-muted-foreground text-sm font-medium tabular-nums">
 					~{monthlyMinutes.toLocaleString(locale)}
 					{m.website_pricing_calc_monthly_volume()}
 				</span>
-				<div class="border-border/50 flex-1 border-t"></div>
+				<div class="border-border flex-1 border-t"></div>
 			</div>
 
 			<!-- ── Results ── -->
@@ -124,7 +124,7 @@
 					<p class="text-muted-foreground text-sm font-medium">
 						{m.website_pricing_calc_savings()}
 					</p>
-					<p class="gradient-text mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
+					<p class="text-primary mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
 						{fmtRub(savings)}
 					</p>
 					{#if savingsPercent > 0}

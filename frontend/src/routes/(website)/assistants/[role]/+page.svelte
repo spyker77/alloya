@@ -9,6 +9,7 @@
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import RoleGrid from '$lib/components/website/RoleGrid.svelte';
+	import HeroSection from '$lib/components/website/HeroSection.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import { ASSISTANT_ROLES, getRoleBySlug } from '$lib/data/assistant-roles';
 	import type { PageData } from './$types';
@@ -27,9 +28,6 @@
 	const breadcrumbJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'BreadcrumbList',
-		// Each ListItem MUST have `item` (URL) — only the final entry may omit it,
-		// but adding it silences GSC's recommendation. No /assistants index route
-		// exists, so we don't include a phantom intermediate.
 		itemListElement: [
 			{ '@type': 'ListItem', position: 1, name: m.website_nav_home(), item: `${page.url.origin}/` },
 			{
@@ -46,39 +44,33 @@
 <JsonLd value={breadcrumbJsonLd} />
 
 <!-- Hero -->
-<section aria-label={m.website_sections_rolehero()} class="pb-16 sm:pb-20">
-	<div class="website-container pt-16 sm:pt-32 lg:pt-40">
-		<div class="mx-auto max-w-3xl text-center">
-			<!-- Role icon -->
-			<div
-				class={cn(
-					'shadow-soft-lg mx-auto flex h-20 w-20 items-center justify-center rounded-2xl text-white',
-					role.colorClass
-				)}
-			>
-				<role.icon class="h-10 w-10" aria-hidden="true" />
-			</div>
-
-			<!-- Title -->
-			<h1 class="text-foreground mt-6 text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">
-				{websiteRoleMessages(role.i18nKey)?.name()}
-			</h1>
-
-			<!-- Tagline -->
-			<p class="text-muted-foreground mx-auto mt-4 max-w-2xl text-lg sm:text-xl">
-				{websiteRoleMessages(role.i18nKey)?.tagline()}
-			</p>
-		</div>
+<HeroSection ariaLabel={m.website_sections_rolehero()}>
+	<!-- Role icon -->
+	<div
+		class={cn(
+			'shadow-soft-lg mx-auto flex h-20 w-20 items-center justify-center rounded-2xl text-white',
+			role.colorClass
+		)}
+	>
+		<role.icon class="h-10 w-10" aria-hidden="true" />
 	</div>
-</section>
+
+	<!-- Title -->
+	<h1 class="text-foreground mt-6 text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">
+		{websiteRoleMessages(role.i18nKey)?.name()}
+	</h1>
+
+	<!-- Tagline -->
+	<p class="text-muted-foreground mx-auto mt-4 max-w-2xl text-lg sm:text-xl">
+		{websiteRoleMessages(role.i18nKey)?.tagline()}
+	</p>
+</HeroSection>
 
 <!-- Description & Use Cases -->
 <section aria-label={m.website_sections_aboutthisrole()} class="pb-20 sm:pb-28 lg:pb-32">
 	<div class="website-container">
 		<div class="mx-auto max-w-3xl">
-			<div class="glass relative rounded-2xl p-8 sm:p-10">
-				<div class="bg-primary/10 absolute -inset-[1px] -z-10 rounded-2xl" aria-hidden="true"></div>
-
+			<div class="glass shadow-soft-lg rounded-3xl p-8 sm:p-12">
 				<h2 class="text-foreground text-xl font-bold sm:text-2xl">
 					{websiteRoleMessages(role.i18nKey)?.aboutTitle()}
 				</h2>
@@ -124,6 +116,5 @@
 	subtitle={m.website_pricing_alt_subtitle()}
 	compact
 	label={m.website_sections_trythisrole()}
-	class="py-12 sm:py-16"
 	primaryHref={localizeHref('/pricing')}
 />

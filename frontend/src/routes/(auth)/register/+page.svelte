@@ -155,7 +155,7 @@
 	</CardContent>
 
 	<CardFooter class="flex flex-col gap-4">
-		<Button type="submit" variant="gradient" class="w-full" disabled={register.isLoading}>
+		<Button type="submit" variant="default" class="w-full" disabled={register.isLoading}>
 			{#if register.isLoading}
 				<Spinner />
 			{/if}

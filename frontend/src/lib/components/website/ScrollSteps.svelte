@@ -84,7 +84,7 @@
 			<div class="mb-6 flex flex-col items-center">
 				{#if i < steps.length - 1}
 					<div class={cn('absolute top-8 left-[calc(50%+2rem)] hidden h-0.5 w-[calc(100%-4rem)]', lineBreakpoint)}>
-						<div class="border-border/50 absolute inset-0 border-t-2 border-dashed"></div>
+						<div class="border-border absolute inset-0 border-t-2 border-dashed"></div>
 						<div
 							class="bg-primary absolute inset-y-0 left-0 h-0.5 w-full origin-left rounded-full transition-transform duration-300 ease-out"
 							style:transform="scaleX({getLineProgress(i, steps.length - 1)})"

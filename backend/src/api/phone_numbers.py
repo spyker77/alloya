@@ -36,7 +36,7 @@ async def rental_catalog(
     phone_service: PhoneNumberSvc,
     country_code: str = Query("RU", min_length=2, max_length=2),
 ) -> RentalCatalogResponse:
-    """Возвращает доступные категории номеров (городской, мобильный, 8800) с ценами в копейках для указанной страны."""
+    """Возвращает доступные категории номеров с ценами в копейках для указанной страны."""
     try:
         catalog = await phone_service.list_rental_catalog(country_code.upper())
     except UnsupportedCountryError as e:

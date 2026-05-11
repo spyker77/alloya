@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages';
-	import { websiteVerticalMessages } from '$lib/i18n/lookups.js';
+	import { websiteVerticalMessages, websiteRoleMessages } from '$lib/i18n/lookups.js';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
@@ -8,12 +8,14 @@
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import IndustryStatBar from '$lib/components/website/IndustryStatBar.svelte';
-	import HeroAmbience from '$lib/components/website/HeroAmbience.svelte';
+	import VoiceOrb from '$lib/components/website/VoiceOrb.svelte';
 
 	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import TrustBar from '$lib/components/website/TrustBar.svelte';
 	import RoleGrid from '$lib/components/website/RoleGrid.svelte';
+	import TagBadge from '$lib/components/website/TagBadge.svelte';
+	import HeroSection from '$lib/components/website/HeroSection.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import { ASSISTANT_ROLES, getRoleBySlug } from '$lib/data/assistant-roles';
 	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
@@ -72,12 +74,20 @@
 		hasOfferCatalog: {
 			'@type': 'OfferCatalog',
 			name: msgs?.navLabel() ?? '',
-			itemListElement: relevantRoles.map((role) => ({
-				'@type': 'Offer',
-				itemOffered: {
-					'@type': 'Service',
-					name: role.slug,
-					serviceType: 'AI Voice Assistant Role'
+			// Each member must be wrapped in `ListItem` with `position` + `item`
+			// to satisfy Google's required-field check on `itemListElement`.
+			// Schema.org technically allows bare `Offer` here, but Google's
+			// validator complains: "Missing field 'item' (in 'itemListElement')".
+			itemListElement: relevantRoles.map((role, idx) => ({
+				'@type': 'ListItem',
+				position: idx + 1,
+				item: {
+					'@type': 'Offer',
+					itemOffered: {
+						'@type': 'Service',
+						name: websiteRoleMessages(role.i18nKey)?.name() ?? role.slug,
+						serviceType: 'AI Voice Assistant Role'
+					}
 				}
 			}))
 		}
@@ -92,37 +102,31 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      1. HERO — Pain-first headline + LiveDemoCall
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section aria-label={m.website_sections_verticalhero()} class="relative overflow-hidden pb-16 sm:pb-20">
-	<!-- Cursor-reactive mesh + cool-blue/warm-amber edge glows -->
-	<HeroAmbience />
+<HeroSection ariaLabel={m.website_sections_verticalhero()} size="signature">
+	{#snippet decoration()}
+		<VoiceOrb
+			class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"
+		/>
+	{/snippet}
 
-	<div class="website-container relative pt-16 sm:pt-32 lg:pt-40">
-		<div class="mx-auto max-w-3xl text-center">
-			<!-- Industry badge -->
-			<div
-				class="text-primary border-primary/20 bg-primary/5 mx-auto mb-6 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium"
-			>
-				<vertical.icon class="h-4 w-4" aria-hidden="true" />
-				{msgs?.heroBadge()}
-			</div>
+	<!-- Industry badge -->
+	<TagBadge icon={vertical.icon} label={msgs?.heroBadge() ?? ''} class="mx-auto mb-6" />
 
-			<!-- Headline -->
-			<h1 class="text-foreground text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">
-				{msgs?.heroTitle()}
-			</h1>
+	<!-- Headline -->
+	<h1 class="text-foreground text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">
+		{msgs?.heroTitle()}
+	</h1>
 
-			<!-- Subtitle -->
-			<p class="text-muted-foreground mx-auto mt-4 max-w-2xl text-lg sm:text-xl">
-				{msgs?.heroSubtitle()}
-			</p>
+	<!-- Subtitle -->
+	<p class="text-muted-foreground mx-auto mt-4 max-w-2xl text-lg sm:text-xl">
+		{msgs?.heroSubtitle()}
+	</p>
 
-			<!-- LiveDemoCall -->
-			<div class="mx-auto mt-8 max-w-2xl">
-				<LiveDemoCall context={vertical.slug} />
-			</div>
-		</div>
+	<!-- LiveDemoCall -->
+	<div class="mx-auto mt-8 max-w-2xl">
+		<LiveDemoCall context={vertical.slug} />
 	</div>
-</section>
+</HeroSection>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      1b. TRUST SIGNALS BAR — Reuses existing trust keys from homepage
@@ -169,12 +173,7 @@
 					<div class="grid grid-cols-1 items-center gap-8 lg:grid-cols-2 lg:gap-16">
 						<!-- Text side -->
 						<div>
-							<div
-								class="text-primary border-primary/20 bg-primary/5 mb-3 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium"
-							>
-								<iconData.icon class="h-3.5 w-3.5" aria-hidden="true" />
-								{useCase.label()}
-							</div>
+							<TagBadge icon={iconData.icon} label={useCase.label()} size="sm" class="mb-3" />
 							<h3 class="text-foreground mb-3 text-2xl font-bold tracking-tight sm:text-3xl">
 								{useCase.title()}
 							</h3>
@@ -194,7 +193,7 @@
 						<!-- Visual side -->
 						<div class={cn('flex justify-center', reverse && 'lg:order-first')}>
 							<div
-								class="glass-subtle relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl"
+								class="glass-frosted relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl"
 							>
 								<div class="bg-primary/10 absolute inset-0 rounded-3xl"></div>
 								<div class="relative flex flex-col items-center gap-4">

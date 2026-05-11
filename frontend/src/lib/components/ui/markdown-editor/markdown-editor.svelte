@@ -56,7 +56,7 @@
 		class:opacity-0={!showToggle}
 	>
 		<div class:pointer-events-auto={showToggle}>
-			<div class="glass shadow-soft border-border/50 rounded-lg border">
+			<div class="glass shadow-soft border-border rounded-lg border">
 				<SegmentedControl
 					segments={[
 						{ id: 'edit', label: m.common_edit(), icon: Pencil },

@@ -54,7 +54,7 @@
 				{@render children()}
 			{:else if primaryHref}
 				<div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-					<Button href={primaryHref} variant="gradient" size="lg" class="rounded-xl px-8">
+					<Button href={primaryHref} variant="default" size="lg" class="rounded-xl px-8">
 						{resolvedPrimaryLabel}
 					</Button>
 					<Button href={secondaryHref} variant="outline" size="lg" class="rounded-xl px-8">

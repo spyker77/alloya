@@ -236,7 +236,7 @@
 							<span class="font-medium">{minorToMajor(setupFee)} ₽</span>
 						</div>
 					{/if}
-					<p class="text-muted-foreground border-border/50 mt-2 border-t pt-2 text-xs">
+					<p class="text-muted-foreground border-border mt-2 border-t pt-2 text-xs">
 						{m.settings_phonerental_billing_note()}
 					</p>
 				</div>

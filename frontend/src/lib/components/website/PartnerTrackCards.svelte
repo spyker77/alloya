@@ -56,7 +56,7 @@
 				<span class="text-muted-foreground text-sm font-medium">{m.website_partners_track_share_lifetime()}</span>
 			</div>
 
-			<div class="border-border/50 mt-6 border-t pt-5">
+			<div class="border-border mt-6 border-t pt-5">
 				<ul class="space-y-3 text-sm">
 					{#each copy.perks as perk, i (i)}
 						<li class="flex items-start gap-2">

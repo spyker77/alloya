@@ -45,7 +45,7 @@
 		<div class="mx-auto max-w-2xl">
 			<Accordion.Root type="multiple">
 				{#each resolvedItems as entry, i (i)}
-					<Accordion.Item value={`${idPrefix}-${i}`} class="border-border/50 border-b">
+					<Accordion.Item value={`${idPrefix}-${i}`} class="border-border border-b">
 						<Accordion.Header>
 							<Accordion.Trigger
 								class="text-foreground group flex w-full cursor-pointer items-center justify-between gap-4 py-5 text-left text-base font-medium transition-colors hover:text-[var(--color-primary)]"

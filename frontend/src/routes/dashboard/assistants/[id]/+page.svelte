@@ -609,26 +609,26 @@
 				{#each Array.from({ length: 4 }) as _, i (i)}
 					<Card>
 						<CardHeader>
-							<div class="skeleton-shimmer h-6 w-32 rounded"></div>
-							<div class="skeleton-shimmer mt-1.5 h-4 w-48 rounded"></div>
+							<div class="skeleton-shimmer h-6 w-32 rounded-sm"></div>
+							<div class="skeleton-shimmer mt-1.5 h-4 w-48 rounded-sm"></div>
 						</CardHeader>
 						<CardContent class="space-y-4">
 							<div class="grid gap-4 md:grid-cols-2">
 								<div class="space-y-2">
-									<div class="skeleton-shimmer h-4 w-16 rounded"></div>
-									<div class="skeleton-shimmer h-10 w-full rounded"></div>
+									<div class="skeleton-shimmer h-4 w-16 rounded-sm"></div>
+									<div class="skeleton-shimmer h-10 w-full rounded-sm"></div>
 								</div>
 								<div class="space-y-2">
-									<div class="skeleton-shimmer h-4 w-20 rounded"></div>
-									<div class="skeleton-shimmer h-10 w-full rounded"></div>
+									<div class="skeleton-shimmer h-4 w-20 rounded-sm"></div>
+									<div class="skeleton-shimmer h-10 w-full rounded-sm"></div>
 								</div>
 							</div>
 						</CardContent>
 					</Card>
 				{/each}
 				<div class="flex gap-4">
-					<div class="skeleton-shimmer h-10 w-32 rounded"></div>
-					<div class="skeleton-shimmer h-10 w-24 rounded"></div>
+					<div class="skeleton-shimmer h-10 w-32 rounded-sm"></div>
+					<div class="skeleton-shimmer h-10 w-24 rounded-sm"></div>
 				</div>
 			</div>
 		{:else if assistant}
@@ -725,15 +725,15 @@
 					{#each Array.from({ length: 4 }) as _, i (i)}
 						<Card>
 							<CardContent class="p-6">
-								<div class="skeleton-shimmer h-4 w-20 rounded"></div>
-								<div class="skeleton-shimmer mt-2 h-8 w-16 rounded"></div>
+								<div class="skeleton-shimmer h-4 w-20 rounded-sm"></div>
+								<div class="skeleton-shimmer mt-2 h-8 w-16 rounded-sm"></div>
 							</CardContent>
 						</Card>
 					{/each}
 				</div>
 				<Card>
 					<CardContent class="p-6">
-						<div class="skeleton-shimmer h-64 rounded"></div>
+						<div class="skeleton-shimmer h-64 rounded-sm"></div>
 					</CardContent>
 				</Card>
 			</div>

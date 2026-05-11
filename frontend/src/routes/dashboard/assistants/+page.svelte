@@ -397,15 +397,15 @@
 			{#each Array.from({ length: 3 }) as _, i (i)}
 				<Card>
 					<CardContent class="pt-6">
-						<div class="skeleton-shimmer mb-1 h-8 w-16 rounded"></div>
-						<div class="skeleton-shimmer h-4 w-24 rounded"></div>
+						<div class="skeleton-shimmer mb-1 h-8 w-16 rounded-sm"></div>
+						<div class="skeleton-shimmer h-4 w-24 rounded-sm"></div>
 					</CardContent>
 				</Card>
 			{/each}
 		</div>
 		<Card>
 			<CardContent class="p-6">
-				<div class="skeleton-shimmer mb-4 h-10 w-full rounded"></div>
+				<div class="skeleton-shimmer mb-4 h-10 w-full rounded-sm"></div>
 			</CardContent>
 		</Card>
 		<Card>
@@ -414,11 +414,11 @@
 					{#each Array.from({ length: 5 }) as _, i (i)}
 						<div class="bg-muted/30 flex items-center justify-between rounded-xl p-4">
 							<div class="flex items-center gap-4">
-								<div class="skeleton-shimmer h-5 w-32 rounded"></div>
+								<div class="skeleton-shimmer h-5 w-32 rounded-sm"></div>
 								<div class="skeleton-shimmer h-5 w-16 rounded-full"></div>
 								<div class="skeleton-shimmer h-5 w-12 rounded-full"></div>
 							</div>
-							<div class="skeleton-shimmer h-8 w-16 rounded"></div>
+							<div class="skeleton-shimmer h-8 w-16 rounded-sm"></div>
 						</div>
 					{/each}
 				</div>

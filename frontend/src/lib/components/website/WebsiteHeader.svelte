@@ -86,17 +86,15 @@
 	});
 </script>
 
-<!-- Always-on backdrop-blur keeps the GPU layer warm; transitioning
-     backdrop-filter on scroll causes first-scroll flicker. -->
 <header
 	class={cn(
-		'absolute inset-x-0 top-0 z-50 transition-[background-color,box-shadow] duration-300 [view-transition-name:site-header] lg:fixed lg:backdrop-blur-lg',
-		isScrolled ? 'lg:bg-background/60 lg:shadow-[var(--shadow-soft-sm)]' : 'bg-transparent'
+		'absolute inset-x-0 top-0 z-50 transition-[background-color,box-shadow,backdrop-filter] duration-300 [view-transition-name:site-header] lg:fixed',
+		isScrolled ? 'lg:bg-background/60 lg:shadow-[var(--shadow-soft-sm)] lg:backdrop-blur-lg' : 'bg-transparent'
 	)}
 >
 	<nav
 		aria-label={m.nav_mainnavigation()}
-		class="website-container flex h-14 items-center justify-between pt-[env(safe-area-inset-top)] lg:h-20"
+		class="website-container flex h-14 items-center justify-center pt-[env(safe-area-inset-top)] lg:h-20 lg:justify-between"
 	>
 		<!-- Logo -->
 		<Logo href={localizeHref('/')} />
@@ -254,7 +252,7 @@
 
 			<!-- Auth CTA -->
 			{#if auth.state.isAuthenticated}
-				<Button href="/dashboard" variant="gradient" size="sm">
+				<Button href="/dashboard" variant="default" size="sm">
 					{m.website_nav_dashboard()}
 				</Button>
 			{:else}

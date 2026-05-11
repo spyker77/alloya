@@ -228,7 +228,7 @@
 
 						<Button
 							type="submit"
-							variant="gradient"
+							variant="default"
 							size="lg"
 							class="w-full rounded-xl"
 							disabled={sending}

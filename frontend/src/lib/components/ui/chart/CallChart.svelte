@@ -172,7 +172,7 @@
 				<span class="x-label group relative min-w-0 flex-1 cursor-default text-center">
 					{day.label}
 					<span
-						class="glass border-border pointer-events-none absolute -top-8 left-1/2 z-10 -translate-x-1/2 rounded border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100"
+						class="glass border-border pointer-events-none absolute -top-8 left-1/2 z-10 -translate-x-1/2 rounded-sm border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100"
 					>
 						{day.fullDate}
 					</span>

@@ -200,7 +200,7 @@
 							<DatePicker.Segment
 								{part}
 								class={cn(
-									'rounded px-1 py-0.5 tabular-nums',
+									'rounded-sm px-1 py-0.5 tabular-nums',
 									'hover:bg-muted focus:bg-muted focus:text-foreground',
 									'aria-[valuetext=Empty]:text-muted-foreground',
 									'focus-visible:ring-0 focus-visible:outline-none'

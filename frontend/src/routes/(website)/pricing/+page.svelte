@@ -21,11 +21,11 @@
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
 	import FaqSection from '$lib/components/website/FaqSection.svelte';
-	import HeroAmbience from '$lib/components/website/HeroAmbience.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import PricingTierCards from '$lib/components/website/PricingTierCards.svelte';
 	import RoiCalculator from '$lib/components/website/RoiCalculator.svelte';
 	import ScrollSteps from '$lib/components/website/ScrollSteps.svelte';
+	import HeroSection from '$lib/components/website/HeroSection.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 
 	const wireSoon = isPaymentRailComingSoon('wire');
@@ -128,22 +128,16 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      PRICING HERO — Tiered pricing with monthly/annual toggle
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section aria-label={m.website_pricing_hero_title()} class="relative overflow-hidden pb-20 sm:pb-28 lg:pb-36">
-	<HeroAmbience />
+<HeroSection ariaLabel={m.website_pricing_hero_title()} size="signature" maxWidth="4xl">
+	<h1 class="text-foreground text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl">
+		{m.website_pricing_hero_title()}
+	</h1>
+	<p class="text-foreground mx-auto mt-6 max-w-2xl font-serif text-base italic sm:text-lg">
+		{m.website_pricing_hero_subtitle()}
+	</p>
 
-	<div class="website-container relative pt-20 sm:pt-40 lg:pt-48">
-		<div class="mx-auto max-w-4xl text-center">
-			<h1 class="text-foreground text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl">
-				{m.website_pricing_hero_title()}
-			</h1>
-			<p class="text-muted-foreground/80 mx-auto mt-6 max-w-2xl font-serif text-base italic sm:text-lg">
-				{m.website_pricing_hero_subtitle()}
-			</p>
-
-			<PricingTierCards {isAnnual} ontoggle={(v) => (isAnnual = v)} />
-		</div>
-	</div>
-</section>
+	<PricingTierCards {isAnnual} ontoggle={(v) => (isAnnual = v)} />
+</HeroSection>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      WHAT'S INCLUDED — 6 FeatureCards

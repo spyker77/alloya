@@ -20,10 +20,11 @@
 	import LifecycleSection from '$lib/components/website/LifecycleSection.svelte';
 	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
 
-	import InteractiveWaveform from '$lib/components/website/InteractiveWaveform.svelte';
+	import VoiceOrb from '$lib/components/website/VoiceOrb.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import TrustBar from '$lib/components/website/TrustBar.svelte';
-	import HeroAmbience from '$lib/components/website/HeroAmbience.svelte';
+	import HeroSection from '$lib/components/website/HeroSection.svelte';
+	import TagBadge from '$lib/components/website/TagBadge.svelte';
 	import TextReveal from '$lib/components/website/TextReveal.svelte';
 </script>
 
@@ -32,52 +33,44 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      HERO SECTION
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section aria-label={m.website_sections_hero()} class="relative min-h-[85dvh] overflow-hidden pb-20 sm:pb-28 lg:pb-32">
-	<!-- Cursor-reactive mesh + cool-blue/warm-amber edge glows -->
-	<HeroAmbience />
+<HeroSection ariaLabel={m.website_sections_hero()} size="signature" class="min-h-[85dvh]">
+	{#snippet decoration()}
+		<VoiceOrb
+			class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"
+		/>
+	{/snippet}
 
-	<!-- Interactive canvas waveform — reactive to pointer position -->
-	<InteractiveWaveform class="absolute right-0 bottom-0 left-0 h-40 opacity-70 sm:h-56 lg:h-64" />
-
-	<div class="website-container relative pt-20 sm:pt-40 lg:pt-52">
-		<div class="mx-auto max-w-3xl text-center">
-			<!-- Badge -->
-			<div class="mb-6 flex justify-center">
-				<div
-					class="border-primary/20 bg-primary/5 text-primary inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium"
-				>
-					<AudioLines class="h-4 w-4" aria-hidden="true" />
-					{m.website_hero_badge()}
-				</div>
-			</div>
-
-			<!-- Headline: «Алло, я слушаю.» / "Hello, I'm listening." -->
-			<h1 class="text-foreground text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl xl:text-7xl">
-				{m.website_hero_titleline1()}<TextReveal delay={600}
-					><span class="gradient-text">{m.website_hero_titlehighlight()}</span></TextReveal
-				>
-			</h1>
-
-			<!-- Footnote (Lebedev-style plakat addendum) -->
-			<p class="text-muted-foreground/80 mx-auto mt-6 max-w-2xl font-serif text-base italic sm:text-lg">
-				{m.website_hero_subtitle()}
-			</p>
-
-			<!-- Test Call Funnel -->
-			<div class="mx-auto mt-10 max-w-2xl">
-				<LiveDemoCall />
-			</div>
-
-			<!-- Secondary CTAs -->
-			<div class="mt-6 flex flex-wrap items-center justify-center gap-4">
-				<Button href={localizeHref('/platform')} variant="link" class="text-muted-foreground hover:text-primary gap-2">
-					{m.website_hero_secondarycta()}
-					<ArrowRight class="h-4 w-4" aria-hidden="true" />
-				</Button>
-			</div>
-		</div>
+	<!-- Badge -->
+	<div class="mb-6 flex justify-center">
+		<TagBadge icon={AudioLines} label={m.website_hero_badge()} />
 	</div>
-</section>
+
+	<h1 class="text-foreground text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl xl:text-7xl">
+		{m.website_hero_titleline1()}<TextReveal delay={600}
+			><span class="text-primary">{m.website_hero_titlehighlight()}</span></TextReveal
+		>
+	</h1>
+
+	<!-- Footnote (Lebedev-style plakat addendum). `text-foreground` so it
+	     auto-inverts visibly with theme; italic + serif + smaller size
+	     keeps the secondary-aside character without relying on muting. -->
+	<p class="text-foreground mx-auto mt-6 max-w-2xl font-serif text-base italic sm:text-lg">
+		{m.website_hero_subtitle()}
+	</p>
+
+	<!-- Test Call Funnel -->
+	<div class="mx-auto mt-10 max-w-2xl">
+		<LiveDemoCall />
+	</div>
+
+	<!-- Secondary CTAs -->
+	<div class="mt-6 flex flex-wrap items-center justify-center gap-4">
+		<Button href={localizeHref('/platform')} variant="link" class="text-muted-foreground hover:text-primary gap-2">
+			{m.website_hero_secondarycta()}
+			<ArrowRight class="h-4 w-4" aria-hidden="true" />
+		</Button>
+	</div>
+</HeroSection>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      TRUST SIGNALS (lightweight, no client logos yet)

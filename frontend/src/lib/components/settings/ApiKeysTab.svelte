@@ -187,7 +187,7 @@
 							<TableRow>
 								<TableCell class="font-medium">{key.name}</TableCell>
 								<TableCell>
-									<code class="bg-muted rounded px-2 py-1 font-mono text-sm">{key.key_prefix}...</code>
+									<code class="bg-muted rounded-sm px-2 py-1 font-mono text-sm">{key.key_prefix}...</code>
 								</TableCell>
 								<TableCell>
 									{key.last_used_at ? formatDate(key.last_used_at) : m.settings_never()}

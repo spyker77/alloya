@@ -731,7 +731,7 @@
 								: ''}"
 						>
 							<div
-								class="flex h-5 w-5 items-center justify-center rounded border {enabledBuiltinTools.includes(tool.id)
+								class="flex h-5 w-5 items-center justify-center rounded-sm border {enabledBuiltinTools.includes(tool.id)
 									? 'border-primary bg-primary text-primary-foreground'
 									: 'border-input'}"
 							>

@@ -229,12 +229,12 @@
 							)}
 						>
 							<kbd
-								class="bg-sidebar-accent text-sidebar-foreground/50 rounded border px-1.5 py-0.5 font-mono text-[10px]"
+								class="bg-sidebar-accent text-sidebar-foreground/50 rounded-sm border px-1.5 py-0.5 font-mono text-[10px]"
 							>
 								{modifierKey}
 							</kbd>
 							<kbd
-								class="bg-sidebar-accent text-sidebar-foreground/50 rounded border px-1.5 py-0.5 font-mono text-[10px]"
+								class="bg-sidebar-accent text-sidebar-foreground/50 rounded-sm border px-1.5 py-0.5 font-mono text-[10px]"
 							>
 								K
 							</kbd>

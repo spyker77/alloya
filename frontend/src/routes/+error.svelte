@@ -3,6 +3,8 @@
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';
+	import VoiceOrb from '$lib/components/website/VoiceOrb.svelte';
+
 	let isRetrying = $state(false);
 
 	async function retry() {
@@ -13,18 +15,9 @@
 </script>
 
 <div class="bg-background relative flex min-h-dvh items-center justify-center overflow-hidden p-4">
-	<!-- Animated gradient mesh (matches auth layout) -->
-	<div class="pointer-events-none absolute inset-0" aria-hidden="true">
-		<div
-			class="animate-pulse-glow bg-primary/20 dark:bg-primary/30 absolute top-1/4 left-1/4 h-[500px] w-[500px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl"
-		></div>
-		<div
-			class="animate-pulse-glow bg-accent/15 dark:bg-accent/20 absolute right-1/4 bottom-1/4 h-[400px] w-[400px] translate-x-1/2 translate-y-1/2 rounded-full blur-3xl [animation-direction:reverse] [animation-duration:5s]"
-		></div>
-		<div
-			class="bg-primary/10 dark:bg-primary/15 absolute top-1/2 left-1/2 h-[300px] w-[600px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl"
-		></div>
-	</div>
+	<VoiceOrb
+		class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"
+	/>
 
 	<div class="relative w-full max-w-md text-center">
 		<div class="mb-6">

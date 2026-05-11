@@ -66,11 +66,11 @@
 
 	<div aria-live="polite" aria-atomic="true">
 		<div class="my-8 flex items-center gap-3">
-			<div class="border-border/50 flex-1 border-t"></div>
+			<div class="border-border flex-1 border-t"></div>
 			<span class="text-muted-foreground text-sm font-medium tabular-nums">
 				{m.website_partners_projector_monthly_inflow()}: {fmtRub(monthlyInflow)}
 			</span>
-			<div class="border-border/50 flex-1 border-t"></div>
+			<div class="border-border flex-1 border-t"></div>
 		</div>
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -96,7 +96,7 @@
 					<p
 						class={cn(
 							'text-2xl font-extrabold tracking-tight tabular-nums sm:text-3xl',
-							featured ? 'gradient-text' : 'text-foreground'
+							featured ? 'text-primary' : 'text-foreground'
 						)}
 					>
 						{fmtRub(monthly)}
@@ -111,7 +111,7 @@
 						{m.website_partners_projector_per_year()}
 					</p>
 					{#if !qualified}
-						<p class="text-muted-foreground/80 mt-3 text-xs font-medium tabular-nums">
+						<p class="text-muted-foreground mt-3 text-xs font-medium tabular-nums">
 							{m.website_partners_projector_locked_hint({ amount: fmtRub(tier.threshold - monthlyInflow) })}
 						</p>
 					{:else if tier.key === qualifiedKey && qualifiedKey !== 'strategist'}

@@ -102,7 +102,7 @@
 		</CardContent>
 
 		<CardFooter class="flex flex-col gap-4">
-			<Button type="submit" variant="gradient" class="w-full" disabled={forgotPassword.isLoading}>
+			<Button type="submit" variant="default" class="w-full" disabled={forgotPassword.isLoading}>
 				{#if forgotPassword.isLoading}
 					<Spinner />
 				{/if}

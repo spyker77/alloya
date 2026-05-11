@@ -523,7 +523,7 @@
 		</div>
 		<Card>
 			<CardContent class="p-6">
-				<div class="skeleton-shimmer mb-4 h-10 w-full rounded"></div>
+				<div class="skeleton-shimmer mb-4 h-10 w-full rounded-sm"></div>
 			</CardContent>
 		</Card>
 		<Card>
@@ -532,14 +532,14 @@
 					{#each Array.from({ length: 5 }) as _, i (i)}
 						<div class="flex items-center justify-between rounded-lg border p-4">
 							<div class="flex items-center gap-4">
-								<div class="skeleton-shimmer h-4 w-4 rounded"></div>
-								<div class="skeleton-shimmer h-5 w-28 rounded"></div>
-								<div class="skeleton-shimmer h-5 w-16 rounded"></div>
-								<div class="skeleton-shimmer h-5 w-12 rounded"></div>
+								<div class="skeleton-shimmer h-4 w-4 rounded-sm"></div>
+								<div class="skeleton-shimmer h-5 w-28 rounded-sm"></div>
+								<div class="skeleton-shimmer h-5 w-16 rounded-sm"></div>
+								<div class="skeleton-shimmer h-5 w-12 rounded-sm"></div>
 							</div>
 							<div class="flex items-center gap-4">
 								<div class="skeleton-shimmer h-5 w-16 rounded-full"></div>
-								<div class="skeleton-shimmer h-8 w-16 rounded"></div>
+								<div class="skeleton-shimmer h-8 w-16 rounded-sm"></div>
 							</div>
 						</div>
 					{/each}

@@ -162,7 +162,7 @@
      ═══════════════════════════════════════════════════════════════════════════ -->
 <CtaSection title={m.website_partners_alt_title()} subtitle={m.website_partners_alt_subtitle()} compact>
 	<div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-		<Button href={localizeHref('/contacts')} variant="gradient" size="lg" class="rounded-xl px-8">
+		<Button href={localizeHref('/contacts')} variant="default" size="lg" class="rounded-xl px-8">
 			{m.website_partners_alt_cta_apply()}
 		</Button>
 		<Button href={TG_CEO} target="_blank" rel="noopener noreferrer" variant="outline" size="lg" class="rounded-xl px-8">

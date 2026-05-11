@@ -785,8 +785,8 @@
 						<div class="flex items-center gap-3">
 							<div class="skeleton-shimmer h-10 w-10 rounded-xl"></div>
 							<div>
-								<div class="skeleton-shimmer mb-2 h-5 w-32 rounded"></div>
-								<div class="skeleton-shimmer h-4 w-24 rounded"></div>
+								<div class="skeleton-shimmer mb-2 h-5 w-32 rounded-sm"></div>
+								<div class="skeleton-shimmer h-4 w-24 rounded-sm"></div>
 							</div>
 						</div>
 						<div class="skeleton-shimmer h-6 w-20 rounded-full"></div>
@@ -801,15 +801,15 @@
 					</div>
 					<div class="space-y-3">
 						{#each Array.from({ length: 2 }) as _, i (i)}
-							<div class="skeleton-shimmer h-8 rounded"></div>
+							<div class="skeleton-shimmer h-8 rounded-sm"></div>
 						{/each}
 					</div>
 				</CardContent>
 			</Card>
 			<Card>
 				<CardHeader>
-					<div class="skeleton-shimmer mb-2 h-6 w-32 rounded"></div>
-					<div class="skeleton-shimmer h-4 w-24 rounded"></div>
+					<div class="skeleton-shimmer mb-2 h-6 w-32 rounded-sm"></div>
+					<div class="skeleton-shimmer h-4 w-24 rounded-sm"></div>
 				</CardHeader>
 				<CardContent>
 					<div class="space-y-3">
@@ -876,7 +876,7 @@
 										<span class="font-mono font-medium">{call.called_number}</span>
 										<button
 											type="button"
-											class="text-muted-foreground hover:text-foreground cursor-pointer rounded p-1 transition-colors"
+											class="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1 transition-colors"
 											onclick={() => copyToClipboard(call?.called_number || '')}
 											title={m.common_copy()}
 										>
@@ -897,7 +897,7 @@
 											<span class="text-muted-foreground font-mono">{call.outgoing_number}</span>
 											<button
 												type="button"
-												class="text-muted-foreground hover:text-foreground cursor-pointer rounded p-1 transition-colors"
+												class="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1 transition-colors"
 												onclick={() => copyToClipboard(call?.outgoing_number || '')}
 												title={m.common_copy()}
 											>
@@ -1026,7 +1026,7 @@
 							<div class="border-t pt-3">
 								<div class="flex items-center justify-between text-sm">
 									<span class="text-muted-foreground">{m.calls_details_callsid()}</span>
-									<code class="bg-muted rounded px-2 py-1 font-mono text-xs">{call.call_sid}</code>
+									<code class="bg-muted rounded-sm px-2 py-1 font-mono text-xs">{call.call_sid}</code>
 								</div>
 							</div>
 						{/if}

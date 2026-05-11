@@ -77,7 +77,7 @@
 	</CardContent>
 
 	<CardFooter class="flex flex-col gap-4">
-		<Button variant="gradient" class="w-full" onclick={() => goto('/password/forgot')}>
+		<Button variant="default" class="w-full" onclick={() => goto('/password/forgot')}>
 			{m.auth_requestnewlink()}
 		</Button>
 
@@ -96,7 +96,7 @@
 	</CardContent>
 
 	<CardFooter class="flex flex-col gap-4">
-		<Button variant="gradient" class="w-full" onclick={() => goto('/login')}>
+		<Button variant="default" class="w-full" onclick={() => goto('/login')}>
 			{m.auth_signin()}
 		</Button>
 	</CardFooter>
@@ -158,7 +158,7 @@
 		</CardContent>
 
 		<CardFooter class="flex flex-col gap-4">
-			<Button type="submit" variant="gradient" class="w-full" disabled={resetPassword.isLoading}>
+			<Button type="submit" variant="default" class="w-full" disabled={resetPassword.isLoading}>
 				{#if resetPassword.isLoading}
 					<Spinner />
 				{/if}

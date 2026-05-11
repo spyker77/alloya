@@ -16,7 +16,7 @@
 	let { items, label }: Props = $props();
 </script>
 
-<section aria-label={label} class="border-border/50 border-y py-6">
+<section aria-label={label} class="border-border border-y py-6">
 	<div class="website-container grid grid-cols-1 gap-y-2 sm:grid-cols-2 sm:gap-y-3 lg:grid-cols-4">
 		{#each items as item, i (i)}
 			<div class="text-muted-foreground flex items-center justify-center gap-2 text-sm">
