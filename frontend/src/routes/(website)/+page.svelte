@@ -33,7 +33,7 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      HERO SECTION
      ═══════════════════════════════════════════════════════════════════════════ -->
-<HeroSection ariaLabel={m.website_sections_hero()} size="signature" class="min-h-[85dvh]">
+<HeroSection ariaLabel={m.website_sections_hero()} size="signature">
 	{#snippet decoration()}
 		<VoiceOrb
 			class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"

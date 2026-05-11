@@ -161,7 +161,7 @@ export const assistants_form_voicemailmessageplaceholder = (): string =>
 	'Здравствуйте, пожалуйста, перезвоните нам при возможности.';
 export const assistants_knowledge_description = (): string =>
 	'Выберите файлы и сайты, которые ассистент сможет использовать во время звонков.';
-export const assistants_knowledge_manage = (): string => 'Управление базой знаний';
+export const assistants_knowledge_manage = (): string => 'Управлять базой знаний';
 export const assistants_knowledge_nosources = (): string => 'Нет источников знаний';
 export const assistants_knowledge_title = (): string => 'База знаний';
 export const assistants_leaderboard_busiest = (): string => 'Самый активный';

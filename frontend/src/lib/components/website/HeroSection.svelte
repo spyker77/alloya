@@ -34,7 +34,7 @@
 		decoration?: Snippet;
 		/** Page-specific hero content (badges, headlines, demo widgets, etc.). */
 		children: Snippet;
-		/** Extra classes applied to the outer `<section>` — use sparingly (e.g. `min-h-[85dvh]` on the home hero). */
+		/** Extra classes applied to the outer `<section>` — use sparingly. */
 		class?: string;
 	}
 
