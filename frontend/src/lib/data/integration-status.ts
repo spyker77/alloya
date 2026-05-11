@@ -6,7 +6,7 @@
 //
 // To launch a new integration: add its provider key here and ship.
 
-export const READY_PROVIDERS: ReadonlySet<string> = new Set<string>(['yclients']);
+export const READY_PROVIDERS: ReadonlySet<string> = new Set<string>();
 
 export function isComingSoon(provider: string): boolean {
 	return !READY_PROVIDERS.has(provider);
