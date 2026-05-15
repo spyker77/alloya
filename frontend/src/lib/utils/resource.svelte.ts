@@ -1,5 +1,5 @@
 import { getErrorMessage } from '$lib/utils';
-import * as m from '$lib/i18n/messages';
+import * as m from '$lib/i18n/messages-shared';
 
 export interface ResourceOptions {
 	immediate?: boolean;

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-website';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import {
 		AudioLines,
@@ -14,7 +14,7 @@
 		Landmark,
 		Zap
 	} from 'lucide-svelte';
-	import { faqEntryMessages, FAQ_KEYS_ORDERED, pricingTierMessages } from '$lib/i18n/lookups.js';
+	import { FAQ_KEYS_ORDERED, faqEntryMessages, pricingTierMessages } from '$lib/i18n/lookups-website';
 	import { PRICING_TIERS } from '$lib/data/pricing';
 	import { REGION } from '$lib/region';
 	import { BRAND } from '$lib/identity';

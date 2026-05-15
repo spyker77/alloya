@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-website';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import LegalDocument from '$lib/components/website/LegalDocument.svelte';
 

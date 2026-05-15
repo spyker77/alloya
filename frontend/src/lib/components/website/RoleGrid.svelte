@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { websiteRoleMessages } from '$lib/i18n/lookups.js';
+	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { cn } from '$lib/utils';
 	import type { AssistantRole } from '$lib/data/assistant-roles';

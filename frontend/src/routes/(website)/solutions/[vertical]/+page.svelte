@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { websiteVerticalMessages, websiteRoleMessages } from '$lib/i18n/lookups.js';
+	import * as m from '$lib/i18n/messages-website';
+	import { websiteRoleMessages, websiteVerticalMessages } from '$lib/i18n/lookups-website';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 	import { trial } from '$lib/stores/trial.svelte';
 	import { Alert } from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';

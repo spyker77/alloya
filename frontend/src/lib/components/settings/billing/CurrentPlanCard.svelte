@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-dashboard';
 	import type { SubscriptionWithPlanResponse, BillingPlanResponse, TrialSummaryResponse } from '$lib/api/generated';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -8,7 +8,8 @@
 	import { ArrowLeftRight, ExternalLink, Sparkles } from 'lucide-svelte';
 	import { formatCost, formatDateShort, formatNumber, minorToMajor } from '$lib/utils';
 	import { getStatusBadgeVariant, SubscriptionStatus } from '$lib/constants';
-	import { subscriptionStatusLabel, pricingTierMessages } from '$lib/i18n/lookups';
+	import { subscriptionStatusLabel } from '$lib/i18n/lookups-dashboard';
+	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 
 	interface Props {

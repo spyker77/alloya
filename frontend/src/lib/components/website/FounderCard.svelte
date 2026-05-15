@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-website';
 	import { cn } from '$lib/utils';
 	import TelegramIcon from '$lib/components/icons/TelegramIcon.svelte';
 

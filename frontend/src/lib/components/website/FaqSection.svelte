@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { faqEntryMessages, FAQ_KEYS_ORDERED } from '$lib/i18n/lookups.js';
+	import * as m from '$lib/i18n/messages-website';
+	import { FAQ_KEYS_ORDERED, faqEntryMessages } from '$lib/i18n/lookups-website';
 	import { cn } from '$lib/utils';
 	import { Accordion } from 'bits-ui';
 	import { ChevronDown } from 'lucide-svelte';

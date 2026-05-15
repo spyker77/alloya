@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-dashboard';
 	import { onMount, tick } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { getCallRecording } from '$lib/api/generated';

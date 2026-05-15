@@ -1,5 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mWebsite from '$lib/i18n/messages-website';
+	const m = { ...mShared, ...mWebsite };
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { cn } from '$lib/utils';
 	import { PRICING_TIERS } from '$lib/data/pricing';

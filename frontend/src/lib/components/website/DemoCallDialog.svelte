@@ -21,7 +21,10 @@
 </script>
 
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mWebsite from '$lib/i18n/messages-website';
+	const m = { ...mShared, ...mDashboard, ...mWebsite };
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { MessageList } from '$lib/components/ui/message-list';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';

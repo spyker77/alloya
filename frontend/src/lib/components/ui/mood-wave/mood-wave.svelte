@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { callSentimentLabel } from '$lib/i18n/lookups.js';
+	import * as m from '$lib/i18n/messages-dashboard';
+	import { callSentimentLabel } from '$lib/i18n/lookups-dashboard';
 	import { cn } from '$lib/utils';
 	import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
 

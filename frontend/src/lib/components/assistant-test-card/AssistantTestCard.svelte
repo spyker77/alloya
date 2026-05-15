@@ -1,5 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { getPlaygroundWebSocketUrl, getToken, tryRefresh } from '$lib/api/client';

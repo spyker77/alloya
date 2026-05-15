@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 	import { Input } from '$lib/components/ui/input';
 	import { Eye, EyeOff } from 'lucide-svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';

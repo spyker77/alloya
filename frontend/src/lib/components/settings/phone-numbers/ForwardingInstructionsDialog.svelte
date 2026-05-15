@@ -1,5 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
 	import type { PhoneNumberResponse as PhoneNumber } from '$lib/api/generated';
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';

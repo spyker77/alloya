@@ -1,7 +1,9 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
 	import { tick, type Snippet } from 'svelte';
-	import { translateKey } from '$lib/i18n/lookups.js';
+	import { translateKey } from '$lib/i18n/lookups-dashboard';
 	import { listConnections, listDocuments, listProviders, listSources } from '$lib/api/generated';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
@@ -9,7 +11,7 @@
 		KnowledgeDocumentResponse as KnowledgeDocument,
 		WebsiteSourceResponse as WebsiteSource
 	} from '$lib/api/generated';
-	import { integrationStatusLabel } from '$lib/i18n/lookups';
+	import { integrationStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';

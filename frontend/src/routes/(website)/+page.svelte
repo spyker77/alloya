@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-website';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { Button } from '$lib/components/ui/button';
 	import {

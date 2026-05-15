@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Badge } from '$lib/components/ui/badge';
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-dashboard';
 	import type { PhoneNumberStatusEnum } from '$lib/api/generated';
 	import { statusPresentation } from './helpers';
 

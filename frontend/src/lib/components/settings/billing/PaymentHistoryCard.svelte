@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-dashboard';
 	import type { PaymentResponse } from '$lib/api/generated';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -8,7 +8,7 @@
 	import { CreditCard } from 'lucide-svelte';
 	import { formatCost, formatDate, minorToMajor, toggleSort, type SortDirection } from '$lib/utils';
 	import { getStatusBadgeVariant } from '$lib/constants';
-	import { paymentStatusLabel } from '$lib/i18n/lookups';
+	import { paymentStatusLabel } from '$lib/i18n/lookups-dashboard';
 
 	interface Props {
 		recentPayments: PaymentResponse[];

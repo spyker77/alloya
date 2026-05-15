@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as m from '$lib/i18n/messages';
-	import { callStatusLabel } from '$lib/i18n/lookups.js';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
+	import { callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { getAnalyticsSummary, getCallsAnalytics } from '$lib/api/generated';
 	import type {
 		AnalyticsCallsResponse,

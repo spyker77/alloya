@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-website';
 	import { cn, formatCost } from '$lib/utils';
 	import Slider from '$lib/components/ui/slider/slider.svelte';
 	import {

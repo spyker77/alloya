@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resetPassword as apiResetPassword } from '$lib/api/generated';

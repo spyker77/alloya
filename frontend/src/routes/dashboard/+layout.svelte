@@ -8,7 +8,9 @@
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 	import { storage } from '$lib/utils/storage';
 	import { cn, isMac } from '$lib/utils';
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
 	import { House, BookOpen, Megaphone, Users, Phone, Activity, Settings, Search, LogOut, Plug } from 'lucide-svelte';

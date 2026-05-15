@@ -8,7 +8,7 @@
 </script>
 
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 	import { cn } from '$lib/utils';
 	import { SCROLL_AT_BOTTOM_THRESHOLD_PX } from '$lib/constants';
 	import { ArrowDown } from 'lucide-svelte';

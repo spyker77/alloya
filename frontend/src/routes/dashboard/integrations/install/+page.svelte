@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-dashboard';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';

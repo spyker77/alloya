@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 </script>
 
 <span class="hidden dark:inline">{m.nav_lightmode()}</span>

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { callSentimentLabel } from '$lib/i18n/lookups.js';
+	import * as m from '$lib/i18n/messages-dashboard';
+	import { callSentimentLabel } from '$lib/i18n/lookups-dashboard';
 	import { Sentiment } from '$lib/constants';
 	import { MoodWave } from '$lib/components/ui/mood-wave';
 	import { Badge } from '$lib/components/ui/badge';

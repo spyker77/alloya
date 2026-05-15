@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';

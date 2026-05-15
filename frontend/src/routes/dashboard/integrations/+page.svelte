@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { translateKey, integrationStatusLabel } from '$lib/i18n/lookups';
+	import * as m from '$lib/i18n/messages-dashboard';
+	import { integrationStatusLabel, translateKey } from '$lib/i18n/lookups-dashboard';
 	import { createConnection, deleteConnection, listConnections } from '$lib/api/generated';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,

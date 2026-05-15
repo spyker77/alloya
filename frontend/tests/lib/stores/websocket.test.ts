@@ -11,7 +11,7 @@ vi.mock('$lib/api/client', () => ({
 	tryRefresh: mockTryRefresh
 }));
 
-vi.mock('$lib/i18n/messages', () => ({
+vi.mock('$lib/i18n/messages-shared', () => ({
 	errors_networkconnect: () => 'network-connect',
 	errors_networkreconnect: () => 'network-reconnect'
 }));

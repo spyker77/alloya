@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-dashboard';
 	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { isValidE164 } from '$lib/utils';

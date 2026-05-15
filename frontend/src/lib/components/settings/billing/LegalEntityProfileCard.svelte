@@ -1,5 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
 	import { ApiValidationError } from '$lib/api/client';
 	import { getLegalEntityProfile, legalEntityLookup, upsertLegalEntityProfile } from '$lib/api/generated';
 	import type {
@@ -27,7 +29,7 @@
 	import { cn, getErrorMessage } from '$lib/utils';
 	import { REGION } from '$lib/region';
 	import { LEGAL_FORMS_BY_COUNTRY, isIndividualLegalForm } from '$lib/data/legal-forms';
-	import { legalFormLabel } from '$lib/i18n/lookups';
+	import { legalFormLabel } from '$lib/i18n/lookups-dashboard';
 
 	interface Props {
 		onProfileChange?: (profile: LegalEntityProfile | null) => void;

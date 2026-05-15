@@ -8,13 +8,20 @@ import { fileURLToPath } from 'node:url';
 
 const frontendRoot = join(fileURLToPath(import.meta.url), '..', '..');
 const repoRoot = join(frontendRoot, '..');
-const messagesPath = join(frontendRoot, 'src/lib/i18n/messages.ts');
+const messagesPaths = [
+	join(frontendRoot, 'src/lib/i18n/messages-website.ts'),
+	join(frontendRoot, 'src/lib/i18n/messages-dashboard.ts'),
+	join(frontendRoot, 'src/lib/i18n/messages-shared.ts')
+];
 const exportRe = /^export const (\w+)\s*=/gm;
 const refRe = /\bm\.([A-Za-z_][A-Za-z0-9_]*)/g;
 const backendKeyRe = /[a-z_]+_i18n_key\s*=\s*["']([a-z][a-z0-9_]*)["']/g;
 
-const messagesSrc = readFileSync(messagesPath, 'utf8');
-const allKeys = new Set([...messagesSrc.matchAll(exportRe)].map((m) => m[1]));
+const allKeys = new Set();
+for (const p of messagesPaths) {
+	const src = readFileSync(p, 'utf8');
+	for (const m of src.matchAll(exportRe)) allKeys.add(m[1]);
+}
 
 const skipDirs = new Set([
 	'node_modules',
@@ -43,10 +50,11 @@ function* walk(dir, extRe) {
 	}
 }
 
+const messagesPathSet = new Set(messagesPaths);
 const used = new Set();
 for (const rootDir of ['src', 'tests']) {
 	for (const file of walk(join(frontendRoot, rootDir), includeFrontendExt)) {
-		if (file === messagesPath) continue;
+		if (messagesPathSet.has(file)) continue;
 		const src = readFileSync(file, 'utf8');
 		for (const m of src.matchAll(refRe)) used.add(m[1]);
 	}

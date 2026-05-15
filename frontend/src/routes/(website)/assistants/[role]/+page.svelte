@@ -1,6 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { websiteRoleMessages } from '$lib/i18n/lookups.js';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mWebsite from '$lib/i18n/messages-website';
+	const m = { ...mShared, ...mWebsite };
+	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';

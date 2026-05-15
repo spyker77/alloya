@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-dashboard';
 	import { cn } from '$lib/utils';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';

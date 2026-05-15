@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { PARTNER_TIERS, PARTNER_PROJECTOR_RANGE, qualifiedTierKey } from '$lib/data/partner-tiers';
 import { PRICING_TIERS } from '$lib/data/pricing';
-import * as m from '$lib/i18n/messages';
+import * as m from '$lib/i18n/messages-website';
 
 describe('PARTNER_TIERS', () => {
 	it('contains exactly 3 tiers', () => {

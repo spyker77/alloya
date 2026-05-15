@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 	import { Dialog } from 'bits-ui';
 	import { cn } from '$lib/utils';
 	import { X } from 'lucide-svelte';

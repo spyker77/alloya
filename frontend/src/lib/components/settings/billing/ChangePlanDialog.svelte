@@ -1,5 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
 	import { changePlan, listPlans, subscribe } from '$lib/api/generated';
 	import type { BillingPlanResponse, BillingIntervalEnum } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
@@ -10,7 +12,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Gift } from 'lucide-svelte';
 	import { cn, formatCost, getErrorMessage, minorToMajor } from '$lib/utils';
-	import { pricingTierMessages } from '$lib/i18n/lookups';
+	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 	import TierCard from '$lib/components/website/TierCard.svelte';
 

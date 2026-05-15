@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 	import { forgotPassword as apiForgotPassword } from '$lib/api/generated';
 	import { Button } from '$lib/components/ui/button';
 	import { EmailInput } from '$lib/components/ui/email-input';

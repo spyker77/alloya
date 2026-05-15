@@ -1,7 +1,9 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callStatusLabel, callEndReasonLabel } from '$lib/i18n/lookups.js';
+	import { callEndReasonLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { getLocale } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { cancelCall, getAssistant, getCall, getCallRecording, hangupCall, sendWhisper } from '$lib/api/generated';

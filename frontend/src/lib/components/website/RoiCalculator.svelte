@@ -1,7 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-website';
 	import { getLocale } from '$lib/i18n/runtime';
-	import { pricingTierMessages } from '$lib/i18n/lookups.js';
+	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import { formatCost } from '$lib/utils';
 	import { PRICING_TIERS, SLIDER, computeMonthlyMinutes, findBestTier, computeEmployeeCost } from '$lib/data/pricing';
 	import Slider from '$lib/components/ui/slider/slider.svelte';

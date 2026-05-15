@@ -7,14 +7,21 @@ import { fileURLToPath } from 'node:url';
 
 const frontendRoot = join(fileURLToPath(import.meta.url), '..', '..');
 const repoRoot = join(frontendRoot, '..');
-const messagesPath = join(frontendRoot, 'src/lib/i18n/messages.ts');
+const messagesPaths = [
+	join(frontendRoot, 'src/lib/i18n/messages-website.ts'),
+	join(frontendRoot, 'src/lib/i18n/messages-dashboard.ts'),
+	join(frontendRoot, 'src/lib/i18n/messages-shared.ts')
+];
 const backendRoot = join(repoRoot, 'backend/src');
 
 const exportRe = /^export const (\w+)\s*=/gm;
 const backendKeyRe = /[a-z_]+_i18n_key\s*=\s*["']([a-z][a-z0-9_]*)["']/g;
 
-const messagesSrc = readFileSync(messagesPath, 'utf8');
-const exportedKeys = new Set([...messagesSrc.matchAll(exportRe)].map((m) => m[1]));
+const exportedKeys = new Set();
+for (const p of messagesPaths) {
+	const src = readFileSync(p, 'utf8');
+	for (const m of src.matchAll(exportRe)) exportedKeys.add(m[1]);
+}
 
 const skipDirs = new Set([
 	'__pycache__',
@@ -54,7 +61,7 @@ if (countOnly) {
 	console.log(`${missing.length} missing translation(s) of ${required.size} backend keys`);
 } else {
 	console.log(`Backend i18n keys referenced: ${required.size}`);
-	console.log(`Translated in messages.ts:    ${required.size - missing.length}`);
+	console.log(`Translated in i18n bundles:   ${required.size - missing.length}`);
 	console.log(`Missing:                      ${missing.length}`);
 	if (missing.length > 0) {
 		console.log('\nMissing translations (key — first reference):');

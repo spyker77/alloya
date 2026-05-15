@@ -1,5 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
 	import { Button } from '$lib/components/ui/button';
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Plus, X } from 'lucide-svelte';

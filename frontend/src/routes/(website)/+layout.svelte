@@ -2,11 +2,13 @@
 	import { onMount } from 'svelte';
 	import { onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mWebsite from '$lib/i18n/messages-website';
+	const m = { ...mShared, ...mWebsite };
 	import { localizeHref, deLocalizeHref } from '$lib/i18n/runtime';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { theme } from '$lib/stores/theme.svelte';
-	import { websiteVerticalMessages, websiteRoleMessages } from '$lib/i18n/lookups';
+	import { websiteRoleMessages, websiteVerticalMessages } from '$lib/i18n/lookups-website';
 	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';

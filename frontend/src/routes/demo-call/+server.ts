@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
-import * as m from '$lib/i18n/messages';
+import * as m from '$lib/i18n/messages-shared';
 import type { RequestHandler } from './$types';
 
 const E164_REGEX = /^\+[1-9]\d{6,14}$/;

@@ -1,5 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
 	import { createApiKey, deactivateApiKey, listApiKeys, rotateApiKey } from '$lib/api/generated';
 	import type { ApiKeyResponse as ApiKey, ApiKeyCreatedResponse as ApiKeyCreated } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';

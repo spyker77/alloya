@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { privacySectionMessages } from '$lib/i18n/lookups.js';
+	import * as m from '$lib/i18n/messages-website';
+	import { privacySectionMessages } from '$lib/i18n/lookups-website';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import LegalDocument from '$lib/components/website/LegalDocument.svelte';
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-dashboard';
 	import { AudioPlayer } from '$lib/components/ui/audio-player';
 	import { Music } from 'lucide-svelte';
 

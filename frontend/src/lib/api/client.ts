@@ -1,5 +1,5 @@
 import { browser } from '$app/environment';
-import * as m from '$lib/i18n/messages';
+import * as m from '$lib/i18n/messages-shared';
 import { storage } from '$lib/utils/storage';
 import { client } from './generated/client.gen';
 

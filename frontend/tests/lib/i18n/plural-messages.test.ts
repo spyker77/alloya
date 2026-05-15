@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import * as m from '$lib/i18n/messages';
+import * as mDashboard from '$lib/i18n/messages-dashboard';
+import * as mShared from '$lib/i18n/messages-shared';
+
+const m = { ...mShared, ...mDashboard };
 
 function assertAllFourFormsDistinct(fn: (p: { count: number }) => string) {
 	const oneForm = fn({ count: 1 }); // "one" category

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { pricingTierMessages } from '$lib/i18n/lookups.js';
+	import * as m from '$lib/i18n/messages-website';
+	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import { cn, formatCost, formatNumber } from '$lib/utils';
 	import { CircleCheck } from 'lucide-svelte';
 	import type { Snippet } from 'svelte';

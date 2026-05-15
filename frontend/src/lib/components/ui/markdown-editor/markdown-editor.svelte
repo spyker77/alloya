@@ -5,7 +5,7 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Pencil, Eye } from 'lucide-svelte';
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 
 	let {
 		value = $bindable(''),

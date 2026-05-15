@@ -1,6 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { workspaceRoleLabel } from '$lib/i18n/lookups.js';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
+	import { workspaceRoleLabel } from '$lib/i18n/lookups-dashboard';
 	import {
 		createInvite,
 		deleteInvite,

@@ -1,6 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { translateKey } from '$lib/i18n/lookups.js';
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
+	import { translateKey } from '$lib/i18n/lookups-dashboard';
 	import { disableChannel, listChannelCatalog, listMyBindings, startEnrollment } from '$lib/api/generated';
 	import type {
 		NotificationBindingResponse as NotificationBinding,

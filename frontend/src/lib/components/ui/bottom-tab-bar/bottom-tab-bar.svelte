@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
 	import { onMount, untrack, type Component } from 'svelte';
-	import * as m from '$lib/i18n/messages';
+	import * as m from '$lib/i18n/messages-shared';
 	import type { IconComponent } from '$lib/types';
 
 	interface ChildItem {

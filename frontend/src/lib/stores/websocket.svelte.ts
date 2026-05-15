@@ -1,6 +1,6 @@
 import { browser } from '$app/environment';
 import { getToken, tryRefresh } from '$lib/api/client';
-import * as m from '$lib/i18n/messages';
+import * as m from '$lib/i18n/messages-shared';
 import {
 	APP_SUBPROTOCOL,
 	TOKEN_SUBPROTOCOL_PREFIX,

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages';
-	import { aboutValueMessages } from '$lib/i18n/lookups.js';
+	import * as m from '$lib/i18n/messages-website';
+	import { aboutValueMessages } from '$lib/i18n/lookups-website';
 	import { MapPin, Shield, Heart, Zap, ShieldCheck } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';

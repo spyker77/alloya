@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import * as m from '$lib/i18n/messages';
+import * as mDashboard from '$lib/i18n/messages-dashboard';
+import * as mShared from '$lib/i18n/messages-shared';
+import * as mWebsite from '$lib/i18n/messages-website';
+
+const m = { ...mShared, ...mDashboard, ...mWebsite };
 
 const CANARIES = {
 	count: 42, // chosen to hit the ``few`` plural category (2|3|4 + not-teen)
@@ -12,7 +16,7 @@ const CANARIES = {
 type MessageModule = typeof m;
 type MessageKey = keyof MessageModule;
 
-describe('messages.ts smoke — all exports callable and return strings', () => {
+describe('messages smoke — all exports across buckets callable and return strings', () => {
 	const entries = Object.entries(m) as Array<[MessageKey, MessageModule[MessageKey]]>;
 
 	it('exports a plausible number of message functions', () => {
