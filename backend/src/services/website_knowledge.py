@@ -107,7 +107,7 @@ class WebsiteKnowledgeService:
                 page.error_message = error_message
             logger.info(f"Synced WebsitePage {page.id} status to {status.value}")
 
-    async def list_pages(self, source_id: UUID, page: int = 1, page_size: int = 10) -> tuple[list[WebsitePage], int]:
+    async def list_pages(self, source_id: UUID, page: int, page_size: int) -> tuple[list[WebsitePage], int]:
         query = select(WebsitePage).where(WebsitePage.website_source_id == source_id).order_by(WebsitePage.path.asc())
         return await paginate(self.db, query, page=page, page_size=page_size)
 

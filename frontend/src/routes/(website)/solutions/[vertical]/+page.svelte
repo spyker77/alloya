@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
 	import { ArrowRight, CircleCheck, Shield, Server, Timer, Gift } from 'lucide-svelte';
+	import { LEGAL } from '$lib/legal';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import IndustryStatBar from '$lib/components/website/IndustryStatBar.svelte';
@@ -27,7 +28,9 @@
 
 	// Resolve relevant roles from slugs
 	const relevantRoles = $derived(
-		vertical.relevantRoles.map((slug) => getRoleBySlug(slug)).filter(Boolean) as typeof ASSISTANT_ROLES
+		vertical.relevantRoles
+			.map((slug) => getRoleBySlug(slug))
+			.filter((r): r is (typeof ASSISTANT_ROLES)[number] => r !== undefined)
 	);
 
 	// Other verticals for cross-sell
@@ -63,7 +66,7 @@
 		category: msgs?.navLabel() ?? vertical.slug,
 		provider: {
 			'@type': 'Organization',
-			name: 'ООО «Аллоя»',
+			name: LEGAL.ENTITY_NAME,
 			url: page.url.origin
 		},
 		areaServed: ['RU'],
@@ -102,7 +105,7 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      1. HERO — Pain-first headline + LiveDemoCall
      ═══════════════════════════════════════════════════════════════════════════ -->
-<HeroSection ariaLabel={m.website_sections_verticalhero()} size="signature">
+<HeroSection ariaLabel={m.website_sections_verticalhero()} size="immersive">
 	{#snippet decoration()}
 		<VoiceOrb
 			class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"
@@ -232,7 +235,7 @@
 {/if}
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
-     6. CROSS-SELL OTHER VERTICALS
+     5. CROSS-SELL OTHER VERTICALS
      ═══════════════════════════════════════════════════════════════════════════ -->
 <section aria-label={m.website_sections_verticalcrosssell()} class="py-20 sm:py-28 lg:py-32">
 	<div class="website-container">
@@ -272,7 +275,7 @@
 </section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
-     7. BOTTOM CTA
+     6. BOTTOM CTA
      ═══════════════════════════════════════════════════════════════════════════ -->
 <CtaSection
 	title={msgs?.ctaTitle() ?? m.website_pricing_alt_title()}

@@ -90,7 +90,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
             return {"status": "skipped", "reason": "lock_held"}
 
     try:
-        result, usage = await run_reflection(
+        reflection = await run_reflection(
             role=role,
             role_name=config.name,
             transcript=transcript,
@@ -101,20 +101,24 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
             existing_guidelines=existing_active,
         )
 
-        if result is None:
+        if reflection is None:
             return {"status": "failed", "reason": "reflection_error"}
 
-        if usage:
-            await CostService.record_chat_completion(
-                workspace_id,
-                call_uuid,
-                CostCategoryEnum.SELF_LEARNING,
-                DEFAULT_CHAT_MODEL,
-                usage.input_tokens,
-                usage.output_tokens,
-            )
+        for usage, category in (
+            (reflection.reflection_usage, CostCategoryEnum.SELF_LEARNING),
+            (reflection.dedup_usage, CostCategoryEnum.SELF_LEARNING_DEDUP),
+        ):
+            if usage:
+                await CostService.record_chat_completion(
+                    workspace_id,
+                    call_uuid,
+                    category,
+                    DEFAULT_CHAT_MODEL,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                )
 
-        new_guidelines = list(result.guidelines)
+        new_guidelines = list(reflection.output.guidelines)
         if not new_guidelines:
             return {"status": "completed", "guidelines_created": 0}
 

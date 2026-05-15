@@ -98,14 +98,6 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         input_per_m=2.50,
         output_per_m=15.0,
     ),
-    "aliceai-llm": ModelSpec(
-        id="aliceai-llm",
-        display_name="Alice AI LLM",
-        provider=ModelProviderEnum.YANDEX,
-        rpm=200,
-        input_per_m=4.10,
-        output_per_m=9.84,
-    ),
     "yandexgpt-5.1": ModelSpec(
         id="yandexgpt-5.1",
         display_name="YandexGPT Pro 5.1",
@@ -113,14 +105,6 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         rpm=200,
         input_per_m=6.56,
         output_per_m=6.56,
-    ),
-    "yandexgpt-5-lite": ModelSpec(
-        id="yandexgpt-5-lite",
-        display_name="YandexGPT Lite 5",
-        provider=ModelProviderEnum.YANDEX,
-        rpm=500,
-        input_per_m=1.64,
-        output_per_m=1.64,
     ),
     "text-embedding-3-small": ModelSpec(
         id="text-embedding-3-small",
@@ -157,7 +141,7 @@ DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-1.5": "gpt-4o",
     "gemini-3.1-flash-live-preview": "gemini-3.1-flash-lite-preview",
-    "speech-realtime-250923": "aliceai-llm",
+    "speech-realtime-250923": "yandexgpt-5.1",
 }
 
 

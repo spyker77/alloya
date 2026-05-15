@@ -14,7 +14,7 @@ from src.schemas.knowledge import (
 )
 from src.services.knowledge import MAX_FILE_SIZE, SUPPORTED_MIMES, KnowledgeService
 from src.taskiq.tasks.knowledge import sync_knowledge_workspace_task
-from src.utils.file_signatures import verify_signature
+from src.utils.uploads import read_validated_upload
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
@@ -43,28 +43,7 @@ async def upload_document(
     документ сразу доступен в списке, но станет находимым в ответах
     ассистента после фоновой обработки.
     """
-    content_type = service.resolve_content_type(file.content_type, file.filename)
-    if content_type is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Неподдерживаемый тип файла. Разрешены: {', '.join(sorted(SUPPORTED_MIMES))}",
-        )
-
-    file_data = await file.read()
-    if len(file_data) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Файл слишком большой. Максимум: {MAX_FILE_SIZE // 1024 // 1024} МБ",
-        )
-
-    if not file_data:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Файл пуст")
-
-    if not verify_signature(content_type, file_data):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Содержимое файла не соответствует заявленному типу.",
-        )
+    file_data, content_type = await read_validated_upload(file, allowed=SUPPORTED_MIMES, max_size=MAX_FILE_SIZE)
 
     doc = await service.upload_document(
         workspace_id=user.workspace_id,
@@ -79,10 +58,7 @@ async def upload_document(
 
 
 @router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
-async def sync_knowledge(
-    payload: KnowledgeSyncRequest,
-    user: WorkspaceAdmin,
-) -> KnowledgeSyncResponse:
+async def sync_knowledge(payload: KnowledgeSyncRequest, user: WorkspaceAdmin) -> KnowledgeSyncResponse:
     """
     Асинхронно переиндексирует базу знаний рабочего пространства. Возвращает
     управление сразу; о завершении узнавайте через live-поток или повторный

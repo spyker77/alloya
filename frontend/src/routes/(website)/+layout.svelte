@@ -12,6 +12,8 @@
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
 	import { House, Layers, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from 'lucide-svelte';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
+	import { LEGAL } from '$lib/legal';
+	import { BRAND, CONTACTS } from '$lib/identity';
 	import WebsiteHeader from '$lib/components/website/WebsiteHeader.svelte';
 	import WebsiteFooter from '$lib/components/website/WebsiteFooter.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
@@ -22,9 +24,9 @@
 	const orgJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'Organization',
-		name: 'ООО «Аллоя»',
+		name: LEGAL.ENTITY_NAME,
 		url: page.url.origin,
-		sameAs: ['https://www.linkedin.com/company/%D0%B0%D0%BB%D0%BB%D0%BE%D1%8F', 'https://t.me/alloya_ai_bot'],
+		sameAs: [CONTACTS.LINKEDIN_URL, CONTACTS.TELEGRAM_BOT_URL],
 		contactPoint: {
 			'@type': 'ContactPoint',
 			contactType: 'sales',
@@ -91,7 +93,7 @@
 			action: () => theme.toggle()
 		},
 		{
-			href: auth.state.isAuthenticated ? '/dashboard' : '/login',
+			href: auth.state.isAuthenticated ? localizeHref('/dashboard') : localizeHref('/login'),
 			label: () => (auth.state.isAuthenticated ? m.website_nav_dashboard() : m.website_nav_login()),
 			icon: auth.state.isAuthenticated ? LayoutDashboard : LogIn
 		}
@@ -122,7 +124,7 @@
 	<link rel="canonical" href={canonicalUrl} />
 
 	<meta property="og:type" content="website" />
-	<meta property="og:site_name" content="аллоя" />
+	<meta property="og:site_name" content={BRAND.NAME_RU} />
 	<meta property="og:url" content={canonicalUrl} />
 	<meta property="og:locale" content="ru_RU" />
 

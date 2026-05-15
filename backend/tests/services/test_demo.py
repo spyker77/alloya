@@ -1,6 +1,7 @@
 import pytest
 from sqlalchemy import select
 
+from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
 from src.enums.common import LanguageEnum
 from src.models.assistant import Assistant
@@ -8,7 +9,6 @@ from src.models.user import User
 from src.models.workspace import Workspace
 from src.services.demo import (
     DEMO_ASSISTANT_NAME,
-    DEMO_USER_EMAIL,
     DEMO_WORKSPACE_SLUG,
     DemoAssistantInfo,
     ensure_demo_assistant,
@@ -28,7 +28,7 @@ async def test_ensure_demo_assistant_creates_from_scratch(db_session):
     ws = (await db_session.execute(select(Workspace).where(Workspace.slug == DEMO_WORKSPACE_SLUG))).scalar_one()
     assert ws.name == "Demo Workspace"
 
-    user = (await db_session.execute(select(User).where(User.email == DEMO_USER_EMAIL))).scalar_one()
+    user = (await db_session.execute(select(User).where(User.email == CONFIG.EMAIL_DEMO))).scalar_one()
     assert user.workspace_id == ws.id
 
     assistant = (

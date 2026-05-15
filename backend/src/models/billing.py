@@ -13,6 +13,7 @@ from src.enums.billing import (
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
+    TaxIdKindEnum,
 )
 from src.enums.common import CurrencyEnum
 from src.models._base import AbstractBase
@@ -162,7 +163,6 @@ class Payment(AbstractBase):
     provider_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
@@ -217,9 +217,12 @@ class LegalEntityProfile(AbstractBase):
 
     legal_form: Mapped[LegalFormEnum] = mapped_column(Enum(LegalFormEnum, native_enum=False, length=64), nullable=False)
     entity_name: Mapped[str] = mapped_column(String(500), nullable=False)
-    inn: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
-    kpp: Mapped[str | None] = mapped_column(String(9), nullable=True)
-    ogrn: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    tax_id: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    tax_id_kind: Mapped[TaxIdKindEnum] = mapped_column(
+        Enum(TaxIdKindEnum, native_enum=False, length=64), nullable=False
+    )
+    kpp: Mapped[str | None] = mapped_column(String(9), nullable=True)  # RU-only
+    ogrn: Mapped[str | None] = mapped_column(String(15), nullable=True)  # RU-only
     legal_address: Mapped[str] = mapped_column(Text, nullable=False)
 
     contact_email: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -235,6 +238,9 @@ class LegalEntityProfile(AbstractBase):
     invoice_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     invoice_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
     invoiced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    invoiced_via: Mapped[PaymentProviderEnum | None] = mapped_column(
+        Enum(PaymentProviderEnum, native_enum=False, length=64), nullable=True
+    )
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, unique=True, index=True

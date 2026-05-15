@@ -313,7 +313,7 @@ async def test_record_session_cost_nonzero_tokens_records(playground_handler, db
     result = await db_session.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.PLAYGROUND))
     event = result.scalar_one_or_none()
     assert event is not None
-    assert event.amount > 0
+    assert event.amount_minor > 0
 
 
 async def test_send_to_browser_swallows_send_errors(playground_handler, mock_websocket):

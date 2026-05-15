@@ -48,15 +48,15 @@ async def check_subscription_renewals_task() -> dict[str, Any]:
 
         async with db_context() as db:
             result = await db.execute(
-                select(Subscription).where(
+                select(Subscription.id).where(
                     Subscription.status == SubscriptionStatusEnum.ACTIVE,
                     Subscription.current_period_end <= cutoff,
                 )
             )
-            subscriptions = result.scalars().all()
+            subscription_ids = result.scalars().all()
 
-            for sub in subscriptions:
-                await process_subscription_renewal_task.kiq(str(sub.id))
+            for subscription_id in subscription_ids:
+                await process_subscription_renewal_task.kiq(str(subscription_id))
                 enqueued += 1
 
         logger.info(f"Enqueued {enqueued} subscription renewals")
@@ -78,6 +78,18 @@ async def reconcile_pending_payments_task() -> dict[str, Any]:
         return {"status": "error", "message": str(e)}
 
 
+@broker.task(schedule=[{"cron": "0 */2 * * *"}])  # every 2 hours
+async def reconcile_wire_invoices_task() -> dict[str, Any]:
+    try:
+        from src.services.payment_reconciler import PaymentReconciler
+
+        stats = await PaymentReconciler().reconcile_wire_invoices()
+        return {"status": "success", **stats}
+    except Exception as e:
+        logger.exception("Error in reconcile_wire_invoices_task")
+        return {"status": "error", "message": str(e)}
+
+
 @broker.task(schedule=[{"cron": "30 3 * * *"}])  # daily at 03:30 UTC, after renewals
 async def retry_past_due_subscriptions_task() -> dict[str, Any]:
     try:
@@ -86,16 +98,16 @@ async def retry_past_due_subscriptions_task() -> dict[str, Any]:
 
         async with db_context() as db:
             result = await db.execute(
-                select(Subscription).where(
+                select(Subscription.id).where(
                     Subscription.status == SubscriptionStatusEnum.PAST_DUE,
                     Subscription.next_retry_at.isnot(None),
                     Subscription.next_retry_at <= now,
                 )
             )
-            subscriptions = result.scalars().all()
+            subscription_ids = result.scalars().all()
 
-            for sub in subscriptions:
-                await process_subscription_renewal_task.kiq(str(sub.id))
+            for subscription_id in subscription_ids:
+                await process_subscription_renewal_task.kiq(str(subscription_id))
                 enqueued += 1
 
         logger.info(f"Enqueued {enqueued} past-due subscription retries")
@@ -118,6 +130,9 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
         if phone.status != PhoneNumberStatusEnum.ACTIVE:
             return {"status": "skipped", "reason": phone.status.value}
 
+        if phone.last_charged_at and phone.last_charged_at >= utcnow() - timedelta(minutes=5):
+            return {"status": "already_charged"}
+
         workspace_id = phone.workspace_id
         fee = phone.monthly_fee_minor
 
@@ -139,7 +154,7 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
                 CostEvent(
                     workspace_id=workspace_id,
                     category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                    amount=fee / 100,
+                    amount_minor=fee,
                     currency=CurrencyEnum.RUB,
                     source="voximplant",
                     detail={"phone_id": str(pid), "reason": "monthly_renewal"},
@@ -298,7 +313,7 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                     )
                 )
                 event = refund_event.scalar_one_or_none()
-                refund_minor = int(event.amount * 100) if event is not None else 0
+                refund_minor = event.amount_minor if event is not None else 0
                 await service._compensate_provisional_attach(phone.id, phone.workspace_id, refund_minor)
                 compensated += 1
 

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.models.cost_event import CostEvent
-from src.services.cost_tracking import COST_PRECISION, USD_TO_RUB, CostService
+from src.services.cost_tracking import USD_TO_RUB, CostService
 from src.utils.time_utils import utcnow
 
 # A model known to exist in MODEL_REGISTRY with non-zero input/output pricing.
@@ -34,7 +34,7 @@ async def test_record_realtime_tokens_writes_cost_event(create_call, test_user, 
         select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.REALTIME_TOKENS)
     )
     event = result.scalar_one()
-    assert event.amount == pytest.approx(round(0.042 * USD_TO_RUB, COST_PRECISION))
+    assert event.amount_minor == round(0.042 * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
     assert event.source == _REALTIME_MODEL
     assert event.detail["tokens"] == cost_details["tokens"]
@@ -100,7 +100,7 @@ async def test_record_chat_completion_writes_per_category(category, create_call,
         select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == category)
     )
     event = result.scalar_one()
-    assert event.amount == pytest.approx(round(expected_usd * USD_TO_RUB, COST_PRECISION))
+    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
     assert event.source == _CHAT_MODEL
     assert event.detail["input_tokens"] == 1_000
     assert event.detail["output_tokens"] == 500
@@ -177,7 +177,7 @@ async def test_record_amount_converts_usd_to_rub(method_name, category, has_call
         select(CostEvent).where(CostEvent.workspace_id == test_user.workspace_id, CostEvent.category == category)
     )
     event = result.scalar_one()
-    assert event.amount == pytest.approx(round(amount_usd * USD_TO_RUB, COST_PRECISION))
+    assert event.amount_minor == round(amount_usd * USD_TO_RUB * 100)
     assert event.source == "test-provider"
     assert event.detail["trace"] == "x"
     assert event.detail["provider_cost_usd"] == pytest.approx(amount_usd)
@@ -243,10 +243,10 @@ async def test_aggregate_workspace_costs_groups_by_category(create_call, test_us
     agg = await CostService.aggregate_workspace_costs(test_user.workspace_id)
 
     # Two TELEPHONY_VOICE rows should sum; EMBEDDING stays separate.
-    assert agg[CostCategoryEnum.TELEPHONY_VOICE.value] == pytest.approx(
-        round(0.30 * USD_TO_RUB, COST_PRECISION), rel=1e-3
-    )
-    assert agg[CostCategoryEnum.EMBEDDING.value] == pytest.approx(round(0.05 * USD_TO_RUB, COST_PRECISION), rel=1e-3)
+    # round(0.10 + 0.20, ...) suffers float noise; sum the per-row rounded values instead.
+    expected_voice = round(0.10 * USD_TO_RUB * 100) + round(0.20 * USD_TO_RUB * 100)
+    assert agg[CostCategoryEnum.TELEPHONY_VOICE.value] == expected_voice
+    assert agg[CostCategoryEnum.EMBEDDING.value] == round(0.05 * USD_TO_RUB * 100)
 
 
 async def test_aggregate_workspace_costs_respects_period_bounds(create_call, test_user, db_session):
@@ -257,7 +257,7 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
-        amount=100.0,
+        amount_minor=10_000,
         currency=CurrencyEnum.RUB,
         source="twilio",
         created_at=now - timedelta(days=30),
@@ -266,7 +266,7 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
-        amount=50.0,
+        amount_minor=5_000,
         currency=CurrencyEnum.RUB,
         source="twilio",
         created_at=now - timedelta(hours=1),
@@ -276,7 +276,7 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
 
     # No bounds → both rows.
     full = await CostService.aggregate_workspace_costs(test_user.workspace_id)
-    assert full[CostCategoryEnum.TELEPHONY_VOICE.value] == pytest.approx(150.0)
+    assert full[CostCategoryEnum.TELEPHONY_VOICE.value] == 15_000
 
     # Period that includes only the recent row.
     scoped = await CostService.aggregate_workspace_costs(
@@ -284,7 +284,7 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
         period_start=now - timedelta(days=1),
         period_end=now + timedelta(minutes=1),
     )
-    assert scoped[CostCategoryEnum.TELEPHONY_VOICE.value] == pytest.approx(50.0)
+    assert scoped[CostCategoryEnum.TELEPHONY_VOICE.value] == 5_000
 
 
 async def test_aggregate_workspace_costs_empty_returns_empty_dict(test_user):

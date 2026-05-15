@@ -1,6 +1,8 @@
 import type { RequestHandler } from './$types';
 import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+import { LEGAL } from '$lib/legal';
+import { BRAND } from '$lib/identity';
 
 export const prerender = true;
 
@@ -10,7 +12,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const verticalLinks = INDUSTRY_VERTICALS.map((v) => `- [${v.slug}](${origin}/solutions/${v.slug})`).join('\n');
 	const roleLinks = ASSISTANT_ROLES.map((r) => `- [${r.slug}](${origin}/assistants/${r.slug})`).join('\n');
 
-	const body = `# аллоя
+	const body = `# ${BRAND.NAME_RU}
 
 > Платформа голосового ИИ для малого и среднего бизнеса в России и СНГ.
 > Готовый ИИ-сотрудник, который отвечает на звонки за <800 мс,
@@ -39,8 +41,8 @@ ${roleLinks}
 
 ## Юридическое лицо
 
-ООО «Аллоя» — российская компания, хостинг в Yandex Cloud, полное соответствие
-152-ФЗ (защита персональных данных) и 572-ФЗ (биометрия не используется).
+${LEGAL.ENTITY_NAME} (${LEGAL.ADDRESS}) — хостинг в Yandex Cloud, полное соответствие
+законодательству о защите персональных данных (152-ФЗ для российских пользователей).
 
 ## Канонический sitemap
 

@@ -295,12 +295,30 @@ export function subscriptionStatusLabel(status: string): string {
 const PAYMENT_STATUS: Record<PaymentStatusType, () => string> = {
 	[PaymentStatus.PENDING]: m.billing_status_pending,
 	[PaymentStatus.SUCCEEDED]: m.billing_status_succeeded,
-	[PaymentStatus.FAILED]: m.billing_status_failed,
-	[PaymentStatus.REFUNDED]: m.billing_status_refunded
+	[PaymentStatus.FAILED]: m.billing_status_failed
 };
 
 export function paymentStatusLabel(status: string): string {
 	return PAYMENT_STATUS[status as PaymentStatusType]?.() ?? status;
+}
+
+// ─── Legal forms (region-namespaced) ─────────────────────────────────
+
+const LEGAL_FORM = {
+	ru_llc: m.settings_legal_form_ru_llc,
+	ru_ip: m.settings_legal_form_ru_ip,
+	ru_jsc: m.settings_legal_form_ru_jsc,
+	ru_nonprofit: m.settings_legal_form_ru_nonprofit,
+	by_llc: m.settings_legal_form_by_llc,
+	by_ip: m.settings_legal_form_by_ip,
+	by_unitary: m.settings_legal_form_by_unitary,
+	kz_llp: m.settings_legal_form_kz_llp,
+	kz_ip: m.settings_legal_form_kz_ip,
+	kz_jsc: m.settings_legal_form_kz_jsc
+} as const;
+
+export function legalFormLabel(form: string): string {
+	return LEGAL_FORM[form as keyof typeof LEGAL_FORM]?.() ?? form;
 }
 
 // ─── FAQ entries ─────────────────────────────────────────────────────

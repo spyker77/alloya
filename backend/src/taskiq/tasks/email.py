@@ -1,5 +1,6 @@
 import logging
 from datetime import timedelta
+from html import escape as html_escape
 from typing import Any
 from uuid import UUID
 
@@ -9,7 +10,7 @@ from sqlalchemy.orm import joinedload
 from src.config import CONFIG
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import db_context
-from src.infrastructure.email import OPS_NOTIFICATION_EMAIL, send_email
+from src.infrastructure.email import send_email
 from src.infrastructure.storage import get_file_url, make_absolute_url
 from src.models.call import Call
 from src.models.workspace import Workspace
@@ -106,7 +107,7 @@ async def send_invitation_email_task(
     logger.info(f"Sending invitation email for workspace {workspace_name}")
 
     try:
-        base_url = CONFIG.ALLOWED_ORIGINS[0]
+        base_url = CONFIG.PUBLIC_BASE_URL
         invite_url = f"{base_url}/join?invite={invite_code}"
 
         expires_at = from_iso(expires_at_iso) if expires_at_iso else None
@@ -139,17 +140,17 @@ async def send_invoice_request_notification_task(
     workspace_id: str,
     workspace_name: str,
     entity_name: str,
-    inn: str,
+    tax_id: str,
     contact_email: str,
     requester_email: str,
 ) -> dict[str, Any]:
     try:
         success = await send_invoice_request_notification(
-            to_email=OPS_NOTIFICATION_EMAIL,
+            to_email=CONFIG.EMAIL_OPS,
             workspace_id=workspace_id,
             workspace_name=workspace_name,
             entity_name=entity_name,
-            inn=inn,
+            tax_id=tax_id,
             contact_email=contact_email,
             requester_email=requester_email,
         )
@@ -167,7 +168,7 @@ async def send_invoice_request_notification_task(
 async def send_contact_form_notification_task(sender_name: str, sender_email: str, message: str) -> dict[str, Any]:
     try:
         success = await send_contact_form_notification(
-            to_email=OPS_NOTIFICATION_EMAIL,
+            to_email=CONFIG.EMAIL_OPS,
             sender_name=sender_name,
             sender_email=sender_email,
             message=message,
@@ -219,7 +220,7 @@ async def send_password_reset_email_task(to_email: str, reset_token: str) -> dic
     logger.info("Sending password reset email")
 
     try:
-        base_url = CONFIG.ALLOWED_ORIGINS[0]
+        base_url = CONFIG.PUBLIC_BASE_URL
         reset_url = f"{base_url}/password/reset?token={reset_token}"
 
         success = await send_password_reset_email(to_email=to_email, reset_url=reset_url, expires_in_minutes=30)
@@ -289,7 +290,7 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
         ]
 
     try:
-        base_url = CONFIG.ALLOWED_ORIGINS[0]
+        base_url = CONFIG.PUBLIC_BASE_URL
         dashboard_url = f"{base_url}/dashboard/calls"
 
         success = await send_daily_digest_email(
@@ -321,12 +322,12 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
 
 @broker.task
 async def send_notification_email_task(to: str, subject: str, body: str) -> dict[str, Any]:
-    # Non-blocking AI-composed in-call email — enqueued so the caller hears
-    # no silence during SMTP delivery.
     try:
+        # AI-composed body is untrusted — escape before embedding in HTML.
+        safe_body = html_escape(body)
         html_body = (
             '<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">'
-            f'<div style="white-space: pre-wrap;">{body}</div>'
+            f'<div style="white-space: pre-wrap;">{safe_body}</div>'
             '<hr style="border: none; border-top: 1px solid #eee; margin: 24px 0;">'
             '<p style="color: #999; font-size: 12px;">Отправлено автоматически через аллоя</p>'
             "</div>"

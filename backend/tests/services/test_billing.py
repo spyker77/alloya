@@ -66,7 +66,7 @@ async def test_record_realtime_tokens(test_user):
 
     event = await _get_single_cost_event()
     assert event.category == CostCategoryEnum.REALTIME_TOKENS
-    assert event.amount == pytest.approx(0.05 * USD_TO_RUB)
+    assert event.amount_minor == round(0.05 * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
     assert event.source == "gpt-realtime-1.5"
     assert event.workspace_id == test_user.workspace_id
@@ -101,7 +101,7 @@ async def test_record_chat_completion(test_user):
     assert event.detail["output_tokens"] == 100
     assert event.detail["usd_to_rub"] == USD_TO_RUB
     # gpt-5.4: input_per_m=2.50, output_per_m=15.0 → (500*2.50 + 100*15.0) / 1e6 = 0.002750 USD
-    assert event.amount == pytest.approx(0.002750 * USD_TO_RUB)
+    assert event.amount_minor == round(0.002750 * USD_TO_RUB * 100)
 
 
 async def test_record_chat_completion_zero_tokens_skipped(test_user):
@@ -132,7 +132,7 @@ async def test_record_chat_completion_extra_detail(test_user):
     assert event.detail["input_tokens"] == 200
     assert event.detail["output_tokens"] == 50
     # text-embedding-3-small: input_per_m=0.02, output_per_m=0.0 → (200*0.02 + 50*0.0) / 1e6 = 0.000004 USD
-    assert event.amount == pytest.approx(0.000004 * USD_TO_RUB)
+    assert event.amount_minor == round(0.000004 * USD_TO_RUB * 100)
 
 
 async def test_record_telephony(test_user):
@@ -147,7 +147,7 @@ async def test_record_telephony(test_user):
 
     event = await _get_single_cost_event()
     assert event.category == CostCategoryEnum.TELEPHONY_VOICE
-    assert event.amount == pytest.approx(0.042 * USD_TO_RUB)
+    assert event.amount_minor == round(0.042 * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
     assert event.source == "twilio"
     assert event.detail["call_sid"] == "CA123"
@@ -225,7 +225,7 @@ async def test_record_knowledge_cost(test_user):
 
     event = await _get_single_cost_event()
     assert event.category == CostCategoryEnum.DOCUMENT_EXTRACTION
-    assert event.amount == pytest.approx(0.018 * USD_TO_RUB)
+    assert event.amount_minor == round(0.018 * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
     assert event.source == "mistral-ocr-latest"
     assert event.call_id is None

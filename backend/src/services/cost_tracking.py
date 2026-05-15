@@ -43,7 +43,7 @@ class CostService:
                 workspace_id=workspace_id,
                 call_id=call_id,
                 category=CostCategoryEnum.REALTIME_TOKENS,
-                amount=round(provider_total * USD_TO_RUB, COST_PRECISION),
+                amount_minor=round(provider_total * USD_TO_RUB * 100),
                 currency=CurrencyEnum.RUB,
                 source=model,
                 detail={
@@ -94,7 +94,7 @@ class CostService:
                 workspace_id=workspace_id,
                 call_id=call_id,
                 category=category,
-                amount=round(cost * USD_TO_RUB, COST_PRECISION),
+                amount_minor=round(cost * USD_TO_RUB * 100),
                 currency=CurrencyEnum.RUB,
                 source=model,
                 detail=detail,
@@ -128,7 +128,7 @@ class CostService:
                 workspace_id=workspace_id,
                 call_id=call_id,
                 category=category,
-                amount=round(amount * USD_TO_RUB, COST_PRECISION),
+                amount_minor=round(amount * USD_TO_RUB * 100),
                 currency=CurrencyEnum.RUB,
                 source=provider,
                 detail=merged_detail,
@@ -161,7 +161,7 @@ class CostService:
                 workspace_id=workspace_id,
                 call_id=None,
                 category=category,
-                amount=round(amount * USD_TO_RUB, COST_PRECISION),
+                amount_minor=round(amount * USD_TO_RUB * 100),
                 currency=CurrencyEnum.RUB,
                 source=provider,
                 detail=merged_detail,
@@ -178,9 +178,10 @@ class CostService:
         workspace_id: UUID,
         period_start: datetime | None = None,
         period_end: datetime | None = None,
-    ) -> dict[str, float]:
+    ) -> dict[str, int]:
         # Internal margin helper. Covers call-scoped (realtime/telephony) and
-        # workspace-scoped (knowledge/embeddings, call_id IS NULL) costs. Amounts in RUB.
+        # workspace-scoped (knowledge/embeddings, call_id IS NULL) costs. Amounts in
+        # kopecks (minor units) — display layer divides by 100 for RUB.
         filters = [CostEvent.workspace_id == workspace_id]
         if period_start is not None:
             filters.append(CostEvent.created_at >= period_start)
@@ -189,8 +190,8 @@ class CostService:
 
         async with db_context() as db:
             result = await db.execute(
-                select(CostEvent.category, func.coalesce(func.sum(CostEvent.amount), 0.0))
+                select(CostEvent.category, func.coalesce(func.sum(CostEvent.amount_minor), 0))
                 .where(*filters)
                 .group_by(CostEvent.category)
             )
-            return {category: float(total) for category, total in result.all()}
+            return {category: int(total) for category, total in result.all()}

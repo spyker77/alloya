@@ -41,7 +41,7 @@ async def test_debit_balance_strict_with_category_logs_cost_event(db_session, te
         .all()
     )
     assert len(events) == 1
-    assert events[0].amount == 370.0
+    assert events[0].amount_minor == 37_000
     assert events[0].detail["phone_id"] == str(phone_id)
 
 

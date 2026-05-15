@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import os
 import re
 from contextlib import ExitStack, asynccontextmanager
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 from uuid import uuid4
 
 import httpx
+import orjson
 import pytest
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
@@ -22,7 +24,15 @@ import src.security.password as pw_module
 from src.ai.tool_definitions import ToolDefinition
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum, OpenAIVoiceEnum
-from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
+from src.enums.billing import (
+    BillingIntervalEnum,
+    LegalEntityProfileStatusEnum,
+    LegalFormEnum,
+    PaymentProviderEnum,
+    PaymentStatusEnum,
+    SubscriptionStatusEnum,
+    TaxIdKindEnum,
+)
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
@@ -42,6 +52,9 @@ from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.chat_playground import ChatPlaygroundHandler
 from src.infrastructure.db import engine, get_db
+from src.infrastructure.payments.factory import create_payment_provider
+from src.infrastructure.payments.tbank_business import TBankBusinessProvider
+from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
 from src.infrastructure.rate_limiter import RateLimitConfig
 from src.infrastructure.redis import get_redis, redis_context
 from src.infrastructure.storage import init_storage, save_file
@@ -49,7 +62,7 @@ from src.integrations import registry as integration_registry
 from src.integrations.base import AuthField, AuthMethod, ConnectResult, IntegrationContext, ProviderSpec
 from src.integrations.crypto import get_default_crypto
 from src.main import app
-from src.models.billing import BillingPlan, Payment, PaymentMethod, Subscription
+from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentMethod, Subscription
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.campaign import Campaign
@@ -109,6 +122,12 @@ async def _clear_integration_token_cache():
         async for key in redis.scan_iter(match="integration:*:token:*"):
             await redis.delete(key)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_openrouter_clients(monkeypatch):
+    monkeypatch.setattr(openrouter_module, "_openrouter_client", None)
+    monkeypatch.setattr(openrouter_module, "_openrouter_provider", None)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -855,6 +874,136 @@ async def create_payment_method(db_session, test_user):
         return method
 
     return _create
+
+
+@pytest.fixture
+async def create_legal_entity_profile(db_session, test_user):
+    async def _create(owner=None, **overrides) -> LegalEntityProfile:
+        target_user = owner or test_user
+        data = {
+            "workspace_id": target_user.workspace_id,
+            "legal_form": LegalFormEnum.RU_LLC,
+            "entity_name": "ООО Тест",
+            "tax_id": "7712345678",
+            "tax_id_kind": TaxIdKindEnum.INN_RU_ORG,
+            "kpp": "770101001",
+            "legal_address": "г. Санкт-Петербург, ул. Тестовая, д. 1",
+            "contact_email": "bills@test.ru",
+            "status": LegalEntityProfileStatusEnum.DRAFT,
+        }
+        data.update(overrides)
+        profile = LegalEntityProfile(**data)
+        db_session.add(profile)
+        await db_session.flush()
+        return profile
+
+    return _create
+
+
+@pytest.fixture
+def tbank_config(monkeypatch):
+    def _apply(token: str = "tbk_test_token", webhook_user: str = "wh_user", webhook_password: str = "wh_pass") -> None:
+        monkeypatch.setattr("src.config.CONFIG.TBANK_BUSINESS_API_TOKEN", token)
+        monkeypatch.setattr("src.infrastructure.payments.tbank_business.CONFIG.TBANK_BUSINESS_API_TOKEN", token)
+        monkeypatch.setattr(
+            "src.infrastructure.payments.tbank_business.CONFIG.TBANK_BUSINESS_BASE_URL",
+            "https://business.tbank.ru/openapi/api",
+        )
+        monkeypatch.setattr(
+            "src.infrastructure.payments.tbank_business.CONFIG.TBANK_BUSINESS_ACCOUNT_NUMBER", "40802810500000000001"
+        )
+        monkeypatch.setattr("src.config.CONFIG.TBANK_BUSINESS_ACCOUNT_NUMBER", "40802810500000000001")
+        monkeypatch.setattr(
+            "src.infrastructure.payments.tbank_business.CONFIG.TBANK_BUSINESS_WEBHOOK_USER", webhook_user
+        )
+        monkeypatch.setattr("src.config.CONFIG.TBANK_BUSINESS_WEBHOOK_USER", webhook_user)
+        monkeypatch.setattr(
+            "src.infrastructure.payments.tbank_business.CONFIG.TBANK_BUSINESS_WEBHOOK_PASSWORD", webhook_password
+        )
+        monkeypatch.setattr("src.config.CONFIG.TBANK_BUSINESS_WEBHOOK_PASSWORD", webhook_password)
+
+    return _apply
+
+
+@pytest.fixture
+def tochka_config(monkeypatch):
+    def _apply(
+        token: str = "tochka_test_token",
+        customer_code: str = "300000092",
+        account: str = "40817810802000000008",
+        bic: str = "044525104",
+        merchant_id: str = "MF0000000001",
+    ) -> None:
+        base = "src.infrastructure.payments.tochka_business.CONFIG"
+        monkeypatch.setattr(f"{base}.TOCHKA_BUSINESS_API_TOKEN", token)
+        monkeypatch.setattr(f"{base}.TOCHKA_BUSINESS_CUSTOMER_CODE", customer_code)
+        monkeypatch.setattr(f"{base}.TOCHKA_BUSINESS_ACCOUNT_NUMBER", account)
+        monkeypatch.setattr(f"{base}.TOCHKA_BUSINESS_BIC", bic)
+        monkeypatch.setattr(f"{base}.TOCHKA_BUSINESS_MERCHANT_ID", merchant_id)
+        monkeypatch.setattr(f"{base}.TOCHKA_BUSINESS_BASE_URL", "https://enter.tochka.com/uapi")
+
+    return _apply
+
+
+@pytest.fixture
+def patch_wire_provider(monkeypatch):
+    _provider_classes = {
+        PaymentProviderEnum.TBANK_BUSINESS: TBankBusinessProvider,
+        PaymentProviderEnum.TOCHKA_BUSINESS: TochkaBusinessProvider,
+    }
+
+    def _patch(provider_enum: PaymentProviderEnum, response_body: dict, status: int = 200) -> dict:
+        provider_cls = _provider_classes[provider_enum]
+        captured: dict = {"requests": []}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured["requests"].append(
+                {
+                    "url": str(request.url),
+                    "method": request.method,
+                    "headers": dict(request.headers),
+                    "body": orjson.loads(request.content) if request.content else None,
+                }
+            )
+            return httpx.Response(status, json=response_body)
+
+        def patched_factory(enum):
+            if enum == provider_enum:
+                return provider_cls(transport=httpx.MockTransport(handler))
+            return create_payment_provider(enum)
+
+        monkeypatch.setattr("src.services.payment.create_payment_provider", patched_factory)
+        monkeypatch.setattr("src.services.payment_reconciler.create_payment_provider", patched_factory)
+        return captured
+
+    return _patch
+
+
+@pytest.fixture
+def mock_json_handler():
+    def _make(response_json: dict, status_code: int = 200):
+        last: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            last["request"] = request
+            last["url"] = str(request.url)
+            last["body"] = orjson.loads(request.content) if request.content else None
+            last["headers"] = dict(request.headers)
+            return httpx.Response(status_code, json=response_json)
+
+        handler.last = last  # type: ignore[attr-defined]
+        return handler
+
+    return _make
+
+
+@pytest.fixture
+def basic_auth_header():
+    def _make(user: str, password: str) -> dict[str, str]:
+        creds = base64.b64encode(f"{user}:{password}".encode()).decode()
+        return {"Authorization": f"Basic {creds}"}
+
+    return _make
 
 
 def _phone_number_defaults(**overrides) -> dict:

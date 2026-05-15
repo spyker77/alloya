@@ -1,20 +1,18 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum
-from src.infrastructure.payments import WebhookEvent
-from src.services.payment_reconciler import STALE_AFTER, PaymentReconciler
+from src.infrastructure.payments.base import WebhookEvent
+from src.services.payment_reconciler import CARD_MAX_AGE, STALE_AFTER, PaymentReconciler
 from src.utils.time_utils import utcnow
 
 
 def _make_provider(event: WebhookEvent | None = None, raise_exc: Exception | None = None) -> MagicMock:
     provider = MagicMock()
     if raise_exc is not None:
-        provider.get_payment_status = AsyncMock(side_effect=raise_exc)
+        provider.get_status = AsyncMock(side_effect=raise_exc)
     else:
-        provider.get_payment_status = AsyncMock(return_value=event)
+        provider.get_status = AsyncMock(return_value=event)
     return provider
 
 
@@ -38,8 +36,8 @@ async def test_reconcile_empty_returns_zero_stats(db_session):
         "checked": 0,
         "succeeded": 0,
         "failed": 0,
-        "refunded": 0,
         "still_pending": 0,
+        "expired_to_failed": 0,
         "errors": 0,
     }
 
@@ -67,7 +65,7 @@ async def test_reconcile_still_pending_counts_and_does_not_replay(create_payment
 
     assert stats["checked"] == 1
     assert stats["still_pending"] == 1
-    assert stats["succeeded"] == stats["failed"] == stats["refunded"] == stats["errors"] == 0
+    assert stats["succeeded"] == stats["failed"] == stats["errors"] == 0
 
 
 async def test_reconcile_replays_succeeded_event(create_payment, test_billing_plan, db_session):
@@ -101,20 +99,13 @@ async def test_reconcile_replays_succeeded_event(create_payment, test_billing_pl
     assert payment.status == PaymentStatusEnum.SUCCEEDED
 
 
-@pytest.mark.parametrize(
-    "event_type,counter",
-    [
-        ("payment.failed", "failed"),
-        ("refund.succeeded", "refunded"),
-    ],
-)
-async def test_reconcile_classifies_terminal_events(event_type, counter, create_payment, db_session):
-    payment = await _make_stale_payment(create_payment, provider_transaction_id=f"txn-{counter}")
+async def test_reconcile_classifies_failed_event(create_payment, db_session):
+    payment = await _make_stale_payment(create_payment, provider_transaction_id="txn-failed")
     await db_session.commit()
 
     event = WebhookEvent(
-        event_type=event_type,
-        provider_transaction_id=f"txn-{counter}",
+        event_type="payment.failed",
+        provider_transaction_id="txn-failed",
         amount=payment.amount,
         currency="RUB",
         metadata={"payment_id": str(payment.id)},
@@ -125,7 +116,7 @@ async def test_reconcile_classifies_terminal_events(event_type, counter, create_
         stats = await PaymentReconciler().reconcile()
 
     assert stats["checked"] == 1
-    assert stats[counter] == 1
+    assert stats["failed"] == 1
 
 
 async def test_reconcile_swallows_provider_exception(create_payment, db_session):
@@ -158,3 +149,44 @@ async def test_reconcile_swallows_provider_exception(create_payment, db_session)
     assert stats["errors"] == 1
     # Good one still went through.
     assert stats["succeeded"] == 1
+
+
+async def test_reconcile_fails_out_aged_orphan_card_payment(db_session, create_payment):
+    payment = await create_payment(
+        status=PaymentStatusEnum.PENDING,
+        payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+        created_at=utcnow() - (CARD_MAX_AGE + timedelta(hours=1)),
+    )
+    await db_session.commit()
+
+    with patch(
+        "src.services.payment_reconciler.create_payment_provider",
+        return_value=_make_provider(event=None),
+    ):
+        stats = await PaymentReconciler().reconcile()
+
+    assert stats["expired_to_failed"] >= 1
+    await db_session.refresh(payment)
+    assert payment.status == PaymentStatusEnum.FAILED
+    assert payment.provider_data.get("reconcile_reason") == "reconcile_exhausted"
+
+
+async def test_reconcile_keeps_recent_orphan_card_payment_pending(db_session, create_payment):
+    # Stale enough to be checked, but younger than CARD_MAX_AGE — give it another pass.
+    payment = await create_payment(
+        status=PaymentStatusEnum.PENDING,
+        payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+        created_at=utcnow() - (STALE_AFTER + timedelta(minutes=1)),
+    )
+    await db_session.commit()
+
+    with patch(
+        "src.services.payment_reconciler.create_payment_provider",
+        return_value=_make_provider(event=None),
+    ):
+        stats = await PaymentReconciler().reconcile()
+
+    assert stats["still_pending"] >= 1
+    assert stats["expired_to_failed"] == 0
+    await db_session.refresh(payment)
+    assert payment.status == PaymentStatusEnum.PENDING

@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 
 from src.ai.agents.reflection_agent import Guideline, ReflectionResult
-from src.ai.self_improve import MAX_ACTIVE_GUIDELINES
+from src.ai.self_improve import MAX_ACTIVE_GUIDELINES, ReflectionRunResult
 from src.enums.assistant import AssistantGuidelineStatusEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SpeakerEnum
 from src.models.assistant_guideline import AssistantGuideline
@@ -39,9 +39,6 @@ async def _add_conversation(db_session, call_id):
     )
 
 
-# Happy path
-
-
 async def test_reflect_creates_guidelines_on_learnable_call(db_session, test_user, create_assistant, create_call):
     assistant = await create_assistant(self_improve_enabled=True, system_prompt="Ты помощник.")
     call = await create_call(
@@ -55,18 +52,19 @@ async def test_reflect_creates_guidelines_on_learnable_call(db_session, test_use
     await _add_conversation(db_session, call.id)
     await db_session.commit()
 
-    mock_result = ReflectionResult(guidelines=[_make_guideline()])
+    mock_result = ReflectionRunResult(
+        output=ReflectionResult(guidelines=[_make_guideline()]),
+        reflection_usage=None,
+        dedup_usage=None,
+    )
     with patch(
         "src.taskiq.tasks.reflection.run_reflection",
-        new=AsyncMock(return_value=(mock_result, None)),
+        new=AsyncMock(return_value=mock_result),
     ):
         result = await reflect_on_call_task(str(call.id))
 
     assert result["status"] == "completed"
     assert result["guidelines_created"] == 1
-
-
-# Guardrails
 
 
 async def test_reflect_skips_when_self_improve_disabled(db_session, test_user, create_assistant, create_call):
@@ -106,9 +104,6 @@ async def test_reflect_returns_skipped_when_call_not_found(db_session):
     assert "call_not_found" in result.get("reason", "")
 
 
-# Dedup
-
-
 async def test_reflect_deduplicates_against_existing_guidelines(db_session, test_user, create_assistant, create_call):
     assistant = await create_assistant(self_improve_enabled=True, system_prompt="Ты помощник.")
     call = await create_call(
@@ -131,18 +126,19 @@ async def test_reflect_deduplicates_against_existing_guidelines(db_session, test
     db_session.add(existing)
     await db_session.commit()
 
-    mock_result = ReflectionResult(guidelines=[_make_guideline("Подтверди номер телефона перед завершением звонка.")])
+    mock_result = ReflectionRunResult(
+        output=ReflectionResult(guidelines=[_make_guideline("Подтверди номер телефона перед завершением звонка.")]),
+        reflection_usage=None,
+        dedup_usage=None,
+    )
     with patch(
         "src.taskiq.tasks.reflection.run_reflection",
-        new=AsyncMock(return_value=(mock_result, None)),
+        new=AsyncMock(return_value=mock_result),
     ):
         result = await reflect_on_call_task(str(call.id))
 
     assert result["status"] == "completed"
     assert result["guidelines_created"] == 0
-
-
-# Capacity
 
 
 async def test_reflect_skips_when_at_capacity(db_session, test_user, create_assistant, create_call):

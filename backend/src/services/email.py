@@ -2,11 +2,13 @@ import logging
 from datetime import datetime
 from html import escape as html_escape
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from jinja2 import Environment, FileSystemLoader
 from markupsafe import Markup
 
+from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, SentimentEnum, SpeakerEnum
 from src.infrastructure.email import send_email
 from src.utils.time_utils import utcnow
@@ -15,6 +17,17 @@ logger = logging.getLogger(__name__)
 
 _template_dir = Path(__file__).parent.parent / "templates" / "email"
 _jinja_env = Environment(loader=FileSystemLoader(_template_dir), autoescape=True)
+
+
+def _render(template_name: str, context: dict[str, Any]) -> str:
+    template = _jinja_env.get_template(template_name)
+    return template.render(
+        entity_name=CONFIG.LEGAL_ENTITY_NAME,
+        entity_address=CONFIG.LEGAL_ENTITY_ADDRESS,
+        privacy_url=CONFIG.PRIVACY_URL,
+        **context,
+    )
+
 
 # Russian genitive month names — used in ``"15 апреля 2026"`` date formatting.
 RU_MONTHS_GENITIVE = (
@@ -80,8 +93,6 @@ async def send_transcript_email(
     if not to_emails:
         return False
 
-    template = _jinja_env.get_template("call_details.html")
-
     # Exclude tool calls and system messages.
     conversation_speakers = {SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT}
     conversation_messages = [message for message in messages if message.get("speaker") in conversation_speakers]
@@ -126,18 +137,21 @@ async def send_transcript_email(
     sentiment_class = sentiment.value if sentiment else None
     sentiment_label = SENTIMENT_RU.get(sentiment.value) if sentiment else None
 
-    html = template.render(
-        assistant_name=assistant_name,
-        direction=formatted_direction,
-        called_number=called_number,
-        duration=formatted_duration,
-        call_date=formatted_call_date,
-        summary=summary,
-        sentiment_class=sentiment_class,
-        sentiment_label=sentiment_label,
-        messages=formatted_messages,
-        recording_url=recording_url,
-        year=current_year,
+    html = _render(
+        "call_details.html",
+        {
+            "assistant_name": assistant_name,
+            "direction": formatted_direction,
+            "called_number": called_number,
+            "duration": formatted_duration,
+            "call_date": formatted_call_date,
+            "summary": summary,
+            "sentiment_class": sentiment_class,
+            "sentiment_label": sentiment_label,
+            "messages": formatted_messages,
+            "recording_url": recording_url,
+            "year": current_year,
+        },
     )
 
     subject = f"Детали звонка: {called_number} ({formatted_duration}) · аллоя"
@@ -155,21 +169,22 @@ async def send_invitation_email(
     expires_at: datetime | None = None,
     max_uses: int | None = None,
 ) -> bool:
-    template = _jinja_env.get_template("invitation.html")
-
     formatted_expires_at = _format_ru_date(expires_at) if expires_at else None
 
     current_year = utcnow().year
 
-    html = template.render(
-        workspace_name=workspace_name,
-        inviter_name=inviter_name,
-        role=role,
-        invite_code=invite_code,
-        invite_url=invite_url,
-        expires_at=formatted_expires_at,
-        max_uses=max_uses,
-        year=current_year,
+    html = _render(
+        "invitation.html",
+        {
+            "workspace_name": workspace_name,
+            "inviter_name": inviter_name,
+            "role": role,
+            "invite_code": invite_code,
+            "invite_url": invite_url,
+            "expires_at": formatted_expires_at,
+            "max_uses": max_uses,
+            "year": current_year,
+        },
     )
 
     subject = f"Приглашение в {workspace_name} · аллоя"
@@ -194,8 +209,6 @@ async def send_daily_digest_email(
     if not to_emails:
         return False
 
-    template = _jinja_env.get_template("daily_digest.html")
-
     formatted_total_duration = _format_duration(total_duration)
     formatted_avg_duration = _format_duration(avg_duration)
     rounded_success_rate = round(success_rate, 1)
@@ -212,19 +225,22 @@ async def send_daily_digest_email(
         for c in calls
     ]
 
-    html = template.render(
-        workspace_name=workspace_name,
-        date_range=date_range,
-        total_calls=total_calls,
-        total_duration=formatted_total_duration,
-        avg_duration=formatted_avg_duration,
-        success_rate=rounded_success_rate,
-        sentiment_positive=sentiment_positive,
-        sentiment_neutral=sentiment_neutral,
-        sentiment_negative=sentiment_negative,
-        calls=formatted_calls,
-        dashboard_url=dashboard_url,
-        year=current_year,
+    html = _render(
+        "daily_digest.html",
+        {
+            "workspace_name": workspace_name,
+            "date_range": date_range,
+            "total_calls": total_calls,
+            "total_duration": formatted_total_duration,
+            "avg_duration": formatted_avg_duration,
+            "success_rate": rounded_success_rate,
+            "sentiment_positive": sentiment_positive,
+            "sentiment_neutral": sentiment_neutral,
+            "sentiment_negative": sentiment_negative,
+            "calls": formatted_calls,
+            "dashboard_url": dashboard_url,
+            "year": current_year,
+        },
     )
 
     subject = f"Дневная сводка: {total_calls} звонков, {date_range} · аллоя"
@@ -233,10 +249,16 @@ async def send_daily_digest_email(
 
 
 async def send_password_reset_email(to_email: str, reset_url: str, expires_in_minutes: int) -> bool:
-    template = _jinja_env.get_template("password_reset.html")
     current_year = utcnow().year
 
-    html = template.render(reset_url=reset_url, expires_in_minutes=expires_in_minutes, year=current_year)
+    html = _render(
+        "password_reset.html",
+        {
+            "reset_url": reset_url,
+            "expires_in_minutes": expires_in_minutes,
+            "year": current_year,
+        },
+    )
 
     subject = "Сброс пароля · аллоя"
 
@@ -248,13 +270,13 @@ async def send_invoice_request_notification(
     workspace_id: str,
     workspace_name: str,
     entity_name: str,
-    inn: str,
+    tax_id: str,
     contact_email: str,
     requester_email: str,
 ) -> bool:
     workspace_label = html_escape(workspace_name)
     entity_label = html_escape(entity_name)
-    inn_label = html_escape(inn)
+    tax_id_label = html_escape(tax_id)
     contact_label = html_escape(contact_email)
     requester_label = html_escape(requester_email)
 
@@ -263,11 +285,11 @@ async def send_invoice_request_notification(
         "<ul>"
         f"<li><b>Рабочее пространство:</b> {workspace_label} ({workspace_id})</li>"
         f"<li><b>Юр. лицо:</b> {entity_label}</li>"
-        f"<li><b>ИНН:</b> {inn_label}</li>"
+        f"<li><b>Налоговый ID:</b> {tax_id_label}</li>"
         f"<li><b>Контакт для счёта:</b> {contact_label}</li>"
         f"<li><b>Запросил:</b> {requester_label}</li>"
         "</ul>"
-        "<p>Дальнейшие действия: выставить счёт в Т-Банк Бизнес, затем после поступления оплаты запустить "
+        "<p>Дальнейшие действия: выставить счёт через банк-эквайер, затем после поступления оплаты запустить "
         "<code>docker compose exec backend python -m scripts.activate_wire_payment</code>.</p>"
     )
 
@@ -282,7 +304,7 @@ async def send_contact_form_notification(to_email: str, sender_name: str, sender
     message_label = html_escape(message).replace("\n", "<br>")
 
     html = (
-        "<p>Новое сообщение с контактной формы на alloya.ru:</p>"
+        f"<p>Новое сообщение с контактной формы на {CONFIG.EMAIL_DOMAIN}:</p>"
         "<ul>"
         f"<li><b>От:</b> {name_label} &lt;{email_label}&gt;</li>"
         "</ul>"
@@ -325,20 +347,21 @@ async def send_erasure_confirmation_email(
     recordings_deleted: int,
     campaigns_scrubbed: int = 0,
 ) -> bool:
-    template = _jinja_env.get_template("erasure_confirmation.html")
-
     current_year = utcnow().year
     erasure_date = f"{_format_ru_datetime(utcnow())} UTC"
 
-    html = template.render(
-        workspace_name=workspace_name,
-        phone_number=phone_number,
-        requested_by=requested_by,
-        erasure_date=erasure_date,
-        calls_deleted=calls_deleted,
-        recordings_deleted=recordings_deleted,
-        campaigns_scrubbed=campaigns_scrubbed,
-        year=current_year,
+    html = _render(
+        "erasure_confirmation.html",
+        {
+            "workspace_name": workspace_name,
+            "phone_number": phone_number,
+            "requested_by": requested_by,
+            "erasure_date": erasure_date,
+            "calls_deleted": calls_deleted,
+            "recordings_deleted": recordings_deleted,
+            "campaigns_scrubbed": campaigns_scrubbed,
+            "year": current_year,
+        },
     )
 
     subject = f"Удаление данных выполнено: {workspace_name} · аллоя"

@@ -332,7 +332,7 @@ def _invoke_invoice_request():
         workspace_id="ws-1",
         workspace_name="Ромашка",
         entity_name="ООО Акме",
-        inn="7700000001",
+        tax_id="7700000001",
         contact_email="ops@acme.ru",
         requester_email="user@acme.ru",
     )

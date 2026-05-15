@@ -114,7 +114,7 @@ class APIKeyService:
             api_key.last_used_at = utcnow()
             await self.db.commit()
 
-    async def list_api_keys(self, workspace_id: UUID, page: int = 1, page_size: int = 10) -> tuple[list[APIKey], int]:
+    async def list_api_keys(self, workspace_id: UUID, page: int, page_size: int) -> tuple[list[APIKey], int]:
         query = (
             select(APIKey)
             .where(APIKey.workspace_id == workspace_id, APIKey.is_active)

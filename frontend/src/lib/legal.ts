@@ -1,19 +1,9 @@
-// Canonical source for the company's legal identifiers. Update here when
-// registration data is finalised; the contacts page, the email footers
-// (manually mirrored in backend templates), and any future legal-doc
-// rendering all read from this one constant.
-//
-// Email templates duplicate `ADDRESS` verbatim — they cannot import this
-// module from Jinja, so when you change the value here, also update:
-//   backend/src/templates/email/password_reset.html
-//   backend/src/templates/email/call_details.html
-//   backend/src/templates/email/invitation.html
-//   backend/src/templates/email/erasure_confirmation.html
-//   backend/src/templates/email/daily_digest.html
+import { env } from '$env/dynamic/public';
+
 export const LEGAL = {
-	ENTITY_NAME: 'ООО «Аллоя»',
-	INN: 'уточняется',
-	KPP: 'уточняется',
-	OGRN: 'уточняется',
-	ADDRESS: 'Санкт-Петербург'
+	ENTITY_NAME: env.PUBLIC_LEGAL_ENTITY_NAME || 'ООО «Аллоя»',
+	INN: env.PUBLIC_LEGAL_ENTITY_INN || 'уточняется',
+	KPP: env.PUBLIC_LEGAL_ENTITY_KPP || 'уточняется',
+	OGRN: env.PUBLIC_LEGAL_ENTITY_OGRN || 'уточняется',
+	ADDRESS: env.PUBLIC_LEGAL_ENTITY_ADDRESS || 'Санкт-Петербург'
 } as const;

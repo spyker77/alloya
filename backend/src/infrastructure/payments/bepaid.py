@@ -8,12 +8,10 @@ import httpx
 import orjson
 
 from src.config import CONFIG
-from src.enums.billing import PaymentProviderEnum
 from src.enums.common import EnvironmentEnum
-from src.infrastructure.payments import (
+from src.infrastructure.payments.base import (
     ChargeResult,
     CheckoutResult,
-    RefundResult,
     WebhookEvent,
     WebhookEventType,
     parse_int_or_none,
@@ -35,16 +33,11 @@ class _BePaidTxStatus(StrEnum):
 
 class _BePaidTxType(StrEnum):
     PAYMENT = "payment"
-    REFUND = "refund"
 
 
 class BePaidProvider:
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
-
-    @property
-    def provider_name(self) -> PaymentProviderEnum:
-        return PaymentProviderEnum.BEPAID
 
     def _auth(self) -> tuple[str, str]:
         return (CONFIG.BEPAID_SHOP_ID, CONFIG.BEPAID_SECRET_KEY)
@@ -195,36 +188,11 @@ class BePaidProvider:
             logger.exception("bePaid API error during token charge")
             return ChargeResult(success=False, error=str(e))
 
-    async def refund(self, provider_transaction_id: str, amount: int) -> RefundResult:
+    async def get_status(self, transaction_id: str) -> WebhookEvent | None:
         try:
-            payload: dict[str, Any] = {
-                "request": {
-                    "parent_uid": provider_transaction_id,
-                    "amount": amount,
-                    "reason": "Возврат по запросу клиента",
-                },
-            }
-
-            result = await self._gateway_post("/transactions/refunds", payload)
-            transaction = result.get("transaction", {})
-            status = transaction.get("status")
-
-            if status == _BePaidTxStatus.SUCCESSFUL:
-                return RefundResult(success=True)
-
-            error_msg = transaction.get("message") or f"Refund failed with status: {status}"
-            logger.warning(f"bePaid refund failed: {error_msg}")
-            return RefundResult(success=False, error=error_msg)
-
+            result = await self._gateway_get(f"/transactions/tracking_id/{transaction_id}")
         except httpx.HTTPError as e:
-            logger.exception("bePaid API error during refund")
-            return RefundResult(success=False, error=str(e))
-
-    async def get_payment_status(self, order_id: str) -> WebhookEvent | None:
-        try:
-            result = await self._gateway_get(f"/transactions/tracking_id/{order_id}")
-        except httpx.HTTPError as e:
-            logger.warning(f"bePaid tracking_id lookup failed for order_id={order_id}: {e}")
+            logger.warning(f"bePaid tracking_id lookup failed for transaction_id={transaction_id}: {e}")
             return None
 
         # bePaid returns the transaction directly at top level or wrapped
@@ -247,7 +215,7 @@ class BePaidProvider:
 
         return self._parse_webhook_data(transaction)
 
-    def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
+    async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         # bePaid authenticates webhooks via HTTP Basic Auth
         # (shop_id:secret_key in the Authorization header).
         if not self._verify_auth(headers):
@@ -286,11 +254,9 @@ class BePaidProvider:
             event_type = WebhookEventType.PAYMENT_SUCCEEDED
         elif status == _BePaidTxStatus.FAILED:
             event_type = WebhookEventType.PAYMENT_FAILED
-        elif status == _BePaidTxStatus.SUCCESSFUL and tx_type == _BePaidTxType.REFUND:
-            event_type = WebhookEventType.REFUND_SUCCEEDED
         else:
             logger.warning(f"bePaid webhook: unrecognized status={status!r} type={tx_type!r}")
-            event_type = f"payment.{status}" if status else "payment.unknown"
+            event_type = f"payment.{status.lower()}" if status else "payment.unknown"
 
         # bePaid sends amount in minimal units already.
         amount = int(transaction.get("amount", 0))

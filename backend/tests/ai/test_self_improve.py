@@ -1,14 +1,20 @@
-import pytest
+from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+from pydantic_ai.usage import RunUsage
+
+from src.ai.agents.dedup_agent import DedupVerdict, dedup_agent
+from src.ai.agents.reflection_agent import Guideline, ReflectionResult, reflection_agent
 from src.ai.self_improve import (
     MAX_ACTIVE_GUIDELINES,
     build_enhanced_prompt,
+    filter_semantic_duplicates,
     normalize_guideline,
+    run_reflection,
     should_reflect,
 )
+from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum
-
-# should_reflect tests
 
 
 def test_should_reflect_skips_when_no_conversation():
@@ -50,9 +56,6 @@ def test_should_reflect_no_outcome_still_reflects_if_conversation_present():
     assert should_reflect(None, SentimentEnum.NEGATIVE, -0.5, 10) is True
 
 
-# build_enhanced_prompt tests
-
-
 def test_build_enhanced_prompt_no_guidelines_returns_base():
     assert build_enhanced_prompt("Ты помощник.", []) == "Ты помощник."
 
@@ -63,9 +66,6 @@ def test_build_enhanced_prompt_appends_guidelines():
     assert "- Подтверди номер" in prompt
     assert "- Говори коротко" in prompt
     assert prompt.startswith("Ты помощник.")
-
-
-# normalize_guideline tests
 
 
 def test_normalize_guideline_lowercases():
@@ -87,8 +87,125 @@ def test_normalize_guideline_detects_near_duplicates():
     assert a == b == c
 
 
-# Sanity constant check
-
-
 def test_max_active_guidelines_is_positive():
     assert MAX_ACTIVE_GUIDELINES > 0
+
+
+def _make_guideline(text: str) -> Guideline:
+    return Guideline(
+        guideline=text,
+        reason="Объяснение причины рекомендации для теста.",
+        transcript_excerpt="Реплика собеседника и ответ ассистента.",
+    )
+
+
+async def test_filter_semantic_duplicates_no_existing_skips_agent(monkeypatch):
+    spy = AsyncMock()
+    monkeypatch.setattr(dedup_agent, "run", spy)
+    guidelines = [_make_guideline("Подтверди номер телефона перед завершением звонка")]
+
+    kept, usage = await filter_semantic_duplicates(guidelines, [])
+
+    assert kept == guidelines
+    assert usage is None
+    spy.assert_not_awaited()
+
+
+async def test_filter_semantic_duplicates_empty_guidelines_noop():
+    kept, usage = await filter_semantic_duplicates([], ["Подтверди номер телефона перед завершением"])
+    assert kept == []
+    assert usage is None
+
+
+async def test_filter_semantic_duplicates_drops_flagged_keeps_new(monkeypatch):
+    dup = _make_guideline("Назови дату и время записи целиком перед прощанием")
+    fresh = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
+
+    # Dispatch on candidate text, not call order — gather() scheduling isn't guaranteed.
+    async def _fake_run(prompt, **_kwargs):
+        result = MagicMock()
+        duplicate_of = 1 if "Назови дату" in prompt else None
+        result.output = DedupVerdict(duplicate_of=duplicate_of, reasoning="Тестовое объяснение решения.")
+        result.usage.return_value = RunUsage(input_tokens=100, output_tokens=20)
+        return result
+
+    monkeypatch.setattr(dedup_agent, "run", _fake_run)
+
+    kept, usage = await filter_semantic_duplicates([dup, fresh], ["Проговаривай слот до прощания"])
+
+    assert kept == [fresh]
+    assert usage is not None
+    # Usage is summed across both candidate checks.
+    assert usage.input_tokens == 200
+    assert usage.output_tokens == 40
+
+
+@pytest.mark.parametrize("error", [Exception("API down"), TimeoutError()], ids=["generic_exception", "timeout"])
+async def test_filter_semantic_duplicates_fails_open_on_error(monkeypatch, error):
+    monkeypatch.setattr(dedup_agent, "run", AsyncMock(side_effect=error))
+    guidelines = [_make_guideline("Подтверди адрес клиники, если собеседник звонит впервые")]
+
+    kept, usage = await filter_semantic_duplicates(guidelines, ["Подтверди номер телефона перед завершением"])
+
+    # Fail-open: a dedup outage (error or timeout) must not drop a real lesson.
+    assert kept == guidelines
+    assert usage is None
+
+
+async def _run_reflection(existing_guidelines: list[str]):
+    return await run_reflection(
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        role_name="Агент записи",
+        transcript="Собеседник: Здравствуйте.\nАссистент: Чем помочь?",
+        outcome=CallOutcomeEnum.PARTIAL,
+        outcome_summary="Звонок с прогрессом",
+        sentiment=SentimentEnum.NEGATIVE,
+        sentiment_score=-0.4,
+        existing_guidelines=existing_guidelines,
+    )
+
+
+@pytest.mark.parametrize("error", [Exception("API Error"), TimeoutError()], ids=["generic_exception", "timeout"])
+async def test_run_reflection_returns_none_on_failure(monkeypatch, error):
+    monkeypatch.setattr(reflection_agent, "run", AsyncMock(side_effect=error))
+
+    assert await _run_reflection([]) is None
+
+
+async def test_run_reflection_assembles_result_with_separate_usages(monkeypatch):
+    candidate = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
+    reflection_result = MagicMock()
+    reflection_result.output = ReflectionResult(guidelines=[candidate])
+    reflection_result.usage.return_value = RunUsage(input_tokens=500, output_tokens=120)
+    monkeypatch.setattr(reflection_agent, "run", AsyncMock(return_value=reflection_result))
+
+    dedup_result = MagicMock()
+    dedup_result.output = DedupVerdict(duplicate_of=None, reasoning="Новое поведение, в списке нет.")
+    dedup_result.usage.return_value = RunUsage(input_tokens=80, output_tokens=15)
+    monkeypatch.setattr(dedup_agent, "run", AsyncMock(return_value=dedup_result))
+
+    run = await _run_reflection(["Подтверди номер телефона перед завершением"])
+
+    assert run is not None
+    assert run.output.guidelines == [candidate]
+    # Reflection and dedup usage stay separate so each is billed under its own category.
+    assert run.reflection_usage.input_tokens == 500
+    assert run.dedup_usage.input_tokens == 80
+
+
+async def test_run_reflection_skips_dedup_without_existing_guidelines(monkeypatch):
+    candidate = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
+    reflection_result = MagicMock()
+    reflection_result.output = ReflectionResult(guidelines=[candidate])
+    reflection_result.usage.return_value = RunUsage(input_tokens=500, output_tokens=120)
+    monkeypatch.setattr(reflection_agent, "run", AsyncMock(return_value=reflection_result))
+
+    dedup_spy = AsyncMock()
+    monkeypatch.setattr(dedup_agent, "run", dedup_spy)
+
+    run = await _run_reflection([])
+
+    assert run is not None
+    assert run.output.guidelines == [candidate]
+    assert run.dedup_usage is None
+    dedup_spy.assert_not_awaited()

@@ -43,6 +43,7 @@ async def test_send_email_success(to, reply_to, expected_recipients, expected_re
     ):
         mock_config.EMAIL_ENABLED = True
         mock_config.UNIONE_API_KEY = "test_key"
+        mock_config.EMAIL_HELLO = "hello@alloya.ru"
         mock_client = AsyncMock()
         mock_client.post = mock_post
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)

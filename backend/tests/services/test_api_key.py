@@ -137,7 +137,7 @@ async def test_list_api_keys(db_session, redis_client, test_user):
     for i in range(5):
         await api_key_service.create_api_key(test_user.workspace_id, f"Key {i}")
 
-    keys, total = await api_key_service.list_api_keys(test_user.workspace_id)
+    keys, total = await api_key_service.list_api_keys(test_user.workspace_id, page=1, page_size=10)
 
     assert total == 5
     assert len(keys) == 5
@@ -160,7 +160,7 @@ async def test_list_api_keys_only_active(db_session, redis_client, test_user):
     key2, _ = await api_key_service.create_api_key(test_user.workspace_id, "Deactivated")
     await api_key_service.deactivate_api_key(key2.id, test_user.workspace_id)
 
-    keys, total = await api_key_service.list_api_keys(test_user.workspace_id)
+    keys, total = await api_key_service.list_api_keys(test_user.workspace_id, page=1, page_size=10)
 
     assert total == 1
     assert keys[0].id == key1.id
@@ -172,7 +172,7 @@ async def test_list_api_keys_user_isolation(db_session, redis_client, test_user,
     await api_key_service.create_api_key(test_user.workspace_id, "My Key")
     await api_key_service.create_api_key(other_user.workspace_id, "Other's Key")
 
-    keys, total = await api_key_service.list_api_keys(test_user.workspace_id)
+    keys, total = await api_key_service.list_api_keys(test_user.workspace_id, page=1, page_size=10)
 
     assert total == 1
     assert keys[0].name == "My Key"

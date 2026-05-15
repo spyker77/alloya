@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 
 def utcnow() -> datetime:
@@ -7,6 +7,10 @@ def utcnow() -> datetime:
 
 def utcnow_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def iso_date(d: date) -> str:
+    return d.isoformat()
 
 
 def from_iso(value: str) -> datetime:

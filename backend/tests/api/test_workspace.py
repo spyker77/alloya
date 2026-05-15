@@ -177,52 +177,22 @@ async def test_remove_member_cannot_remove_only_owner(
 
 
 async def test_remove_member_last_owner_forbidden(test_client, create_test_user, db_session):
-    # Create workspace with two owners.
-    owner1 = await create_test_user()
-    owner2 = await create_test_user()
-    owner2.workspace_id = owner1.workspace_id
-    owner2.workspace_role = WorkspaceRoleEnum.OWNER
-    await db_session.commit()
-
-    # Owner1 removes owner2 - now only owner1 remains.
-    token1 = create_access_token(owner1.id)
-    headers1 = {"Authorization": f"Bearer {token1}"}
-
-    response = await test_client.delete(f"/workspace/members/{owner2.id}", headers=headers1)
-    assert response.status_code == 204
-
-    # Add owner2 back as an owner to test from their perspective.
-    owner2.workspace_id = owner1.workspace_id
-    owner2.workspace_role = WorkspaceRoleEnum.OWNER
-    await db_session.commit()
-
-    # First, owner2 removes themself, leaving only owner1.
-    # Actually, let's set up a cleaner scenario.
-    # Create a fresh workspace with just one owner, then try to remove them.
     solo_owner = await create_test_user()
     member = await create_test_user()
     member.workspace_id = solo_owner.workspace_id
     member.workspace_role = WorkspaceRoleEnum.MEMBER
     await db_session.commit()
 
-    # Solo owner tries to remove themselves via the remove_member endpoint.
-    # But the endpoint prevents removing yourself, so let's add a second owner.
-    co_owner = await create_test_user()
-    co_owner.workspace_id = solo_owner.workspace_id
-    co_owner.workspace_role = WorkspaceRoleEnum.OWNER
-    await db_session.commit()
+    headers = {"Authorization": f"Bearer {create_access_token(solo_owner.id)}"}
 
-    # co_owner tries to remove solo_owner.
-    co_owner_token = create_access_token(co_owner.id)
-    co_owner_headers = {"Authorization": f"Bearer {co_owner_token}"}
+    # The last owner cannot be removed — request is rejected.
+    response = await test_client.delete(f"/workspace/members/{solo_owner.id}", headers=headers)
+    assert response.status_code in (400, 409)
 
-    # First remove member - should work.
-    response = await test_client.delete(f"/workspace/members/{member.id}", headers=co_owner_headers)
-    assert response.status_code == 204
-
-    # Now there are only 2 owners. Either can remove the other.
-    response = await test_client.delete(f"/workspace/members/{solo_owner.id}", headers=co_owner_headers)
-    assert response.status_code == 204
+    # The owner is still attached to the workspace.
+    await db_session.refresh(solo_owner)
+    assert solo_owner.workspace_id == member.workspace_id
+    assert solo_owner.workspace_role == WorkspaceRoleEnum.OWNER
 
 
 async def test_create_invite(test_client, auth_headers):
@@ -440,9 +410,9 @@ async def test_transfer_then_delete_flow(test_client, auth_headers, test_user, c
 
 
 _VALID_LLC_PAYLOAD = {
-    "legal_form": "llc",
+    "legal_form": "ru_llc",
     "entity_name": "ООО «Ромашка»",
-    "inn": "7707083893",
+    "tax_id": "7707083893",
     "kpp": "770701001",
     "ogrn": "1027700132195",
     "legal_address": "г. Москва, ул. Тверская, д. 1",
@@ -452,9 +422,9 @@ _VALID_LLC_PAYLOAD = {
 }
 
 _VALID_IP_PAYLOAD = {
-    "legal_form": "ip",
+    "legal_form": "ru_ip",
     "entity_name": "ИП Иванов Иван Иванович",
-    "inn": "500100732259",
+    "tax_id": "500100732259",
     "kpp": None,
     "ogrn": "304500116000157",
     "legal_address": "г. Москва, ул. Ленина, д. 1",
@@ -491,9 +461,9 @@ async def test_upsert_legal_entity_profile_create_yul(test_client, auth_headers)
 
     assert response.status_code == 200
     data = response.json()
-    assert data["legal_form"] == "llc"
+    assert data["legal_form"] == "ru_llc"
     assert data["entity_name"] == "ООО «Ромашка»"
-    assert data["inn"] == "7707083893"
+    assert data["tax_id"] == "7707083893"
     assert data["kpp"] == "770701001"
     assert data["ogrn"] == "1027700132195"
     assert data["status"] == LegalEntityProfileStatusEnum.DRAFT.value
@@ -508,8 +478,8 @@ async def test_upsert_legal_entity_profile_create_ip(test_client, auth_headers):
 
     assert response.status_code == 200
     data = response.json()
-    assert data["legal_form"] == "ip"
-    assert data["inn"] == "500100732259"
+    assert data["legal_form"] == "ru_ip"
+    assert data["tax_id"] == "500100732259"
     assert data["kpp"] is None
 
 
@@ -559,8 +529,8 @@ async def test_upsert_legal_entity_profile_requires_owner(test_client, create_te
     assert response.status_code == 403
 
 
-async def test_upsert_legal_entity_profile_rejects_invalid_inn(test_client, auth_headers):
-    bad_payload = {**_VALID_LLC_PAYLOAD, "inn": "123"}
+async def test_upsert_legal_entity_profile_rejects_invalid_tax_id(test_client, auth_headers):
+    bad_payload = {**_VALID_LLC_PAYLOAD, "tax_id": "123"}
     response = await test_client.patch(
         "/workspace/legal-entity-profile",
         json=bad_payload,
@@ -570,10 +540,10 @@ async def test_upsert_legal_entity_profile_rejects_invalid_inn(test_client, auth
     assert response.status_code == 422
     body = response.json()
     # Backend wraps validation errors; the message must surface the Russian
-    # copy so the frontend can render it inline next to the ИНН field.
+    # copy so the frontend can render it inline next to the tax-id field.
     payload = body.get("error") or body
     flattened = str(payload)
-    assert "ИНН для ЮЛ должен содержать ровно 10 цифр" in flattened
+    assert "Налоговый ID должен содержать ровно 10 цифр" in flattened
 
 
 async def test_upsert_legal_entity_profile_rejects_kpp_for_ip(test_client, auth_headers):
@@ -586,7 +556,26 @@ async def test_upsert_legal_entity_profile_rejects_kpp_for_ip(test_client, auth_
 
     assert response.status_code == 422
     payload = response.json().get("error") or response.json()
-    assert "У ИП нет КПП" in str(payload)
+    assert "КПП применим только для российских юридических лиц" in str(payload)
+
+
+async def test_upsert_legal_entity_profile_rejects_country_mismatch(test_client, auth_headers):
+    # test_user's workspace defaults to RU; a BY form must be rejected with 400.
+    bad_payload = {
+        "legal_form": "by_llc",
+        "entity_name": "ООО Ромашка",
+        "tax_id": "123456789",
+        "legal_address": "г. Минск, пр. Незалежнасцi, д. 1",
+        "contact_email": "billing@romashka.by",
+    }
+    response = await test_client.patch(
+        "/workspace/legal-entity-profile",
+        json=bad_payload,
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 400
+    assert "не соответствует стране" in str(response.json())
 
 
 async def test_request_invoice_without_profile_is_blocked(test_client, auth_headers):
@@ -618,7 +607,7 @@ async def test_request_invoice_queues_ops_notification(test_client, auth_headers
         mock_task.kiq.assert_called_once()
         call_kwargs = mock_task.kiq.call_args.kwargs
         assert call_kwargs["entity_name"] == "ООО «Ромашка»"
-        assert call_kwargs["inn"] == "7707083893"
+        assert call_kwargs["tax_id"] == "7707083893"
         assert call_kwargs["contact_email"] == "billing@romashka.ru"
 
 

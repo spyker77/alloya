@@ -8,7 +8,6 @@ from src.schemas.billing import (
     AutoReloadUpdateRequest,
     BillingOverviewResponse,
     BillingPlanResponse,
-    CancelSubscriptionRequest,
     ChangePlanRequest,
     ChangePlanResponse,
     CheckoutResponse,
@@ -35,10 +34,7 @@ async def list_plans(payment_service: PaymentSvc) -> list[BillingPlanResponse]:
 
 
 @router.get("/overview")
-async def get_billing_overview(
-    user: WorkspaceOwner,
-    payment_service: PaymentSvc,
-) -> BillingOverviewResponse:
+async def get_billing_overview(user: WorkspaceOwner, payment_service: PaymentSvc) -> BillingOverviewResponse:
     """
     Возвращает сводную информацию по биллингу рабочего пространства: подписка,
     сохранённые карты, последние платежи, триал, использование и списания за
@@ -72,10 +68,7 @@ async def get_workspace_trial(user: WorkspaceUser) -> TrialSummaryResponse | Non
 
 
 @router.get("/subscription")
-async def get_subscription(
-    user: WorkspaceUser,
-    payment_service: PaymentSvc,
-) -> SubscriptionWithPlanResponse | None:
+async def get_subscription(user: WorkspaceUser, payment_service: PaymentSvc) -> SubscriptionWithPlanResponse | None:
     """Возвращает текущую подписку рабочего пространства. `null`, если пользователь ещё не оплачивал."""
     return await payment_service.get_subscription(user.workspace_id)
 
@@ -173,46 +166,28 @@ async def set_spend_cap(
 
 
 @router.post("/cancel")
-async def cancel_subscription(
-    data: CancelSubscriptionRequest,
-    user: WorkspaceOwner,
-    payment_service: PaymentSvc,
-) -> SubscriptionWithPlanResponse:
-    """
-    Отменяет активную подписку. Флаг `immediate` управляет моментом отмены:
-    по умолчанию подписка действует до конца оплаченного периода, с флагом —
-    отменяется немедленно без возврата средств.
-    """
-    subscription = await payment_service.cancel_subscription(user.workspace_id, immediate=data.immediate)
+async def cancel_subscription(user: WorkspaceOwner, payment_service: PaymentSvc) -> SubscriptionWithPlanResponse:
+    """Отменяет активную подписку. Подписка действует до конца оплаченного периода."""
+    subscription = await payment_service.cancel_subscription(user.workspace_id)
     if not subscription:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Активная подписка не найдена")
     return subscription
 
 
 @router.get("/payments")
-async def list_payments(
-    user: WorkspaceUser,
-    payment_service: PaymentSvc,
-) -> list[PaymentResponse]:
+async def list_payments(user: WorkspaceUser, payment_service: PaymentSvc) -> list[PaymentResponse]:
     """Возвращает историю платежей рабочего пространства (подписки и пополнения) в обратном хронологическом порядке."""
     return await payment_service.list_payments(user.workspace_id)
 
 
 @router.get("/payment-methods")
-async def list_payment_methods(
-    user: WorkspaceUser,
-    payment_service: PaymentSvc,
-) -> list[PaymentMethodResponse]:
+async def list_payment_methods(user: WorkspaceUser, payment_service: PaymentSvc) -> list[PaymentMethodResponse]:
     """Возвращает сохранённые способы оплаты (карты) с маскированными данными. Полный номер карты не хранится."""
     return await payment_service.list_payment_methods(user.workspace_id)
 
 
 @router.delete("/payment-methods/{method_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_payment_method(
-    method_id: UUID,
-    user: WorkspaceOwner,
-    payment_service: PaymentSvc,
-):
+async def delete_payment_method(method_id: UUID, user: WorkspaceOwner, payment_service: PaymentSvc):
     """Удаляет сохранённую карту. Перед удалением отключите автопополнение на этой карте — иначе запрос будет отклонён."""
     try:
         success = await payment_service.delete_payment_method(user.workspace_id, method_id)
@@ -220,6 +195,20 @@ async def delete_payment_method(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     if not success:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Способ оплаты не найден")
+
+
+@router.patch("/payment-methods/{method_id}/set-default")
+async def set_default_payment_method(
+    method_id: UUID,
+    user: WorkspaceOwner,
+    payment_service: PaymentSvc,
+) -> PaymentMethodResponse:
+    """Делает указанную карту способом оплаты по умолчанию. В рамках одного провайдера может быть только одна карта по умолчанию."""
+    try:
+        method = await payment_service.set_default_payment_method(user.workspace_id, method_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    return method
 
 
 @router.post("/change-plan")
@@ -255,11 +244,7 @@ async def get_invoices(
 
 
 @router.get("/invoices/{invoice_id}")
-async def get_invoice(
-    invoice_id: UUID,
-    user: WorkspaceUser,
-    invoice_service: InvoiceSvc,
-) -> InvoiceResponse:
+async def get_invoice(invoice_id: UUID, user: WorkspaceUser, invoice_service: InvoiceSvc) -> InvoiceResponse:
     """Возвращает полную информацию по счёту: позиции, суммы, статус оплаты, связанные платежи."""
     invoice = await invoice_service.get_invoice_by_id(invoice_id, user.workspace_id)
     if not invoice:

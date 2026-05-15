@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import Enum, Float, ForeignKey, String
+from sqlalchemy import BigInteger, Enum, ForeignKey, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -14,7 +14,7 @@ class CostEvent(AbstractBase):
     __tablename__ = "cost_events"
 
     category: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
-    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[CurrencyEnum] = mapped_column(
         Enum(CurrencyEnum, native_enum=False, length=64),
         nullable=False,

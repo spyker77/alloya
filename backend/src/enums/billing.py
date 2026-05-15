@@ -29,20 +29,44 @@ class PaymentStatusEnum(StrEnum):
     PENDING = "pending"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
-    REFUNDED = "refunded"
 
 
 class PaymentProviderEnum(StrEnum):
     CLOUDPAYMENTS = "cloudpayments"
     BEPAID = "bepaid"
     BANK_TRANSFER = "bank_transfer"
+    TBANK_BUSINESS = "tbank_business"
+    TOCHKA_BUSINESS = "tochka_business"
+
+
+class PaymentChannelEnum(StrEnum):
+    INVOICE = "invoice"
+    SBP_B2B = "sbp_b2b"
+    WIRE = "wire"
 
 
 class LegalFormEnum(StrEnum):
-    LLC = "llc"  # ООО
-    IP = "ip"  # ИП (Индивидуальный предприниматель)
-    JSC = "jsc"  # АО / ПАО
-    NONPROFIT = "nonprofit"  # НКО, фонд, АНО
+    # RU
+    RU_LLC = "ru_llc"  # ООО
+    RU_IP = "ru_ip"  # ИП — индивидуальный предприниматель
+    RU_JSC = "ru_jsc"  # АО / ПАО
+    RU_NONPROFIT = "ru_nonprofit"  # НКО, фонд, АНО
+    # BY — starting set; confirm the full taxonomy with legal before BY launch.
+    BY_LLC = "by_llc"  # ООО
+    BY_IP = "by_ip"  # ИП
+    BY_UNITARY = "by_unitary"  # УП / ЧУП — унитарное предприятие
+    # KZ — starting set; confirm the full taxonomy with legal before KZ launch.
+    KZ_LLP = "kz_llp"  # ТОО — товарищество с ограниченной ответственностью
+    KZ_IP = "kz_ip"  # ИП
+    KZ_JSC = "kz_jsc"  # АО
+
+
+class TaxIdKindEnum(StrEnum):
+    INN_RU_ORG = "inn_ru_org"  # 10 digits — ООО / АО / НКО
+    INN_RU_IP = "inn_ru_ip"  # 12 digits
+    UNP_BY = "unp_by"  # 9 digits
+    BIN_KZ = "bin_kz"  # 12 digits
+    IIN_KZ = "iin_kz"  # 12 digits
 
 
 class LegalEntityProfileStatusEnum(StrEnum):
@@ -65,3 +89,4 @@ class CostCategoryEnum(StrEnum):
     DOCUMENT_EXTRACTION = "document_extraction"
     WEBSITE_CRAWL = "website_crawl"
     SELF_LEARNING = "self_learning"
+    SELF_LEARNING_DEDUP = "self_learning_dedup"

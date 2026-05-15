@@ -501,7 +501,7 @@
 											{#if getStats(assistant.id)}
 												{@const stats = getStats(assistant.id)!}
 												<span class="text-muted-foreground text-xs">
-													{m.common_callsCount({ count: stats.total_calls })}
+													{m.common_calls_count({ count: stats.total_calls })}
 													· {formatCostMinor(stats.total_cost, stats.currency)}
 												</span>
 											{/if}

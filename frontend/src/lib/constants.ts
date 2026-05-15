@@ -11,7 +11,6 @@ import type {
 	KnowledgeDocumentStatusEnum,
 	LanguageEnum as LanguageEnumGen,
 	LegalEntityProfileStatusEnum,
-	LegalFormEnum,
 	PaymentProviderEnum,
 	PaymentStatusEnum,
 	ScheduleTypeEnum,
@@ -187,8 +186,7 @@ export type SubscriptionStatusType = SubscriptionStatusEnum;
 export const PaymentStatus = {
 	PENDING: 'pending',
 	SUCCEEDED: 'succeeded',
-	FAILED: 'failed',
-	REFUNDED: 'refunded'
+	FAILED: 'failed'
 } as const satisfies Record<string, PaymentStatusEnum>;
 
 export type PaymentStatusType = PaymentStatusEnum;
@@ -209,16 +207,6 @@ export const PaymentProvider = {
 } as const satisfies Record<string, PaymentProviderEnum>;
 
 export type PaymentProviderType = PaymentProviderEnum;
-
-// Legal Form — organisational-legal form of a Russian legal entity.
-export const LegalForm = {
-	LLC: 'llc', // ООО
-	IP: 'ip', // ИП (Индивидуальный предприниматель)
-	JSC: 'jsc', // АО / ПАО
-	NONPROFIT: 'nonprofit' // НКО, фонд, АНО
-} as const satisfies Record<string, LegalFormEnum>;
-
-export type LegalFormType = LegalFormEnum;
 
 // Legal Entity Profile Status
 export const LegalEntityProfileStatus = {
@@ -280,8 +268,7 @@ export const StatusBadgeVariant: Record<string, 'default' | 'secondary' | 'outli
 		// Payment statuses
 		[PaymentStatus.PENDING]: 'warning',
 		[PaymentStatus.SUCCEEDED]: 'success',
-		[PaymentStatus.FAILED]: 'error',
-		[PaymentStatus.REFUNDED]: 'outline'
+		[PaymentStatus.FAILED]: 'error'
 	} as const;
 
 // Helper to get badge variant from status (works for both call and campaign)

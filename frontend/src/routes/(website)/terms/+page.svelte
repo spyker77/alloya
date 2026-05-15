@@ -4,20 +4,22 @@
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import LegalDocument from '$lib/components/website/LegalDocument.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
+	import { LEGAL } from '$lib/legal';
+	import { BRAND } from '$lib/identity';
 
 	const termsJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'Service',
-		name: 'Сервис голосового ИИ аллоя',
+		name: `Сервис голосового ИИ ${BRAND.NAME_RU}`,
 		description: m.website_legal_terms_meta_description(),
 		serviceType: 'AI Voice Assistant SaaS',
 		provider: {
 			'@type': 'Organization',
-			name: 'ООО «Аллоя»',
+			name: LEGAL.ENTITY_NAME,
 			url: page.url.origin
 		},
 		areaServed: ['RU'],
-		termsOfService: `${page.url.origin}/terms`,
+		termsOfService: `${page.url.origin}${page.url.pathname}`,
 		audience: { '@type': 'BusinessAudience' }
 	});
 

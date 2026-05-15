@@ -177,7 +177,7 @@ class InvoiceService:
             payment_id=payment_id,
         )
 
-    async def list_invoices(self, workspace_id: UUID, limit: int = 50, offset: int = 0) -> list[Invoice]:
+    async def list_invoices(self, workspace_id: UUID, limit: int, offset: int) -> list[Invoice]:
         result = await self.db.execute(
             select(Invoice)
             .where(Invoice.workspace_id == workspace_id)

@@ -44,11 +44,16 @@
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { Pagination } from '$lib/components/ui/pagination';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
-	import { Upload, BookOpen, FileText, Trash2, Download, Globe, Plus, RotateCcw, ChevronRight } from 'lucide-svelte';
+	import { FileDropZone } from '$lib/components/ui/file-drop-zone';
+	import { BookOpen, FileText, Trash2, Download, Globe, Plus, RotateCcw, ChevronRight } from 'lucide-svelte';
 	import { KnowledgeDocumentStatus, WebsiteSourceStatus } from '$lib/constants';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 
 	let { data } = $props();
+
+	// Mirror the backend upload limits — enforced inline so we fail before the round-trip.
+	const MAX_UPLOAD_FILES = 20;
+	const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
 	type Tab = 'documents' | 'websites';
 	let activeTab = $state<Tab>((page.url.searchParams.get('tab') as Tab) || 'documents');
@@ -68,8 +73,7 @@
 	let error = $state('');
 	let isDeletingDocument = $state<string | null>(null);
 	let showDeleteDocConfirm = $state<string | null>(null);
-	let dragOver = $state(false);
-	let pendingFiles = $state<FileList | null>(null);
+	let pendingFiles = $state<File[] | null>(null);
 
 	// Sorting state
 	type DocSortColumn = 'name' | 'size' | 'status' | 'created';
@@ -155,24 +159,9 @@
 		}
 	});
 
-	function handleFileUpload(files: FileList | null) {
+	function handleFileUpload(files: File[]) {
 		pendingFiles = files;
 		void uploadAction.run();
-	}
-
-	function handleDrop(e: DragEvent) {
-		e.preventDefault();
-		dragOver = false;
-		handleFileUpload(e.dataTransfer?.files ?? null);
-	}
-
-	function handleDragOver(e: DragEvent) {
-		e.preventDefault();
-		dragOver = true;
-	}
-
-	function handleDragLeave() {
-		dragOver = false;
 	}
 
 	async function handleDeleteDocument(docId: string) {
@@ -497,41 +486,22 @@
 			</CardHeader>
 			<CardContent>
 				<!-- Upload Zone -->
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<div
-					class="relative mb-6 cursor-pointer rounded-lg border-2 border-dashed p-12 text-center transition-colors {dragOver
-						? 'border-primary bg-primary/5'
-						: 'border-muted-foreground/25 hover:border-muted-foreground/50'}"
-					ondrop={handleDrop}
-					ondragover={handleDragOver}
-					ondragleave={handleDragLeave}
-				>
-					{#if uploadAction.isLoading}
-						<div class="flex flex-col items-center gap-2">
-							<Spinner size="lg" />
-							<p class="text-muted-foreground">{m.knowledge_uploading()}</p>
-						</div>
-					{:else}
-						<input
-							type="file"
-							accept=".pdf,.docx,.txt,.md"
-							multiple
-							onchange={(e) => handleFileUpload(e.currentTarget.files)}
-							class="absolute inset-0 cursor-pointer opacity-0"
-							aria-label={m.knowledge_dropfileshere()}
-						/>
-						<div class="flex flex-col items-center gap-4">
-							<div class="bg-muted text-muted-foreground flex h-16 w-16 items-center justify-center rounded-lg">
-								<Upload class="h-8 w-8" />
-							</div>
-							<div class="space-y-2">
-								<p class="text-foreground font-medium">{m.knowledge_dropfileshere()}</p>
-								<p class="text-muted-foreground text-sm">{m.knowledge_orclicktobrowse()}</p>
-								<p class="text-muted-foreground text-xs">{m.knowledge_supportedformats()}</p>
-							</div>
-						</div>
-					{/if}
-				</div>
+				<FileDropZone
+					accept=".pdf,.docx,.txt,.md"
+					multiple
+					size="lg"
+					label={m.knowledge_dropfileshere()}
+					hint={m.knowledge_supportedformats()}
+					rejectedText={m.common_unsupported_file_type()}
+					maxFiles={MAX_UPLOAD_FILES}
+					maxFilesText={m.common_max_files_exceeded({ max: MAX_UPLOAD_FILES })}
+					maxSize={MAX_FILE_SIZE}
+					maxSizeText={m.common_file_too_large({ maxMb: 20 })}
+					loading={uploadAction.isLoading}
+					loadingText={m.knowledge_uploading()}
+					onupload={handleFileUpload}
+					class="mb-6"
+				/>
 
 				<!-- Documents List -->
 				{#if docsLoad.isLoading && knowledgeDocs.length === 0}

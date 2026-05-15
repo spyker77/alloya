@@ -66,7 +66,7 @@
 		<!-- Legend -->
 		<div class="mb-6 flex items-center justify-between text-sm">
 			<span class="text-muted-foreground text-xs font-medium tracking-wide">
-				{m.common_callsCount({ count: totalCalls })}
+				{m.common_calls_count({ count: totalCalls })}
 			</span>
 			<div class="flex items-center gap-4">
 				<div class="flex items-center gap-2">
@@ -152,7 +152,7 @@
 								class="glass border-border absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-r border-b"
 							></div>
 							<div class="font-semibold">
-								{m.common_callsCount({ count: day.calls })}
+								{m.common_calls_count({ count: day.calls })}
 							</div>
 							{#if day.completed > 0}
 								<div class="text-success-700 mt-0.5">{day.completed} {m.dashboard_completed().toLowerCase()}</div>

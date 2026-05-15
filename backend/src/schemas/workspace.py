@@ -3,10 +3,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, field_validator
 
-from src.enums.billing import LegalEntityProfileStatusEnum, LegalFormEnum
+from src.enums.billing import BillingIntervalEnum, LegalEntityProfileStatusEnum, LegalFormEnum, TaxIdKindEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
+from src.utils.legal_forms import LEGAL_FORM_COUNTRY, derive_tax_id_kind, is_individual
+from src.utils.tax_id import TAX_ID_DIGIT_LENGTHS, is_valid_tax_id
 
-LEGAL_FORMS_YUL = {LegalFormEnum.LLC, LegalFormEnum.JSC, LegalFormEnum.NONPROFIT}
+INN_PATTERN = r"^\d{10}(\d{2})?$"
 
 
 class WorkspaceResponse(BaseModel):
@@ -68,9 +70,9 @@ class TransferOwnershipRequest(BaseModel):
 class LegalEntityProfileUpsertRequest(BaseModel):
     legal_form: LegalFormEnum
     entity_name: str = Field(..., min_length=1, max_length=500)
-    inn: str = Field(..., min_length=1, max_length=20)
-    kpp: str | None = Field(default=None, max_length=20)
-    ogrn: str | None = Field(default=None, max_length=20)
+    tax_id: str = Field(..., min_length=1, max_length=20)
+    kpp: str | None = Field(default=None, max_length=32)  # RU orgs only; length enforced post-strip
+    ogrn: str | None = Field(default=None, max_length=32)  # RU only; length enforced post-strip
     legal_address: str = Field(..., min_length=1)
     contact_email: EmailStr
     contact_name: str | None = Field(default=None, max_length=255)
@@ -81,17 +83,16 @@ class LegalEntityProfileUpsertRequest(BaseModel):
     def _strip(cls, v: str) -> str:
         return v.strip()
 
-    @field_validator("inn", mode="after")
+    @field_validator("tax_id", mode="after")
     @classmethod
-    def _validate_inn(cls, v: str, info: ValidationInfo) -> str:
+    def _validate_tax_id(cls, v: str, info: ValidationInfo) -> str:
         stripped = v.strip()
-        if not stripped.isdigit():
-            raise ValueError("ИНН должен содержать только цифры")
         legal_form = info.data.get("legal_form")
-        if legal_form in LEGAL_FORMS_YUL and len(stripped) != 10:
-            raise ValueError("ИНН для ЮЛ должен содержать ровно 10 цифр")
-        if legal_form == LegalFormEnum.IP and len(stripped) != 12:
-            raise ValueError("ИНН для ИП должен содержать ровно 12 цифр")
+        if legal_form is None:
+            return stripped  # legal_form failed its own validation — surface that error instead
+        kind = derive_tax_id_kind(LEGAL_FORM_COUNTRY[legal_form], legal_form)
+        if not is_valid_tax_id(stripped, kind):
+            raise ValueError(f"Налоговый ID должен содержать ровно {TAX_ID_DIGIT_LENGTHS[kind]} цифр")
         return stripped
 
     @field_validator("kpp", mode="after")
@@ -99,32 +100,39 @@ class LegalEntityProfileUpsertRequest(BaseModel):
     def _validate_kpp(cls, v: str | None, info: ValidationInfo) -> str | None:
         stripped = v.strip() if v else ""
         legal_form = info.data.get("legal_form")
-        if legal_form in LEGAL_FORMS_YUL:
-            if not stripped:
-                raise ValueError("КПП обязателен для ЮЛ")
-            if not stripped.isdigit():
-                raise ValueError("КПП должен содержать только цифры")
-            if len(stripped) != 9:
-                raise ValueError("КПП должен содержать ровно 9 цифр")
-            return stripped
-        # ИП: КПП must be absent
-        if stripped:
-            raise ValueError("У ИП нет КПП — оставьте поле пустым")
-        return None
+        if legal_form is None:
+            return stripped or None
+        # KPP exists only for RU organisations.
+        if LEGAL_FORM_COUNTRY[legal_form] != CountryCodeEnum.RU or is_individual(legal_form):
+            if stripped:
+                raise ValueError("КПП применим только для российских юридических лиц")
+            return None
+        if not stripped:
+            raise ValueError("КПП обязателен для российского юридического лица")
+        if not (stripped.isdigit() and len(stripped) == 9):
+            raise ValueError("КПП должен содержать ровно 9 цифр")
+        return stripped
 
     @field_validator("ogrn", mode="after")
     @classmethod
     def _validate_ogrn(cls, v: str | None, info: ValidationInfo) -> str | None:
         stripped = v.strip() if v else ""
-        if not stripped:
+        legal_form = info.data.get("legal_form")
+        if legal_form is None:
+            return stripped or None
+        # ОГРН/ОГРНИП exists only in the RU registry.
+        if LEGAL_FORM_COUNTRY[legal_form] != CountryCodeEnum.RU:
+            if stripped:
+                raise ValueError("ОГРН применим только для РФ")
             return None
+        if not stripped:
+            return None  # optional even for RU
         if not stripped.isdigit():
             raise ValueError("ОГРН должен содержать только цифры")
-        legal_form = info.data.get("legal_form")
-        if legal_form in LEGAL_FORMS_YUL and len(stripped) != 13:
-            raise ValueError("ОГРН для ЮЛ должен содержать ровно 13 цифр")
-        if legal_form == LegalFormEnum.IP and len(stripped) != 15:
-            raise ValueError("ОГРНИП должен содержать ровно 15 цифр")
+        expected = 15 if is_individual(legal_form) else 13
+        if len(stripped) != expected:
+            label = "ОГРНИП" if is_individual(legal_form) else "ОГРН"
+            raise ValueError(f"{label} должен содержать ровно {expected} цифр")
         return stripped
 
 
@@ -134,7 +142,8 @@ class LegalEntityProfileResponse(BaseModel):
     id: UUID
     legal_form: LegalFormEnum
     entity_name: str
-    inn: str
+    tax_id: str
+    tax_id_kind: TaxIdKindEnum
     kpp: str | None
     ogrn: str | None
     legal_address: str
@@ -145,5 +154,40 @@ class LegalEntityProfileResponse(BaseModel):
     invoice_requested_at: datetime | None
     invoice_number: str | None
     invoiced_at: datetime | None
+    invoice_pdf_url: str | None = None
+    invoice_cabinet_url: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class RequestInvoiceRequest(BaseModel):
+    plan_id: UUID | None = None
+    billing_interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY
+
+
+class SbpPaymentRequest(BaseModel):
+    plan_id: UUID
+    billing_interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY
+
+
+class SbpPaymentResponse(BaseModel):
+    payment_id: UUID
+    qr_id: str
+    deeplink: str
+    amount: int
+    expires_in_seconds: int = 86400
+
+
+class LegalEntityLookupRequest(BaseModel):
+    inn: str = Field(..., min_length=10, max_length=12, pattern=INN_PATTERN)
+
+
+class LegalEntityLookupResponse(BaseModel):
+    found: bool
+    legal_form: LegalFormEnum | None = None
+    entity_name: str | None = None
+    tax_id: str | None = None
+    kpp: str | None = None
+    ogrn: str | None = None
+    legal_address: str | None = None
+    state_status: str | None = None

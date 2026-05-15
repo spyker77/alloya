@@ -12,14 +12,14 @@ function assertAllFourFormsDistinct(fn: (p: { count: number }) => string) {
 }
 
 describe('plural messages — "teen trap" boundaries', () => {
-	it('common_callsCount: 1/11/21 pick correct forms (not just trailing digit)', () => {
-		expect(m.common_callsCount({ count: 1 })).toBe('1 звонок');
-		expect(m.common_callsCount({ count: 11 })).toBe('11 звонков'); // many, not one
-		expect(m.common_callsCount({ count: 21 })).toBe('21 звонок'); // one, not many
-		expect(m.common_callsCount({ count: 2 })).toBe('2 звонка');
-		expect(m.common_callsCount({ count: 12 })).toBe('12 звонков'); // many, not few
-		expect(m.common_callsCount({ count: 22 })).toBe('22 звонка'); // few
-		expect(m.common_callsCount({ count: 5 })).toBe('5 звонков');
+	it('common_calls_count: 1/11/21 pick correct forms (not just trailing digit)', () => {
+		expect(m.common_calls_count({ count: 1 })).toBe('1 звонок');
+		expect(m.common_calls_count({ count: 11 })).toBe('11 звонков'); // many, not one
+		expect(m.common_calls_count({ count: 21 })).toBe('21 звонок'); // one, not many
+		expect(m.common_calls_count({ count: 2 })).toBe('2 звонка');
+		expect(m.common_calls_count({ count: 12 })).toBe('12 звонков'); // many, not few
+		expect(m.common_calls_count({ count: 22 })).toBe('22 звонка'); // few
+		expect(m.common_calls_count({ count: 5 })).toBe('5 звонков');
 	});
 
 	it('campaigns_form_contactsloaded: past-tense agreement', () => {
@@ -30,16 +30,16 @@ describe('plural messages — "teen trap" boundaries', () => {
 		expect(m.campaigns_form_contactsloaded({ count: 21 })).toBe('21 контакт загружен');
 	});
 
-	it('dashboard_completedCount / dashboard_errorCount / dashboard_failedcalls / dashboard_sentimentanalyzed', () => {
-		expect(m.dashboard_completedCount({ count: 1 })).toBe('1 завершён');
-		expect(m.dashboard_completedCount({ count: 2 })).toBe('2 завершено');
-		expect(m.dashboard_completedCount({ count: 5 })).toBe('5 завершено');
+	it('dashboard_completed_count / dashboard_error_count / dashboard_failedcalls / dashboard_sentimentanalyzed', () => {
+		expect(m.dashboard_completed_count({ count: 1 })).toBe('1 завершён');
+		expect(m.dashboard_completed_count({ count: 2 })).toBe('2 завершено');
+		expect(m.dashboard_completed_count({ count: 5 })).toBe('5 завершено');
 
-		expect(m.dashboard_errorCount({ count: 1 })).toBe('1 ошибка');
-		expect(m.dashboard_errorCount({ count: 2 })).toBe('2 ошибки');
-		expect(m.dashboard_errorCount({ count: 5 })).toBe('5 ошибок');
-		expect(m.dashboard_errorCount({ count: 11 })).toBe('11 ошибок');
-		expect(m.dashboard_errorCount({ count: 21 })).toBe('21 ошибка');
+		expect(m.dashboard_error_count({ count: 1 })).toBe('1 ошибка');
+		expect(m.dashboard_error_count({ count: 2 })).toBe('2 ошибки');
+		expect(m.dashboard_error_count({ count: 5 })).toBe('5 ошибок');
+		expect(m.dashboard_error_count({ count: 11 })).toBe('11 ошибок');
+		expect(m.dashboard_error_count({ count: 21 })).toBe('21 ошибка');
 
 		expect(m.dashboard_failedcalls({ count: 1 })).toBe('1 неуспешный звонок');
 		expect(m.dashboard_failedcalls({ count: 2 })).toBe('2 неуспешных звонка');
@@ -68,10 +68,10 @@ describe('plural messages — "teen trap" boundaries', () => {
 describe('plural messages — all four forms are distinct where grammar demands', () => {
 	// Catches the regression "someone copy-pasted the same form into two categories".
 	const pluralMessages: Array<[string, (p: { count: number }) => string]> = [
-		['common_callsCount', m.common_callsCount],
+		['common_calls_count', m.common_calls_count],
 		['campaigns_form_contactsloaded', m.campaigns_form_contactsloaded],
-		['dashboard_completedCount', m.dashboard_completedCount],
-		['dashboard_errorCount', m.dashboard_errorCount],
+		['dashboard_completed_count', m.dashboard_completed_count],
+		['dashboard_error_count', m.dashboard_error_count],
 		['dashboard_failedcalls', m.dashboard_failedcalls],
 		['dashboard_sentimentanalyzed', m.dashboard_sentimentanalyzed],
 		['settings_teammembersdesc', m.settings_teammembersdesc]

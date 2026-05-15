@@ -1,4 +1,6 @@
 import logging
+from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 from fastapi import Depends
@@ -10,26 +12,33 @@ from src.config import CONFIG
 from src.enums.billing import (
     BillingIntervalEnum,
     LegalEntityProfileStatusEnum,
+    PaymentChannelEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import get_db
-from src.infrastructure.payments import WebhookEvent, WebhookEventType, create_payment_provider
+from src.infrastructure.payments.base import WIRE_PROVIDERS, WebhookEvent, WebhookEventType
+from src.infrastructure.payments.factory import create_payment_provider
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentMethod, Subscription
 from src.models.workspace import Workspace
 from src.schemas.billing import ChangePlanResponse, CheckoutResponse, InvoiceResponse, SubscriptionResponse
+from src.schemas.workspace import LegalEntityProfileResponse
+from src.services.billing import on_wallet_credited
 from src.services.invoice import InvoiceService
-from src.services.subscription_renewal import get_workspace_owner_email
-from src.taskiq.tasks.billing import release_workspace_phones_task, revive_workspace_suspended_phones_task
-from src.utils.billing_dates import next_billing_date, prorate_amount
+from src.services.workspace import get_workspace_owner_email
+from src.utils.billing_dates import generate_order_ref, next_billing_date, prorate_amount
+from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-TOPUP_MIN_KOPECKS = 10_000  # 100 ₽ — guardrail against accidental tiny topups
+TOPUP_MIN_KOPECKS = 10_000  # 100 ₽
+WIRE_INVOICE_DEBOUNCE = timedelta(hours=1)
+CHECKOUT_DEBOUNCE = timedelta(minutes=5)
+AUTO_RELOAD_DEBOUNCE = timedelta(minutes=2)
 
 
 class PaymentService:
@@ -66,7 +75,7 @@ class PaymentService:
         customer_email: str,
         success_url: str,
         fail_url: str,
-        billing_interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY,
+        billing_interval: BillingIntervalEnum,
     ) -> CheckoutResponse:
         # TRIALING → ACTIVE converts in place.
         plan = await self.get_plan_by_id(plan_id)
@@ -76,16 +85,40 @@ class PaymentService:
         if not plan.is_active:
             raise ValueError("План недоступен")
 
-        # Row lock serialises checkout — prevents double-click → two widgets / two charges.
+        price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
+        if price <= 0:
+            raise ValueError("Нельзя оформить оплату бесплатного плана")
+
+        now = utcnow()
+
         await self.db.execute(select(Workspace).where(Workspace.id == workspace_id).with_for_update())
 
         existing_sub = await self.get_subscription(workspace_id)
         if existing_sub and existing_sub.status == SubscriptionStatusEnum.ACTIVE:
             raise ValueError("У рабочего пространства уже есть активная подписка. Используйте смену плана.")
 
-        price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
-        if price <= 0:
-            raise ValueError("Нельзя оформить оплату бесплатного плана")
+        existing = await self.db.execute(
+            select(Payment)
+            .where(
+                Payment.workspace_id == workspace_id,
+                Payment.payment_provider == payment_provider,
+                Payment.plan_id == plan_id,
+                Payment.status == PaymentStatusEnum.PENDING,
+                Payment.created_at >= now - CHECKOUT_DEBOUNCE,
+            )
+            .order_by(Payment.created_at.desc())
+            .limit(1)
+        )
+        existing_payment = existing.scalar_one_or_none()
+        if existing_payment is not None and existing_payment.provider_data:
+            logger.info(
+                f"Checkout debounce: returning in-flight Payment {existing_payment.id} for workspace {workspace_id}"
+            )
+            return CheckoutResponse(
+                checkout_token=existing_payment.provider_data.get("checkout_token"),
+                redirect_url=existing_payment.provider_data.get("redirect_url"),
+                payment_id=existing_payment.id,
+            )
 
         payment = Payment(
             workspace_id=workspace_id,
@@ -99,15 +132,16 @@ class PaymentService:
         )
         self.db.add(payment)
         await self.db.flush()
+        payment_id = payment.id
+        await self.db.commit()
 
         provider = create_payment_provider(payment_provider)
         domain = CONFIG.DOMAIN or "localhost"
         notification_url = f"https://{domain}/api/webhook/payment/{payment_provider.value}"
-
         result = await provider.create_checkout(
             amount=price,
             currency=plan.currency.value,
-            order_id=str(payment.id),
+            order_id=str(payment_id),
             description=f"Alloya — {plan.name}",
             customer_email=customer_email,
             success_url=success_url,
@@ -116,24 +150,302 @@ class PaymentService:
             metadata={
                 "workspace_id": str(workspace_id),
                 "plan_id": str(plan_id),
-                "payment_id": str(payment.id),
+                "payment_id": str(payment_id),
                 "billing_interval": billing_interval.value,
             },
         )
 
+        payment = (
+            await self.db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())
+        ).scalar_one()
+
         if not result.success:
             payment.status = PaymentStatusEnum.FAILED
+            payment.provider_data = {**(payment.provider_data or {}), "error": result.error}
             await self.db.commit()
             raise ValueError(f"Не удалось создать платёж: {result.error}")
 
         payment.provider_transaction_id = result.provider_payment_id
+        payment.provider_data = {
+            "checkout_token": result.checkout_token,
+            "redirect_url": result.redirect_url,
+        }
         await self.db.commit()
 
         return CheckoutResponse(
             checkout_token=result.checkout_token,
             redirect_url=result.redirect_url,
-            payment_id=payment.id,
+            payment_id=payment_id,
         )
+
+    async def get_pending_wire_invoice_metadata(self, workspace_id: UUID) -> dict[str, Any] | None:
+        result = await self.db.execute(
+            select(Payment)
+            .where(
+                Payment.workspace_id == workspace_id,
+                Payment.payment_provider.in_(WIRE_PROVIDERS),
+                Payment.status == PaymentStatusEnum.PENDING,
+            )
+            .order_by(Payment.created_at.desc())
+            .limit(1)
+        )
+        payment = result.scalar_one_or_none()
+        return payment.provider_data if payment and payment.provider_data else None
+
+    async def build_legal_entity_profile_response(self, profile: LegalEntityProfile) -> LegalEntityProfileResponse:
+        response = LegalEntityProfileResponse.model_validate(profile)
+        if profile.status != LegalEntityProfileStatusEnum.INVOICED:
+            return response
+        metadata = await self.get_pending_wire_invoice_metadata(profile.workspace_id)
+        if not metadata:
+            return response
+        return response.model_copy(
+            update={
+                "invoice_pdf_url": metadata.get("pdf_url"),
+                "invoice_cabinet_url": metadata.get("incoming_invoice_url"),
+            }
+        )
+
+    async def create_invoice_for_subscription(
+        self,
+        workspace_id: UUID,
+        plan_id: UUID,
+        billing_interval: BillingIntervalEnum,
+        is_renewal: bool,
+        subscription_id: UUID | None,
+    ) -> Payment:
+        wire_provider = CONFIG.PRIMARY_WIRE_PROVIDER
+        if wire_provider not in WIRE_PROVIDERS:
+            raise ValueError(f"PRIMARY_WIRE_PROVIDER must be a wire rail, got {wire_provider}")
+
+        plan = await self.get_plan_by_id(plan_id)
+        if not plan or not plan.is_active:
+            raise ValueError("План не найден или недоступен")
+        if plan.currency != CurrencyEnum.RUB:
+            raise ValueError("Безналичная оплата доступна только для тарифов в рублях")
+
+        price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
+        if price <= 0:
+            raise ValueError("Нельзя выставить счёт на бесплатный план")
+
+        now = utcnow()
+
+        await self.db.execute(select(Workspace).where(Workspace.id == workspace_id).with_for_update())
+
+        existing_sub = await self.get_subscription(workspace_id)
+        if not is_renewal and existing_sub and existing_sub.status == SubscriptionStatusEnum.ACTIVE:
+            raise ValueError("У рабочего пространства уже есть активная подписка. Используйте смену плана.")
+
+        profile_result = await self.db.execute(
+            select(LegalEntityProfile).where(LegalEntityProfile.workspace_id == workspace_id).with_for_update()
+        )
+        profile = profile_result.scalar_one_or_none()
+        if profile is None:
+            raise ValueError("Перед запросом счёта заполните реквизиты юридического лица")
+        if not profile.entity_name or not profile.tax_id or not profile.contact_email:
+            raise ValueError(
+                "В профиле юр. лица не хватает обязательных полей (название, налоговый ID, email для счёта)"
+            )
+
+        existing = await self.db.execute(
+            select(Payment)
+            .where(
+                Payment.workspace_id == workspace_id,
+                Payment.payment_provider == wire_provider,
+                Payment.status == PaymentStatusEnum.PENDING,
+                Payment.created_at >= now - WIRE_INVOICE_DEBOUNCE,
+            )
+            .order_by(Payment.created_at.desc())
+            .limit(1)
+        )
+        existing_payment = existing.scalar_one_or_none()
+        if existing_payment is not None:
+            logger.info(
+                f"Wire invoice debounce: returning in-flight Payment {existing_payment.id} for workspace {workspace_id}"
+            )
+            return existing_payment
+
+        invoice_number = generate_order_ref(now)
+        # Snapshot payer fields before the commit drops the profile lock.
+        payer_name = profile.entity_name
+        payer_tax_id = profile.tax_id
+        payer_kpp = profile.kpp
+        contact_email = profile.contact_email
+        contact_phone = profile.contact_phone
+
+        payment = Payment(
+            workspace_id=workspace_id,
+            amount=price,
+            currency=plan.currency,
+            status=PaymentStatusEnum.PENDING,
+            payment_provider=wire_provider,
+            description=f"{'Renewal' if is_renewal else 'Subscription'}: {plan.name} ({billing_interval.value})",
+            plan_id=plan_id,
+            billing_interval=billing_interval,
+            subscription_id=subscription_id,
+        )
+        self.db.add(payment)
+        await self.db.flush()
+        payment_id = payment.id
+        await self.db.commit()
+
+        provider = create_payment_provider(wire_provider)
+        invoice_result = await provider.create_invoice(
+            invoice_number=invoice_number,
+            amount=price,
+            currency=plan.currency.value,
+            description=f"Подписка аллоя — {plan.name} ({billing_interval.value})",
+            payer_name=payer_name,
+            payer_tax_id=payer_tax_id,
+            payer_kpp=payer_kpp,
+            contact_email=contact_email,
+            contact_phone=contact_phone,
+            due_date_days=14,
+        )
+
+        payment = (
+            await self.db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())
+        ).scalar_one()
+
+        if not invoice_result.success:
+            payment.status = PaymentStatusEnum.FAILED
+            payment.provider_data = {**(payment.provider_data or {}), "error": invoice_result.error}
+            await self.db.commit()
+            raise ValueError(f"Не удалось выставить счёт: {invoice_result.error}")
+
+        payment.provider_transaction_id = invoice_result.invoice_id
+        payment.provider_data = {
+            "invoice_number": invoice_number,
+            "pdf_url": invoice_result.pdf_url,
+            "incoming_invoice_url": invoice_result.incoming_invoice_url,
+            **(invoice_result.metadata or {}),
+        }
+
+        profile = (
+            await self.db.execute(
+                select(LegalEntityProfile).where(LegalEntityProfile.workspace_id == workspace_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if profile is not None:
+            if profile.status != LegalEntityProfileStatusEnum.PAID:
+                profile.status = LegalEntityProfileStatusEnum.INVOICED
+            profile.invoice_number = invoice_number
+            profile.invoice_requested_at = profile.invoice_requested_at or now
+            profile.invoiced_at = now
+            profile.invoiced_via = wire_provider
+
+        await self.db.commit()
+        logger.info(
+            f"Wire invoice issued: workspace={workspace_id} plan={plan_id} interval={billing_interval.value} "
+            f"provider={wire_provider.value} invoice_number={invoice_number} "
+            f"bank_invoice_id={invoice_result.invoice_id} amount={price}"
+        )
+        return payment
+
+    async def create_sbp_payment_for_subscription(
+        self,
+        workspace_id: UUID,
+        plan_id: UUID,
+        billing_interval: BillingIntervalEnum,
+    ) -> tuple[Payment, str]:
+        wire_provider = CONFIG.PRIMARY_WIRE_PROVIDER
+        if wire_provider not in WIRE_PROVIDERS:
+            raise ValueError(f"PRIMARY_WIRE_PROVIDER must be a wire rail, got {wire_provider}")
+
+        plan = await self.get_plan_by_id(plan_id)
+        if not plan or not plan.is_active:
+            raise ValueError("План не найден или недоступен")
+        if plan.currency != CurrencyEnum.RUB:
+            raise ValueError("Оплата через СБП доступна только для тарифов в рублях")
+
+        price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
+        if price <= 0:
+            raise ValueError("Нельзя выставить счёт на бесплатный план")
+
+        now = utcnow()
+
+        await self.db.execute(select(Workspace).where(Workspace.id == workspace_id).with_for_update())
+
+        existing_sub = await self.get_subscription(workspace_id)
+        if existing_sub and existing_sub.status == SubscriptionStatusEnum.ACTIVE:
+            raise ValueError("У рабочего пространства уже есть активная подписка. Используйте смену плана.")
+
+        existing = await self.db.execute(
+            select(Payment)
+            .where(
+                Payment.workspace_id == workspace_id,
+                Payment.payment_provider == wire_provider,
+                Payment.plan_id == plan_id,
+                Payment.status == PaymentStatusEnum.PENDING,
+                Payment.created_at >= now - CHECKOUT_DEBOUNCE,
+            )
+            .order_by(Payment.created_at.desc())
+            .limit(1)
+        )
+        existing_payment = existing.scalar_one_or_none()
+        if (
+            existing_payment is not None
+            and existing_payment.provider_data
+            and existing_payment.provider_data.get("channel") == PaymentChannelEnum.SBP_B2B
+            and existing_payment.provider_data.get("deeplink")
+        ):
+            logger.info(f"SBP debounce: returning in-flight Payment {existing_payment.id} for workspace {workspace_id}")
+            return existing_payment, existing_payment.provider_data["deeplink"]
+
+        order_ref = generate_order_ref(now)
+        purpose = f"Оплата подписки аллоя — {plan.name} ({billing_interval.value}), № {order_ref}. Без НДС."
+
+        payment = Payment(
+            workspace_id=workspace_id,
+            amount=price,
+            currency=plan.currency,
+            status=PaymentStatusEnum.PENDING,
+            payment_provider=wire_provider,
+            description=f"SBP B2B subscription: {plan.name} ({billing_interval.value})",
+            plan_id=plan_id,
+            billing_interval=billing_interval,
+        )
+        self.db.add(payment)
+        await self.db.flush()
+        payment_id = payment.id
+        await self.db.commit()
+
+        provider = create_payment_provider(wire_provider)
+        result = await provider.create_sbp_qr_link(amount=price, purpose=purpose, ttl_days=1)
+
+        payment = (
+            await self.db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())
+        ).scalar_one()
+
+        if not result.success:
+            payment.status = PaymentStatusEnum.FAILED
+            payment.provider_data = {**(payment.provider_data or {}), "error": result.error}
+            await self.db.commit()
+            raise ValueError(f"Не удалось создать платёж СБП: {result.error}")
+
+        if result.qr_id is None or result.deeplink is None:
+            payment.status = PaymentStatusEnum.FAILED
+            payment.provider_data = {
+                **(payment.provider_data or {}),
+                "error": "provider returned success but missing qr_id/deeplink",
+            }
+            await self.db.commit()
+            raise ValueError(f"SBP provider returned success but missing fields: {result}")
+
+        payment.provider_transaction_id = result.qr_id
+        payment.provider_data = {
+            "channel": PaymentChannelEnum.SBP_B2B,
+            "qr_id": result.qr_id,
+            "deeplink": result.deeplink,
+            "order_ref": order_ref,
+        }
+        await self.db.commit()
+
+        logger.info(
+            f"SBP B2B QR issued: workspace={workspace_id} plan={plan_id} interval={billing_interval.value} "
+            f"qr_id={result.qr_id} order_ref={order_ref} amount={price}"
+        )
+        return payment, result.deeplink
 
     async def create_topup(
         self,
@@ -164,13 +476,15 @@ class PaymentService:
         success_url: str,
         fail_url: str,
     ) -> CheckoutResponse:
+        currency = await self.get_workspace_currency(workspace_id)
+        amount_label = format_amount(amount, currency)
         payment = Payment(
             workspace_id=workspace_id,
             amount=amount,
-            currency=CurrencyEnum.RUB,
+            currency=currency,
             status=PaymentStatusEnum.PENDING,
             payment_provider=payment_provider,
-            description=f"Balance topup: {amount / 100:.2f} ₽",
+            description=f"Balance topup: {amount_label}",
         )
         self.db.add(payment)
         await self.db.flush()
@@ -181,9 +495,9 @@ class PaymentService:
 
         result = await provider.create_checkout(
             amount=amount,
-            currency=CurrencyEnum.RUB.value,
+            currency=currency.value,
             order_id=str(payment.id),
-            description=f"Alloya — balance topup ({amount / 100:.2f} ₽)",
+            description=f"Alloya — balance topup ({amount_label})",
             customer_email=customer_email,
             success_url=success_url,
             fail_url=fail_url,
@@ -209,12 +523,7 @@ class PaymentService:
             payment_id=payment.id,
         )
 
-    async def _create_wire_topup(
-        self,
-        workspace_id: UUID,
-        amount: int,
-        customer_email: str,
-    ) -> CheckoutResponse:
+    async def _create_wire_topup(self, workspace_id: UUID, amount: int, customer_email: str) -> CheckoutResponse:
         profile_result = await self.db.execute(
             select(LegalEntityProfile).where(LegalEntityProfile.workspace_id == workspace_id)
         )
@@ -228,13 +537,14 @@ class PaymentService:
         ):
             raise ValueError("Профиль юр. лица должен быть готов к выставлению счёта")
 
+        currency = await self.get_workspace_currency(workspace_id)
         payment = Payment(
             workspace_id=workspace_id,
             amount=amount,
-            currency=CurrencyEnum.RUB,
+            currency=currency,
             status=PaymentStatusEnum.PENDING,
             payment_provider=PaymentProviderEnum.BANK_TRANSFER,
-            description=f"Wire balance topup: {amount / 100:.2f} ₽",
+            description=f"Wire balance topup: {format_amount(amount, currency)}",
         )
         self.db.add(payment)
         await self.db.commit()
@@ -244,6 +554,13 @@ class PaymentService:
             redirect_url=None,
             payment_id=payment.id,
         )
+
+    async def get_workspace_currency(self, workspace_id: UUID) -> CurrencyEnum:
+        result = await self.db.execute(select(Workspace.billing_currency).where(Workspace.id == workspace_id))
+        currency = result.scalar_one_or_none()
+        if currency is None:
+            raise ValueError(f"Workspace {workspace_id} has no billing currency set")
+        return currency
 
     async def set_auto_reload(
         self,
@@ -280,8 +597,11 @@ class PaymentService:
         return subscription
 
     async def trigger_auto_reload_if_needed(self, workspace_id: UUID) -> bool:
-        # Best-effort: returns True on charge. Failure is logged; next call retries.
-        sub_result = await self.db.execute(select(Subscription).where(Subscription.workspace_id == workspace_id))
+        now = utcnow()
+
+        sub_result = await self.db.execute(
+            select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
+        )
         subscription = sub_result.scalar_one_or_none()
         if subscription is None or not subscription.auto_reload_enabled:
             return False
@@ -292,6 +612,20 @@ class PaymentService:
         if subscription.credit_balance >= threshold:
             return False
         if subscription.payment_provider is None:
+            return False
+
+        existing = await self.db.execute(
+            select(Payment)
+            .where(
+                Payment.workspace_id == workspace_id,
+                Payment.payment_provider == subscription.payment_provider,
+                Payment.description.like("Auto-reload%"),
+                Payment.created_at >= now - AUTO_RELOAD_DEBOUNCE,
+            )
+            .order_by(Payment.created_at.desc())
+            .limit(1)
+        )
+        if existing.scalar_one_or_none() is not None:
             return False
 
         pm_result = await self.db.execute(
@@ -305,40 +639,56 @@ class PaymentService:
         if payment_method is None:
             return False
 
+        currency = await self.get_workspace_currency(workspace_id)
+        amount_label = format_amount(amount, currency)
+        payment_provider = subscription.payment_provider
         payment = Payment(
             workspace_id=workspace_id,
             amount=amount,
-            currency=CurrencyEnum.RUB,
+            currency=currency,
             status=PaymentStatusEnum.PENDING,
-            payment_provider=subscription.payment_provider,
-            description=f"Auto-reload topup: {amount / 100:.2f} ₽",
+            payment_provider=payment_provider,
+            description=f"Auto-reload topup: {amount_label}",
         )
         self.db.add(payment)
         await self.db.flush()
+        payment_id = payment.id
 
-        provider = create_payment_provider(subscription.payment_provider)
+        # Snapshot the token before we commit and release the lock.
         token = self.crypto.decrypt_string(
             payment_method.provider_token_encrypted, payment_method.encryption_key_version
         )
         owner_email = await get_workspace_owner_email(self.db, workspace_id)
+        await self.db.commit()
+
+        provider = create_payment_provider(payment_provider)
         charge = await provider.charge_token(
             token=token,
             amount=amount,
-            currency=CurrencyEnum.RUB.value,
-            order_id=str(payment.id),
-            description=f"Alloya — auto-reload ({amount / 100:.2f} ₽)",
+            currency=currency.value,
+            order_id=str(payment_id),
+            description=f"Alloya — auto-reload ({amount_label})",
             customer_email=owner_email,
         )
+
+        payment = (
+            await self.db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())
+        ).scalar_one()
 
         if charge.success:
             payment.status = PaymentStatusEnum.SUCCEEDED
             payment.provider_transaction_id = charge.provider_transaction_id
             payment.paid_at = utcnow()
-            subscription.credit_balance += amount
-            payment.subscription_id = subscription.id
+            sub_row = (
+                await self.db.execute(
+                    select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
+                )
+            ).scalar_one()
+            sub_row.credit_balance += amount
+            payment.subscription_id = sub_row.id
             await self.db.commit()
 
-            await revive_workspace_suspended_phones_task.kiq(str(workspace_id))
+            await on_wallet_credited(workspace_id)
             logger.info(f"Auto-reload charged {amount} kopecks for workspace {workspace_id}")
             return True
 
@@ -353,7 +703,7 @@ class PaymentService:
         workspace_id: UUID,
         plan_id: UUID,
         payment_provider: PaymentProviderEnum,
-        billing_interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY,
+        billing_interval: BillingIntervalEnum,
     ) -> Subscription:
         # Upserts by workspace_id, preserving billing_anchor_day across reactivations. Caller commits.
         now = utcnow()
@@ -365,6 +715,18 @@ class PaymentService:
         existing = result.scalar_one_or_none()
 
         if existing:
+            if (
+                existing.cancel_at_period_end
+                and existing.current_period_end is not None
+                and existing.current_period_end > now
+            ):
+                logger.error(
+                    f"stranded_payment_after_cancel: refusing to re-activate sub {existing.id} "
+                    f"(cancel_at_period_end=True, period_end={existing.current_period_end.isoformat()}) "
+                    f"for workspace {workspace_id}; ops must refund manually"
+                )
+                return existing
+
             anchor_day = existing.billing_anchor_day
             existing.plan_id = plan_id
             existing.status = SubscriptionStatusEnum.ACTIVE
@@ -408,8 +770,7 @@ class PaymentService:
         await self.db.commit()
         return subscription
 
-    async def cancel_subscription(self, workspace_id: UUID, immediate: bool = False) -> Subscription | None:
-        # If immediate is False, the subscription remains active until the end of the current period.
+    async def cancel_subscription(self, workspace_id: UUID) -> Subscription | None:
         result = await self.db.execute(
             select(Subscription)
             .options(selectinload(Subscription.plan))
@@ -420,19 +781,9 @@ class PaymentService:
         if not subscription:
             return None
 
-        now = utcnow()
-
-        if immediate:
-            subscription.status = SubscriptionStatusEnum.CANCELLED
-            subscription.cancelled_at = now
-        else:
-            subscription.cancel_at_period_end = True
-            subscription.cancelled_at = now
-
+        subscription.cancel_at_period_end = True
+        subscription.cancelled_at = utcnow()
         await self.db.commit()
-
-        if immediate:
-            await release_workspace_phones_task.kiq(str(workspace_id))
 
         return subscription
 
@@ -440,10 +791,8 @@ class PaymentService:
         self,
         workspace_id: UUID,
         new_plan_id: UUID,
-        billing_interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY,
+        billing_interval: BillingIntervalEnum,
     ) -> ChangePlanResponse:
-        # Upgrade: charge prorated diff from default card. Downgrade: credit diff to credit_balance.
-        # Trials convert via create_checkout, not here — ACTIVE-only filter.
         now = utcnow()
 
         result = await self.db.execute(
@@ -576,7 +925,7 @@ class PaymentService:
         await self.db.commit()
 
         if net_credit > 0:
-            await revive_workspace_suspended_phones_task.kiq(str(workspace_id))
+            await on_wallet_credited(workspace_id)
 
         return ChangePlanResponse(
             subscription=SubscriptionResponse.model_validate(subscription),
@@ -647,8 +996,41 @@ class PaymentService:
         self.db.add(method)
         return method
 
+    async def set_default_payment_method(self, workspace_id: UUID, method_id: UUID) -> PaymentMethod:
+        result = await self.db.execute(
+            select(PaymentMethod)
+            .where(
+                PaymentMethod.id == method_id,
+                PaymentMethod.workspace_id == workspace_id,
+            )
+            .with_for_update()
+        )
+        method = result.scalar_one_or_none()
+        if method is None:
+            raise ValueError("Способ оплаты не найден")
+
+        if method.is_default:
+            return method
+
+        existing_defaults = await self.db.execute(
+            select(PaymentMethod)
+            .where(
+                PaymentMethod.workspace_id == workspace_id,
+                PaymentMethod.payment_provider == method.payment_provider,
+                PaymentMethod.is_default,
+                PaymentMethod.id != method.id,
+            )
+            .with_for_update()
+        )
+        for pm in existing_defaults.scalars().all():
+            pm.is_default = False
+
+        method.is_default = True
+        await self.db.commit()
+        await self.db.refresh(method)
+        return method
+
     async def delete_payment_method(self, workspace_id: UUID, method_id: UUID) -> bool:
-        # Refuses if it's the last default on an active subscription's provider — breaks renewals.
         result = await self.db.execute(
             select(PaymentMethod)
             .where(
@@ -662,18 +1044,24 @@ class PaymentService:
             return False
 
         if method.is_default:
-            other_defaults = await self.db.execute(
-                select(PaymentMethod).where(
+            successor_result = await self.db.execute(
+                select(PaymentMethod)
+                .where(
                     PaymentMethod.workspace_id == workspace_id,
                     PaymentMethod.payment_provider == method.payment_provider,
-                    PaymentMethod.is_default,
                     PaymentMethod.id != method_id,
                 )
+                .order_by(PaymentMethod.created_at.desc())
+                .limit(1)
+                .with_for_update()
             )
-            if not other_defaults.scalars().first():
+            successor = successor_result.scalar_one_or_none()
+            if successor is None:
                 sub = await self.get_subscription(workspace_id)
                 if sub and sub.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE):
                     raise ValueError("Нельзя удалить единственный способ оплаты при активной подписке")
+            else:
+                successor.is_default = True
 
         await self.db.delete(method)
         await self.db.commit()
@@ -693,22 +1081,33 @@ class PaymentService:
         )
         return result.scalar_one_or_none()
 
-    async def process_payment_webhook(self, event: WebhookEvent, payment_provider: PaymentProviderEnum) -> None:
+    async def process_payment_webhook(
+        self,
+        event: WebhookEvent,
+        payment_provider: PaymentProviderEnum,
+        skip_cross_check: bool = False,
+    ) -> None:
         logger.info(
             f"Processing payment webhook: type={event.event_type}, provider={payment_provider.value}, txn={event.provider_transaction_id}",
         )
 
         if event.event_type == WebhookEventType.PAYMENT_SUCCEEDED:
-            await self._handle_payment_succeeded(event, payment_provider)
+            await self._handle_payment_succeeded(event, payment_provider, skip_cross_check)
         elif event.event_type == WebhookEventType.PAYMENT_FAILED:
             await self._handle_payment_failed(event)
-        elif event.event_type == WebhookEventType.REFUND_SUCCEEDED:
-            await self._handle_refund_succeeded(event)
+        else:
+            # Refunds and unrecognized events are acknowledged but not processed.
+            # Ops handles refunds manually via admin tools after seeing this log line.
+            logger.warning(
+                f"Webhook event not auto-processed — manual review needed: "
+                f"type={event.event_type}, provider={payment_provider.value}, txn={event.provider_transaction_id}"
+            )
 
     async def _handle_payment_succeeded(
         self,
         event: WebhookEvent,
         payment_provider: PaymentProviderEnum,
+        skip_cross_check: bool = False,
     ) -> None:
         payment = await self._find_payment_by_event(event)
         if not payment:
@@ -719,7 +1118,38 @@ class PaymentService:
             logger.info(f"Payment {payment.id} already succeeded, skipping duplicate webhook")
             return
 
-        if event.amount != payment.amount or event.currency.upper() != payment.currency.value:
+        if payment_provider in WIRE_PROVIDERS and not skip_cross_check:
+            cross_check_provider = create_payment_provider(payment_provider)
+            try:
+                confirmation = await cross_check_provider.get_status(payment.provider_transaction_id or "")
+            except Exception:
+                logger.warning(
+                    f"Wire confirmation: get_status raised for payment {payment.id}; leaving PENDING for reconciler"
+                )
+                return
+            if confirmation is None:
+                logger.warning(
+                    f"Wire confirmation: get_status returned None for payment {payment.id}; leaving PENDING for reconciler"
+                )
+                return
+            if confirmation.event_type == WebhookEventType.PAYMENT_FAILED:
+                logger.error(
+                    f"Wire webhook claimed SUCCEEDED but bank reports FAILED for payment {payment.id}; marking FAILED"
+                )
+                payment.status = PaymentStatusEnum.FAILED
+                payment.provider_data = {**(payment.provider_data or {}), "error": "wire_status_mismatch"}
+                await self.db.commit()
+                return
+            if confirmation.event_type != WebhookEventType.PAYMENT_SUCCEEDED:
+                logger.warning(
+                    f"Wire confirmation: unexpected event_type={confirmation.event_type} for payment {payment.id}; "
+                    f"leaving PENDING"
+                )
+                return
+
+        if payment_provider not in WIRE_PROVIDERS and (
+            event.amount != payment.amount or event.currency.upper() != payment.currency.value
+        ):
             payment.status = PaymentStatusEnum.FAILED
             payment.provider_data = {
                 "error": "amount_currency_mismatch",
@@ -734,8 +1164,6 @@ class PaymentService:
             )
             return
 
-        # Plan context: both fields are set for subscription charges,
-        # both NULL for ad-hoc / topup. Missing plan_id = topup → credit balance.
         plan: BillingPlan | None = None
         plan_uuid: UUID | None = payment.plan_id
         billing_interval: BillingIntervalEnum | None = payment.billing_interval
@@ -750,24 +1178,29 @@ class PaymentService:
                 logger.error(f"Plan {plan_uuid} not found — payment {payment.id} marked FAILED")
                 return
 
-            expected_price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
-            if expected_price != event.amount:
-                payment.status = PaymentStatusEnum.FAILED
-                payment.provider_data = {
-                    "error": "plan_price_mismatch",
-                    "expected": expected_price,
-                    "charged": event.amount,
-                    "billing_interval": billing_interval.value,
-                }
-                await self.db.commit()
-                logger.error(
-                    f"Plan price mismatch for {plan_uuid}: expected={expected_price} ({billing_interval.value}), charged={event.amount} — payment {payment.id} marked FAILED",
+            if payment_provider not in WIRE_PROVIDERS:
+                expected_price = (
+                    plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
                 )
-                return
+                if expected_price != event.amount:
+                    payment.status = PaymentStatusEnum.FAILED
+                    payment.provider_data = {
+                        "error": "plan_price_mismatch",
+                        "expected": expected_price,
+                        "charged": event.amount,
+                        "billing_interval": billing_interval.value,
+                    }
+                    await self.db.commit()
+                    logger.error(
+                        f"Plan price mismatch for {plan_uuid}: expected={expected_price} ({billing_interval.value}), charged={event.amount} — payment {payment.id} marked FAILED",
+                    )
+                    return
 
         payment.status = PaymentStatusEnum.SUCCEEDED
         payment.provider_transaction_id = event.provider_transaction_id
-        payment.provider_data = event.metadata
+        merged = dict(payment.provider_data or {})
+        merged.update(event.metadata or {})
+        payment.provider_data = merged
         payment.paid_at = utcnow()
 
         if event.token:
@@ -798,7 +1231,6 @@ class PaymentService:
             )
             payment.subscription_id = subscription.id
         else:
-            # Topup: credit the prepaid balance.
             sub_result = await self.db.execute(
                 select(Subscription).where(Subscription.workspace_id == payment.workspace_id).with_for_update()
             )
@@ -808,9 +1240,19 @@ class PaymentService:
                 payment.subscription_id = subscription.id
                 credited = True
 
+        if payment_provider in WIRE_PROVIDERS:
+            profile_result = await self.db.execute(
+                select(LegalEntityProfile)
+                .where(LegalEntityProfile.workspace_id == payment.workspace_id)
+                .with_for_update()
+            )
+            profile = profile_result.scalar_one_or_none()
+            if profile is not None:
+                profile.status = LegalEntityProfileStatusEnum.PAID
+
         await self.db.commit()
         if credited:
-            await revive_workspace_suspended_phones_task.kiq(str(payment.workspace_id))
+            await on_wallet_credited(payment.workspace_id)
         logger.info(f"Payment {payment.id} succeeded for workspace {payment.workspace_id}")
 
     async def _handle_payment_failed(self, event: WebhookEvent) -> None:
@@ -818,9 +1260,18 @@ class PaymentService:
         if not payment:
             return
 
+        if payment.status != PaymentStatusEnum.PENDING:
+            logger.warning(
+                f"Late FAILED webhook for non-PENDING payment {payment.id} (status={payment.status.value}); ignoring"
+            )
+            return
+
         payment.status = PaymentStatusEnum.FAILED
         error = event.metadata.get("error")
-        payment.provider_data = {"error": error} if error else None
+        if error:
+            merged = dict(payment.provider_data or {})
+            merged["error"] = error
+            payment.provider_data = merged
 
         result = await self.db.execute(
             select(Subscription)
@@ -836,16 +1287,6 @@ class PaymentService:
             logger.warning(f"Subscription {subscription.id} marked as past_due")
 
         await self.db.commit()
-
-    async def _handle_refund_succeeded(self, event: WebhookEvent) -> None:
-        payment = await self._find_payment_by_event(event)
-        if not payment:
-            return
-
-        payment.status = PaymentStatusEnum.REFUNDED
-        payment.refunded_at = utcnow()
-        await self.db.commit()
-        logger.info(f"Payment {payment.id} refunded")
 
     async def _find_payment_by_event(self, event: WebhookEvent) -> Payment | None:
         # Locks the payment row (TOCTOU defense).

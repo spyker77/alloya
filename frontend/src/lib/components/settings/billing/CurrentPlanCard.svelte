@@ -39,7 +39,7 @@
 			<CardDescription>{m.settings_currentplandesc()}</CardDescription>
 		</div>
 		{#if showChangePlanAction}
-			<Button variant="outline" onclick={onChangePlanClick}>
+			<Button onclick={onChangePlanClick}>
 				<ArrowLeftRight class="mr-2 h-4 w-4" />
 				{m.settings_changeplan()}
 			</Button>
@@ -54,8 +54,8 @@
 			<div class="space-y-6" data-testid="billing-trial-panel">
 				<div class="flex flex-wrap items-center gap-3">
 					<h3 class="text-xl font-bold">{trialSummary.plan_name}</h3>
-					<Badge variant={getStatusBadgeVariant(subscription?.status ?? 'trialing')}>
-						{subscriptionStatusLabel(subscription?.status ?? 'trialing')}
+					<Badge variant={getStatusBadgeVariant(SubscriptionStatus.TRIALING)}>
+						{subscriptionStatusLabel(SubscriptionStatus.TRIALING)}
 					</Badge>
 				</div>
 
@@ -80,7 +80,7 @@
 				<div class="space-y-1">
 					<div class="flex flex-wrap items-center gap-2">
 						<h3 class="text-xl font-bold">
-							{pricingTierMessages(plan.tier as PricingTierKey).name()}
+							{pricingTierMessages(plan.tier as PricingTierKey)?.name() ?? plan.name}
 						</h3>
 						<Badge variant={getStatusBadgeVariant(subscription.status)}>
 							{subscriptionStatusLabel(subscription.status)}
@@ -133,7 +133,7 @@
 				<Sparkles class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
 				<p class="font-medium">{m.settings_nosubscription()}</p>
 				<p class="mt-1 text-sm">{m.settings_nosubscriptiondesc()}</p>
-				<Button variant="default" class="mt-4" onclick={() => window.open('/pricing', '_blank')}>
+				<Button variant="default" class="mt-4" href="/pricing" target="_blank" rel="noopener noreferrer">
 					<ExternalLink class="mr-2 h-4 w-4" />
 					{m.settings_viewpricing()}
 				</Button>

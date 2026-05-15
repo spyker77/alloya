@@ -5,6 +5,7 @@ import type { PhoneNumberResponse, TrialSummaryResponse, UserResponse } from '$l
 // with ``vi.doMock`` (see ``tests/lib/storage.test.ts`` for the SSR pattern).
 vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$env/dynamic/public', () => ({ env: {} }));
 
 beforeEach(() => {
 	vi.clearAllMocks();

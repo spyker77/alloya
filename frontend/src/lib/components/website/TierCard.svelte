@@ -1,0 +1,75 @@
+<script lang="ts">
+	import * as m from '$lib/i18n/messages';
+	import { pricingTierMessages } from '$lib/i18n/lookups.js';
+	import { cn, formatCost, formatNumber } from '$lib/utils';
+	import { CircleCheck } from 'lucide-svelte';
+	import type { Snippet } from 'svelte';
+	import type { PricingTierKey } from '$lib/data/pricing';
+
+	interface Props {
+		tierKey: PricingTierKey;
+		price: number;
+		currency: string;
+		includedMinutes: number;
+		overageRatePerMinute: number;
+		highlighted?: boolean;
+		badge?: Snippet;
+		action: Snippet;
+	}
+
+	let {
+		tierKey,
+		price,
+		currency,
+		includedMinutes,
+		overageRatePerMinute,
+		highlighted = false,
+		badge,
+		action
+	}: Props = $props();
+
+	const msgs = $derived(pricingTierMessages(tierKey));
+</script>
+
+<div
+	class={cn(
+		'glass shadow-soft-lg relative flex flex-col rounded-2xl p-6 text-left transition-all duration-300 sm:p-8',
+		highlighted && 'glow-border'
+	)}
+>
+	<div class="flex items-start justify-between gap-2">
+		<h3 class="text-foreground text-lg font-bold">{msgs?.name() ?? tierKey}</h3>
+		{#if badge}{@render badge()}{/if}
+	</div>
+	<p class="text-muted-foreground mt-1 text-sm">{msgs?.desc() ?? ''}</p>
+
+	<div class="mt-6">
+		<span class="text-foreground text-4xl font-extrabold tracking-tight">{formatCost(price, currency, 0)}</span>
+		<span class="text-muted-foreground text-sm font-medium">{m.website_pricing_tier_per_month()}</span>
+	</div>
+
+	<div class="mt-6">
+		{@render action()}
+	</div>
+
+	<ul class="text-muted-foreground mt-6 space-y-3 text-sm">
+		<li class="flex items-center gap-2">
+			<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
+			<span>
+				<strong class="text-foreground">{formatNumber(includedMinutes)}</strong>
+				{m.website_pricing_tier_included()}
+			</span>
+		</li>
+		<li class="flex items-center gap-2">
+			<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
+			<span>
+				<strong class="text-foreground">{formatCost(overageRatePerMinute, currency)}</strong>
+				{m.website_pricing_tier_overage()}
+			</span>
+		</li>
+		<li class="flex items-center gap-2">
+			<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
+			{m.website_pricing_tier_feature_all()}
+		</li>
+	</ul>
+</div>

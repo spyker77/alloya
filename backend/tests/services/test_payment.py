@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.common import TaskSkipReasonEnum
-from src.infrastructure.payments import ChargeResult, CheckoutResult, WebhookEvent
+from src.infrastructure.payments.base import ChargeResult, CheckoutResult, WebhookEvent
 from src.models.billing import PaymentMethod, Subscription
 from src.services.payment import PaymentService
 from src.services.subscription_renewal import process_subscription_renewal
@@ -66,20 +66,12 @@ async def test_subscription_get_not_found(db_session):
 async def test_subscription_cancel_at_period_end(db_session, create_subscription):
     service = PaymentService(db_session)
     sub = await create_subscription()
-    cancelled = await service.cancel_subscription(sub.workspace_id, immediate=False)
+    cancelled = await service.cancel_subscription(sub.workspace_id)
     assert cancelled is not None
     assert cancelled.cancel_at_period_end is True
     assert cancelled.cancelled_at is not None
+    # Status stays ACTIVE until the renewal cron flips it at current_period_end.
     assert cancelled.status == SubscriptionStatusEnum.ACTIVE
-
-
-async def test_subscription_cancel_immediate(db_session, create_subscription):
-    service = PaymentService(db_session)
-    sub = await create_subscription()
-    cancelled = await service.cancel_subscription(sub.workspace_id, immediate=True)
-    assert cancelled is not None
-    assert cancelled.status == SubscriptionStatusEnum.CANCELLED
-    assert cancelled.cancelled_at is not None
 
 
 async def test_subscription_cancel_no_subscription(db_session):
@@ -272,7 +264,9 @@ async def test_webhook_payment_failed_marks_past_due(db_session, create_payment,
     assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
 
 
-async def test_webhook_refund_succeeded(db_session, create_payment):
+async def test_webhook_refund_succeeded_is_logged_but_not_auto_processed(db_session, create_payment):
+    # Refunds are operationally rare in B2B; auto-handling was removed. The webhook
+    # is acknowledged and logged for ops, but the Payment row is NOT mutated.
     service = PaymentService(db_session)
     payment = await create_payment(status=PaymentStatusEnum.SUCCEEDED, provider_transaction_id="txn-refund-1")
 
@@ -284,8 +278,8 @@ async def test_webhook_refund_succeeded(db_session, create_payment):
     )
 
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
-    assert payment.status == PaymentStatusEnum.REFUNDED
-    assert payment.refunded_at is not None
+    await db_session.refresh(payment)
+    assert payment.status == PaymentStatusEnum.SUCCEEDED  # unchanged
 
 
 async def test_webhook_unknown_event_type_ignored(db_session):
@@ -339,6 +333,7 @@ async def test_checkout_success(db_session, test_user, test_billing_plan):
             customer_email="test@example.com",
             success_url="https://app.alloya.ru/billing/success",
             fail_url="https://app.alloya.ru/billing/fail",
+            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
     assert result.checkout_token == "tok_test_123"
@@ -364,6 +359,7 @@ async def test_checkout_plan_not_found(db_session, test_user):
             customer_email="test@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
+            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -379,6 +375,7 @@ async def test_checkout_inactive_plan(db_session, test_user, create_billing_plan
             customer_email="test@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
+            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -394,6 +391,7 @@ async def test_checkout_free_plan(db_session, test_user, create_billing_plan):
             customer_email="test@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
+            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -416,7 +414,44 @@ async def test_checkout_provider_failure(db_session, test_user, test_billing_pla
                 customer_email="test@example.com",
                 success_url="https://example.com/ok",
                 fail_url="https://example.com/fail",
+                billing_interval=BillingIntervalEnum.MONTHLY,
             )
+
+
+async def test_checkout_debounce_returns_existing_widget_on_double_click(db_session, test_user, test_billing_plan):
+    service = PaymentService(db_session)
+    mock_result = CheckoutResult(
+        success=True,
+        checkout_token="tok_debounce",
+        redirect_url="https://pay.example.com/tok_debounce",
+        provider_payment_id="prov_debounce",
+    )
+    mock_provider = AsyncMock()
+    mock_provider.create_checkout = AsyncMock(return_value=mock_result)
+
+    kwargs = {
+        "workspace_id": test_user.workspace_id,
+        "plan_id": test_billing_plan.id,
+        "payment_provider": PaymentProviderEnum.CLOUDPAYMENTS,
+        "customer_email": "test@example.com",
+        "success_url": "https://app.alloya.ru/ok",
+        "fail_url": "https://app.alloya.ru/fail",
+        "billing_interval": BillingIntervalEnum.MONTHLY,
+    }
+
+    with (
+        patch("src.services.payment.create_payment_provider", return_value=mock_provider),
+        patch("src.services.payment.CONFIG") as mock_config,
+    ):
+        mock_config.DOMAIN = "api.alloya.ru"
+        first = await service.create_checkout(**kwargs)
+        second = await service.create_checkout(**kwargs)
+
+    # Second click within the debounce window must not hit the provider again.
+    mock_provider.create_checkout.assert_called_once()
+    assert first.payment_id == second.payment_id
+    assert second.checkout_token == "tok_debounce"
+    assert second.redirect_url == "https://pay.example.com/tok_debounce"
 
 
 async def test_idempotency_duplicate_succeeded_webhook_skipped(
@@ -744,17 +779,110 @@ async def test_delete_only_method_without_active_sub_allowed(db_session, create_
     assert result is True
 
 
+async def test_set_default_promotes_target_and_demotes_others(db_session, create_payment_method, test_user):
+    service = PaymentService(db_session)
+    current_default = await create_payment_method(card_last_four="1111")
+    new_target = await create_payment_method(card_last_four="2222", is_default=False)
+
+    promoted = await service.set_default_payment_method(test_user.workspace_id, new_target.id)
+    assert promoted.id == new_target.id
+    assert promoted.is_default is True
+
+    refreshed_old = (
+        await db_session.execute(select(PaymentMethod).where(PaymentMethod.id == current_default.id))
+    ).scalar_one()
+    assert refreshed_old.is_default is False
+
+
+async def test_set_default_is_idempotent_on_already_default(db_session, create_payment_method, test_user):
+    service = PaymentService(db_session)
+    method = await create_payment_method(card_last_four="1111")
+
+    result = await service.set_default_payment_method(test_user.workspace_id, method.id)
+    assert result.id == method.id
+    assert result.is_default is True
+
+
+async def test_set_default_rejects_method_from_other_workspace(db_session, create_payment_method):
+    service = PaymentService(db_session)
+    method = await create_payment_method(is_default=False)
+
+    with pytest.raises(ValueError, match="не найден"):
+        await service.set_default_payment_method(uuid4(), method.id)
+
+
+async def test_set_default_per_provider_isolation(db_session, create_payment_method, test_user):
+    service = PaymentService(db_session)
+    cp_default = await create_payment_method(card_last_four="1111", payment_provider=PaymentProviderEnum.CLOUDPAYMENTS)
+    bp_default = await create_payment_method(card_last_four="2222", payment_provider=PaymentProviderEnum.BEPAID)
+    cp_new = await create_payment_method(
+        card_last_four="3333", payment_provider=PaymentProviderEnum.CLOUDPAYMENTS, is_default=False
+    )
+
+    await service.set_default_payment_method(test_user.workspace_id, cp_new.id)
+
+    refreshed_cp_old = (
+        await db_session.execute(select(PaymentMethod).where(PaymentMethod.id == cp_default.id))
+    ).scalar_one()
+    refreshed_bp = (
+        await db_session.execute(select(PaymentMethod).where(PaymentMethod.id == bp_default.id))
+    ).scalar_one()
+    assert refreshed_cp_old.is_default is False
+    assert refreshed_bp.is_default is True
+
+
+async def test_delete_default_auto_promotes_most_recent_successor(db_session, create_payment_method, test_user):
+    service = PaymentService(db_session)
+    now = utcnow()
+    oldest = await create_payment_method(card_last_four="1111", is_default=False, created_at=now - timedelta(hours=3))
+    middle = await create_payment_method(card_last_four="2222", is_default=False, created_at=now - timedelta(hours=2))
+    newest_default = await create_payment_method(
+        card_last_four="3333", is_default=True, created_at=now - timedelta(hours=1)
+    )
+
+    result = await service.delete_payment_method(test_user.workspace_id, newest_default.id)
+    assert result is True
+
+    refreshed_middle = (
+        await db_session.execute(select(PaymentMethod).where(PaymentMethod.id == middle.id))
+    ).scalar_one()
+    refreshed_oldest = (
+        await db_session.execute(select(PaymentMethod).where(PaymentMethod.id == oldest.id))
+    ).scalar_one()
+    assert refreshed_middle.is_default is True
+    assert refreshed_oldest.is_default is False
+
+
+async def test_delete_non_default_does_not_change_other_defaults(db_session, create_payment_method, test_user):
+    service = PaymentService(db_session)
+    current_default = await create_payment_method(card_last_four="1111")
+    non_default = await create_payment_method(card_last_four="2222", is_default=False)
+
+    await service.delete_payment_method(test_user.workspace_id, non_default.id)
+
+    refreshed = (
+        await db_session.execute(select(PaymentMethod).where(PaymentMethod.id == current_default.id))
+    ).scalar_one()
+    assert refreshed.is_default is True
+
+
 @pytest.mark.parametrize(
     "initial_status",
     [SubscriptionStatusEnum.CANCELLED, SubscriptionStatusEnum.PAST_DUE],
     ids=["already_cancelled", "past_due"],
 )
-async def test_cancel_non_active_subscription(db_session, create_subscription, initial_status):
+async def test_cancel_non_active_subscription_still_flips_cancel_at_period_end(
+    db_session,
+    create_subscription,
+    initial_status,
+):
+    # Cancel always means "at period end" — the renewal cron handles the terminal flip.
     service = PaymentService(db_session)
     sub = await create_subscription(status=initial_status)
-    result = await service.cancel_subscription(sub.workspace_id, immediate=True)
+    result = await service.cancel_subscription(sub.workspace_id)
     assert result is not None
-    assert result.status == SubscriptionStatusEnum.CANCELLED
+    assert result.cancel_at_period_end is True
+    assert result.cancelled_at is not None
 
 
 async def test_failed_webhook_for_already_failed_payment(db_session, create_payment):

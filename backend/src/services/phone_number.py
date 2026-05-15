@@ -428,7 +428,7 @@ class PhoneNumberService:
             CostEvent(
                 workspace_id=workspace_id,
                 category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                amount=expected_total / 100,
+                amount_minor=expected_total,
                 currency=CurrencyEnum.RUB,
                 source="voximplant",
                 detail={
@@ -510,7 +510,7 @@ class PhoneNumberService:
                     CostEvent(
                         workspace_id=workspace_id,
                         category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                        amount=fee_delta / 100,
+                        amount_minor=fee_delta,
                         currency=CurrencyEnum.RUB,
                         source="voximplant",
                         detail={
@@ -544,7 +544,7 @@ class PhoneNumberService:
                 CostEvent(
                     workspace_id=workspace_id,
                     category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                    amount=-refund_minor / 100,
+                    amount_minor=-refund_minor,
                     currency=CurrencyEnum.RUB,
                     source="voximplant",
                     detail={"phone_id": str(phone_id), "reason": "rental_attach_compensation"},
@@ -590,7 +590,7 @@ class PhoneNumberService:
                 CostEvent(
                     workspace_id=workspace_id,
                     category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                    amount=fee / 100,
+                    amount_minor=fee,
                     currency=CurrencyEnum.RUB,
                     source="voximplant",
                     detail={"phone_id": str(phone.id), "reason": "revive_after_credit"},

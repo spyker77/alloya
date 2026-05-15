@@ -3,14 +3,22 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
-from src.dependencies import CurrentUser, WorkspaceAdmin, WorkspaceOwner, WorkspaceSvc, WorkspaceUser
-from src.enums.common import WorkspaceRoleEnum
+from src.config import CONFIG
+from src.dependencies import CurrentUser, PaymentSvc, WorkspaceAdmin, WorkspaceOwner, WorkspaceSvc, WorkspaceUser
+from src.enums.common import CountryCodeEnum, WorkspaceRoleEnum
+from src.infrastructure.dadata import lookup_by_inn
+from src.infrastructure.payments.base import wire_provider_configured
 from src.schemas.workspace import (
     AcceptInviteRequest,
     InviteCreateRequest,
     InviteResponse,
+    LegalEntityLookupRequest,
+    LegalEntityLookupResponse,
     LegalEntityProfileResponse,
     LegalEntityProfileUpsertRequest,
+    RequestInvoiceRequest,
+    SbpPaymentRequest,
+    SbpPaymentResponse,
     TransferOwnershipRequest,
     UpdateMemberRoleRequest,
     WorkspaceMemberResponse,
@@ -52,11 +60,7 @@ async def list_workspace_members(user: WorkspaceUser, workspace_service: Workspa
 
 
 @router.delete("/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def remove_member(
-    user_id: UUID,
-    user: WorkspaceOwner,
-    workspace_service: WorkspaceSvc,
-):
+async def remove_member(user_id: UUID, user: WorkspaceOwner, workspace_service: WorkspaceSvc):
     """
     Удаляет участника из рабочего пространства. Нельзя удалить самого себя и
     нельзя удалить единственного владельца.
@@ -142,11 +146,7 @@ async def list_invites(user: WorkspaceAdmin, workspace_service: WorkspaceSvc) ->
 
 
 @router.delete("/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_invite(
-    invite_id: UUID,
-    user: WorkspaceAdmin,
-    workspace_service: WorkspaceSvc,
-):
+async def delete_invite(invite_id: UUID, user: WorkspaceAdmin, workspace_service: WorkspaceSvc):
     """Аннулирует приглашение — код больше не принимается к использованию."""
     success = await workspace_service.delete_invite(user.workspace_id, invite_id)
     if not success:
@@ -201,9 +201,13 @@ async def leave_workspace(user: WorkspaceUser, workspace_service: WorkspaceSvc):
 async def get_legal_entity_profile(
     user: WorkspaceOwner,
     workspace_service: WorkspaceSvc,
+    payment_service: PaymentSvc,
 ) -> LegalEntityProfileResponse | None:
     """Возвращает реквизиты юр. лица рабочего пространства (для безналичной оплаты). `null`, если не заполнены."""
-    return await workspace_service.get_legal_entity_profile(user.workspace_id)
+    profile = await workspace_service.get_legal_entity_profile(user.workspace_id)
+    if profile is None:
+        return None
+    return await payment_service.build_legal_entity_profile_response(profile)
 
 
 @router.patch("/legal-entity-profile")
@@ -211,21 +215,48 @@ async def upsert_legal_entity_profile(
     data: LegalEntityProfileUpsertRequest,
     user: WorkspaceOwner,
     workspace_service: WorkspaceSvc,
+    payment_service: PaymentSvc,
 ) -> LegalEntityProfileResponse:
-    """Создаёт или обновляет реквизиты юр. лица (форма, ИНН, КПП, ОГРН, адрес, контакты) для безналичной оплаты."""
-    profile = await workspace_service.upsert_legal_entity_profile(
-        workspace_id=user.workspace_id,
-        data=data.model_dump(),
-    )
-    return profile
+    """Создаёт или обновляет реквизиты юр. лица (форма, налоговый ID, адрес, контакты) для безналичной оплаты."""
+    try:
+        profile = await workspace_service.upsert_legal_entity_profile(
+            workspace_id=user.workspace_id,
+            data=data.model_dump(),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    return await payment_service.build_legal_entity_profile_response(profile)
 
 
 @router.post("/request-invoice")
-async def request_invoice(user: WorkspaceOwner, workspace_service: WorkspaceSvc) -> LegalEntityProfileResponse:
-    """
-    Запрашивает выставление счёта по безналу. Требует заполненных реквизитов
-    юр. лица. Счёт формируется менеджером вручную после запроса.
-    """
+async def request_invoice(
+    user: WorkspaceOwner,
+    workspace_service: WorkspaceSvc,
+    payment_service: PaymentSvc,
+    data: RequestInvoiceRequest | None = None,
+) -> LegalEntityProfileResponse:
+    """Выставляет счёт по безналу. Автоматически через T-API при наличии `plan_id` и настроенных учётных данных, иначе вручную (меняет статус, уведомляет менеджера)."""
+    body = data or RequestInvoiceRequest()
+    if wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER) and (plan_id := body.plan_id) is not None:
+        try:
+            await payment_service.create_invoice_for_subscription(
+                workspace_id=user.workspace_id,
+                plan_id=plan_id,
+                billing_interval=body.billing_interval,
+                is_renewal=False,
+                subscription_id=None,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+        profile = await workspace_service.get_legal_entity_profile(user.workspace_id)
+        if profile is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Профиль юр. лица не найден")
+        logger.info(
+            f"Wire invoice auto-issued via {CONFIG.PRIMARY_WIRE_PROVIDER.value} for workspace {user.workspace_id}"
+        )
+        return await payment_service.build_legal_entity_profile_response(profile)
+
     profile = await workspace_service.mark_invoice_requested(user.workspace_id)
     if profile is None:
         raise HTTPException(
@@ -238,13 +269,62 @@ async def request_invoice(user: WorkspaceOwner, workspace_service: WorkspaceSvc)
         workspace_id=str(user.workspace_id),
         workspace_name=workspace.name if workspace else "(unknown)",
         entity_name=profile.entity_name,
-        inn=profile.inn,
+        tax_id=profile.tax_id,
         contact_email=profile.contact_email,
         requester_email=user.email,
     )
-    logger.info(f"Invoice request queued for workspace {user.workspace_id}")
+    logger.info(f"Invoice request queued (manual fallback) for workspace {user.workspace_id}")
 
-    return profile
+    return await payment_service.build_legal_entity_profile_response(profile)
+
+
+@router.post("/request-sbp-payment")
+async def request_sbp_payment(
+    data: SbpPaymentRequest,
+    user: WorkspaceOwner,
+    payment_service: PaymentSvc,
+) -> SbpPaymentResponse:
+    """Возвращает СБП B2B deeplink/QR для мгновенной оплаты подписки. 503 если учётные данные банка не настроены."""
+    if not wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Оплата через СБП временно недоступна. Используйте онлайн-оплату или классический безналичный расчёт.",
+        )
+
+    try:
+        payment, deeplink = await payment_service.create_sbp_payment_for_subscription(
+            workspace_id=user.workspace_id,
+            plan_id=data.plan_id,
+            billing_interval=data.billing_interval,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+    if payment.provider_transaction_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="SBP payment created without provider transaction id",
+        )
+
+    return SbpPaymentResponse(
+        payment_id=payment.id,
+        qr_id=payment.provider_transaction_id,
+        deeplink=deeplink,
+        amount=payment.amount,
+    )
+
+
+@router.post("/legal-entity-lookup")
+async def legal_entity_lookup(
+    data: LegalEntityLookupRequest,
+    user: WorkspaceOwner,
+    workspace_service: WorkspaceSvc,
+) -> LegalEntityLookupResponse:
+    """Поиск юр. лица по ИНН через DaData для автозаполнения формы. Только для RU; BY/KZ возвращают `{"found": false}`."""
+    workspace = await workspace_service.get_workspace_by_id(user.workspace_id)
+    if workspace is None or workspace.country_code != CountryCodeEnum.RU:
+        return LegalEntityLookupResponse(found=False)
+    return await lookup_by_inn(data.inn) or LegalEntityLookupResponse(found=False)
 
 
 @router.post("/transfer")

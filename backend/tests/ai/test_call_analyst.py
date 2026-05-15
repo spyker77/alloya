@@ -162,8 +162,7 @@ def test_outcome_agent_build_instructions():
         assert bucket in instructions
     assert isinstance(instructions, str)
     assert len(instructions) > 100
-    # Empty system_prompt → no assistant context block.
-    assert "Инструкции ассистента:" not in instructions
+    assert "</инструкции_ассистента>" not in instructions
 
 
 def test_outcome_agent_build_instructions_includes_system_prompt():
@@ -176,10 +175,11 @@ def test_outcome_agent_build_instructions_includes_system_prompt():
 
     instructions = build_instructions(ctx)
 
-    assert "Инструкции ассистента:" in instructions
+    assert "<инструкции_ассистента>" in instructions
+    assert "</инструкции_ассистента>" in instructions
     assert "Запиши клиента к парикмахеру. Не предлагай скидки." in instructions
     # Surrounding whitespace stripped.
-    assert "Инструкции ассистента:\n---\nЗапиши" in instructions
+    assert "<инструкции_ассистента>\nЗапиши" in instructions
 
 
 async def test_analyze_sentiment_too_few_messages():

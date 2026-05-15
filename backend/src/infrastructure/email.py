@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_random_exponential
@@ -8,9 +9,7 @@ from src.config import CONFIG
 logger = logging.getLogger(__name__)
 
 UNIONE_API_URL = "https://goapi.unisender.ru/ru/transactional/api/v1/email/send.json"
-FROM_EMAIL = "hello@alloya.ru"
 FROM_NAME = "аллоя"
-OPS_NOTIFICATION_EMAIL = "support@alloya.ru"
 
 EMAIL_MAX_RETRIES = 3
 EMAIL_MIN_WAIT = 1  # seconds
@@ -30,12 +29,12 @@ async def send_email(to: str | list[str], subject: str, html: str, reply_to: str
         logger.warning("No recipients provided for email")
         return False
 
-    body: dict = {
+    body: dict[str, Any] = {
         "message": {
             "recipients": [{"email": addr} for addr in recipients],
             "body": {"html": html},
             "subject": subject,
-            "from_email": FROM_EMAIL,
+            "from_email": CONFIG.EMAIL_HELLO,
             "from_name": FROM_NAME,
         },
     }

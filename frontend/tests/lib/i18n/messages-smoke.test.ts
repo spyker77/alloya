@@ -39,8 +39,8 @@ describe('messages.ts smoke — all exports callable and return strings', () => 
 	it('parameterised messages actually interpolate their argument', () => {
 		expect(m.dashboard_avgpercall({ value: CANARIES.value })).toContain(CANARIES.value);
 		expect(m.settings_renews_on({ date: CANARIES.date })).toContain(CANARIES.date);
-		expect(m.common_callsCount({ count: CANARIES.count })).toContain(String(CANARIES.count));
-		expect(m.dashboard_errorCount({ count: CANARIES.count })).toContain(String(CANARIES.count));
+		expect(m.common_calls_count({ count: CANARIES.count })).toContain(String(CANARIES.count));
+		expect(m.dashboard_error_count({ count: CANARIES.count })).toContain(String(CANARIES.count));
 	});
 
 	it('partner track namespaces are complete for all three tiers', () => {

@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
+from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
 from src.enums.common import LanguageEnum, WorkspaceRoleEnum
 from src.infrastructure.db import db_context
@@ -16,13 +17,12 @@ from src.security.password import get_password_hash
 
 logger = logging.getLogger(__name__)
 
-DEMO_USER_EMAIL = "demo@alloya.ru"
 DEMO_WORKSPACE_NAME = "Demo Workspace"
 DEMO_WORKSPACE_SLUG = "demo-workspace"
 DEMO_ASSISTANT_NAME = "Alloya"
 
 
-@dataclass(frozen=True)
+@dataclass
 class DemoAssistantInfo:
     assistant_id: UUID
     workspace_id: UUID
@@ -40,12 +40,12 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                 await session.flush()
                 logger.info(f"Created demo workspace: {workspace.id}")
 
-            result = await session.execute(select(User).where(User.email == DEMO_USER_EMAIL))
+            result = await session.execute(select(User).where(User.email == CONFIG.EMAIL_DEMO))
             demo_user = result.scalar_one_or_none()
 
             if not demo_user:
                 demo_user = User(
-                    email=DEMO_USER_EMAIL,
+                    email=CONFIG.EMAIL_DEMO,
                     password_hash=get_password_hash("DemoPass0+"),
                     is_active=True,
                     workspace_id=workspace.id,
@@ -53,7 +53,7 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                 )
                 session.add(demo_user)
                 await session.flush()
-                logger.info(f"Created demo user: {DEMO_USER_EMAIL}")
+                logger.info(f"Created demo user: {CONFIG.EMAIL_DEMO}")
 
             result = await session.execute(
                 select(Assistant).where(

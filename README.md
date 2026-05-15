@@ -199,14 +199,18 @@ Every workspace has one `Subscription` row with two independent buckets:
   Resets each period                    Doesn't reset
   Pays for: call minutes only           Pays for: rentals, overflow minutes,
   Source: subscription renewal                    SMS, anything variable
-                                        Source: card top-up or wire transfer
+                                        Source: card top-up, wire transfer,
+                                                SBP B2B QR
 ```
 
-The split is the architecture. Bundle minutes never debit for a phone fee;
-the wallet never debits for in-bundle minutes. The pricing-page promise of
-"X minutes included" stays honest under BYOC SIP (no extra fee) and accurate
-under rental / BYOC FWD (where the wallet covers the recurring receiver fee
-on top).
+Both buckets are denominated in `Workspace.billing_currency` — RUB for the
+RU deployment, BYN/KZT for BY/KZ when those launch. `Payment.currency` is
+derived from the workspace at issuance, never hardcoded. The split between
+bundle and wallet is the architecture: bundle minutes never debit for a
+phone fee; the wallet never debits for in-bundle minutes. The pricing-page
+promise of "X minutes included" stays honest under BYOC SIP (no extra fee)
+and accurate under rental / BYOC FWD (where the wallet covers the recurring
+receiver fee on top).
 
 **One function** does all wallet debits — `services/billing.debit_balance`:
 
@@ -220,11 +224,13 @@ on top).
 
 **One hook** runs after every wallet credit — `services/billing.on_wallet_credited`:
 
-- Card top-ups, wire-transfer reconciliation, plan-downgrade refunds, and
-  future credit reasons all call this after committing
+- Card top-ups, wire-transfer reconciliation, auto-reload charges, plan-
+  downgrade refunds, and future credit reasons all call this after committing
 - Currently triggers auto-revive of SUSPENDED phones when the new balance
   can cover them; future side-effects (low-balance email cleared, analytics)
   plug in here without touching credit sites individually
+- Counterpart to `debit_balance` — when a new credit reason is added, the
+  hook expands once, not at each call site
 
 **Cancellation is a saga.** Subscription `status = CANCELLED` is durable
 before any provider call runs. A taskiq task (`release_workspace_phones_task`)
@@ -256,11 +262,39 @@ untouched (customer's own carrier owns those).
 Voximplant's wholesale rate, **no markup**. The platform fee is what we
 make money on; the number is a pass-through enabler.
 
-**Wire-transfer flow** for legal entities: customer fills `LegalEntityProfile`
-(INN/КПП/ОГРН) → we issue an Invoice with закрывающие документы → customer
-wires → ops marks Payment paid → wallet credited. Single top-up funds plan
+**B2B payment rails — three of them, automated end-to-end:**
 
-- rentals + minutes for as long as the balance lasts.
+1. **Wire transfer (`/request-invoice`)** — for legal entities that prefer
+   traditional B2B accounting. Customer fills `LegalEntityProfile` (polymorphic
+   tax ID — `tax_id` + `tax_id_kind` covers INN_RU_LLC/IP, UNP_BY, BIN_KZ,
+   IIN_KZ) → backend calls the configured wire bank's API to issue a PDF
+   invoice → customer wires from their РС → bank webhook fires → Payment
+   marked SUCCEEDED → wallet credited via `on_wallet_credited`. The
+   `reconcile_wire_invoices` cron polls bank `/info` endpoints to catch
+   missed webhooks (T-Bank's `InvoicePaidEvent` only fires on PAID; EXPIRED
+   states surface via polling only).
+
+2. **SBP B2B QR (`/request-sbp-payment`)** — instant-rail sibling for the
+   same legal-entity workspace. Backend generates a one-time NSPK deeplink
+   via the wire bank's SBP API → frontend renders the QR → customer scans
+   in their corporate banking app → SBP webhook fires within seconds →
+   wallet credited. No `LegalEntityProfile` required — the payer's bank
+   knows their company at confirm time. UX win: T+seconds instead of
+   T+days for wire.
+
+3. **Card checkout (`/checkout`)** — CloudPayments (RU) / bePaid (BY) for
+   smaller customers and individual proprietors. Tokenised for auto-reload.
+
+**Dual-bank failover for wire rails.** `CONFIG.PRIMARY_WIRE_PROVIDER`
+(env var, `TBANK_BUSINESS` | `TOCHKA_BUSINESS`) picks which bank new
+invoices are issued through. When one bank suspends or its API breaks
+operationally, ops flips the env, redeploys, and new invoices go through
+the other. In-flight PENDING invoices keep being reconciled against the
+bank they were issued from — `Payment.payment_provider` is per-row, so a
+mid-failover flip doesn't orphan them. Per-rail debounce on
+`LegalEntityProfile.invoiced_via` prevents the 1h re-issue debounce from
+short-circuiting a legitimate fallback re-issue. See
+`legal/wire-provider-failover-runbook.md` for the operational procedure.
 
 ### Open questions / not yet built
 
@@ -275,6 +309,88 @@ wires → ops marks Payment paid → wallet credited. Single top-up funds plan
 - **No reseller / child-account path** for enterprise customers who want
   their own Voximplant subscriber relationship. The Protocol pattern in
   `services/numbers.py` would absorb it without architectural changes
+
+### Region cells — single codebase, per-region deployment
+
+Compliance forces it: Russia's 152-ФЗ requires Russian personal data to stay
+on Russian soil; Kazakhstan's data-residency law mirrors that; Belarus has
+its own equivalent. The same image cannot legally share one Postgres across
+RU + KZ customers. So expansion to a new market means: same Docker image,
+**new k8s cluster + DB + bank account + legal entity** in-country, different
+env. No multi-tenancy across borders.
+
+The codebase is built around this. **Every region-coupled value flows from
+env (backend) or `$env/dynamic/public` (frontend) at runtime, never from a
+literal.** The six base env vars define a deployment's identity:
+
+```bash
+REGION=RU                              # CountryCodeEnum: RU|BY|KZ
+PUBLIC_BASE_URL=https://alloya.ru      # → /privacy, /terms, OpenRouter Referer
+EMAIL_DOMAIN=alloya.ru                 # → hello@, support@, demo@, billing@
+LEGAL_ENTITY_NAME=ООО «Аллоя»          # → email footers, JSON-LD, dashboard
+LEGAL_ENTITY_NAME_LATIN=OOO Alloya     # → ffmpeg recording metadata
+LEGAL_ENTITY_ADDRESS=Санкт-Петербург   # → email footers, contacts page
+```
+
+Mailboxes that need to escape the `{role}@{EMAIL_DOMAIN}` pattern (DMARC
+subdomains, legal aliases) use optional `EMAIL_{ROLE}_OVERRIDE` env vars.
+Frontend mirrors via `PUBLIC_*` siblings consumed by `lib/identity.ts`,
+`lib/legal.ts`, and `lib/region.ts`.
+
+**Tax-ID polymorphism**: `LegalEntityProfile.tax_id` + `tax_id_kind`
+(INN_RU_LLC/IP, UNP_BY, BIN_KZ, IIN_KZ) — never add a country-specific
+column. New country = one new `TaxIdKindEnum` value + a validator branch
+in `LegalEntityProfileUpsertRequest`.
+
+**Currency**: `Payment.currency` derives from `Workspace.billing_currency`;
+`subscription_renewal.format_amount()` dispatches the symbol per
+`CurrencyEnum` (₽/Br/₸/$/€). Don't hardcode RUB anywhere — `payment.py`
+has been audited clean.
+
+**AI prompts** (`schemas/role_config.py`) are neutral on local law — the
+sales/reminder agents reference "местное законодательство о персональных
+данных", not 152-ФЗ specifically, so a BY deployment doesn't lecture
+Belarusian users about a Russian statute.
+
+**i18n** stays deliberately framework-free — Paraglide was removed for DX
+reasons. UI strings live in `frontend/src/lib/i18n/messages.ts` as plain
+TypeScript functions consumed via `import * as m`. When BY/KZ launches, the
+locale-2 path is: clone `messages.ts` → `messages.{locale}.ts`, swap with a
+~5-line Vite alias driven by a `LOCALE` build arg. **No new dev commands,
+no regenerate step, no code change in 3000+ message-key call sites.**
+
+**Defaults that exist** (in `backend/src/config.py`, `frontend/src/lib/legal.ts`,
+etc.) are the RU default and operator-overridable via env vars at deploy time.
+Anywhere else, push the literal behind a CONFIG/identity read.
+
+#### What NOT to do during future development
+
+| Anti-pattern | Why it bites | Use instead |
+|---|---|---|
+| `"alloya.ru"` in code | Would misroute on BY/KZ images | `CONFIG.PUBLIC_BASE_URL` / `$env/dynamic/public` |
+| `"ООО «Аллоя»"` in an email template | Same | `{{ entity_name }}` (Jinja global, set in `services/email.py`) |
+| `currency=CurrencyEnum.RUB` in a Payment row | Wrong currency for BY workspaces (bePaid charges BYN) | `await self._get_workspace_currency(workspace_id)` |
+| New `LegalEntityProfile.${country}_tax_field` column | TIN polymorphism is already solved | Add a `TaxIdKindEnum` value + validator |
+| Reference to "152-ФЗ" / specific RU law in runtime code | Wrong jurisdiction for BY/KZ users | Use "местное законодательство" or i18n-localized copy |
+| Adding a hardcoded mailbox like `"compliance@alloya.ru"` | DMARC + per-region SMTP varies | Add `EMAIL_COMPLIANCE_OVERRIDE` config field + `_mailbox()` derivation |
+| Bringing back Paraglide / i18next / another i18n framework | Was removed deliberately to cut CI/CD ceremony | Clone the messages file per locale + Vite alias |
+
+#### Per-region deployment artifacts
+
+- **Same Docker image** built once from `main`, deployed to N regional clusters
+- **Per-region Helm values** (`values-prod.yaml` today is RU; future
+  `values-by.yaml` / `values-kz.yaml` swap the env + secrets + ingress host
+  + image tag — no chart-template changes)
+- **Per-region Postgres** (separate instance per cluster, satisfies data
+  residency; Alembic migrations apply uniformly)
+- **Per-region observability** — logs/traces stay in-country (operational,
+  not yet wired with OTel region tags)
+- **Per-region legal entity** with its own bank account, API credentials,
+  webhook URLs, and translated legal documents
+
+When in doubt: assume two of your readers are running this image in
+Almaty and Minsk under different legal entities, watching for Cyrillic
+billing copy that doesn't quote the wrong country's tax code.
 
 ### Modular monolith, not microservices — and why
 

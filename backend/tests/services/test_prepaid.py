@@ -4,15 +4,9 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from src.enums.billing import (
-    LegalEntityProfileStatusEnum,
-    LegalFormEnum,
-    PaymentProviderEnum,
-    PaymentStatusEnum,
-)
-from src.enums.common import CurrencyEnum
-from src.infrastructure.payments import ChargeResult, CheckoutResult, WebhookEvent
-from src.models.billing import LegalEntityProfile, Payment, Subscription
+from src.enums.billing import LegalEntityProfileStatusEnum, PaymentProviderEnum, PaymentStatusEnum
+from src.infrastructure.payments.base import ChargeResult, CheckoutResult, WebhookEvent
+from src.models.billing import Payment, Subscription
 from src.services.billing import can_workspace_make_calls, debit_balance
 from src.services.payment import PaymentService
 
@@ -61,23 +55,17 @@ async def test_topup_below_minimum_rejected(db_session, test_user):
         )
 
 
-async def test_topup_webhook_credits_balance(db_session, test_user, create_subscription):
+async def test_topup_webhook_credits_balance(db_session, test_user, create_subscription, create_payment):
     sub = await create_subscription()
     assert sub.credit_balance == 0
     service = PaymentService(db_session)
 
     # Simulate an already-created PENDING topup payment.
-    payment = Payment(
-        workspace_id=test_user.workspace_id,
+    payment = await create_payment(
         amount=500_000,
-        currency=CurrencyEnum.RUB,
-        status=PaymentStatusEnum.PENDING,
-        payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
         provider_transaction_id="tx-topup-1",
         description="Balance topup",
     )
-    db_session.add(payment)
-    await db_session.flush()
 
     event = WebhookEvent(
         event_type="payment.succeeded",
@@ -106,19 +94,9 @@ async def test_wire_topup_requires_legal_entity_profile(db_session, test_user):
         )
 
 
-async def test_wire_topup_creates_pending_payment(db_session, test_user):
+async def test_wire_topup_creates_pending_payment(db_session, test_user, create_legal_entity_profile):
     # Attach a profile in INVOICED status (wire-ready).
-    profile = LegalEntityProfile(
-        workspace_id=test_user.workspace_id,
-        legal_form=LegalFormEnum.LLC,
-        entity_name="ООО Тест",
-        inn="7707083893",
-        kpp="770701001",
-        legal_address="Москва",
-        contact_email="buh@test.ru",
-        status=LegalEntityProfileStatusEnum.INVOICED,
-    )
-    db_session.add(profile)
+    await create_legal_entity_profile(status=LegalEntityProfileStatusEnum.INVOICED)
     await db_session.commit()
 
     service = PaymentService(db_session)
@@ -149,7 +127,10 @@ async def test_admit_allows_when_bundle_has_space(test_user, create_subscription
 
 
 async def test_admit_blocks_when_bundle_exhausted_and_balance_zero(
-    test_user, create_subscription, create_billing_plan, create_call
+    test_user,
+    create_subscription,
+    create_billing_plan,
+    create_call,
 ):
     tight_plan = await create_billing_plan(
         slug=f"tight-{uuid4().hex[:8]}",
@@ -165,7 +146,10 @@ async def test_admit_blocks_when_bundle_exhausted_and_balance_zero(
 
 
 async def test_admit_allows_when_bundle_exhausted_but_balance_funded(
-    test_user, create_subscription, create_billing_plan, create_call
+    test_user,
+    create_subscription,
+    create_billing_plan,
+    create_call,
 ):
     tight_plan = await create_billing_plan(
         slug=f"tight-{uuid4().hex[:8]}",
@@ -247,7 +231,10 @@ async def test_set_auto_reload_requires_both_params_when_enabling(db_session, cr
 
 
 async def test_auto_reload_triggers_when_balance_drops_below_threshold(
-    db_session, test_user, create_subscription, create_payment_method
+    db_session,
+    test_user,
+    create_subscription,
+    create_payment_method,
 ):
     await create_subscription(
         credit_balance=10_000,
@@ -274,7 +261,10 @@ async def test_auto_reload_triggers_when_balance_drops_below_threshold(
 
 
 async def test_auto_reload_noop_when_balance_above_threshold(
-    db_session, test_user, create_subscription, create_payment_method
+    db_session,
+    test_user,
+    create_subscription,
+    create_payment_method,
 ):
     await create_subscription(
         credit_balance=100_000,

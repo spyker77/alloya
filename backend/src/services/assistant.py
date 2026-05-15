@@ -366,7 +366,7 @@ class AssistantService:
 
         return await self.get_assistant_by_id(clone.id, workspace_id)
 
-    async def get_leaderboard(self, workspace_id: UUID, days: int = 0) -> AssistantLeaderboardResponse:
+    async def get_leaderboard(self, workspace_id: UUID, days: int) -> AssistantLeaderboardResponse:
         # days=0 means all time.
         cutoff_date = utcnow() - timedelta(days=days) if days > 0 else None
 

@@ -5,8 +5,6 @@ from src.config import CONFIG
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
-OPENROUTER_DEFAULT_HEADERS = {"HTTP-Referer": "https://alloya.ru", "X-OpenRouter-Title": "Alloya"}
-
 _openrouter_client: AsyncOpenAI | None = None
 _openrouter_provider: OpenAIProvider | None = None
 
@@ -17,7 +15,7 @@ def get_openrouter_client() -> AsyncOpenAI:
         _openrouter_client = AsyncOpenAI(
             api_key=CONFIG.OPENROUTER_API_KEY,
             base_url=OPENROUTER_BASE_URL,
-            default_headers=OPENROUTER_DEFAULT_HEADERS,
+            default_headers={"HTTP-Referer": CONFIG.PUBLIC_BASE_URL, "X-Title": "Alloya"},
             max_retries=5,
             timeout=30.0,
         )

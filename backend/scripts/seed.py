@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
-from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
+from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSourceTypeEnum
@@ -1119,6 +1119,7 @@ async def seed_billing_data(session, workspace_id: str) -> None:
         workspace_id=workspace_id,
         plan_id=tree_plan.id,
         payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     now = subscription.current_period_start
 
@@ -1177,19 +1178,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
             provider_transaction_id=f"cp-txn-demo-{(now - timedelta(days=35)).strftime('%Y%m')}",
             description=f"Tree plan — {(now - timedelta(days=35)).strftime('%B %Y')}",
             paid_at=now - timedelta(days=32),
-        ),
-        # 2 months ago — refunded
-        Payment(
-            workspace_id=workspace_id,
-            subscription_id=subscription.id,
-            amount=tree_plan.monthly_price,
-            currency=CurrencyEnum.RUB,
-            status=PaymentStatusEnum.REFUNDED,
-            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-            provider_transaction_id=f"cp-txn-demo-{(now - timedelta(days=65)).strftime('%Y%m')}",
-            description=f"Tree plan — {(now - timedelta(days=65)).strftime('%B %Y')} (refunded)",
-            paid_at=now - timedelta(days=63),
-            refunded_at=now - timedelta(days=60),
         ),
         # 3 months ago — failed (retry succeeded after)
         Payment(

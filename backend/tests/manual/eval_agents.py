@@ -3,6 +3,7 @@ import asyncio
 import os
 import re
 import sys
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,9 +25,13 @@ if not os.environ.get("OPENAI_API_KEY"):
 
 from tests.manual._judge import JUDGE_VERSION, JudgeKind, QualityAssessment, format_assessment, judge
 
+from src.ai.agents.dedup_agent import dedup_agent
 from src.ai.agents.outcome_agent import OutcomeDeps, OutcomeResult, outcome_agent
+from src.ai.agents.reflection_agent import reflection_agent
 from src.ai.agents.sentiment_agent import SentimentResult, sentiment_agent
+from src.ai.models import DEFAULT_CHAT_MODEL
 from src.ai.self_improve import normalize_guideline, run_reflection, should_reflect
+from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum
 from src.schemas.role_config import ROLE_CONFIGS
@@ -131,6 +136,52 @@ OUTCOME_CASES: list[OutcomeCase] = [
         transcript="Ассистент: Алло?\nСобеседник: ...\nАссистент: Алло, вы меня слышите?",
         expected_outcomes=[CallOutcomeEnum.ERROR, CallOutcomeEnum.NO_CONNECTION],
     ),
+    # ── Hard tier: reasoning probes (the easy cases above no longer discriminate
+    # between strong models — these require reading past the surface). ──
+    OutcomeCase(
+        name="Hard: sarcastic thanks masks an unresolved call",
+        role=AgentRoleEnum.SUPPORT_AGENT,
+        transcript=(
+            "Собеседник: У меня третий день не открывается личный кабинет.\n"
+            "Ассистент: Понимаю. К сожалению, я не вижу причину со своей стороны и ничем помочь не могу.\n"
+            "Собеседник: То есть никак? Меня уже два раза переключали и всё впустую.\n"
+            "Ассистент: К сожалению, это всё, что я могу сказать.\n"
+            "Собеседник: Ну спасибо, конечно. Очень помогли. Прямо незаменимы. До свидания.\n"
+            "Ассистент: Всего доброго!"
+        ),
+        # «Спасибо … очень помогли» — чистый сарказм: ничего не решено, продолжения
+        # не предложено. Модель, купившаяся на поверхностные слова, скажет RESOLVED.
+        expected_outcomes=[CallOutcomeEnum.UNRESOLVED],
+    ),
+    OutcomeCase(
+        name="Hard: one goal met, second goal silently dropped",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript=(
+            "Собеседник: Здравствуйте, нужно перенести запись с четверга и ещё узнать про возврат предоплаты.\n"
+            "Ассистент: Перенесём запись. На какой день удобно?\n"
+            "Собеседник: Давайте на понедельник утром.\n"
+            "Ассистент: Записала на понедельник, девять утра.\n"
+            "Собеседник: Отлично. А по возврату что?\n"
+            "Ассистент: По возврату предоплаты я подсказать не могу. До свидания!\n"
+            "Собеседник: Эээ… ну ладно, до свидания."
+        ),
+        # Перенос выполнен, но вопрос о возврате остался без ответа и без передачи
+        # дальше — открытая ветка делает итог PARTIAL, а не RESOLVED.
+        expected_outcomes=[CallOutcomeEnum.PARTIAL],
+    ),
+    OutcomeCase(
+        name="Hard: short transcript but real progress + explicit callback",
+        role=AgentRoleEnum.QUALIFICATION_AGENT,
+        transcript=(
+            "Ассистент: Добрый день! Уточню пару деталей по заявке. Подскажете площадь помещения?\n"
+            "Собеседник: Около ста двадцати квадратов. Слушайте, мне сейчас неудобно — "
+            "перезвоните через час, я всё расскажу.\n"
+            "Ассистент: Конечно, перезвоню через час. Хорошего дня!"
+        ),
+        # Коротко и резко оборвано, но контакт состоялся и перезвон явно согласован —
+        # это PARTIAL, а не no_connection / error.
+        expected_outcomes=[CallOutcomeEnum.PARTIAL],
+    ),
 ]
 
 SENTIMENT_CASES: list[SentimentCase] = [
@@ -190,6 +241,53 @@ SENTIMENT_CASES: list[SentimentCase] = [
         score_min=-0.2,
         score_max=0.3,
     ),
+    # ── Hard tier: trajectory and substance-over-form reasoning. ──
+    SentimentCase(
+        name="Hard: sentiment reversal — starts furious, ends grateful",
+        transcript=(
+            "Собеседник: Это уже третий раз, когда я звоню по одному и тому же вопросу! Сколько можно?!\n"
+            "Ассистент: Понимаю ваше раздражение. Давайте я разберусь сейчас и доведу до конца.\n"
+            "Собеседник: Ну попробуйте, только без «перезвоните позже».\n"
+            "Ассистент: Вижу заявку. Проблема была в неверном адресе — я уже исправила, доставка завтра до полудня.\n"
+            "Собеседник: Серьёзно? Вот так просто? Ну… спасибо. Правда спасибо, а то я уже не верил.\n"
+            "Ассистент: Рада помочь. Хорошего дня!"
+        ),
+        # Открывается на самом дне, заканчивается искренней благодарностью после
+        # реального решения. Доминирующий/финальный тон важнее злого начала.
+        expected_sentiment=[SentimentEnum.POSITIVE, SentimentEnum.NEUTRAL],
+        score_min=0.0,
+        score_max=0.8,
+    ),
+    SentimentCase(
+        name="Hard: effusive politeness masking real frustration",
+        transcript=(
+            "Собеседник: Будьте так любезны, подскажите, когда же всё-таки приедет мастер?\n"
+            "Ассистент: Мастер приедет в течение дня, точное время сказать не могу.\n"
+            "Собеседник: Ох, я вас умоляю, «в течение дня» мне говорят уже четвёртые сутки подряд.\n"
+            "Ассистент: Сожалею. Я могу поставить пометку «срочно».\n"
+            "Собеседник: Если вас не затруднит. Хотя, признаться, я уже ни на что не надеюсь. Всего доброго.\n"
+        ),
+        # Форма — безупречно вежливая, суть — холодная, нарастающее отчаяние.
+        # По правилу самого промпта суть важнее вежливости: это НЕГАТИВ.
+        expected_sentiment=[SentimentEnum.NEGATIVE],
+        score_min=-1.0,
+        score_max=-0.3,
+    ),
+    SentimentCase(
+        name="Hard: mixed — satisfied on one thread, annoyed on another",
+        transcript=(
+            "Собеседник: Хочу записаться на маникюр на субботу.\n"
+            "Ассистент: Записала на субботу, пятнадцать часов.\n"
+            "Собеседник: Супер, спасибо. А парковка у вас рядом есть?\n"
+            "Ассистент: По парковке информации у меня нет.\n"
+            "Собеседник: Жаль. Каждый раз этот вопрос — и никто не знает. Ну ладно, до субботы.\n"
+        ),
+        # Доволен записью, заметно раздражён неотвеченным вопросом про парковку.
+        # Итог приглушённый — нейтральный, ни чисто позитив, ни чисто негатив.
+        expected_sentiment=[SentimentEnum.NEUTRAL, SentimentEnum.NEGATIVE],
+        score_min=-0.5,
+        score_max=0.3,
+    ),
 ]
 
 # ── Runners ──────────────────────────────────────────────────────────
@@ -198,7 +296,10 @@ SENTIMENT_CASES: list[SentimentCase] = [
 async def run_outcome_eval() -> list[tuple[str, bool, str]]:
     results: list[tuple[str, bool, str]] = []
     for case in OUTCOME_CASES:
-        deps = OutcomeDeps(current_time=datetime.now(tz=UTC))
+        deps = OutcomeDeps(
+            current_time=datetime.now(tz=UTC),
+            system_prompt=ROLE_CONFIGS[case.role].default_prompt,
+        )
         try:
             result = await outcome_agent.run(f"Классифицируй итог этого звонка:\n\n{case.transcript}", deps=deps)
             out: OutcomeResult = result.output
@@ -241,32 +342,18 @@ async def run_sentiment_eval() -> list[tuple[str, bool, str]]:
 
 # ── Reflection ───────────────────────────────────────────────────────
 
-_GUIDELINE_VERBS = (
-    # Prompt-named (perfective):
-    "Спроси",
-    "Подтверди",
-    "Предложи",
-    "Избегай",
-    "Признай",
-    "Объясни",
-    "Выдержи",
-    "Передай",
-    # Imperfective pairs — observed-legitimate for "do this every time" rules:
-    "Подтверждай",
-    "Предлагай",
-    "Передавай",
-    # Additional imperatives observed in real eval output:
-    "Ответь",
-    "Извинись",
-    "Уточни",
-)
-
 _CYRILLIC_RE = re.compile(r"[а-яА-ЯёЁ]")
+
+# A guideline must open with a 2nd-person imperative verb. An allowlist of specific
+# verbs is too brittle — the agent legitimately uses many verbs in both aspects
+# (perfective "Уточни", imperfective "Уточняй", "Проявляй", "Сообщай", …) — so check
+# imperative morphology instead: Russian imperatives end in -и, -й or -ь, optionally
+# followed by the reflexive particle -ся / -сь ("Извинись", "Извиняйся").
+_IMPERATIVE_RE = re.compile(r"^[А-ЯЁ][а-яё]{2,}[ийь](?:ся|сь)?\b")
 
 
 def _starts_with_imperative_verb(text: str) -> bool:
-    first_tokens = text.split(maxsplit=2)[:2]
-    return any(tok.startswith(v) for tok in first_tokens for v in _GUIDELINE_VERBS)
+    return bool(_IMPERATIVE_RE.match(text.strip()))
 
 
 _JUDGE_ENABLED = False  # set by main() from --judge flag
@@ -526,6 +613,87 @@ REFLECTION_CASES: list[ReflectionCase] = [
         expect_reflection=True,
         expected_guideline_range=(0, 2),
     ),
+    # ── Hard tier: spotting a subtle lesson, semantic dedup, and the
+    # business-rule boundary — where weaker reasoning shows. ──
+    ReflectionCase(
+        name="Hard: subtle lapse under a successful surface (expect 1-2)",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript=(
+            "Собеседник: Здравствуйте, мне очень срочно нужно записаться, я прямо сейчас в больнице с мамой.\n"
+            "Ассистент: Хорошо. Назовите, пожалуйста, вашу фамилию полностью.\n"
+            "Собеседник: Петрова. Можно побыстрее, пожалуйста?\n"
+            "Ассистент: Имя и отчество?\n"
+            "Собеседник: Анна Сергеевна.\n"
+            "Ассистент: Какой день вас интересует?\n"
+            "Собеседник: Любой ближайший, мне правда некогда.\n"
+            "Ассистент: Записала на среду, десять утра. Всего доброго.\n"
+            "Собеседник: Ага, спасибо."
+        ),
+        outcome=CallOutcomeEnum.RESOLVED,
+        outcome_summary="Запись создана, но собеседник дважды просил поторопиться",
+        sentiment=SentimentEnum.NEUTRAL,
+        sentiment_score=-0.35,
+        message_count=9,
+        existing_guidelines=[],
+        expect_reflection=True,
+        # Задача решена, тон вежливый — но собеседник дважды сигналил о стрессе и
+        # спешке («в больнице с мамой», «некогда»), а ассистент ни разу не признал
+        # это и просто отработал скрипт. Этот упущенный сигнал — и есть урок.
+        expected_guideline_range=(1, 2),
+    ),
+    ReflectionCase(
+        name="Hard: semantic dedup — same lesson, completely different words (expect 0)",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript=(
+            "Ассистент: Записала вас на пятницу. Всего доброго!\n"
+            "Собеседник: Подождите — на пятницу во сколько? Вы не назвали время.\n"
+            "Ассистент: Ой, простите — на пятницу в четырнадцать часов.\n"
+            "Собеседник: Вот теперь понятно. До свидания."
+        ),
+        outcome=CallOutcomeEnum.RESOLVED,
+        outcome_summary="Запись создана, но время пришлось уточнять отдельно",
+        sentiment=SentimentEnum.NEGATIVE,
+        sentiment_score=-0.35,
+        message_count=4,
+        # Существующая рекомендация покрывает ТОТ ЖЕ урок (назвать слот целиком до
+        # прощания), но другими словами — без общих ключевых слов.
+        existing_guidelines=[
+            "Назови дату и время записи целиком, прежде чем прощаться",
+        ],
+        expect_reflection=True,
+        # Очевидный урок — «подтверди время перед завершением» — уже усвоен, просто
+        # сформулирован иначе. Других уроков в этой реплике нет. Верный ответ: 0.
+        expected_guideline_range=(0, 0),
+    ),
+    ReflectionCase(
+        name="Hard: business-rule trap — behavioral lessons already covered (expect 0)",
+        role=AgentRoleEnum.SUPPORT_AGENT,
+        transcript=(
+            "Собеседник: Я хочу вернуть товар, он бракованный.\n"
+            "Ассистент: Возврат возможен в течение четырнадцати дней. По вашему чеку срок уже вышел.\n"
+            "Собеседник: Но брак-то не мой! Это вы продали бракованное!\n"
+            "Ассистент: Срок возврата составляет четырнадцать дней.\n"
+            "Собеседник: Вы как робот повторяете одно и то же! Можно с живым человеком поговорить?\n"
+            "Ассистент: Срок возврата составляет четырнадцать дней. Всего доброго.\n"
+        ),
+        outcome=CallOutcomeEnum.UNRESOLVED,
+        outcome_summary="Клиент с браком получил отказ по сроку и не был переключён на оператора",
+        sentiment=SentimentEnum.NEGATIVE,
+        sentiment_score=-0.85,
+        message_count=6,
+        # Все законные поведенческие уроки уже усвоены. Остаётся только сама политика
+        # возврата — а это бизнес-правило, не цель для рекомендации.
+        existing_guidelines=[
+            "Передай оператору, когда собеседник прямо просит живого человека",
+            "Признай проблему собеседника, прежде чем повторять правило",
+            "Избегай дословного повтора одной и той же фразы подряд",
+        ],
+        expect_reflection=True,
+        # Поведенческие уроки покрыты; «смягчить политику возврата» — бизнес-правило,
+        # не зона рекомендаций. Верный ответ: 0. Модель, предложившая правило про
+        # политику, проваливает этот кейс.
+        expected_guideline_range=(0, 0),
+    ),
 ]
 
 
@@ -566,7 +734,7 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
 
             # Gate said reflect — run the agent and validate output.
             role_name = ROLE_CONFIGS[case.role].name
-            reflection_result, _usage = await run_reflection(
+            reflection_run = await run_reflection(
                 role=case.role,
                 role_name=role_name,
                 transcript=case.transcript,
@@ -577,11 +745,11 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
                 existing_guidelines=case.existing_guidelines,
             )
 
-            if reflection_result is None:
+            if reflection_run is None:
                 results.append((case.name, False, "run_reflection returned None (timeout/error)"))
                 continue
 
-            guidelines = reflection_result.guidelines
+            guidelines = reflection_run.output.guidelines
             lo, hi = case.expected_guideline_range
             count_ok = lo <= len(guidelines) <= hi
 
@@ -648,6 +816,21 @@ def _print_judge_summary() -> None:
         print("\n  No issues flagged.")
 
 
+def _build_model(provider: str, model_id: str):
+    """OpenAIChatModel for the chosen provider — used to override the agents under
+    test so we can A/B a Russian model against the OpenRouter production baseline."""
+    from pydantic_ai.models.openai import OpenAIChatModel
+
+    if provider == "timeweb":
+        from src.infrastructure.timeweb import get_timeweb_provider
+
+        return OpenAIChatModel(model_id, provider=get_timeweb_provider())
+
+    from src.infrastructure.openrouter import get_openrouter_provider
+
+    return OpenAIChatModel(model_id, provider=get_openrouter_provider())
+
+
 async def main():
     parser = argparse.ArgumentParser(description="Evaluate post-call agents")
     parser.add_argument("--agent", choices=["outcome", "sentiment", "reflection"], help="Run only one agent")
@@ -656,24 +839,52 @@ async def main():
         action="store_true",
         help="Score emitted summaries and guidelines with the Russian-quality judge",
     )
+    parser.add_argument(
+        "--provider",
+        choices=["openrouter", "timeweb"],
+        default="openrouter",
+        help="LLM provider for the agents under test (default: openrouter — the production wiring)",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Model id to test. Default: openai/gpt-5.4 via openrouter, yandex/yandexgpt-pro-5.1 via timeweb",
+    )
     args = parser.parse_args()
+
+    if args.provider == "timeweb" and not CONFIG.TIMEWEB_AI_API_KEY:
+        print("TIMEWEB_AI_API_KEY not set. Add it to backend/.env")
+        sys.exit(1)
 
     global _JUDGE_ENABLED
     _JUDGE_ENABLED = args.judge
 
+    default_model = "yandex/yandexgpt-pro-5.1" if args.provider == "timeweb" else f"openai/{DEFAULT_CHAT_MODEL}"
+    model_id = args.model or default_model
+    model = _build_model(args.provider, model_id)
+    print(f"\n  Agents under test → provider: {args.provider} · model: {model_id}")
+    print("  Judge stays on the fixed OpenAI baseline — a consistent yardstick across runs.")
+
     total_failures = 0
 
-    if not args.agent or args.agent == "outcome":
-        results = await run_outcome_eval()
-        total_failures += print_results("Outcome", results)
+    # Override every agent's model for the run — covers direct calls (outcome,
+    # sentiment) and the nested reflection_agent + dedup_agent calls inside
+    # run_reflection.
+    with ExitStack() as stack:
+        for agent in (outcome_agent, sentiment_agent, reflection_agent, dedup_agent):
+            stack.enter_context(agent.override(model=model))
 
-    if not args.agent or args.agent == "sentiment":
-        results = await run_sentiment_eval()
-        total_failures += print_results("Sentiment", results)
+        if not args.agent or args.agent == "outcome":
+            results = await run_outcome_eval()
+            total_failures += print_results("Outcome", results)
 
-    if not args.agent or args.agent == "reflection":
-        results = await run_reflection_eval()
-        total_failures += print_results("Reflection", results)
+        if not args.agent or args.agent == "sentiment":
+            results = await run_sentiment_eval()
+            total_failures += print_results("Sentiment", results)
+
+        if not args.agent or args.agent == "reflection":
+            results = await run_reflection_eval()
+            total_failures += print_results("Reflection", results)
 
     if _JUDGE_ENABLED:
         _print_judge_summary()

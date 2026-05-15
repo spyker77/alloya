@@ -9,11 +9,9 @@ import httpx
 import orjson
 
 from src.config import CONFIG
-from src.enums.billing import PaymentProviderEnum
-from src.infrastructure.payments import (
+from src.infrastructure.payments.base import (
     ChargeResult,
     CheckoutResult,
-    RefundResult,
     WebhookEvent,
     WebhookEventType,
     parse_int_or_none,
@@ -35,10 +33,6 @@ class _CloudPaymentsStatus(StrEnum):
 class CloudPaymentsProvider:
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
-
-    @property
-    def provider_name(self) -> PaymentProviderEnum:
-        return PaymentProviderEnum.CLOUDPAYMENTS
 
     def _auth(self) -> tuple[str, str]:
         return (CONFIG.CLOUDPAYMENTS_PUBLIC_ID, CONFIG.CLOUDPAYMENTS_API_SECRET)
@@ -133,31 +127,11 @@ class CloudPaymentsProvider:
             logger.exception("CloudPayments API error during token charge")
             return ChargeResult(success=False, error=str(e))
 
-    async def refund(self, provider_transaction_id: str, amount: int) -> RefundResult:
+    async def get_status(self, transaction_id: str) -> WebhookEvent | None:
         try:
-            decimal_amount = amount / 100
-
-            result = await self._post(
-                "/payments/refund",
-                {"TransactionId": int(provider_transaction_id), "Amount": decimal_amount},
-            )
-
-            if result.get("Success"):
-                return RefundResult(success=True)
-
-            error_msg = result.get("Message") or "Refund failed"
-            logger.warning(f"CloudPayments refund failed: {error_msg}")
-            return RefundResult(success=False, error=error_msg)
-
+            result = await self._post("/payments/find", {"InvoiceId": transaction_id})
         except httpx.HTTPError as e:
-            logger.exception("CloudPayments API error during refund")
-            return RefundResult(success=False, error=str(e))
-
-    async def get_payment_status(self, order_id: str) -> WebhookEvent | None:
-        try:
-            result = await self._post("/payments/find", {"InvoiceId": order_id})
-        except httpx.HTTPError as e:
-            logger.warning(f"CloudPayments /payments/find failed for order_id={order_id}: {e}")
+            logger.warning(f"CloudPayments /payments/find failed for transaction_id={transaction_id}: {e}")
             return None
 
         # CloudPayments returns Success=false with Model=null when no
@@ -176,7 +150,7 @@ class CloudPaymentsProvider:
 
         return self._parse_webhook_data(model)
 
-    def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
+    async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         # CloudPayments signs the raw POST body with HMAC-SHA256 using
         # api_secret and sends Base64(digest) in the Content-HMAC header.
         expected_hmac = headers.get("Content-HMAC") or headers.get("content-hmac")

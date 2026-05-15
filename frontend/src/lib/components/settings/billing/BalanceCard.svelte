@@ -9,8 +9,17 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Switch } from '$lib/components/ui/switch';
 	import { CreditCard } from 'lucide-svelte';
-	import { formatCostMinor, getErrorMessage } from '$lib/utils';
+	import { formatCostMinor, getErrorMessage, minorToMajor } from '$lib/utils';
 	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
+	import { REGION } from '$lib/region';
+
+	const AUTO_RELOAD_MIN_RUBLES = 100;
+
+	// Server stores minor units; drafts are integer-ruble strings. Display the
+	// exact stored value so we never silently round a non-round amount.
+	function minorToRublesString(minor: number | null | undefined): string {
+		return minor !== null && minor !== undefined ? minorToMajor(minor).toString() : '';
+	}
 
 	interface Props {
 		subscription: SubscriptionWithPlanResponse | null;
@@ -23,8 +32,20 @@
 
 	let creditBalance = $derived(subscription?.credit_balance ?? 0);
 
+	// Narrow currency symbol (e.g. "₽") for the amount-input labels.
+	const currencySymbol =
+		new Intl.NumberFormat(undefined, {
+			style: 'currency',
+			currency: REGION.DEFAULT_CURRENCY,
+			currencyDisplay: 'narrowSymbol'
+		})
+			.formatToParts(0)
+			.find((p) => p.type === 'currency')?.value ?? REGION.DEFAULT_CURRENCY;
+
 	let runway = $state<BalanceRunwayResponse | null>(null);
+	// Re-run whenever the balance changes (top-up, save) so the runway refreshes.
 	$effect(() => {
+		void subscription?.credit_balance;
 		void loadRunway();
 	});
 
@@ -47,22 +68,10 @@
 	let autoReloadSaving = $state(false);
 
 	let persistedSpendCapEnabled = $derived(subscription?.spend_cap !== null && subscription?.spend_cap !== undefined);
-	let persistedSpendCapRubles = $derived(
-		subscription?.spend_cap !== null && subscription?.spend_cap !== undefined
-			? Math.floor(subscription.spend_cap / 100).toString()
-			: ''
-	);
+	let persistedSpendCapRubles = $derived(minorToRublesString(subscription?.spend_cap));
 	let persistedAutoReloadEnabled = $derived(subscription?.auto_reload_enabled ?? false);
-	let persistedAutoReloadThresholdRubles = $derived(
-		subscription?.auto_reload_threshold_minor !== null && subscription?.auto_reload_threshold_minor !== undefined
-			? Math.floor(subscription.auto_reload_threshold_minor / 100).toString()
-			: ''
-	);
-	let persistedAutoReloadAmountRubles = $derived(
-		subscription?.auto_reload_amount_minor !== null && subscription?.auto_reload_amount_minor !== undefined
-			? Math.floor(subscription.auto_reload_amount_minor / 100).toString()
-			: ''
-	);
+	let persistedAutoReloadThresholdRubles = $derived(minorToRublesString(subscription?.auto_reload_threshold_minor));
+	let persistedAutoReloadAmountRubles = $derived(minorToRublesString(subscription?.auto_reload_amount_minor));
 
 	// Reseed local drafts whenever the server state changes (e.g. after save or page load).
 	$effect(() => {
@@ -93,9 +102,15 @@
 		return () => unsavedChanges.set('billing-balance', false);
 	});
 
+	// Number() (not parseInt) so "12.5" stays 12.5 and fails the integer check —
+	// parseInt would silently truncate it to 12. Junk → NaN, "" → 0, both rejected.
+	function isPositiveInteger(value: number): boolean {
+		return Number.isFinite(value) && Number.isInteger(value) && value > 0;
+	}
+
 	async function saveSpendCap() {
-		const rubles = parseInt(spendCapDraftRubles || '0', 10);
-		if (spendCapEnabled && rubles <= 0) {
+		const rubles = Number(spendCapDraftRubles);
+		if (spendCapEnabled && !isPositiveInteger(rubles)) {
 			toast.error(m.billing_spend_cap_invalid());
 			return;
 		}
@@ -106,6 +121,7 @@
 				throwOnError: true
 			});
 			await onReload();
+			await loadRunway();
 			toast.success(m.common_saved());
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_generic()));
@@ -119,10 +135,14 @@
 			toast.error(m.billing_auto_reload_requires_card());
 			return;
 		}
-		const threshold = parseInt(autoReloadThresholdRubles || '0', 10) * 100;
-		const amount = parseInt(autoReloadAmountRubles || '0', 10) * 100;
-		if (autoReloadEnabled && (threshold <= 0 || amount <= 0)) {
+		const thresholdRubles = Number(autoReloadThresholdRubles);
+		const amountRubles = Number(autoReloadAmountRubles);
+		if (autoReloadEnabled && (!isPositiveInteger(thresholdRubles) || !isPositiveInteger(amountRubles))) {
 			toast.error(m.billing_auto_reload_invalid());
+			return;
+		}
+		if (autoReloadEnabled && amountRubles < AUTO_RELOAD_MIN_RUBLES) {
+			toast.error(m.billing_auto_reload_amount_min({ min: AUTO_RELOAD_MIN_RUBLES }));
 			return;
 		}
 		autoReloadSaving = true;
@@ -130,12 +150,13 @@
 			await setAutoReload({
 				body: {
 					enabled: autoReloadEnabled,
-					threshold_minor: autoReloadEnabled ? threshold : null,
-					amount_minor: autoReloadEnabled ? amount : null
+					threshold_minor: autoReloadEnabled ? thresholdRubles * 100 : null,
+					amount_minor: autoReloadEnabled ? amountRubles * 100 : null
 				},
 				throwOnError: true
 			});
 			await onReload();
+			await loadRunway();
 			toast.success(m.common_saved());
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_generic()));
@@ -159,7 +180,7 @@
 	<CardContent>
 		<div class="space-y-6">
 			<p class="text-3xl font-bold">
-				{formatCostMinor(creditBalance, 'RUB', 2)}
+				{formatCostMinor(creditBalance, REGION.DEFAULT_CURRENCY, 2)}
 			</p>
 
 			{#if runway && runway.monthly_burn_minor > 0}
@@ -168,7 +189,7 @@
 						<span class="text-muted-foreground">{m.billing_balance_burn_label()}</span>
 						<span class="font-medium">
 							{m.billing_balance_burn_value({
-								amount: formatCostMinor(runway.monthly_burn_minor, 'RUB', 0)
+								amount: formatCostMinor(runway.monthly_burn_minor, REGION.DEFAULT_CURRENCY, 0)
 							})}
 						</span>
 					</div>
@@ -194,23 +215,22 @@
 						aria-label={m.billing_spend_cap_title()}
 					/>
 				</div>
-				<div class="flex flex-wrap items-end gap-2">
-					<div class="flex-1">
-						<Label for="spend-cap-input">{m.billing_spend_cap_amount()} (₽)</Label>
-						<Input
-							id="spend-cap-input"
-							type="number"
-							min="0"
-							disabled={!spendCapEnabled}
-							bind:value={spendCapDraftRubles}
-						/>
-					</div>
-					{#if spendCapDirty}
-						<Button disabled={spendCapSaving} onclick={saveSpendCap}>
-							{m.billing_spend_cap_save()}
-						</Button>
-					{/if}
+				<div>
+					<Label for="spend-cap-input">{m.billing_spend_cap_amount()} ({currencySymbol})</Label>
+					<Input
+						id="spend-cap-input"
+						type="number"
+						min="0"
+						step="1"
+						disabled={!spendCapEnabled}
+						bind:value={spendCapDraftRubles}
+					/>
 				</div>
+				{#if spendCapDirty}
+					<Button disabled={spendCapSaving} onclick={saveSpendCap}>
+						{m.billing_spend_cap_save()}
+					</Button>
+				{/if}
 			</div>
 
 			<!-- Auto-reload -->
@@ -232,21 +252,23 @@
 				{/if}
 				<div class="grid gap-3 md:grid-cols-2">
 					<div>
-						<Label for="auto-reload-threshold">{m.billing_auto_reload_threshold()} (₽)</Label>
+						<Label for="auto-reload-threshold">{m.billing_auto_reload_threshold()} ({currencySymbol})</Label>
 						<Input
 							id="auto-reload-threshold"
 							type="number"
 							min="0"
+							step="1"
 							disabled={!autoReloadEnabled}
 							bind:value={autoReloadThresholdRubles}
 						/>
 					</div>
 					<div>
-						<Label for="auto-reload-amount">{m.billing_auto_reload_amount()} (₽)</Label>
+						<Label for="auto-reload-amount">{m.billing_auto_reload_amount()} ({currencySymbol})</Label>
 						<Input
 							id="auto-reload-amount"
 							type="number"
 							min="100"
+							step="1"
 							disabled={!autoReloadEnabled}
 							bind:value={autoReloadAmountRubles}
 						/>

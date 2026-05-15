@@ -14,6 +14,7 @@ from src.infrastructure.db import get_db
 from src.models.billing import LegalEntityProfile
 from src.models.user import User
 from src.models.workspace import Workspace, WorkspaceInvite
+from src.utils.legal_forms import LEGAL_FORM_COUNTRY, derive_tax_id_kind
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -185,14 +186,18 @@ class WorkspaceService:
         )
         return result.scalar_one_or_none()
 
-    async def upsert_legal_entity_profile(
-        self,
-        workspace_id: UUID,
-        data: dict[str, Any],
-    ) -> LegalEntityProfile:
-        # Editing after invoice requested keeps existing status — benign tweaks don't reshuffle ops queue.
-        profile = await self.get_legal_entity_profile(workspace_id)
+    async def upsert_legal_entity_profile(self, workspace_id: UUID, data: dict[str, Any]) -> LegalEntityProfile:
+        workspace = await self.get_workspace_by_id(workspace_id)
+        if workspace is None:
+            raise ValueError("Рабочее пространство не найдено")
 
+        data = dict(data)
+        legal_form = data["legal_form"]
+        if LEGAL_FORM_COUNTRY[legal_form] != workspace.country_code:
+            raise ValueError("Организационно-правовая форма не соответствует стране рабочего пространства")
+        data["tax_id_kind"] = derive_tax_id_kind(workspace.country_code, legal_form)
+
+        profile = await self.get_legal_entity_profile(workspace_id)
         if profile is None:
             profile = LegalEntityProfile(workspace_id=workspace_id, **data)
             self.db.add(profile)
@@ -205,7 +210,6 @@ class WorkspaceService:
         return profile
 
     async def mark_invoice_requested(self, workspace_id: UUID) -> LegalEntityProfile | None:
-        # Idempotent. None → no profile (caller should 400; реквизиты required first).
         profile = await self.get_legal_entity_profile(workspace_id)
         if profile is None:
             return None
@@ -235,3 +239,19 @@ class WorkspaceService:
 
 async def get_workspace_service(db: AsyncSession = Depends(get_db)) -> WorkspaceService:
     return WorkspaceService(db)
+
+
+async def get_workspace_owner(db: AsyncSession, workspace_id: UUID) -> User | None:
+    result = await db.execute(
+        select(User).where(
+            User.workspace_id == workspace_id,
+            User.workspace_role == WorkspaceRoleEnum.OWNER,
+            User.is_active,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def get_workspace_owner_email(db: AsyncSession, workspace_id: UUID) -> str:
+    owner = await get_workspace_owner(db, workspace_id)
+    return owner.email if owner else ""

@@ -4,6 +4,7 @@ import subprocess
 import threading
 import time
 
+from src.config import CONFIG
 from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.pcm_audio import compute_peaks, pcm16_mix
 
@@ -148,7 +149,7 @@ class CallRecorder:
                 "-b:a",
                 AUDIO.MP3_BITRATE,
                 "-metadata",
-                "comment=AI-generated voice call recorded by OOO Alloya. This audio contains synthetic speech produced by an AI system.",
+                f"comment=AI-generated voice call recorded by {CONFIG.LEGAL_ENTITY_NAME_LATIN}. This audio contains synthetic speech produced by an AI system.",
                 "-metadata",
                 "artist=аллоя AI Assistant",
                 "-f",

@@ -278,7 +278,7 @@
 	}
 
 	function lastTestedLabel(phone: PhoneNumber): string {
-		if (!phone.last_test_at) return m.settings_phonebyoc_neverTested();
+		if (!phone.last_test_at) return m.settings_phonebyoc_never_tested();
 		return m.settings_phonebyoc_lasttested({
 			value: formatDate(phone.last_test_at, 'short')
 		});

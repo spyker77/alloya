@@ -73,13 +73,6 @@ class SubscribeRequest(BaseModel):
         return v
 
 
-class CancelSubscriptionRequest(BaseModel):
-    immediate: bool = Field(
-        default=False,
-        description="If true, cancel immediately. Otherwise, cancel at end of billing period.",
-    )
-
-
 class CheckoutResponse(BaseModel):
     # Widget flows use checkout_token; hosted-page flows use redirect_url.
     checkout_token: str | None
@@ -98,7 +91,6 @@ class PaymentResponse(BaseModel):
     payment_provider: PaymentProviderEnum
     provider_transaction_id: str | None
     paid_at: datetime | None
-    refunded_at: datetime | None
     workspace_id: UUID
     subscription_id: UUID | None
     created_at: datetime

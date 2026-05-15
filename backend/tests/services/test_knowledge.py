@@ -2,54 +2,11 @@ import pathlib
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-import pytest
-
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSourceTypeEnum, KnowledgeSyncReasonEnum
 from src.infrastructure.storage import get_file, save_file
 from src.models.assistant import assistant_knowledge_documents
 from src.services.document_extraction import ExtractionResult
 from src.services.knowledge import KnowledgeService
-
-
-@pytest.mark.parametrize(
-    "browser_mime,filename,expected",
-    [
-        ("application/pdf", "report.pdf", "application/pdf"),
-        ("text/plain", "notes.txt", "text/plain"),
-        ("text/markdown", "readme.md", "text/markdown"),
-        (
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "doc.docx",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ),
-        # Browser sends generic MIME — fall back to extension.
-        ("application/octet-stream", "report.pdf", "application/pdf"),
-        (
-            "application/octet-stream",
-            "doc.docx",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ),
-        ("application/octet-stream", "notes.txt", "text/plain"),
-        # No extension or unsupported.
-        ("application/octet-stream", "file", None),
-        ("application/octet-stream", None, None),
-        ("video/mp4", "movie.mp4", None),
-    ],
-    ids=[
-        "pdf_mime",
-        "txt_mime",
-        "md_mime",
-        "docx_mime",
-        "fallback_pdf_ext",
-        "fallback_docx_ext",
-        "fallback_txt_ext",
-        "no_extension",
-        "no_filename",
-        "unsupported_type",
-    ],
-)
-def test_resolve_content_type(browser_mime, filename, expected):
-    assert KnowledgeService.resolve_content_type(browser_mime, filename) == expected
 
 
 async def test_upload_document_creates_record(db_session, test_user):

@@ -5,14 +5,9 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from src.enums.billing import (
-    TRIAL_PLAN_SLUG,
-    BillingIntervalEnum,
-    PaymentProviderEnum,
-    SubscriptionStatusEnum,
-)
+from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, PaymentProviderEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
-from src.infrastructure.payments import WebhookEvent
+from src.infrastructure.payments.base import WebhookEvent
 from src.models.billing import BillingPlan, Subscription
 from src.models.workspace import WorkspaceInvite
 from src.services.billing import calculate_call_billing, can_workspace_make_calls
@@ -189,6 +184,7 @@ async def test_checkout_succeeds_while_on_trial(db_session, test_user, test_bill
             customer_email="me@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
+            billing_interval=BillingIntervalEnum.MONTHLY,
         )
     assert resp.checkout_token == "tok_trial_convert"
 
@@ -207,6 +203,7 @@ async def test_checkout_rejects_already_active_subscription(
             customer_email="me@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
+            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 

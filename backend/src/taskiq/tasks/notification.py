@@ -74,14 +74,16 @@ async def notify_workspace_new_call_task(call_id: str) -> dict[str, Any]:
             return {"status": "error", "reason": TaskSkipReasonEnum.CALL_NOT_FOUND}
 
         member_ids = [
-            row[0] for row in (await db.execute(select(User.id).where(User.workspace_id == call.workspace_id))).all()
+            row[0]
+            for row in (
+                await db.execute(select(User.id).where(User.workspace_id == call.workspace_id, User.is_active))
+            ).all()
         ]
 
         if not member_ids:
             return {"status": "skipped", "reason": TaskSkipReasonEnum.NO_MEMBERS}
 
-        base_url = CONFIG.ALLOWED_ORIGINS[0] if CONFIG.ALLOWED_ORIGINS else ""
-        link = f"{base_url}/dashboard/calls/{call.id}" if base_url else None
+        link = f"{CONFIG.PUBLIC_BASE_URL}/dashboard/calls/{call.id}"
         sentiment_label = call.sentiment.value if call.sentiment else "—"
         subject = f"Новый звонок · {call.called_number}"
         body_text = (

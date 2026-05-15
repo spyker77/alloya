@@ -25,7 +25,7 @@ class VoximplantInboundResponse(BaseModel):
 
 def _problem_detail(status_code: int, title: str, detail: str, error_code: str | None = None) -> JSONResponse:
     body: dict[str, object] = {
-        "type": f"https://alloya.ru/problems/{error_code or 'unknown'}",
+        "type": f"{CONFIG.PUBLIC_BASE_URL.rstrip('/')}/problems/{error_code or 'unknown'}",
         "title": title,
         "status": status_code,
         "detail": detail,

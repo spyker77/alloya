@@ -1,7 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-import pytest
 from sqlalchemy import func, select
 
 from src.enums.billing import CostCategoryEnum
@@ -206,7 +205,7 @@ async def test_reconcile_voice_costs(mock_get_client, create_call):
         events = list(result.scalars().all())
 
     assert len(events) == 1
-    assert events[0].amount == pytest.approx(0.042 * USD_TO_RUB)
+    assert events[0].amount_minor == round(0.042 * USD_TO_RUB * 100)
     assert events[0].detail["call_sid"] == "CA_test_reconcile"
 
 

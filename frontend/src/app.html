@@ -11,9 +11,8 @@
 
 		<meta
 			name="keywords"
-			content="голосовые ИИ-агенты, голосовой ИИ, ИИ-секретарь, автообзвон, автоматизация звонков, 152-ФЗ, аллоя"
+			content="голосовые ИИ-агенты, голосовой ИИ, ИИ-секретарь, автообзвон, автоматизация звонков, аллоя"
 		/>
-		<meta name="author" content="ООО «Аллоя»" />
 		<meta name="robots" content="index, follow" />
 		<meta name="theme-color" content="oklch(99% 0.002 325)" />
 
@@ -25,7 +24,7 @@
 				const isDark = stored === 'dark' || (prefersDark && (!stored || stored === 'system'));
 				if (isDark) {
 					document.documentElement.classList.add('dark');
-					document.querySelector('meta[name="theme-color"]').content = 'oklch(13% 0.005 325)';
+					document.querySelector('meta[name="theme-color"]')?.setAttribute('content', 'oklch(13% 0.005 325)');
 				}
 			})();
 		</script>

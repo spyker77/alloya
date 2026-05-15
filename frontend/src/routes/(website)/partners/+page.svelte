@@ -3,6 +3,9 @@
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { Banknote, FileText, Handshake } from 'lucide-svelte';
+	import { LEGAL } from '$lib/legal';
+	import { BRAND, CONTACTS } from '$lib/identity';
+	import { buildFaqJsonLd } from '$lib/seo';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
@@ -14,8 +17,6 @@
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { PARTNER_TIERS } from '$lib/data/partner-tiers';
-
-	const TG_CEO = 'https://t.me/ePokatashkin';
 
 	const steps = [
 		{
@@ -47,37 +48,29 @@
 		{ q: m.website_partners_faq_whitelabel_q, a: m.website_partners_faq_whitelabel_a }
 	] as const;
 
-	const faqJsonLd = $derived({
-		'@context': 'https://schema.org',
-		'@type': 'FAQPage',
-		mainEntity: faqItems.map((entry) => ({
-			'@type': 'Question',
-			name: entry.q(),
-			acceptedAnswer: { '@type': 'Answer', text: entry.a() }
-		}))
-	});
+	const faqJsonLd = $derived(buildFaqJsonLd(faqItems.map((entry) => ({ question: entry.q(), answer: entry.a() }))));
 
 	const programJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'Service',
-		name: 'Партнёрская программа аллоя',
+		name: m.website_partners_jsonld_name({ brand: BRAND.NAME_RU }),
 		serviceType: 'Affiliate / Reseller Program',
 		provider: {
 			'@type': 'Organization',
-			name: 'ООО «Аллоя»',
+			name: LEGAL.ENTITY_NAME,
 			url: page.url.origin,
 			founder: [
 				{
 					'@type': 'Person',
 					name: 'Покаташкин Евгений',
 					jobTitle: 'CEO',
-					sameAs: ['https://t.me/ePokatashkin']
+					sameAs: [CONTACTS.CEO_TELEGRAM_URL]
 				},
 				{
 					'@type': 'Person',
 					name: 'Саутин Евгений',
 					jobTitle: 'CTO',
-					sameAs: ['https://t.me/spyker77']
+					sameAs: [CONTACTS.CTO_TELEGRAM_URL]
 				}
 			]
 		},
@@ -92,10 +85,10 @@
 			}[tier.key]();
 			const description =
 				tier.key === 'consultant'
-					? `Пожизненная доля выручки ${pct}% от оплат привлечённых клиентов.`
+					? m.website_partners_jsonld_desc_consultant({ pct })
 					: tier.key === 'strategist'
-						? `Пожизненная доля выручки ${pct}% по индивидуальному соглашению либо при активной месячной выручке от ${mrr} ₽.`
-						: `Пожизненная доля выручки ${pct}% при активной месячной выручке от ${mrr} ₽.`;
+						? m.website_partners_jsonld_desc_strategist({ pct, mrr })
+						: m.website_partners_jsonld_desc_integrator({ pct, mrr });
 			return { '@type': 'Offer', name, description, eligibleCustomerType: 'business' };
 		})
 	});
@@ -165,7 +158,14 @@
 		<Button href={localizeHref('/contacts')} variant="default" size="lg" class="rounded-xl px-8">
 			{m.website_partners_alt_cta_apply()}
 		</Button>
-		<Button href={TG_CEO} target="_blank" rel="noopener noreferrer" variant="outline" size="lg" class="rounded-xl px-8">
+		<Button
+			href={CONTACTS.CEO_TELEGRAM_URL}
+			target="_blank"
+			rel="noopener noreferrer"
+			variant="outline"
+			size="lg"
+			class="rounded-xl px-8"
+		>
 			{m.website_partners_alt_cta_dm()}
 		</Button>
 	</div>

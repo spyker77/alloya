@@ -444,7 +444,7 @@
 			<StatCard title={m.calls_filters_completed()} icon={CircleCheck}>
 				{#snippet value()}{summary?.completed_calls ?? 0}{/snippet}
 				{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-						{m.dashboard_errorCount({ count: summary?.error_calls ?? 0 })}
+						{m.dashboard_error_count({ count: summary?.error_calls ?? 0 })}
 					</p>{/snippet}
 			</StatCard>
 			<StatCard title={m.dashboard_successrate()} icon={ChartColumn}>

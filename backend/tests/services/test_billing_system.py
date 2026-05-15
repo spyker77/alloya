@@ -15,8 +15,7 @@ from src.enums.billing import (
 )
 from src.enums.common import CurrencyEnum
 from src.enums.notification import NotificationEventEnum
-from src.enums.telephony import CallStatusEnum
-from src.infrastructure.payments import ChargeResult, CheckoutResult, WebhookEvent
+from src.infrastructure.payments.base import ChargeResult, CheckoutResult, WebhookEvent
 from src.models.billing import Invoice, Payment, PaymentMethod, Subscription
 from src.services.billing import can_workspace_make_calls
 from src.services.invoice import InvoiceService
@@ -25,7 +24,6 @@ from src.services.subscription_renewal import (
     _billing_link,
     _build_cancellation_payload,
     _build_dunning_payload,
-    _format_rubles,
     process_subscription_renewal,
 )
 from src.taskiq.tasks.billing import (
@@ -34,6 +32,7 @@ from src.taskiq.tasks.billing import (
     retry_past_due_subscriptions_task,
 )
 from src.taskiq.tasks.notification import dispatch_notification_task
+from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
 
@@ -500,7 +499,7 @@ async def test_first_failure_dispatches_past_due_notification(
     assert "Insufficient funds" in body  # error surfaced to customer
     # retry_count becomes 1 → 3 retries remain (schedule has 4 slots).
     assert "Осталось попыток: 3" in body
-    # Link points at the customer billing page under the first allowed origin.
+    # Link points at the customer billing page under CONFIG.PUBLIC_BASE_URL.
     assert call_kwargs["link"] is not None
     assert "/dashboard/billing" in call_kwargs["link"]
 
@@ -773,63 +772,6 @@ async def test_fresh_signup_gets_trialing_subscription_and_can_call(test_user):
     assert allowed is True, reason
 
 
-@pytest.mark.parametrize(
-    "used_seconds,included_minutes,expected_allowed,expected_reason_substr",
-    [
-        # Fresh trial, no prior usage.
-        (0, 50, True, ""),
-        # Just under the trial cap — still allowed.
-        (2999, 50, True, ""),
-        # Exactly at the cap — blocked. "At limit" matches whatever wording
-        # the reason string uses (currently "trial limit reached").
-        (3000, 50, False, "trial"),
-        # Well over — blocked.
-        (3600, 50, False, "trial"),
-        # included_minutes = 0 plan: any trial usage is disabled.
-        (0, 0, False, "trial"),
-    ],
-)
-async def test_trialing_admit_vs_usage(
-    test_user,
-    create_subscription,
-    create_billing_plan,
-    create_call,
-    used_seconds: int,
-    included_minutes: int,
-    expected_allowed: bool,
-    expected_reason_substr: str,
-):
-    # Use an explicit trial plan so the fixture's default 1_000-minute
-    # plan doesn't swamp the case where we want a tiny cap.
-    trial_plan = await create_billing_plan(
-        slug=f"trial-admit-{uuid4().hex[:8]}",
-        included_minutes=included_minutes,
-        price_per_extra_minute=0,
-        monthly_price=0,
-        yearly_price=0,
-        is_active=False,
-    )
-    await create_subscription(
-        plan=trial_plan,
-        status=SubscriptionStatusEnum.TRIALING,
-        payment_provider=None,
-    )
-    if used_seconds > 0:
-        await create_call(duration=used_seconds, status=CallStatusEnum.COMPLETED)
-
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
-    assert allowed is expected_allowed
-    if expected_reason_substr:
-        assert expected_reason_substr in reason.lower()
-
-
-async def test_cancelled_subscription_blocks_admit(test_user, create_subscription):
-    await create_subscription(status=SubscriptionStatusEnum.CANCELLED)
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
-    assert allowed is False
-    assert "cancel" in reason.lower() or "subscribe" in reason.lower()
-
-
 async def test_workspace_with_no_subscription_blocked(test_user, db_session):
     await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     await db_session.commit()
@@ -863,6 +805,7 @@ async def test_checkout_with_existing_subscription_rejected(
             customer_email="test@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
+            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -904,6 +847,7 @@ async def test_create_checkout_locks_workspace_before_duplicate_check(
             customer_email="test@example.com",
             success_url="https://app.alloya.ru/ok",
             fail_url="https://app.alloya.ru/fail",
+            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
     ws_lock_idx = next(
@@ -1092,6 +1036,39 @@ async def test_renewal_with_credit_balance_reduces_charge(
     # Credit balance should be deducted — reload the subscription row.
     sub2 = await db_session.execute(select(Subscription).where(Subscription.id == sub.id))
     assert sub2.scalar_one().credit_balance == 0
+
+
+async def test_renewal_fully_covered_by_credit_skips_charge(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+):
+    now = utcnow()
+    plan = await create_billing_plan(slug="full-credit-renew", monthly_price=100_000)
+    sub = await create_subscription(
+        plan=plan,
+        current_period_start=now - timedelta(days=29),
+        current_period_end=now + timedelta(hours=1),
+    )
+    original_period_end = sub.current_period_end
+    # Credit more than covers the renewal — no card charge needed.
+    sub.credit_balance = 150_000
+    await db_session.flush()
+
+    mock_provider = AsyncMock()
+    mock_provider.charge_token = AsyncMock()
+    with patch("src.services.subscription_renewal.create_payment_provider", return_value=mock_provider):
+        result = await process_subscription_renewal(str(sub.id))
+
+    assert result["status"] == "renewed"
+    assert result["payment_id"] is None
+    mock_provider.charge_token.assert_not_called()
+
+    sub2 = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    assert sub2.status == SubscriptionStatusEnum.ACTIVE
+    assert sub2.current_period_end > original_period_end
+    assert sub2.credit_balance == 50_000
 
 
 async def test_renewal_with_overage_charges_correct_total(
@@ -1301,7 +1278,7 @@ async def test_list_invoices_returns_newest_first(
         db_session.add(inv)
     await db_session.flush()
 
-    invoices = await InvoiceService(db_session).list_invoices(test_user.workspace_id)
+    invoices = await InvoiceService(db_session).list_invoices(test_user.workspace_id, limit=50, offset=0)
     assert len(invoices) == 3
     # Newest first: created_at descending.
     assert invoices[0].created_at >= invoices[1].created_at >= invoices[2].created_at
@@ -1616,7 +1593,7 @@ async def test_retry_past_due_empty_returns_zero(db_session):
     ],
 )
 def test_format_rubles(kopecks, expected):
-    assert _format_rubles(kopecks) == expected
+    assert format_amount(kopecks, CurrencyEnum.RUB) == expected
 
 
 async def test_build_dunning_payload_renders_core_fields(create_billing_plan):
@@ -1684,17 +1661,9 @@ async def test_build_cancellation_payload_renders_terminal_message(create_billin
     assert "платёжный" in body.lower() or "платежный" in body.lower()
 
 
-def test_billing_link_returns_first_origin(monkeypatch):
-    monkeypatch.setattr(
-        "src.config.CONFIG.ALLOWED_ORIGINS",
-        ["https://app.alloya.ru", "https://alloya.ru"],
-    )
+def test_billing_link_uses_public_base_url(monkeypatch):
+    monkeypatch.setattr("src.config.CONFIG.PUBLIC_BASE_URL", "https://app.alloya.ru")
     assert _billing_link() == "https://app.alloya.ru/dashboard/billing"
-
-
-def test_billing_link_returns_none_when_no_origins(monkeypatch):
-    monkeypatch.setattr("src.config.CONFIG.ALLOWED_ORIGINS", [])
-    assert _billing_link() is None
 
 
 def test_invoice_status_enum_excludes_draft():

@@ -4,7 +4,6 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
-	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { SubscriptionStatus } from '$lib/constants';
 	import { formatDateShort, getErrorMessage } from '$lib/utils';
@@ -25,7 +24,6 @@
 
 	let showTopupDialog = $state(false);
 	let showCancelDialog = $state(false);
-	let cancelMode = $state<'period_end' | 'immediate'>('period_end');
 	let showChangePlanDialog = $state(false);
 
 	let subscription = $derived(billing.data?.subscription ?? null);
@@ -37,20 +35,21 @@
 
 	const cancel = createResource(
 		async () => {
-			await cancelSubscription({ body: { immediate: cancelMode === 'immediate' }, throwOnError: true });
+			await cancelSubscription({ throwOnError: true });
 			showCancelDialog = false;
-			toast.success(m.settings_cancelsubscription());
+			toast.success(m.settings_cancelsubscription_success());
 			await billing.refresh();
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
+		{
+			onError: (err) => {
+				const message = getErrorMessage(err, m.errors_generic());
+				toast.error(message);
+				return message;
+			}
+		}
 	);
 
-	$effect(() => {
-		if (cancel.error) toast.error(cancel.error);
-	});
-
 	function openCancelDialog() {
-		cancelMode = 'period_end';
 		showCancelDialog = true;
 	}
 </script>
@@ -78,12 +77,13 @@
 		{paymentMethods}
 		isLoading={billing.isLoading}
 		onDeleted={billing.refresh}
+		onPromoted={billing.refresh}
 		onAddClick={() => (showTopupDialog = true)}
 	/>
 
-	<PaymentHistoryCard {recentPayments} isLoading={billing.isLoading} />
-
 	<LegalEntityProfileCard />
+
+	<PaymentHistoryCard {recentPayments} isLoading={billing.isLoading} />
 </div>
 
 <TopupDialog bind:open={showTopupDialog} onReload={billing.refresh} />
@@ -101,31 +101,13 @@
 <Dialog bind:open={showCancelDialog} title={m.settings_cancelsubscription()}>
 	<div class="space-y-4">
 		<p class="text-muted-foreground text-sm">{m.settings_confirmcancelsubscription()}</p>
-
-		<div class="space-y-2">
-			<p class="text-sm font-medium">{m.settings_cancel_when_label()}</p>
-			<SegmentedControl
-				segments={[
-					{ id: 'period_end', label: m.settings_cancel_option_period_end() },
-					{ id: 'immediate', label: m.settings_cancel_option_immediate() }
-				]}
-				value={cancelMode}
-				onchange={(id) => (cancelMode = id as 'period_end' | 'immediate')}
-				disabled={cancel.isLoading}
-			/>
-		</div>
-
 		<p class="text-muted-foreground text-sm">
-			{#if cancelMode === 'period_end'}
-				{#if subscription?.current_period_end}
-					{m.settings_cancel_option_period_end_desc({
-						date: formatDateShort(subscription.current_period_end, true)
-					})}
-				{:else}
-					{m.settings_cancel_option_period_end_desc_nodate()}
-				{/if}
+			{#if subscription?.current_period_end}
+				{m.settings_cancel_option_period_end_desc({
+					date: formatDateShort(subscription.current_period_end, true)
+				})}
 			{:else}
-				{m.settings_cancel_option_immediate_desc()}
+				{m.settings_cancel_option_period_end_desc_nodate()}
 			{/if}
 		</p>
 	</div>

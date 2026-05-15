@@ -13,11 +13,7 @@ from src.models.user_notification_channel import UserNotificationChannel
 from src.models.workspace import Workspace
 from src.notifications.base import ChannelSpec, NotificationPayload
 from src.notifications.registry import CHANNELS
-from src.taskiq.tasks.notification import (
-    _format_duration,
-    dispatch_notification_task,
-    notify_workspace_new_call_task,
-)
+from src.taskiq.tasks.notification import _format_duration, dispatch_notification_task, notify_workspace_new_call_task
 
 
 def _register_fake_channel(kind: NotificationChannelKindEnum, sender) -> ChannelSpec:
@@ -205,8 +201,7 @@ async def test_notify_workspace_new_call_task_fans_out_to_every_member(
     assert "Длительность: 1 мин 30 сек" in payload.body_text
     assert "Тональность: positive" in payload.body_text
     assert "Резюме: Call summary" in payload.body_text
-    # link is derived from ALLOWED_ORIGINS[0]; the default dev config has at
-    # least one entry so this should be populated.
+    # link is derived from CONFIG.PUBLIC_BASE_URL, which is always set.
     assert payload.link is not None
     assert str(call.id) in payload.link
 
@@ -280,7 +275,7 @@ async def test_notify_workspace_new_call_task_no_members(
     assert result["reason"] == TaskSkipReasonEnum.NO_MEMBERS
 
 
-async def test_notify_workspace_new_call_task_link_omitted_when_no_allowed_origins(
+async def test_notify_workspace_new_call_task_link_uses_public_base_url(
     db_session,
     test_user,
     create_call,
@@ -294,7 +289,7 @@ async def test_notify_workspace_new_call_task_link_omitted_when_no_allowed_origi
         return True
 
     _register_fake_channel(NotificationChannelKindEnum.EMAIL, sender=_sender)
-    monkeypatch.setattr("src.config.CONFIG.ALLOWED_ORIGINS", [])
+    monkeypatch.setattr("src.config.CONFIG.PUBLIC_BASE_URL", "https://app.alloya.ru")
 
     call = await _make_workspace_call(create_call, "Call summary", SentimentEnum.POSITIVE, 90)
     await db_session.commit()
@@ -302,10 +297,9 @@ async def test_notify_workspace_new_call_task_link_omitted_when_no_allowed_origi
     await notify_workspace_new_call_task(str(call.id))
 
     assert len(seen) == 1
-    assert seen[0].link is None
+    assert seen[0].link == f"https://app.alloya.ru/dashboard/calls/{call.id}"
 
 
-# _format_duration
 @pytest.mark.parametrize(
     "seconds,expected",
     [

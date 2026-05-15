@@ -465,7 +465,7 @@ async def test_send_invoice_request_notification_renders_all_fields(mock_send_em
         workspace_id=workspace_id,
         workspace_name="Ромашка",
         entity_name="ООО «Ромашка»",
-        inn="7712345678",
+        tax_id="7712345678",
         contact_email="buh@romashka.ru",
         requester_email="owner@romashka.ru",
     )
@@ -487,7 +487,7 @@ async def test_send_invoice_request_notification_escapes_html_injection(mock_sen
         workspace_id="w-1",
         workspace_name="OK",
         entity_name="<script>bad()</script>",
-        inn="<img src=x>",
+        tax_id="<img src=x>",
         contact_email="a@b.com",
         requester_email="c@d.com",
     )

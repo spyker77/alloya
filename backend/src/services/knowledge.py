@@ -110,15 +110,6 @@ class KnowledgeService:
         self.qdrant = get_qdrant_client()
 
     @staticmethod
-    def resolve_content_type(browser_mime: str | None, filename: str | None) -> str | None:
-        # Prefers the browser-supplied MIME but falls back to the extension.
-        if browser_mime in SUPPORTED_MIMES.values():
-            return browser_mime
-        if filename and "." in filename:
-            return SUPPORTED_MIMES.get(f".{filename.rsplit('.', 1)[-1].lower()}")
-        return None
-
-    @staticmethod
     def generate_chunk_id(document_id: UUID, chunk_index: int) -> str:
         # UUID v5 → deterministic Qdrant point ID, enabling idempotent upserts.
         return str(uuid5(NAMESPACE_OID, f"{document_id}_{chunk_index}"))

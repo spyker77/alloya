@@ -162,7 +162,7 @@
 		<StatCard title={m.dashboard_successrate()} icon={CircleCheck}>
 			{#snippet value()}{successPct}%{/snippet}
 			{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-					{m.dashboard_completedCount({ count: summary?.completed_calls ?? 0 })}, {m.dashboard_errorCount({
+					{m.dashboard_completed_count({ count: summary?.completed_calls ?? 0 })}, {m.dashboard_error_count({
 						count: summary?.error_calls ?? 0
 					})}
 				</p>{/snippet}

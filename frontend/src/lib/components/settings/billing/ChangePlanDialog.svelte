@@ -8,10 +8,11 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Check } from 'lucide-svelte';
-	import { cn, formatCost, formatNumber, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { Gift } from 'lucide-svelte';
+	import { cn, formatCost, getErrorMessage, minorToMajor } from '$lib/utils';
 	import { pricingTierMessages } from '$lib/i18n/lookups';
 	import type { PricingTierKey } from '$lib/data/pricing';
+	import TierCard from '$lib/components/website/TierCard.svelte';
 
 	interface Props {
 		open: boolean;
@@ -110,8 +111,9 @@
 					window.location.href = resp.redirect_url;
 					return;
 				}
-				// No redirect came back (shouldn't happen with CloudPayments but keep a safety net).
-				toast.success(m.settings_changeplan_success());
+				// CloudPayments REQUIRES a redirect — without one no subscription was created.
+				toast.error(m.settings_changeplan_no_redirect());
+				return;
 			} else {
 				await changePlan({
 					body: { new_plan_id: pendingPlan.id, billing_interval: billingInterval },
@@ -130,10 +132,17 @@
 	}
 </script>
 
+{#snippet savingsBadge(text: string, layout: string)}
+	<span class={cn('text-success items-center gap-1.5 text-sm font-medium whitespace-nowrap', layout)}>
+		<Gift class="h-4 w-4" aria-hidden="true" />
+		<span>{text}</span>
+	</span>
+{/snippet}
+
 <Dialog
 	bind:open
 	title={dialogTitle}
-	class={pendingPlan ? 'max-w-md' : 'max-w-3xl'}
+	class={pendingPlan ? 'max-w-md' : 'max-w-5xl'}
 	onOpenChange={(o) => {
 		if (!o) pendingPlan = null;
 	}}
@@ -147,9 +156,6 @@
 	{/snippet}
 
 	{#if pendingPlan}
-		<!-- Confirmation step: mini receipt (current → new) + direction narrative.
-		     Trial users skip the "current" row entirely — there's nothing to
-		     strike through — and get the checkout-redirect narrative. -->
 		<div class="space-y-4">
 			<div class="bg-muted/30 divide-border/40 divide-y rounded-xl">
 				{#if currentPlan && !isTrial}
@@ -181,15 +187,23 @@
 		</div>
 	{:else}
 		<div class="space-y-4">
-			<div class="flex justify-center">
-				<SegmentedControl
-					segments={[
-						{ id: 'monthly', label: m.website_pricing_toggle_monthly() },
-						{ id: 'yearly', label: m.website_pricing_toggle_annual() }
-					]}
-					value={billingInterval}
-					onchange={(id) => (billingInterval = id as BillingIntervalEnum)}
-				/>
+			<div class="flex flex-col items-center gap-3">
+				<div class="grid w-full max-w-2xl grid-cols-[1fr_auto_1fr] items-center gap-3">
+					<div aria-hidden="true"></div>
+					<SegmentedControl
+						segments={[
+							{ id: 'monthly', label: m.website_pricing_toggle_monthly() },
+							{ id: 'yearly', label: m.website_pricing_toggle_annual() }
+						]}
+						value={billingInterval}
+						onchange={(id) => (billingInterval = id as BillingIntervalEnum)}
+					/>
+					{@render savingsBadge(
+						m.website_pricing_tier_annual_note({ form: 'short' }),
+						'hidden justify-self-start sm:inline-flex'
+					)}
+				</div>
+				{@render savingsBadge(m.website_pricing_tier_annual_note({ form: 'full' }), 'flex sm:hidden')}
 			</div>
 
 			{#if isLoading}
@@ -197,62 +211,35 @@
 					<Spinner size="lg" />
 				</div>
 			{:else}
-				<div class="grid gap-3 md:grid-cols-3">
+				<div class="mx-auto mt-4 grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-3">
 					{#each plans as plan (plan.id)}
-						{@const tierMsgs = pricingTierMessages(plan.tier as PricingTierKey)}
-						{@const tierName = tierMsgs?.name() ?? plan.name}
 						{@const current = isCurrent(plan)}
-						<div class={cn('flex flex-col rounded-xl p-4', current ? 'bg-primary/10' : 'bg-muted/30')}>
-							<div class="flex items-center justify-between gap-2">
-								<h3 class="font-semibold">{tierName}</h3>
+						<TierCard
+							tierKey={plan.tier as PricingTierKey}
+							price={minorToMajor(priceForInterval(plan))}
+							currency={plan.currency}
+							includedMinutes={plan.included_minutes}
+							overageRatePerMinute={minorToMajor(plan.price_per_extra_minute)}
+							highlighted={current}
+						>
+							{#snippet badge()}
 								{#if current}
 									<Badge variant="secondary">{m.settings_changeplan_current()}</Badge>
 								{/if}
-							</div>
-							<p class="mt-2 flex flex-wrap items-baseline gap-x-1 text-2xl font-bold">
-								<span>{formatCost(minorToMajor(priceForInterval(plan)), plan.currency, 0)}</span>
-								<span class="text-muted-foreground text-sm font-normal">
-									{m.settings_permonth()}
-								</span>
-							</p>
-							<ul class="text-muted-foreground mt-3 mb-4 space-y-1.5 text-xs">
-								<li class="flex items-start gap-1.5">
-									<Check class="text-success mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-									<span>
-										<strong class="text-foreground">{formatNumber(plan.included_minutes)}</strong>
-										{m.website_pricing_tier_included()}
-									</span>
-								</li>
-								<li class="flex items-start gap-1.5">
-									<Check class="text-success mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-									<span>
-										<strong class="text-foreground"
-											>{formatCost(minorToMajor(plan.price_per_extra_minute), plan.currency)}</strong
-										>
-										{m.website_pricing_tier_overage()}
-									</span>
-								</li>
-								<li class="flex items-start gap-1.5">
-									<Check class="text-success mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-									<span>{m.website_pricing_tier_feature_all()}</span>
-								</li>
-							</ul>
-							<Button
-								class="mt-auto w-full"
-								variant={current ? 'outline' : 'default'}
-								disabled={current || submittingPlanId !== null}
-								onclick={() => (pendingPlan = plan)}
-							>
-								{current ? m.settings_changeplan_current() : m.settings_changeplan_select()}
-							</Button>
-						</div>
+							{/snippet}
+							{#snippet action()}
+								<Button
+									class="w-full"
+									variant={current ? 'outline' : 'default'}
+									disabled={current || submittingPlanId !== null}
+									onclick={() => (pendingPlan = plan)}
+								>
+									{current ? m.settings_changeplan_current() : m.settings_changeplan_select()}
+								</Button>
+							{/snippet}
+						</TierCard>
 					{/each}
 				</div>
-				{#if billingInterval === 'yearly'}
-					<p class="text-muted-foreground mt-2 text-center text-sm">
-						{m.website_pricing_tier_annual_note({ form: 'full' })}
-					</p>
-				{/if}
 			{/if}
 		</div>
 	{/if}

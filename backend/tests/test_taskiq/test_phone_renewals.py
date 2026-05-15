@@ -353,7 +353,7 @@ async def test_reconcile_provisioning_phones_compensates_stuck_rows(
         CostEvent(
             workspace_id=test_user.workspace_id,
             category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-            amount=370.0,
+            amount_minor=37_000,
             currency=CurrencyEnum.RUB,
             source="voximplant",
             detail={"phone_id": str(stuck.id), "reason": "rental_attach_provisional"},

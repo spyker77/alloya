@@ -1,10 +1,13 @@
 import asyncio
 import logging
+from dataclasses import dataclass
 
 from pydantic_ai.usage import RunUsage
 
+from src.ai.agents.dedup_agent import DedupDeps, dedup_agent
 from src.ai.agents.reflection_agent import (
     MAX_ACTIVE_GUIDELINES,  # noqa: F401 — re-exported for task module convenience
+    Guideline,
     ReflectionDeps,
     ReflectionResult,
     reflection_agent,
@@ -15,10 +18,18 @@ from src.enums.telephony import CallOutcomeEnum, SentimentEnum
 logger = logging.getLogger(__name__)
 
 REFLECTION_TIMEOUT = 30.0
+DEDUP_TIMEOUT = 15.0
 REFLECTION_LOCK_TTL = 60  # seconds — Redis lock so two concurrent calls don't reflect in parallel
 
 # Reflect on RESOLVED calls when the caller was unhappy despite meeting the goal.
 NEGATIVE_SENTIMENT_SCORE_THRESHOLD = -0.3
+
+
+@dataclass(frozen=True)
+class ReflectionRunResult:
+    output: ReflectionResult
+    reflection_usage: RunUsage | None
+    dedup_usage: RunUsage | None
 
 
 def should_reflect(
@@ -50,6 +61,45 @@ def build_enhanced_prompt(base_prompt: str, active_guidelines: list[str]) -> str
     return f"{base_prompt}\n\n## Усвоенные рекомендации\n\n{lines}"
 
 
+async def _is_semantic_duplicate(candidate: Guideline, existing_guidelines: list[str]) -> tuple[bool, RunUsage | None]:
+    deps = DedupDeps(existing_guidelines=existing_guidelines)
+    try:
+        async with asyncio.timeout(DEDUP_TIMEOUT):
+            result = await dedup_agent.run(f"Рекомендация-кандидат:\n\n{candidate.guideline}", deps=deps)
+    except TimeoutError:
+        logger.warning(f"Dedup check timed out after {DEDUP_TIMEOUT}s — keeping candidate")
+        return False, None
+    except Exception:
+        logger.exception("Dedup agent failed — keeping candidate")
+        return False, None
+
+    verdict = result.output
+    if verdict.duplicate_of is not None:
+        logger.info(
+            f"Dedup dropped {candidate.guideline!r} — duplicates existing #{verdict.duplicate_of}: {verdict.reasoning}"
+        )
+    return verdict.duplicate_of is not None, result.usage()
+
+
+async def filter_semantic_duplicates(
+    guidelines: list[Guideline],
+    existing_guidelines: list[str],
+) -> tuple[list[Guideline], RunUsage | None]:
+    if not guidelines or not existing_guidelines:
+        return guidelines, None
+
+    verdicts = await asyncio.gather(*(_is_semantic_duplicate(g, existing_guidelines) for g in guidelines))
+
+    kept: list[Guideline] = []
+    total_usage: RunUsage | None = None
+    for guideline, (is_dup, usage) in zip(guidelines, verdicts, strict=True):
+        if usage is not None:
+            total_usage = usage if total_usage is None else total_usage + usage
+        if not is_dup:
+            kept.append(guideline)
+    return kept, total_usage
+
+
 async def run_reflection(
     role: AgentRoleEnum,
     role_name: str,
@@ -59,7 +109,7 @@ async def run_reflection(
     sentiment: SentimentEnum | None,
     sentiment_score: float | None,
     existing_guidelines: list[str],
-) -> tuple[ReflectionResult | None, RunUsage | None]:
+) -> ReflectionRunResult | None:
     deps = ReflectionDeps(
         role=role,
         role_name=role_name,
@@ -74,9 +124,15 @@ async def run_reflection(
             result = await reflection_agent.run(f"Проанализируй расшифровку этого звонка:\n\n{transcript}", deps=deps)
     except TimeoutError:
         logger.warning(f"Reflection timed out after {REFLECTION_TIMEOUT}s")
-        return None, None
+        return None
     except Exception:
         logger.exception("Reflection agent failed")
-        return None, None
+        return None
 
-    return result.output, result.usage()
+    filtered, dedup_usage = await filter_semantic_duplicates(result.output.guidelines, existing_guidelines)
+
+    return ReflectionRunResult(
+        output=ReflectionResult(guidelines=filtered),
+        reflection_usage=result.usage(),
+        dedup_usage=dedup_usage,
+    )

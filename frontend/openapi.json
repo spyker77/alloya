@@ -1074,7 +1074,7 @@
           "workspace"
         ],
         "summary": "Upsert Legal Entity Profile",
-        "description": "Создаёт или обновляет реквизиты юр. лица (форма, ИНН, КПП, ОГРН, адрес, контакты) для безналичной оплаты.",
+        "description": "Создаёт или обновляет реквизиты юр. лица (форма, налоговый ID, адрес, контакты) для безналичной оплаты.",
         "operationId": "upsert_legal_entity_profile",
         "requestBody": {
           "content": {
@@ -1124,8 +1124,25 @@
           "workspace"
         ],
         "summary": "Request Invoice",
-        "description": "Запрашивает выставление счёта по безналу. Требует заполненных реквизитов\nюр. лица. Счёт формируется менеджером вручную после запроса.",
+        "description": "Выставляет счёт по безналу. Автоматически через T-API при наличии `plan_id` и настроенных учётных данных, иначе вручную (меняет статус, уведомляет менеджера).",
         "operationId": "request_invoice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RequestInvoiceRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1133,6 +1150,116 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LegalEntityProfileResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/workspace/request-sbp-payment": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Request Sbp Payment",
+        "description": "Возвращает СБП B2B deeplink/QR для мгновенной оплаты подписки. 503 если учётные данные банка не настроены.",
+        "operationId": "request_sbp_payment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SbpPaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SbpPaymentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/workspace/legal-entity-lookup": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Legal Entity Lookup",
+        "description": "Поиск юр. лица по ИНН через DaData для автозаполнения формы. Только для RU; BY/KZ возвращают `{\"found\": false}`.",
+        "operationId": "legal_entity_lookup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalEntityLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalEntityLookupResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -5963,18 +6090,8 @@
           "billing"
         ],
         "summary": "Cancel Subscription",
-        "description": "Отменяет активную подписку. Флаг `immediate` управляет моментом отмены:\nпо умолчанию подписка действует до конца оплаченного периода, с флагом —\nотменяется немедленно без возврата средств.",
+        "description": "Отменяет активную подписку. Подписка действует до конца оплаченного периода.",
         "operationId": "cancel_subscription",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CancelSubscriptionRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5982,16 +6099,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SubscriptionWithPlanResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -6106,6 +6213,58 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/billing/payment-methods/{method_id}/set-default": {
+      "patch": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Set Default Payment Method",
+        "description": "Делает указанную карту способом оплаты по умолчанию. В рамках одного провайдера может быть только одна карта по умолчанию.",
+        "operationId": "set_default_payment_method",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "method_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Method Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentMethodResponse"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -9690,18 +9849,6 @@
         "type": "object",
         "title": "CampaignUpdate"
       },
-      "CancelSubscriptionRequest": {
-        "properties": {
-          "immediate": {
-            "type": "boolean",
-            "title": "Immediate",
-            "description": "If true, cancel immediately. Otherwise, cancel at end of billing period.",
-            "default": false
-          }
-        },
-        "type": "object",
-        "title": "CancelSubscriptionRequest"
-      },
       "ChangePasswordRequest": {
         "properties": {
           "current_password": {
@@ -11085,6 +11232,111 @@
         ],
         "title": "LatencyResponse"
       },
+      "LegalEntityLookupRequest": {
+        "properties": {
+          "inn": {
+            "type": "string",
+            "maxLength": 12,
+            "minLength": 10,
+            "pattern": "^\\d{10}(\\d{2})?$",
+            "title": "Inn"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inn"
+        ],
+        "title": "LegalEntityLookupRequest"
+      },
+      "LegalEntityLookupResponse": {
+        "properties": {
+          "found": {
+            "type": "boolean",
+            "title": "Found"
+          },
+          "legal_form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LegalFormEnum"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entity_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Name"
+          },
+          "tax_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Id"
+          },
+          "kpp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kpp"
+          },
+          "ogrn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ogrn"
+          },
+          "legal_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legal Address"
+          },
+          "state_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "found"
+        ],
+        "title": "LegalEntityLookupResponse"
+      },
       "LegalEntityProfileResponse": {
         "properties": {
           "id": {
@@ -11099,9 +11351,12 @@
             "type": "string",
             "title": "Entity Name"
           },
-          "inn": {
+          "tax_id": {
             "type": "string",
-            "title": "Inn"
+            "title": "Tax Id"
+          },
+          "tax_id_kind": {
+            "$ref": "#/components/schemas/TaxIdKindEnum"
           },
           "kpp": {
             "anyOf": [
@@ -11193,6 +11448,28 @@
             ],
             "title": "Invoiced At"
           },
+          "invoice_pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Pdf Url"
+          },
+          "invoice_cabinet_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Cabinet Url"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -11209,7 +11486,8 @@
           "id",
           "legal_form",
           "entity_name",
-          "inn",
+          "tax_id",
+          "tax_id_kind",
           "kpp",
           "ogrn",
           "legal_address",
@@ -11246,17 +11524,17 @@
             "minLength": 1,
             "title": "Entity Name"
           },
-          "inn": {
+          "tax_id": {
             "type": "string",
             "maxLength": 20,
             "minLength": 1,
-            "title": "Inn"
+            "title": "Tax Id"
           },
           "kpp": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 20
+                "maxLength": 32
               },
               {
                 "type": "null"
@@ -11268,7 +11546,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 20
+                "maxLength": 32
               },
               {
                 "type": "null"
@@ -11315,7 +11593,7 @@
         "required": [
           "legal_form",
           "entity_name",
-          "inn",
+          "tax_id",
           "legal_address",
           "contact_email"
         ],
@@ -11324,10 +11602,16 @@
       "LegalFormEnum": {
         "type": "string",
         "enum": [
-          "llc",
-          "ip",
-          "jsc",
-          "nonprofit"
+          "ru_llc",
+          "ru_ip",
+          "ru_jsc",
+          "ru_nonprofit",
+          "by_llc",
+          "by_ip",
+          "by_unitary",
+          "kz_llp",
+          "kz_ip",
+          "kz_jsc"
         ],
         "title": "LegalFormEnum"
       },
@@ -11792,7 +12076,9 @@
         "enum": [
           "cloudpayments",
           "bepaid",
-          "bank_transfer"
+          "bank_transfer",
+          "tbank_business",
+          "tochka_business"
         ],
         "title": "PaymentProviderEnum"
       },
@@ -11850,18 +12136,6 @@
             ],
             "title": "Paid At"
           },
-          "refunded_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Refunded At"
-          },
           "workspace_id": {
             "type": "string",
             "format": "uuid",
@@ -11895,7 +12169,6 @@
           "payment_provider",
           "provider_transaction_id",
           "paid_at",
-          "refunded_at",
           "workspace_id",
           "subscription_id",
           "created_at"
@@ -11907,8 +12180,7 @@
         "enum": [
           "pending",
           "succeeded",
-          "failed",
-          "refunded"
+          "failed"
         ],
         "title": "PaymentStatusEnum"
       },
@@ -12525,6 +12797,28 @@
         ],
         "title": "RentalRegionSchema"
       },
+      "RequestInvoiceRequest": {
+        "properties": {
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "billing_interval": {
+            "$ref": "#/components/schemas/BillingIntervalEnum",
+            "default": "monthly"
+          }
+        },
+        "type": "object",
+        "title": "RequestInvoiceRequest"
+      },
       "ResetPasswordRequest": {
         "properties": {
           "token": {
@@ -12696,6 +12990,58 @@
           "roles"
         ],
         "title": "RolesListResponse"
+      },
+      "SbpPaymentRequest": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id"
+          },
+          "billing_interval": {
+            "$ref": "#/components/schemas/BillingIntervalEnum",
+            "default": "monthly"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_id"
+        ],
+        "title": "SbpPaymentRequest"
+      },
+      "SbpPaymentResponse": {
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Payment Id"
+          },
+          "qr_id": {
+            "type": "string",
+            "title": "Qr Id"
+          },
+          "deeplink": {
+            "type": "string",
+            "title": "Deeplink"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "expires_in_seconds": {
+            "type": "integer",
+            "title": "Expires In Seconds",
+            "default": 86400
+          }
+        },
+        "type": "object",
+        "required": [
+          "payment_id",
+          "qr_id",
+          "deeplink",
+          "amount"
+        ],
+        "title": "SbpPaymentResponse"
       },
       "ScheduleTypeEnum": {
         "type": "string",
@@ -13166,6 +13512,17 @@
           "plan"
         ],
         "title": "SubscriptionWithPlanResponse"
+      },
+      "TaxIdKindEnum": {
+        "type": "string",
+        "enum": [
+          "inn_ru_org",
+          "inn_ru_ip",
+          "unp_by",
+          "bin_kz",
+          "iin_kz"
+        ],
+        "title": "TaxIdKindEnum"
       },
       "TelephonyProviderEnum": {
         "type": "string",

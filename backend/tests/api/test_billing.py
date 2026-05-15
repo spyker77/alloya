@@ -6,8 +6,8 @@ from sqlalchemy import delete
 
 from src.enums.billing import InvoiceStatusEnum, PaymentStatusEnum
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
-from src.infrastructure.payments import CheckoutResult
-from src.models.billing import BillingPlan, Invoice, Subscription
+from src.infrastructure.payments.base import CheckoutResult
+from src.models.billing import Invoice, Subscription
 from src.utils.time_utils import utcnow
 
 
@@ -20,17 +20,14 @@ async def test_list_plans_returns_active(test_client, create_billing_plan, auth_
     assert any(p["slug"] == plan.slug for p in plans)
 
 
-async def test_list_plans_excludes_inactive(test_client, db_session, auth_headers):
-    inactive = BillingPlan(
+async def test_list_plans_excludes_inactive(test_client, db_session, auth_headers, create_billing_plan):
+    inactive = await create_billing_plan(
         name="Hidden",
         slug=f"hidden-{uuid4().hex[:8]}",
         tier="oasis",
         monthly_price=9_900_000,
-        currency=CurrencyEnum.RUB,
         is_active=False,
     )
-    db_session.add(inactive)
-    await db_session.flush()
 
     response = await test_client.get("/billing/plans", headers=auth_headers)
     assert response.status_code == 200
@@ -68,41 +65,33 @@ async def test_get_subscription_none_when_row_deleted(test_client, auth_headers,
 async def test_cancel_at_period_end(test_client, auth_headers, create_billing_plan, create_subscription):
     plan = await create_billing_plan()
     await create_subscription(plan=plan)
-    response = await test_client.post("/billing/cancel", json={"immediate": False}, headers=auth_headers)
+    response = await test_client.post("/billing/cancel", headers=auth_headers)
     assert response.status_code == 200
     data = response.json()
     assert data["cancel_at_period_end"] is True
+    # Status stays ACTIVE until the renewal cron flips it at current_period_end.
     assert data["status"] == "active"
-
-
-async def test_cancel_immediate(test_client, auth_headers, create_billing_plan, create_subscription):
-    plan = await create_billing_plan()
-    await create_subscription(plan=plan)
-    response = await test_client.post("/billing/cancel", json={"immediate": True}, headers=auth_headers)
-    assert response.status_code == 200
-    data = response.json()
-    assert data["status"] == "cancelled"
 
 
 async def test_cancel_no_subscription(test_client, auth_headers, test_user, db_session):
     await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     await db_session.commit()
-    response = await test_client.post("/billing/cancel", json={"immediate": False}, headers=auth_headers)
+    response = await test_client.post("/billing/cancel", headers=auth_headers)
     assert response.status_code == 404
 
 
-async def test_cancel_trialing_subscription_flips_to_cancelled(test_client, auth_headers):
-    response = await test_client.post("/billing/cancel", json={"immediate": True}, headers=auth_headers)
+async def test_cancel_trialing_subscription_flips_cancel_at_period_end(test_client, auth_headers):
+    response = await test_client.post("/billing/cancel", headers=auth_headers)
     assert response.status_code == 200
     data = response.json()
-    assert data["status"] == "cancelled"
+    assert data["cancel_at_period_end"] is True
 
 
 async def test_cancel_requires_owner(test_client, create_auth_headers, create_billing_plan, create_subscription):
     plan = await create_billing_plan()
     await create_subscription(plan=plan)
     member_headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
-    response = await test_client.post("/billing/cancel", json={"immediate": False}, headers=member_headers)
+    response = await test_client.post("/billing/cancel", headers=member_headers)
     assert response.status_code == 403
 
 
@@ -312,6 +301,43 @@ async def test_delete_blocked_with_active_subscription(
     response = await test_client.delete(f"/billing/payment-methods/{method.id}", headers=auth_headers)
     assert response.status_code == 409
     assert "Нельзя удалить" in response.text
+
+
+async def test_set_default_payment_method_promotes(test_client, auth_headers, create_payment_method):
+    await create_payment_method(card_last_four="1111")
+    target = await create_payment_method(card_last_four="2222", is_default=False)
+
+    response = await test_client.patch(f"/billing/payment-methods/{target.id}/set-default", headers=auth_headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == str(target.id)
+    assert data["is_default"] is True
+
+
+async def test_set_default_payment_method_404_on_missing(test_client, auth_headers):
+    response = await test_client.patch(f"/billing/payment-methods/{uuid4()}/set-default", headers=auth_headers)
+    assert response.status_code == 404
+
+
+async def test_set_default_payment_method_requires_owner(test_client, create_auth_headers, create_payment_method):
+    method = await create_payment_method(is_default=False)
+    member_headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
+
+    response = await test_client.patch(f"/billing/payment-methods/{method.id}/set-default", headers=member_headers)
+    assert response.status_code == 403
+
+
+async def test_set_default_payment_method_404_for_other_workspace(
+    test_client,
+    auth_headers,
+    create_payment_method,
+    create_test_user,
+):
+    other_user = await create_test_user()
+    method = await create_payment_method(owner=other_user, is_default=False)
+
+    response = await test_client.patch(f"/billing/payment-methods/{method.id}/set-default", headers=auth_headers)
+    assert response.status_code == 404
 
 
 async def test_topup_success(test_client, auth_headers):

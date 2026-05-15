@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 
 from src.dependencies import PaymentSvc
 from src.enums.billing import PaymentProviderEnum
-from src.infrastructure.payments import create_payment_provider
+from src.infrastructure.payments.factory import create_payment_provider
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhook/payment", tags=["payment-webhook"])
@@ -20,7 +20,7 @@ async def _process_provider_webhook(
     headers = dict(request.headers)
 
     provider = create_payment_provider(provider_enum)
-    event = provider.verify_webhook(body, headers)
+    event = await provider.verify_webhook(body, headers)
 
     if event is None:
         logger.warning(f"Invalid {provider_enum.value} webhook: verification failed")
@@ -29,11 +29,9 @@ async def _process_provider_webhook(
     try:
         await payment_service.process_payment_webhook(event, provider_enum)
     except IntegrityError:
-        # Duplicate (e.g. same sub) — don't retry.
         logger.warning(f"Integrity error processing {provider_enum.value} webhook (likely duplicate), ignoring")
     except Exception as e:
         logger.exception(f"Error processing {provider_enum.value} webhook")
-        # 500 → provider retries. Payment processing is atomic so partial state is impossible.
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="processing_error") from e
 
 
@@ -46,3 +44,13 @@ async def handle_cloudpayments_webhook(request: Request, payment_service: Paymen
 @router.post("/bepaid", status_code=status.HTTP_200_OK, response_class=Response)
 async def handle_bepaid_webhook(request: Request, payment_service: PaymentSvc) -> None:
     await _process_provider_webhook(request, PaymentProviderEnum.BEPAID, payment_service)
+
+
+@router.post("/tbank", status_code=status.HTTP_200_OK, response_class=Response)
+async def handle_tbank_webhook(request: Request, payment_service: PaymentSvc) -> None:
+    await _process_provider_webhook(request, PaymentProviderEnum.TBANK_BUSINESS, payment_service)
+
+
+@router.post("/tochka", status_code=status.HTTP_200_OK, response_class=Response)
+async def handle_tochka_webhook(request: Request, payment_service: PaymentSvc) -> None:
+    await _process_provider_webhook(request, PaymentProviderEnum.TOCHKA_BUSINESS, payment_service)

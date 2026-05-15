@@ -296,7 +296,9 @@ export const auth_welcomeback = (): string => 'С возвращением';
 export const billing_auto_reload_amount = (): string => 'Пополнять на';
 export const billing_auto_reload_description = (): string =>
 	'Автоматически пополнять баланс, когда он опускается ниже порога.';
-export const billing_auto_reload_invalid = (): string => 'Заполните порог и сумму пополнения.';
+export const billing_auto_reload_invalid = (): string => 'Укажите порог и сумму пополнения целыми числами больше нуля.';
+export const billing_auto_reload_amount_min = (p: { min: number }): string =>
+	`Сумма пополнения должна быть не меньше ${p.min} ₽.`;
 export const billing_auto_reload_requires_card = (): string => 'Чтобы включить автопополнение, привяжите карту.';
 export const billing_auto_reload_save = (): string => 'Сохранить';
 export const billing_auto_reload_threshold = (): string => 'Пополнять когда меньше';
@@ -326,7 +328,7 @@ export const billing_banner_spend_cap_heading = (): string => 'Достигну�
 export const billing_spend_cap_amount = (): string => 'Лимит в месяц';
 export const billing_spend_cap_description = (): string =>
 	'Блокировать новые звонки при достижении лимита в текущем периоде.';
-export const billing_spend_cap_invalid = (): string => 'Укажите сумму лимита больше нуля.';
+export const billing_spend_cap_invalid = (): string => 'Укажите лимит целым числом больше нуля.';
 export const billing_spend_cap_save = (): string => 'Сохранить';
 export const billing_spend_cap_title = (): string => 'Лимит расходов';
 export const billing_status_active = (): string => 'Активный';
@@ -334,7 +336,6 @@ export const billing_status_cancelled = (): string => 'Отменён';
 export const billing_status_failed = (): string => 'Не удалось';
 export const billing_status_past_due = (): string => 'Просрочен';
 export const billing_status_pending = (): string => 'В обработке';
-export const billing_status_refunded = (): string => 'Возвращено';
 export const billing_status_succeeded = (): string => 'Успешно';
 export const billing_status_trialing = (): string => 'Пробный период';
 export const billing_topup_cancel = (): string => 'Отмена';
@@ -564,7 +565,7 @@ export const common_actions = (): string => 'Действия';
 export const common_add = (): string => 'Добавить';
 export const common_all = (): string => 'Все';
 export const common_cancel = (): string => 'Отмена';
-export const common_callsCount = (p: { count: number }): string =>
+export const common_calls_count = (p: { count: number }): string =>
 	plural(p.count, {
 		one: `${p.count} звонок`,
 		few: `${p.count} звонка`,
@@ -584,11 +585,14 @@ export const common_documents = (): string => 'документы';
 export const common_done = (): string => 'Готово';
 export const common_edit = (): string => 'Редактировать';
 export const common_file = (): string => 'файл';
+export const common_file_too_large = (p: { maxMb: number }): string => `Файл слишком большой. Максимум ${p.maxMb} МБ.`;
 export const common_files = (): string => 'файлы';
 export const common_filter = (): string => 'Фильтр';
 export const common_from = (): string => 'От';
 export const common_goback = (): string => 'Назад';
 export const common_home = (): string => 'Главная';
+export const common_max_files_exceeded = (p: { max: number }): string =>
+	`Можно загрузить не более ${p.max} файлов за раз.`;
 export const common_noresults = (): string => 'Ничего не найдено';
 export const common_optional = (): string => 'необязательно';
 export const common_phone_placeholder = (): string => '999 123-45-67';
@@ -607,6 +611,7 @@ export const common_unsavedchanges_description = (): string =>
 export const common_unsavedchanges_discard = (): string => 'Уйти';
 export const common_unsavedchanges_keep = (): string => 'Остаться';
 export const common_unsavedchanges_title = (): string => 'Несохранённые изменения';
+export const common_unsupported_file_type = (): string => 'Неподдерживаемый тип файла';
 export const common_view = (): string => 'Просмотр';
 export const common_viewall = (): string => 'Показать все';
 export const csv_callednumber = (): string => 'Вызываемый номер';
@@ -621,9 +626,9 @@ export const dashboard_avgpercall = (p: { value: string | number }): string => `
 export const dashboard_callactivity = (): string => 'Активность звонков';
 export const dashboard_callactivitydesc = (): string => 'Динамика количества звонков.';
 export const dashboard_chartbar_aria = (p: { count: number; date: string }): string =>
-	`${common_callsCount({ count: p.count })} ${p.date}`;
+	`${common_calls_count({ count: p.count })} ${p.date}`;
 export const dashboard_completed = (): string => 'Завершено';
-export const dashboard_completedCount = (p: { count: number }): string =>
+export const dashboard_completed_count = (p: { count: number }): string =>
 	plural(p.count, {
 		one: `${p.count} завершён`,
 		few: `${p.count} завершено`,
@@ -632,7 +637,7 @@ export const dashboard_completedCount = (p: { count: number }): string =>
 	});
 export const dashboard_createfirstassistant = (): string => 'Создайте первого ассистента';
 export const dashboard_error = (): string => 'Ошибка';
-export const dashboard_errorCount = (p: { count: number }): string =>
+export const dashboard_error_count = (p: { count: number }): string =>
 	plural(p.count, {
 		one: `${p.count} ошибка`,
 		few: `${p.count} ошибки`,
@@ -843,7 +848,6 @@ export const knowledge_nopageshint = (): string => 'Страницы появя�
 export const knowledge_nowebsites = (): string => 'Сайтов пока нет';
 export const knowledge_nowebsiteshint = (): string =>
 	'Добавьте адрес сайта для автоматического чтения и изучения его содержимого.';
-export const knowledge_orclicktobrowse = (): string => 'или нажмите для выбора';
 export const knowledge_pagecolumncrawled = (): string => 'Последнее чтение';
 export const knowledge_pagecolumnlocked = (): string => 'Заблокирована';
 export const knowledge_pagecolumnstatus = (): string => 'Статус';
@@ -967,7 +971,7 @@ export const playground_startwebcall = (): string => 'Начните разго�
 export const playground_typemessage = (): string => 'Введите сообщение...';
 export const playground_webcall = (): string => 'Голос';
 export const settings_account = (): string => 'Профиль';
-export const settings_addpaymentmethod = (): string => 'Добавить';
+export const settings_addpaymentmethod = (): string => 'Добавить карту';
 export const settings_addphonenumber = (): string => 'Добавить номер';
 export const settings_apikeycreated = (): string => 'API-ключ успешно создан';
 export const settings_apikeycreateddesc = (): string => 'Скопируйте API-ключ сейчас. Вы больше не сможете его увидеть!';
@@ -989,17 +993,13 @@ export const settings_avgduration = (): string => 'Средняя длитель
 export const settings_backtodashboard = (): string => 'Назад на главную';
 export const settings_billing = (): string => 'Оплата';
 export const settings_cancel_confirm_action = (): string => 'Подтвердить отмену';
-export const settings_cancel_option_immediate = (): string => 'Немедленно';
-export const settings_cancel_option_immediate_desc = (): string =>
-	'Подписка будет отменена прямо сейчас. Возврат средств за неиспользованный период не предусмотрен.';
-export const settings_cancel_option_period_end = (): string => 'В конце периода';
 export const settings_cancel_option_period_end_desc = (p: { date: string | number }): string =>
 	`Подписка останется активной до ${p.date} — вы сможете использовать её без ограничений.`;
 export const settings_cancel_option_period_end_desc_nodate = (): string =>
 	'Подписка останется активной до конца текущего расчётного периода.';
-export const settings_cancel_when_label = (): string => 'Когда отменить?';
 export const settings_cancelatperiodend = (): string => 'Отмена в конце расчётного периода';
 export const settings_cancelsubscription = (): string => 'Отменить подписку';
+export const settings_cancelsubscription_success = (): string => 'Подписка отменена';
 export const settings_capabilities = (): string => 'Возможности';
 export const settings_cardexpiry = (): string => 'Действует до';
 export const settings_changeplan = (): string => 'Сменить тариф';
@@ -1015,6 +1015,7 @@ export const settings_changeplan_narrative_trial = (): string =>
 	'После подтверждения вы перейдёте на страницу оплаты. Тариф активируется сразу после списания.';
 export const settings_changeplan_narrative_upgrade = (): string => 'Разница будет списана с вашей карты сразу.';
 export const settings_changeplan_new_label = (): string => 'Новый';
+export const settings_changeplan_no_redirect = (): string => 'Не удалось перейти к оплате. Попробуйте ещё раз.';
 export const settings_changeplan_select = (): string => 'Перейти';
 export const settings_changeplan_success = (): string => 'Тариф изменён';
 export const settings_changeplan_title = (): string => 'Сменить тариф';
@@ -1076,7 +1077,6 @@ export const settings_currentplan = (): string => 'Текущий тариф';
 export const settings_currentplandesc = (): string => 'Ваша подписка и платёжные данные.';
 export const settings_dangerzone = (): string => 'Опасная зона';
 export const settings_day = (): string => 'день';
-export const settings_defaultmethod = (): string => 'По умолчанию';
 export const settings_deleteaccount = (): string => 'Удалить профиль';
 export const settings_deleteaccountdescription = (): string =>
 	'Безвозвратно удалить ваш профиль и все связанные данные.';
@@ -1137,26 +1137,56 @@ export const settings_legal_contact_phone = (): string => 'Номер телеф
 export const settings_legal_entity_name = (): string => 'Полное наименование';
 export const settings_legal_entity_name_placeholder = (): string => 'ООО «Пример»';
 export const settings_legal_form = (): string => 'Организационно-правовая форма';
-export const settings_legal_form_ip = (): string => 'ИП';
-export const settings_legal_form_jsc = (): string => 'АО / ПАО';
-export const settings_legal_form_llc = (): string => 'ООО';
-export const settings_legal_form_nonprofit = (): string => 'НКО / АНО / фонд';
+export const settings_legal_form_ru_llc = (): string => 'ООО';
+export const settings_legal_form_ru_ip = (): string => 'ИП';
+export const settings_legal_form_ru_jsc = (): string => 'АО / ПАО';
+export const settings_legal_form_ru_nonprofit = (): string => 'НКО / АНО / фонд';
+export const settings_legal_form_by_llc = (): string => 'ООО';
+export const settings_legal_form_by_ip = (): string => 'ИП';
+export const settings_legal_form_by_unitary = (): string => 'УП / ЧУП';
+export const settings_legal_form_kz_llp = (): string => 'ТОО';
+export const settings_legal_form_kz_ip = (): string => 'ИП';
+export const settings_legal_form_kz_jsc = (): string => 'АО';
 export const settings_legal_form_required = (): string => 'Выберите организационно-правовую форму';
-export const settings_legal_inn = (): string => 'ИНН';
 export const settings_legal_inn_hint_ip = (): string => '12 цифр — личный ИНН индивидуального предпринимателя';
 export const settings_legal_inn_hint_yul = (): string => '10 цифр — ИНН юридического лица';
-export const settings_legal_invoice_request_confirm = (): string =>
-	'Передать реквизиты в бухгалтерию? Мы выставим счёт в Т-Банк и пришлём его на указанную почту — обычно в течение одного рабочего дня.';
+export const settings_legal_inn_lookup_in_progress = (): string => 'Заполняем поля автоматически по ИНН…';
+export const settings_legal_inn_lookup_success = (): string => 'Реквизиты найдены и заполнены — проверьте и сохраните.';
+export const settings_legal_inn_lookup_inactive = (): string =>
+	'Компания не действующая по данным ЕГРЮЛ. Уточните ИНН.';
 export const settings_legal_invoice_request_failed = (): string => 'Не удалось отправить запрос. Попробуйте ещё раз.';
 export const settings_legal_invoice_request_success = (): string =>
 	'Запрос отправлен — мы пришлём счёт на указанную почту.';
+export const settings_legal_invoice_request_submit = (): string => 'Запросить счёт';
+export const settings_select_plan_title = (): string => 'Выберите тариф';
+export const settings_legal_invoice_select_plan_description = (): string =>
+	'Счёт будет выставлен на годовую или месячную подписку. После оплаты подписка активируется автоматически.';
+export const settings_legal_invoice_number_label = (): string => 'Номер счёта';
+export const settings_legal_invoice_paid_message = (): string =>
+	'Счёт оплачен — подписка активна. Документы первичного учёта приходят на электронный адрес, указанный в реквизитах.';
+export const settings_legal_invoice_pending_message = (): string =>
+	'Счёт выставлен. Оплатите его с расчётного счёта — подписка активируется автоматически после поступления средств.';
+export const settings_legal_invoice_download_pdf = (): string => 'Скачать PDF-счёт →';
+export const settings_sbp_dialog_title = (): string => 'Оплата через СБП за секунды';
+export const settings_sbp_select_plan_description = (): string =>
+	'Оплатите подписку прямо из мобильного приложения вашего банка. Деньги поступят за несколько секунд — подписка активируется автоматически.';
+export const settings_sbp_get_qr = (): string => 'Получить QR-код';
+export const settings_sbp_qr_alt = (): string => 'QR-код для оплаты через СБП';
+export const settings_sbp_qr_id_label = (): string => 'ID операции';
+export const settings_sbp_qr_instructions = (): string =>
+	'Отсканируйте QR-код приложением вашего банка для бизнеса (Т-Бизнес, СберБизнес, ВТБ Бизнес и др.) и подтвердите платёж. Подписка активируется сразу после поступления средств.';
+export const settings_sbp_copy_link = (): string => 'Скопировать ссылку';
+export const settings_sbp_link_copied = (): string => 'Ссылка скопирована';
+export const settings_sbp_request_failed = (): string =>
+	'Не удалось создать платёж через СБП. Попробуйте ещё раз или выберите другой способ оплаты.';
+export const settings_sbp_button_label = (): string => 'Оплатить через СБП';
 export const settings_legal_kpp = (): string => 'КПП';
 export const settings_legal_kpp_hint = (): string => '9 цифр — код причины постановки на учёт';
 export const settings_legal_ogrn = (): string => 'ОГРН / ОГРНИП';
 export const settings_legal_ogrn_hint_ip = (): string => '15 цифр — ОГРНИП индивидуального предпринимателя';
 export const settings_legal_ogrn_hint_yul = (): string => '13 цифр — основной государственный регистрационный номер';
 export const settings_legal_profile_description = (): string =>
-	'Укажите реквизиты вашей компании, чтобы оплачивать подписку по безналу через расчётный счёт. Мы выставим счёт в Т-Банк Бизнес и активируем подписку после поступления платежа.';
+	'Укажите реквизиты вашей компании, мы активируем подписку сразу после поступления средств.';
 export const settings_legal_profile_save_failed = (): string =>
 	'Не удалось сохранить реквизиты. Проверьте поля и попробуйте ещё раз.';
 export const settings_legal_profile_saved = (): string => 'Реквизиты сохранены';
@@ -1168,6 +1198,15 @@ export const settings_legal_status_draft = (): string => 'Черновик';
 export const settings_legal_status_invoice_requested = (): string => 'Счёт запрошен';
 export const settings_legal_status_invoiced = (): string => 'Счёт выставлен';
 export const settings_legal_status_paid = (): string => 'Оплачено';
+export const settings_legal_status_unknown = (): string => 'Неизвестно';
+export const settings_legal_tax_id_label_inn = (): string => 'ИНН';
+export const settings_legal_tax_id_label_unp = (): string => 'УНП';
+export const settings_legal_tax_id_label_bin = (): string => 'БИН';
+export const settings_legal_tax_id_label_iin = (): string => 'ИИН';
+export const settings_legal_profile_load_failed = (): string => 'Не удалось загрузить реквизиты. Попробуйте ещё раз.';
+export const settings_make_default = (): string => 'Сделать основным';
+export const settings_make_default_failed = (): string => 'Не удалось изменить способ оплаты по умолчанию';
+export const settings_make_default_success = (): string => 'Способ оплаты по умолчанию изменён';
 export const settings_memberemail = (): string => 'Электронная почта';
 export const settings_memberjoined = (): string => 'Присоединился';
 export const settings_memberremoved = (): string => 'Участник удалён из рабочего пространства';
@@ -1218,11 +1257,14 @@ export const settings_nousagedatadesc = (): string =>
 export const settings_overagerate = (): string => 'Стоимость дополнительной минуты';
 export const settings_passwordmismatch = (): string => 'Пароли не совпадают';
 export const settings_passwordupdated = (): string => 'Пароль успешно обновлён';
+export const settings_payment_card_generic = (): string => 'Карта';
+export const settings_payment_method_deleted = (): string => 'Способ оплаты удалён';
+export const settings_payment_method_is_default = (): string => 'Способ оплаты по умолчанию';
 export const settings_paymentamount = (): string => 'Сумма';
 export const settings_paymentdate = (): string => 'Дата';
 export const settings_paymenthistory = (): string => 'История операций';
 export const settings_paymenthistorydesc = (): string => 'Ваши недавние платежи и счета.';
-export const settings_paymentmethod = (): string => 'Онлайн-оплата';
+export const settings_paymentmethod = (): string => 'Платёжные карты';
 export const settings_paymentmethoddesc = (): string =>
 	'Сохранённые карты для автоматических списаний и ручных пополнений.';
 export const settings_paymentpurpose = (): string => 'Назначение';
@@ -1242,7 +1284,7 @@ export const settings_phonebyoc_intro = (): string =>
 	'Подключите SIP-транк своего оператора (МТС, Билайн, Мегафон, Ростелеком, корпоративная АТС) — звонки на ваш существующий номер будут поступать ассистенту без смены номера.';
 export const settings_phonebyoc_lasttested = (p: { value: string | number }): string =>
 	`Последняя проверка: ${p.value}`;
-export const settings_phonebyoc_neverTested = (): string => 'Проверка не выполнялась';
+export const settings_phonebyoc_never_tested = (): string => 'Проверка не выполнялась';
 export const settings_phonebyoc_outboundproxy = (): string => 'Исходящий прокси';
 export const settings_phonebyoc_outboundproxyhint = (): string =>
 	'Заполните, только если оператор требует отдельный proxy-сервер (редко).';
@@ -2363,6 +2405,13 @@ export const website_partners_howitworks_step3_description = (): string =>
 	'Доля выручки приходит каждый месяц — после фактического поступления оплаты от клиента.';
 export const website_partners_howitworks_step3_title = (): string => 'Получаете выплаты';
 export const website_partners_howitworks_title = (): string => 'Как это работает.';
+export const website_partners_jsonld_name = (p: { brand: string }): string => `Партнёрская программа ${p.brand}`;
+export const website_partners_jsonld_desc_consultant = (p: { pct: number }): string =>
+	`Пожизненная доля выручки ${p.pct}% от оплат привлечённых клиентов.`;
+export const website_partners_jsonld_desc_strategist = (p: { pct: number; mrr: string }): string =>
+	`Пожизненная доля выручки ${p.pct}% по индивидуальному соглашению либо при активной месячной выручке от ${p.mrr} ₽.`;
+export const website_partners_jsonld_desc_integrator = (p: { pct: number; mrr: string }): string =>
+	`Пожизненная доля выручки ${p.pct}% при активной месячной выручке от ${p.mrr} ₽.`;
 export const website_partners_meta_description = (): string =>
 	'Партнёрская программа аллоя: пожизненная доля выручки до 50%, прямой контакт с основателями, индивидуальные условия по соглашению. Без авансов и фондов.';
 export const website_partners_meta_title = (): string => 'Партнёрам · аллоя';
@@ -2439,11 +2488,7 @@ export const website_pricing_faq_numbers_a = (): string =>
 	'Нет — тариф покрывает работу ИИ и минуты разговора. Сам номер арендуется у оператора связи: стоимость зависит от типа (федеральный 8-800, мобильный) и региона. Подключайте сколько угодно номеров — мы не ограничиваем их количество и не берём наценку за аренду.';
 export const website_pricing_faq_numbers_q = (): string => 'Входит ли аренда телефонного номера в тариф?';
 export const website_pricing_faq_paymentmethods_a = (): string =>
-	'Доступны два способа. 1) Онлайн через CloudPayments — картой, по СБП, T‑Pay, SberPay или MIR Pay. Подходит для малого бизнеса, автосписания и чек 54-ФЗ приходят на почту. 2) По безналу через Т-Банк Бизнес — для ООО, ИП и АО. Заполняете реквизиты в настройках, запрашиваете счёт, оплачиваете с расчётного счёта — подписка активируется автоматически после поступления средств.';
-// Card-only variant rendered when the wire-transfer rail is marked coming-soon
-// (see `payment-rail-status.ts`). Drop the bullet about Т-Банк Бизнес.
-export const website_pricing_faq_paymentmethods_a_card_only = (): string =>
-	'Онлайн через CloudPayments — картой, по СБП, T‑Pay, SberPay или MIR Pay. Подходит для физлиц, самозанятых и ИП. Автосписания и чек 54-ФЗ приходят на почту.';
+	'Доступны три способа. 1) Картой через CloudPayments — Visa, Mastercard, МИР, СБП, T‑Pay, SberPay или MIR Pay. Подходит для малого бизнеса, автосписания и чек 54-ФЗ приходят на почту. 2) Через СБП — мгновенная оплата по QR-коду из мобильного банка для бизнеса (Альфа‑Бизнес, СберБизнес, Точка Банк и другие): деньги поступают за секунды, реквизиты заполнять не нужно. 3) Безналичный расчёт через Т-Банк Бизнес — для ООО, ИП и АО. Заполняете реквизиты в настройках, запрашиваете счёт, оплачиваете с расчётного счёта — подписка активируется автоматически после поступления средств.';
 export const website_pricing_faq_numbersuspension_a = (): string =>
 	'Если на балансе не хватит на месячную плату за номер, он переходит в статус «приостановлен» — звонки на него не принимаются, но номер закреплён за вашим аккаунтом 30 дней. После пополнения баланса он автоматически возвращается в работу — без обращения в поддержку. По истечении 30 дней без оплаты номер освобождается обратно к оператору. Своих SIP-номеров это не касается — там вы платите оператору напрямую.';
 export const website_pricing_faq_numbersuspension_q = (): string =>
@@ -2518,20 +2563,26 @@ export const website_pricing_meta_description = (): string =>
 	'Голосовые ИИ-ассистенты — три тарифа с включёнными минутами. Неограниченное число ассистентов. Соответствует 152-ФЗ, хостинг в России.';
 export const website_pricing_meta_title = (): string => 'Цены · аллоя';
 export const website_pricing_rails_card_description = (): string =>
-	'Через CloudPayments для физлиц, самозанятых и ИП. Подписка привязывается к карте и продлевается автоматически раз в месяц.';
-export const website_pricing_rails_card_feature_methods = (): string => 'Visa, Mastercard, МИР, СБП, SberPay, T-Pay';
+	'Через CloudPayments для физлиц, самозанятых и ИП. Подписка привязывается к карте и продлевается автоматически.';
+export const website_pricing_rails_card_feature_methods = (): string => 'МИР, Visa, Mastercard, SberPay, T-Pay';
 export const website_pricing_rails_card_feature_receipt = (): string => 'Электронный чек 54-ФЗ';
 export const website_pricing_rails_card_feature_refund = (): string => 'Возврат в течение 14 дней';
-export const website_pricing_rails_card_title = (): string => 'Онлайн-оплата';
+export const website_pricing_rails_card_title = (): string => 'Картой';
 export const website_pricing_rails_subtitle = (): string =>
 	'Выберите подходящий — тариф и включённые минуты одинаковы.';
-export const website_pricing_rails_title = (): string => 'Два способа оплаты.';
+export const website_pricing_rails_title = (): string => 'Три способа оплаты.';
 export const website_pricing_rails_wire_description = (): string =>
 	'Счёт в Т-Банк Бизнес для ООО, ИП и АО. Подписка активируется автоматически после поступления средств на расчётный счёт.';
 export const website_pricing_rails_wire_feature_accounting = (): string => 'Акт и счёт-фактура для бухгалтерии';
 export const website_pricing_rails_wire_feature_forms = (): string => 'Для ООО, ИП, АО и НКО';
 export const website_pricing_rails_wire_feature_manual = (): string => 'Активация по факту поступления';
 export const website_pricing_rails_wire_title = (): string => 'Безналичный расчёт';
+export const website_pricing_rails_sbp_title = (): string => 'СБП';
+export const website_pricing_rails_sbp_description = (): string =>
+	'Мгновенная оплата по QR-коду из мобильного приложения вашего банка для бизнеса. Деньги поступают за секунды.';
+export const website_pricing_rails_sbp_feature_instant = (): string => 'Активация за считанные секунды';
+export const website_pricing_rails_sbp_feature_no_inn = (): string => 'Не нужно заполнять реквизиты';
+export const website_pricing_rails_sbp_feature_banks = (): string => 'Альфа‑Бизнес, СберБизнес, Точка Банк и другие';
 export const website_pricing_tier_annual_note = (params: { form: 'short' | 'full' }): string =>
 	params.form === 'short' ? '2 месяца бесплатно' : '2 месяца бесплатно при оплате за год';
 export const website_pricing_tier_cta = (): string => 'Начать бесплатно';

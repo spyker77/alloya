@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import and_, func, select
@@ -97,7 +98,7 @@ async def debit_balance(
     amount_minor: int,
     strict: bool = False,
     cost_category: CostCategoryEnum | None = None,
-    detail: dict | None = None,
+    detail: dict[str, Any] | None = None,
 ) -> None:
     if amount_minor <= 0:
         return
@@ -119,7 +120,7 @@ async def debit_balance(
                         CostEvent(
                             workspace_id=workspace_id,
                             category=cost_category.value,
-                            amount=amount_minor / 100,
+                            amount_minor=actual_debit,
                             currency=CurrencyEnum.RUB,
                             source="voximplant",
                             detail=detail or {},
@@ -131,7 +132,14 @@ async def debit_balance(
         raise InsufficientBalanceError(required_minor=amount_minor, available_minor=available)
 
 
-@dataclass(frozen=True)
+async def on_wallet_credited(workspace_id: UUID) -> None:
+    """Post-commit hook: revives any phones SUSPENDED by prior debit failure."""
+    from src.taskiq.tasks.billing import revive_workspace_suspended_phones_task  # avoid import cycle
+
+    await revive_workspace_suspended_phones_task.kiq(str(workspace_id))
+
+
+@dataclass
 class BalanceRunway:
     balance_minor: int
     monthly_burn_minor: int  # sum of fees on currently ACTIVE rented numbers

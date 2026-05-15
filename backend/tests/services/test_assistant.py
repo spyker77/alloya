@@ -394,7 +394,7 @@ async def test_clone_assistant_not_found(db_session, test_user):
 
 async def test_get_leaderboard_empty_workspace(db_session, test_user):
     assistant_service = AssistantService(db_session)
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     assert result.total_assistants == 0
     assert result.total_calls == 0
@@ -410,7 +410,7 @@ async def test_get_leaderboard_no_calls(db_session, create_assistant, test_user)
     await create_assistant(name="Assistant 1")
     await create_assistant(name="Assistant 2")
 
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     assert result.total_assistants == 2
     assert result.total_calls == 0
@@ -435,7 +435,7 @@ async def test_get_leaderboard_top_performer(create_assistant, create_call, test
 
     await db_session.commit()
 
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     assert result.top_performer is not None
     assert result.top_performer.assistant_id == good_assistant.id
@@ -458,7 +458,7 @@ async def test_get_leaderboard_fastest_resolver(create_assistant, create_call, t
 
     await db_session.commit()
 
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     assert result.fastest_resolver is not None
     assert result.fastest_resolver.assistant_id == fast_assistant.id
@@ -481,7 +481,7 @@ async def test_get_leaderboard_most_cost_effective(create_assistant, create_call
 
     await db_session.commit()
 
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     assert result.most_cost_effective is not None
     assert result.most_cost_effective.assistant_id == cheap_assistant.id
@@ -504,7 +504,7 @@ async def test_get_leaderboard_busiest(create_assistant, create_call, test_user,
 
     await db_session.commit()
 
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     assert result.busiest is not None
     assert result.busiest.assistant_id == busy_assistant.id
@@ -524,7 +524,7 @@ async def test_get_leaderboard_needs_attention_low_success(create_assistant, cre
 
     await db_session.commit()
 
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     assert result.needs_attention is not None
     assert result.needs_attention.assistant_id == bad_assistant.id
@@ -556,7 +556,7 @@ async def test_get_leaderboard_needs_attention_high_negative_sentiment(
 
     await db_session.commit()
 
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     # Should be flagged due to high negative sentiment even with 100% completion.
     assert result.needs_attention is not None
@@ -598,7 +598,7 @@ async def test_get_leaderboard_min_calls_threshold(create_assistant, create_call
 
     await db_session.commit()
 
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     # Top performer should be many_calls_assistant (75%) not few_calls_assistant (100% but only 2 calls).
     assert result.top_performer is not None
@@ -621,8 +621,8 @@ async def test_get_leaderboard_workspace_isolation(create_assistant, create_call
 
     await db_session.commit()
 
-    result1 = await assistant_service.get_leaderboard(user1.workspace_id)
-    result2 = await assistant_service.get_leaderboard(user2.workspace_id)
+    result1 = await assistant_service.get_leaderboard(user1.workspace_id, days=0)
+    result2 = await assistant_service.get_leaderboard(user2.workspace_id, days=0)
 
     assert result1.total_assistants == 1
     assert result1.total_calls == 5
@@ -645,7 +645,7 @@ async def test_get_leaderboard_duration_formatting(create_assistant, create_call
 
     await db_session.commit()
 
-    result = await assistant_service.get_leaderboard(test_user.workspace_id)
+    result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
     # Fastest should be the 45s one.
     assert result.fastest_resolver is not None
