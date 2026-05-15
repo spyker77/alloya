@@ -1732,3 +1732,17 @@ export const website_verticals_restorany_usecases_uc4_label = (): string => 'Б�
 export const website_verticals_restorany_usecases_uc4_title = (): string =>
 	'Принимайте заявки на банкеты — без участия менеджера.';
 export const website_verticals_sources_label = (): string => 'Источники: ';
+export const website_vslegacy_alloya_header = (): string => 'аллоя';
+export const website_vslegacy_alloya_point1 = (): string => 'Меньше 800 мс — разговор ощущается живым';
+export const website_vslegacy_alloya_point2 = (): string => 'Останавливается, когда вы говорите';
+export const website_vslegacy_alloya_point3 = (): string => 'Отвечает по вашей базе знаний: сайт, PDF, FAQ';
+export const website_vslegacy_alloya_point4 = (): string => 'Обновили текст — ИИ его уже знает';
+export const website_vslegacy_alloya_point5 = (): string => 'Больше принятых звонков, меньше потерь';
+export const website_vslegacy_legacy_header = (): string => 'Старый IVR';
+export const website_vslegacy_legacy_point1 = (): string => '3–5 секунд пауза и клиент думает, что связь зависла';
+export const website_vslegacy_legacy_point2 = (): string => 'Бубнит по скрипту, даже если вы перебили';
+export const website_vslegacy_legacy_point3 = (): string => '«Я вас не понял» на любой нестандартный вопрос';
+export const website_vslegacy_legacy_point4 = (): string => 'Каждая правка — снова интегратор и время';
+export const website_vslegacy_legacy_point5 = (): string => 'Слитая реклама и потерянные клиенты';
+export const website_vslegacy_subtitle = (): string => 'Скрипт против разговора.';
+export const website_vslegacy_title = (): string => 'Не из тех роботов.';

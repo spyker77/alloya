@@ -17,6 +17,7 @@
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
+	import ComparisonSection from '$lib/components/website/ComparisonSection.svelte';
 	import LifecycleSection from '$lib/components/website/LifecycleSection.svelte';
 	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
 
@@ -131,6 +132,11 @@
 		</div>
 	</div>
 </section>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     VS LEGACY — Objection-handling against bad IVR memories
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<ComparisonSection />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      LIFECYCLE — From onboarding to optimization
