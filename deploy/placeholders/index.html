@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ru">
+
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>аллоя — скоро в Казахстане</title>
+	<meta name="description" content="аллоя — скоро в Казахстане." />
+	<meta name="robots" content="index, follow" />
+	<meta name="theme-color" content="oklch(13% 0.005 325)" />
+
+	<meta property="og:type" content="website" />
+	<meta property="og:title" content="аллоя — скоро в Казахстане" />
+	<meta property="og:description" content="Скоро в Казахстане." />
+	<meta property="og:url" content="https://alloya.kz" />
+	<meta property="og:locale" content="ru_KZ" />
+
+	<link rel="canonical" href="https://alloya.kz" />
+
+	<style>
+		* {
+			box-sizing: border-box;
+			margin: 0;
+			padding: 0;
+		}
+
+		html,
+		body {
+			height: 100%;
+		}
+
+		body {
+			font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+			background: oklch(13% 0.005 325);
+			color: oklch(98% 0.001 325);
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			padding: 2rem;
+			line-height: 1.5;
+			-webkit-font-smoothing: antialiased;
+		}
+
+		main {
+			max-width: 32rem;
+			text-align: center;
+		}
+
+		.logo {
+			position: relative;
+			display: inline-flex;
+			width: 3.5rem;
+			height: 3.5rem;
+			margin-bottom: 1.25rem;
+			align-items: center;
+			justify-content: center;
+			border-radius: 1rem;
+			background: oklch(65% 0.26 325);
+			box-shadow: 0 10px 32px -8px oklch(65% 0.26 325 / 0.3);
+		}
+
+		.logo::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+			border-radius: inherit;
+			background: oklch(65% 0.26 325);
+			filter: blur(20px);
+			opacity: 0.5;
+			z-index: -1;
+		}
+
+		.logo svg {
+			width: 1.75rem;
+			height: 1.75rem;
+			color: white;
+		}
+
+		.brand {
+			font-size: clamp(2rem, 6vw, 3rem);
+			font-weight: 700;
+			letter-spacing: -0.03em;
+			color: oklch(65% 0.26 325);
+			margin-bottom: 1.5rem;
+		}
+
+		.soon {
+			font-size: clamp(1.125rem, 2.5vw, 1.375rem);
+			font-weight: 600;
+			color: oklch(98% 0.001 325);
+			margin-bottom: 0.5rem;
+		}
+
+		.soon-secondary {
+			font-size: 1rem;
+			color: oklch(70% 0.015 325);
+		}
+
+		footer {
+			position: fixed;
+			bottom: 1.5rem;
+			left: 0;
+			right: 0;
+			text-align: center;
+			font-size: 0.75rem;
+			color: oklch(50% 0.012 325);
+		}
+
+		@media (prefers-reduced-motion: no-preference) {
+			main {
+				animation: fade-in 0.6s ease-out;
+			}
+
+			@keyframes fade-in {
+				from {
+					opacity: 0;
+					transform: translateY(8px);
+				}
+
+				to {
+					opacity: 1;
+					transform: none;
+				}
+			}
+		}
+	</style>
+</head>
+
+<body>
+	<main>
+		<div class="logo">
+			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+				<path
+					d="M 4 1 C 7 2.5, 11.5 6, 14.5 10.5 C 17 14.5, 18.5 18.5, 18 22.5 C 17.5 23.5, 16 23.5, 15.5 22.5 C 14 19, 11 14.5, 9 10.5 C 7 7, 4.5 3, 4 1 Z" />
+				<polygon points="12,7 12.8,6.3 12.5,8.2" />
+				<polygon points="15.5,13 16.3,12.3 16,14.2" />
+				<polygon points="17.5,18 18.3,17.3 18,19.2" />
+				<polygon points="7.5,6 6.7,5.3 7,7.2" />
+				<polygon points="10,11.5 9.2,10.8 9.5,12.7" />
+				<polygon points="14.5,19 13.7,18.3 14,20.2" />
+				<path d="M 6 3 C 9 6, 12 11, 14 16 C 15 19, 16 21, 16.5 22" stroke="white" stroke-width="0.4"
+					fill="none" opacity="0.4" />
+			</svg>
+		</div>
+		<div class="brand">аллоя</div>
+		<p class="soon">Скоро в Казахстане.</p>
+	</main>
+	<footer>© 2026 alloya</footer>
+</body>
+
+</html>

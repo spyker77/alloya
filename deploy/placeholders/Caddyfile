@@ -1,0 +1,29 @@
+{
+	email evgeni.sautin@gmail.com
+}
+
+alloya.kz, www.alloya.kz {
+	@www host www.alloya.kz
+	redir @www https://alloya.kz{uri} permanent
+
+	root * /var/www/alloya-kz
+	file_server
+
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
+		-Server
+	}
+
+	# Lightweight access log (rotate via logrotate; default config is fine)
+	log {
+		output file /var/log/caddy/alloya-kz.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}
