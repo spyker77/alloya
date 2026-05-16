@@ -30,7 +30,6 @@ export function createMockUser(overrides: Partial<UserResponse> = {}): UserRespo
 		workspace_id: nextId('workspace'),
 		workspace_role: 'owner',
 		last_login_at: TIMESTAMP,
-		test_call_number: null,
 		created_at: TIMESTAMP,
 		updated_at: TIMESTAMP,
 		...overrides

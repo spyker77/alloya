@@ -26,8 +26,7 @@ const mockUser = createMockUser({
 	id: 'user-123',
 	email: 'test@example.com',
 	name: 'Test User',
-	last_login_at: null,
-	test_call_number: null
+	last_login_at: null
 });
 
 describe('auth store', () => {

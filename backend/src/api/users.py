@@ -11,7 +11,7 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 @router.get("/me")
 async def get_my_profile(current_user: CurrentUser) -> UserResponse:
-    """Возвращает профиль текущего пользователя (email, имя, роль в рабочем пространстве, тестовый номер для звонков)."""
+    """Возвращает профиль текущего пользователя (email, имя, роль в рабочем пространстве)."""
     return current_user
 
 

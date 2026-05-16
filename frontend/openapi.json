@@ -520,7 +520,7 @@
           "users"
         ],
         "summary": "Get My Profile",
-        "description": "Возвращает профиль текущего пользователя (email, имя, роль в рабочем пространстве, тестовый номер для звонков).",
+        "description": "Возвращает профиль текущего пользователя (email, имя, роль в рабочем пространстве).",
         "operationId": "get_my_profile",
         "responses": {
           "200": {
@@ -13677,17 +13677,6 @@
             ],
             "title": "Last Login At"
           },
-          "test_call_number": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Test Call Number"
-          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -13708,7 +13697,6 @@
           "workspace_id",
           "workspace_role",
           "last_login_at",
-          "test_call_number",
           "created_at",
           "updated_at"
         ],
@@ -13762,18 +13750,6 @@
               }
             ],
             "title": "Is Active"
-          },
-          "test_call_number": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 20
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Test Call Number"
           }
         },
         "type": "object",

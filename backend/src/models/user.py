@@ -17,7 +17,6 @@ class User(AbstractBase):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    test_call_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     workspace_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("workspaces.id", ondelete="SET NULL"),

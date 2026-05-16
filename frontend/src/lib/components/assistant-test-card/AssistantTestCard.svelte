@@ -5,13 +5,12 @@
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { getPlaygroundWebSocketUrl, getToken, tryRefresh } from '$lib/api/client';
-	import { queueTestCall, updateMyProfile } from '$lib/api/generated';
+	import { queueTestCall } from '$lib/api/generated';
 	import type { PlaygroundMessage } from '$lib/api/ws-types';
-	import { auth } from '$lib/stores/auth.svelte';
 	import { toast } from 'svelte-sonner';
 	import { APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, AUDIO_SAMPLE_RATE } from '$lib/constants';
 	import { PCMPlayer } from '$lib/utils/pcm-player';
-	import { getErrorMessage } from '$lib/utils';
+	import { getErrorMessage, isValidE164 } from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -41,6 +40,7 @@
 	// Phone
 	let testCallNumberInput = $state('');
 	let isTestCalling = $state(false);
+	const isPhoneValid = $derived(isValidE164(testCallNumberInput));
 
 	// Connection
 	let isConnected = $state(false);
@@ -65,10 +65,6 @@
 	// ── Lifecycle ──────────────────────────────────────────────────
 
 	onMount(() => {
-		// Pre-fill phone number from user profile.
-		const user = auth.getUser();
-		testCallNumberInput = user?.test_call_number || '';
-
 		return () => {
 			disconnect();
 		};
@@ -91,22 +87,6 @@
 	});
 
 	// ── Phone ──────────────────────────────────────────────────────
-
-	async function handleSaveAndCall() {
-		if (!testCallNumberInput.trim()) return;
-
-		try {
-			const user = await updateMyProfile({
-				body: { test_call_number: testCallNumberInput.trim() },
-				throwOnError: true
-			});
-			auth.setUser(user);
-			await triggerTestCall(testCallNumberInput.trim());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-			isTestCalling = false;
-		}
-	}
 
 	async function triggerTestCall(phoneNumber: string) {
 		if (!assistantId || !phoneNumber) return;
@@ -373,7 +353,7 @@
 			<form
 				onsubmit={(e) => {
 					e.preventDefault();
-					handleSaveAndCall();
+					if (isPhoneValid) triggerTestCall(testCallNumberInput.trim());
 				}}
 				class="space-y-4"
 			>
@@ -381,13 +361,14 @@
 					<Label for="testCallNumber">{m.settings_phonenumber()} *</Label>
 					<PhoneInput
 						id="testCallNumber"
+						name="testCallNumber"
+						enterkeyhint="send"
 						placeholder={m.common_phone_placeholder()}
 						bind:value={testCallNumberInput}
 						disabled={isTestCalling}
 					/>
-					<p class="text-muted-foreground text-xs">{m.assistants_testcallnumberhint()}</p>
 				</div>
-				<Button type="submit" disabled={isTestCalling || !testCallNumberInput.trim()}>
+				<Button type="submit" disabled={isTestCalling || !isPhoneValid}>
 					{#if isTestCalling}
 						<Spinner size="sm" class="mr-2" />
 					{/if}

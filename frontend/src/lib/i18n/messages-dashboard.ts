@@ -223,8 +223,6 @@ export const assistants_table_voice = (): string => 'Голос';
 export const assistants_tabs_analytics = (): string => 'Эффективность';
 export const assistants_tabs_configuration = (): string => 'Профиль';
 export const assistants_test = (): string => 'Тестировать';
-export const assistants_testcallnumberhint = (): string =>
-	'Этот номер будет сохранён для будущих тестовых звонков (можно изменить в настройках)';
 export const assistants_testcallstarted = (): string => 'Тестовый звонок запущен! Ваш телефон скоро зазвонит.';
 export const assistants_testpanel_description = (): string => 'Попробуйте ассистента через звонок, чат или голос.';
 export const assistants_testpanel_phone = (): string => 'Телефон';
@@ -1227,11 +1225,6 @@ export const settings_teammembersdesc = (p: { count: number }): string =>
 		many: `${p.count} участников в вашем рабочем пространстве.`,
 		other: `${p.count} участников в вашем рабочем пространстве.`
 	});
-export const settings_testcallnumber = (): string => 'Номер для тестовых звонков';
-export const settings_testcallnumberdesc = (): string => 'Ваш личный номер телефона для тестирования ассистентов.';
-export const settings_testcallnumberhint = (): string =>
-	'Введите номер телефона, на который вы хотите получать тестовые звонки (напр., +7 999 123-45-67)';
-export const settings_testcallnumberupdated = (): string => 'Номер для тестовых звонков обновлён';
 export const settings_title = (): string => 'Настройки';
 export const settings_totalcalls = (): string => 'Всего звонков';
 export const settings_totalcost = (): string => 'Общая стоимость';

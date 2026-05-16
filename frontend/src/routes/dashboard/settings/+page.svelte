@@ -104,7 +104,6 @@
 		id: string;
 		email: string;
 		workspace_role: string;
-		test_call_number: string | null | undefined;
 	} | null>(null);
 	let error = $state('');
 
@@ -127,8 +126,7 @@
 			currentUser = {
 				id: user.id,
 				email: user.email,
-				workspace_role: user.workspace_role,
-				test_call_number: user.test_call_number
+				workspace_role: user.workspace_role
 			};
 		}
 	});

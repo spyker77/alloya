@@ -16,7 +16,6 @@
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { PasswordInput } from '$lib/components/ui/password-input';
-	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -35,7 +34,6 @@
 			id: string;
 			email: string;
 			workspace_role: string;
-			test_call_number: string | null | undefined;
 		} | null;
 		isAdmin: boolean;
 		workspace: WorkspaceType | null;
@@ -45,7 +43,6 @@
 	let email = $state('');
 	let newPassword = $state('');
 	let confirmPassword = $state('');
-	let testCallNumber = $state('');
 	let error = $state('');
 	let showDeleteConfirm = $state(false);
 	let deleteConfirmText = $state('');
@@ -53,7 +50,6 @@
 	$effect(() => {
 		if (currentUser) {
 			email = currentUser.email;
-			testCallNumber = currentUser.test_call_number || '';
 		}
 	});
 
@@ -81,18 +77,6 @@
 		{ onError: onApiError }
 	);
 
-	const updateTestCallNumber = createResource(
-		async () => {
-			const user = await updateMyProfile({
-				body: { test_call_number: testCallNumber || null },
-				throwOnError: true
-			});
-			auth.setUser(user);
-			toast.success(m.settings_testcallnumberupdated());
-		},
-		{ onError: onApiError }
-	);
-
 	const updateWorkspaceAction = createResource(
 		async () => {
 			workspace = await updateWorkspace({ body: { name: workspaceName }, throwOnError: true });
@@ -113,7 +97,6 @@
 
 	$effect(() => surfaceErr(updateEmail.error));
 	$effect(() => surfaceErr(updatePassword.error));
-	$effect(() => surfaceErr(updateTestCallNumber.error));
 	$effect(() => surfaceErr(updateWorkspaceAction.error));
 	$effect(() => surfaceErr(deleteAccount.error));
 
@@ -134,11 +117,6 @@
 			return;
 		}
 		await updatePassword.run();
-	}
-
-	async function handleUpdateTestCallNumber(e: SubmitEvent) {
-		e.preventDefault();
-		await updateTestCallNumber.run();
 	}
 
 	async function handleUpdateWorkspace(e: SubmitEvent) {
@@ -263,38 +241,6 @@
 			</form>
 		</Card>
 	</div>
-
-	<!-- Test Call Number -->
-	<Card>
-		<form onsubmit={handleUpdateTestCallNumber}>
-			<CardHeader>
-				<CardTitle>{m.settings_testcallnumber()}</CardTitle>
-				<CardDescription>{m.settings_testcallnumberdesc()}</CardDescription>
-			</CardHeader>
-			<CardContent class="space-y-4">
-				<div class="space-y-2">
-					<Label for="testCallNumber">{m.settings_phonenumber()}</Label>
-					<PhoneInput
-						id="testCallNumber"
-						placeholder={m.common_phone_placeholder()}
-						bind:value={testCallNumber}
-						disabled={updateTestCallNumber.isLoading}
-					/>
-					<p class="text-muted-foreground text-xs">
-						{m.settings_testcallnumberhint()}
-					</p>
-				</div>
-			</CardContent>
-			<CardFooter>
-				<Button type="submit" disabled={updateTestCallNumber.isLoading}>
-					{#if updateTestCallNumber.isLoading}
-						<Spinner size="sm" class="mr-2" />
-					{/if}
-					{m.common_save()}
-				</Button>
-			</CardFooter>
-		</form>
-	</Card>
 
 	<!-- Danger Zone -->
 	<Card class="border-destructive/30">

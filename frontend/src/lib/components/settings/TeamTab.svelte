@@ -43,7 +43,6 @@
 			id: string;
 			email: string;
 			workspace_role: string;
-			test_call_number: string | null | undefined;
 		} | null;
 		isOwner: boolean;
 		isAdmin: boolean;

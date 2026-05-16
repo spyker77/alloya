@@ -20,7 +20,6 @@ class UserUpdate(BaseModel):
     name: str | None = None
     password: str | None = Field(None, min_length=8, max_length=100)
     is_active: bool | None = None
-    test_call_number: str | None = Field(None, max_length=20)
 
 
 class UserResponse(UserBase):
@@ -32,6 +31,5 @@ class UserResponse(UserBase):
     workspace_id: UUID | None
     workspace_role: WorkspaceRoleEnum
     last_login_at: datetime | None
-    test_call_number: str | None
     created_at: datetime
     updated_at: datetime
