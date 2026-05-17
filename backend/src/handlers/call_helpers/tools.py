@@ -46,7 +46,7 @@ class CallToolsExecutor:
     async def build_tools_list(self) -> list:
         return await self._ensure_dispatcher().build_tools("realtime", include_twilio_tools=True)
 
-    async def handle_tool_call(self, item: dict):
+    async def handle_tool_call(self, item: dict) -> None:
         try:
             name = item.get("name") or (item.get("function") or {}).get("name")
             args_raw = item.get("arguments")

@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from src.enums.common import WorkspaceRoleEnum
+from src.schemas.workspace import WorkspaceSummary
 
 
 class UserBase(BaseModel):
@@ -22,14 +23,21 @@ class UserUpdate(BaseModel):
     is_active: bool | None = None
 
 
+class MembershipResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    workspace: WorkspaceSummary
+    role: WorkspaceRoleEnum
+    joined_at: datetime
+
+
 class UserResponse(UserBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     name: str | None
     is_active: bool
-    workspace_id: UUID | None
-    workspace_role: WorkspaceRoleEnum
+    memberships: list[MembershipResponse]
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime

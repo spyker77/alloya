@@ -1,10 +1,8 @@
 from datetime import datetime
-from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from src.enums.common import WorkspaceRoleEnum
 from src.models._base import AbstractBase
 
 
@@ -18,15 +16,10 @@ class User(AbstractBase):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
-    workspace_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
+    memberships: Mapped[list["WorkspaceMembership"]] = relationship(
+        "WorkspaceMembership",
+        back_populates="user",
+        cascade="save-update, merge",
+        passive_deletes="all",
+        lazy="raise",
     )
-    workspace_role: Mapped[WorkspaceRoleEnum] = mapped_column(
-        Enum(WorkspaceRoleEnum, native_enum=False, length=64),
-        nullable=False,
-        default=WorkspaceRoleEnum.MEMBER,
-    )
-
-    workspace: Mapped["Workspace | None"] = relationship("Workspace", back_populates="users", lazy="raise")

@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter
 
-from src.dependencies import WorkspaceUser
+from src.dependencies import WorkspaceMember
 from src.enums.assistant import AgentRoleEnum
 from src.schemas.campaign import RoleDefinitionResponse, RolesListResponse
 from src.schemas.role_config import ROLE_CONFIGS, RoleConfig
@@ -12,9 +12,6 @@ router = APIRouter(prefix="/roles", tags=["roles"])
 
 
 def _config_to_response(config: RoleConfig) -> RoleDefinitionResponse:
-    # Pass enum instances directly — the schema fields are now typed
-    # against the same enums, and Pydantic serialises ``StrEnum`` members
-    # to their string value so the wire format stays identical.
     return RoleDefinitionResponse(
         role=config.role,
         name=config.name,
@@ -40,14 +37,14 @@ def _config_to_response(config: RoleConfig) -> RoleDefinitionResponse:
 
 
 @router.get("")
-async def list_roles(user: WorkspaceUser) -> RolesListResponse:
+async def list_roles(ws: WorkspaceMember) -> RolesListResponse:
     """Возвращает каталог всех поддерживаемых ролей ассистента с преднастроенными параметрами."""
     roles = [_config_to_response(config) for config in ROLE_CONFIGS.values()]
     return RolesListResponse(roles=roles)
 
 
 @router.get("/{role_type}")
-async def get_role(role_type: AgentRoleEnum, user: WorkspaceUser) -> RoleDefinitionResponse:
+async def get_role(role_type: AgentRoleEnum, ws: WorkspaceMember) -> RoleDefinitionResponse:
     """Возвращает детальную конфигурацию роли (промпт, голос, инструменты и т.д.) для использования как шаблон."""
     config = ROLE_CONFIGS[role_type]
     return _config_to_response(config)

@@ -26,91 +26,111 @@ class Workspace(AbstractBase):
     )
 
     # lazy="raise" prevents accidental implicit loads in async sessions.
-    users: Mapped[list["User"]] = relationship("User", back_populates="workspace", lazy="raise")
+    memberships: Mapped[list["WorkspaceMembership"]] = relationship(
+        "WorkspaceMembership",
+        back_populates="workspace",
+        cascade="save-update, merge",
+        passive_deletes="all",
+        lazy="raise",
+    )
     assistants: Mapped[list["Assistant"]] = relationship(
         "Assistant",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     calls: Mapped[list["Call"]] = relationship(
         "Call",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     api_keys: Mapped[list["APIKey"]] = relationship(
         "APIKey",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     invites: Mapped[list["WorkspaceInvite"]] = relationship(
         "WorkspaceInvite",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     phone_numbers: Mapped[list["PhoneNumber"]] = relationship(
         "PhoneNumber",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     knowledge_documents: Mapped[list["KnowledgeDocument"]] = relationship(
         "KnowledgeDocument",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     website_sources: Mapped[list["WebsiteSource"]] = relationship(
         "WebsiteSource",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     campaigns: Mapped[list["Campaign"]] = relationship(
         "Campaign",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     subscription: Mapped["Subscription | None"] = relationship(
         "Subscription",
         back_populates="workspace",
         uselist=False,
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     payment_methods: Mapped[list["PaymentMethod"]] = relationship(
         "PaymentMethod",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     payments: Mapped[list["Payment"]] = relationship(
         "Payment",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     invoices: Mapped[list["Invoice"]] = relationship(
         "Invoice",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     legal_entity_profile: Mapped["LegalEntityProfile | None"] = relationship(
         "LegalEntityProfile",
         back_populates="workspace",
         uselist=False,
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     integration_connections: Mapped[list["IntegrationConnection"]] = relationship(
         "IntegrationConnection",
         back_populates="workspace",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
 

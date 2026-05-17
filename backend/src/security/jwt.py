@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
@@ -17,11 +18,22 @@ REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60  # 7 days
 security = HTTPBearer(auto_error=False)
 
 
-def create_access_token(user_id: UUID, expires_delta: timedelta | None = None) -> str:
+@dataclass(frozen=True)
+class AccessTokenClaims:
+    user_id: UUID
+    active_workspace_id: UUID
+
+
+def create_access_token(
+    user_id: UUID,
+    active_workspace_id: UUID,
+    expires_delta: timedelta | None = None,
+) -> str:
     expire = utcnow() + (expires_delta or timedelta(minutes=15))
     to_encode = {
         "sub": str(user_id),
         "type": TokenTypeEnum.ACCESS,
+        "active_workspace_id": str(active_workspace_id),
         "exp": expire,
         "iat": utcnow(),
     }
@@ -106,20 +118,24 @@ def decode_refresh_token(token: str) -> tuple[UUID, int] | None:
         return None
 
 
-def decode_token(token: str) -> UUID | None:
+def decode_token(token: str) -> AccessTokenClaims | None:
     try:
         payload = jwt.decode(token, CONFIG.SECRET_KEY, algorithms=["HS256"])
         if payload.get("type") != TokenTypeEnum.ACCESS:
             return None
         user_id = payload.get("sub")
-        if user_id is None:
+        active_workspace_id = payload.get("active_workspace_id")
+        if user_id is None or active_workspace_id is None:
             return None
-        return UUID(user_id)
-    except jwt.ExpiredSignatureError, jwt.InvalidTokenError:
+        return AccessTokenClaims(
+            user_id=UUID(user_id),
+            active_workspace_id=UUID(active_workspace_id),
+        )
+    except jwt.ExpiredSignatureError, jwt.InvalidTokenError, ValueError:
         return None
 
 
-def verify_token(credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> UUID | None:
+def verify_token(credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> AccessTokenClaims | None:
     # Returns None if no token (allows API key fallback). Raises on invalid/expired.
     if credentials is None:
         return None
@@ -135,10 +151,17 @@ def verify_token(credentials: HTTPAuthorizationCredentials | None = Depends(secu
             )
 
         user_id = payload.get("sub")
-        if user_id is None:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительное содержимое токена")
+        active_workspace_id = payload.get("active_workspace_id")
+        if user_id is None or active_workspace_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Недействительное содержимое токена",
+            )
 
-        return UUID(user_id)
+        return AccessTokenClaims(
+            user_id=UUID(user_id),
+            active_workspace_id=UUID(active_workspace_id),
+        )
 
     except jwt.ExpiredSignatureError:
         raise HTTPException(

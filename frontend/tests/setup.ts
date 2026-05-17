@@ -27,9 +27,18 @@ export function createMockUser(overrides: Partial<UserResponse> = {}): UserRespo
 		email: `${id}@example.com`,
 		name: 'Test User',
 		is_active: true,
-		workspace_id: nextId('workspace'),
-		workspace_role: 'owner',
 		last_login_at: TIMESTAMP,
+		memberships: [
+			{
+				workspace: {
+					id: nextId('workspace'),
+					name: 'Test Workspace',
+					slug: 'test-workspace'
+				},
+				role: 'owner',
+				joined_at: TIMESTAMP
+			}
+		],
 		created_at: TIMESTAMP,
 		updated_at: TIMESTAMP,
 		...overrides

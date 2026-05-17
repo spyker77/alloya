@@ -29,7 +29,9 @@ async def test_chat_websocket_invalid_token(monkeypatch, mock_websocket):
 
 
 async def test_web_call_websocket_assistant_not_found(monkeypatch, mock_websocket, test_user):
-    monkeypatch.setattr("src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr(
+        "src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context())
+    )
     monkeypatch.setattr("src.api.playground.accept_websocket_with_protocol", AsyncMock())
 
     mock_call_service = MagicMock()
@@ -47,7 +49,9 @@ async def test_web_call_websocket_assistant_not_found(monkeypatch, mock_websocke
 
 
 async def test_chat_websocket_assistant_not_found(monkeypatch, mock_websocket, test_user):
-    monkeypatch.setattr("src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr(
+        "src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context())
+    )
     monkeypatch.setattr("src.api.playground.accept_websocket_with_protocol", AsyncMock())
 
     mock_call_service = MagicMock()
@@ -65,7 +69,9 @@ async def test_chat_websocket_assistant_not_found(monkeypatch, mock_websocket, t
 
 
 async def test_web_call_websocket_invokes_handler(monkeypatch, mock_websocket, test_user):
-    monkeypatch.setattr("src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr(
+        "src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context())
+    )
     monkeypatch.setattr("src.api.playground.accept_websocket_with_protocol", AsyncMock())
 
     mock_call_service = MagicMock()
@@ -84,7 +90,9 @@ async def test_web_call_websocket_invokes_handler(monkeypatch, mock_websocket, t
 
 
 async def test_chat_websocket_invokes_handler(monkeypatch, mock_websocket, test_user):
-    monkeypatch.setattr("src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr(
+        "src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context())
+    )
     monkeypatch.setattr("src.api.playground.accept_websocket_with_protocol", AsyncMock())
 
     mock_call_service = MagicMock()
@@ -103,7 +111,9 @@ async def test_chat_websocket_invokes_handler(monkeypatch, mock_websocket, test_
 
 
 async def test_web_call_websocket_handles_disconnect(monkeypatch, mock_websocket, test_user):
-    monkeypatch.setattr("src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr(
+        "src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context())
+    )
     monkeypatch.setattr("src.api.playground.accept_websocket_with_protocol", AsyncMock())
 
     mock_call_service = MagicMock()
@@ -119,7 +129,9 @@ async def test_web_call_websocket_handles_disconnect(monkeypatch, mock_websocket
 
 
 async def test_web_call_websocket_handles_exception(monkeypatch, mock_websocket, test_user):
-    monkeypatch.setattr("src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr(
+        "src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context())
+    )
     monkeypatch.setattr("src.api.playground.accept_websocket_with_protocol", AsyncMock())
 
     mock_call_service = MagicMock()
@@ -139,7 +151,9 @@ async def test_web_call_websocket_handles_exception(monkeypatch, mock_websocket,
 
 
 async def test_chat_websocket_handles_disconnect(monkeypatch, mock_websocket, test_user):
-    monkeypatch.setattr("src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr(
+        "src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context())
+    )
     monkeypatch.setattr("src.api.playground.accept_websocket_with_protocol", AsyncMock())
 
     mock_call_service = MagicMock()
@@ -154,7 +168,9 @@ async def test_chat_websocket_handles_disconnect(monkeypatch, mock_websocket, te
 
 
 async def test_chat_websocket_handles_exception(monkeypatch, mock_websocket, test_user):
-    monkeypatch.setattr("src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr(
+        "src.api.playground.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context())
+    )
     monkeypatch.setattr("src.api.playground.accept_websocket_with_protocol", AsyncMock())
 
     mock_call_service = MagicMock()

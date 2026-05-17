@@ -13,10 +13,14 @@ from src.enums.telephony import CallStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import redis_context
 from src.models.call import Call
-from src.models.user import User
 from src.schemas.call import CallResponse
 from src.schemas.live_events import LiveCallStartedData, LiveCallStartedEvent, LiveTranscriptMessage
-from src.security.auth import accept_websocket_with_protocol, authenticate_demo_websocket, authenticate_websocket
+from src.security.auth import (
+    AuthContext,
+    accept_websocket_with_protocol,
+    authenticate_demo_websocket,
+    authenticate_websocket,
+)
 from src.services.live import LiveConnectionManager, hangup_demo_call
 from src.utils.time_utils import utcnow_iso
 
@@ -68,21 +72,17 @@ async def _run_with_disconnect_detection(forward_coro, websocket: WebSocket) -> 
 
 
 @router.websocket("/ws")
-async def live_monitoring_websocket(websocket: WebSocket):
+async def live_monitoring_websocket(websocket: WebSocket) -> None:
     live_manager: LiveConnectionManager = websocket.app.state.live_manager
 
     # Authenticate the user.
     try:
-        user = await authenticate_websocket(websocket)
-        if not user:
+        auth = await authenticate_websocket(websocket)
+        if not auth:
             await websocket.close(code=4001, reason="Недействительный токен")
             return
 
-        if not user.workspace_id:
-            await websocket.close(code=4003, reason="User has no workspace")
-            return
-
-        workspace_id = user.workspace_id
+        workspace_id = auth.workspace.workspace_id
 
     except Exception:
         logger.warning("WebSocket auth failed")
@@ -100,12 +100,12 @@ async def live_monitoring_websocket(websocket: WebSocket):
         await _send_processing_calls_from_db(websocket, workspace_id)
 
         # Keep connection alive and handle incoming messages.
-        await _websocket_message_loop(websocket, user)
+        await _websocket_message_loop(websocket, auth)
 
     except WebSocketDisconnect:
-        logger.info(f"WebSocket disconnected for user {user.id}")
+        logger.info(f"WebSocket disconnected for user {auth.user.id}")
     except Exception:
-        logger.exception(f"WebSocket error for user {user.id}")
+        logger.exception(f"WebSocket error for user {auth.user.id}")
     finally:
         await live_manager.disconnect(websocket, workspace_id)
 
@@ -146,7 +146,7 @@ async def _send_processing_calls_from_db(websocket: WebSocket, workspace_id) -> 
             await websocket.send_json(event.model_dump(mode="json"))
 
 
-async def _handle_subscribe_call(websocket: WebSocket, user: User, data: dict) -> None:
+async def _handle_subscribe_call(websocket: WebSocket, auth: AuthContext, data: dict) -> None:
     call_id_str = data.get("call_id", "")
     snapshot_base = {
         "type": LiveMessageTypeEnum.CALL_SNAPSHOT.value,
@@ -166,7 +166,7 @@ async def _handle_subscribe_call(websocket: WebSocket, user: User, data: dict) -
         result = await db.execute(
             select(Call)
             .options(selectinload(Call.messages))
-            .where(Call.id == call_uuid, Call.workspace_id == user.workspace_id)
+            .where(Call.id == call_uuid, Call.workspace_id == auth.workspace.workspace_id)
         )
         call = result.scalar_one_or_none()
 
@@ -188,7 +188,7 @@ async def _handle_subscribe_call(websocket: WebSocket, user: User, data: dict) -
     )
 
 
-async def _websocket_message_loop(websocket: WebSocket, user: User) -> None:
+async def _websocket_message_loop(websocket: WebSocket, auth: AuthContext) -> None:
     while True:
         try:
             data = await websocket.receive_json()
@@ -198,9 +198,9 @@ async def _websocket_message_loop(websocket: WebSocket, user: User) -> None:
                 await websocket.send_json({"type": "pong", "timestamp": utcnow_iso()})
             elif msg_type == "subscribe_call":
                 try:
-                    await _handle_subscribe_call(websocket, user, data)
+                    await _handle_subscribe_call(websocket, auth, data)
                 except Exception:
-                    logger.warning(f"subscribe_call failed for user {user.id}")
+                    logger.warning(f"subscribe_call failed for user {auth.user.id}")
                     # Send error snapshot so the client doesn't hang waiting.
                     await websocket.send_json(
                         {
@@ -214,7 +214,7 @@ async def _websocket_message_loop(websocket: WebSocket, user: User) -> None:
         except WebSocketDisconnect:
             raise
         except Exception as e:
-            logger.warning(f"Live monitoring WS message loop dropped for user {user.id}: {e}")
+            logger.warning(f"Live monitoring WS message loop dropped for user {auth.user.id}: {e}")
             break
 
 
@@ -239,11 +239,11 @@ async def _forward_listen_events(pubsub, call_id: str, audio_channel: str, live_
 
 
 @router.websocket("/ws/listen/{call_id}")
-async def listen_to_call(websocket: WebSocket, call_id: UUID):
+async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
     # Streams live PCM16 8kHz audio to the browser.
     try:
-        user = await authenticate_websocket(websocket)
-        if not user or not user.workspace_id:
+        auth = await authenticate_websocket(websocket)
+        if not auth:
             await websocket.close(code=4001, reason="Authentication failed")
             return
     except Exception:
@@ -251,8 +251,10 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID):
         await websocket.close(code=4001, reason="Authentication failed")
         return
 
+    workspace_id = auth.workspace.workspace_id
+
     async with db_context() as db:
-        result = await db.execute(select(Call).where(Call.id == call_id, Call.workspace_id == user.workspace_id))
+        result = await db.execute(select(Call).where(Call.id == call_id, Call.workspace_id == workspace_id))
         call = result.scalar_one_or_none()
 
     if not call:
@@ -267,7 +269,7 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID):
 
     # Subscribe to audio + live channel (live channel needed for call_ended detection).
     audio_channel = f"{LiveConnectionManager.AUDIO_CHANNEL_PREFIX}{call_id}"
-    live_channel = f"{LiveConnectionManager.CHANNEL_PREFIX}ws:{user.workspace_id}"
+    live_channel = f"{LiveConnectionManager.CHANNEL_PREFIX}ws:{workspace_id}"
 
     async with redis_context() as redis:
         pubsub = redis.pubsub()
@@ -275,7 +277,7 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID):
         try:
             await pubsub.subscribe(audio_channel, live_channel)
             await websocket.send_json({"type": "listening_started", "call_id": str(call_id)})
-            logger.info(f"User {user.id} started listening to call {call_id}")
+            logger.info(f"User {auth.user.id} started listening to call {call_id}")
 
             await _run_with_disconnect_detection(
                 _forward_listen_events(pubsub, str(call_id), audio_channel, live_channel, websocket),
@@ -289,7 +291,7 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID):
         finally:
             await pubsub.unsubscribe()
             await pubsub.aclose()
-            logger.info(f"User {user.id} stopped listening to call {call_id}")
+            logger.info(f"User {auth.user.id} stopped listening to call {call_id}")
 
 
 async def _forward_demo_events(pubsub, call_id: str, websocket: WebSocket) -> None:
@@ -316,7 +318,7 @@ async def _forward_demo_events(pubsub, call_id: str, websocket: WebSocket) -> No
 
 
 @router.websocket("/ws/demo/{call_id}")
-async def demo_transcript(websocket: WebSocket, call_id: UUID):
+async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
     """Public read-only transcript stream for website demo calls.
 
     When the WebSocket disconnects before the call ends (dialog closed,

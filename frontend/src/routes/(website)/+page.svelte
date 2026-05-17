@@ -82,7 +82,7 @@
 		{ icon: Server, label: m.website_trust_ruhosted(), delay: '0.5s' },
 		{ icon: Shield, label: m.website_trust_152fz(), delay: '1s' },
 		{ icon: Timer, label: m.website_trust_latency(), iconClass: 'text-accent/70', delay: '1.5s' },
-		{ icon: Gift, label: m.website_trust_freetrial(), delay: '2s' }
+		{ icon: Gift, label: m.website_trust_zerosetup(), delay: '2s' }
 	]}
 />
 

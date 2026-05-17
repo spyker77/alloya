@@ -28,7 +28,7 @@ def test_encrypt_rejects_non_dict_plaintext():
         current_version=1,
     )
     with pytest.raises(IntegrationCryptoError):
-        crypto.encrypt("not-a-dict")  # type: ignore[arg-type]
+        crypto.encrypt("not-a-dict")
 
 
 def test_old_ciphertext_decrypts_after_rotation():

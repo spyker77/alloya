@@ -2,12 +2,8 @@ from uuid import uuid4
 
 import pytest
 
-from src.enums.common import CurrencyEnum, TaskSkipReasonEnum
-from src.enums.notification import (
-    NotificationChannelKindEnum,
-    NotificationChannelStatusEnum,
-    NotificationEventEnum,
-)
+from src.enums.common import CurrencyEnum, TaskSkipReasonEnum, WorkspaceRoleEnum
+from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum, NotificationEventEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum
 from src.models.user_notification_channel import UserNotificationChannel
 from src.models.workspace import Workspace
@@ -59,7 +55,7 @@ async def test_dispatch_notification_task_happy_path(db_session, test_user, clea
     await db_session.commit()
 
     result = await dispatch_notification_task(
-        user_id=str(test_user.id),
+        user_id=str(test_user.user.id),
         event=NotificationEventEnum.NEW_CALL.value,
         subject="Subject",
         body_text="Body text",
@@ -71,7 +67,7 @@ async def test_dispatch_notification_task_happy_path(db_session, test_user, clea
     assert result["results"] == {NotificationChannelKindEnum.EMAIL.value: True}
     assert len(sent) == 1
     dest, payload = sent[0]
-    assert dest == test_user.email
+    assert dest == test_user.user.email
     assert payload.subject == "Subject"
     assert payload.body_text == "Body text"
     assert payload.body_html == "<p>Body text</p>"
@@ -80,7 +76,8 @@ async def test_dispatch_notification_task_happy_path(db_session, test_user, clea
 
 
 async def test_dispatch_notification_task_no_bindings_returns_sent_with_empty_map(
-    db_session, clean_notification_registry
+    db_session,
+    clean_notification_registry,
 ):
     # A user with zero bindings is a legitimate state (channels disabled),
     # not an error — the task should still report ``sent``.
@@ -108,7 +105,7 @@ async def test_dispatch_notification_task_invalid_user_id(db_session, clean_noti
 
 async def test_dispatch_notification_task_invalid_event(db_session, test_user, clean_notification_registry):
     result = await dispatch_notification_task(
-        user_id=str(test_user.id),
+        user_id=str(test_user.user.id),
         event="not_a_real_event",
         subject="s",
         body_text="b",
@@ -128,16 +125,11 @@ async def test_dispatch_notification_task_isolates_channel_failure(db_session, t
     _register_fake_channel(NotificationChannelKindEnum.EMAIL, sender=_ok_sender)
     _register_fake_channel(NotificationChannelKindEnum.TELEGRAM, sender=_boom_sender)
 
-    await _bind_channel(
-        db_session,
-        test_user.id,
-        NotificationChannelKindEnum.TELEGRAM,
-        destination="555",
-    )
+    await _bind_channel(db_session, test_user.user.id, NotificationChannelKindEnum.TELEGRAM, destination="555")
     await db_session.commit()
 
     result = await dispatch_notification_task(
-        user_id=str(test_user.id),
+        user_id=str(test_user.user.id),
         event=NotificationEventEnum.NEW_CALL.value,
         subject="s",
         body_text="b",
@@ -165,7 +157,7 @@ async def _make_workspace_call(create_call, summary: str, sentiment: SentimentEn
 async def test_notify_workspace_new_call_task_fans_out_to_every_member(
     db_session,
     test_user,
-    create_test_user,
+    member_in_workspace,
     create_call,
     clean_notification_registry,
 ):
@@ -177,9 +169,7 @@ async def test_notify_workspace_new_call_task_fans_out_to_every_member(
 
     _register_fake_channel(NotificationChannelKindEnum.EMAIL, sender=_sender)
 
-    second = await create_test_user()
-    second.workspace_id = test_user.workspace_id
-    await db_session.flush()
+    second = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
     call = await _make_workspace_call(create_call, "Call summary", SentimentEnum.POSITIVE, 90)
     await db_session.commit()
@@ -188,10 +178,10 @@ async def test_notify_workspace_new_call_task_fans_out_to_every_member(
 
     assert result["status"] == "sent"
     # Both workspace members got the fan-out.
-    assert str(test_user.id) in result["results"]
-    assert str(second.id) in result["results"]
-    assert result["results"][str(test_user.id)] == {NotificationChannelKindEnum.EMAIL.value: True}
-    assert result["results"][str(second.id)] == {NotificationChannelKindEnum.EMAIL.value: True}
+    assert str(test_user.user.id) in result["results"]
+    assert str(second.user.id) in result["results"]
+    assert result["results"][str(test_user.user.id)] == {NotificationChannelKindEnum.EMAIL.value: True}
+    assert result["results"][str(second.user.id)] == {NotificationChannelKindEnum.EMAIL.value: True}
 
     # Payload shape assertions on whatever message the sender saw.
     assert len(seen) == 2
@@ -257,7 +247,6 @@ async def test_notify_workspace_new_call_task_call_not_found(db_session, clean_n
 
 async def test_notify_workspace_new_call_task_no_members(
     db_session,
-    test_user,
     create_call,
     clean_notification_registry,
 ):
@@ -265,8 +254,9 @@ async def test_notify_workspace_new_call_task_no_members(
     db_session.add(other_workspace)
     await db_session.flush()
 
+    # Create a call directly in the empty workspace (no members).
     call = await create_call()
-    test_user.workspace_id = other_workspace.id
+    call.workspace_id = other_workspace.id
     await db_session.commit()
 
     result = await notify_workspace_new_call_task(str(call.id))

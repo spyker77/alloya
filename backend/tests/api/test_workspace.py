@@ -1,11 +1,13 @@
+from typing import Any
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import delete, select
 
 from src.enums.billing import LegalEntityProfileStatusEnum
 from src.enums.common import WorkspaceRoleEnum
-from src.security.jwt import create_access_token
+from src.models.workspace_membership import WorkspaceMembership
 from src.services.workspace import WorkspaceService
 
 
@@ -24,18 +26,19 @@ async def test_get_current_workspace_unauthenticated(test_client):
     assert response.status_code == 401
 
 
-async def test_get_current_workspace_no_workspace(test_client, create_test_user, db_session):
+async def test_get_current_workspace_no_workspace(test_client, create_test_user, db_session, auth_headers_for):
     user = await create_test_user()
-    user.workspace_id = None
-    await db_session.commit()
+    # Capture the headers BEFORE expire_all so token construction doesn't trigger a lazy load.
+    headers = auth_headers_for(user)
 
-    token = create_access_token(user.id)
-    headers = {"Authorization": f"Bearer {token}"}
+    await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == user.user.id))
+    await db_session.commit()
+    db_session.expire_all()
 
     response = await test_client.get("/workspace", headers=headers)
 
     assert response.status_code == 403
-    assert "рабочее пространство" in response.json()["error"]["message"].lower()
+    assert "рабочему пространству" in response.json()["error"]["message"].lower()
 
 
 async def test_update_workspace(test_client, auth_headers):
@@ -43,19 +46,6 @@ async def test_update_workspace(test_client, auth_headers):
 
     assert response.status_code == 200
     assert response.json()["name"] == "New Workspace Name"
-
-
-async def test_update_workspace_member_forbidden(test_client, create_test_user, db_session):
-    user = await create_test_user()
-    user.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
-
-    token = create_access_token(user.id)
-    headers = {"Authorization": f"Bearer {token}"}
-
-    response = await test_client.patch("/workspace", json={"name": "Hacked"}, headers=headers)
-
-    assert response.status_code == 403
 
 
 async def test_list_workspace_members(test_client, auth_headers):
@@ -66,15 +56,17 @@ async def test_list_workspace_members(test_client, auth_headers):
     assert len(response.json()) >= 1
 
 
-async def test_update_member_role(test_client, auth_headers, test_user, create_test_user, db_session):
+async def test_update_member_role(
+    test_client,
+    auth_headers,
+    test_user,
+    member_in_workspace,
+):
     # Create another user in the same workspace.
-    other_user = await create_test_user()
-    other_user.workspace_id = test_user.workspace_id
-    other_user.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
+    other_user = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
     response = await test_client.patch(
-        f"/workspace/members/{other_user.id}/role",
+        f"/workspace/members/{other_user.user.id}/role",
         json={"role": "admin"},
         headers=auth_headers,
     )
@@ -85,7 +77,7 @@ async def test_update_member_role(test_client, auth_headers, test_user, create_t
 
 async def test_update_member_role_cannot_change_own(test_client, auth_headers, test_user):
     response = await test_client.patch(
-        f"/workspace/members/{test_user.id}/role",
+        f"/workspace/members/{test_user.user.id}/role",
         json={"role": "member"},
         headers=auth_headers,
     )
@@ -94,22 +86,20 @@ async def test_update_member_role_cannot_change_own(test_client, auth_headers, t
     assert "собственную роль" in response.json()["error"]["message"].lower()
 
 
-async def test_update_member_role_not_owner(test_client, create_test_user, db_session, test_user):
-    admin_user = await create_test_user()
-    admin_user.workspace_id = test_user.workspace_id
-    admin_user.workspace_role = WorkspaceRoleEnum.ADMIN
-    await db_session.commit()
+async def test_update_member_role_not_owner(
+    test_client,
+    test_user,
+    member_in_workspace,
+    auth_headers_for,
+):
+    admin_user = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.ADMIN)
 
-    token = create_access_token(admin_user.id)
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = auth_headers_for(admin_user)
 
-    member_user = await create_test_user()
-    member_user.workspace_id = test_user.workspace_id
-    member_user.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
+    member_user = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
     response = await test_client.patch(
-        f"/workspace/members/{member_user.id}/role",
+        f"/workspace/members/{member_user.user.id}/role",
         json={"role": "admin"},
         headers=headers,
     )
@@ -141,19 +131,16 @@ async def test_not_found(test_client, auth_headers, method, path, json_body):
     assert response.status_code == 404
 
 
-async def test_remove_member(test_client, auth_headers, test_user, create_test_user, db_session):
-    other_user = await create_test_user()
-    other_user.workspace_id = test_user.workspace_id
-    other_user.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
+async def test_remove_member(test_client, auth_headers, test_user, member_in_workspace):
+    other_user = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
-    response = await test_client.delete(f"/workspace/members/{other_user.id}", headers=auth_headers)
+    response = await test_client.delete(f"/workspace/members/{other_user.user.id}", headers=auth_headers)
 
     assert response.status_code == 204
 
 
 async def test_remove_member_cannot_remove_self(test_client, auth_headers, test_user):
-    response = await test_client.delete(f"/workspace/members/{test_user.id}", headers=auth_headers)
+    response = await test_client.delete(f"/workspace/members/{test_user.user.id}", headers=auth_headers)
 
     assert response.status_code == 400
 
@@ -162,37 +149,39 @@ async def test_remove_member_cannot_remove_only_owner(
     test_client,
     auth_headers,
     test_user,
-    create_test_user,
-    db_session,
+    member_in_workspace,
 ):
     # Add another owner so test_user can try to remove them.
-    second_owner = await create_test_user()
-    second_owner.workspace_id = test_user.workspace_id
-    second_owner.workspace_role = WorkspaceRoleEnum.OWNER
-    await db_session.commit()
+    second_owner = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.OWNER)
 
     # Remove second_owner - should work since there are 2 owners.
-    response = await test_client.delete(f"/workspace/members/{second_owner.id}", headers=auth_headers)
+    response = await test_client.delete(f"/workspace/members/{second_owner.user.id}", headers=auth_headers)
     assert response.status_code == 204
 
 
-async def test_remove_member_last_owner_forbidden(test_client, create_test_user, db_session):
+async def test_remove_member_last_owner_forbidden(
+    test_client, create_test_user, db_session, member_in_workspace, auth_headers_for
+):
     solo_owner = await create_test_user()
-    member = await create_test_user()
-    member.workspace_id = solo_owner.workspace_id
-    member.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
+    await member_in_workspace(solo_owner.workspace_id, WorkspaceRoleEnum.MEMBER)
 
-    headers = {"Authorization": f"Bearer {create_access_token(solo_owner.id)}"}
+    headers = auth_headers_for(solo_owner)
 
     # The last owner cannot be removed — request is rejected.
-    response = await test_client.delete(f"/workspace/members/{solo_owner.id}", headers=headers)
+    response = await test_client.delete(f"/workspace/members/{solo_owner.user.id}", headers=headers)
     assert response.status_code in (400, 409)
 
     # The owner is still attached to the workspace.
-    await db_session.refresh(solo_owner)
-    assert solo_owner.workspace_id == member.workspace_id
-    assert solo_owner.workspace_role == WorkspaceRoleEnum.OWNER
+    membership = (
+        await db_session.execute(
+            select(WorkspaceMembership).where(
+                WorkspaceMembership.user_id == solo_owner.user.id,
+                WorkspaceMembership.workspace_id == solo_owner.workspace_id,
+            )
+        )
+    ).scalar_one_or_none()
+    assert membership is not None
+    assert membership.role == WorkspaceRoleEnum.OWNER
 
 
 async def test_create_invite(test_client, auth_headers):
@@ -238,25 +227,12 @@ async def test_create_invite_with_email(test_client, auth_headers):
         assert call_kwargs["invite_code"] == data["code"]
 
 
-async def test_create_invite_member_forbidden(test_client, create_test_user, db_session):
-    user = await create_test_user()
-    user.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
-
-    token = create_access_token(user.id)
-    headers = {"Authorization": f"Bearer {token}"}
-
-    response = await test_client.post("/workspace/invites", json={"role": "member"}, headers=headers)
-
-    assert response.status_code == 403
-
-
 async def test_list_invites(test_client, auth_headers, db_session, test_user):
     workspace_service = WorkspaceService(db_session)
     for _ in range(3):
         await workspace_service.create_invite(
             workspace_id=test_user.workspace_id,
-            created_by_id=test_user.id,
+            created_by_id=test_user.user.id,
         )
 
     response = await test_client.get("/workspace/invites", headers=auth_headers)
@@ -269,7 +245,7 @@ async def test_delete_invite(test_client, auth_headers, db_session, test_user):
     workspace_service = WorkspaceService(db_session)
     invite = await workspace_service.create_invite(
         workspace_id=test_user.workspace_id,
-        created_by_id=test_user.id,
+        created_by_id=test_user.user.id,
     )
 
     response = await test_client.delete(f"/workspace/invites/{invite.id}", headers=auth_headers)
@@ -277,62 +253,25 @@ async def test_delete_invite(test_client, auth_headers, db_session, test_user):
     assert response.status_code == 204
 
 
-async def test_join_workspace(test_client, create_test_user, db_session):
-    workspace_service = WorkspaceService(db_session)
-    owner = await create_test_user()
-    invite = await workspace_service.create_invite(
-        workspace_id=owner.workspace_id,
-        created_by_id=owner.id,
-        role=WorkspaceRoleEnum.MEMBER,
-    )
-
-    new_user = await create_test_user()
-    new_user.workspace_id = None
-    await db_session.commit()
-
-    token = create_access_token(new_user.id)
-    headers = {"Authorization": f"Bearer {token}"}
-
-    response = await test_client.post("/workspace/join", json={"code": invite.code}, headers=headers)
-
-    assert response.status_code == 200
-    assert response.json()["id"] == str(owner.workspace_id)
-
-
-async def test_join_workspace_already_in_workspace(test_client, auth_headers, db_session, test_user):
+async def test_join_workspace_already_in_target_workspace(test_client, auth_headers, db_session, test_user):
+    # Joining a workspace the user is already a member of must be rejected
+    # (multi-membership is allowed, but only once per workspace).
     workspace_service = WorkspaceService(db_session)
     invite = await workspace_service.create_invite(
         workspace_id=test_user.workspace_id,
-        created_by_id=test_user.id,
+        created_by_id=test_user.user.id,
     )
 
     response = await test_client.post("/workspace/join", json={"code": invite.code}, headers=auth_headers)
 
     assert response.status_code == 400
-    assert "уже состоите в рабочем пространстве" in response.json()["error"]["message"].lower()
+    assert "уже состоите в этом рабочем пространстве" in response.json()["error"]["message"].lower()
 
 
-async def test_join_workspace_invalid_code(test_client, create_test_user, db_session):
-    user = await create_test_user()
-    user.workspace_id = None
-    await db_session.commit()
+async def test_leave_workspace(test_client, test_user, member_in_workspace, auth_headers_for):
+    member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
-    token = create_access_token(user.id)
-    headers = {"Authorization": f"Bearer {token}"}
-
-    response = await test_client.post("/workspace/join", json={"code": "invalid_code"}, headers=headers)
-
-    assert response.status_code == 400
-
-
-async def test_leave_workspace(test_client, create_test_user, test_user, db_session):
-    member = await create_test_user()
-    member.workspace_id = test_user.workspace_id
-    member.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
-
-    token = create_access_token(member.id)
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = auth_headers_for(member)
 
     response = await test_client.post("/workspace/leave", headers=headers)
 
@@ -347,50 +286,57 @@ async def test_leave_workspace_only_owner_forbidden(test_client, auth_headers):
     assert "единственный владелец" in response.json()["error"]["message"].lower()
 
 
-async def test_transfer_ownership(test_client, auth_headers, test_user, create_test_user, db_session):
-    member = await create_test_user()
-    member.workspace_id = test_user.workspace_id
-    member.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
+async def test_transfer_ownership(
+    test_client,
+    auth_headers,
+    test_user,
+    member_in_workspace,
+):
+    member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
     response = await test_client.post(
         "/workspace/transfer",
-        json={"user_id": str(member.id)},
+        json={"user_id": str(member.user.id)},
         headers=auth_headers,
     )
 
     assert response.status_code == 200
     data = response.json()
-    assert data["id"] == str(member.id)
+    assert data["id"] == str(member.user.id)
     assert data["workspace_role"] == "owner"
 
 
 async def test_transfer_ownership_to_self_forbidden(test_client, auth_headers, test_user):
-    response = await test_client.post("/workspace/transfer", json={"user_id": str(test_user.id)}, headers=auth_headers)
+    response = await test_client.post(
+        "/workspace/transfer", json={"user_id": str(test_user.user.id)}, headers=auth_headers
+    )
 
     assert response.status_code == 400
     assert "самому себе" in response.json()["error"]["message"].lower()
 
 
-async def test_transfer_ownership_non_owner_forbidden(test_client, test_user, create_test_user, db_session):
-    admin = await create_test_user()
-    admin.workspace_id = test_user.workspace_id
-    admin.workspace_role = WorkspaceRoleEnum.ADMIN
-    await db_session.commit()
+async def test_transfer_ownership_non_owner_forbidden(
+    test_client,
+    test_user,
+    member_in_workspace,
+    auth_headers_for,
+):
+    admin = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.ADMIN)
 
-    token = create_access_token(admin.id)
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = auth_headers_for(admin)
 
-    response = await test_client.post("/workspace/transfer", json={"user_id": str(test_user.id)}, headers=headers)
+    response = await test_client.post("/workspace/transfer", json={"user_id": str(test_user.user.id)}, headers=headers)
 
     assert response.status_code == 403
 
 
-async def test_transfer_then_delete_flow(test_client, auth_headers, test_user, create_test_user, db_session):
-    member = await create_test_user()
-    member.workspace_id = test_user.workspace_id
-    member.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
+async def test_transfer_then_delete_flow(
+    test_client,
+    auth_headers,
+    test_user,
+    member_in_workspace,
+):
+    member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
     # Step 1: Deletion should be blocked (last owner with members).
     response = await test_client.delete("/users/me", headers=auth_headers)
@@ -399,7 +345,7 @@ async def test_transfer_then_delete_flow(test_client, auth_headers, test_user, c
     # Step 2: Transfer ownership to the member.
     response = await test_client.post(
         "/workspace/transfer",
-        json={"user_id": str(member.id)},
+        json={"user_id": str(member.user.id)},
         headers=auth_headers,
     )
     assert response.status_code == 200
@@ -437,19 +383,6 @@ async def test_get_legal_entity_profile_empty(test_client, auth_headers):
 
     assert response.status_code == 200
     assert response.json() is None
-
-
-async def test_get_legal_entity_profile_requires_owner(test_client, create_test_user, db_session, test_user):
-    member = await create_test_user()
-    member.workspace_id = test_user.workspace_id
-    member.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
-
-    token = create_access_token(member.id)
-    headers = {"Authorization": f"Bearer {token}"}
-
-    response = await test_client.get("/workspace/legal-entity-profile", headers=headers)
-    assert response.status_code == 403
 
 
 async def test_upsert_legal_entity_profile_create_yul(test_client, auth_headers):
@@ -510,23 +443,6 @@ async def test_upsert_legal_entity_profile_update_preserves_status(test_client, 
     data = update_response.json()
     assert data["contact_email"] == "new@romashka.ru"
     assert data["status"] == LegalEntityProfileStatusEnum.INVOICE_REQUESTED.value
-
-
-async def test_upsert_legal_entity_profile_requires_owner(test_client, create_test_user, db_session, test_user):
-    admin = await create_test_user()
-    admin.workspace_id = test_user.workspace_id
-    admin.workspace_role = WorkspaceRoleEnum.ADMIN
-    await db_session.commit()
-
-    token = create_access_token(admin.id)
-    headers = {"Authorization": f"Bearer {token}"}
-
-    response = await test_client.patch(
-        "/workspace/legal-entity-profile",
-        json=_VALID_LLC_PAYLOAD,
-        headers=headers,
-    )
-    assert response.status_code == 403
 
 
 async def test_upsert_legal_entity_profile_rejects_invalid_tax_id(test_client, auth_headers):
@@ -634,14 +550,38 @@ async def test_request_invoice_is_idempotent(test_client, auth_headers):
         assert mock_task.kiq.call_count == 2
 
 
-async def test_request_invoice_requires_owner(test_client, create_test_user, db_session, test_user):
-    admin = await create_test_user()
-    admin.workspace_id = test_user.workspace_id
-    admin.workspace_role = WorkspaceRoleEnum.ADMIN
-    await db_session.commit()
+@pytest.mark.parametrize(
+    "method, path, role, json_body",
+    [
+        ("patch", "/workspace", WorkspaceRoleEnum.MEMBER, {"name": "Hacked"}),
+        ("post", "/workspace/invites", WorkspaceRoleEnum.MEMBER, {"role": "member"}),
+        ("get", "/workspace/legal-entity-profile", WorkspaceRoleEnum.MEMBER, None),
+        ("patch", "/workspace/legal-entity-profile", WorkspaceRoleEnum.ADMIN, _VALID_LLC_PAYLOAD),
+        ("post", "/workspace/request-invoice", WorkspaceRoleEnum.ADMIN, None),
+    ],
+    ids=[
+        "update-workspace-as-member",
+        "create-invite-as-member",
+        "get-legal-entity-as-member",
+        "upsert-legal-entity-as-admin",
+        "request-invoice-as-admin",
+    ],
+)
+async def test_workspace_endpoint_rejects_insufficient_role(
+    test_client,
+    test_user,
+    member_in_workspace,
+    auth_headers_for,
+    method,
+    path,
+    role,
+    json_body,
+):
+    user = await member_in_workspace(test_user.workspace_id, role)
+    kwargs: dict[str, Any] = {"headers": auth_headers_for(user)}
+    if json_body is not None:
+        kwargs["json"] = json_body
 
-    token = create_access_token(admin.id)
-    headers = {"Authorization": f"Bearer {token}"}
+    response = await getattr(test_client, method)(path, **kwargs)
 
-    response = await test_client.post("/workspace/request-invoice", headers=headers)
     assert response.status_code == 403

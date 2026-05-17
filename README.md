@@ -133,9 +133,9 @@ All routes are under `/api/*`. Full docs at `http://localhost/docs`.
 
 **Main endpoints:**
 
-- Auth: `/api/auth/{register,login}`
+- Auth: `/api/auth/{register,login,refresh,logout,switch-workspace,password/*}`
 - Users: `/api/users/me`
-- Workspaces: `/api/workspaces`
+- Workspace: `/api/workspace` (current workspace; members, invites, transfer, leave, legal-entity profile)
 - Assistants: `/api/assistants`
 - Calls: `/api/calls`, `/api/calls/dial`
 - Campaigns: `/api/campaigns`

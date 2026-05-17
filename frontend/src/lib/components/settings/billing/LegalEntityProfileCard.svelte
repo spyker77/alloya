@@ -71,7 +71,7 @@
 
 	let legalFieldErrors = $state<Record<string, string>>({});
 
-	const isOwner = $derived(auth.state.user?.workspace_role === 'owner');
+	const isOwner = $derived(auth.activeRole === 'owner');
 	const isIndividualEntrepreneur = $derived(isIndividualLegalForm(legalForm));
 
 	// Tax-id label tracks (country, individual): ИНН·RU, УНП·BY, ИИН·KZ-ИП, БИН·KZ-org.

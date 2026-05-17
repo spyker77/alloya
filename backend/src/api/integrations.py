@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, status
 
-from src.dependencies import IntegrationSvc, WorkspaceAdmin, WorkspaceUser
+from src.dependencies import IntegrationSvc, WorkspaceAdmin, WorkspaceMember
 from src.enums.integration import IntegrationProviderEnum
 from src.integrations import registry
 from src.schemas.integration import (
@@ -53,25 +53,22 @@ def _serialize_provider_spec(spec) -> IntegrationProviderSchema:
 
 
 @router.get("/providers")
-async def list_providers(_user: WorkspaceUser) -> IntegrationProviderListResponse:
+async def list_providers(_ws: WorkspaceMember) -> IntegrationProviderListResponse:
     """Возвращает каталог поддерживаемых провайдеров интеграций (Bitrix24, amoCRM, RetailCRM и т.д.) со схемами их параметров."""
     return IntegrationProviderListResponse(items=[_serialize_provider_spec(spec) for spec in registry.all_providers()])
 
 
 @router.get("/connections")
-async def list_connections(
-    user: WorkspaceUser,
-    service: IntegrationSvc,
-) -> IntegrationConnectionListResponse:
+async def list_connections(ws: WorkspaceMember, service: IntegrationSvc) -> IntegrationConnectionListResponse:
     """Возвращает активные подключения к внешним сервисам рабочего пространства. Секретные поля credentials маскируются."""
-    items = await service.list_connections(user.workspace_id)
+    items = await service.list_connections(ws.workspace_id)
     return IntegrationConnectionListResponse(items=items)
 
 
 @router.post("/connections", status_code=status.HTTP_201_CREATED)
 async def create_connection(
     payload: IntegrationConnectionCreateRequest,
-    user: WorkspaceAdmin,
+    ws: WorkspaceAdmin,
     service: IntegrationSvc,
 ) -> IntegrationConnectionResponse:
     """
@@ -80,7 +77,7 @@ async def create_connection(
     в зашифрованном виде и в ответе не возвращаются.
     """
     connection = await service.create_connection(
-        workspace_id=user.workspace_id,
+        workspace_id=ws.workspace_id,
         provider=payload.provider,
         display_name=payload.display_name,
         credentials=payload.credentials,
@@ -92,12 +89,12 @@ async def create_connection(
 async def update_connection(
     connection_id: UUID,
     payload: IntegrationConnectionUpdateRequest,
-    user: WorkspaceAdmin,
+    ws: WorkspaceAdmin,
     service: IntegrationSvc,
 ) -> IntegrationConnectionResponse:
     """Обновляет имя или credentials подключения. Сменить провайдера нельзя — удалите и создайте заново."""
     connection = await service.update_connection(
-        workspace_id=user.workspace_id,
+        workspace_id=ws.workspace_id,
         connection_id=connection_id,
         display_name=payload.display_name,
         credentials=payload.credentials,
@@ -106,20 +103,16 @@ async def update_connection(
 
 
 @router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_connection(
-    connection_id: UUID,
-    user: WorkspaceAdmin,
-    service: IntegrationSvc,
-) -> None:
+async def delete_connection(connection_id: UUID, ws: WorkspaceAdmin, service: IntegrationSvc) -> None:
     """Удаляет подключение. Ассистенты, использовавшие его как инструмент, больше не смогут вызывать связанные действия."""
-    await service.delete_connection(workspace_id=user.workspace_id, connection_id=connection_id)
+    await service.delete_connection(workspace_id=ws.workspace_id, connection_id=connection_id)
 
 
 @router.get("/{provider}/install/callback", status_code=status.HTTP_201_CREATED)
 async def marketplace_install_callback(
     provider: IntegrationProviderEnum,
     request: Request,
-    user: WorkspaceAdmin,
+    ws: WorkspaceAdmin,
     service: IntegrationSvc,
     salon_id: str | None = None,
     user_data: str | None = None,
@@ -138,7 +131,7 @@ async def marketplace_install_callback(
     # passed through verbatim.
     _ = salon_id, user_data, user_data_sign
     return await service.install_from_marketplace(
-        workspace_id=user.workspace_id,
+        workspace_id=ws.workspace_id,
         provider=provider,
         query_params=dict(request.query_params),
     )

@@ -3,10 +3,11 @@ import base64
 import os
 import re
 from contextlib import ExitStack, asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import orjson
@@ -14,7 +15,7 @@ import pytest
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.infrastructure.firecrawl as firecrawl_module
@@ -34,7 +35,7 @@ from src.enums.billing import (
     TaxIdKindEnum,
 )
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
-from src.enums.common import CurrencyEnum, LanguageEnum
+from src.enums.common import CurrencyEnum, LanguageEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, WebsiteSourceStatusEnum
 from src.enums.telephony import (
@@ -69,11 +70,15 @@ from src.models.campaign import Campaign
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
 from src.models.phone_number import PhoneNumber
+from src.models.user import User
 from src.models.website_page import WebsitePage
 from src.models.website_source import WebsiteSource
+from src.models.workspace import Workspace
+from src.models.workspace_membership import WorkspaceMembership
 from src.notifications.registry import CHANNELS as NOTIFICATION_CHANNELS
 from src.schemas.assistant import AssistantCreate
 from src.schemas.call import AssistantConfig
+from src.security.auth import ActiveWorkspace, AuthContext
 from src.security.jwt import create_access_token
 from src.services.assistant import AssistantService
 from src.services.health import HealthService
@@ -82,6 +87,7 @@ from src.services.numbers import AttachedRental, AttachedSipTrunk, RentalCatalog
 from src.services.plan_catalog import reconcile_plan_catalog
 from src.services.user import UserService
 from src.services.website_crawler import WebsiteCrawlerService
+from src.services.workspace import WorkspaceService
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 
@@ -281,61 +287,116 @@ def health_check_state(monkeypatch):
     return state
 
 
+@dataclass
+class TestUser:
+    user: User
+    workspace_id: UUID
+    role: WorkspaceRoleEnum
+    password: str
+
+    def as_auth_context(self):
+        return AuthContext(user=self.user, workspace=ActiveWorkspace(self.workspace_id, self.role))
+
+
 @pytest.fixture
 async def create_test_user(db_session):
-    async def create(**kwargs):
+    async def create(**kwargs) -> TestUser:
         user_service = UserService(db_session)
         user_data = {"email": f"test-{uuid4()}@example.com", "password": "testpassword123"}
         user_data.update(kwargs)
 
-        # Extract password (service will hash it).
         password = user_data.pop("password")
-
-        # Create user (also creates workspace).
         user = await user_service.create_user(email=user_data.get("email"), password=password)
+        # Fresh user has exactly one membership (the auto-created workspace).
+        membership = user.memberships[0]
+        workspace_id, role = membership.workspace_id, membership.role
 
-        # Update additional fields if provided.
-        if kwargs:
-            update_fields = {}
-            if "is_active" in kwargs:
-                update_fields["is_active"] = kwargs["is_active"]
-            if "workspace_role" in kwargs:
-                update_fields["workspace_role"] = kwargs["workspace_role"]
+        if "is_active" in kwargs:
+            await user_service.update_user_fields(user, is_active=kwargs["is_active"])
 
-            if update_fields:
-                await user_service.update_user_fields(user, **update_fields)
+        if "workspace_role" in kwargs:
+            workspace_service = WorkspaceService(db_session)
+            updated = await workspace_service.update_user_role(workspace_id, user.id, kwargs["workspace_role"])
+            assert updated is not None
+            role = kwargs["workspace_role"]
 
-        # Store original password for test convenience.
-        user._test_password = password
-        return user
+        return TestUser(user=user, workspace_id=workspace_id, role=role, password=password)
 
     return create
 
 
 @pytest.fixture
-async def test_user(create_test_user):
+async def test_user(create_test_user) -> TestUser:
     return await create_test_user()
 
 
 @pytest.fixture
-async def auth_headers(test_user):
-    access_token = create_access_token(test_user.id)
-    return {"Authorization": f"Bearer {access_token}"}
+async def add_user_to_workspace(db_session):
+    # Re-parent a user into a target workspace; drops the auto-created one.
+    async def _move(test_user: TestUser, workspace_id: UUID, role: WorkspaceRoleEnum) -> TestUser:
+        existing = await db_session.execute(
+            select(WorkspaceMembership.workspace_id).where(WorkspaceMembership.user_id == test_user.user.id)
+        )
+        old_workspace_ids = list(existing.scalars().all())
+        await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == test_user.user.id))
+        await db_session.flush()
+
+        for old_ws_id in old_workspace_ids:
+            remaining = await db_session.execute(
+                select(WorkspaceMembership).where(WorkspaceMembership.workspace_id == old_ws_id)
+            )
+            if remaining.scalar_one_or_none() is None:
+                await db_session.execute(delete(Workspace).where(Workspace.id == old_ws_id))
+
+        db_session.add(
+            WorkspaceMembership(user_id=test_user.user.id, workspace_id=workspace_id, role=role, joined_at=utcnow())
+        )
+        await db_session.commit()
+        # Reload memberships so the auth dep sees the new row in this identity map.
+        await db_session.refresh(test_user.user, attribute_names=["memberships"])
+        return TestUser(user=test_user.user, workspace_id=workspace_id, role=role, password=test_user.password)
+
+    return _move
 
 
 @pytest.fixture
-async def create_auth_headers(create_test_user):
+def auth_headers_for():
+    def _build(tu: TestUser) -> dict[str, str]:
+        return {"Authorization": f"Bearer {create_access_token(tu.user.id, tu.workspace_id)}"}
+
+    return _build
+
+
+@pytest.fixture
+async def auth_headers(test_user: TestUser, auth_headers_for):
+    return auth_headers_for(test_user)
+
+
+@pytest.fixture
+async def create_auth_headers(create_test_user, auth_headers_for):
     async def _create(**kwargs):
-        user = await create_test_user(**kwargs)
-        token = create_access_token(user.id)
-        return {"Authorization": f"Bearer {token}"}
+        return auth_headers_for(await create_test_user(**kwargs))
 
     return _create
 
 
 @pytest.fixture
-async def refresh_cookie(test_client, test_user):
-    response = await test_client.post("/auth/login", json={"email": test_user.email, "password": "testpassword123"})
+async def member_in_workspace(create_test_user, add_user_to_workspace):
+    async def _create(workspace_id: UUID, role: WorkspaceRoleEnum) -> TestUser:
+        return await add_user_to_workspace(await create_test_user(), workspace_id, role)
+
+    return _create
+
+
+@pytest.fixture
+async def refresh_cookie(test_client, test_user: TestUser):
+    response = await test_client.post(
+        "/auth/login",
+        json={
+            "email": test_user.user.email,
+            "password": "testpassword123",
+        },
+    )
     assert response.status_code == 200
     cookie = response.cookies.get("refresh_token")
     assert cookie is not None
@@ -738,7 +799,7 @@ async def create_campaign(db_session, test_user, create_assistant):
             "description": "Test campaign description",
             "assistant_id": assistant.id,
             "workspace_id": target_user.workspace_id,
-            "created_by_id": target_user.id,
+            "created_by_id": target_user.user.id,
             "schedule_type": ScheduleTypeEnum.IMMEDIATE,
             "call_list": [{"phone": "+1234567890", "name": "Test Contact"}],
             "status": CampaignStatusEnum.DRAFT,
@@ -991,7 +1052,7 @@ def mock_json_handler():
             last["headers"] = dict(request.headers)
             return httpx.Response(status_code, json=response_json)
 
-        handler.last = last  # type: ignore[attr-defined]
+        handler.last = last
         return handler
 
     return _make

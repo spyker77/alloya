@@ -7,7 +7,6 @@ from PIL import Image
 from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, OpenAIVoiceEnum
 from src.infrastructure.storage import get_file
 from src.models.assistant import Assistant as AssistantModel
-from src.security.jwt import create_access_token
 from src.services.assistant import MAX_AVATAR_SIZE, AssistantService
 
 
@@ -52,11 +51,15 @@ async def test_create_assistant_duplicate_name(test_client, auth_headers, create
     assert "уже существует" in response.json()["error"]["message"].lower()
 
 
-async def test_create_assistant_same_name_different_users(test_client, create_test_user, create_assistant):
+async def test_create_assistant_same_name_different_users(
+    test_client,
+    create_test_user,
+    create_assistant,
+    auth_headers_for,
+):
     assistant = await create_assistant(name="Shared Name")
     other_user = await create_test_user()
-    token = create_access_token(other_user.id)
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = auth_headers_for(other_user)
     data = {
         "name": "Shared Name",
         "system_prompt": "Different user prompt",
@@ -676,11 +679,10 @@ async def test_upload_avatar_assistant_not_found(test_client, auth_headers):
     assert response.status_code == 404
 
 
-async def test_upload_avatar_wrong_workspace(test_client, create_test_user, create_assistant):
+async def test_upload_avatar_wrong_workspace(test_client, create_test_user, create_assistant, auth_headers_for):
     assistant = await create_assistant()
     other_user = await create_test_user()
-    token = create_access_token(other_user.id)
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = auth_headers_for(other_user)
     files = {"file": ("avatar.png", _FAKE_PNG, "image/png")}
 
     response = await test_client.post(f"/assistants/{assistant.id}/avatar", files=files, headers=headers)

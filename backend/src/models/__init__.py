@@ -15,6 +15,7 @@ from .user_notification_channel import UserNotificationChannel
 from .website_page import WebsitePage
 from .website_source import WebsiteSource
 from .workspace import Workspace, WorkspaceInvite
+from .workspace_membership import WorkspaceMembership
 
 __all__ = [
     "APIKey",
@@ -40,4 +41,5 @@ __all__ = [
     "WebsiteSource",
     "Workspace",
     "WorkspaceInvite",
+    "WorkspaceMembership",
 ]

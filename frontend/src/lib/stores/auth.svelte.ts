@@ -95,9 +95,19 @@ function getUser(): UserResponse | null {
 	return state.user;
 }
 
+function activeMembership() {
+	return state.user?.memberships?.[0] ?? null;
+}
+
 export const auth = {
 	get state() {
 		return state;
+	},
+	get activeWorkspaceId() {
+		return activeMembership()?.workspace.id ?? null;
+	},
+	get activeRole() {
+		return activeMembership()?.role ?? null;
 	},
 	init,
 	login,

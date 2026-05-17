@@ -4,7 +4,6 @@ import pytest
 
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.telephony import CallDirectionEnum
-from src.security.jwt import create_access_token
 
 
 @pytest.mark.parametrize(
@@ -124,7 +123,13 @@ async def test_export_excludes_non_matching_calls(test_client, auth_headers, cre
     assert response.json()["total_calls"] == 1
 
 
-async def test_export_cross_workspace_isolation(test_client, create_call, create_test_user, db_session):
+async def test_export_cross_workspace_isolation(
+    test_client,
+    create_call,
+    create_test_user,
+    db_session,
+    auth_headers_for,
+):
     other_user = await create_test_user()
 
     await create_call(
@@ -139,7 +144,7 @@ async def test_export_cross_workspace_isolation(test_client, create_call, create
     response = await test_client.get(
         "/compliance/export",
         params={"phone_number": "+7917012345"},
-        headers={"Authorization": f"Bearer {create_access_token(other_user.id)}"},
+        headers=auth_headers_for(other_user),
     )
     assert response.status_code == 200
     assert response.json()["total_calls"] == 1
@@ -149,7 +154,7 @@ async def test_export_cross_workspace_isolation(test_client, create_call, create
     response2 = await test_client.get(
         "/compliance/export",
         params={"phone_number": "+7917012345"},
-        headers={"Authorization": f"Bearer {create_access_token(third_user.id)}"},
+        headers=auth_headers_for(third_user),
     )
     assert response2.status_code == 200
     assert response2.json()["total_calls"] == 0

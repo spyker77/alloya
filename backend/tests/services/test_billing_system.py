@@ -488,7 +488,7 @@ async def test_first_failure_dispatches_past_due_notification(
     # Exactly one dispatch, to the workspace owner, for BILLING_PAST_DUE.
     assert mock_kiq.await_count == 1
     call_kwargs = mock_kiq.await_args.kwargs
-    assert call_kwargs["user_id"] == str(test_user.id)
+    assert call_kwargs["user_id"] == str(test_user.user.id)
     assert call_kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value
     # Subject references the dunning event.
     assert "не прошёл" in call_kwargs["subject"].lower() or "не прошел" in call_kwargs["subject"].lower()
@@ -564,7 +564,7 @@ async def test_max_retries_dispatches_cancellation_notification(
 
     assert mock_kiq.await_count == 1
     call_kwargs = mock_kiq.await_args.kwargs
-    assert call_kwargs["user_id"] == str(test_user.id)
+    assert call_kwargs["user_id"] == str(test_user.user.id)
     assert call_kwargs["event"] == NotificationEventEnum.BILLING_CANCELLED.value
     # Cancellation body references the plan and the total attempts.
     body = call_kwargs["body_text"]
@@ -591,7 +591,7 @@ async def test_no_payment_method_dispatches_past_due_notification(
     assert result["reason"] == "no_payment_method"
     assert mock_kiq.await_count == 1
     call_kwargs = mock_kiq.await_args.kwargs
-    assert call_kwargs["user_id"] == str(test_user.id)
+    assert call_kwargs["user_id"] == str(test_user.user.id)
     assert call_kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value
     assert "платёжный метод" in call_kwargs["body_text"].lower() or "платежный" in call_kwargs["body_text"].lower()
 
@@ -696,7 +696,7 @@ async def test_dunning_notification_skipped_when_no_active_owner(
     plan = await create_billing_plan(slug="dunning-no-owner")
     sub = await create_subscription(plan=plan)
     await create_payment_method()
-    test_user.is_active = False
+    test_user.user.is_active = False
     await db_session.flush()
 
     mock_result = ChargeResult(success=False, error="Insufficient funds")
@@ -824,7 +824,7 @@ async def test_create_checkout_locks_workspace_before_duplicate_check(
         captured_sql.append(str(clause))
         return await original_execute(clause, *args, **kwargs)
 
-    db_session.execute = _spy  # type: ignore[method-assign]
+    db_session.execute = _spy
 
     mock_result = CheckoutResult(
         success=True,

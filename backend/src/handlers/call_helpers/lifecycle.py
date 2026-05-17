@@ -12,7 +12,7 @@ class CallLifecycleManager:
     def __init__(self, call_handler):
         self.handler = call_handler
 
-    async def request_hangup(self):
+    async def request_hangup(self) -> None:
         if self.handler.hangup_state.requested:
             return
 
@@ -29,7 +29,7 @@ class CallLifecycleManager:
         )
         self.handler.tasks.hangup_playback = asyncio.create_task(self.wait_for_playback_then_hangup())
 
-    async def wait_for_playback_then_hangup(self):
+    async def wait_for_playback_then_hangup(self) -> None:
         try:
             deadline = time.monotonic() + TIMEOUTS.HANGUP_GRACE_PERIOD
 
@@ -63,7 +63,7 @@ class CallLifecycleManager:
         await self.close_connections()
         await self.handler.finalize_call_once()
 
-    async def close_connections(self):
+    async def close_connections(self) -> None:
         try:
             if self.handler.provider_ws:
                 logger.info(f"Closing provider WebSocket for call {self.handler.call_id}")

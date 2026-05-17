@@ -85,7 +85,8 @@ class Assistant(AbstractBase):
     campaigns: Mapped[list["Campaign"]] = relationship(
         "Campaign",
         back_populates="assistant",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     knowledge_documents: Mapped[list["KnowledgeDocument"]] = relationship(
@@ -97,7 +98,8 @@ class Assistant(AbstractBase):
     guidelines: Mapped[list["AssistantGuideline"]] = relationship(
         "AssistantGuideline",
         back_populates="assistant",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         order_by="AssistantGuideline.created_at",
         lazy="raise",
     )

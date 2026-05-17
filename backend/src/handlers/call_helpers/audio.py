@@ -25,8 +25,8 @@ class CallRecorder:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
-    def start(self):
-        def _run():
+    def start(self) -> None:
+        def _run() -> None:
             shutdown_timeout = time.time() + AUDIO.SHUTDOWN_TIMEOUT
 
             while not self._stop_event.is_set() or (
@@ -102,11 +102,11 @@ class CallRecorder:
         # Thread-safe via GIL.
         return len(self._record_buf) // 16  # 8kHz * 2 bytes / 1000
 
-    def enqueue_in(self, pcm16_bytes: bytes):
+    def enqueue_in(self, pcm16_bytes: bytes) -> None:
         if pcm16_bytes:
             self.in_queue.put(pcm16_bytes)
 
-    def enqueue_out(self, pcm16_bytes: bytes):
+    def enqueue_out(self, pcm16_bytes: bytes) -> None:
         if pcm16_bytes:
             self.out_queue.put(pcm16_bytes)
 

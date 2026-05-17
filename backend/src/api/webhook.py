@@ -127,7 +127,7 @@ async def handle_voximplant_scenario_inbound(request: Request, call_service: Cal
 
 
 @router.post("/call/{call_id}/outgoing")
-async def handle_outgoing_call(call_id: UUID, request: Request, call_service: CallSvc):
+async def handle_outgoing_call(call_id: UUID, request: Request, call_service: CallSvc) -> Response:
     twilio_adapter = create_telephony_webhook_adapter(TelephonyProviderEnum.TWILIO)
     if not await twilio_adapter.verify_signature(request):
         logger.warning(f"Outgoing webhook signature mismatch (call_id={call_id})")
@@ -152,7 +152,7 @@ async def handle_outgoing_call(call_id: UUID, request: Request, call_service: Ca
 
 
 @router.websocket("/call/{call_id}/media-stream")
-async def handle_media_stream(call_id: UUID, websocket: WebSocket):
+async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
     # Auth before accept(): Twilio/Voximplant don't sign media-stream connections,
     # so we sign our own URL and verify the per-call token here.
     token = websocket.query_params.get("token", "")
@@ -256,7 +256,7 @@ async def handle_call_status(
 
 
 @router.post("/queue/{workspace_id}/wait")
-async def queue_wait_callback(workspace_id: UUID):
+async def queue_wait_callback(workspace_id: UUID) -> HTMLResponse:
     response = VoiceResponse()
     response.say("All of our assistants are currently busy. Please hold and we will be with you shortly.")
     response.play("http://com.twilio.music.ambient.s3.amazonaws.com/gurdonark_-_Exurb.mp3")

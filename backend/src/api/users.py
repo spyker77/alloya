@@ -41,10 +41,7 @@ async def update_my_profile(
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_my_account(
-    current_user: CurrentUser,
-    user_service: UserSvc,
-):
+async def delete_my_account(current_user: CurrentUser, user_service: UserSvc) -> None:
     """
     Удаляет аккаунт пользователя (152-ФЗ ст. 21). Если пользователь —
     единственный владелец рабочего пространства с другими участниками, сначала

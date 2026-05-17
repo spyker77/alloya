@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
-from src.dependencies import KnowledgeSvc, WorkspaceAdmin, WorkspaceUser
+from src.dependencies import KnowledgeSvc, WorkspaceAdmin, WorkspaceMember
 from src.enums.knowledge import KnowledgeSourceTypeEnum, KnowledgeSyncStatusEnum
 from src.infrastructure.storage import get_file_url
 from src.schemas.knowledge import (
@@ -21,20 +21,20 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
 @router.get("")
 async def list_documents(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     service: KnowledgeSvc,
     page: int = 1,
     page_size: int = 50,
     source_type: KnowledgeSourceTypeEnum | None = None,
 ) -> KnowledgeDocumentListResponse:
     """Возвращает постраничный список документов базы знаний с опциональным фильтром по типу источника."""
-    items, total = await service.list_documents(user.workspace_id, page, page_size, source_type=source_type)
+    items, total = await service.list_documents(ws.workspace_id, page, page_size, source_type=source_type)
     return KnowledgeDocumentListResponse(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def upload_document(
-    user: WorkspaceAdmin,
+    ws: WorkspaceAdmin,
     service: KnowledgeSvc,
     file: UploadFile = File(...),
 ) -> KnowledgeDocumentResponse:
@@ -46,59 +46,55 @@ async def upload_document(
     file_data, content_type = await read_validated_upload(file, allowed=SUPPORTED_MIMES, max_size=MAX_FILE_SIZE)
 
     doc = await service.upload_document(
-        workspace_id=user.workspace_id,
+        workspace_id=ws.workspace_id,
         filename=file.filename or "document",
         content_type=content_type,
         file_data=file_data,
     )
 
-    await KnowledgeService.invalidate_cache(user.workspace_id)
+    await KnowledgeService.invalidate_cache(ws.workspace_id)
 
     return doc
 
 
 @router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
-async def sync_knowledge(payload: KnowledgeSyncRequest, user: WorkspaceAdmin) -> KnowledgeSyncResponse:
+async def sync_knowledge(payload: KnowledgeSyncRequest, ws: WorkspaceAdmin) -> KnowledgeSyncResponse:
     """
     Асинхронно переиндексирует базу знаний рабочего пространства. Возвращает
     управление сразу; о завершении узнавайте через live-поток или повторный
     опрос.
     """
-    await sync_knowledge_workspace_task.kiq(str(user.workspace_id), payload.reason.value)
+    await sync_knowledge_workspace_task.kiq(str(ws.workspace_id), payload.reason.value)
     return KnowledgeSyncResponse(status=KnowledgeSyncStatusEnum.QUEUED, reason=payload.reason)
 
 
 @router.get("/{document_id}")
-async def get_document(
-    document_id: UUID,
-    user: WorkspaceUser,
-    service: KnowledgeSvc,
-) -> KnowledgeDocumentResponse:
+async def get_document(document_id: UUID, ws: WorkspaceMember, service: KnowledgeSvc) -> KnowledgeDocumentResponse:
     """Возвращает метаданные документа (имя, размер, тип, статус индексации)."""
-    doc = await service.get_document_by_id(document_id, user.workspace_id)
+    doc = await service.get_document_by_id(document_id, ws.workspace_id)
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Документ не найден")
     return doc
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_document(document_id: UUID, user: WorkspaceAdmin, service: KnowledgeSvc):
+async def delete_document(document_id: UUID, ws: WorkspaceAdmin, service: KnowledgeSvc) -> None:
     """Удаляет документ и все его индексные записи. Ассистенты перестают использовать его в ответах сразу."""
-    deleted = await service.delete_document(document_id, user.workspace_id)
+    deleted = await service.delete_document(document_id, ws.workspace_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Документ не найден")
 
-    await KnowledgeService.invalidate_cache(user.workspace_id)
+    await KnowledgeService.invalidate_cache(ws.workspace_id)
 
 
 @router.get("/{document_id}/download")
 async def download_document(
     document_id: UUID,
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     service: KnowledgeSvc,
 ) -> KnowledgeDocumentDownloadResponse:
     """Возвращает подписанный URL для скачивания исходного файла документа. Ссылка имеет ограниченный срок действия."""
-    doc = await service.get_document_by_id(document_id, user.workspace_id)
+    doc = await service.get_document_by_id(document_id, ws.workspace_id)
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Документ не найден")
     url = await get_file_url(doc.storage_key)

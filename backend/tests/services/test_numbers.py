@@ -38,7 +38,7 @@ def test_sip_trunk_spec_is_frozen():
         e164_number="+14155551234",
     )
     with pytest.raises(AttributeError):
-        spec.auth_password = "leaked"  # type: ignore[misc]
+        spec.auth_password = "leaked"
 
 
 def test_sip_trunk_spec_equality_by_value():

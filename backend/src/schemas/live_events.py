@@ -82,6 +82,10 @@ class LiveWhisperRequest(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
 
+class LiveWhisperResponse(BaseModel):
+    success: bool
+
+
 class LiveDocumentReadyEvent(BaseLiveEvent):
     type: LiveMessageTypeEnum = LiveMessageTypeEnum.DOCUMENT_READY
     document_id: str

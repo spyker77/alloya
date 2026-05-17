@@ -1,17 +1,21 @@
 import hmac
 import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, WebSocket, status
 from fastapi.security import APIKeyHeader
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.db import db_context, get_db
 from src.models.user import User
-from src.security.jwt import decode_demo_token, decode_token, verify_token
+from src.models.workspace_membership import WorkspaceMembership
+from src.security.jwt import AccessTokenClaims, decode_demo_token, decode_token, verify_token
 from src.services.api_key import APIKeyService, get_api_key_service
 
 logger = logging.getLogger(__name__)
@@ -23,23 +27,109 @@ APP_SUBPROTOCOL = "alloya.v1"
 API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-async def get_current_user_from_token(token: str) -> User | None:
-    # Only JWT decode failures yield None. DB/infra errors propagate (500 beats silent auth-fail).
-    user_id = decode_token(token)
-    if not user_id:
+@dataclass(frozen=True)
+class ActiveWorkspace:
+    workspace_id: UUID
+    role: WorkspaceRoleEnum
+
+
+@dataclass(frozen=True)
+class AuthContext:
+    user: User
+    workspace: ActiveWorkspace
+
+
+def _resolve_role(user: User, workspace_id: UUID) -> WorkspaceRoleEnum:
+    for m in user.memberships:
+        if m.workspace_id == workspace_id:
+            return m.role
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="У вас нет доступа к этому рабочему пространству",
+    )
+
+
+async def _authenticate(
+    api_key: str | None,
+    claims: AccessTokenClaims | None,
+    db: AsyncSession,
+    api_key_service: APIKeyService,
+) -> AuthContext:
+    # Priority: X-API-Key header → Bearer token.
+    if api_key:
+        api_key_obj = await api_key_service.validate_api_key(api_key)
+        if not api_key_obj:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный API-ключ")
+        # JOIN proves membership in the api_key's workspace; SELECT also returns the role.
+        result = await db.execute(
+            select(User, WorkspaceMembership.role)
+            .join(WorkspaceMembership, WorkspaceMembership.user_id == User.id)
+            .where(WorkspaceMembership.workspace_id == api_key_obj.workspace_id, User.is_active)
+            .limit(1)
+        )
+        row = result.one_or_none()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный API-ключ")
+        user, role = row
+        return AuthContext(user=user, workspace=ActiveWorkspace(api_key_obj.workspace_id, role))
+
+    if not claims:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
+
+    result = await db.execute(
+        select(User)
+        .options(selectinload(User.memberships).selectinload(WorkspaceMembership.workspace))
+        .where(User.id == claims.user_id)
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
+    if not user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь неактивен")
+    role = _resolve_role(user, claims.active_workspace_id)
+    return AuthContext(user=user, workspace=ActiveWorkspace(claims.active_workspace_id, role))
+
+
+async def _get_auth_context(
+    api_key: str | None = Depends(API_KEY_HEADER),
+    claims: AccessTokenClaims | None = Depends(verify_token),
+    db: AsyncSession = Depends(get_db),
+    api_key_service: APIKeyService = Depends(get_api_key_service),
+) -> AuthContext:
+    return await _authenticate(api_key, claims, db, api_key_service)
+
+
+async def get_current_user(auth: AuthContext = Depends(_get_auth_context)) -> User:
+    return auth.user
+
+
+async def get_active_workspace(auth: AuthContext = Depends(_get_auth_context)) -> ActiveWorkspace:
+    return auth.workspace
+
+
+async def get_current_user_from_token(token: str) -> AuthContext | None:
+    # WebSocket entry point — same validation as the HTTP path but using a token string directly.
+    claims = decode_token(token)
+    if not claims:
         return None
 
     async with db_context() as db:
-        result = await db.execute(select(User).where(User.id == user_id))
+        result = await db.execute(
+            select(User)
+            .options(selectinload(User.memberships).selectinload(WorkspaceMembership.workspace))
+            .where(User.id == claims.user_id)
+        )
         user = result.scalar_one_or_none()
-
         if not user or not user.is_active:
             return None
+        try:
+            role = _resolve_role(user, claims.active_workspace_id)
+        except HTTPException:
+            return None
+        return AuthContext(user=user, workspace=ActiveWorkspace(claims.active_workspace_id, role))
 
-        return user
 
-
-async def authenticate_websocket(websocket: WebSocket) -> User | None:
+async def authenticate_websocket(websocket: WebSocket) -> AuthContext | None:
     # Frontend sends ["access_token.<jwt>", "alloya.v1"] as subprotocols.
     for protocol in websocket.scope["subprotocols"]:
         if protocol.startswith(TOKEN_SUBPROTOCOL_PREFIX):
@@ -61,62 +151,14 @@ async def accept_websocket_with_protocol(websocket: WebSocket) -> None:
     await websocket.accept(subprotocol=selected)
 
 
-async def get_user_from_api_key(api_key: str, api_key_service: APIKeyService, db: AsyncSession) -> User | None:
-    api_key_obj = await api_key_service.validate_api_key(api_key)
-    if not api_key_obj:
-        return None
-
-    # API keys are workspace-scoped; pick any active user from the workspace.
-    result = await db.execute(
-        select(User).where(User.workspace_id == api_key_obj.workspace_id, User.is_active).limit(1)
-    )
-    return result.scalar_one_or_none()
-
-
-async def get_current_user(
-    api_key: str | None = Depends(API_KEY_HEADER),
-    user_id: UUID | None = Depends(verify_token),
-    db: AsyncSession = Depends(get_db),
-    api_key_service: APIKeyService = Depends(get_api_key_service),
-) -> User:
-    # Priority: X-API-Key header → Bearer token.
-    user = None
-
-    if api_key:
-        user = await get_user_from_api_key(api_key, api_key_service, db)
-        if not user:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный API-ключ")
-
-    elif user_id:
-        result = await db.execute(select(User).where(User.id == user_id))
-        user = result.scalar_one_or_none()
-
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
-
-    if not user.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь неактивен")
-
-    return user
-
-
-async def require_workspace(current_user: User = Depends(get_current_user)) -> User:
-    if not current_user.workspace_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Для доступа к этому ресурсу требуется рабочее пространство",
-        )
-    return current_user
-
-
-def require_workspace_role(*allowed_roles: WorkspaceRoleEnum):
-    async def checker(current_user: User = Depends(require_workspace)) -> User:
-        if current_user.workspace_role not in allowed_roles:
+def require_workspace_role(*allowed_roles: WorkspaceRoleEnum) -> Callable[..., Awaitable[ActiveWorkspace]]:
+    async def checker(ws: ActiveWorkspace = Depends(get_active_workspace)) -> ActiveWorkspace:
+        if ws.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Требуется одна из ролей: {', '.join(r.value for r in allowed_roles)}",
             )
-        return current_user
+        return ws
 
     return checker
 
@@ -130,14 +172,14 @@ require_workspace_member = require_workspace_role(
 )
 
 
-async def require_jwt_user(
+async def require_jwt_workspace_member(
     api_key: str | None = Depends(API_KEY_HEADER),
-    user: User = Depends(require_workspace_member),
-) -> User:
-    # JWT-only: rejects API key auth (e.g. test calls using the platform phone number).
+    ws: ActiveWorkspace = Depends(require_workspace_member),
+) -> ActiveWorkspace:
+    # Rejects API-key auth (e.g. test calls using the platform phone number).
     if api_key:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Этот эндпоинт недоступен через API-ключ")
-    return user
+    return ws
 
 
 async def require_internal(x_internal_key: str | None = Header(None)) -> None:

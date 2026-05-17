@@ -6,10 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.infrastructure.db import get_db
 from src.models.user import User
 from src.security.auth import (
+    ActiveWorkspace,
     get_current_user,
     require_internal,
-    require_jwt_user,
-    require_workspace,
+    require_jwt_workspace_member,
     require_workspace_admin,
     require_workspace_member,
     require_workspace_owner,
@@ -34,11 +34,10 @@ from src.services.workspace import WorkspaceService, get_workspace_service
 
 Db = Annotated[AsyncSession, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
-WorkspaceUser = Annotated[User, Depends(require_workspace)]
-WorkspaceMember = Annotated[User, Depends(require_workspace_member)]
-WorkspaceAdmin = Annotated[User, Depends(require_workspace_admin)]
-WorkspaceOwner = Annotated[User, Depends(require_workspace_owner)]
-JwtUser = Annotated[User, Depends(require_jwt_user)]
+WorkspaceMember = Annotated[ActiveWorkspace, Depends(require_workspace_member)]
+WorkspaceAdmin = Annotated[ActiveWorkspace, Depends(require_workspace_admin)]
+WorkspaceOwner = Annotated[ActiveWorkspace, Depends(require_workspace_owner)]
+JwtWorkspaceMember = Annotated[ActiveWorkspace, Depends(require_jwt_workspace_member)]
 InternalOnly = Annotated[None, Depends(require_internal)]
 AnalyticsSvc = Annotated[AnalyticsService, Depends(get_analytics_service)]
 ApiKeySvc = Annotated[APIKeyService, Depends(get_api_key_service)]

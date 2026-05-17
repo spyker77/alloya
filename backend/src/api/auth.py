@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from src.dependencies import CurrentUser, UserSvc
+from src.dependencies import CurrentUser, UserSvc, WorkspaceSvc
 from src.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -13,6 +13,7 @@ from src.schemas.auth import (
     RegisterRequest,
     ResetPasswordRequest,
     ResetPasswordResponse,
+    SwitchWorkspaceRequest,
 )
 from src.security.jwt import (
     REFRESH_COOKIE_NAME,
@@ -22,6 +23,7 @@ from src.security.jwt import (
     decode_refresh_token,
     set_refresh_cookie,
 )
+from src.security.login import start_login
 from src.taskiq.tasks.email import send_password_reset_email_task
 
 logger = logging.getLogger(__name__)
@@ -33,6 +35,7 @@ async def register(
     data: RegisterRequest,
     response: Response,
     user_service: UserSvc,
+    workspace_service: WorkspaceSvc,
 ) -> LoginResponse:
     """
     Регистрирует нового пользователя и возвращает пару токенов. При указании
@@ -52,11 +55,12 @@ async def register(
     )
     logger.info(f"Registered new user {user.id}")
 
-    access_token = create_access_token(user.id)
-    refresh_token = create_refresh_token(user.id, user.token_version)
+    login_result = await start_login(user, workspace_service)
+    access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)
+    refresh_token = create_refresh_token(login_result.user.id, login_result.user.token_version)
     set_refresh_cookie(response, refresh_token)
 
-    return LoginResponse(access_token=access_token, user=user)
+    return LoginResponse(access_token=access_token, user=login_result.user)
 
 
 @router.post("/login")
@@ -64,6 +68,7 @@ async def login(
     data: LoginRequest,
     response: Response,
     user_service: UserSvc,
+    workspace_service: WorkspaceSvc,
 ) -> LoginResponse:
     """
     Аутентифицирует пользователя по email и паролю. Возвращает короткоживущий
@@ -74,12 +79,13 @@ async def login(
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверный email или пароль")
 
-    access_token = create_access_token(user.id)
-    refresh_token = create_refresh_token(user.id, user.token_version)
+    login_result = await start_login(user, workspace_service)
+    access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)
+    refresh_token = create_refresh_token(login_result.user.id, login_result.user.token_version)
     set_refresh_cookie(response, refresh_token)
     logger.info(f"User {user.id} logged in")
 
-    return LoginResponse(access_token=access_token, user=user)
+    return LoginResponse(access_token=access_token, user=login_result.user)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -93,6 +99,7 @@ async def refresh(
     request: Request,
     response: Response,
     user_service: UserSvc,
+    workspace_service: WorkspaceSvc,
 ) -> RefreshResponse:
     """
     Выдаёт новый access-токен по refresh-cookie. Смена пароля или выход
@@ -120,18 +127,37 @@ async def refresh(
         clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Токен был отозван")
 
-    new_access_token = create_access_token(user.id)
-    new_refresh_token = create_refresh_token(user.id, user.token_version)
+    login_result = await start_login(user, workspace_service)
+    new_access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)
+    new_refresh_token = create_refresh_token(login_result.user.id, login_result.user.token_version)
     set_refresh_cookie(response, new_refresh_token)
 
     return RefreshResponse(access_token=new_access_token)
 
 
+@router.post("/switch-workspace")
+async def switch_workspace(
+    data: SwitchWorkspaceRequest,
+    response: Response,
+    user: CurrentUser,
+    workspace_service: WorkspaceSvc,
+) -> LoginResponse:
+    """
+    Переключает активное рабочее пространство пользователя: проверяет членство в
+    указанном пространстве и выдаёт новую пару токенов с обновлённым
+    `active_workspace_id`.
+    """
+    login_result = await start_login(user, workspace_service, workspace_id=data.workspace_id)
+    access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)
+    refresh_token = create_refresh_token(login_result.user.id, login_result.user.token_version)
+    set_refresh_cookie(response, refresh_token)
+    logger.info(f"User {user.id} switched to workspace {login_result.active_workspace_id}")
+
+    return LoginResponse(access_token=access_token, user=login_result.user)
+
+
 @router.post("/password/forgot")
-async def forgot_password(
-    data: ForgotPasswordRequest,
-    user_service: UserSvc,
-) -> ForgotPasswordResponse:
+async def forgot_password(data: ForgotPasswordRequest, user_service: UserSvc) -> ForgotPasswordResponse:
     """
     Отправляет письмо со ссылкой для сброса пароля. Ответ одинаковый для
     существующих и несуществующих email — защита от перебора пользователей.
@@ -146,10 +172,7 @@ async def forgot_password(
 
 
 @router.post("/password/reset")
-async def reset_password(
-    data: ResetPasswordRequest,
-    user_service: UserSvc,
-) -> ResetPasswordResponse:
+async def reset_password(data: ResetPasswordRequest, user_service: UserSvc) -> ResetPasswordResponse:
     """
     Устанавливает новый пароль по токену из письма «forgot». Токен одноразовый
     и имеет ограниченный срок действия.
@@ -165,11 +188,7 @@ async def reset_password(
 
 
 @router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)
-async def change_password(
-    data: ChangePasswordRequest,
-    current_user: CurrentUser,
-    user_service: UserSvc,
-):
+async def change_password(data: ChangePasswordRequest, current_user: CurrentUser, user_service: UserSvc) -> None:
     """
     Меняет пароль текущего пользователя. Требует ввода текущего пароля и
     инвалидирует все ранее выданные refresh-токены.

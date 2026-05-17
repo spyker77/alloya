@@ -139,7 +139,7 @@ async def test_create_invoice_accepts_null_kpp_for_individual_entrepreneur(tbank
 
     assert result.success is True
     # KPP should be absent from request payload — T-API rejects empty KPP.
-    payload = handler.last["body"]  # type: ignore[attr-defined]
+    payload = handler.last["body"]
     assert "kpp" not in payload["payer"]
 
 
@@ -173,7 +173,7 @@ async def test_create_invoice_request_body_matches_t_api_schema(tbank_config, mo
     assert result.pdf_url == "https://x/pdf"
     assert result.incoming_invoice_url == "https://x/in"
 
-    payload = handler.last["body"]  # type: ignore[attr-defined]
+    payload = handler.last["body"]
     # Top-level structure
     assert payload["invoiceNumber"] == "100500"
     assert payload["payer"]["name"] == "ООО Тест"
@@ -188,9 +188,9 @@ async def test_create_invoice_request_body_matches_t_api_schema(tbank_config, mo
     assert payload["contacts"] == [{"email": "bills@test.ru"}]
     assert payload["contactPhone"] == "+79991234567", "T-API schema puts contactPhone at top level (not in contacts[])"
     # URL hit
-    assert "v1/invoice/send" in handler.last["url"]  # type: ignore[attr-defined]
+    assert "v1/invoice/send" in handler.last["url"]
     # Auth header sent on the underlying request
-    assert handler.last["headers"]["authorization"] == "Bearer tbk_test_token"  # type: ignore[attr-defined]
+    assert handler.last["headers"]["authorization"] == "Bearer tbk_test_token"
 
 
 async def test_create_invoice_omits_contact_phone_when_not_provided(tbank_config, mock_json_handler):
@@ -210,7 +210,7 @@ async def test_create_invoice_omits_contact_phone_when_not_provided(tbank_config
         contact_phone=None,
     )
 
-    payload = handler.last["body"]  # type: ignore[attr-defined]
+    payload = handler.last["body"]
     assert "contactPhone" not in payload
 
 
@@ -235,7 +235,7 @@ async def test_create_invoice_uses_default_account_number_when_configured(monkey
         contact_phone=None,
     )
 
-    payload = handler.last["body"]  # type: ignore[attr-defined]
+    payload = handler.last["body"]
     assert payload["accountNumber"] == "40702810800000012345"
 
 
@@ -361,7 +361,7 @@ async def test_get_status_uses_double_openapi_path(tbank_config, mock_json_handl
 
     await provider.get_status("the-uuid")
 
-    assert "/v1/openapi/invoice/the-uuid/info" in handler.last["url"]  # type: ignore[attr-defined]
+    assert "/v1/openapi/invoice/the-uuid/info" in handler.last["url"]
 
 
 @pytest.mark.parametrize(
@@ -472,7 +472,7 @@ async def test_base_url_reads_from_config_at_request_time(monkeypatch, tbank_con
     )
 
     # URL hits the sandbox host with the trailing slash stripped.
-    assert handler.last["url"].startswith("https://sandbox.tbank.ru/openapi/api/v1/invoice/send")  # type: ignore[attr-defined]
+    assert handler.last["url"].startswith("https://sandbox.tbank.ru/openapi/api/v1/invoice/send")
 
 
 async def test_get_status_handles_lowercase_status_defensively(tbank_config, mock_json_handler):
@@ -501,11 +501,11 @@ async def test_create_sbp_qr_success_returns_deeplink(tbank_config, mock_json_ha
     assert result.deeplink == "https://qr.nspk.ru/AS123XYZ"
 
     # Request payload — T-API takes decimal rubles in `sum`.
-    body = handler.last["body"]  # type: ignore[attr-defined]
+    body = handler.last["body"]
     assert body["sum"] == 9900.0
     assert "Оплата подписки аллоя" in body["purpose"]
     assert body["ttl"] == 1  # default
-    assert "/v1/b2b/qr/onetime" in handler.last["url"]  # type: ignore[attr-defined]
+    assert "/v1/b2b/qr/onetime" in handler.last["url"]
 
 
 async def test_create_sbp_qr_rejects_zero_amount(tbank_config):

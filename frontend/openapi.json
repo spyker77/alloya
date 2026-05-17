@@ -127,6 +127,56 @@
         }
       }
     },
+    "/api/auth/switch-workspace": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Switch Workspace",
+        "description": "Переключает активное рабочее пространство пользователя: проверяет членство в\nуказанном пространстве и выдаёт новую пару токенов с обновлённым\n`active_workspace_id`.",
+        "operationId": "switch_workspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchWorkspaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/auth/password/forgot": {
       "post": {
         "tags": [
@@ -965,7 +1015,7 @@
           "workspace"
         ],
         "summary": "Join Workspace",
-        "description": "Присоединяет текущего пользователя к рабочему пространству по коду\nприглашения. Пользователь должен не состоять ни в одном рабочем пространстве;\nкод должен быть действительным и не израсходованным.",
+        "description": "Присоединяет текущего пользователя к рабочему пространству по коду\nприглашения. Если пользователь уже состоит в этом рабочем пространстве,\nлибо код недействителен/просрочен/исчерпан — возвращается 400.",
         "operationId": "join_workspace",
         "requestBody": {
           "content": {
@@ -3302,7 +3352,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/LiveWhisperResponse"
+                }
               }
             }
           },
@@ -11736,6 +11788,19 @@
         ],
         "title": "LiveWhisperRequest"
       },
+      "LiveWhisperResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "title": "LiveWhisperResponse"
+      },
       "LoginRequest": {
         "properties": {
           "email": {
@@ -11777,6 +11842,28 @@
           "user"
         ],
         "title": "LoginResponse"
+      },
+      "MembershipResponse": {
+        "properties": {
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceSummary"
+          },
+          "role": {
+            "$ref": "#/components/schemas/WorkspaceRoleEnum"
+          },
+          "joined_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Joined At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace",
+          "role",
+          "joined_at"
+        ],
+        "title": "MembershipResponse"
       },
       "MessageResponse": {
         "properties": {
@@ -13513,6 +13600,20 @@
         ],
         "title": "SubscriptionWithPlanResponse"
       },
+      "SwitchWorkspaceRequest": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Workspace Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id"
+        ],
+        "title": "SwitchWorkspaceRequest"
+      },
       "TaxIdKindEnum": {
         "type": "string",
         "enum": [
@@ -13650,20 +13751,12 @@
             "type": "boolean",
             "title": "Is Active"
           },
-          "workspace_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Workspace Id"
-          },
-          "workspace_role": {
-            "$ref": "#/components/schemas/WorkspaceRoleEnum"
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/MembershipResponse"
+            },
+            "type": "array",
+            "title": "Memberships"
           },
           "last_login_at": {
             "anyOf": [
@@ -13694,8 +13787,7 @@
           "id",
           "name",
           "is_active",
-          "workspace_id",
-          "workspace_role",
+          "memberships",
           "last_login_at",
           "created_at",
           "updated_at"
@@ -14503,6 +14595,30 @@
           "viewer"
         ],
         "title": "WorkspaceRoleEnum"
+      },
+      "WorkspaceSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "slug"
+        ],
+        "title": "WorkspaceSummary"
       },
       "WorkspaceUpdateRequest": {
         "properties": {

@@ -11,6 +11,14 @@ from src.utils.tax_id import TAX_ID_DIGIT_LENGTHS, is_valid_tax_id
 INN_PATTERN = r"^\d{10}(\d{2})?$"
 
 
+class WorkspaceSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    slug: str
+
+
 class WorkspaceResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

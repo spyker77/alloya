@@ -6,7 +6,6 @@ import pytest
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSourceTypeEnum, WebsiteSourceStatusEnum
 from src.models.knowledge_document import KnowledgeDocument
-from src.security.jwt import create_access_token
 
 
 async def test_list_sources_empty(test_client, auth_headers):
@@ -35,15 +34,21 @@ async def test_list_sources_returns_items(test_client, auth_headers, db_session,
     assert names == {"Site A", "Site B"}
 
 
-async def test_list_sources_workspace_isolation(test_client, create_test_user, db_session, create_website_source):
+async def test_list_sources_workspace_isolation(
+    test_client,
+    create_test_user,
+    db_session,
+    create_website_source,
+    auth_headers_for,
+):
     user1 = await create_test_user()
     user2 = await create_test_user()
 
     await create_website_source(owner=user1, name="User1 Site")
     await create_website_source(owner=user2, name="User2 Site")
 
-    headers1 = {"Authorization": f"Bearer {create_access_token(user1.id)}"}
-    headers2 = {"Authorization": f"Bearer {create_access_token(user2.id)}"}
+    headers1 = auth_headers_for(user1)
+    headers2 = auth_headers_for(user2)
 
     resp1 = await test_client.get("/knowledge/websites", headers=headers1)
     resp2 = await test_client.get("/knowledge/websites", headers=headers2)

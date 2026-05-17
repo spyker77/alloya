@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import orjson
 
-from src.api.webhooks import handle_media_stream
+from src.api.webhook import handle_media_stream
 from src.security.jwt import create_stream_token
 
 

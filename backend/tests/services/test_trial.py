@@ -21,7 +21,9 @@ async def test_signup_creates_trial_subscription(db_session):
     svc = UserService(db_session)
     user = await svc.create_user(email=f"sub-signup-{uuid4()}@example.com", password="testpass12345")
 
-    result = await db_session.execute(select(Subscription).where(Subscription.workspace_id == user.workspace_id))
+    result = await db_session.execute(
+        select(Subscription).where(Subscription.workspace_id == user.memberships[0].workspace_id)
+    )
     subs = list(result.scalars().all())
     assert len(subs) == 1, "signup must provision exactly one Subscription row"
 
@@ -44,7 +46,9 @@ async def test_signup_trial_period_end_is_null(db_session):
     svc = UserService(db_session)
     user = await svc.create_user(email=f"period-{uuid4()}@example.com", password="testpass12345")
 
-    result = await db_session.execute(select(Subscription).where(Subscription.workspace_id == user.workspace_id))
+    result = await db_session.execute(
+        select(Subscription).where(Subscription.workspace_id == user.memberships[0].workspace_id)
+    )
     sub = result.scalar_one()
 
     assert sub.current_period_start >= before
@@ -59,7 +63,7 @@ async def test_invited_user_does_not_get_own_trial_subscription(db_session, crea
         role=WorkspaceRoleEnum.MEMBER,
         expires_at=utcnow() + timedelta(days=7),
         max_uses=10,
-        created_by_id=owner.id,
+        created_by_id=owner.user.id,
     )
     db_session.add(invite)
     await db_session.commit()
@@ -71,7 +75,7 @@ async def test_invited_user_does_not_get_own_trial_subscription(db_session, crea
         invite_code=invite.code,
     )
 
-    assert invitee.workspace_id == owner.workspace_id
+    assert invitee.memberships[0].workspace_id == owner.workspace_id
     result = await db_session.execute(select(Subscription).where(Subscription.workspace_id == owner.workspace_id))
     subs = list(result.scalars().all())
     assert len(subs) == 1

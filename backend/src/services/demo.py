@@ -12,8 +12,10 @@ from src.infrastructure.db import db_context
 from src.models.assistant import Assistant
 from src.models.user import User
 from src.models.workspace import Workspace
+from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.role_config import ROLE_CONFIGS
 from src.security.password import get_password_hash
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +50,17 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                     email=CONFIG.EMAIL_DEMO,
                     password_hash=get_password_hash("DemoPass0+"),
                     is_active=True,
-                    workspace_id=workspace.id,
-                    workspace_role=WorkspaceRoleEnum.OWNER,
                 )
                 session.add(demo_user)
                 await session.flush()
+                session.add(
+                    WorkspaceMembership(
+                        user_id=demo_user.id,
+                        workspace_id=workspace.id,
+                        role=WorkspaceRoleEnum.OWNER,
+                        joined_at=utcnow(),
+                    )
+                )
                 logger.info(f"Created demo user: {CONFIG.EMAIL_DEMO}")
 
             result = await session.execute(

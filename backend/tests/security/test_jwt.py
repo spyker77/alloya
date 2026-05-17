@@ -23,7 +23,7 @@ from src.security.jwt import (
 def test_create_access_token():
     user_id = uuid4()
 
-    token = create_access_token(user_id)
+    token = create_access_token(user_id, uuid4())
 
     assert isinstance(token, str)
     assert len(token) > 50
@@ -36,7 +36,7 @@ def test_create_access_token():
 def test_create_access_token_custom_expiry():
     user_id = uuid4()
 
-    token = create_access_token(user_id, expires_delta=timedelta(hours=1))
+    token = create_access_token(user_id, uuid4(), expires_delta=timedelta(hours=1))
 
     payload = jwt.decode(token, CONFIG.SECRET_KEY, algorithms=["HS256"])
     assert payload["sub"] == str(user_id)
@@ -44,12 +44,13 @@ def test_create_access_token_custom_expiry():
 
 def test_verify_token_valid():
     user_id = uuid4()
-    token = create_access_token(user_id)
+    token = create_access_token(user_id, uuid4())
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
 
     result = verify_token(credentials)
 
-    assert result == user_id
+    assert result is not None
+    assert result.user_id == user_id
 
 
 def test_verify_token_invalid():
@@ -64,7 +65,7 @@ def test_verify_token_invalid():
 
 def test_verify_token_expired():
     user_id = uuid4()
-    token = create_access_token(user_id, expires_delta=timedelta(seconds=-1))
+    token = create_access_token(user_id, uuid4(), expires_delta=timedelta(seconds=-1))
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
 
     with pytest.raises(HTTPException) as exc_info:
@@ -111,18 +112,19 @@ def test_verify_token_wrong_secret():
 
 def test_decode_token_valid():
     user_id = uuid4()
-    token = create_access_token(user_id)
+    token = create_access_token(user_id, uuid4())
 
     result = decode_token(token)
 
-    assert result == user_id
+    assert result is not None
+    assert result.user_id == user_id
 
 
 @pytest.mark.parametrize(
     "make_token",
     [
         pytest.param(lambda: "invalid_token", id="invalid"),
-        pytest.param(lambda: create_access_token(uuid4(), expires_delta=timedelta(seconds=-1)), id="expired"),
+        pytest.param(lambda: create_access_token(uuid4(), uuid4(), expires_delta=timedelta(seconds=-1)), id="expired"),
         pytest.param(
             lambda: jwt.encode({"exp": 9999999999, "iat": 1234567890}, CONFIG.SECRET_KEY, algorithm="HS256"),
             id="no_type",
@@ -155,7 +157,7 @@ def test_decode_refresh_token_valid():
 @pytest.mark.parametrize(
     "make_token",
     [
-        pytest.param(lambda: create_access_token(uuid4()), id="access_token"),
+        pytest.param(lambda: create_access_token(uuid4(), uuid4()), id="access_token"),
         pytest.param(
             lambda: jwt.encode(
                 {"type": "refresh", "exp": 9999999999, "iat": 1234567890}, CONFIG.SECRET_KEY, algorithm="HS256"
@@ -203,7 +205,7 @@ def test_decode_demo_token_valid():
 @pytest.mark.parametrize(
     "make_token",
     [
-        pytest.param(lambda: create_access_token(uuid4()), id="access_token"),
+        pytest.param(lambda: create_access_token(uuid4(), uuid4()), id="access_token"),
         pytest.param(
             lambda: jwt.encode(
                 {"sub": str(uuid4()), "type": "demo", "exp": 1, "iat": 0},
@@ -276,7 +278,7 @@ def test_decode_stream_token_valid():
 @pytest.mark.parametrize(
     "make_token",
     [
-        pytest.param(lambda: create_access_token(uuid4()), id="access_token"),
+        pytest.param(lambda: create_access_token(uuid4(), uuid4()), id="access_token"),
         pytest.param(lambda: create_demo_token(uuid4()), id="demo_token"),
         pytest.param(
             lambda: jwt.encode(

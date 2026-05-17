@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from src.dependencies import ComplianceSvc, WorkspaceAdmin, WorkspaceSvc
+from src.dependencies import ComplianceSvc, CurrentUser, WorkspaceAdmin, WorkspaceSvc
 from src.schemas.compliance import ErasureRequest, ErasureResponse, ExportCallResponse, ExportResponse
 from src.services.compliance import ExportResult
 from src.taskiq.tasks.email import send_erasure_confirmation_email_task
@@ -14,7 +14,8 @@ router = APIRouter(prefix="/compliance", tags=["compliance"])
 @router.post("/erase")
 async def erase_data_by_phone(
     request: ErasureRequest,
-    user: WorkspaceAdmin,
+    user: CurrentUser,
+    ws: WorkspaceAdmin,
     compliance_service: ComplianceSvc,
     workspace_service: WorkspaceSvc,
 ) -> ErasureResponse:
@@ -23,15 +24,10 @@ async def erase_data_by_phone(
     связанные с указанным номером в рамках рабочего пространства. Действие
     необратимо; администратор получает письменное подтверждение.
     """
-    result = await compliance_service.erase_by_phone(request.phone_number, user.workspace_id)
+    result = await compliance_service.erase_by_phone(request.phone_number, ws.workspace_id)
 
-    # Confirmation is a legal obligation — enqueue via taskiq so SMTP hiccups
-    # retry instead of surfacing as a 5xx after the data is already gone.
-    workspace = await workspace_service.get_workspace_by_id(user.workspace_id)
+    workspace = await workspace_service.get_workspace_by_id(ws.workspace_id)
     if workspace is None:
-        # Shouldn't happen: the user authenticated as a member of this workspace.
-        # If we somehow reach this with a deleted workspace, fail loud rather than
-        # crash on AttributeError mid-email-enqueue.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рабочее пространство не найдено")
     await send_erasure_confirmation_email_task.kiq(
         to_email=user.email,
@@ -53,7 +49,7 @@ async def erase_data_by_phone(
 
 @router.get("/export")
 async def export_data_by_phone(
-    user: WorkspaceAdmin,
+    ws: WorkspaceAdmin,
     compliance_service: ComplianceSvc,
     phone_number: str = Query(..., min_length=10, max_length=20, description="Phone number to export data for"),
 ) -> ExportResponse:
@@ -62,7 +58,7 @@ async def export_data_by_phone(
     указанным номером в рамках рабочего пространства: метаданные звонков,
     транскрипции, подписанные ссылки на записи.
     """
-    result: ExportResult = await compliance_service.export_by_phone(phone_number, user.workspace_id)
+    result: ExportResult = await compliance_service.export_by_phone(phone_number, ws.workspace_id)
     return ExportResponse(
         phone_number=result.phone_number,
         total_calls=result.total_calls,

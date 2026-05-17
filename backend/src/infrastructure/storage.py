@@ -1,5 +1,7 @@
 import logging
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from aiobotocore.session import get_session
 from botocore.exceptions import ClientError
@@ -12,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def get_storage():
+async def get_storage() -> AsyncIterator[Any]:
     session = get_session()
     async with session.create_client(
         service_name="s3",
@@ -23,7 +25,7 @@ async def get_storage():
         yield client
 
 
-async def init_storage():
+async def init_storage() -> None:
     bucket = CONFIG.STORAGE_BUCKET
 
     async with get_storage() as storage:

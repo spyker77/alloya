@@ -1,7 +1,6 @@
 from uuid import uuid4
 
 from src.enums.common import WorkspaceRoleEnum
-from src.security.jwt import create_access_token
 
 
 async def test_list_phone_numbers(test_client, auth_headers, create_phone_number):
@@ -31,7 +30,12 @@ async def test_list_phone_numbers_pagination(test_client, auth_headers, create_p
     assert data["page_size"] == 2
 
 
-async def test_list_phone_numbers_workspace_isolation(test_client, create_test_user, create_phone_number):
+async def test_list_phone_numbers_workspace_isolation(
+    test_client,
+    create_test_user,
+    create_phone_number,
+    auth_headers_for,
+):
     user1 = await create_test_user()
     user2 = await create_test_user()
 
@@ -42,8 +46,8 @@ async def test_list_phone_numbers_workspace_isolation(test_client, create_test_u
     # User 2 has 1 phone number.
     await create_phone_number(owner=user2, phone_number="+14155553003")
 
-    headers1 = {"Authorization": f"Bearer {create_access_token(user1.id)}"}
-    headers2 = {"Authorization": f"Bearer {create_access_token(user2.id)}"}
+    headers1 = auth_headers_for(user1)
+    headers2 = auth_headers_for(user2)
 
     response1 = await test_client.get("/phone-numbers", headers=headers1)
     response2 = await test_client.get("/phone-numbers", headers=headers2)
@@ -145,12 +149,12 @@ async def test_update_phone_number_wrong_workspace(test_client, auth_headers, cr
     assert response.status_code == 404
 
 
-async def test_delete_phone_number(test_client, create_test_user, create_phone_number):
+async def test_delete_phone_number(test_client, create_test_user, create_phone_number, auth_headers_for):
     admin_user = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN)
     phone = await create_phone_number(owner=admin_user, phone_number="+14155550001")
     phone_id = phone.id
 
-    headers = {"Authorization": f"Bearer {create_access_token(admin_user.id)}"}
+    headers = auth_headers_for(admin_user)
     response = await test_client.delete(f"/phone-numbers/{phone_id}", headers=headers)
 
     assert response.status_code == 204
@@ -160,44 +164,53 @@ async def test_delete_phone_number(test_client, create_test_user, create_phone_n
     assert verify_response.status_code == 404
 
 
-async def test_delete_phone_number_requires_admin(test_client, create_test_user, create_phone_number, db_session):
+async def test_delete_phone_number_requires_admin(
+    test_client,
+    create_test_user,
+    create_phone_number,
+    db_session,
+    auth_headers_for,
+):
     # Create a member user (not OWNER).
-    member_user = await create_test_user()
-    member_user.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
+    member_user = await create_test_user(workspace_role=WorkspaceRoleEnum.MEMBER)
 
     phone = await create_phone_number(owner=member_user, phone_number="+14155550002")
 
-    headers = {"Authorization": f"Bearer {create_access_token(member_user.id)}"}
+    headers = auth_headers_for(member_user)
     response = await test_client.delete(f"/phone-numbers/{phone.id}", headers=headers)
 
     # Should fail - requires admin role.
     assert response.status_code == 403
 
 
-async def test_delete_phone_number_not_found(test_client, create_test_user):
+async def test_delete_phone_number_not_found(test_client, create_test_user, auth_headers_for):
     admin_user = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN)
-    headers = {"Authorization": f"Bearer {create_access_token(admin_user.id)}"}
+    headers = auth_headers_for(admin_user)
 
     response = await test_client.delete(f"/phone-numbers/{uuid4()}", headers=headers)
 
     assert response.status_code == 404
 
 
-async def test_delete_phone_number_wrong_workspace(test_client, create_test_user, create_phone_number):
+async def test_delete_phone_number_wrong_workspace(
+    test_client,
+    create_test_user,
+    create_phone_number,
+    auth_headers_for,
+):
     admin_user1 = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN)
     admin_user2 = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN)
 
     phone = await create_phone_number(owner=admin_user1, phone_number="+14155550003")
     phone_id = phone.id
 
-    headers2 = {"Authorization": f"Bearer {create_access_token(admin_user2.id)}"}
+    headers2 = auth_headers_for(admin_user2)
     response = await test_client.delete(f"/phone-numbers/{phone_id}", headers=headers2)
 
     assert response.status_code == 404
 
     # Verify not deleted via API (using admin_user1's auth).
-    headers1 = {"Authorization": f"Bearer {create_access_token(admin_user1.id)}"}
+    headers1 = auth_headers_for(admin_user1)
     verify_response = await test_client.get(f"/phone-numbers/{phone_id}", headers=headers1)
     assert verify_response.status_code == 200
 

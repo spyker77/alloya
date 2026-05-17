@@ -541,7 +541,7 @@ async def test_renewal_success(
     call_kwargs = mock_provider.charge_token.call_args.kwargs
     assert call_kwargs["amount"] == plan.monthly_price
     assert call_kwargs["currency"] == plan.currency.value
-    assert call_kwargs["customer_email"] == test_user.email
+    assert call_kwargs["customer_email"] == test_user.user.email
 
 
 async def test_renewal_subscription_not_found():

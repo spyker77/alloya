@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
@@ -22,13 +23,13 @@ from src.api.knowledge import router as knowledge_router
 from src.api.live import router as live_router
 from src.api.notification_webhooks import router as notification_webhooks_router
 from src.api.notifications import router as notifications_router
-from src.api.payment_webhooks import router as payment_webhooks_router
+from src.api.payment_webhook import router as payment_webhook_router
 from src.api.phone_numbers import router as phone_numbers_router
 from src.api.playground import router as playground_router
 from src.api.roles import router as roles_router
 from src.api.testing import router as testing_router
 from src.api.users import router as users_router
-from src.api.webhooks import router as webhooks_router
+from src.api.webhook import router as webhook_router
 from src.api.website_knowledge import router as website_knowledge_router
 from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
@@ -56,7 +57,7 @@ shutdown_event = asyncio.Event()
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if not broker.is_worker_process:
         await broker.startup()
 
@@ -145,10 +146,10 @@ api_router.include_router(website_knowledge_router)
 api_router.include_router(knowledge_router)
 api_router.include_router(integrations_router)
 api_router.include_router(phone_numbers_router)
-api_router.include_router(webhooks_router, include_in_schema=False)
+api_router.include_router(webhook_router, include_in_schema=False)
 api_router.include_router(analytics_router)
 api_router.include_router(billing_router)
-api_router.include_router(payment_webhooks_router, include_in_schema=False)
+api_router.include_router(payment_webhook_router, include_in_schema=False)
 api_router.include_router(notifications_router)
 api_router.include_router(compliance_router)
 api_router.include_router(contact_router)

@@ -126,7 +126,7 @@ class CallSessionManager:
             return f"{consent} {greeting}"
         return consent or greeting
 
-    async def initialize_session(self, ws, tools: list):
+    async def initialize_session(self, ws, tools: list) -> None:
         config = self.handler.assistant_config
         initial_message = self._build_initial_message(config)
         provider = get_provider(config.llm_model)
@@ -200,7 +200,7 @@ class CallSessionManager:
             }
             await ws.send(orjson.dumps(response_create).decode())
 
-    async def wait_for_greeting_playback_then_enable_vad(self):
+    async def wait_for_greeting_playback_then_enable_vad(self) -> None:
         try:
             logger.info(f"Waiting for greeting playback to complete for call {self.handler.call_id}")
             deadline = time.monotonic() + TIMEOUTS.GREETING_PLAYBACK_MAX
@@ -220,7 +220,7 @@ class CallSessionManager:
             if self.handler.provider_ws:
                 await self.enable_turn_detection(self.handler.provider_ws)
 
-    async def enable_turn_detection(self, ws):
+    async def enable_turn_detection(self, ws) -> None:
         provider = get_provider(self.handler.assistant_config.llm_model)
         if provider == ModelProviderEnum.GOOGLE:
             return  # gemini VAD is always active (configured at setup), so this is a no-op

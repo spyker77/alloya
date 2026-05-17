@@ -6,7 +6,6 @@ import pytest
 
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import WorkspaceRoleEnum
-from src.security.jwt import create_access_token
 from src.utils.time_utils import utcnow
 
 
@@ -61,7 +60,7 @@ async def test_list_campaigns_filter_by_status(test_client, auth_headers, create
     assert data["items"][0]["status"] == CampaignStatusEnum.DRAFT.value
 
 
-async def test_list_campaigns_workspace_isolation(test_client, create_test_user, create_campaign):
+async def test_list_campaigns_workspace_isolation(test_client, create_test_user, create_campaign, auth_headers_for):
     user1 = await create_test_user()
     user2 = await create_test_user()
 
@@ -69,8 +68,8 @@ async def test_list_campaigns_workspace_isolation(test_client, create_test_user,
     await create_campaign(owner=user1)
     await create_campaign(owner=user2)
 
-    headers1 = {"Authorization": f"Bearer {create_access_token(user1.id)}"}
-    headers2 = {"Authorization": f"Bearer {create_access_token(user2.id)}"}
+    headers1 = auth_headers_for(user1)
+    headers2 = auth_headers_for(user2)
 
     response1 = await test_client.get("/campaigns", headers=headers1)
     response2 = await test_client.get("/campaigns", headers=headers2)
@@ -195,12 +194,12 @@ async def test_update_campaign_running_forbidden(test_client, auth_headers, crea
     assert "нельзя изменить" in response.json()["error"]["message"].lower()
 
 
-async def test_delete_campaign(test_client, create_test_user, create_campaign):
+async def test_delete_campaign(test_client, create_test_user, create_campaign, auth_headers_for):
     admin_user = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN)
     campaign = await create_campaign(owner=admin_user, status=CampaignStatusEnum.DRAFT)
     campaign_id = campaign.id
 
-    headers = {"Authorization": f"Bearer {create_access_token(admin_user.id)}"}
+    headers = auth_headers_for(admin_user)
     response = await test_client.delete(f"/campaigns/{campaign_id}", headers=headers)
 
     assert response.status_code == 204
@@ -209,24 +208,28 @@ async def test_delete_campaign(test_client, create_test_user, create_campaign):
     assert verify_response.status_code == 404
 
 
-async def test_delete_campaign_requires_admin(test_client, create_test_user, create_campaign, db_session):
-    member_user = await create_test_user()
-    member_user.workspace_role = WorkspaceRoleEnum.MEMBER
-    await db_session.commit()
+async def test_delete_campaign_requires_admin(
+    test_client,
+    create_test_user,
+    create_campaign,
+    db_session,
+    auth_headers_for,
+):
+    member_user = await create_test_user(workspace_role=WorkspaceRoleEnum.MEMBER)
 
     campaign = await create_campaign(owner=member_user)
 
-    headers = {"Authorization": f"Bearer {create_access_token(member_user.id)}"}
+    headers = auth_headers_for(member_user)
     response = await test_client.delete(f"/campaigns/{campaign.id}", headers=headers)
 
     assert response.status_code == 403
 
 
-async def test_delete_campaign_running_forbidden(test_client, create_test_user, create_campaign):
+async def test_delete_campaign_running_forbidden(test_client, create_test_user, create_campaign, auth_headers_for):
     admin_user = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN)
     campaign = await create_campaign(owner=admin_user, status=CampaignStatusEnum.RUNNING)
 
-    headers = {"Authorization": f"Bearer {create_access_token(admin_user.id)}"}
+    headers = auth_headers_for(admin_user)
     response = await test_client.delete(f"/campaigns/{campaign.id}", headers=headers)
 
     assert response.status_code == 400
@@ -412,13 +415,13 @@ async def test_clone_campaign_resets_status(test_client, auth_headers, create_ca
     assert data["status"] == CampaignStatusEnum.DRAFT.value
 
 
-async def test_clone_campaign_workspace_isolation(test_client, create_campaign, create_test_user):
+async def test_clone_campaign_workspace_isolation(test_client, create_campaign, create_test_user, auth_headers_for):
     user1 = await create_test_user()
     user2 = await create_test_user()
     source = await create_campaign(owner=user1)
 
-    headers1 = {"Authorization": f"Bearer {create_access_token(user1.id)}"}
-    headers2 = {"Authorization": f"Bearer {create_access_token(user2.id)}"}
+    headers1 = auth_headers_for(user1)
+    headers2 = auth_headers_for(user2)
 
     # Owner can clone their own.
     response = await test_client.post(f"/campaigns/{source.id}/clone", headers=headers1)
@@ -443,11 +446,11 @@ async def test_clone_campaign_workspace_isolation(test_client, create_campaign, 
         ("GET", "/campaigns/{id}/stats"),
     ],
 )
-async def test_campaign_not_found(test_client, auth_headers, create_test_user, method, path):
+async def test_campaign_not_found(test_client, auth_headers, create_test_user, auth_headers_for, method, path):
     # DELETE requires admin role.
     if method == "DELETE":
         admin = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN)
-        headers = {"Authorization": f"Bearer {create_access_token(admin.id)}"}
+        headers = auth_headers_for(admin)
     else:
         headers = auth_headers
 
@@ -498,13 +501,19 @@ async def test_list_campaign_calls_excludes_other_campaigns(test_client, auth_he
     assert data["total"] == 1
 
 
-async def test_list_campaign_calls_workspace_isolation(test_client, create_campaign, create_call, create_test_user):
+async def test_list_campaign_calls_workspace_isolation(
+    test_client,
+    create_campaign,
+    create_call,
+    create_test_user,
+    auth_headers_for,
+):
     user1 = await create_test_user()
     user2 = await create_test_user()
     campaign = await create_campaign(owner=user1)
     await create_call(owner=user1, campaign_id=campaign.id)
 
-    headers2 = {"Authorization": f"Bearer {create_access_token(user2.id)}"}
+    headers2 = auth_headers_for(user2)
 
     response = await test_client.get(f"/campaigns/{campaign.id}/calls", headers=headers2)
 

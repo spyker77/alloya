@@ -349,7 +349,7 @@ class PhoneNumberService:
         await _cache_store_catalog(cache_key, catalog)
         return catalog
 
-    async def list_rental_regions(self, country_code: str, category_name: str):
+    async def list_rental_regions(self, country_code: str, category_name: str) -> list[RentalRegion]:
         cache_key = f"phone:rental:regions:{country_code}:{category_name}"
         cached = await _cache_load_regions(cache_key)
         if cached is not None:

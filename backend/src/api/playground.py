@@ -15,7 +15,7 @@ router = APIRouter(prefix="/playground", tags=["playground"])
 
 
 @router.websocket("/web-call")
-async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)):
+async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)) -> None:
     """
     WebSocket endpoint for browser-based voice calls.
 
@@ -26,8 +26,8 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
     - Receive: {"type": "transcript", "speaker": "user"|"assistant", "text": "..."}
     - Receive: {"type": "call_ended", "reason": "..."}
     """
-    user = await authenticate_websocket(websocket)
-    if not user:
+    auth = await authenticate_websocket(websocket)
+    if not auth:
         await websocket.close(code=4001, reason="Недействительный токен")
         return
 
@@ -36,7 +36,7 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
     try:
         async with db_context() as db:
             call_service = CallService(db)
-            config = await call_service.load_assistant_config(assistant_id, user.workspace_id)
+            config = await call_service.load_assistant_config(assistant_id, auth.workspace.workspace_id)
 
             if not config:
                 await websocket.send_json({"type": "error", "message": "Ассистент не найден"})
@@ -46,7 +46,7 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
             handler = WebCallHandler(
                 websocket=websocket,
                 assistant_config=config,
-                user_id=user.id,
+                user_id=auth.user.id,
                 assistant_id=assistant_id,
             )
             await handler.handle_session()
@@ -63,7 +63,7 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
 
 
 @router.websocket("/chat")
-async def chat_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)):
+async def chat_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)) -> None:
     """
     WebSocket endpoint for text-based chat testing.
 
@@ -74,8 +74,8 @@ async def chat_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)):
     - Receive: {"type": "response.delta", "content": "..."}
     - Receive: {"type": "response.done", "content": "..."}
     """
-    user = await authenticate_websocket(websocket)
-    if not user:
+    auth = await authenticate_websocket(websocket)
+    if not auth:
         await websocket.close(code=4001, reason="Недействительный токен")
         return
 
@@ -84,7 +84,7 @@ async def chat_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)):
     try:
         async with db_context() as db:
             call_service = CallService(db)
-            config = await call_service.load_assistant_config(assistant_id, user.workspace_id)
+            config = await call_service.load_assistant_config(assistant_id, auth.workspace.workspace_id)
 
             if not config:
                 await websocket.send_json({"type": "error", "message": "Ассистент не найден"})
@@ -94,7 +94,7 @@ async def chat_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)):
             handler = ChatPlaygroundHandler(
                 websocket=websocket,
                 assistant_config=config,
-                user_id=user.id,
+                user_id=auth.user.id,
                 assistant_id=assistant_id,
             )
             await handler.handle_session()

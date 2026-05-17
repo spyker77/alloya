@@ -1,4 +1,5 @@
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field
 
@@ -48,3 +49,7 @@ class ResetPasswordResponse(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str = Field(..., min_length=8, max_length=100)
+
+
+class SwitchWorkspaceRequest(BaseModel):
+    workspace_id: UUID

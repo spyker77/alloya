@@ -158,7 +158,7 @@ class CallResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def latency(self) -> LatencyResponse | None:
         if not self.cost_details:

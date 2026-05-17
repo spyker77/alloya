@@ -119,14 +119,14 @@
 	const isOwner = $derived(currentUser?.workspace_role === 'owner');
 	const isAdmin = $derived(currentUser?.workspace_role === 'owner' || currentUser?.workspace_role === 'admin');
 
-	// Reactively sync user data from auth store
 	$effect(() => {
 		const user = auth.state.user;
+		const role = auth.activeRole;
 		if (user) {
 			currentUser = {
 				id: user.id,
 				email: user.email,
-				workspace_role: user.workspace_role
+				workspace_role: role ?? 'member'
 			};
 		}
 	});

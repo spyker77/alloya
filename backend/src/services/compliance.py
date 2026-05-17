@@ -119,7 +119,6 @@ class ComplianceService:
 
         recording_keys = [call.recording_key for call in calls if call.recording_key]
 
-        # Messages cascade via "all, delete-orphan".
         await self.db.execute(delete(Call).where(Call.id.in_(call_ids)))
         result.calls_deleted = len(call_ids)
 

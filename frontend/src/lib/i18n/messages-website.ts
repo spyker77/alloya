@@ -947,7 +947,7 @@ export const website_partners_track_strategist_requirement = (): string => 'Ак
 export const website_pricing_alt_cta_platform = (): string => 'Смотреть платформу';
 export const website_pricing_alt_cta_register = (): string => 'Начать бесплатно';
 export const website_pricing_alt_subtitle = (): string =>
-	'50 минут бесплатно. Настройка за 5 минут. Контракт — не нужен.';
+	'0 ₽ за внедрение. Настройка за 5 минут. Контракт — не нужен.';
 export const website_pricing_alt_title = (): string => 'Хватит переплачивать.';
 export const website_pricing_calc_ai_cost = (): string => 'С аллоя';
 export const website_pricing_calc_avg_duration = (): string => 'Типичный звонок';
@@ -1119,11 +1119,11 @@ export const website_testcall_success = (): string => 'Ваш телефон з�
 export const website_testcall_successsubtext = (): string => 'Возьмите трубку — ваш будущий ИИ-сотрудник на проводе';
 export const website_testcall_tryagain = (): string => 'Попробовать снова';
 export const website_trust_152fz = (): string => 'Соответствует 152-ФЗ';
-export const website_trust_freetrial = (): string => '50 бесплатных минут';
+export const website_trust_zerosetup = (): string => '0 ₽ за внедрение';
 export const website_trust_latency = (): string => 'Ответ за 800 мс';
 export const website_trust_ruhosted = (): string => 'Хостинг в России';
 export const website_verticals_avtosalony_cta_subtitle = (): string =>
-	'Послушайте, как естественно ИИ-ассистент общается с вашими клиентами. Без контракта, без платы за подключение.';
+	'Послушайте, как естественно ИИ-ассистент общается с вашими клиентами. Без контракта. 0 ₽ за внедрение.';
 export const website_verticals_avtosalony_cta_title = (): string => 'Услышьте разницу — за 30 секунд.';
 export const website_verticals_avtosalony_hero_badge = (): string => 'Для автосалонов';
 export const website_verticals_avtosalony_hero_subtitle = (): string =>
@@ -1189,7 +1189,7 @@ export const website_verticals_avtosalony_usecases_uc4_label = (): string => 'Н
 export const website_verticals_avtosalony_usecases_uc4_title = (): string =>
 	'Отвечайте о наличии — без ожидания на линии.';
 export const website_verticals_avtoservisy_cta_subtitle = (): string =>
-	'Без контракта, без платы за настройку. Позвоните и оцените сами.';
+	'Без контракта. 0 ₽ за внедрение. Позвоните и оцените сами.';
 export const website_verticals_avtoservisy_cta_title = (): string => 'Послушайте, как звучит ваш новый администратор.';
 export const website_verticals_avtoservisy_hero_badge = (): string => 'Для независимых автосервисов и СТО';
 export const website_verticals_avtoservisy_hero_subtitle = (): string =>
@@ -1258,7 +1258,7 @@ export const website_verticals_avtoservisy_usecases_uc4_label = (): string => '�
 export const website_verticals_avtoservisy_usecases_uc4_title = (): string =>
 	'Напоминайте о плановом ТО — автоматически.';
 export const website_verticals_byuti_cta_subtitle = (): string =>
-	'Без контракта, без платы за настройку. Позвоните и оцените сами.';
+	'Без контракта. 0 ₽ за внедрение. Позвоните и оцените сами.';
 export const website_verticals_byuti_cta_title = (): string => 'Послушайте, как ИИ записывает на маникюр.';
 export const website_verticals_byuti_hero_badge = (): string => 'Для салонов красоты и СПА';
 export const website_verticals_byuti_hero_subtitle = (): string =>
@@ -1319,7 +1319,7 @@ export const website_verticals_byuti_usecases_uc4_label = (): string => 'Обр�
 export const website_verticals_byuti_usecases_uc4_title = (): string => 'Собирайте отзывы — после каждого визита.';
 export const website_verticals_crosssell_title = (): string => 'Другие отрасли.';
 export const website_verticals_internetmagaziny_cta_subtitle = (): string =>
-	'Без контракта, без платы за настройку. Позвоните и оцените сами.';
+	'Без контракта. 0 ₽ за внедрение. Позвоните и оцените сами.';
 export const website_verticals_internetmagaziny_cta_title = (): string =>
 	'Послушайте, как ИИ обрабатывает звонок покупателя.';
 export const website_verticals_internetmagaziny_hero_badge = (): string => 'Для интернет-магазинов';
@@ -1393,7 +1393,7 @@ export const website_verticals_internetmagaziny_usecases_uc4_label = (): string 
 export const website_verticals_internetmagaziny_usecases_uc4_title = (): string =>
 	'Увеличивайте средний чек — с каждым звонком.';
 export const website_verticals_kliniki_cta_subtitle = (): string =>
-	'Без контракта, без платы за настройку. Позвоните и услышьте, как это работает.';
+	'Без контракта. 0 ₽ за внедрение. Позвоните и услышьте сами.';
 export const website_verticals_kliniki_cta_title = (): string => 'Оцените разницу — за 30 секунд.';
 export const website_verticals_kliniki_hero_badge = (): string => 'Для клиник и стоматологий';
 export const website_verticals_kliniki_hero_subtitle = (): string =>
@@ -1454,7 +1454,7 @@ export const website_verticals_kliniki_usecases_uc4_f3 = (): string =>
 export const website_verticals_kliniki_usecases_uc4_label = (): string => 'Сбор данных';
 export const website_verticals_kliniki_usecases_uc4_title = (): string => 'Собирайте данные пациентов до визита.';
 export const website_verticals_nedvizhimost_cta_subtitle = (): string =>
-	'Послушайте, как ассистент квалифицирует клиента за 30 секунд. Без контракта, без платы за настройку.';
+	'Послушайте, как ассистент квалифицирует клиента за 30 секунд. Без контракта. 0 ₽ за внедрение.';
 export const website_verticals_nedvizhimost_cta_title = (): string =>
 	'Превратите входящий звонок в сделку. Попробуйте.';
 export const website_verticals_nedvizhimost_hero_badge = (): string => 'Для застройщиков и агентств недвижимости';
@@ -1525,7 +1525,7 @@ export const website_verticals_nedvizhimost_usecases_uc4_label = (): string => '
 export const website_verticals_nedvizhimost_usecases_uc4_title = (): string =>
 	'Продвигайте сделки — не упуская ни одного клиента.';
 export const website_verticals_obrazovanie_cta_subtitle = (): string =>
-	'Без контракта, без платы за настройку. Позвоните и услышьте сами.';
+	'Без контракта. 0 ₽ за внедрение. Позвоните и услышьте сами.';
 export const website_verticals_obrazovanie_cta_title = (): string => 'Оцените разницу — за 30 секунд.';
 export const website_verticals_obrazovanie_hero_badge = (): string => 'Для онлайн-школ и инфобизнеса';
 export const website_verticals_obrazovanie_hero_subtitle = (): string =>
@@ -1595,7 +1595,7 @@ export const website_verticals_obrazovanie_usecases_uc4_label = (): string => '�
 export const website_verticals_obrazovanie_usecases_uc4_title = (): string =>
 	'Узнавайте мнение студентов — в масштабе.';
 export const website_verticals_oteli_cta_subtitle = (): string =>
-	'Послушайте, как ИИ обрабатывает звонки гостей вашего отеля. Без контракта, без платы за настройку.';
+	'Послушайте, как ИИ обрабатывает звонки гостей вашего отеля. Без контракта. 0 ₽ за внедрение.';
 export const website_verticals_oteli_cta_title = (): string =>
 	'Переведите ресепшн на автопилот — попробуйте прямо сейчас.';
 export const website_verticals_oteli_hero_badge = (): string => 'Для отелей и курортов';
@@ -1663,7 +1663,7 @@ export const website_verticals_oteli_usecases_uc4_label = (): string => 'Опр�
 export const website_verticals_oteli_usecases_uc4_title = (): string =>
 	'Собирайте отзывы — до того, как они появятся на Яндекс Картах.';
 export const website_verticals_restorany_cta_subtitle = (): string =>
-	'Без контракта, без платы за настройку. Позвоните и оцените сами.';
+	'Без контракта. 0 ₽ за внедрение. Позвоните и оцените сами.';
 export const website_verticals_restorany_cta_title = (): string =>
 	'Послушайте, как аллоя принимает бронь — за 30 секунд.';
 export const website_verticals_restorany_hero_badge = (): string => 'Для ресторанов и доставки';

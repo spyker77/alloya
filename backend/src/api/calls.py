@@ -9,11 +9,10 @@ from src.dependencies import (
     CallSessionSvc,
     CallSvc,
     InternalOnly,
-    JwtUser,
+    JwtWorkspaceMember,
     PhoneNumberSvc,
     WorkspaceAdmin,
     WorkspaceMember,
-    WorkspaceUser,
 )
 from src.enums.common import LanguageEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum
@@ -29,7 +28,7 @@ from src.schemas.call import (
     RecordingResponse,
 )
 from src.schemas.dial import DemoCallRequest, DemoCallResponse, DialRequest, DialResponse
-from src.schemas.live_events import LiveWhisperRequest
+from src.schemas.live_events import LiveWhisperRequest, LiveWhisperResponse
 from src.security.bot_traps import looks_like_bot
 from src.security.destination_filter import allowed_country_codes_phrase, looks_like_bad_destination
 from src.security.jwt import create_demo_token
@@ -49,7 +48,7 @@ router = APIRouter(prefix="/calls", tags=["calls"])
 
 @router.get("")
 async def list_calls(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     call_service: CallSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -64,7 +63,7 @@ async def list_calls(
     от новых к старым.
     """
     calls, total = await call_service.list_calls_for_workspace(
-        user.workspace_id,
+        ws.workspace_id,
         page,
         page_size,
         search=search,
@@ -77,24 +76,24 @@ async def list_calls(
 
 
 @router.get("/live")
-async def get_live_calls(user: WorkspaceUser, session_service: CallSessionSvc) -> list[LiveCallData]:
+async def get_live_calls(ws: WorkspaceMember, session_service: CallSessionSvc) -> list[LiveCallData]:
     """
     Возвращает текущие активные звонки рабочего пространства. Для потокового
     приёма событий — подпишитесь на live-WebSocket.
     """
-    return await session_service.get_all_active_sessions_with_call_data(user.workspace_id)
+    return await session_service.get_all_active_sessions_with_call_data(ws.workspace_id)
 
 
 @router.get("/queue")
-async def get_queue_status(user: WorkspaceUser, call_service: CallSvc) -> QueueStatus:
+async def get_queue_status(ws: WorkspaceMember, call_service: CallSvc) -> QueueStatus:
     """Возвращает агрегированные счётчики очереди набора (pending / processing) и среднее время ожидания."""
-    return await call_service.get_queue_stats(user.workspace_id)
+    return await call_service.get_queue_stats(ws.workspace_id)
 
 
 @router.post("/dial")
 async def queue_dial_request(
     dial_request: DialRequest,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     call_service: CallSvc,
     phone_service: PhoneNumberSvc,
 ) -> DialResponse:
@@ -104,7 +103,7 @@ async def queue_dial_request(
     приходит асинхронно — опрашивайте статус звонка или подпишитесь на
     live-поток.
     """
-    assistant_config = await call_service.load_assistant_config(dial_request.assistant_id, user.workspace_id)
+    assistant_config = await call_service.load_assistant_config(dial_request.assistant_id, ws.workspace_id)
 
     if not assistant_config:
         raise HTTPException(
@@ -113,12 +112,12 @@ async def queue_dial_request(
         )
 
     # Check billing eligibility before allocating resources.
-    allowed, reason = await can_workspace_make_calls(user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(ws.workspace_id)
     if not allowed:
         raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=reason)
 
     # Select an available phone number for outbound call.
-    phone_record, _unavailable_reason = await phone_service.get_available_phone_for_workspace(user.workspace_id)
+    phone_record, _unavailable_reason = await phone_service.get_available_phone_for_workspace(ws.workspace_id)
     if not phone_record:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -159,7 +158,7 @@ async def queue_dial_request(
 
 
 @router.post("/test")
-async def queue_test_call(request: DialRequest, user: JwtUser, call_service: CallSvc) -> DialResponse:
+async def queue_test_call(request: DialRequest, ws: JwtWorkspaceMember, call_service: CallSvc) -> DialResponse:
     """
     Делает тестовый звонок на номер из профиля пользователя — минуя биллинг и
     пул номеров рабочего пространства. Предназначен для проверки настроек
@@ -168,7 +167,7 @@ async def queue_test_call(request: DialRequest, user: JwtUser, call_service: Cal
     if not CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Тестовые звонки не настроены")
 
-    assistant_config = await call_service.load_assistant_config(request.assistant_id, user.workspace_id)
+    assistant_config = await call_service.load_assistant_config(request.assistant_id, ws.workspace_id)
     if not assistant_config:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Ассистент {request.assistant_id} не найден")
 
@@ -290,13 +289,13 @@ async def queue_demo_call(
 
 
 @router.get("/{call_id}/status")
-async def get_call_status(call_id: UUID, user: WorkspaceUser, call_service: CallSvc) -> CallStatusResponse:
+async def get_call_status(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc) -> CallStatusResponse:
     """
     Возвращает минимальный статус звонка: текущее состояние, длительность,
     причину завершения. Облегчённая версия — подходит для опроса в ожидании
     завершения.
     """
-    call = await call_service.get_call_for_workspace(call_id, user.workspace_id)
+    call = await call_service.get_call_for_workspace(call_id, ws.workspace_id)
 
     if not call:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Звонок не найден")
@@ -305,13 +304,13 @@ async def get_call_status(call_id: UUID, user: WorkspaceUser, call_service: Call
 
 
 @router.get("/{call_id}/recording")
-async def get_call_recording(call_id: UUID, user: WorkspaceUser, call_service: CallSvc) -> RecordingResponse:
+async def get_call_recording(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc) -> RecordingResponse:
     """
     Возвращает подписанный URL для скачивания аудиозаписи звонка. Ссылка
     действует ограниченное время; для звонков без сохранённой записи
     возвращается ошибка «не найдено».
     """
-    call = await call_service.get_call_for_workspace(call_id, user.workspace_id)
+    call = await call_service.get_call_for_workspace(call_id, ws.workspace_id)
 
     if not call:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Звонок не найден")
@@ -328,9 +327,9 @@ async def get_call_recording(call_id: UUID, user: WorkspaceUser, call_service: C
 
 
 @router.get("/{call_id}")
-async def get_call(call_id: UUID, user: WorkspaceUser, call_service: CallSvc) -> CallResponse:
+async def get_call(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc) -> CallResponse:
     """Возвращает полную информацию о звонке: метаданные, транскрипция, результаты ИИ-анализа, ссылка на запись."""
-    call = await call_service.get_call_for_workspace(call_id, user.workspace_id)
+    call = await call_service.get_call_for_workspace(call_id, ws.workspace_id)
 
     if not call:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Звонок не найден")
@@ -339,9 +338,9 @@ async def get_call(call_id: UUID, user: WorkspaceUser, call_service: CallSvc) ->
 
 
 @router.post("/{call_id}/hangup")
-async def hangup_call(call_id: UUID, user: WorkspaceMember, call_service: CallSvc) -> HangupResponse:
+async def hangup_call(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc) -> HangupResponse:
     """Завершает активный (идущий) звонок. Звонки, которые ещё не начались, отменяются через отдельный эндпоинт."""
-    call = await call_service.get_call_for_workspace(call_id, user.workspace_id)
+    call = await call_service.get_call_for_workspace(call_id, ws.workspace_id)
 
     if not call:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Звонок не найден")
@@ -356,9 +355,9 @@ async def hangup_call(call_id: UUID, user: WorkspaceMember, call_service: CallSv
 
 
 @router.post("/{call_id}/cancel")
-async def cancel_call(call_id: UUID, user: WorkspaceMember, call_service: CallSvc) -> CallResponse:
+async def cancel_call(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc) -> CallResponse:
     """Отменяет запланированный или ожидающий звонок. Активные (идущие) звонки завершаются через отдельный эндпоинт."""
-    call = await call_service.get_call_for_workspace(call_id, user.workspace_id)
+    call = await call_service.get_call_for_workspace(call_id, ws.workspace_id)
 
     if not call:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Звонок не найден")
@@ -374,13 +373,18 @@ async def cancel_call(call_id: UUID, user: WorkspaceMember, call_service: CallSv
 
 
 @router.post("/{call_id}/whisper")
-async def send_whisper(call_id: UUID, body: LiveWhisperRequest, user: WorkspaceAdmin, call_service: CallSvc):
+async def send_whisper(
+    call_id: UUID,
+    body: LiveWhisperRequest,
+    ws: WorkspaceAdmin,
+    call_service: CallSvc,
+) -> LiveWhisperResponse:
     """
     Отправляет подсказку («whisper») ассистенту во время активного звонка —
     попадает в контекст модели, но не озвучивается клиенту. Доступно только
     пока звонок идёт.
     """
-    call = await call_service.get_call_for_workspace(call_id, user.workspace_id)
+    call = await call_service.get_call_for_workspace(call_id, ws.workspace_id)
 
     if not call:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Звонок не найден")
@@ -396,4 +400,4 @@ async def send_whisper(call_id: UUID, body: LiveWhisperRequest, user: WorkspaceA
         channel = f"{LiveConnectionManager.WHISPER_CHANNEL_PREFIX}{call_id}"
         await redis.publish(channel, body.text)
 
-    return {"success": True}
+    return LiveWhisperResponse(success=True)

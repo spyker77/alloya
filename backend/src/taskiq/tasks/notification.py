@@ -10,6 +10,7 @@ from src.enums.notification import NotificationEventEnum
 from src.infrastructure.db import db_context
 from src.models.call import Call
 from src.models.user import User
+from src.models.workspace_membership import WorkspaceMembership
 from src.notifications.base import NotificationPayload
 from src.notifications.dispatcher import dispatch_to_user
 from src.taskiq import broker
@@ -76,7 +77,11 @@ async def notify_workspace_new_call_task(call_id: str) -> dict[str, Any]:
         member_ids = [
             row[0]
             for row in (
-                await db.execute(select(User.id).where(User.workspace_id == call.workspace_id, User.is_active))
+                await db.execute(
+                    select(User.id)
+                    .join(WorkspaceMembership, WorkspaceMembership.user_id == User.id)
+                    .where(WorkspaceMembership.workspace_id == call.workspace_id, User.is_active)
+                )
             ).all()
         ]
 

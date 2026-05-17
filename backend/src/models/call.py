@@ -115,14 +115,16 @@ class Call(AbstractBase):
     messages: Mapped[list["Message"]] = relationship(
         "Message",
         back_populates="call",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         order_by="Message.sequence",
         lazy="raise",
     )
     cost_events: Mapped[list["CostEvent"]] = relationship(
         "CostEvent",
         backref=backref("call", lazy="raise"),
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )
     campaign: Mapped["Campaign | None"] = relationship("Campaign", back_populates="calls", lazy="raise")

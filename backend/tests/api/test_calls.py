@@ -9,7 +9,6 @@ from src.enums.telephony import CallDirectionEnum, CallSessionStatusEnum, CallSt
 from src.main import app
 from src.models.call import Call
 from src.models.call_session import CallSession
-from src.security.jwt import create_access_token
 from src.services.api_key import APIKeyService
 from src.services.demo import DemoAssistantInfo
 
@@ -175,14 +174,13 @@ async def test_not_found(test_client, auth_headers, method, path):
     assert response.status_code == 404
 
 
-async def test_get_single_call_wrong_user(test_client, create_test_user, create_call, db_session):
+async def test_get_single_call_wrong_user(test_client, create_test_user, create_call, db_session, auth_headers_for):
     other_user = await create_test_user()
     call = await create_call(owner=other_user)
     await db_session.commit()
 
     another_user = await create_test_user()
-    token = create_access_token(another_user.id)
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = auth_headers_for(another_user)
 
     response = await test_client.get(f"/calls/{call.id}", headers=headers)
 
@@ -512,15 +510,14 @@ async def test_hangup_call_no_call_sid(test_client, auth_headers, create_call, d
     assert "call sid" in response.json()["error"]["message"].lower()
 
 
-async def test_hangup_call_wrong_workspace(test_client, create_test_user, create_call, db_session):
+async def test_hangup_call_wrong_workspace(test_client, create_test_user, create_call, db_session, auth_headers_for):
     other_user = await create_test_user()
     call = await create_call(owner=other_user, status=CallStatusEnum.PROCESSING)
     call.call_sid = "CAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     await db_session.commit()
 
     another_user = await create_test_user()
-    token = create_access_token(another_user.id)
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = auth_headers_for(another_user)
 
     response = await test_client.post(f"/calls/{call.id}/hangup", headers=headers)
 

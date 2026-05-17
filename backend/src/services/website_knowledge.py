@@ -220,7 +220,7 @@ class WebsiteKnowledgeService:
             )
         )
         await self.db.commit()
-        return delete_result.rowcount  # type: ignore[return-value]
+        return delete_result.rowcount
 
     async def get_linked_source_ids(self, assistant_id: UUID, workspace_id: UUID) -> list[str]:
         result = await self.db.execute(

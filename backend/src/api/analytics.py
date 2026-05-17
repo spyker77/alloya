@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from src.dependencies import AnalyticsSvc, WorkspaceUser
+from src.dependencies import AnalyticsSvc, WorkspaceMember
 from src.schemas.analytics import (
     AnalyticsAssistantsResponse,
     AnalyticsCallsResponse,
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 @router.get("/calls")
 async def get_calls_analytics(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     analytics_service: AnalyticsSvc,
     start_date: date | None = Query(None, description="Start date (inclusive)"),
     end_date: date | None = Query(None, description="End date (inclusive)"),
@@ -47,7 +47,7 @@ async def get_calls_analytics(
                 start_date = end_date - timedelta(days=90)
 
     return await analytics_service.get_calls_analytics(
-        workspace_id=user.workspace_id,
+        workspace_id=ws.workspace_id,
         start_date=start_date,
         end_date=end_date,
         assistant_id=assistant_id,
@@ -57,7 +57,7 @@ async def get_calls_analytics(
 
 @router.get("/assistants")
 async def get_assistants_analytics(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     analytics_service: AnalyticsSvc,
     start_date: date | None = Query(None, description="Start date (inclusive)"),
     end_date: date | None = Query(None, description="End date (inclusive)"),
@@ -73,7 +73,7 @@ async def get_assistants_analytics(
         start_date = end_date - timedelta(days=30)
 
     return await analytics_service.get_assistants_analytics(
-        workspace_id=user.workspace_id,
+        workspace_id=ws.workspace_id,
         start_date=start_date,
         end_date=end_date,
     )
@@ -81,7 +81,7 @@ async def get_assistants_analytics(
 
 @router.get("/summary")
 async def get_analytics_summary(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     analytics_service: AnalyticsSvc,
     start_date: date | None = Query(None, description="Start date (inclusive)"),
     end_date: date | None = Query(None, description="End date (inclusive)"),
@@ -89,7 +89,7 @@ async def get_analytics_summary(
 ) -> AnalyticsSummary:
     """Возвращает агрегированные показатели за период одним числом: всего звонков, длительность, процент успеха, стоимость."""
     return await analytics_service.get_summary(
-        workspace_id=user.workspace_id,
+        workspace_id=ws.workspace_id,
         start_date=start_date,
         end_date=end_date,
         assistant_id=assistant_id,

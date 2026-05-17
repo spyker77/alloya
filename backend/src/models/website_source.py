@@ -39,6 +39,7 @@ class WebsiteSource(AbstractBase):
     pages: Mapped[list["WebsitePage"]] = relationship(
         "WebsitePage",
         back_populates="website_source",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes="all",
         lazy="raise",
     )

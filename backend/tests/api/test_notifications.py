@@ -21,7 +21,7 @@ async def test_list_my_bindings_returns_auto_email(test_client, auth_headers, te
     entry = items[0]
     assert entry["kind"] == "email"
     assert entry["status"] == "active"
-    assert entry["destination"] == test_user.email
+    assert entry["destination"] == test_user.user.email
 
 
 async def test_start_telegram_enrollment_returns_deep_link(test_client, auth_headers, configured_telegram):
@@ -44,7 +44,7 @@ async def test_disable_email_channel_removes_binding(test_client, auth_headers, 
     assert response.status_code == 204
 
     service = NotificationService(db_session)
-    bindings = await service.list_for_user(test_user.id)
+    bindings = await service.list_for_user(test_user.user.id)
     assert bindings == []
 
 

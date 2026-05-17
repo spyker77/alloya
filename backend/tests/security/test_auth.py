@@ -6,29 +6,43 @@ from fastapi import HTTPException
 
 from src.security.auth import (
     TOKEN_SUBPROTOCOL_PREFIX,
+    _authenticate,
     accept_websocket_with_protocol,
     authenticate_demo_websocket,
     authenticate_websocket,
-    get_current_user,
     get_current_user_from_token,
 )
-from src.security.jwt import create_access_token, create_demo_token, create_refresh_token
+from src.security.jwt import AccessTokenClaims, create_access_token, create_demo_token, create_refresh_token
 from src.services.api_key import APIKeyService
 from src.services.user import UserService
 
 
+def _make_claims(user_id, workspace_id) -> AccessTokenClaims:
+    return AccessTokenClaims(user_id=user_id, active_workspace_id=workspace_id)
+
+
 async def test_get_current_user_valid(db_session, test_user, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
-    user = await get_current_user(api_key=None, user_id=test_user.id, db=db_session, api_key_service=api_key_service)
+    auth = await _authenticate(
+        api_key=None,
+        claims=_make_claims(test_user.user.id, test_user.workspace_id),
+        db=db_session,
+        api_key_service=api_key_service,
+    )
 
-    assert user.id == test_user.id
-    assert user.email == test_user.email
+    assert auth.user.id == test_user.user.id
+    assert auth.user.email == test_user.user.email
 
 
 async def test_get_current_user_not_found(db_session, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
     with pytest.raises(HTTPException) as exc_info:
-        await get_current_user(api_key=None, user_id=uuid4(), db=db_session, api_key_service=api_key_service)
+        await _authenticate(
+            api_key=None,
+            claims=_make_claims(uuid4(), uuid4()),
+            db=db_session,
+            api_key_service=api_key_service,
+        )
 
     assert exc_info.value.status_code == 401
     assert "Требуется авторизация" in exc_info.value.detail
@@ -37,10 +51,15 @@ async def test_get_current_user_not_found(db_session, redis_client):
 async def test_get_current_user_inactive(db_session, test_user, redis_client):
     user_service = UserService(db_session)
     api_key_service = APIKeyService(db_session, redis_client)
-    await user_service.deactivate_user(test_user.id)
+    await user_service.deactivate_user(test_user.user.id)
 
     with pytest.raises(HTTPException) as exc_info:
-        await get_current_user(api_key=None, user_id=test_user.id, db=db_session, api_key_service=api_key_service)
+        await _authenticate(
+            api_key=None,
+            claims=_make_claims(test_user.user.id, test_user.workspace_id),
+            db=db_session,
+            api_key_service=api_key_service,
+        )
 
     assert exc_info.value.status_code == 403
     assert "неактивен" in exc_info.value.detail
@@ -51,28 +70,28 @@ async def test_get_current_user_with_api_key(db_session, test_user, redis_client
     # Create an API key for the workspace.
     _, plain_key = await api_key_service.create_api_key(test_user.workspace_id, "Test Key")
 
-    user = await get_current_user(api_key=plain_key, user_id=None, db=db_session, api_key_service=api_key_service)
+    auth = await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
 
-    assert user.id == test_user.id
-    assert user.email == test_user.email
+    assert auth.user.id == test_user.user.id
+    assert auth.user.email == test_user.user.email
 
 
 async def test_get_current_user_invalid_api_key(db_session, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
     with pytest.raises(HTTPException) as exc_info:
-        await get_current_user(api_key="invalid_key", user_id=None, db=db_session, api_key_service=api_key_service)
+        await _authenticate(api_key="invalid_key", claims=None, db=db_session, api_key_service=api_key_service)
 
     assert exc_info.value.status_code == 401
     assert "Недействительный API-ключ" in exc_info.value.detail
 
 
 async def test_get_current_user_from_token_valid(test_user):
-    token = create_access_token(test_user.id)
+    token = create_access_token(test_user.user.id, test_user.workspace_id)
 
-    user = await get_current_user_from_token(token)
+    auth = await get_current_user_from_token(token)
 
-    assert user is not None
-    assert user.id == test_user.id
+    assert auth is not None
+    assert auth.user.id == test_user.user.id
 
 
 async def test_get_current_user_from_token_invalid():
@@ -82,7 +101,7 @@ async def test_get_current_user_from_token_invalid():
 
 
 async def test_get_current_user_from_token_user_not_found():
-    token = create_access_token(uuid4())
+    token = create_access_token(uuid4(), uuid4())
 
     user = await get_current_user_from_token(token)
 
@@ -91,8 +110,8 @@ async def test_get_current_user_from_token_user_not_found():
 
 async def test_get_current_user_from_token_inactive_user(test_user, db_session):
     user_service = UserService(db_session)
-    await user_service.deactivate_user(test_user.id)
-    token = create_access_token(test_user.id)
+    await user_service.deactivate_user(test_user.user.id)
+    token = create_access_token(test_user.user.id, test_user.workspace_id)
 
     user = await get_current_user_from_token(token)
 
@@ -100,7 +119,7 @@ async def test_get_current_user_from_token_inactive_user(test_user, db_session):
 
 
 async def test_get_current_user_from_token_propagates_db_error(test_user, monkeypatch):
-    token = create_access_token(test_user.id)
+    token = create_access_token(test_user.user.id, test_user.workspace_id)
 
     @asynccontextmanager
     async def mock_session_maker():
@@ -114,7 +133,7 @@ async def test_get_current_user_from_token_propagates_db_error(test_user, monkey
 
 
 async def test_get_current_user_from_token_rejects_refresh(test_user):
-    token = create_refresh_token(test_user.id, test_user.token_version)
+    token = create_refresh_token(test_user.user.id, test_user.user.token_version)
 
     user = await get_current_user_from_token(token)
 
@@ -122,13 +141,13 @@ async def test_get_current_user_from_token_rejects_refresh(test_user):
 
 
 async def test_authenticate_websocket_valid_token(test_user, mock_websocket):
-    token = create_access_token(test_user.id)
+    token = create_access_token(test_user.user.id, test_user.workspace_id)
     mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", "alloya.v1"]}
 
-    user = await authenticate_websocket(mock_websocket)
+    auth = await authenticate_websocket(mock_websocket)
 
-    assert user is not None
-    assert user.id == test_user.id
+    assert auth is not None
+    assert auth.user.id == test_user.user.id
 
 
 async def test_authenticate_websocket_no_token_subprotocol(mock_websocket):

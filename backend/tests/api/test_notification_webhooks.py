@@ -1,7 +1,4 @@
-from src.enums.notification import (
-    NotificationChannelKindEnum,
-    NotificationChannelStatusEnum,
-)
+from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum
 from src.services.notification import NotificationService
 
 
@@ -24,7 +21,7 @@ async def test_telegram_webhook_rejects_wrong_header(test_client, configured_tel
 
 async def test_telegram_webhook_completes_enrollment(test_client, db_session, test_user, configured_telegram):
     service = NotificationService(db_session)
-    enrollment = await service.start_enrollment(test_user.id, NotificationChannelKindEnum.TELEGRAM)
+    enrollment = await service.start_enrollment(test_user.user.id, NotificationChannelKindEnum.TELEGRAM)
     token = enrollment.deep_link.split("start=")[-1]
 
     response = await test_client.post(
@@ -41,7 +38,7 @@ async def test_telegram_webhook_completes_enrollment(test_client, db_session, te
     )
     assert response.status_code == 200
 
-    bindings = await service.list_for_user(test_user.id)
+    bindings = await service.list_for_user(test_user.user.id)
     telegram_binding = next(b for b in bindings if b.kind == NotificationChannelKindEnum.TELEGRAM)
     assert telegram_binding.status == NotificationChannelStatusEnum.ACTIVE
     assert telegram_binding.destination == "999888"
@@ -73,7 +70,7 @@ async def test_max_webhook_rejects_wrong_secret(test_client, configured_max):
 
 async def test_max_webhook_completes_enrollment(test_client, db_session, test_user, configured_max):
     service = NotificationService(db_session)
-    enrollment = await service.start_enrollment(test_user.id, NotificationChannelKindEnum.MAX)
+    enrollment = await service.start_enrollment(test_user.user.id, NotificationChannelKindEnum.MAX)
     token = enrollment.deep_link.split("start=")[-1]
 
     response = await test_client.post(
@@ -88,7 +85,7 @@ async def test_max_webhook_completes_enrollment(test_client, db_session, test_us
     )
     assert response.status_code == 200
 
-    bindings = await service.list_for_user(test_user.id)
+    bindings = await service.list_for_user(test_user.user.id)
     max_binding = next(b for b in bindings if b.kind == NotificationChannelKindEnum.MAX)
     assert max_binding.status == NotificationChannelStatusEnum.ACTIVE
     assert max_binding.destination == "12345"

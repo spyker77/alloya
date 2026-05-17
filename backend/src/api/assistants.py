@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 
-from src.dependencies import AssistantSvc, CallSvc, WorkspaceAdmin, WorkspaceMember, WorkspaceUser
+from src.dependencies import AssistantSvc, CallSvc, WorkspaceAdmin, WorkspaceMember
 from src.enums.common import LanguageEnum
 from src.infrastructure.storage import get_file_url
 from src.models.assistant import Assistant
@@ -39,23 +39,23 @@ async def _build_responses(assistants: list[Assistant]) -> list[AssistantRespons
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_assistant(
     data: AssistantCreate,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     assistant_service: AssistantSvc,
 ) -> AssistantResponse:
     """Создаёт нового ассистента в рабочем пространстве. Имя должно быть уникальным в пределах рабочего пространства."""
-    if await assistant_service.check_name_exists(data.name, user.workspace_id):
+    if await assistant_service.check_name_exists(data.name, ws.workspace_id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Ассистент с именем «{data.name}» уже существует",
         )
 
-    assistant = await assistant_service.create_assistant(data, user.workspace_id)
+    assistant = await assistant_service.create_assistant(data, ws.workspace_id)
     return await _build_response(assistant)
 
 
 @router.get("")
 async def list_assistants(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     assistant_service: AssistantSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -65,7 +65,12 @@ async def list_assistants(
 ) -> AssistantListResponse:
     """Возвращает постраничный список ассистентов с опциональным поиском по имени и фильтрами по голосу и языку."""
     assistants, total = await assistant_service.list_assistants(
-        user.workspace_id, page, page_size, search=search, voice=voice, language=language
+        ws.workspace_id,
+        page,
+        page_size,
+        search=search,
+        voice=voice,
+        language=language,
     )
     return AssistantListResponse(
         items=await _build_responses(assistants),
@@ -77,18 +82,18 @@ async def list_assistants(
 
 @router.get("/leaderboard")
 async def get_assistant_leaderboard(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     assistant_service: AssistantSvc,
     days: int = Query(0, ge=0, le=3650, description="Number of days to analyze (0 = all time)"),
 ) -> AssistantLeaderboardResponse:
     """Ранжирует ассистентов по показателям звонков за указанный период (`days=0` — за всё время)."""
-    return await assistant_service.get_leaderboard(user.workspace_id, days)
+    return await assistant_service.get_leaderboard(ws.workspace_id, days)
 
 
 @router.get("/{assistant_id}")
-async def get_assistant(assistant_id: UUID, user: WorkspaceUser, assistant_service: AssistantSvc) -> AssistantResponse:
+async def get_assistant(assistant_id: UUID, ws: WorkspaceMember, assistant_service: AssistantSvc) -> AssistantResponse:
     """Возвращает конфигурацию ассистента и подписанный URL его аватара."""
-    assistant = await assistant_service.get_assistant_by_id(assistant_id, user.workspace_id)
+    assistant = await assistant_service.get_assistant_by_id(assistant_id, ws.workspace_id)
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await _build_response(assistant)
@@ -97,18 +102,18 @@ async def get_assistant(assistant_id: UUID, user: WorkspaceUser, assistant_servi
 @router.get("/{assistant_id}/calls")
 async def list_assistant_calls(
     assistant_id: UUID,
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     assistant_service: AssistantSvc,
     call_service: CallSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
 ) -> CallListResponse:
     """Возвращает постраничный список звонков, которые обрабатывал указанный ассистент."""
-    assistant = await assistant_service.get_assistant_by_id(assistant_id, user.workspace_id)
+    assistant = await assistant_service.get_assistant_by_id(assistant_id, ws.workspace_id)
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
 
-    calls, total = await call_service.list_calls_for_assistant(user.workspace_id, assistant_id, page, page_size)
+    calls, total = await call_service.list_calls_for_assistant(ws.workspace_id, assistant_id, page, page_size)
     return CallListResponse(items=calls, total=total, page=page, page_size=page_size)
 
 
@@ -116,29 +121,25 @@ async def list_assistant_calls(
 async def update_assistant(
     assistant_id: UUID,
     data: AssistantUpdate,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     assistant_service: AssistantSvc,
 ) -> AssistantResponse:
     """Частично обновляет настройки ассистента. Передайте только изменяемые поля; остальные сохранят прежние значения."""
     if data.name:
-        existing_assistant = await assistant_service.get_assistant_by_id(assistant_id, user.workspace_id)
+        existing_assistant = await assistant_service.get_assistant_by_id(assistant_id, ws.workspace_id)
         if not existing_assistant:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
 
         if data.name != existing_assistant.name and await assistant_service.check_name_exists(
             data.name,
-            user.workspace_id,
+            ws.workspace_id,
             exclude_assistant_id=assistant_id,
         ):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail=f"Ассистент с именем «{data.name}» уже существует"
             )
 
-    assistant = await assistant_service.update_assistant(
-        assistant_id,
-        data,
-        user.workspace_id,
-    )
+    assistant = await assistant_service.update_assistant(assistant_id, data, ws.workspace_id)
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await _build_response(assistant)
@@ -147,11 +148,11 @@ async def update_assistant(
 @router.post("/{assistant_id}/clone", status_code=status.HTTP_201_CREATED)
 async def clone_assistant(
     assistant_id: UUID,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     assistant_service: AssistantSvc,
 ) -> AssistantResponse:
     """Создаёт копию ассистента с основными настройками. Аватар не копируется."""
-    assistant = await assistant_service.clone_assistant(assistant_id, user.workspace_id)
+    assistant = await assistant_service.clone_assistant(assistant_id, ws.workspace_id)
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await _build_response(assistant)
@@ -160,7 +161,7 @@ async def clone_assistant(
 @router.post("/{assistant_id}/avatar")
 async def upload_avatar(
     assistant_id: UUID,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     assistant_service: AssistantSvc,
     file: UploadFile = File(...),
 ) -> AssistantResponse:
@@ -191,7 +192,7 @@ async def upload_avatar(
         )
 
     try:
-        assistant = await assistant_service.set_avatar(assistant_id, user.workspace_id, data, content_type)
+        assistant = await assistant_service.set_avatar(assistant_id, ws.workspace_id, data, content_type)
     except ValueError as e:
         # Corrupt/truncated/wrong-mime upload.
         raise HTTPException(
@@ -206,19 +207,19 @@ async def upload_avatar(
 @router.delete("/{assistant_id}/avatar")
 async def delete_avatar(
     assistant_id: UUID,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     assistant_service: AssistantSvc,
 ) -> AssistantResponse:
     """Удаляет аватар ассистента — клиенты будут видеть генерируемый DiceBear-идентикон по умолчанию."""
-    assistant = await assistant_service.remove_avatar(assistant_id, user.workspace_id)
+    assistant = await assistant_service.remove_avatar(assistant_id, ws.workspace_id)
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await _build_response(assistant)
 
 
 @router.delete("/{assistant_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_assistant(assistant_id: UUID, user: WorkspaceAdmin, assistant_service: AssistantSvc):
+async def delete_assistant(assistant_id: UUID, ws: WorkspaceAdmin, assistant_service: AssistantSvc) -> None:
     """Удаляет ассистента. Связанные номера автоматически отвязываются; исторические звонки сохраняются."""
-    deleted = await assistant_service.delete_assistant(assistant_id, user.workspace_id)
+    deleted = await assistant_service.delete_assistant(assistant_id, ws.workspace_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")

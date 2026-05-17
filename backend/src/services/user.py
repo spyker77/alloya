@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, SubscriptionStatusEnum
 from src.enums.common import WorkspaceRoleEnum
@@ -18,6 +19,7 @@ from src.models.billing import BillingPlan, Subscription
 from src.models.user import User
 from src.models.user_notification_channel import UserNotificationChannel
 from src.models.workspace import Workspace, WorkspaceInvite
+from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.user import UserUpdate
 from src.security.password import get_password_hash, verify_password
 from src.utils.db_utils import paginate
@@ -51,6 +53,14 @@ class UserService:
 
     async def get_user_by_id(self, user_id: UUID) -> User | None:
         result = await self.db.execute(select(User).where(User.id == user_id))
+        return result.scalar_one_or_none()
+
+    async def get_user_by_id_with_memberships(self, user_id: UUID) -> User | None:
+        result = await self.db.execute(
+            select(User)
+            .options(selectinload(User.memberships).selectinload(WorkspaceMembership.workspace))
+            .where(User.id == user_id)
+        )
         return result.scalar_one_or_none()
 
     async def get_user_by_email(self, email: str) -> User | None:
@@ -122,11 +132,18 @@ class UserService:
             email=email,
             password_hash=password_hash,
             name=name,
-            workspace_id=workspace_id,
-            workspace_role=workspace_role,
         )
         self.db.add(user)
         await self.db.flush()
+
+        self.db.add(
+            WorkspaceMembership(
+                user_id=user.id,
+                workspace_id=workspace_id,
+                role=workspace_role,
+                joined_at=utcnow(),
+            )
+        )
 
         # Auto-bind EMAIL channel; TELEGRAM/MAX bindings are opt-in via enrollment.
         self.db.add(
@@ -140,12 +157,18 @@ class UserService:
         )
 
         await self.db.commit()
-
+        user = await self.get_user_by_id_with_memberships(user.id)
+        assert user is not None  # just-created
         logger.info(f"User {user.id} created")
         return user
 
     async def authenticate_user(self, email: str, password: str) -> User | None:
-        user = await self.get_user_by_email(email)
+        result = await self.db.execute(
+            select(User)
+            .options(selectinload(User.memberships).selectinload(WorkspaceMembership.workspace))
+            .where(User.email == email)
+        )
+        user = result.scalar_one_or_none()
         if not user:
             # Run a throwaway verify to equalize timing with the user-exists path,
             # so an attacker can't distinguish registered emails by response time.
@@ -177,8 +200,8 @@ class UserService:
             await self.db.execute(update(User).where(User.id == user_id).values(**update_data))
             await self.db.commit()
 
-            user = await self.get_user_by_id(user_id)
-
+        # Always return with memberships loaded — caller serializes to UserResponse.
+        user = await self.get_user_by_id_with_memberships(user_id)
         logger.info(f"User {user_id} has been updated")
         return user
 
@@ -196,15 +219,19 @@ class UserService:
         if not user:
             return AccountDeletionResult(success=False, error="user_not_found")
 
-        workspace_id = user.workspace_id
+        membership_result = await self.db.execute(
+            select(WorkspaceMembership).where(WorkspaceMembership.user_id == user_id).limit(1)
+        )
+        membership = membership_result.scalar_one_or_none()
 
-        if not workspace_id:
+        if not membership:
             await self.db.delete(user)
             await self.db.commit()
             logger.info(f"User {user_id} deleted (no workspace)")
             return AccountDeletionResult(success=True, workspace_deleted=False)
 
-        is_owner = user.workspace_role == WorkspaceRoleEnum.OWNER
+        workspace_id = membership.workspace_id
+        is_owner = membership.role == WorkspaceRoleEnum.OWNER
 
         if is_owner:
             owner_count = await self._count_owners(workspace_id)
@@ -214,11 +241,10 @@ class UserService:
                 return AccountDeletionResult(success=False, error="last_owner_with_members")
 
             if owner_count <= 1 and member_count <= 1:
-                # Solo owner — cascade workspace via SQL DELETE (ORM db.delete tries to load
-                # lazy="raise" relationships like Call.parent_call and would fail).
+                workspace = await self.db.get(Workspace, workspace_id)
                 await self.db.delete(user)
-                await self.db.execute(delete(Workspace).where(Workspace.id == workspace_id))
-
+                if workspace is not None:
+                    await self.db.delete(workspace)
                 await self.db.commit()
                 logger.info(f"User {user_id} and workspace {workspace_id} deleted (solo owner)")
                 return AccountDeletionResult(success=True, workspace_deleted=True)
@@ -236,13 +262,20 @@ class UserService:
     async def _count_owners(self, workspace_id: UUID) -> int:
         result = await self.db.execute(
             select(func.count())
-            .select_from(User)
-            .where(User.workspace_id == workspace_id, User.workspace_role == WorkspaceRoleEnum.OWNER)
+            .select_from(WorkspaceMembership)
+            .where(
+                WorkspaceMembership.workspace_id == workspace_id,
+                WorkspaceMembership.role == WorkspaceRoleEnum.OWNER,
+            )
         )
         return result.scalar() or 0
 
     async def _count_workspace_members(self, workspace_id: UUID) -> int:
-        result = await self.db.execute(select(func.count()).select_from(User).where(User.workspace_id == workspace_id))
+        result = await self.db.execute(
+            select(func.count())
+            .select_from(WorkspaceMembership)
+            .where(WorkspaceMembership.workspace_id == workspace_id)
+        )
         return result.scalar() or 0
 
     async def deactivate_user(self, user_id: UUID) -> User | None:

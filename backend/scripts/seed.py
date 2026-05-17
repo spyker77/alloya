@@ -4,6 +4,7 @@ import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy import select
 
@@ -34,6 +35,7 @@ from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
 from src.models.phone_number import PhoneNumber
 from src.models.user import User
+from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.call import AssistantConfig
 from src.schemas.role_config import ROLE_CONFIGS
 from src.services.billing import calculate_billable_cost
@@ -507,8 +509,11 @@ CALL_DIRECTIONS = [
 ]
 
 
-async def ensure_demo_user(session):
-    """Get or create the demo user through the real signup service."""
+async def ensure_demo_user(session) -> tuple[User, UUID]:
+    """Get or create the demo user through the real signup service.
+
+    Returns (user, workspace_id) — workspace_id comes from the demo user's only membership.
+    """
     from src.services.user import UserService
 
     result = await session.execute(select(User).where(User.email == "demo@alloya.ru"))
@@ -516,13 +521,15 @@ async def ensure_demo_user(session):
 
     if demo_user:
         print("\nDemo user already exists, skipping creation")
-        return demo_user
+        ws_result = await session.execute(
+            select(WorkspaceMembership.workspace_id).where(WorkspaceMembership.user_id == demo_user.id).limit(1)
+        )
+        return demo_user, ws_result.scalar_one()
 
     print("\nCreating demo user and workspace...")
     demo_user = await UserService(session).create_user(email="demo@alloya.ru", password="DemoPass0+")
     print(f"  Created demo user: {demo_user.email}")
-
-    return demo_user
+    return demo_user, demo_user.memberships[0].workspace_id
 
 
 async def seed_assistants(session, workspace_id: str):
@@ -1218,31 +1225,31 @@ async def seed_database() -> None:
 
         async with async_session_maker() as session:
             # Step 1: Ensure demo user exists.
-            demo_user = await ensure_demo_user(session)
+            _demo_user, workspace_id = await ensure_demo_user(session)
 
             # Step 2: Create assistants.
-            assistants = await seed_assistants(session, demo_user.workspace_id)
+            assistants = await seed_assistants(session, workspace_id)
 
             # Step 3: Create phone numbers.
-            await seed_phone_numbers(session, demo_user.workspace_id, assistants)
+            await seed_phone_numbers(session, workspace_id, assistants)
 
             # Step 4: Create calls with messages and recordings.
-            await seed_calls(session, demo_user.workspace_id, assistants)
+            await seed_calls(session, workspace_id, assistants)
 
             # Step 5: Knowledge documents + campaigns. Metadata-only rows
             # so the KB and campaigns tabs aren't empty in the demo —
             # purely cosmetic (no real files, no Qdrant embeddings, no
             # call dispatch), but enough for the dashboard to render
             # convincing list views.
-            await seed_knowledge_documents(session, demo_user.workspace_id, assistants)
-            await seed_campaigns(session, demo_user.workspace_id, assistants)
+            await seed_knowledge_documents(session, workspace_id, assistants)
+            await seed_campaigns(session, workspace_id, assistants)
 
             # Step 6: Seed billing data (subscription, payment methods, payments)
             # for the demo workspace. The BillingPlan catalog itself
             # (trial + Sprout/Tree/Oasis) is seeded by the initial
             # alembic migration — it's canonical business config, not
             # demo data, so it ships with every deploy.
-            await seed_billing_data(session, demo_user.workspace_id)
+            await seed_billing_data(session, workspace_id)
 
             print("\n✅ Seed data complete!")
             print("\nDemo credentials:")

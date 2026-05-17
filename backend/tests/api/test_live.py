@@ -11,7 +11,6 @@ from src.enums.common import WorkspaceRoleEnum
 from src.enums.live import LiveMessageTypeEnum
 from src.enums.telephony import CallStatusEnum, SpeakerEnum
 from src.models.message import Message
-from src.security.jwt import create_access_token
 from src.services.live import LiveConnectionManager
 
 
@@ -42,7 +41,7 @@ async def test_websocket_message_loop_pong_on_ping(mock_websocket, test_user):
     mock_websocket.receive_json.side_effect = [{"type": "ping"}, WebSocketDisconnect()]
 
     with pytest.raises(WebSocketDisconnect):
-        await _websocket_message_loop(mock_websocket, test_user)
+        await _websocket_message_loop(mock_websocket, test_user.as_auth_context())
 
     mock_websocket.send_json.assert_called_once()
     payload = mock_websocket.send_json.call_args[0][0]
@@ -61,9 +60,8 @@ async def test_listen_endpoint_rejects_unauthenticated(monkeypatch, mock_websock
 
 
 async def test_listen_endpoint_rejects_user_without_workspace(monkeypatch, mock_websocket):
-    user = MagicMock()
-    user.workspace_id = None
-    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=user))
+    # Auth fails — authenticate_websocket returns None.
+    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=None))
 
     await listen_to_call(mock_websocket, call_id=uuid4())
 
@@ -86,7 +84,7 @@ async def test_listen_endpoint_rejects_wrong_workspace(
     other_user = await create_test_user()
     assert other_user.workspace_id != test_user.workspace_id
 
-    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=other_user))
+    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=other_user.as_auth_context()))
 
     await listen_to_call(mock_websocket, call_id=call.id)
 
@@ -97,7 +95,7 @@ async def test_listen_endpoint_rejects_wrong_workspace(
 
 
 async def test_listen_endpoint_rejects_nonexistent_call(monkeypatch, mock_websocket, test_user):
-    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context()))
 
     await listen_to_call(mock_websocket, call_id=uuid4())
 
@@ -108,7 +106,7 @@ async def test_listen_endpoint_rejects_nonexistent_call(monkeypatch, mock_websoc
 
 async def test_listen_endpoint_rejects_non_processing_call(monkeypatch, mock_websocket, test_user, create_call):
     call = await create_call(status=CallStatusEnum.COMPLETED, owner=test_user)
-    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context()))
 
     await listen_to_call(mock_websocket, call_id=call.id)
 
@@ -120,7 +118,7 @@ async def test_listen_endpoint_rejects_non_processing_call(monkeypatch, mock_web
 
 async def test_listen_endpoint_forwards_audio(monkeypatch, mock_websocket, test_user, create_call):
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=test_user)
-    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context()))
     monkeypatch.setattr("src.api.live.accept_websocket_with_protocol", AsyncMock())
 
     audio_channel = f"{LiveConnectionManager.AUDIO_CHANNEL_PREFIX}{call.id}"
@@ -177,7 +175,7 @@ async def test_listen_endpoint_forwards_audio(monkeypatch, mock_websocket, test_
 
 async def test_listen_endpoint_handles_websocket_disconnect(monkeypatch, mock_websocket, test_user, create_call):
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=test_user)
-    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=test_user))
+    monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=test_user.as_auth_context()))
     monkeypatch.setattr("src.api.live.accept_websocket_with_protocol", AsyncMock())
 
     audio_channel = f"{LiveConnectionManager.AUDIO_CHANNEL_PREFIX}{call.id}"
@@ -214,7 +212,7 @@ async def test_websocket_message_loop_breaks_on_non_disconnect_error(mock_websoc
     mock_websocket.receive_json.side_effect = RuntimeError("unexpected")
 
     # Should complete without raising.
-    await _websocket_message_loop(mock_websocket, test_user)
+    await _websocket_message_loop(mock_websocket, test_user.as_auth_context())
 
     # No pong sent since we never got a valid message.
     mock_websocket.send_json.assert_not_awaited()
@@ -237,23 +235,23 @@ async def test_whisper_rejects_unauthenticated(test_client):
 
 
 @pytest.mark.parametrize("role", [WorkspaceRoleEnum.VIEWER, WorkspaceRoleEnum.MEMBER], ids=["viewer", "member"])
-async def test_whisper_rejects_insufficient_role(test_client, create_test_user, create_call, role):
+async def test_whisper_rejects_insufficient_role(test_client, create_test_user, create_call, role, auth_headers_for):
     user = await create_test_user(workspace_role=role)
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=user)
-    headers = {"Authorization": f"Bearer {create_access_token(user.id)}"}
+    headers = auth_headers_for(user)
 
     response = await test_client.post(f"/calls/{call.id}/whisper", json={"text": "Be nice"}, headers=headers)
     assert response.status_code == 403
 
 
-async def test_whisper_rejects_wrong_workspace(test_client, create_test_user, create_call):
+async def test_whisper_rejects_wrong_workspace(test_client, create_test_user, create_call, auth_headers_for):
     owner = await create_test_user()
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=owner)
 
     # Different workspace.
     other_user = await create_test_user()
     assert other_user.workspace_id != owner.workspace_id
-    headers = {"Authorization": f"Bearer {create_access_token(other_user.id)}"}
+    headers = auth_headers_for(other_user)
 
     response = await test_client.post(f"/calls/{call.id}/whisper", json={"text": "Be nice"}, headers=headers)
     assert response.status_code == 404
@@ -310,14 +308,18 @@ async def test_whisper_publishes_to_redis(monkeypatch, test_client, auth_headers
     mock_redis.publish.assert_awaited_once_with(expected_channel, "Offer a discount")
 
 
-async def test_whisper_success_admin_role(monkeypatch, test_client, create_test_user, create_call, db_session):
-    user = await create_test_user()
-    # First user is OWNER, update to ADMIN to explicitly test ADMIN role.
-    user.workspace_role = WorkspaceRoleEnum.ADMIN
-    await db_session.commit()
+async def test_whisper_success_admin_role(
+    monkeypatch,
+    test_client,
+    create_test_user,
+    create_call,
+    db_session,
+    auth_headers_for,
+):
+    user = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN)
 
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=user)
-    headers = {"Authorization": f"Bearer {create_access_token(user.id)}"}
+    headers = auth_headers_for(user)
 
     mock_redis = AsyncMock()
     mock_redis.publish = AsyncMock()
@@ -340,7 +342,7 @@ async def test_subscribe_call_returns_snapshot(db_session, create_call, mock_web
     db_session.add(message)
     await db_session.commit()
 
-    await _handle_subscribe_call(mock_websocket, test_user, {"call_id": str(call.id)})
+    await _handle_subscribe_call(mock_websocket, test_user.as_auth_context(), {"call_id": str(call.id)})
 
     mock_websocket.send_json.assert_called_once()
     payload = mock_websocket.send_json.call_args[0][0]
@@ -357,7 +359,7 @@ async def test_subscribe_call_wrong_workspace(db_session, create_call, mock_webs
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=other_user)
 
     # test_user's workspace differs from other_user's workspace.
-    await _handle_subscribe_call(mock_websocket, test_user, {"call_id": str(call.id)})
+    await _handle_subscribe_call(mock_websocket, test_user.as_auth_context(), {"call_id": str(call.id)})
 
     payload = mock_websocket.send_json.call_args[0][0]
     assert payload["type"] == "call_snapshot"
@@ -366,7 +368,7 @@ async def test_subscribe_call_wrong_workspace(db_session, create_call, mock_webs
 
 
 async def test_subscribe_call_not_found(mock_websocket, test_user):
-    await _handle_subscribe_call(mock_websocket, test_user, {"call_id": str(uuid4())})
+    await _handle_subscribe_call(mock_websocket, test_user.as_auth_context(), {"call_id": str(uuid4())})
 
     payload = mock_websocket.send_json.call_args[0][0]
     assert payload["type"] == "call_snapshot"
@@ -375,7 +377,7 @@ async def test_subscribe_call_not_found(mock_websocket, test_user):
 
 
 async def test_subscribe_call_invalid_uuid(mock_websocket, test_user):
-    await _handle_subscribe_call(mock_websocket, test_user, {"call_id": "not-a-uuid"})
+    await _handle_subscribe_call(mock_websocket, test_user.as_auth_context(), {"call_id": "not-a-uuid"})
 
     payload = mock_websocket.send_json.call_args[0][0]
     assert payload["type"] == "call_snapshot"
@@ -391,7 +393,7 @@ async def test_websocket_message_loop_handles_subscribe_call(db_session, create_
     ]
 
     with pytest.raises(WebSocketDisconnect):
-        await _websocket_message_loop(mock_websocket, test_user)
+        await _websocket_message_loop(mock_websocket, test_user.as_auth_context())
 
     # Should have sent a call_snapshot response.
     mock_websocket.send_json.assert_called_once()

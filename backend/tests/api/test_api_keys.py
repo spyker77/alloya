@@ -176,7 +176,7 @@ async def test_auth_with_api_key(test_client, db_session, redis_client, test_use
 
     assert response.status_code == 200
     data = response.json()
-    assert data["email"] == test_user.email
+    assert data["email"] == test_user.user.email
 
 
 async def test_auth_with_invalid_api_key(test_client):

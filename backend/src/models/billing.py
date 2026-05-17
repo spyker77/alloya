@@ -97,7 +97,7 @@ class Subscription(AbstractBase):
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="subscription", lazy="raise")
     plan: Mapped["BillingPlan"] = relationship("BillingPlan", back_populates="subscriptions", lazy="raise")
     payments: Mapped[list["Payment"]] = relationship(
-        "Payment", back_populates="subscription", cascade="all, delete-orphan", lazy="raise"
+        "Payment", back_populates="subscription", cascade="save-update, merge", passive_deletes="all", lazy="raise"
     )
 
 

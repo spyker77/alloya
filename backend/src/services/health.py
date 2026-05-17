@@ -74,7 +74,7 @@ class HealthService:
             status = "ok"
 
         return HealthResponse(
-            status=status,  # type: ignore[arg-type]
+            status=status,
             accepting_requests=gating_ok,
             checks={
                 "database": CheckResult(ok=db_ok, gating=True),

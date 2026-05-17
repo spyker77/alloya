@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from src.dependencies import PhoneNumberSvc, WorkspaceAdmin, WorkspaceMember, WorkspaceUser
+from src.dependencies import PhoneNumberSvc, WorkspaceAdmin, WorkspaceMember
 from src.schemas.phone_number import (
     BalanceRunwayResponse,
     ByocForwardingCreate,
@@ -32,7 +32,7 @@ router = APIRouter(prefix="/phone-numbers", tags=["phone-numbers"])
 
 @router.get("/rental/catalog")
 async def rental_catalog(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
     country_code: str = Query("RU", min_length=2, max_length=2),
 ) -> RentalCatalogResponse:
@@ -60,7 +60,7 @@ async def rental_catalog(
 
 @router.get("/rental/regions")
 async def rental_regions(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
     country_code: str = Query(..., min_length=2, max_length=2),
     category_name: str = Query(..., min_length=1, max_length=64),
@@ -86,7 +86,7 @@ async def rental_regions(
 @router.post("/rental", status_code=status.HTTP_201_CREATED)
 async def rent_phone_number(
     data: PhoneNumberRentalRequest,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
 ) -> PhoneNumberResponse:
     """
@@ -95,7 +95,7 @@ async def rent_phone_number(
     оплата только с баланса. При недостатке средств возвращается 402.
     """
     try:
-        phone = await phone_service.rent_phone_number(data, user.workspace_id)
+        phone = await phone_service.rent_phone_number(data, ws.workspace_id)
     except PermissionError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except InsufficientBalanceError as e:
@@ -116,11 +116,9 @@ async def rent_phone_number(
 
 
 @router.get("/balance-runway")
-async def balance_runway(
-    user: WorkspaceUser,
-) -> BalanceRunwayResponse:
+async def balance_runway(ws: WorkspaceMember) -> BalanceRunwayResponse:
     """Возвращает текущий баланс, ежемесячный расход на номера и оценочный остаток ресурса."""
-    runway = await compute_balance_runway(user.workspace_id)
+    runway = await compute_balance_runway(ws.workspace_id)
     return BalanceRunwayResponse(
         balance_minor=runway.balance_minor,
         monthly_burn_minor=runway.monthly_burn_minor,
@@ -132,7 +130,7 @@ async def balance_runway(
 @router.post("/byoc/forwarding", status_code=status.HTTP_201_CREATED)
 async def attach_byoc_forwarding(
     data: ByocForwardingCreate,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
 ) -> PhoneNumberResponse:
     """
@@ -145,7 +143,7 @@ async def attach_byoc_forwarding(
     баланса; при недостатке средств — 402.
     """
     try:
-        phone = await phone_service.attach_byoc_forwarding(data, user.workspace_id)
+        phone = await phone_service.attach_byoc_forwarding(data, ws.workspace_id)
     except PermissionError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except InsufficientBalanceError as e:
@@ -168,7 +166,7 @@ async def attach_byoc_forwarding(
 @router.post("/byoc/sip", status_code=status.HTTP_201_CREATED)
 async def attach_byoc_sip(
     data: ByocSipCreate,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
 ) -> PhoneNumberResponse:
     """
@@ -183,14 +181,14 @@ async def attach_byoc_sip(
             detail=f"Номер телефона {data.phone_number} уже зарегистрирован",
         )
 
-    phone = await phone_service.attach_byoc_sip(data, user.workspace_id)
+    phone = await phone_service.attach_byoc_sip(data, ws.workspace_id)
     return phone
 
 
 @router.post("/{phone_number_id}/retry")
 async def retry_byoc_sip(
     phone_number_id: UUID,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
 ) -> PhoneNumberResponse:
     """
@@ -200,7 +198,7 @@ async def retry_byoc_sip(
     регистрация автоматически снимается до новой попытки. Результат —
     обновлённая запись со статусом ``active`` или ``failed``.
     """
-    phone = await phone_service.retry_attach_byoc_sip(phone_number_id, user.workspace_id)
+    phone = await phone_service.retry_attach_byoc_sip(phone_number_id, ws.workspace_id)
     if phone is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -213,7 +211,7 @@ async def retry_byoc_sip(
 async def rotate_sip_password(
     phone_number_id: UUID,
     data: SipPasswordRotate,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
 ) -> PhoneNumberResponse:
     """
@@ -221,7 +219,7 @@ async def rotate_sip_password(
     значением. Используется при ротации учётных данных у оператора —
     избавляет клиента от удаления и повторного создания номера.
     """
-    phone = await phone_service.rotate_sip_password(phone_number_id, user.workspace_id, data.sip_password)
+    phone = await phone_service.rotate_sip_password(phone_number_id, ws.workspace_id, data.sip_password)
     if phone is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -233,7 +231,7 @@ async def rotate_sip_password(
 @router.post("/{phone_number_id}/test")
 async def test_phone_number(
     phone_number_id: UUID,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
 ) -> SipTestResultSchema:
     """
@@ -242,7 +240,7 @@ async def test_phone_number(
     в ``last_test_result``, чтобы интерфейс мог показать причину сбоя без
     повторного запроса.
     """
-    result = await phone_service.test_byoc_sip(phone_number_id, user.workspace_id)
+    result = await phone_service.test_byoc_sip(phone_number_id, ws.workspace_id)
     if result is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -257,24 +255,24 @@ async def test_phone_number(
 
 @router.get("")
 async def list_phone_numbers(
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
 ) -> PhoneNumberListResponse:
     """Возвращает постраничный список номеров рабочего пространства с их привязками к ассистентам и статусами."""
-    items, total = await phone_service.list_phone_numbers(user.workspace_id, page, page_size)
+    items, total = await phone_service.list_phone_numbers(ws.workspace_id, page, page_size)
     return PhoneNumberListResponse(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.get("/{phone_number_id}")
 async def get_phone_number(
     phone_number_id: UUID,
-    user: WorkspaceUser,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
 ) -> PhoneNumberResponse:
     """Возвращает метаданные одного номера: дружественное имя, ассистент, возможности (голос, SMS), статус."""
-    phone = await phone_service.get_phone_number_by_id(phone_number_id, user.workspace_id)
+    phone = await phone_service.get_phone_number_by_id(phone_number_id, ws.workspace_id)
     if not phone:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Номер телефона не найден")
     return phone
@@ -284,13 +282,13 @@ async def get_phone_number(
 async def update_phone_number(
     phone_number_id: UUID,
     data: PhoneNumberUpdate,
-    user: WorkspaceMember,
+    ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
 ) -> PhoneNumberResponse:
     """Меняет привязку номера к ассистенту, дружественное имя или возможности.
     Сам номер не редактируется (создайте новый); жизненный цикл (active/released)
     управляется через ``DELETE`` и ``POST /test``."""
-    phone = await phone_service.update_phone_number(phone_number_id, data, user.workspace_id)
+    phone = await phone_service.update_phone_number(phone_number_id, data, ws.workspace_id)
     if not phone:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Номер телефона не найден")
     return phone
@@ -299,11 +297,11 @@ async def update_phone_number(
 @router.delete("/{phone_number_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_phone_number(
     phone_number_id: UUID,
-    user: WorkspaceAdmin,
+    ws: WorkspaceAdmin,
     phone_service: PhoneNumberSvc,
-):
+) -> None:
     """Освобождает номер (для BYOC SIP — отключает транк у провайдера) и удаляет локальную запись.
     Приём входящих звонков прекращается немедленно; исторические звонки сохраняются."""
-    deleted = await phone_service.delete_phone_number(phone_number_id, user.workspace_id)
+    deleted = await phone_service.delete_phone_number(phone_number_id, ws.workspace_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Номер телефона не найден")

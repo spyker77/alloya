@@ -154,7 +154,7 @@ class PhoneNumberResponse(BaseModel):
     sip_register_required: bool | None
     sip_outbound_proxy: str | None
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def is_active(self) -> bool:
         return self.status == PhoneNumberStatusEnum.ACTIVE
