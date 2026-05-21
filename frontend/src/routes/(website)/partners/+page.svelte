@@ -8,6 +8,7 @@
 	import { buildFaqJsonLd } from '$lib/seo';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
+	import Section from '$lib/components/website/Section.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import PartnerTrackCards from '$lib/components/website/PartnerTrackCards.svelte';
@@ -57,7 +58,8 @@
 		serviceType: 'Affiliate / Reseller Program',
 		provider: {
 			'@type': 'Organization',
-			name: LEGAL.ENTITY_NAME,
+			name: BRAND.NAME_RU,
+			legalName: LEGAL.ENTITY_NAME,
 			url: page.url.origin,
 			founder: [
 				{
@@ -104,16 +106,16 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      TIERS
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="pb-20 sm:pb-28 lg:pb-32">
+<Section pad="bottom">
 	<div class="website-container">
 		<PartnerTrackCards />
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      HOW IT WORKS
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_partners_howitworks_title()}{/snippet}
@@ -122,12 +124,12 @@
 			<ScrollSteps {steps} layout="three" />
 		</div>
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      EARNINGS PROJECTOR
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_partners_projector_title()}{/snippet}
@@ -138,7 +140,7 @@
 			{m.website_partners_projector_footnote()}
 		</p>
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      FAQ

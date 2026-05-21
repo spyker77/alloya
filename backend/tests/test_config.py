@@ -28,8 +28,7 @@ def test_url_derivation_strips_trailing_slash():
 
 def test_defaults_are_ru_shaped():
     cfg = _config()
-    assert cfg.LEGAL_ENTITY_NAME == "ООО «Аллоя»"
-    assert cfg.LEGAL_ENTITY_NAME_LATIN == "OOO Alloya"
-    assert cfg.LEGAL_ENTITY_ADDRESS == "Санкт-Петербург"
+    assert cfg.PUBLIC_LEGAL_ENTITY_NAME == "аллоя"
+    assert cfg.PUBLIC_LEGAL_ENTITY_NAME_LATIN == "Alloya"
     assert cfg.EMAIL_DOMAIN == "alloya.ru"
     assert cfg.EMAIL_HELLO == "hello@alloya.ru"

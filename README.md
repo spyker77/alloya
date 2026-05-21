@@ -286,8 +286,8 @@ make money on; the number is a pass-through enabler.
    smaller customers and individual proprietors. Tokenised for auto-reload.
 
 **Dual-bank failover for wire rails.** `CONFIG.PRIMARY_WIRE_PROVIDER`
-(env var, `TBANK_BUSINESS` | `TOCHKA_BUSINESS`) picks which bank new
-invoices are issued through. When one bank suspends or its API breaks
+(env var, defaults to `TOCHKA_BUSINESS`; `TBANK_BUSINESS` is the failover)
+picks which bank new invoices are issued through. When one bank suspends or its API breaks
 operationally, ops flips the env, redeploys, and new invoices go through
 the other. In-flight PENDING invoices keep being reconciled against the
 bank they were issued from — `Payment.payment_provider` is per-row, so a

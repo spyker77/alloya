@@ -174,28 +174,40 @@ const FAQ_ENTRY = {
 	}
 } as const;
 
+export type FaqKey = keyof typeof FAQ_ENTRY;
+
 export function faqEntryMessages(key: string) {
-	return FAQ_ENTRY[key as keyof typeof FAQ_ENTRY];
+	return FAQ_ENTRY[key as FaqKey];
 }
 
-export const FAQ_KEYS_ORDERED = [
+export const PRICING_FAQ_KEYS = [
 	'trial',
-	'setup',
-	'scripts',
-	'numbers',
 	'calls',
 	'metering',
+	'numbers',
+	'numbersuspension',
 	'paymentmethods',
 	'legalentity',
-	'numbersuspension',
-	'cancel',
-	'privacy',
-	'operatorlicense',
+	'cancel'
+] as const satisfies readonly FaqKey[];
+
+export const PLATFORM_FAQ_KEYS = [
+	'setup',
+	'scripts',
 	'mistakes',
-	'aidetection',
 	'transfer',
-	'integrations'
-] as const;
+	'aidetection',
+	'integrations',
+	'privacy',
+	'operatorlicense'
+] as const satisfies readonly FaqKey[];
+
+export function faqItems(keys: readonly FaqKey[]) {
+	return keys.map((key) => {
+		const e = faqEntryMessages(key);
+		return { q: () => e?.q() ?? '', a: () => e?.a() ?? '' };
+	});
+}
 
 // ─── Lifecycle steps ─────────────────────────────────────────────────
 

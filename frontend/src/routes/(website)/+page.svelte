@@ -15,6 +15,7 @@
 		Gift
 	} from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
+	import Section from '$lib/components/website/Section.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
 	import ComparisonSection from '$lib/components/website/ComparisonSection.svelte';
@@ -81,17 +82,17 @@
 	items={[
 		{ icon: Server, label: m.website_trust_ruhosted(), delay: '0.5s' },
 		{ icon: Shield, label: m.website_trust_152fz(), delay: '1s' },
-		{ icon: Timer, label: m.website_trust_latency(), iconClass: 'text-accent/70', delay: '1.5s' },
-		{ icon: Gift, label: m.website_trust_zerosetup(), delay: '2s' }
+		{ icon: Timer, label: m.website_trust_latency(), delay: '1.5s' },
+		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70', delay: '2s' }
 	]}
 />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      DIFFERENTIATORS — What makes us different (with quantified stats)
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section
-	aria-label={m.website_sections_keydifferentiators()}
-	class="py-20 [contain-intrinsic-size:auto_800px] [content-visibility:auto] sm:py-28 lg:py-32"
+<Section
+	ariaLabel={m.website_sections_keydifferentiators()}
+	class="[contain-intrinsic-size:auto_800px] [content-visibility:auto]"
 >
 	<div class="website-container">
 		<SectionHeading>
@@ -131,7 +132,7 @@
 			/>
 		</div>
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      VS LEGACY — Objection-handling against bad IVR memories

@@ -6,7 +6,9 @@
 	import { cn } from '$lib/utils';
 	import { ArrowRight, CircleCheck, Shield, Server, Timer, Gift } from 'lucide-svelte';
 	import { LEGAL } from '$lib/legal';
+	import { BRAND } from '$lib/identity';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
+	import Section from '$lib/components/website/Section.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import IndustryStatBar from '$lib/components/website/IndustryStatBar.svelte';
 	import VoiceOrb from '$lib/components/website/VoiceOrb.svelte';
@@ -17,6 +19,7 @@
 	import RoleGrid from '$lib/components/website/RoleGrid.svelte';
 	import TagBadge from '$lib/components/website/TagBadge.svelte';
 	import HeroSection from '$lib/components/website/HeroSection.svelte';
+	import HeroHeading from '$lib/components/website/HeroHeading.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import { ASSISTANT_ROLES, getRoleBySlug } from '$lib/data/assistant-roles';
 	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
@@ -66,7 +69,8 @@
 		category: msgs?.navLabel() ?? vertical.slug,
 		provider: {
 			'@type': 'Organization',
-			name: LEGAL.ENTITY_NAME,
+			name: BRAND.NAME_RU,
+			legalName: LEGAL.ENTITY_NAME,
 			url: page.url.origin
 		},
 		areaServed: ['RU'],
@@ -115,15 +119,7 @@
 	<!-- Industry badge -->
 	<TagBadge icon={vertical.icon} label={msgs?.heroBadge() ?? ''} class="mx-auto mb-6" />
 
-	<!-- Headline -->
-	<h1 class="text-foreground text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">
-		{msgs?.heroTitle()}
-	</h1>
-
-	<!-- Subtitle -->
-	<p class="text-muted-foreground mx-auto mt-4 max-w-2xl text-lg sm:text-xl">
-		{msgs?.heroSubtitle()}
-	</p>
+	<HeroHeading title={msgs?.heroTitle() ?? ''} subtitle={msgs?.heroSubtitle() ?? ''} />
 
 	<!-- LiveDemoCall -->
 	<div class="mx-auto mt-8 max-w-2xl">
@@ -139,8 +135,8 @@
 	items={[
 		{ icon: Shield, label: m.website_trust_152fz() },
 		{ icon: Server, label: m.website_trust_ruhosted(), delay: '0.5s' },
-		{ icon: Timer, label: m.website_trust_latency(), iconClass: 'text-accent/70', delay: '1s' },
-		{ icon: Gift, label: m.website_trust_zerosetup(), delay: '1.5s' }
+		{ icon: Timer, label: m.website_trust_latency(), delay: '1s' },
+		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70', delay: '1.5s' }
 	]}
 />
 
@@ -148,7 +144,7 @@
      2. INDUSTRY STATISTICS BAR
      ═══════════════════════════════════════════════════════════════════════════ -->
 {#if msgs}
-	<section aria-label={m.website_sections_verticalstats()} class="py-20 sm:py-28 lg:py-32">
+	<Section ariaLabel={m.website_sections_verticalstats()}>
 		<div class="website-container">
 			<IndustryStatBar
 				stats={msgs.stats.map((s) => ({ value: s.value(), label: s.label() }))}
@@ -156,14 +152,14 @@
 				class="mx-auto max-w-3xl"
 			/>
 		</div>
-	</section>
+	</Section>
 {/if}
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      3. USE CASES — Alternating layout
      ═══════════════════════════════════════════════════════════════════════════ -->
 {#if msgs}
-	<section aria-label={m.website_sections_verticalusecases()} class="py-20 sm:py-28 lg:py-32">
+	<Section ariaLabel={m.website_sections_verticalusecases()}>
 		<div class="website-container">
 			<SectionHeading>
 				{#snippet title()}{msgs.usecasesTitle()}{/snippet}
@@ -216,14 +212,14 @@
 				{/each}
 			</div>
 		</div>
-	</section>
+	</Section>
 {/if}
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      4. RELATED ROLES GRID
      ═══════════════════════════════════════════════════════════════════════════ -->
 {#if msgs}
-	<section aria-label={m.website_sections_verticalroles()} class="py-20 sm:py-28 lg:py-32">
+	<Section ariaLabel={m.website_sections_verticalroles()}>
 		<div class="website-container">
 			<SectionHeading>
 				{#snippet title()}{msgs.rolesTitle()}{/snippet}
@@ -231,13 +227,13 @@
 
 			<RoleGrid roles={relevantRoles} />
 		</div>
-	</section>
+	</Section>
 {/if}
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      5. CROSS-SELL OTHER VERTICALS
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section aria-label={m.website_sections_verticalcrosssell()} class="py-20 sm:py-28 lg:py-32">
+<Section ariaLabel={m.website_sections_verticalcrosssell()}>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_verticals_crosssell_title()}{/snippet}
@@ -272,7 +268,7 @@
 			{/each}
 		</div>
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      6. BOTTOM CTA

@@ -89,13 +89,13 @@
 					href={localizeHref('/contacts')}
 					class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
 				>
-					{m.website_contacts_title()}
+					{m.website_nav_contacts()}
 				</a>
 				<a
 					href={localizeHref('/partners')}
 					class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
 				>
-					{m.website_partners_title()}
+					{m.website_nav_partners()}
 				</a>
 				<a
 					href={localizeHref('/partner-agreement')}

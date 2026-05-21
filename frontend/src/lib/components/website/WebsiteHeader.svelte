@@ -147,7 +147,7 @@
 					<Popover.Content
 						side="bottom"
 						sideOffset={8}
-						class="glass border-border shadow-soft-lg z-50 w-[720px] rounded-xl border p-3"
+						class="dropdown-panel glass border-border shadow-soft-lg z-50 w-[720px] rounded-xl border p-3"
 					>
 						<div class="grid grid-cols-3 gap-1">
 							{#each INDUSTRY_VERTICALS as v (v.slug)}
@@ -196,7 +196,7 @@
 					<Popover.Content
 						side="bottom"
 						sideOffset={8}
-						class="glass border-border shadow-soft-lg z-50 w-[720px] rounded-xl border p-3"
+						class="dropdown-panel glass border-border shadow-soft-lg z-50 w-[720px] rounded-xl border p-3"
 					>
 						<div class="grid grid-cols-3 gap-1">
 							{#each ASSISTANT_ROLES as role (role.slug)}

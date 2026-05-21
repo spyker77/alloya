@@ -30,7 +30,7 @@
 	</span>
 {/snippet}
 
-<div class="mt-10 flex flex-col items-center gap-3">
+<div class="flex flex-col items-center gap-3">
 	<div class="grid w-full max-w-2xl grid-cols-[1fr_auto_1fr] items-center gap-3">
 		<div aria-hidden="true"></div>
 		<SegmentedControl

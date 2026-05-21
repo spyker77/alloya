@@ -3,6 +3,7 @@
 	import type { Snippet } from 'svelte';
 	import { cn } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
+	import Section from './Section.svelte';
 
 	interface Props {
 		title: string;
@@ -35,7 +36,7 @@
 	const resolvedSecondaryLabel = $derived(secondaryLabel ?? m.website_pricing_alt_cta_register());
 </script>
 
-<section aria-label={sectionLabel} class={cn('relative overflow-hidden py-20 sm:py-28 lg:py-32', className)}>
+<Section ariaLabel={sectionLabel} class={cn('relative overflow-hidden', className)}>
 	<div class="website-container relative">
 		<div class="glow-border glass shadow-soft-lg mx-auto max-w-2xl rounded-3xl p-8 text-center sm:p-12">
 			<h2
@@ -64,4 +65,4 @@
 			{/if}
 		</div>
 	</div>
-</section>
+</Section>

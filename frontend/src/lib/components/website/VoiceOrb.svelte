@@ -1,7 +1,7 @@
 <!--
   Voice orb: WebGL fragment shader (FBM noise + domain warping) painting a
   primary↔accent blob with a soft outer aura. Used as the brand-ambient
-  layer behind signature heroes (home, vertical landings, auth).
+  layer behind immersive heroes (home, vertical landings, auth).
 
   Pure ambient: a slow-breathing field of FBM noise that evolves over time.
   No pointer tracking — the orb is mood lighting, not interactive UI. Falls
@@ -15,6 +15,7 @@
 	import { onMount } from 'svelte';
 	import { Renderer, Program, Mesh, Triangle, Vec2, Vec3 } from 'ogl';
 	import { cn } from '$lib/utils';
+	import { prefersReducedMotion } from '$lib/motion';
 
 	interface Props {
 		class?: string;
@@ -173,7 +174,7 @@
 	onMount(() => {
 		if (!canvas || !wrapper) return;
 
-		const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const reduceMotion = prefersReducedMotion.current;
 
 		let renderer: Renderer;
 		try {

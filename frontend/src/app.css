@@ -553,17 +553,21 @@
 	/* Easing curves */
 	--ease-spring: cubic-bezier(0.22, 0.61, 0.36, 1);
 
+	/* Motion durations — fast: feedback & hovers; slow: reveals & larger movement */
+	--motion-fast: 0.15s;
+	--motion-slow: 0.3s;
+
 	/* Brand-specific animations */
-	--animate-accordion-down: accordion-down 0.2s ease-out;
-	--animate-accordion-up: accordion-up 0.2s ease-out;
+	--animate-accordion-down: accordion-down var(--motion-slow) ease-out;
+	--animate-accordion-up: accordion-up var(--motion-slow) ease-out;
 	--animate-fade-in: fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 	--animate-slide-up: slide-up 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 	--animate-pulse-glow: pulse-glow 2s ease-in-out infinite;
 	--animate-ringing-pulse: ringing-pulse 1.5s ease-out infinite;
 	--animate-lifecycle-pop: lifecycle-pop 0.4s var(--ease-spring) forwards;
 	--animate-grow-up: grow-up 0.4s ease-out backwards;
-	--animate-faq-slide-down: faq-slide-down 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-	--animate-faq-slide-up: faq-slide-up 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+	--animate-faq-slide-down: faq-slide-down var(--motion-slow) cubic-bezier(0.16, 1, 0.3, 1);
+	--animate-faq-slide-up: faq-slide-up var(--motion-slow) cubic-bezier(0.16, 1, 0.3, 1);
 	--animate-text-reveal-wipe: text-reveal-wipe 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -888,20 +892,40 @@ input[type='number'] {
 /* Lift effect on hover - subtle and elegant */
 .card-interactive {
 	transition:
-		transform 0.2s var(--ease-spring),
-		box-shadow 0.2s ease,
-		border-color 0.2s ease;
+		transform var(--motion-fast) var(--ease-spring),
+		box-shadow var(--motion-fast) ease;
 }
 
 .card-interactive:hover {
 	transform: translateY(-2px);
-	box-shadow:
-		var(--shadow-soft-lg),
-		0 0 0 1px color-mix(in srgb, var(--color-primary) 10%, transparent);
+	box-shadow: var(--shadow-soft-lg);
 }
 
 .card-interactive:active {
 	transform: translateY(0) scale(0.99);
+}
+
+/* Nav dropdown: subtle fade + slide-down on open (translate, not transform, to
+   compose with the popover's positioning transform) */
+@keyframes dropdown-in {
+	from {
+		opacity: 0;
+		translate: 0 -4px;
+	}
+	to {
+		opacity: 1;
+		translate: 0 0;
+	}
+}
+
+.dropdown-panel[data-state='open'] {
+	animation: dropdown-in var(--motion-fast) ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dropdown-panel[data-state='open'] {
+		animation: none;
+	}
 }
 
 /* Clickable row with subtle highlight */

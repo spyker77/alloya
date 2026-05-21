@@ -5,13 +5,13 @@
 	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
-	import { cn } from '$lib/utils';
 	import { CircleCheck } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import RoleGrid from '$lib/components/website/RoleGrid.svelte';
-	import HeroSection from '$lib/components/website/HeroSection.svelte';
+	import Section from '$lib/components/website/Section.svelte';
+	import PageHero from '$lib/components/website/PageHero.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import { ASSISTANT_ROLES, getRoleBySlug } from '$lib/data/assistant-roles';
 	import type { PageData } from './$types';
@@ -46,30 +46,13 @@
 <JsonLd value={breadcrumbJsonLd} />
 
 <!-- Hero -->
-<HeroSection ariaLabel={m.website_sections_rolehero()}>
-	<!-- Role icon -->
-	<div
-		class={cn(
-			'shadow-soft-lg mx-auto flex h-20 w-20 items-center justify-center rounded-2xl text-white',
-			role.colorClass
-		)}
-	>
-		<role.icon class="h-10 w-10" aria-hidden="true" />
-	</div>
-
-	<!-- Title -->
-	<h1 class="text-foreground mt-6 text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">
-		{websiteRoleMessages(role.i18nKey)?.name()}
-	</h1>
-
-	<!-- Tagline -->
-	<p class="text-muted-foreground mx-auto mt-4 max-w-2xl text-lg sm:text-xl">
-		{websiteRoleMessages(role.i18nKey)?.tagline()}
-	</p>
-</HeroSection>
+<PageHero
+	title={websiteRoleMessages(role.i18nKey)?.name() ?? ''}
+	subtitle={websiteRoleMessages(role.i18nKey)?.tagline() ?? ''}
+/>
 
 <!-- Description & Use Cases -->
-<section aria-label={m.website_sections_aboutthisrole()} class="pb-20 sm:pb-28 lg:pb-32">
+<Section pad="bottom" ariaLabel={m.website_sections_aboutthisrole()}>
 	<div class="website-container">
 		<div class="mx-auto max-w-3xl">
 			<div class="glass shadow-soft-lg rounded-3xl p-8 sm:p-12">
@@ -99,10 +82,10 @@
 			</div>
 		</div>
 	</div>
-</section>
+</Section>
 
 <!-- Related Roles -->
-<section aria-label={m.website_sections_relatedroles()} class="py-20 sm:py-28 lg:py-32">
+<Section ariaLabel={m.website_sections_relatedroles()}>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_assistants_relatedroles_title()}{/snippet}
@@ -110,7 +93,7 @@
 
 		<RoleGrid roles={relatedRoles} />
 	</div>
-</section>
+</Section>
 
 <!-- CTA with navigation buttons -->
 <CtaSection

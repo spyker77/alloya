@@ -24,8 +24,8 @@ describe('routes/(website)/contacts/+page.svelte contract', () => {
 	it('renders legal entity fields from LEGAL, not literals', () => {
 		expect(source).toContain('LEGAL.ENTITY_NAME');
 		expect(source).toContain('LEGAL.INN');
-		expect(source).toContain('LEGAL.KPP');
-		expect(source).toContain('LEGAL.OGRN');
+		expect(source).toContain('LEGAL.OGRNIP');
+		expect(source).not.toContain('LEGAL.KPP');
 	});
 
 	it('contains no @alloya.ru string literal (must come from CONTACTS)', () => {

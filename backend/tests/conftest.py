@@ -982,6 +982,7 @@ def tbank_config(monkeypatch):
             "src.infrastructure.payments.tbank_business.CONFIG.TBANK_BUSINESS_WEBHOOK_PASSWORD", webhook_password
         )
         monkeypatch.setattr("src.config.CONFIG.TBANK_BUSINESS_WEBHOOK_PASSWORD", webhook_password)
+        monkeypatch.setattr("src.config.CONFIG.PRIMARY_WIRE_PROVIDER", PaymentProviderEnum.TBANK_BUSINESS)
 
     return _apply
 
@@ -1002,6 +1003,7 @@ def tochka_config(monkeypatch):
         monkeypatch.setattr(f"{base}.TOCHKA_BUSINESS_BIC", bic)
         monkeypatch.setattr(f"{base}.TOCHKA_BUSINESS_MERCHANT_ID", merchant_id)
         monkeypatch.setattr(f"{base}.TOCHKA_BUSINESS_BASE_URL", "https://enter.tochka.com/uapi")
+        monkeypatch.setattr("src.config.CONFIG.PRIMARY_WIRE_PROVIDER", PaymentProviderEnum.TOCHKA_BUSINESS)
 
     return _apply
 

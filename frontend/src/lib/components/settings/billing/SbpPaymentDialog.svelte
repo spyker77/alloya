@@ -53,7 +53,7 @@
 				throwOnError: true
 			});
 			qrPaymentResult = result;
-			// Render QR client-side from the deeplink T-Bank returned
+			// Render QR client-side from the deeplink the wire provider returned
 			qrDataUrl = await QRCode.toDataURL(result.deeplink, {
 				margin: 1,
 				width: 320,

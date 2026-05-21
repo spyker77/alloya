@@ -5,6 +5,7 @@
 	import { formatCost } from '$lib/utils';
 	import { PRICING_TIERS, SLIDER, computeMonthlyMinutes, findBestTier, computeEmployeeCost } from '$lib/data/pricing';
 	import Slider from '$lib/components/ui/slider/slider.svelte';
+	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 
 	interface Props {
@@ -27,7 +28,7 @@
 	const fmtRub = $derived((v: number) => formatCost(v, 'RUB', 0));
 </script>
 
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_pricing_examples_title()}{/snippet}
@@ -140,4 +141,4 @@
 			{m.website_pricing_examples_footer()}
 		</p>
 	</div>
-</section>
+</Section>

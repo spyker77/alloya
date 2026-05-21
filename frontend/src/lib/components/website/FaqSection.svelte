@@ -1,9 +1,9 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { FAQ_KEYS_ORDERED, faqEntryMessages } from '$lib/i18n/lookups-website';
-	import { cn } from '$lib/utils';
+	import { PRICING_FAQ_KEYS, faqItems } from '$lib/i18n/lookups-website';
 	import { Accordion } from 'bits-ui';
 	import { ChevronDown } from 'lucide-svelte';
+	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 
 	interface FaqEntry {
@@ -27,15 +27,10 @@
 		class: className
 	}: Props = $props();
 
-	const defaultItems: readonly FaqEntry[] = FAQ_KEYS_ORDERED.map((key) => {
-		const e = faqEntryMessages(key);
-		return { q: () => e?.q() ?? '', a: () => e?.a() ?? '' };
-	});
-
-	const resolvedItems = $derived(items ?? defaultItems);
+	const resolvedItems = $derived(items ?? faqItems(PRICING_FAQ_KEYS));
 </script>
 
-<section class={cn('py-20 sm:py-28 lg:py-32', className)}>
+<Section class={className}>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{heading}{/snippet}
@@ -69,4 +64,4 @@
 			</Accordion.Root>
 		</div>
 	</div>
-</section>
+</Section>

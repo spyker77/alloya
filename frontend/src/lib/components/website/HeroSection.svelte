@@ -6,7 +6,7 @@
 		/** ARIA label for the <section>. Optional — when omitted, no attribute is emitted. */
 		ariaLabel?: string;
 		/** Vertical-padding tier. `immersive` fills the viewport on xl+ (1280px+). */
-		size?: 'default' | 'signature' | 'immersive';
+		size?: 'default' | 'immersive';
 		/** Inner content max-width. `4xl` for pages with wider blocks (e.g. pricing cards). */
 		maxWidth?: '3xl' | '4xl';
 		/** Optional decoration rendered before content (e.g. `<VoiceOrb>`). When present, the section gains `overflow-hidden`. */
@@ -23,10 +23,6 @@
 		default: {
 			section: 'pb-16 sm:pb-20',
 			container: 'pt-20 sm:pt-32 lg:pt-40'
-		},
-		signature: {
-			section: 'pb-20 sm:pb-28 lg:pb-32',
-			container: 'pt-20 sm:pt-40 lg:pt-52'
 		},
 		immersive: {
 			section: 'pb-20 sm:pb-28 xl:pb-0 xl:flex xl:min-h-screen xl:flex-col xl:justify-center',

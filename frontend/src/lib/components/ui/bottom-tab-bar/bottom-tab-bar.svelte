@@ -2,6 +2,8 @@
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
 	import { onMount, untrack, type Component } from 'svelte';
+	import { fly } from 'svelte/transition';
+	import { prefersReducedMotion, motionMs } from '$lib/motion';
 	import * as m from '$lib/i18n/messages-shared';
 	import type { IconComponent } from '$lib/types';
 
@@ -137,7 +139,11 @@
 >
 	<!-- Sub-menu flyout card -->
 	{#if openChildren}
-		<div class="glass shadow-soft-lg border-border mb-2 max-h-[60vh] overflow-y-auto rounded-xl border p-2" role="menu">
+		<div
+			transition:fly={{ y: 6, duration: prefersReducedMotion.current ? 0 : motionMs('--motion-fast', 150) }}
+			class="glass shadow-soft-lg border-border mb-2 max-h-[60vh] overflow-y-auto rounded-xl border p-2"
+			role="menu"
+		>
 			{#each openChildren as child, ci (child.href ?? `action-${ci}`)}
 				{#if child.href}
 					<a

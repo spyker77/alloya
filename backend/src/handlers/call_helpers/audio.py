@@ -149,7 +149,7 @@ class CallRecorder:
                 "-b:a",
                 AUDIO.MP3_BITRATE,
                 "-metadata",
-                f"comment=AI-generated voice call recorded by {CONFIG.LEGAL_ENTITY_NAME_LATIN}. This audio contains synthetic speech produced by an AI system.",
+                f"comment=AI-generated voice call recorded by {CONFIG.PUBLIC_LEGAL_ENTITY_NAME_LATIN}. This audio contains synthetic speech produced by an AI system.",
                 "-metadata",
                 "artist=аллоя AI Assistant",
                 "-f",

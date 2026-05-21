@@ -15,7 +15,8 @@
 		serviceType: 'AI Voice Assistant SaaS',
 		provider: {
 			'@type': 'Organization',
-			name: LEGAL.ENTITY_NAME,
+			name: BRAND.NAME_RU,
+			legalName: LEGAL.ENTITY_NAME,
 			url: page.url.origin
 		},
 		areaServed: ['RU'],

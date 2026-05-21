@@ -37,9 +37,8 @@ class Config(BaseSettings):
 
     REGION: CountryCodeEnum = Field(default=CountryCodeEnum.RU)
     DEFAULT_CURRENCY: CurrencyEnum = Field(default=CurrencyEnum.RUB)
-    LEGAL_ENTITY_NAME: str = Field(default="ООО «Аллоя»")
-    LEGAL_ENTITY_NAME_LATIN: str = Field(default="OOO Alloya")
-    LEGAL_ENTITY_ADDRESS: str = Field(default="Санкт-Петербург")
+    PUBLIC_LEGAL_ENTITY_NAME: str = Field(default="аллоя")
+    PUBLIC_LEGAL_ENTITY_NAME_LATIN: str = Field(default="Alloya")
     EMAIL_DOMAIN: str = Field(default="alloya.ru")
 
     DATABASE_URL: str = Field(default="postgresql+asyncpg://postgres:postgres@db:5432/alloya")
@@ -89,7 +88,7 @@ class Config(BaseSettings):
         default="https://enter.tochka.com/doc/openapi/static/keys/public"
     )
 
-    PRIMARY_WIRE_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.TBANK_BUSINESS)
+    PRIMARY_WIRE_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.TOCHKA_BUSINESS)
 
     DADATA_API_KEY: str = Field(default="")
 

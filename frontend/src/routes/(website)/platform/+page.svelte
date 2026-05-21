@@ -11,20 +11,37 @@
 		ShieldCheck
 	} from 'lucide-svelte';
 	import { localizeHref } from '$lib/i18n/runtime';
+	import { PLATFORM_FAQ_KEYS, faqItems, faqEntryMessages } from '$lib/i18n/lookups-website';
+	import { buildFaqJsonLd } from '$lib/seo';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
+	import Section from '$lib/components/website/Section.svelte';
 	import PlatformFeature from '$lib/components/website/PlatformFeature.svelte';
+	import FaqSection from '$lib/components/website/FaqSection.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
+	import JsonLd from '$lib/components/website/JsonLd.svelte';
+
+	const platformFaqItems = faqItems(PLATFORM_FAQ_KEYS);
+	const platformFaqJsonLd = $derived(
+		buildFaqJsonLd(
+			PLATFORM_FAQ_KEYS.map((key) => {
+				const e = faqEntryMessages(key);
+				return { question: e?.q() ?? '', answer: e?.a() ?? '' };
+			})
+		)
+	);
 </script>
 
 <PageMeta title={m.website_platform_meta_title()} description={m.website_platform_meta_description()} />
+
+<JsonLd value={platformFaqJsonLd} />
 
 <PageHero title={m.website_platform_hero_title()} subtitle={m.website_platform_hero_subtitle()} />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      FEATURES — Alternating layout
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container space-y-20 sm:space-y-28 lg:space-y-32">
 		<!-- Voice Agents -->
 		<PlatformFeature
@@ -150,7 +167,17 @@
 			imageAlt={m.website_platform_integrations_imagealt()}
 		/>
 	</div>
-</section>
+</Section>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     FAQ — product capabilities + legal/compliance
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<FaqSection
+	heading={m.website_platform_faq_title()}
+	subheading={m.website_platform_faq_subtitle()}
+	items={platformFaqItems}
+	idPrefix="platform-faq"
+/>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      BOTTOM CTA

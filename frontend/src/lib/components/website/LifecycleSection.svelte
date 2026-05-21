@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
 	import { UserPlus, Rocket, Activity, TrendingUp } from 'lucide-svelte';
+	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 	import ScrollSteps from './ScrollSteps.svelte';
 
@@ -32,7 +33,7 @@
 	];
 </script>
 
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_lifecycle_title()}{/snippet}
@@ -40,4 +41,4 @@
 		</SectionHeading>
 		<ScrollSteps {steps} layout="four" />
 	</div>
-</section>
+</Section>

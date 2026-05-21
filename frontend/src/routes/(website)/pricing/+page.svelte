@@ -14,12 +14,13 @@
 		Landmark,
 		Zap
 	} from 'lucide-svelte';
-	import { FAQ_KEYS_ORDERED, faqEntryMessages, pricingTierMessages } from '$lib/i18n/lookups-website';
+	import { PRICING_FAQ_KEYS, faqEntryMessages, pricingTierMessages } from '$lib/i18n/lookups-website';
 	import { PRICING_TIERS } from '$lib/data/pricing';
 	import { REGION } from '$lib/region';
 	import { BRAND } from '$lib/identity';
 	import { buildFaqJsonLd } from '$lib/seo';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
+	import Section from '$lib/components/website/Section.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
 	import FaqSection from '$lib/components/website/FaqSection.svelte';
@@ -27,12 +28,12 @@
 	import PricingTierCards from '$lib/components/website/PricingTierCards.svelte';
 	import RoiCalculator from '$lib/components/website/RoiCalculator.svelte';
 	import ScrollSteps from '$lib/components/website/ScrollSteps.svelte';
-	import HeroSection from '$lib/components/website/HeroSection.svelte';
+	import PageHero from '$lib/components/website/PageHero.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 
 	const faqJsonLd = $derived(
 		buildFaqJsonLd(
-			FAQ_KEYS_ORDERED.map((key) => {
+			PRICING_FAQ_KEYS.map((key) => {
 				const e = faqEntryMessages(key);
 				return { question: e?.q() ?? '', answer: e?.a() ?? '' };
 			})
@@ -111,21 +112,23 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      PRICING HERO — Tiered pricing with monthly/annual toggle
      ═══════════════════════════════════════════════════════════════════════════ -->
-<HeroSection ariaLabel={m.website_pricing_hero_title()} size="signature" maxWidth="4xl">
-	<h1 class="text-foreground text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl">
-		{m.website_pricing_hero_title()}
-	</h1>
-	<p class="text-foreground mx-auto mt-6 max-w-2xl font-serif text-base italic sm:text-lg">
-		{m.website_pricing_hero_subtitle()}
-	</p>
+<PageHero title={m.website_pricing_hero_title()} subtitle={m.website_pricing_hero_subtitle()} />
 
-	<PricingTierCards {isAnnual} ontoggle={(v) => (isAnnual = v)} />
-</HeroSection>
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     PRICING TIERS — monthly/annual toggle + tier cards
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<Section pad="bottom">
+	<div class="website-container">
+		<div class="mx-auto max-w-4xl">
+			<PricingTierCards {isAnnual} ontoggle={(v) => (isAnnual = v)} />
+		</div>
+	</div>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      WHAT'S INCLUDED — 6 FeatureCards
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_pricing_included_title()}{/snippet}
@@ -177,7 +180,7 @@
 			/>
 		</div>
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      ROI SAVINGS CALCULATOR
@@ -187,19 +190,19 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      HOW IT WORKS — 3 Steps
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_pricing_howitworks_title()}{/snippet}
 		</SectionHeading>
 		<ScrollSteps {steps} layout="three" />
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      PAYMENT RAILS — Card vs wire transfer for Russian legal entities
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_pricing_rails_title()}{/snippet}
@@ -234,7 +237,7 @@
 				</ul>
 			</div>
 
-			<!-- SBP B2B (instant QR) rail. T-Bank webhook fires on PAID/CANCELLED/EXPIRED in seconds. -->
+			<!-- SBP B2B (instant QR) rail. Wire-provider webhook fires on PAID/CANCELLED/EXPIRED in seconds. -->
 			<div class="bg-card/50 shadow-soft rounded-2xl p-6 backdrop-blur-sm sm:p-8">
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
@@ -289,7 +292,7 @@
 			</div>
 		</div>
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      FAQ

@@ -26,7 +26,8 @@
 	const orgJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'Organization',
-		name: LEGAL.ENTITY_NAME,
+		name: BRAND.NAME_RU,
+		legalName: LEGAL.ENTITY_NAME,
 		url: page.url.origin,
 		sameAs: [CONTACTS.LINKEDIN_URL, CONTACTS.TELEGRAM_BOT_URL],
 		contactPoint: {

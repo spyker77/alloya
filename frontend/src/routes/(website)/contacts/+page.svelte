@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import * as m from '$lib/i18n/messages-website';
-	import { Mail, MapPin, Building2, Hash, KeyRound, BadgeCheck, Send, CircleCheck } from 'lucide-svelte';
+	import { Mail, Building2, Hash, BadgeCheck, Send, CircleCheck } from 'lucide-svelte';
 	import TelegramIcon from '$lib/components/icons/TelegramIcon.svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
+	import Section from '$lib/components/website/Section.svelte';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
@@ -64,9 +65,9 @@
 
 <PageMeta title={m.website_contacts_meta_title()} description={m.website_contacts_meta_description()} />
 
-<PageHero title={m.website_contacts_title()} subtitle={m.website_contacts_subtitle()} />
+<PageHero title={m.website_contacts_hero_title()} subtitle={m.website_contacts_subtitle()} />
 
-<section class="pb-20 sm:pb-28 lg:pb-32">
+<Section pad="bottom">
 	<div class="website-container max-w-5xl">
 		<!-- Two-column layout -->
 		<div class="grid gap-10 md:grid-cols-2 lg:gap-16">
@@ -104,11 +105,6 @@
 							<TelegramIcon class="text-primary h-5 w-5 shrink-0" />
 							<span>{m.website_contacts_telegram_cto_label()}</span>
 						</a>
-
-						<div class="text-muted-foreground flex items-start gap-3">
-							<MapPin class="text-primary mt-0.5 h-5 w-5 shrink-0" />
-							<span>{LEGAL.ADDRESS}</span>
-						</div>
 					</div>
 				</div>
 
@@ -119,7 +115,7 @@
 					<div class="space-y-4">
 						<div class="text-muted-foreground flex items-center gap-3">
 							<Building2 class="text-primary h-5 w-5 shrink-0" />
-							<span class="text-foreground font-medium">{LEGAL.ENTITY_NAME}</span>
+							<span>{LEGAL.ENTITY_NAME}</span>
 						</div>
 
 						<div class="text-muted-foreground flex items-center gap-3">
@@ -128,13 +124,8 @@
 						</div>
 
 						<div class="text-muted-foreground flex items-center gap-3">
-							<KeyRound class="text-primary h-5 w-5 shrink-0" />
-							<span>{m.website_legal_company_kpp_label()} {LEGAL.KPP}</span>
-						</div>
-
-						<div class="text-muted-foreground flex items-center gap-3">
 							<BadgeCheck class="text-primary h-5 w-5 shrink-0" />
-							<span>{m.website_legal_company_ogrn_label()} {LEGAL.OGRN}</span>
+							<span>{m.website_legal_company_ogrnip_label()} {LEGAL.OGRNIP}</span>
 						</div>
 					</div>
 				</div>
@@ -148,8 +139,6 @@
 						<p class="text-foreground text-lg font-semibold">{m.website_contacts_form_success()}</p>
 					</div>
 				{:else}
-					<h2 class="text-foreground mb-6 text-lg font-semibold">{m.website_contacts_form_title()}</h2>
-
 					<form onsubmit={handleSubmit} class="space-y-5">
 						<div>
 							<label for="contact-name" class="text-foreground mb-1.5 block text-sm font-medium">
@@ -192,20 +181,13 @@
 						</div>
 
 						<div>
-							<div class="mb-1.5 flex items-baseline justify-between gap-2">
-								<label for="contact-message" class="text-foreground block text-sm font-medium">
-									{m.website_contacts_form_message_label()}
-								</label>
-								<span
-									class="text-xs {message.length > MESSAGE_MAX ? 'text-destructive' : 'text-muted-foreground'}"
-									aria-live="polite"
-								>
-									{message.length}/{MESSAGE_MAX}
-								</span>
-							</div>
+							<label for="contact-message" class="text-foreground mb-1.5 block text-sm font-medium">
+								{m.website_contacts_form_message_label()}
+							</label>
 							<Textarea
 								id="contact-message"
 								bind:value={message}
+								class="min-h-[120px] resize-none"
 								placeholder={m.website_contacts_form_message_placeholder()}
 								rows={5}
 								maxlength={MESSAGE_MAX}
@@ -247,4 +229,4 @@
 			</div>
 		</div>
 	</div>
-</section>
+</Section>

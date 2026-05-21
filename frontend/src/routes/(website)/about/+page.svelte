@@ -4,6 +4,7 @@
 	import { MapPin, Shield, Heart, Zap, ShieldCheck } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
+	import Section from '$lib/components/website/Section.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
 	import FounderCard from '$lib/components/website/FounderCard.svelte';
@@ -22,23 +23,20 @@
 <!-- ═══════════════════════════════════════════════════════════════════════════
      MISSION
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="pb-20 sm:pb-28 lg:pb-32">
+<Section pad="bottom">
 	<div class="website-container">
 		<div class="glass shadow-soft-lg mx-auto max-w-3xl rounded-3xl p-8 sm:p-12">
-			<h2 class="text-foreground mb-4 text-2xl font-bold tracking-tight sm:text-3xl">
-				{m.website_about_mission_title()}
-			</h2>
 			<p class="text-muted-foreground text-base leading-relaxed sm:text-lg">
 				{m.website_about_mission_description()}
 			</p>
 		</div>
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      VALUES
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_about_values_title()}{/snippet}
@@ -56,12 +54,12 @@
 			</div>
 		</div>
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      FOUNDERS
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_about_founders_title()}{/snippet}
@@ -86,12 +84,12 @@
 			/>
 		</div>
 	</div>
-</section>
+</Section>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      LOCATION
      ═══════════════════════════════════════════════════════════════════════════ -->
-<section class="py-20 sm:py-28 lg:py-32">
+<Section>
 	<div class="website-container">
 		<div
 			class="glass shadow-soft-lg mx-auto flex max-w-3xl flex-col items-center gap-6 rounded-3xl p-8 text-center sm:p-12"
@@ -113,4 +111,4 @@
 			</div>
 		</div>
 	</div>
-</section>
+</Section>

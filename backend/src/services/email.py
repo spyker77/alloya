@@ -22,8 +22,7 @@ _jinja_env = Environment(loader=FileSystemLoader(_template_dir), autoescape=True
 def _render(template_name: str, context: dict[str, Any]) -> str:
     template = _jinja_env.get_template(template_name)
     return template.render(
-        entity_name=CONFIG.LEGAL_ENTITY_NAME,
-        entity_address=CONFIG.LEGAL_ENTITY_ADDRESS,
+        entity_name=CONFIG.PUBLIC_LEGAL_ENTITY_NAME,
         privacy_url=CONFIG.PRIVACY_URL,
         **context,
     )
@@ -325,7 +324,7 @@ async def send_invoice_issued_email(to_email: str, workspace_name: str, entity_n
     html = (
         f"<p>Здравствуйте!</p>"
         f"<p>Счёт для оплаты подписки выставлен на <b>{entity_label}</b> "
-        f"и отправлен вам из системы Т-Банк Бизнес.</p>"
+        f"и отправлен вам из системы банка-партнёра.</p>"
         f"<ul>"
         f"<li><b>Номер счёта:</b> {invoice_label}</li>"
         f"<li><b>Рабочее пространство:</b> {workspace_label}</li>"
