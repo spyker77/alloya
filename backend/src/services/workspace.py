@@ -16,6 +16,7 @@ from src.models.billing import LegalEntityProfile
 from src.models.user import User
 from src.models.workspace import Workspace, WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
+from src.services.compliance import collect_workspace_storage_keys, purge_workspace_external_data
 from src.utils.legal_forms import LEGAL_FORM_COUNTRY, derive_tax_id_kind
 from src.utils.time_utils import utcnow
 
@@ -54,8 +55,10 @@ class WorkspaceService:
         if not workspace:
             return False
 
+        external_keys = await collect_workspace_storage_keys(self.db, workspace_id)
         await self.db.execute(delete(Workspace).where(Workspace.id == workspace_id))
         await self.db.commit()
+        await purge_workspace_external_data(workspace_id, external_keys)
 
         logger.info(f"Workspace {workspace_id} deleted")
         return True

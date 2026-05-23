@@ -39,9 +39,9 @@ async def init_storage() -> None:
                         if e.response["Error"]["Code"] == "404":
                             await storage.create_bucket(Bucket=bucket)
                             logger.info(f"Storage bucket '{bucket}' created")
-                            await _set_lifecycle_policy(storage, bucket)
                         else:
                             raise
+                    await _set_lifecycle_policy(storage, bucket)
         except RetryError:
             logger.exception(f"Failed to initialize storage bucket '{bucket}'")
 
@@ -53,12 +53,12 @@ async def _set_lifecycle_policy(storage: S3Client, bucket: str):
                 "ID": "DeleteOldRecordings",
                 "Filter": {},
                 "Status": "Enabled",
-                "Expiration": {"Days": CONFIG.STORAGE_RECORDING_EXPIRATION_DAYS},
+                "Expiration": {"Days": CONFIG.RETENTION_CALL_DAYS},
             }
         ]
     }
     await storage.put_bucket_lifecycle_configuration(Bucket=bucket, LifecycleConfiguration=lifecycle_policy)
-    logger.info(f"Lifecycle policy set for bucket '{bucket}': {CONFIG.STORAGE_RECORDING_EXPIRATION_DAYS} days")
+    logger.info(f"Lifecycle policy set for bucket '{bucket}': {CONFIG.RETENTION_CALL_DAYS} days")
 
 
 async def save_file(key: str, data: bytes, content_type: str) -> str:

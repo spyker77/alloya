@@ -663,6 +663,114 @@
         ]
       }
     },
+    "/api/users/me/export": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Export My Data",
+        "description": "Самостоятельный экспорт персональных данных учётной записи (152-ФЗ ст. 14).",
+        "operationId": "export_my_data",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountExportResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/users/me/consents": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Get My Consents",
+        "description": "Текущее состояние согласий пользователя (152-ФЗ ст. 14).",
+        "operationId": "get_my_consents",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentStateResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Update My Consents",
+        "description": "Изменить согласие на маркетинговую рассылку (152-ФЗ ст. 9 — отзыв в любой момент).",
+        "operationId": "update_my_consents",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/workspace": {
       "get": {
         "tags": [
@@ -7011,6 +7119,106 @@
         ],
         "title": "AcceptInviteRequest"
       },
+      "AccountExportResponse": {
+        "properties": {
+          "exported_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Exported At"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/AccountProfile"
+          },
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/MembershipResponse"
+            },
+            "type": "array",
+            "title": "Memberships"
+          },
+          "notification_channels": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationChannelExport"
+            },
+            "type": "array",
+            "title": "Notification Channels"
+          },
+          "processing_info": {
+            "$ref": "#/components/schemas/ProcessingInfo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "exported_at",
+          "profile",
+          "memberships",
+          "notification_channels",
+          "processing_info"
+        ],
+        "title": "AccountExportResponse"
+      },
+      "AccountProfile": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "last_login_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Login At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "id",
+          "name",
+          "is_active",
+          "last_login_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AccountProfile"
+      },
       "AgentRoleEnum": {
         "type": "string",
         "enum": [
@@ -10015,6 +10223,32 @@
         ],
         "title": "CheckoutResponse"
       },
+      "ConsentStateResponse": {
+        "properties": {
+          "marketing_email": {
+            "type": "boolean",
+            "title": "Marketing Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "marketing_email"
+        ],
+        "title": "ConsentStateResponse"
+      },
+      "ConsentUpdate": {
+        "properties": {
+          "marketing_email": {
+            "type": "boolean",
+            "title": "Marketing Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "marketing_email"
+        ],
+        "title": "ConsentUpdate"
+      },
       "ContactMessageCreate": {
         "properties": {
           "fax_number": {
@@ -10057,13 +10291,18 @@
             "maxLength": 5000,
             "minLength": 1,
             "title": "Message"
+          },
+          "pd_consent": {
+            "type": "boolean",
+            "title": "Pd Consent"
           }
         },
         "type": "object",
         "required": [
           "name",
           "email",
-          "message"
+          "message",
+          "pd_consent"
         ],
         "title": "ContactMessageCreate"
       },
@@ -12046,6 +12285,40 @@
         ],
         "title": "NotificationChannelCatalogResponse"
       },
+      "NotificationChannelExport": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/NotificationChannelKindEnum"
+          },
+          "status": {
+            "$ref": "#/components/schemas/NotificationChannelStatusEnum"
+          },
+          "destination": {
+            "type": "string",
+            "title": "Destination"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "status",
+          "destination",
+          "verified_at"
+        ],
+        "title": "NotificationChannelExport"
+      },
       "NotificationChannelKindEnum": {
         "type": "string",
         "enum": [
@@ -12685,6 +12958,55 @@
         "type": "object",
         "title": "PhoneNumberUpdate"
       },
+      "ProcessingInfo": {
+        "properties": {
+          "operator": {
+            "type": "string",
+            "title": "Operator"
+          },
+          "purposes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Purposes"
+          },
+          "legal_basis": {
+            "type": "string",
+            "title": "Legal Basis"
+          },
+          "retention": {
+            "type": "string",
+            "title": "Retention"
+          },
+          "recipients": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recipients"
+          },
+          "cross_border": {
+            "type": "string",
+            "title": "Cross Border"
+          },
+          "policy_url": {
+            "type": "string",
+            "title": "Policy Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operator",
+          "purposes",
+          "legal_basis",
+          "retention",
+          "recipients",
+          "cross_border",
+          "policy_url"
+        ],
+        "title": "ProcessingInfo"
+      },
       "QueueStatus": {
         "properties": {
           "total_calls": {
@@ -12793,12 +13115,22 @@
               }
             ],
             "title": "Invite Code"
+          },
+          "pd_consent": {
+            "type": "boolean",
+            "title": "Pd Consent"
+          },
+          "marketing_consent": {
+            "type": "boolean",
+            "title": "Marketing Consent",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "email",
-          "password"
+          "password",
+          "pd_consent"
         ],
         "title": "RegisterRequest"
       },

@@ -891,9 +891,19 @@ export const settings_confirmrotateapikey = (): string =>
 export const settings_createapikey = (): string => 'Создать API-ключ';
 export const settings_createinvite = (): string => 'Создать приглашение';
 export const settings_createlink = (): string => 'Создать ссылку';
+export const settings_consent_marketing_desc = (): string =>
+	'Новости, обновления и предложения. Можно отключить в любой момент.';
+export const settings_consent_marketing_title = (): string => 'Email-рассылка';
+export const settings_consent_saved = (): string => 'Настройки сохранены';
+export const settings_consent_section_desc = (): string => 'Управляйте согласиями и данными вашей учётной записи.';
+export const settings_consent_section_title = (): string => 'Конфиденциальность';
 export const settings_currentplan = (): string => 'Текущий тариф';
 export const settings_currentplandesc = (): string => 'Ваша подписка и платёжные данные.';
 export const settings_dangerzone = (): string => 'Опасная зона';
+export const settings_dataexport_button = (): string => 'Скачать мои данные';
+export const settings_dataexport_desc = (): string => 'Скачайте копию персональных данных вашей учётной записи.';
+export const settings_dataexport_success = (): string => 'Данные выгружены';
+export const settings_dataexport_title = (): string => 'Ваши данные';
 export const settings_day = (): string => 'день';
 export const settings_deleteaccount = (): string => 'Удалить профиль';
 export const settings_deleteaccountdescription = (): string =>
@@ -1245,7 +1255,7 @@ export const settings_voicecalls = (): string => 'Голосовые звонк�
 export const settings_voicecallshint = (): string => 'Включить обработку голосовых звонков.';
 export const settings_workspace = (): string => 'Рабочее пространство';
 export const settings_workspacedesc = (): string => 'Обновите название вашего рабочего пространства.';
-export const settings_workspacename = (): string => 'Название рабочего пространства';
+export const settings_workspacename = (): string => 'Название';
 export const settings_workspaceupdated = (): string => 'Рабочее пространство успешно обновлено';
 export const settings_year = (): string => 'год';
 export const settings_you = (): string => 'Вы';

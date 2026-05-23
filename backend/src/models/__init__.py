@@ -5,6 +5,7 @@ from .billing import BillingPlan, Invoice, LegalEntityProfile, Payment, PaymentM
 from .call import Call
 from .call_session import CallSession
 from .campaign import Campaign
+from .consent import Consent
 from .cost_event import CostEvent
 from .integration import IntegrationConnection
 from .knowledge_document import KnowledgeDocument
@@ -25,6 +26,7 @@ __all__ = [
     "Call",
     "CallSession",
     "Campaign",
+    "Consent",
     "CostEvent",
     "IntegrationConnection",
     "Invoice",

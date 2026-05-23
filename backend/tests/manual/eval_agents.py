@@ -15,7 +15,9 @@ if _BACKEND_ROOT not in sys.path:
 try:
     from dotenv import load_dotenv
 
-    load_dotenv(Path(_BACKEND_ROOT) / ".env")
+    # The project .env lives at the repo root (one level above backend/), same as
+    # src.config resolves it — backend/.env does not exist.
+    load_dotenv(Path(_BACKEND_ROOT).parent / ".env")
 except ImportError:
     pass
 
@@ -817,8 +819,16 @@ def _print_judge_summary() -> None:
 
 
 def _build_model(provider: str, model_id: str):
-    """OpenAIChatModel for the chosen provider — used to override the agents under
-    test so we can A/B a Russian model against the OpenRouter production baseline."""
+    """Model for the chosen provider — used to override the agents under test so we
+    can A/B a candidate against the OpenRouter production baseline. Google goes
+    through the native GoogleModel (Gemini responseSchema), the rest via the
+    OpenAI-compatible layer."""
+    if provider == "google":
+        from pydantic_ai.models.google import GoogleModel
+        from pydantic_ai.providers.google import GoogleProvider
+
+        return GoogleModel(model_id, provider=GoogleProvider(api_key=CONFIG.GOOGLE_API_KEY))
+
     from pydantic_ai.models.openai import OpenAIChatModel
 
     if provider == "timeweb":
@@ -841,25 +851,30 @@ async def main():
     )
     parser.add_argument(
         "--provider",
-        choices=["openrouter", "timeweb"],
+        choices=["openrouter", "timeweb", "google"],
         default="openrouter",
         help="LLM provider for the agents under test (default: openrouter — the production wiring)",
     )
     parser.add_argument(
         "--model",
         default=None,
-        help="Model id to test. Default: openai/gpt-5.4 via openrouter, yandex/yandexgpt-pro-5.1 via timeweb",
+        help="Model id to test. Default: openai/gpt-5.4 (openrouter), yandex/yandexgpt-pro-5.1 (timeweb), "
+        "gemini-3.5-flash (google)",
     )
     args = parser.parse_args()
 
     if args.provider == "timeweb" and not CONFIG.TIMEWEB_AI_API_KEY:
         print("TIMEWEB_AI_API_KEY not set. Add it to backend/.env")
         sys.exit(1)
+    if args.provider == "google" and not CONFIG.GOOGLE_API_KEY:
+        print("GOOGLE_API_KEY not set. Add it to backend/.env")
+        sys.exit(1)
 
     global _JUDGE_ENABLED
     _JUDGE_ENABLED = args.judge
 
-    default_model = "yandex/yandexgpt-pro-5.1" if args.provider == "timeweb" else f"openai/{DEFAULT_CHAT_MODEL}"
+    _DEFAULT_MODELS = {"timeweb": "yandex/yandexgpt-pro-5.1", "google": "gemini-3.5-flash"}
+    default_model = _DEFAULT_MODELS.get(args.provider, f"openai/{DEFAULT_CHAT_MODEL}")
     model_id = args.model or default_model
     model = _build_model(args.provider, model_id)
     print(f"\n  Agents under test → provider: {args.provider} · model: {model_id}")

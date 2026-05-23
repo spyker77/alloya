@@ -19,6 +19,8 @@
 	import WebsiteHeader from '$lib/components/website/WebsiteHeader.svelte';
 	import WebsiteFooter from '$lib/components/website/WebsiteFooter.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
+	import CookieNotice from '$lib/components/website/CookieNotice.svelte';
+	import YandexMetrika from '$lib/components/website/YandexMetrika.svelte';
 
 	let { children } = $props();
 
@@ -150,4 +152,6 @@
 	</main>
 	<WebsiteFooter />
 	<BottomTabBar items={websiteTabItems} />
+	<CookieNotice />
+	<YandexMetrika />
 </div>

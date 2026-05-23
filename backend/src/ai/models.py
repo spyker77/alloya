@@ -106,6 +106,14 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         input_per_m=6.56,
         output_per_m=6.56,
     ),
+    "gemini-3.5-flash": ModelSpec(
+        id="gemini-3.5-flash",
+        display_name="Gemini 3.5 Flash",
+        provider=ModelProviderEnum.GOOGLE,
+        rpm=500,
+        input_per_m=1.50,
+        output_per_m=9.0,
+    ),
     "text-embedding-3-small": ModelSpec(
         id="text-embedding-3-small",
         display_name="Embedding 3 Small",

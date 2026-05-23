@@ -49,7 +49,7 @@ class Config(BaseSettings):
     STORAGE_ACCESS_KEY: str = Field(default="minioadmin")
     STORAGE_SECRET_KEY: str = Field(default="minioadmin")
     STORAGE_BUCKET: str = Field(default="alloya")
-    STORAGE_RECORDING_EXPIRATION_DAYS: int = Field(default=365)
+    RETENTION_CALL_DAYS: int = Field(default=365)
 
     QDRANT_HOST: str = Field(default="qdrant")
     QDRANT_PORT: int = Field(default=6333)

@@ -1,13 +1,16 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import jwt as pyjwt
 import pytest
+from sqlalchemy import select
 
 from src.config import CONFIG
 from src.enums.common import TokenTypeEnum, WorkspaceRoleEnum
+from src.enums.consent import ConsentSourceEnum, ConsentTypeEnum
 from src.infrastructure.db import db_context
+from src.models.consent import Consent
 from src.models.workspace import WorkspaceInvite
 from src.security.jwt import create_access_token
 from src.services.user import UserService
@@ -16,7 +19,7 @@ from src.utils.time_utils import utcnow
 
 
 async def test_register_success(test_client):
-    user_data = {"email": "new@example.com", "password": "newpassword123"}
+    user_data = {"email": "new@example.com", "password": "newpassword123", "pd_consent": True}
 
     response = await test_client.post("/auth/register", json=user_data)
 
@@ -28,7 +31,7 @@ async def test_register_success(test_client):
 
 
 async def test_register_existing_user(test_client, test_user):
-    user_data = {"email": test_user.user.email, "password": "newpassword123"}
+    user_data = {"email": test_user.user.email, "password": "newpassword123", "pd_consent": True}
 
     response = await test_client.post("/auth/register", json=user_data)
 
@@ -45,7 +48,12 @@ async def test_register_with_valid_invite_code(test_client, create_test_user, db
         created_by_id=owner.user.id,
         role=WorkspaceRoleEnum.MEMBER,
     )
-    user_data = {"email": "invitee@example.com", "password": "newpassword123", "invite_code": invite.code}
+    user_data = {
+        "email": "invitee@example.com",
+        "password": "newpassword123",
+        "invite_code": invite.code,
+        "pd_consent": True,
+    }
 
     response = await test_client.post("/auth/register", json=user_data)
 
@@ -61,6 +69,7 @@ async def test_register_with_invalid_invite_code(test_client, db_session):
         "email": "invitee-invalid@example.com",
         "password": "newpassword123",
         "invite_code": "invalid-code-12345",
+        "pd_consent": True,
     }
 
     response = await test_client.post("/auth/register", json=user_data)
@@ -89,6 +98,7 @@ async def test_register_with_expired_invite_code(test_client, create_test_user, 
         "email": "invitee-expired@example.com",
         "password": "newpassword123",
         "invite_code": "expired-invite-code",
+        "pd_consent": True,
     }
 
     response = await test_client.post("/auth/register", json=user_data)
@@ -115,7 +125,12 @@ async def test_register_with_max_uses_reached_invite(test_client, create_test_us
     db_session.add(invite)
     await db_session.commit()
 
-    user_data = {"email": "invitee-maxed@example.com", "password": "newpassword123", "invite_code": "maxed-invite-code"}
+    user_data = {
+        "email": "invitee-maxed@example.com",
+        "password": "newpassword123",
+        "invite_code": "maxed-invite-code",
+        "pd_consent": True,
+    }
 
     response = await test_client.post("/auth/register", json=user_data)
 
@@ -124,6 +139,57 @@ async def test_register_with_max_uses_reached_invite(test_client, create_test_us
     data = response.json()
     assert data["user"]["email"] == user_data["email"]
     assert data["user"]["memberships"][0]["role"] == WorkspaceRoleEnum.OWNER.value
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"email": "no-consent@example.com", "password": "newpassword123"},  # pd_consent missing
+        {"email": "declined@example.com", "password": "newpassword123", "pd_consent": False},  # explicitly declined
+    ],
+    ids=["missing_pd_consent", "declined_pd_consent"],
+)
+async def test_register_requires_pd_consent(test_client, payload):
+    response = await test_client.post("/auth/register", json=payload)
+
+    assert response.status_code == 422
+
+
+async def test_register_records_consents(test_client):
+    user_data = {"email": "consent-rec@example.com", "password": "newpassword123", "pd_consent": True}
+
+    response = await test_client.post("/auth/register", json=user_data)
+
+    assert response.status_code == 201
+    user_id = UUID(response.json()["user"]["id"])
+
+    async with db_context() as session:
+        rows = (await session.execute(select(Consent).where(Consent.user_id == user_id))).scalars().all()
+
+    by_type = {row.consent_type: row for row in rows}
+    assert by_type[ConsentTypeEnum.PD_PROCESSING].granted is True
+    assert by_type[ConsentTypeEnum.PD_PROCESSING].source == ConsentSourceEnum.REGISTRATION
+    assert by_type[ConsentTypeEnum.MARKETING_EMAIL].granted is False
+
+
+async def test_register_records_marketing_consent_when_opted_in(test_client):
+    user_data = {
+        "email": "marketing-yes@example.com",
+        "password": "newpassword123",
+        "pd_consent": True,
+        "marketing_consent": True,
+    }
+
+    response = await test_client.post("/auth/register", json=user_data)
+
+    assert response.status_code == 201
+    user_id = UUID(response.json()["user"]["id"])
+
+    async with db_context() as session:
+        rows = (await session.execute(select(Consent).where(Consent.user_id == user_id))).scalars().all()
+
+    by_type = {row.consent_type: row.granted for row in rows}
+    assert by_type[ConsentTypeEnum.MARKETING_EMAIL] is True
 
 
 @pytest.mark.parametrize(

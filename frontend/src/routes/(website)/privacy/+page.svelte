@@ -25,7 +25,7 @@
 	// Resolve once — `LegalDocument` doesn't know about lookup tables.
 	const sections = sectionKeys.map((k) => {
 		const s = privacySectionMessages(k);
-		return { title: s?.title ?? (() => k), content: s?.content ?? (() => '') };
+		return { id: k, title: s?.title ?? (() => k), content: s?.content ?? (() => '') };
 	});
 </script>
 

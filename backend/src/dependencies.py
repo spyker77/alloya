@@ -21,6 +21,7 @@ from src.services.call import CallService, get_call_service
 from src.services.call_session import CallSessionService, get_call_session_service
 from src.services.campaign import CampaignService, get_campaign_service
 from src.services.compliance import ComplianceService, get_compliance_service
+from src.services.consent import ConsentService, get_consent_service
 from src.services.health import HealthService, get_health_service
 from src.services.integration import IntegrationService, get_integration_service
 from src.services.invoice import InvoiceService, get_invoice_service
@@ -46,6 +47,7 @@ CallSvc = Annotated[CallService, Depends(get_call_service)]
 CallSessionSvc = Annotated[CallSessionService, Depends(get_call_session_service)]
 CampaignSvc = Annotated[CampaignService, Depends(get_campaign_service)]
 ComplianceSvc = Annotated[ComplianceService, Depends(get_compliance_service)]
+ConsentSvc = Annotated[ConsentService, Depends(get_consent_service)]
 HealthSvc = Annotated[HealthService, Depends(get_health_service)]
 IntegrationSvc = Annotated[IntegrationService, Depends(get_integration_service)]
 InvoiceSvc = Annotated[InvoiceService, Depends(get_invoice_service)]

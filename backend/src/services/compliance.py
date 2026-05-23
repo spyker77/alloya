@@ -7,11 +7,16 @@ from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum
 from src.infrastructure.db import get_db
+from src.infrastructure.qdrant import get_qdrant_client
 from src.infrastructure.storage import delete_file
+from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.campaign import Campaign
+from src.models.knowledge_document import KnowledgeDocument
+from src.schemas.user import ProcessingInfo
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +84,7 @@ class ComplianceService:
         for call in calls:
             messages = [
                 {
-                    "speaker": message.speaker.value if hasattr(message.speaker, "value") else str(message.speaker),
+                    "speaker": message.speaker.value,
                     "content": message.content,
                     "sequence": message.sequence,
                     "created_at": message.created_at.isoformat() if message.created_at else None,
@@ -90,16 +95,16 @@ class ComplianceService:
             export.calls.append(
                 ExportCallRecord(
                     call_id=str(call.id),
-                    direction=call.direction.value if hasattr(call.direction, "value") else str(call.direction),
+                    direction=call.direction.value,
                     called_number=call.called_number,
                     outgoing_number=call.outgoing_number,
-                    status=call.status.value if hasattr(call.status, "value") else str(call.status),
+                    status=call.status.value,
                     started_at=call.started_at.isoformat() if call.started_at else None,
                     ended_at=call.ended_at.isoformat() if call.ended_at else None,
                     duration=call.duration,
                     summary=call.summary,
-                    sentiment=call.sentiment.value if call.sentiment and hasattr(call.sentiment, "value") else None,
-                    outcome=call.outcome.value if call.outcome and hasattr(call.outcome, "value") else None,
+                    sentiment=call.sentiment.value if call.sentiment else None,
+                    outcome=call.outcome.value if call.outcome else None,
                     messages=messages,
                 )
             )
@@ -164,3 +169,108 @@ class ComplianceService:
 
 async def get_compliance_service(db: AsyncSession = Depends(get_db)) -> ComplianceService:
     return ComplianceService(db)
+
+
+@dataclass
+class WorkspaceErasureCounts:
+    recordings_deleted: int = 0
+    documents_deleted: int = 0
+    avatars_deleted: int = 0
+    vectors_dropped: bool = False
+
+
+@dataclass
+class WorkspaceStorageKeys:
+    recording_keys: list[str]
+    document_keys: list[str]
+    avatar_keys: list[str]
+
+
+async def collect_workspace_storage_keys(db: AsyncSession, workspace_id: UUID) -> WorkspaceStorageKeys:
+    recordings = (
+        (
+            await db.execute(
+                select(Call.recording_key).where(Call.workspace_id == workspace_id, Call.recording_key.isnot(None))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    documents = (
+        (
+            await db.execute(
+                select(KnowledgeDocument.storage_key).where(
+                    KnowledgeDocument.workspace_id == workspace_id, KnowledgeDocument.storage_key.isnot(None)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    avatars = (
+        (
+            await db.execute(
+                select(Assistant.avatar_url).where(
+                    Assistant.workspace_id == workspace_id, Assistant.avatar_url.isnot(None)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return WorkspaceStorageKeys(
+        recording_keys=list(recordings),
+        document_keys=list(documents),
+        avatar_keys=[a for a in avatars if a and a.startswith("avatars/")],
+    )
+
+
+async def purge_workspace_external_data(workspace_id: UUID, keys: WorkspaceStorageKeys) -> WorkspaceErasureCounts:
+    counts = WorkspaceErasureCounts()
+
+    collection = f"workspace_{workspace_id}"
+    try:
+        counts.vectors_dropped = bool(await get_qdrant_client().delete_collection(collection_name=collection))
+    except Exception as e:
+        logger.warning(f"Failed to drop Qdrant collection {collection}: {e}")
+
+    for label, key_list in (
+        ("recording", keys.recording_keys),
+        ("document", keys.document_keys),
+        ("avatar", keys.avatar_keys),
+    ):
+        for key in key_list:
+            try:
+                await delete_file(key)
+                if label == "recording":
+                    counts.recordings_deleted += 1
+                elif label == "document":
+                    counts.documents_deleted += 1
+                else:
+                    counts.avatars_deleted += 1
+            except Exception as e:
+                logger.warning(f"Failed to delete {label} {key}: {e}")
+
+    logger.info(
+        f"Workspace external data purge for {workspace_id}: vectors_dropped={counts.vectors_dropped}, "
+        f"{counts.recordings_deleted} recordings, {counts.documents_deleted} documents, {counts.avatars_deleted} avatars"
+    )
+    return counts
+
+
+def build_account_processing_info() -> ProcessingInfo:
+    return ProcessingInfo(
+        operator=CONFIG.PUBLIC_LEGAL_ENTITY_NAME,
+        purposes=[
+            "Предоставление доступа к Сервису и управление учётной записью",
+            "Аутентификация и обеспечение безопасности доступа",
+            "Уведомления о работе Сервиса по выбранным каналам",
+        ],
+        legal_basis="Согласие субъекта и исполнение договора (ст. 6 ч. 1 п. 1 и п. 5 152-ФЗ)",
+        retention="В течение срока существования учётной записи; при удалении аккаунта данные удаляются безвозвратно",
+        recipients=[
+            "Поставщики инфраструктуры и связи на территории РФ (актуальный перечень — в Политике конфиденциальности)",
+        ],
+        cross_border="Персональные данные учётной записи обрабатываются на территории Российской Федерации",
+        policy_url="/privacy",
+    )

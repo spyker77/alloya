@@ -8,6 +8,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { PasswordInput } from '$lib/components/ui/password-input';
 	import { Label } from '$lib/components/ui/label';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Alert } from '$lib/components/ui/alert';
 	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -20,6 +21,8 @@
 	let email = $state('');
 	let password = $state('');
 	let confirmPassword = $state('');
+	let pdConsent = $state(false);
+	let marketingConsent = $state(false);
 
 	// Get invite code from URL query parameter.
 	const inviteCode = $derived(page.url.searchParams.get('invite'));
@@ -31,7 +34,7 @@
 	const register = createResource(
 		async () => {
 			// Register with invite code if present - backend handles workspace join atomically.
-			await auth.register(email, password, name || undefined, inviteCode || undefined);
+			await auth.register(email, password, name || undefined, inviteCode || undefined, pdConsent, marketingConsent);
 			goto('/dashboard');
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
@@ -47,6 +50,12 @@
 
 		if (password.length < 8) {
 			register.setError(m.errors_validationerror());
+			return;
+		}
+
+		if (!pdConsent) {
+			register.setError(m.auth_consent_required());
+			document.getElementById('pd-consent')?.focus();
 			return;
 		}
 
@@ -151,6 +160,32 @@
 					{m.auth_passwordsmismatch_inline()}
 				{/if}
 			</p>
+		</div>
+
+		<div class="space-y-2.5 pt-1">
+			<div class="flex items-start gap-2.5">
+				<Checkbox id="pd-consent" bind:checked={pdConsent} required disabled={register.isLoading} />
+				<Label id="pd-consent-label" for="pd-consent" class="text-muted-foreground text-xs leading-relaxed font-normal">
+					{m.auth_consent_pd_prefix()}
+					<a href="/privacy" target="_blank" rel="noopener" class="text-primary underline underline-offset-2"
+						>{m.auth_consent_privacy()}</a
+					>
+					{m.auth_consent_pd_link_conjunction()}
+					<a href="/terms" target="_blank" rel="noopener" class="text-primary underline underline-offset-2"
+						>{m.auth_consent_terms()}</a
+					>.
+				</Label>
+			</div>
+			<div class="flex items-start gap-2.5">
+				<Checkbox id="marketing-consent" bind:checked={marketingConsent} disabled={register.isLoading} />
+				<Label
+					id="marketing-consent-label"
+					for="marketing-consent"
+					class="text-muted-foreground text-xs leading-relaxed font-normal"
+				>
+					{m.auth_consent_marketing()}
+				</Label>
+			</div>
 		</div>
 	</CardContent>
 

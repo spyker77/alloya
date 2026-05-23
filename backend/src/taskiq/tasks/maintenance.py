@@ -3,12 +3,14 @@ from typing import Any
 
 from sqlalchemy import select
 
+from src.config import CONFIG
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.factory import get_number_manager
 from src.models.phone_number import PhoneNumber
 from src.services.call_session import CallSessionService
 from src.services.numbers import AttachedSipTrunk
+from src.services.retention import RetentionService
 from src.services.telephony_cost import TelephonyCostReconciler
 from src.taskiq import broker
 from src.utils.time_utils import utcnow
@@ -49,11 +51,13 @@ async def healthcheck_byoc_sip_trunks_task() -> dict[str, Any]:
 
     async with db_context() as db:
         rows = await db.execute(
-            select(PhoneNumber).where(
+            select(PhoneNumber)
+            .where(
                 PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
                 PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
                 PhoneNumber.sip_provider_resource_id.is_not(None),
             )
+            .order_by(PhoneNumber.created_at)
         )
         phones = list(rows.scalars().all())
 
@@ -94,3 +98,14 @@ async def healthcheck_byoc_sip_trunks_task() -> dict[str, Any]:
     if stats["checked"]:
         logger.info(f"BYOC SIP healthcheck: {stats}")
     return stats
+
+
+@broker.task(schedule=[{"cron": "30 3 * * *"}])  # daily at 03:30 UTC
+async def purge_expired_calls_task() -> dict[str, Any]:
+    async with db_context() as db:
+        try:
+            purged = await RetentionService(db).purge_expired_calls(CONFIG.RETENTION_CALL_DAYS)
+            return {"calls_purged": purged}
+        except Exception as e:
+            logger.exception("Error purging expired calls")
+            return {"status": "error", "message": str(e)}

@@ -6,6 +6,9 @@
 	import { setToken } from '$lib/api/client';
 	import {
 		deleteMyAccount,
+		exportMyData,
+		getMyConsents,
+		updateMyConsents,
 		updateMyProfile,
 		updateWorkspace,
 		type WorkspaceResponse as WorkspaceType
@@ -13,6 +16,7 @@
 	import { auth } from '$lib/stores/auth.svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
+	import { Switch } from '$lib/components/ui/switch';
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { PasswordInput } from '$lib/components/ui/password-input';
@@ -20,7 +24,8 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Alert } from '$lib/components/ui/alert';
-	import { getErrorMessage } from '$lib/utils';
+	import { Download } from 'lucide-svelte';
+	import { downloadBlob, formatDateISO, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 
 	// Props
@@ -46,6 +51,8 @@
 	let error = $state('');
 	let showDeleteConfirm = $state(false);
 	let deleteConfirmText = $state('');
+	let marketingConsent = $state(false);
+	let consentSaving = $state(false);
 
 	$effect(() => {
 		if (currentUser) {
@@ -95,10 +102,44 @@
 		{ onError: onApiError }
 	);
 
+	const exportData = createResource(
+		async () => {
+			const data = await exportMyData({ throwOnError: true });
+			const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+			downloadBlob(blob, `my-data-${formatDateISO(new Date())}.json`);
+			toast.success(m.settings_dataexport_success());
+		},
+		{ onError: onApiError }
+	);
+
+	const loadConsents = createResource(
+		async () => {
+			const state = await getMyConsents({ throwOnError: true });
+			marketingConsent = state.marketing_email;
+		},
+		{ immediate: true, onError: onApiError }
+	);
+
+	async function handleMarketingToggle(next: boolean) {
+		marketingConsent = next; // optimistic; rolled back on failure
+		consentSaving = true;
+		try {
+			await updateMyConsents({ body: { marketing_email: next }, throwOnError: true });
+			toast.success(m.settings_consent_saved());
+		} catch (err) {
+			marketingConsent = !next;
+			toast.error(getErrorMessage(err, m.errors_generic()));
+		} finally {
+			consentSaving = false;
+		}
+	}
+
+	$effect(() => surfaceErr(loadConsents.error));
 	$effect(() => surfaceErr(updateEmail.error));
 	$effect(() => surfaceErr(updatePassword.error));
 	$effect(() => surfaceErr(updateWorkspaceAction.error));
 	$effect(() => surfaceErr(deleteAccount.error));
+	$effect(() => surfaceErr(exportData.error));
 
 	async function handleUpdateEmail(e: SubmitEvent) {
 		e.preventDefault();
@@ -137,32 +178,6 @@
 <div class="space-y-6">
 	{#if error}
 		<Alert variant="error">{error}</Alert>
-	{/if}
-
-	<!-- Workspace Settings -->
-	{#if isAdmin && workspace}
-		<Card>
-			<form onsubmit={handleUpdateWorkspace}>
-				<CardHeader>
-					<CardTitle>{m.settings_workspace()}</CardTitle>
-					<CardDescription>{m.settings_workspacedesc()}</CardDescription>
-				</CardHeader>
-				<CardContent class="space-y-4">
-					<div class="space-y-2">
-						<Label for="workspaceName">{m.settings_workspacename()}</Label>
-						<Input id="workspaceName" bind:value={workspaceName} required disabled={updateWorkspaceAction.isLoading} />
-					</div>
-				</CardContent>
-				<CardFooter>
-					<Button type="submit" disabled={updateWorkspaceAction.isLoading}>
-						{#if updateWorkspaceAction.isLoading}
-							<Spinner size="sm" class="mr-2" />
-						{/if}
-						{m.common_save()}
-					</Button>
-				</CardFooter>
-			</form>
-		</Card>
 	{/if}
 
 	<div class="grid gap-6 lg:grid-cols-2">
@@ -241,6 +256,70 @@
 			</form>
 		</Card>
 	</div>
+
+	<!-- Workspace Settings -->
+	{#if isAdmin && workspace}
+		<Card>
+			<form onsubmit={handleUpdateWorkspace}>
+				<CardHeader>
+					<CardTitle>{m.settings_workspace()}</CardTitle>
+					<CardDescription>{m.settings_workspacedesc()}</CardDescription>
+				</CardHeader>
+				<CardContent class="space-y-4">
+					<div class="space-y-2">
+						<Label for="workspaceName">{m.settings_workspacename()}</Label>
+						<Input id="workspaceName" bind:value={workspaceName} required disabled={updateWorkspaceAction.isLoading} />
+					</div>
+				</CardContent>
+				<CardFooter>
+					<Button type="submit" disabled={updateWorkspaceAction.isLoading}>
+						{#if updateWorkspaceAction.isLoading}
+							<Spinner size="sm" class="mr-2" />
+						{/if}
+						{m.common_save()}
+					</Button>
+				</CardFooter>
+			</form>
+		</Card>
+	{/if}
+
+	<!-- Privacy & data rights -->
+	<Card>
+		<CardHeader>
+			<CardTitle>{m.settings_consent_section_title()}</CardTitle>
+			<CardDescription>{m.settings_consent_section_desc()}</CardDescription>
+		</CardHeader>
+		<CardContent class="divide-border divide-y">
+			<!-- Marketing email consent -->
+			<div class="flex items-center justify-between gap-4 py-4 first:pt-0">
+				<div class="space-y-0.5">
+					<p class="text-sm font-medium">{m.settings_consent_marketing_title()}</p>
+					<p class="text-muted-foreground text-sm">{m.settings_consent_marketing_desc()}</p>
+				</div>
+				<Switch
+					checked={marketingConsent}
+					onchange={handleMarketingToggle}
+					disabled={loadConsents.isLoading || consentSaving}
+					aria-label={m.settings_consent_marketing_title()}
+				/>
+			</div>
+			<!-- Data export -->
+			<div class="flex items-center justify-between gap-4 py-4 last:pb-0">
+				<div class="space-y-0.5">
+					<p class="text-sm font-medium">{m.settings_dataexport_title()}</p>
+					<p class="text-muted-foreground text-sm">{m.settings_dataexport_desc()}</p>
+				</div>
+				<Button variant="outline" onclick={() => exportData.run()} disabled={exportData.isLoading} class="shrink-0">
+					{#if exportData.isLoading}
+						<Spinner size="sm" class="mr-2" />
+					{:else}
+						<Download class="mr-2 h-4 w-4" />
+					{/if}
+					{m.settings_dataexport_button()}
+				</Button>
+			</div>
+		</CardContent>
+	</Card>
 
 	<!-- Danger Zone -->
 	<Card class="border-destructive/30">

@@ -154,24 +154,38 @@ describe('auth store', () => {
 
 	describe('register', () => {
 		it('sets authenticated state on successful registration', async () => {
-			await auth.register('test@example.com', 'password123', 'Test User');
+			await auth.register('test@example.com', 'password123', 'Test User', undefined, true, false);
 
 			expect(auth.state.user).toEqual(mockUser);
 			expect(auth.state.isAuthenticated).toBe(true);
 			expect(auth.state.isLoading).toBe(false);
 			expect(auth.state.sessionExpired).toBe(false);
 			expect(mockRegister).toHaveBeenCalledWith({
-				body: { email: 'test@example.com', password: 'password123', name: 'Test User', invite_code: undefined },
+				body: {
+					email: 'test@example.com',
+					password: 'password123',
+					name: 'Test User',
+					invite_code: undefined,
+					pd_consent: true,
+					marketing_consent: false
+				},
 				throwOnError: true
 			});
 			expect(mockSetToken).toHaveBeenCalledWith('new-token');
 		});
 
 		it('passes invite code when provided', async () => {
-			await auth.register('test@example.com', 'password123', 'Test User', 'INVITE123');
+			await auth.register('test@example.com', 'password123', 'Test User', 'INVITE123', true, true);
 
 			expect(mockRegister).toHaveBeenCalledWith({
-				body: { email: 'test@example.com', password: 'password123', name: 'Test User', invite_code: 'INVITE123' },
+				body: {
+					email: 'test@example.com',
+					password: 'password123',
+					name: 'Test User',
+					invite_code: 'INVITE123',
+					pd_consent: true,
+					marketing_consent: true
+				},
 				throwOnError: true
 			});
 		});
@@ -179,7 +193,9 @@ describe('auth store', () => {
 		it('propagates error on failed registration', async () => {
 			mockRegister.mockRejectedValue(new Error('Email already exists'));
 
-			await expect(auth.register('test@example.com', 'password123')).rejects.toThrow('Email already exists');
+			await expect(auth.register('test@example.com', 'password123', undefined, undefined, true, false)).rejects.toThrow(
+				'Email already exists'
+			);
 		});
 	});
 

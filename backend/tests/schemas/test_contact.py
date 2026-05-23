@@ -7,6 +7,7 @@ _VALID_PAYLOAD = {
     "name": "Иван Петров",
     "email": "ivan@example.ru",
     "message": "Здравствуйте! Хочу узнать про тарифы.",
+    "pd_consent": True,
 }
 
 
@@ -68,3 +69,13 @@ def test_fax_number_max_length():
     # Even the honeypot has a cap so a bot can't blow up the payload size.
     with pytest.raises(ValidationError):
         ContactMessageCreate(**{**_VALID_PAYLOAD, "fax_number": "x" * 501})
+
+
+def test_pd_consent_required():
+    with pytest.raises(ValidationError):
+        ContactMessageCreate(**{k: v for k, v in _VALID_PAYLOAD.items() if k != "pd_consent"})
+
+
+def test_pd_consent_must_be_granted():
+    with pytest.raises(ValidationError):
+        ContactMessageCreate(**{**_VALID_PAYLOAD, "pd_consent": False})

@@ -2,8 +2,19 @@ import logging
 
 from fastapi import APIRouter, HTTPException, status
 
-from src.dependencies import CurrentUser, UserSvc
-from src.schemas.user import UserResponse, UserUpdate
+from src.dependencies import ConsentSvc, CurrentUser, UserSvc
+from src.enums.consent import ConsentSourceEnum, ConsentTypeEnum
+from src.schemas.consent import ConsentStateResponse, ConsentUpdate
+from src.schemas.user import (
+    AccountExportResponse,
+    AccountProfile,
+    MembershipResponse,
+    NotificationChannelExport,
+    UserResponse,
+    UserUpdate,
+)
+from src.services.compliance import build_account_processing_info
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/users", tags=["users"])
@@ -13,6 +24,46 @@ router = APIRouter(prefix="/users", tags=["users"])
 async def get_my_profile(current_user: CurrentUser) -> UserResponse:
     """Возвращает профиль текущего пользователя (email, имя, роль в рабочем пространстве)."""
     return current_user
+
+
+@router.get("/me/export")
+async def export_my_data(current_user: CurrentUser, user_service: UserSvc) -> AccountExportResponse:
+    """Самостоятельный экспорт персональных данных учётной записи (152-ФЗ ст. 14)."""
+    user = await user_service.get_user_by_id_with_memberships(current_user.id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+    channels = await user_service.list_notification_channels(current_user.id)
+    return AccountExportResponse(
+        exported_at=utcnow(),
+        profile=AccountProfile.model_validate(user),
+        memberships=[MembershipResponse.model_validate(m) for m in user.memberships],
+        notification_channels=[NotificationChannelExport.model_validate(c) for c in channels],
+        processing_info=build_account_processing_info(),
+    )
+
+
+@router.get("/me/consents")
+async def get_my_consents(current_user: CurrentUser, consent_service: ConsentSvc) -> ConsentStateResponse:
+    """Текущее состояние согласий пользователя (152-ФЗ ст. 14)."""
+    state = await consent_service.list_current_for_user(current_user.id)
+    return ConsentStateResponse(marketing_email=state.get(ConsentTypeEnum.MARKETING_EMAIL, False))
+
+
+@router.patch("/me/consents")
+async def update_my_consents(
+    data: ConsentUpdate,
+    current_user: CurrentUser,
+    consent_service: ConsentSvc,
+) -> ConsentStateResponse:
+    """Изменить согласие на маркетинговую рассылку (152-ФЗ ст. 9 — отзыв в любой момент)."""
+    await consent_service.record(
+        consent_type=ConsentTypeEnum.MARKETING_EMAIL,
+        granted=data.marketing_email,
+        source=ConsentSourceEnum.PREFERENCE_CENTER,
+        user_id=current_user.id,
+    )
+    state = await consent_service.list_current_for_user(current_user.id)
+    return ConsentStateResponse(marketing_email=state.get(ConsentTypeEnum.MARKETING_EMAIL, False))
 
 
 @router.patch("/me")

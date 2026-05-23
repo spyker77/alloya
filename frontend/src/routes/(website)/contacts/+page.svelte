@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import * as m from '$lib/i18n/messages-website';
+	import { localizeHref } from '$lib/i18n/runtime';
 	import { Mail, Building2, Hash, BadgeCheck, Send, CircleCheck } from 'lucide-svelte';
 	import TelegramIcon from '$lib/components/icons/TelegramIcon.svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -12,6 +13,7 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { ApiValidationError } from '$lib/api/client';
 	import { submitContactForm } from '$lib/api/generated';
 	import { CONTACTS } from '$lib/identity';
@@ -27,6 +29,7 @@
 	let sending = $state(false);
 	let errorMessage = $state('');
 	let fieldErrors = $state<Record<string, string>>({});
+	let pdConsent = $state(false);
 	let renderedAtMs: number | undefined;
 
 	onMount(() => {
@@ -35,6 +38,11 @@
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
+		if (!pdConsent) {
+			errorMessage = m.website_contacts_form_consent_error();
+			document.getElementById('contact-pd-consent')?.focus();
+			return;
+		}
 		sending = true;
 		errorMessage = '';
 		fieldErrors = {};
@@ -44,6 +52,7 @@
 					name,
 					email,
 					message,
+					pd_consent: pdConsent,
 					fax_number: faxNumber,
 					rendered_at_ms: renderedAtMs
 				},
@@ -207,6 +216,20 @@
 						{#if errorMessage}
 							<p class="text-destructive text-sm" role="alert">{errorMessage}</p>
 						{/if}
+
+						<div class="flex items-start gap-2.5">
+							<Checkbox id="contact-pd-consent" bind:checked={pdConsent} required disabled={sending} />
+							<label
+								id="contact-pd-consent-label"
+								for="contact-pd-consent"
+								class="text-muted-foreground text-xs leading-relaxed"
+							>
+								{m.website_contacts_form_consent_prefix()}
+								<a href={localizeHref('/privacy')} class="text-primary underline underline-offset-2"
+									>{m.website_contacts_form_consent_link()}</a
+								>.
+							</label>
+						</div>
 
 						<Button
 							type="submit"

@@ -1,5 +1,6 @@
 <script lang="ts">
 	interface Section {
+		id?: string;
 		title: () => string;
 		content: () => string;
 	}
@@ -26,7 +27,7 @@
 
 		<div class="space-y-10">
 			{#each sections as section, i (i)}
-				<div>
+				<div id={section.id} class="scroll-mt-24">
 					<h2 class="text-foreground mb-3 text-xl font-semibold">
 						{i + 1}. {section.title()}
 					</h2>

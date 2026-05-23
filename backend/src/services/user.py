@@ -12,16 +12,20 @@ from sqlalchemy.orm import selectinload
 
 from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, SubscriptionStatusEnum
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.consent import ConsentSourceEnum, ConsentTypeEnum
 from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum
 from src.infrastructure.db import get_db
 from src.infrastructure.redis import redis_context
 from src.models.billing import BillingPlan, Subscription
+from src.models.consent import Consent
 from src.models.user import User
 from src.models.user_notification_channel import UserNotificationChannel
 from src.models.workspace import Workspace, WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.user import UserUpdate
 from src.security.password import get_password_hash, verify_password
+from src.services.compliance import collect_workspace_storage_keys, purge_workspace_external_data
+from src.services.consent import CURRENT_CONSENT_VERSION
 from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
 
@@ -62,6 +66,14 @@ class UserService:
             .where(User.id == user_id)
         )
         return result.scalar_one_or_none()
+
+    async def list_notification_channels(self, user_id: UUID) -> list[UserNotificationChannel]:
+        result = await self.db.execute(
+            select(UserNotificationChannel)
+            .where(UserNotificationChannel.user_id == user_id)
+            .order_by(UserNotificationChannel.kind)
+        )
+        return list(result.scalars().all())
 
     async def get_user_by_email(self, email: str) -> User | None:
         result = await self.db.execute(select(User).where(User.email == email))
@@ -108,6 +120,7 @@ class UserService:
         password: str,
         name: str | None = None,
         invite_code: str | None = None,
+        marketing_consent: bool | None = None,
     ) -> User:
         password_hash = get_password_hash(password)
 
@@ -155,6 +168,22 @@ class UserService:
                 verified_at=utcnow(),
             )
         )
+
+        # None = internal/test create (skip consent); bool = registration opt-in, committed below.
+        if marketing_consent is not None:
+            for consent_type, granted in (
+                (ConsentTypeEnum.PD_PROCESSING, True),
+                (ConsentTypeEnum.MARKETING_EMAIL, marketing_consent),
+            ):
+                self.db.add(
+                    Consent(
+                        consent_type=consent_type,
+                        granted=granted,
+                        source=ConsentSourceEnum.REGISTRATION,
+                        policy_version=CURRENT_CONSENT_VERSION,
+                        user_id=user.id,
+                    )
+                )
 
         await self.db.commit()
         user = await self.get_user_by_id_with_memberships(user.id)
@@ -242,10 +271,13 @@ class UserService:
 
             if owner_count <= 1 and member_count <= 1:
                 workspace = await self.db.get(Workspace, workspace_id)
+                external_keys = await collect_workspace_storage_keys(self.db, workspace_id)
                 await self.db.delete(user)
                 if workspace is not None:
                     await self.db.delete(workspace)
                 await self.db.commit()
+                if workspace is not None:
+                    await purge_workspace_external_data(workspace_id, external_keys)
                 logger.info(f"User {user_id} and workspace {workspace_id} deleted (solo owner)")
                 return AccountDeletionResult(success=True, workspace_deleted=True)
 

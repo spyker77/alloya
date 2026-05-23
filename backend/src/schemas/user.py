@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum
 from src.schemas.workspace import WorkspaceSummary
 
 
@@ -41,3 +42,41 @@ class UserResponse(UserBase):
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class AccountProfile(UserBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str | None
+    is_active: bool
+    last_login_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class NotificationChannelExport(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: NotificationChannelKindEnum
+    status: NotificationChannelStatusEnum
+    destination: str
+    verified_at: datetime | None
+
+
+class ProcessingInfo(BaseModel):
+    operator: str
+    purposes: list[str]
+    legal_basis: str
+    retention: str
+    recipients: list[str]
+    cross_border: str
+    policy_url: str
+
+
+class AccountExportResponse(BaseModel):
+    exported_at: datetime
+    profile: AccountProfile
+    memberships: list[MembershipResponse]
+    notification_channels: list[NotificationChannelExport]
+    processing_info: ProcessingInfo

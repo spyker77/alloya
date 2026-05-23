@@ -2,7 +2,27 @@ from pathlib import Path
 from uuid import uuid4
 
 from src.config import CONFIG
-from src.infrastructure.storage import delete_file, get_file, get_file_url, make_absolute_url, save_file
+from src.infrastructure.storage import (
+    delete_file,
+    get_file,
+    get_file_url,
+    get_storage,
+    init_storage,
+    make_absolute_url,
+    save_file,
+)
+
+
+async def test_init_storage_applies_recording_lifecycle():
+    await init_storage()
+
+    async with get_storage() as storage:
+        config = await storage.get_bucket_lifecycle_configuration(Bucket=CONFIG.STORAGE_BUCKET)
+
+    rules = {rule["ID"]: rule for rule in config.get("Rules", [])}
+    assert "DeleteOldRecordings" in rules
+    assert rules["DeleteOldRecordings"]["Status"] == "Enabled"
+    assert rules["DeleteOldRecordings"]["Expiration"]["Days"] == CONFIG.RETENTION_CALL_DAYS
 
 
 async def test_save_and_get_file():

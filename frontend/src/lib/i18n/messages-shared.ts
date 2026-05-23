@@ -20,6 +20,12 @@ export const auth_checkyouremail_desc = (): string =>
 	'Если профиль с такой почтой существует, мы отправили ссылку для сброса пароля.';
 export const auth_confirmnewpassword = (): string => 'Подтвердите новый пароль';
 export const auth_confirmpassword = (): string => 'Подтвердите пароль';
+export const auth_consent_marketing = (): string => 'Я хочу получать новости и рекламные материалы.';
+export const auth_consent_pd_link_conjunction = (): string => 'и принимаю';
+export const auth_consent_pd_prefix = (): string => 'Я соглашаюсь на';
+export const auth_consent_privacy = (): string => 'обработку персональных данных';
+export const auth_consent_required = (): string => 'Подтвердите согласие на обработку персональных данных';
+export const auth_consent_terms = (): string => 'условия использования';
 export const auth_createaccount = (): string => 'Создать профиль';
 export const auth_didntreceive = (): string => 'Не получили письмо?';
 export const auth_email = (): string => 'Электронная почта';

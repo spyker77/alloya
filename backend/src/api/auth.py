@@ -52,6 +52,7 @@ async def register(
         password=data.password,
         name=data.name,
         invite_code=data.invite_code,
+        marketing_consent=data.marketing_consent,
     )
     logger.info(f"Registered new user {user.id}")
 

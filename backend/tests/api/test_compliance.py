@@ -1,9 +1,11 @@
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.telephony import CallDirectionEnum
+from src.services.compliance import WorkspaceStorageKeys, collect_workspace_storage_keys, purge_workspace_external_data
 
 
 @pytest.mark.parametrize(
@@ -282,3 +284,55 @@ async def test_erase_cross_workspace_isolation(
     assert response.status_code == 200
     assert response.json()["calls_deleted"] == 0
     mock_delete_file.assert_not_awaited()
+
+
+async def test_collect_workspace_storage_keys(create_call, db_session, test_user):
+    call = await create_call(with_recording=True)
+    await db_session.commit()
+
+    keys = await collect_workspace_storage_keys(db_session, test_user.workspace_id)
+
+    assert call.recording_key in keys.recording_keys
+    assert keys.document_keys == []
+    assert keys.avatar_keys == []
+
+
+async def test_collect_workspace_storage_keys_empty(db_session):
+    keys = await collect_workspace_storage_keys(db_session, uuid4())
+
+    assert keys.recording_keys == []
+    assert keys.document_keys == []
+    assert keys.avatar_keys == []
+
+
+@patch("src.services.compliance.get_qdrant_client")
+@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
+async def test_purge_workspace_external_data_counts(mock_delete_file, mock_qdrant):
+    mock_qdrant.return_value.delete_collection = AsyncMock(return_value=True)
+
+    counts = await purge_workspace_external_data(
+        uuid4(),
+        WorkspaceStorageKeys(
+            recording_keys=["a.mp3", "b.mp3"],
+            document_keys=["knowledge/x/doc.pdf"],
+            avatar_keys=["avatars/y/a.webp"],
+        ),
+    )
+
+    assert counts.recordings_deleted == 2
+    assert counts.documents_deleted == 1
+    assert counts.avatars_deleted == 1
+    assert counts.vectors_dropped is True
+    assert mock_delete_file.await_count == 4
+
+
+@patch("src.services.compliance.get_qdrant_client")
+@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
+async def test_purge_workspace_external_data_is_best_effort(mock_delete_file, mock_qdrant):
+    mock_delete_file.side_effect = Exception("storage unavailable")
+    mock_qdrant.return_value.delete_collection = AsyncMock(side_effect=Exception("collection missing"))
+
+    counts = await purge_workspace_external_data(uuid4(), WorkspaceStorageKeys(["a.mp3"], [], []))
+
+    assert counts.recordings_deleted == 0
+    assert counts.vectors_dropped is False

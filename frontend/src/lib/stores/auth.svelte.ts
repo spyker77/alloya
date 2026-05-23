@@ -66,9 +66,23 @@ async function login(email: string, password: string) {
 	setAuthenticated(response.user);
 }
 
-async function register(email: string, password: string, name?: string, inviteCode?: string) {
+async function register(
+	email: string,
+	password: string,
+	name: string | undefined,
+	inviteCode: string | undefined,
+	pdConsent: boolean,
+	marketingConsent: boolean
+) {
 	const response = await apiRegister({
-		body: { email, password, name, invite_code: inviteCode },
+		body: {
+			email,
+			password,
+			name,
+			invite_code: inviteCode,
+			pd_consent: pdConsent,
+			marketing_consent: marketingConsent
+		},
 		throwOnError: true
 	});
 	setToken(response.access_token);
