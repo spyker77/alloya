@@ -8,8 +8,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
+from src.enums.common import HealthStatusEnum
 from src.infrastructure.db import get_db
-from src.infrastructure.qdrant import get_qdrant_client
 from src.infrastructure.redis import get_redis
 from src.infrastructure.storage import get_storage
 from src.schemas.health import CheckResult, HealthResponse
@@ -42,10 +42,6 @@ class HealthService:
     async def check_redis(self) -> bool:
         return await self._run(self.redis.ping, "redis")
 
-    async def check_qdrant(self) -> bool:
-        client = get_qdrant_client()
-        return await self._run(lambda: client.get_collections(), "qdrant")
-
     async def check_storage(self) -> bool:
         async def _head() -> None:
             async with get_storage() as storage:
@@ -54,24 +50,22 @@ class HealthService:
         return await self._run(_head, "storage")
 
     async def snapshot(self) -> HealthResponse:
-        db_ok, redis_ok, qdrant_ok, storage_ok = await asyncio.gather(
+        db_ok, redis_ok, storage_ok = await asyncio.gather(
             self.check_database(),
             self.check_redis(),
-            self.check_qdrant(),
             self.check_storage(),
         )
 
         # Postgres + Redis gate readiness (broker piggybacks on Redis).
-        # Qdrant + storage are degrade-only — failures don't take the pod out of rotation.
+        # Storage is degrade-only — failures don't take the pod out of rotation.
         gating_ok = db_ok and redis_ok
-        degraders_ok = qdrant_ok and storage_ok
 
         if not gating_ok:
-            status: str = "unhealthy"
-        elif not degraders_ok:
-            status = "degraded"
+            status = HealthStatusEnum.UNHEALTHY
+        elif not storage_ok:
+            status = HealthStatusEnum.DEGRADED
         else:
-            status = "ok"
+            status = HealthStatusEnum.OK
 
         return HealthResponse(
             status=status,
@@ -79,7 +73,6 @@ class HealthService:
             checks={
                 "database": CheckResult(ok=db_ok, gating=True),
                 "redis": CheckResult(ok=redis_ok, gating=True),
-                "qdrant": CheckResult(ok=qdrant_ok, gating=False),
                 "storage": CheckResult(ok=storage_ok, gating=False),
             },
         )

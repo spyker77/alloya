@@ -14,7 +14,7 @@ from src.taskiq.tasks.campaign import (
     process_scheduled_calls_task,
 )
 from src.taskiq.tasks.email import send_daily_digest_task, send_transcript_email_task
-from src.taskiq.tasks.knowledge import process_knowledge_document_task, sync_knowledge_workspace_task
+from src.taskiq.tasks.knowledge import process_knowledge_document_task, sync_knowledge_assistant_task
 from src.taskiq.tasks.reflection import reflect_on_call_task
 from src.taskiq.tasks.website import crawl_website_task, refresh_website_page_task
 
@@ -53,7 +53,7 @@ async def test_task_not_found(task_fn, args, expected_status, expected_match_key
     "task_fn,task_args,db_module",
     [
         pytest.param(
-            sync_knowledge_workspace_task,
+            sync_knowledge_assistant_task,
             lambda: (str(uuid4()), "manual"),
             "src.taskiq.tasks.knowledge",
             id="sync_knowledge",

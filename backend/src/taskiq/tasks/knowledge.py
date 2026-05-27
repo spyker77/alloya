@@ -48,16 +48,28 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
                 await db.commit()
         return {"status": "error", "message": "Файл не найден в хранилище"}
 
-    # Reload with attached session for the service.
-    async with db_context() as db:
-        result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
-        doc = result.scalar_one_or_none()
-        if not doc:
-            return {"status": "error", "message": "Document disappeared"}
-        service = KnowledgeService(db)
-
     try:
-        chunk_count = await service.process_document(doc, file_data)
+        async with db_context() as db:
+            result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
+            doc = result.scalar_one_or_none()
+            if not doc:
+                return {"status": "error", "message": "Document disappeared"}
+            service = KnowledgeService(db)
+            assistant_ids_to_attach = await service.process_document(doc, file_data)
+            doc.status = KnowledgeDocumentStatusEnum.READY
+
+            from src.services.website_knowledge import WebsiteKnowledgeService  # circular: imports tasks
+
+            await WebsiteKnowledgeService.sync_website_page_status(db, doc_id, KnowledgeDocumentStatusEnum.READY)
+            await db.commit()
+
+        # Fan out per-assistant attach off the worker session — Yandex create_and_poll
+        # can stall ~30s and shouldn't tie up the document-processing db_context.
+        for assistant_id in assistant_ids_to_attach:
+            try:
+                await attach_documents_to_assistant_task.kiq(str(assistant_id), [str(doc_id)])
+            except Exception:
+                logger.exception(f"Failed to enqueue attach for doc {doc_id} → assistant {assistant_id}")
     except Exception as e:
         logger.exception(f"Error processing knowledge document {doc_id}")
 
@@ -93,30 +105,44 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
 
         return {"status": "error", "message": str(e)}
 
-    async with db_context() as db:
-        result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
-        doc = result.scalar_one_or_none()
-        if doc:
-            doc.chunk_count = chunk_count
-            doc.status = KnowledgeDocumentStatusEnum.READY
-
-        from src.services.website_knowledge import WebsiteKnowledgeService  # circular: imports tasks
-
-        await WebsiteKnowledgeService.sync_website_page_status(db, doc_id, KnowledgeDocumentStatusEnum.READY)
-        await db.commit()
-
-    await KnowledgeService.invalidate_cache(ws_id)
-
     await publish_workspace_event(ws_id, LiveDocumentReadyEvent(document_id=str(doc_id), filename=original_filename))
 
     logger.info(f"Successfully processed document {original_filename} ({doc_id})")
-    return {"status": "success", "chunk_count": chunk_count}
+    return {"status": "success"}
 
 
 @broker.task
-async def sync_knowledge_workspace_task(workspace_id: str, reason: str) -> dict[str, Any]:
-    ws_id = UUID(workspace_id)
-    logger.info(f"Syncing knowledge workspace {ws_id} (reason={reason})")
+async def attach_documents_to_assistant_task(assistant_id: str, document_ids: list[str]) -> dict[str, Any]:
+    from src.models.assistant import Assistant
+
+    a_id = UUID(assistant_id)
+    doc_ids = [UUID(d) for d in document_ids]
+    attached = failed = 0
+
+    async with db_context() as db:
+        assistant = (await db.execute(select(Assistant).where(Assistant.id == a_id))).scalar_one_or_none()
+        if assistant is None:
+            return {"status": "error", "message": "Assistant not found"}
+        docs = list(
+            (await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id.in_(doc_ids)))).scalars().all()
+        )
+        service = KnowledgeService(db)
+        for doc in docs:
+            try:
+                await service.link_document_to_assistant(assistant, doc)
+                attached += 1
+            except Exception as e:
+                logger.warning(f"Background attach failed: doc={doc.id} assistant={a_id}: {e}")
+                failed += 1
+
+    return {"status": "success", "attached": attached, "failed": failed}
+
+
+@broker.task
+async def sync_knowledge_assistant_task(assistant_id: str, reason: str) -> dict[str, Any]:
+    # Reconciles VS attachments against M2M edges (the source of truth). FORCE rebuilds unconditionally.
+    a_id = UUID(assistant_id)
+    logger.info(f"Syncing knowledge for assistant {a_id} (reason={reason})")
 
     async with db_context() as db:
         try:
@@ -127,32 +153,13 @@ async def sync_knowledge_workspace_task(workspace_id: str, reason: str) -> dict[
 
             service = KnowledgeService(db)
             if reason_enum == KnowledgeSyncReasonEnum.FORCE:
-                logger.warning(f"Force reindex requested for workspace {ws_id}")
-                result = await service.reindex_workspace_documents(ws_id, reason_enum)
-                return result.model_dump()
+                logger.warning(f"Force reindex requested for assistant {a_id}")
+                result = await service.purge_assistant_index(a_id, reindex=True)
+                return result.model_dump() if result else {"status": KnowledgeSyncStatusEnum.SKIPPED.value}
 
-            collection_name = f"workspace_{ws_id}"
-
-            try:
-                await service.qdrant.get_collection(collection_name)
-            except Exception as e:
-                error_str = str(e).lower()
-                if "not found" in error_str or "doesn't exist" in error_str:
-                    logger.warning(f"Knowledge collection missing for workspace {ws_id}; triggering full reindex")
-                    result = await service.reindex_workspace_documents(
-                        ws_id,
-                        KnowledgeSyncReasonEnum.COLLECTION_MISSING,
-                    )
-                    return result.model_dump()
-                else:
-                    logger.warning(f"Knowledge sync check failed for workspace {ws_id}")
-                    return {"status": KnowledgeSyncStatusEnum.ERROR.value, "message": str(e)}
-
-            # Missing-only mode: reindex only docs with zero points in Qdrant.
-            # Enhancement: switch to per-doc count comparison or scheduled full diff for higher accuracy.
-            result = await service.reindex_missing_documents(ws_id, reason_enum)
+            result = await service.reindex_assistant_store(a_id, reason_enum)
             return result.model_dump()
 
         except Exception as e:
-            logger.exception(f"Error syncing knowledge workspace {ws_id}")
+            logger.exception(f"Error syncing knowledge for assistant {a_id}")
             return {"status": KnowledgeSyncStatusEnum.ERROR.value, "message": str(e)}

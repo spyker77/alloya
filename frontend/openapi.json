@@ -2868,7 +2868,7 @@
           "calls"
         ],
         "summary": "List Calls",
-        "description": "Возвращает постраничный список звонков рабочего пространства. Поддерживает\nпоиск по номеру и фильтры по статусу, направлению и ассистенту. Сортировка —\nот новых к старым.",
+        "description": "Возвращает постраничный список звонков рабочего пространства. Поддерживает\nпоиск по номеру и фильтры по статусу, направлению, ассистенту и настроению.\nСортировка — от новых к старым.",
         "operationId": "list_calls",
         "security": [
           {
@@ -2966,6 +2966,22 @@
                 }
               ],
               "title": "Assistant Id"
+            }
+          },
+          {
+            "name": "sentiment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SentimentEnum"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sentiment"
             }
           }
         ],
@@ -4433,7 +4449,7 @@
           "knowledge"
         ],
         "summary": "Sync Knowledge",
-        "description": "Асинхронно переиндексирует базу знаний рабочего пространства. Возвращает\nуправление сразу; о завершении узнавайте через live-поток или повторный\nопрос.",
+        "description": "Асинхронно переиндексирует базы знаний всех ассистентов рабочего пространства.\nВозвращает управление сразу; о завершении узнавайте через live-поток или\nповторный опрос.",
         "operationId": "sync_knowledge",
         "requestBody": {
           "content": {
@@ -4660,7 +4676,7 @@
           "integrations"
         ],
         "summary": "List Connections",
-        "description": "Возвращает активные подключения к внешним сервисам рабочего пространства. Секретные поля credentials маскируются.",
+        "description": "Возвращает активные подключения к внешним сервисам рабочего пространства. Секретные поля `credentials` маскируются.",
         "operationId": "list_connections",
         "responses": {
           "200": {
@@ -4738,7 +4754,7 @@
           "integrations"
         ],
         "summary": "Update Connection",
-        "description": "Обновляет имя или credentials подключения. Сменить провайдера нельзя — удалите и создайте заново.",
+        "description": "Обновляет имя или `credentials` подключения. Сменить провайдера нельзя — удалите и создайте заново.",
         "operationId": "update_connection",
         "security": [
           {
@@ -4843,7 +4859,7 @@
           "integrations"
         ],
         "summary": "Marketplace Install Callback",
-        "description": "Принимает редирект от маркетплейса провайдера и активирует connection в рабочем пространстве.\n\nПараметры query строки документированы выше под YCLIENTS-частный контракт\n(`salon_id` + `user_data` + `user_data_sign`). На уровне реализации мы\nфорвардим **все** параметры запроса в установщик — будущие провайдеры с\nдругим набором параметров сразу заработают, а HMAC-подпись YCLIENTS\nсчитается со всего user_data, поэтому терять параметры нельзя.",
+        "description": "Принимает редирект от маркетплейса провайдера и активирует подключение.",
         "operationId": "marketplace_install_callback",
         "security": [
           {
@@ -7506,6 +7522,10 @@
             "type": "string",
             "title": "System Prompt"
           },
+          "raw_system_prompt": {
+            "type": "string",
+            "title": "Raw System Prompt"
+          },
           "language": {
             "$ref": "#/components/schemas/LanguageEnum"
           },
@@ -7675,6 +7695,7 @@
           "workspace_id",
           "name",
           "system_prompt",
+          "raw_system_prompt",
           "language",
           "voice",
           "llm_model"
@@ -10693,6 +10714,15 @@
         ],
         "title": "HangupResponse"
       },
+      "IntegrationAuthFieldKindEnum": {
+        "type": "string",
+        "enum": [
+          "text",
+          "secret",
+          "url"
+        ],
+        "title": "IntegrationAuthFieldKindEnum"
+      },
       "IntegrationAuthFieldSchema": {
         "properties": {
           "key": {
@@ -10704,8 +10734,7 @@
             "title": "Label I18N Key"
           },
           "kind": {
-            "type": "string",
-            "title": "Kind"
+            "$ref": "#/components/schemas/IntegrationAuthFieldKindEnum"
           },
           "placeholder": {
             "type": "string",
@@ -11367,10 +11396,6 @@
             "type": "integer",
             "title": "File Size"
           },
-          "chunk_count": {
-            "type": "integer",
-            "title": "Chunk Count"
-          },
           "status": {
             "$ref": "#/components/schemas/KnowledgeDocumentStatusEnum"
           },
@@ -11406,7 +11431,6 @@
           "original_filename",
           "content_type",
           "file_size",
-          "chunk_count",
           "status",
           "error_message",
           "source_type",
@@ -11437,8 +11461,6 @@
         "enum": [
           "manual",
           "force",
-          "empty_search",
-          "collection_missing",
           "sync_mismatch",
           "no_ready_docs"
         ],

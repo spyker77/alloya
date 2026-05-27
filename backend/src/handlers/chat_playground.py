@@ -9,18 +9,22 @@ from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
 from src.ai.models import get_chat_model
-from src.ai.tool_definitions import END_CALL, SEARCH_KNOWLEDGE
+from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
+from src.ai.tool_definitions import END_CALL
+from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import MessageRoleEnum
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
-from src.infrastructure.openrouter import get_openrouter_client
+from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.schemas.call import AssistantConfig
 from src.schemas.playground import ChatMessage
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
+MAX_TOOL_ROUNDS = 5
 
 
 @dataclass
@@ -47,8 +51,9 @@ class ChatPlaygroundHandler:
         self.user_id = user_id
         self.assistant_id = assistant_id
         self.state = ChatState(session_id=self.session_id)
-        self.client = get_openrouter_client()
+        self.client = get_yandex_vector_store_client()
         self.chat_model = get_chat_model(assistant_config.llm_model)
+        self.model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{self.chat_model}/latest"
         self.dispatcher = ToolDispatcher(
             ctx=ToolContext(
                 assistant_config=assistant_config,
@@ -56,16 +61,23 @@ class ChatPlaygroundHandler:
                 session_id=self.session_id,
             )
         )
-
-        system_prompt = assistant_config.system_prompt
-        if system_prompt:
-            self.state.messages.append(ChatMessage(role=MessageRoleEnum.SYSTEM, content=system_prompt))
+        self._system_instructions: str = ""
 
     async def handle_session(self) -> None:
         logger.info(f"Starting chat session {self.session_id}")
         self.state.start_time = utcnow()
         self.state.connected = True
         await self.dispatcher.check_knowledge()
+
+        self._system_instructions = assemble_system_prompt(
+            user_prompt=self.assistant_config.raw_system_prompt or "",
+            enabled_builtin_tools=self.assistant_config.enabled_builtin_tools,
+            has_knowledge_base=self.dispatcher.has_knowledge,
+            custom_tools=self.assistant_config.tools,
+            mode=PromptModeEnum.TEXT,
+        )
+        if self._system_instructions:
+            self.state.messages.append(ChatMessage(role=MessageRoleEnum.SYSTEM, content=self._system_instructions))
 
         try:
             await self.send_to_browser({"type": "session.started", "session_id": self.session_id})
@@ -90,8 +102,7 @@ class ChatPlaygroundHandler:
         except WebSocketDisconnect:
             logger.info(f"Browser disconnected from chat {self.session_id}")
         except RuntimeError:
-            # Starlette raises RuntimeError("WebSocket is not connected") when
-            # the browser closes during iter_text() (e.g. tab switch / navigate).
+            # Starlette raises this when the browser closes during iter_text().
             logger.info(f"Browser connection closed for chat {self.session_id}")
         except Exception:
             logger.exception(f"Error in chat session {self.session_id}")
@@ -106,189 +117,207 @@ class ChatPlaygroundHandler:
             return
 
         self.state.messages.append(ChatMessage(role=MessageRoleEnum.USER, content=content))
-
         await self.send_to_browser({"type": "message.received", "role": MessageRoleEnum.USER, "content": content})
-
         await self._generate_response()
 
     async def _generate_response(self) -> None:
-        max_tool_rounds = 5
-
         try:
-            tools = await self.dispatcher.build_tools("chat")
-            call_kwargs: dict[str, Any] = {
-                "model": f"openai/{self.chat_model}",
-                "temperature": self.assistant_config.temperature,
-            }
-            if tools:
-                call_kwargs["tools"] = tools
-                call_kwargs["tool_choice"] = "auto"
+            tools = await self.dispatcher.build_tools("responses")
+            conv_input = self._build_responses_input()
 
-            for _round in range(max_tool_rounds):
-                messages = [m.model_dump(exclude_none=True) for m in self.state.messages]
+            for _round in range(MAX_TOOL_ROUNDS):
+                assistant_text, function_calls = await self._stream_one_turn(conv_input, tools=tools or None)
 
-                response = await self.client.chat.completions.create(**call_kwargs, messages=messages)
-                choice = response.choices[0]
+                if function_calls:
+                    for fc in function_calls:
+                        conv_input.append(
+                            {
+                                "type": "function_call",
+                                "call_id": getattr(fc, "call_id", None) or getattr(fc, "id", "") or "",
+                                "name": getattr(fc, "name", "") or "",
+                                "arguments": getattr(fc, "arguments", "") or "{}",
+                            }
+                        )
+                    outputs, stop = await self._dispatch_function_calls(function_calls)
+                    conv_input.extend(outputs)
+                    if stop:
+                        await self.send_to_browser({"type": "response.done", "content": ""})
+                        return
+                    continue
 
-                if response.usage:
-                    self.state.total_input_tokens += response.usage.prompt_tokens
-                    self.state.total_output_tokens += response.usage.completion_tokens
+                if assistant_text:
+                    self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
+                await self.send_to_browser({"type": "response.done", "content": assistant_text})
+                return
 
-                if not choice.message.tool_calls:
-                    content = choice.message.content or ""
-                    if content:
-                        self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=content))
-                    await self._stream_text_to_browser(content)
-                    return
-
-                tool_calls = [tc.model_dump() for tc in choice.message.tool_calls]
-                self.state.messages.append(
-                    ChatMessage(
-                        role=MessageRoleEnum.ASSISTANT,
-                        content=choice.message.content,
-                        tool_calls=tool_calls,
-                    )
-                )
-                should_stop = await self._execute_tool_calls(tool_calls)
-                if should_stop:
-                    await self.send_to_browser({"type": "response.done", "content": ""})
-                    return
-
-            # Exhausted tool rounds — do a final streaming call without tools.
+            # Tool-loop budget exhausted — final call without tools to force a text answer.
             logger.warning(
-                f"Chat {self.session_id} - Reached max tool rounds ({max_tool_rounds}), "
+                f"Chat {self.session_id} - Reached max tool rounds ({MAX_TOOL_ROUNDS}), "
                 "generating final response without tools"
             )
-            messages = [m.model_dump(exclude_none=True) for m in self.state.messages]
-            final_kwargs = {k: v for k, v in call_kwargs.items() if k not in ("tools", "tool_choice")}
-            stream = await self.client.chat.completions.create(
-                **final_kwargs,
-                messages=messages,
-                stream=True,
-                stream_options={"include_usage": True},
-            )
-            await self._stream_from_openai(stream)
+            assistant_text, _ = await self._stream_one_turn(conv_input, tools=None)
+            if assistant_text:
+                self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
+            await self.send_to_browser({"type": "response.done", "content": assistant_text})
 
         except Exception:
             logger.exception(f"Error generating response for chat {self.session_id}")
             await self.send_to_browser({"type": "error", "message": "Failed to generate response. Please try again."})
 
-    async def _stream_text_to_browser(self, content: str) -> None:
-        # Send pre-generated text as streaming chunks for typing-cursor UX.
-        await self.send_to_browser({"type": "response.start"})
-        if content:
-            chunk_size = 12
-            for i in range(0, len(content), chunk_size):
-                await self.send_to_browser({"type": "response.delta", "content": content[i : i + chunk_size]})
-        await self.send_to_browser({"type": "response.done", "content": content})
+    async def _stream_one_turn(self, conv_input: list[dict], *, tools: list[dict] | None) -> tuple[str, list[Any]]:
+        kwargs: dict[str, Any] = {
+            "model": self.model_uri,
+            "instructions": self._system_instructions,
+            "input": conv_input,
+            "stream": True,
+        }
+        if tools:
+            kwargs["tools"] = tools
 
-    async def _stream_from_openai(self, stream) -> None:
-        await self.send_to_browser({"type": "response.start"})
-        text = ""
-        async for chunk in stream:
-            delta = chunk.choices[0].delta if chunk.choices else None
-            if delta and delta.content:
-                text += delta.content
-                await self.send_to_browser({"type": "response.delta", "content": delta.content})
+        text_buffer = ""
+        function_calls: list[Any] = []
+        announced_start = False
 
-            # The last chunk carries aggregated usage when stream_options.include_usage is set.
-            if chunk.usage:
-                self.state.total_input_tokens += chunk.usage.prompt_tokens
-                self.state.total_output_tokens += chunk.usage.completion_tokens
+        stream = await self.client.responses.create(**kwargs)
+        async for event in stream:
+            event_type = getattr(event, "type", None)
 
-        if text:
-            self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=text))
-        await self.send_to_browser({"type": "response.done", "content": text})
+            if event_type == "response.output_text.delta":
+                if not announced_start:
+                    await self.send_to_browser({"type": "response.start"})
+                    announced_start = True
+                delta = getattr(event, "delta", "") or ""
+                if delta:
+                    text_buffer += delta
+                    await self.send_to_browser({"type": "response.delta", "content": delta})
 
-    async def _execute_tool_calls(self, tool_calls: list[dict]) -> bool:
-        should_stop = False
+            elif event_type == "response.output_item.done":
+                item = getattr(event, "item", None)
+                if item is not None and getattr(item, "type", None) in {"function_call", "tool_call"}:
+                    function_calls.append(item)
 
-        for tc in tool_calls:
-            func = tc.get("function", {})
-            tool_name = func.get("name")
-            tool_call_id = tc.get("id", "")
-            args_raw = func.get("arguments", "{}")
+            elif event_type == "response.completed":
+                # Yandex bundles file_citation annotations in the completed payload only.
+                resp = getattr(event, "response", None)
+                self._record_usage(resp)
+                await self._forward_citations(resp)
+
+            elif event_type in {"response.failed", "response.error", "error"}:
+                err = getattr(event, "error", None) or getattr(event, "message", "unknown")
+                raise RuntimeError(f"Responses API error: {err}")
+
+        return text_buffer, function_calls
+
+    async def _forward_citations(self, resp: Any) -> None:
+        # De-dupe by (filename, file_id) — model often cites same chunk repeatedly.
+        if resp is None:
+            return
+        seen: set[tuple[str, str]] = set()
+        for item in getattr(resp, "output", None) or []:
+            for c in getattr(item, "content", None) or []:
+                for ann in getattr(c, "annotations", None) or []:
+                    if getattr(ann, "type", "") != "file_citation":
+                        continue
+                    key = (getattr(ann, "filename", "") or "", getattr(ann, "file_id", "") or "")
+                    if key in seen or key == ("", ""):
+                        continue
+                    seen.add(key)
+                    await self.send_to_browser({"type": "citation", "filename": key[0], "file_id": key[1]})
+
+    async def _dispatch_function_calls(self, calls: list[Any]) -> tuple[list[dict], bool]:
+        # file_search never reaches here — Responses API resolves it server-side.
+        outputs: list[dict] = []
+        stop = False
+
+        for fc in calls:
+            tool_name = getattr(fc, "name", "") or ""
+            call_id = getattr(fc, "call_id", None) or getattr(fc, "id", None) or ""
+            args_raw = getattr(fc, "arguments", "") or "{}"
 
             logger.info(f"Chat {self.session_id} - Tool call: {tool_name}")
 
             try:
-                args = orjson.loads(args_raw) if isinstance(args_raw, str) else args_raw or {}
+                args = orjson.loads(args_raw) if isinstance(args_raw, str) else (args_raw or {})
             except Exception:
                 args = {}
 
-            match tool_name:
-                case END_CALL.name:
+            output_text = await self._execute_tool(tool_name, call_id, args, args_raw)
+            if tool_name == END_CALL.name:
+                stop = True
+
+            self.state.messages.append(
+                ChatMessage(role=MessageRoleEnum.TOOL, content=output_text, tool_call_id=call_id)
+            )
+            outputs.append({"type": "function_call_output", "call_id": call_id, "output": output_text})
+
+        return outputs, stop
+
+    async def _execute_tool(self, name: str, call_id: str, args: dict, args_raw: Any) -> str:
+        match name:
+            case END_CALL.name:
+                await self.send_to_browser(
+                    {"type": "tool_call", "name": END_CALL.name, "message": "Assistant wants to end the conversation."}
+                )
+                return "Call ended."
+
+            case _:
+                integration_output = await self.dispatcher.execute_integration_tool(name, args)
+                if integration_output is not None:
                     await self.send_to_browser(
                         {
                             "type": "tool_call",
-                            "name": END_CALL.name,
-                            "message": "Assistant wants to end the conversation.",
+                            "name": name,
+                            "message": f"Integration: {name}",
+                            "result": integration_output,
                         }
                     )
-                    self.state.messages.append(
-                        ChatMessage(
-                            role=MessageRoleEnum.TOOL,
-                            content="Call ended.",
-                            tool_call_id=tool_call_id,
-                        )
-                    )
-                    should_stop = True
+                    return integration_output
 
-                case SEARCH_KNOWLEDGE.name:
-                    query = args.get("query", "")
-                    result, _timing = await self.dispatcher.search_knowledge(query)
+                custom = await self.dispatcher.execute_custom_tool(name, call_id, args)
+                if custom is not None:
                     await self.send_to_browser(
                         {
                             "type": "tool_call",
-                            "name": SEARCH_KNOWLEDGE.name,
-                            "message": f"Searching knowledge base: {query}",
-                            "result": result,
+                            "name": name,
+                            "message": f"Executing tool: {name}",
+                            "result": custom.output,
                         }
                     )
-                    self.state.messages.append(
-                        ChatMessage(role=MessageRoleEnum.TOOL, content=result, tool_call_id=tool_call_id)
-                    )
+                    return custom.output
 
-                case _:
-                    # Integration Hub tools execute for real even in the playground —
-                    # they're how operators verify a connection works end-to-end.
-                    integration_output = await self.dispatcher.execute_integration_tool(tool_name or "", args)
-                    if integration_output is not None:
-                        await self.send_to_browser(
-                            {
-                                "type": "tool_call",
-                                "name": tool_name,
-                                "message": f"Integration: {tool_name}",
-                                "result": integration_output,
-                            }
-                        )
-                        self.state.messages.append(
-                            ChatMessage(
-                                role=MessageRoleEnum.TOOL,
-                                content=integration_output,
-                                tool_call_id=tool_call_id,
-                            )
-                        )
-                        continue
+                await self.send_to_browser(
+                    {
+                        "type": "tool_call",
+                        "name": name,
+                        "message": f"Tool '{name}' would be called in a real call.",
+                        "arguments": args_raw if isinstance(args_raw, str) else orjson.dumps(args_raw).decode(),
+                    }
+                )
+                return f"Tool '{name}' is not available in the chat playground."
 
-                    # Other tools (custom, transfer, etc.) — notify browser only.
-                    await self.send_to_browser(
-                        {
-                            "type": "tool_call",
-                            "name": tool_name,
-                            "message": f"Tool '{tool_name}' would be called in a real call.",
-                            "arguments": args_raw,
-                        }
-                    )
-                    self.state.messages.append(
-                        ChatMessage(
-                            role=MessageRoleEnum.TOOL,
-                            content=f"Tool '{tool_name}' is not available in the chat playground.",
-                            tool_call_id=tool_call_id,
-                        )
-                    )
+    def _build_responses_input(self) -> list[dict]:
+        # Historical tool round-trips don't need replay; assistant text reflects them.
+        items: list[dict] = []
+        for msg in self.state.messages:
+            if msg.role == MessageRoleEnum.USER:
+                items.append({"role": "user", "content": msg.content or ""})
+            elif msg.role == MessageRoleEnum.ASSISTANT and msg.content:
+                items.append({"role": "assistant", "content": msg.content})
+        return items
 
-        return should_stop
+    def _record_usage(self, resp: Any) -> None:
+        usage = getattr(resp, "usage", None)
+        if not usage:
+            return
+        # Tolerate legacy prompt_tokens/completion_tokens vocabulary (SDK drift).
+        input_tok = getattr(usage, "input_tokens", None)
+        if input_tok is None:
+            input_tok = getattr(usage, "prompt_tokens", 0)
+        output_tok = getattr(usage, "output_tokens", None)
+        if output_tok is None:
+            output_tok = getattr(usage, "completion_tokens", 0)
+        self.state.total_input_tokens += input_tok or 0
+        self.state.total_output_tokens += output_tok or 0
 
     async def _send_assistant_message(self, content: str) -> None:
         self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=content))

@@ -13,12 +13,11 @@ data:
   DOMAIN: {{ required "config.domain required" .Values.config.domain | quote }}
   ALLOWED_ORIGINS: {{ .Values.config.allowedOrigins | quote }}
   INTEGRATION_ENCRYPTION_CURRENT_VERSION: {{ .Values.config.integrationEncryptionCurrentVersion | quote }}
+  USD_TO_RUB: {{ .Values.config.usdToRub | quote }}
 
   # Endpoints default to in-cluster service names when the chart owns the
   # infra; otherwise they're overridden by secrets-{env}.yaml.
   DATABASE_HOST: {{ ternary (printf "%s-postgres" .Release.Name) (.Values.secrets.databaseHost | default "") .Values.postgres.enabled | quote }}
   DATABASE_PORT: {{ ternary (.Values.postgres.port | toString) (.Values.secrets.databasePort | default "5432" | toString) .Values.postgres.enabled | quote }}
-  QDRANT_HOST: {{ ternary (printf "%s-qdrant" .Release.Name) (.Values.secrets.qdrantHost | default "") .Values.qdrant.enabled | quote }}
-  QDRANT_PORT: {{ ternary (.Values.qdrant.httpPort | toString) (.Values.secrets.qdrantPort | default "6333" | toString) .Values.qdrant.enabled | quote }}
   STORAGE_ENDPOINT: {{ ternary (printf "http://%s-minio:%v" .Release.Name .Values.minio.apiPort) (.Values.secrets.storageEndpoint | default "") .Values.minio.enabled | quote }}
   STORAGE_BUCKET: {{ required "secrets.storageBucket required" .Values.secrets.storageBucket | quote }}

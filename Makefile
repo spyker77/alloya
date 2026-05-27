@@ -162,7 +162,6 @@ helm_args_local = \
 	--set postgres.enabled=true \
 	--set valkey.enabled=true \
 	--set minio.enabled=true \
-	--set qdrant.enabled=true \
 	--set secrets.postgresUser=alloya \
 	--set secrets.postgresPassword=alloya-local-password \
 	--set secrets.postgresDb=alloya \
@@ -172,14 +171,12 @@ helm_args_local = \
 	--set secrets.secretKey=I_5vIfJVOGv-I23Vac74aW2vDovIkOZ5OBpUjTIdWic \
 	--set secrets.internalApiKey=-ybvc0tb7wEHP9Hsa-Pw_7uB-Me1Hxhs4tBNS1m37ZM \
 	--set secrets.integrationEncryptionKeyV1=Jl74bhX_ifwF34V36T-8TC6FkohV44pOq5S1-vOOSis \
-	--set secrets.openaiApiKey=sk-local-placeholder \
 	--set secrets.yandexApiKey=local-placeholder \
 	--set secrets.yandexFolderId=local-placeholder \
 	--set secrets.voximplantAccountId=local-placeholder \
 	--set secrets.voximplantApiKeyId=local-placeholder \
 	--set secrets.voximplantRuleId=local-placeholder \
-	--set secrets.firecrawlApiKey=local-placeholder \
-	--set secrets.mistralApiKey=local-placeholder
+	--set secrets.firecrawlApiKey=local-placeholder
 
 k8s-prereqs:  ## Install Traefik (one-time per dev machine)
 	helm repo add traefik https://traefik.github.io/charts || true

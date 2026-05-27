@@ -57,7 +57,7 @@ scp deploy/Dockerfile ${REMOTE_HOST}:${REMOTE_PATH}/Dockerfile
 
 # Deploy - pull fresh images and restart changed services
 echo "Deploying..."
-ssh ${REMOTE_HOST} "cd ${REMOTE_PATH} && docker compose pull --ignore-pull-failures && docker compose up -d --build"
+ssh ${REMOTE_HOST} "cd ${REMOTE_PATH} && docker compose pull --ignore-pull-failures && docker compose up -d --build --remove-orphans"
 
 # Health check for backend (with timeout to prevent infinite loop)
 if [ "$1" != "frontend" ]; then

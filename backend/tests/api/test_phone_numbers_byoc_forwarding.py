@@ -7,11 +7,7 @@ from tests.conftest import FakeRentalManager
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum
 from src.models.phone_number import PhoneNumber
-from src.services.numbers import (
-    AttachedRental,
-    NumberManagementError,
-    RentalCategoryUnavailableError,
-)
+from src.services.numbers import AttachedRental, NumberManagementError, RentalCategoryUnavailableError
 
 
 def _payload(**overrides) -> dict[str, Any]:

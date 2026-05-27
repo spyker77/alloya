@@ -16,16 +16,6 @@ class ToolDefinition:
             "parameters": {**self.parameters, "additionalProperties": False},
         }
 
-    def to_chat_format(self) -> dict[str, Any]:
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters,
-            },
-        }
-
     def to_gemini_format(self) -> dict[str, Any]:
         declaration: dict[str, Any] = {"name": self.name, "description": self.description}
         if self.parameters:
@@ -107,27 +97,6 @@ SEND_SMS = ToolDefinition(
     },
 )
 
-SEARCH_KNOWLEDGE = ToolDefinition(
-    name="search_knowledge",
-    description=(
-        "Поиск по базе знаний компании — авторитетному источнику информации о товарах, услугах, "
-        "пунктах меню, часах работы, правилах, часто задаваемых вопросах и других деталях бизнеса. "
-        "Вы ОБЯЗАНЫ вызывать этот инструмент вместо того, чтобы угадывать или отвечать из общих знаний. "
-        "Используйте, когда: собеседник спрашивает о чём-либо специфичном для бизнеса — "
-        "о ценах, наличии, часах работы, адресах, процедурах или любых фактических данных."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "query": {
-                "type": "string",
-                "description": "Поисковый запрос на основе того, о чём спрашивает пользователь",
-            }
-        },
-        "required": ["query"],
-    },
-)
-
 SCHEDULE_CALLBACK = ToolDefinition(
     name="schedule_callback",
     description=(
@@ -183,13 +152,3 @@ SEND_NOTIFICATION_EMAIL = ToolDefinition(
         "required": ["to", "subject", "body"],
     },
 )
-
-BUILTIN_TOOLS = {
-    "end_call": END_CALL,
-    "transfer_call": TRANSFER_CALL,
-    "send_dtmf": SEND_DTMF,
-    "send_sms": SEND_SMS,
-    "search_knowledge": SEARCH_KNOWLEDGE,
-    "schedule_callback": SCHEDULE_CALLBACK,
-    "send_notification_email": SEND_NOTIFICATION_EMAIL,
-}

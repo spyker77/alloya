@@ -46,7 +46,7 @@
 					variant={sentiment === Sentiment.POSITIVE
 						? 'success'
 						: sentiment === Sentiment.NEGATIVE
-							? 'destructive'
+							? 'error'
 							: 'secondary'}
 				>
 					{#if sentiment === Sentiment.POSITIVE}

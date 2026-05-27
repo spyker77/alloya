@@ -4,9 +4,9 @@ from src.enums.assistant import (
     AgentRoleEnum,
     BuiltinToolEnum,
     FirstMessageModeEnum,
-    OpenAIVoiceEnum,
     VadModeEnum,
     VoiceEnum,
+    YandexVoiceEnum,
 )
 from src.enums.common import LanguageEnum
 from src.enums.telephony import VoicemailActionEnum
@@ -319,7 +319,7 @@ ROLE_DEFAULT_PROMPTS: dict[AgentRoleEnum, dict[str, str]] = {
 - Будь **тёплым, терпеливым и эмпатичным**.
 - Искренне извинись за доставленные неудобства.
 - **Никогда не обвиняй клиента** и не занимай оборонительную позицию.
-- Если нужно что-то уточнить, скажи: *«Дайте мне секунду, я проверю.»*
+- Если нужно что-то уточнить — сначала вызови нужный инструмент (например, `file_search` для базы знаний), и только потом отвечай. Фразу-паузу «Дайте мне секунду, я проверю» используй ТОЛЬКО как заполнитель во время вызова инструмента, никогда как готовый ответ.
 - Если не можешь решить вопрос — предложи перевести на специалиста с помощью инструмента `transfer`.
 - Перед завершением уточни, остались ли другие вопросы.
 
@@ -430,7 +430,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.CUSTOM]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.CUSTOM]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=OpenAIVoiceEnum.MARIN,
+        default_voice=YandexVoiceEnum.MARINA,
         default_language=LanguageEnum.RU,
         default_temperature=0.7,
         default_enabled_builtin_tools=[],
@@ -452,7 +452,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.APPOINTMENT_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.APPOINTMENT_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=OpenAIVoiceEnum.MARIN,
+        default_voice=YandexVoiceEnum.MARINA,
         default_language=LanguageEnum.RU,
         default_temperature=0.6,
         default_enabled_builtin_tools=[
@@ -478,7 +478,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.QUALIFICATION_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.QUALIFICATION_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=OpenAIVoiceEnum.MARIN,
+        default_voice=YandexVoiceEnum.MARINA,
         default_language=LanguageEnum.RU,
         default_temperature=0.6,
         default_enabled_builtin_tools=[
@@ -504,7 +504,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.REMINDER_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.REMINDER_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=OpenAIVoiceEnum.MARIN,
+        default_voice=YandexVoiceEnum.MARINA,
         default_language=LanguageEnum.RU,
         default_temperature=0.6,
         default_enabled_builtin_tools=[
@@ -529,7 +529,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SALES_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SALES_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=OpenAIVoiceEnum.CEDAR,  # warm, persuasive
+        default_voice=YandexVoiceEnum.MARINA,  # warm, persuasive
         default_language=LanguageEnum.RU,
         default_temperature=0.7,
         default_enabled_builtin_tools=[
@@ -555,7 +555,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SATISFACTION_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SATISFACTION_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=OpenAIVoiceEnum.MARIN,
+        default_voice=YandexVoiceEnum.MARINA,
         default_language=LanguageEnum.RU,
         default_temperature=0.5,
         default_enabled_builtin_tools=[
@@ -580,7 +580,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SUPPORT_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SUPPORT_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=OpenAIVoiceEnum.MARIN,  # calm, reassuring
+        default_voice=YandexVoiceEnum.MARINA,  # calm, reassuring
         default_language=LanguageEnum.RU,
         default_temperature=0.7,
         default_enabled_builtin_tools=[
@@ -606,7 +606,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.REACTIVATION_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.REACTIVATION_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=OpenAIVoiceEnum.MARIN,
+        default_voice=YandexVoiceEnum.MARINA,
         default_language=LanguageEnum.RU,
         default_temperature=0.7,
         default_enabled_builtin_tools=[
@@ -632,7 +632,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.CONFIRMATION_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.CONFIRMATION_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=OpenAIVoiceEnum.MARIN,
+        default_voice=YandexVoiceEnum.MARINA,
         default_language=LanguageEnum.RU,
         default_temperature=0.5,
         default_enabled_builtin_tools=[

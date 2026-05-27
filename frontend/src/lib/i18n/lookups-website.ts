@@ -1,7 +1,5 @@
 import * as m from '$lib/i18n/messages-website';
 
-// ─── Website assistant roles ─────────────────────────────────────────
-
 const WEBSITE_ROLE = {
 	appointment: {
 		name: m.website_assistants_roles_appointment_name,
@@ -117,8 +115,6 @@ export function websiteRoleMessages(i18nKey: string) {
 	return WEBSITE_ROLE[i18nKey as keyof typeof WEBSITE_ROLE];
 }
 
-// ─── Pricing plans ───────────────────────────────────────────────────
-
 const PRICING_TIER = {
 	sprout: {
 		name: m.website_pricing_tier_sprout_name,
@@ -137,8 +133,6 @@ const PRICING_TIER = {
 export function pricingTierMessages(tier: keyof typeof PRICING_TIER) {
 	return PRICING_TIER[tier];
 }
-
-// ─── FAQ entries ─────────────────────────────────────────────────────
 
 const FAQ_ENTRY = {
 	trial: { q: m.website_pricing_faq_trial_q, a: m.website_pricing_faq_trial_a },
@@ -209,8 +203,6 @@ export function faqItems(keys: readonly FaqKey[]) {
 	});
 }
 
-// ─── Lifecycle steps ─────────────────────────────────────────────────
-
 const LIFECYCLE_STEP = {
 	configure: {
 		title: m.website_lifecycle_configure_title,
@@ -233,8 +225,6 @@ const LIFECYCLE_STEP = {
 export function lifecycleStepMessages(key: string) {
 	return LIFECYCLE_STEP[key as keyof typeof LIFECYCLE_STEP];
 }
-
-// ─── Privacy policy sections ─────────────────────────────────────────
 
 const PRIVACY_SECTION = {
 	aitransparency: {
@@ -303,8 +293,6 @@ export function privacySectionMessages(section: string) {
 	return PRIVACY_SECTION[section as keyof typeof PRIVACY_SECTION];
 }
 
-// ─── About values ────────────────────────────────────────────────────
-
 const ABOUT_VALUE = {
 	humanity: {
 		title: m.website_about_values_humanity_title,
@@ -323,8 +311,6 @@ const ABOUT_VALUE = {
 export function aboutValueMessages(key: string) {
 	return ABOUT_VALUE[key as keyof typeof ABOUT_VALUE];
 }
-
-// ─── Website industry verticals ──────────────────────────────────────
 
 const WEBSITE_VERTICAL = {
 	byuti: {

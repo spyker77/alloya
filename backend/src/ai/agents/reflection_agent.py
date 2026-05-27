@@ -2,12 +2,10 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
-from pydantic_ai.models.openai import OpenAIChatModel
 
-from src.ai.models import DEFAULT_CHAT_MODEL
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum
-from src.infrastructure.openrouter import get_openrouter_provider
+from src.infrastructure.yandex import build_default_agent_model
 
 # Older lessons must be retired before new ones append, to bound the enhanced system prompt.
 MAX_ACTIVE_GUIDELINES = 12
@@ -131,6 +129,18 @@ INSTRUCTIONS = """\
 - Формулируй на языке звонка (для звонков на русском — на русском).
 - Конкретно и применимо: читатель должен понять, как применить это на следующем \
 звонке без уточняющих вопросов.
+- Живой человеческий язык, без канцелярита и кальки с английского. Глагол вместо \
+отглагольного существительного, простое слово вместо казённого: не «осуществляй \
+сбор данных», а «спроси»; не «производи уточнение», а «уточни»; не «обеспечь \
+информирование о цене», а «назови цену». Под запретом обороты «в рамках», \
+«посредством», «в связи с», «предоставь информацию о», «осуществи».
+
+### Примеры (плохо → хорошо)
+
+- «Осуществляй процесс сбора контактных данных» → «Спроси имя и номер телефона в начале разговора».
+- «Производи подтверждение деталей записи перед завершением» → «Повтори дату и время записи перед прощанием».
+- «Сразу реагируй на возражения о стоимости» → «Отвечай на возражение о цене сразу, не уходя от темы».
+- «Избегай использования английских слов» → «Избегай английских слов, если собеседник их не понимает».
 
 ## Причина (поле reason)
 
@@ -145,7 +155,7 @@ INSTRUCTIONS = """\
 
 
 reflection_agent = Agent(
-    OpenAIChatModel(f"openai/{DEFAULT_CHAT_MODEL}", provider=get_openrouter_provider()),
+    build_default_agent_model(),
     deps_type=ReflectionDeps,
     output_type=ReflectionResult,
     defer_model_check=True,

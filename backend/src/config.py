@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.enums.billing import PaymentProviderEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, EnvironmentEnum
+from src.enums.knowledge import KnowledgeBackendEnum
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -16,8 +17,8 @@ class Config(BaseSettings):
     GOOGLE_API_KEY: str = Field(default="")
     YANDEX_API_KEY: str = Field(default="")
     YANDEX_FOLDER_ID: str = Field(default="")
-    OPENROUTER_API_KEY: str = Field(default="")
     TIMEWEB_AI_API_KEY: str = Field(default="")
+    OPENROUTER_API_KEY: str = Field(default="")
 
     TWILIO_ACCOUNT_SID: str = Field(default="")
     TWILIO_AUTH_SID: str = Field(default="")
@@ -37,6 +38,7 @@ class Config(BaseSettings):
 
     REGION: CountryCodeEnum = Field(default=CountryCodeEnum.RU)
     DEFAULT_CURRENCY: CurrencyEnum = Field(default=CurrencyEnum.RUB)
+    USD_TO_RUB: float = Field(default=77.0)
     PUBLIC_LEGAL_ENTITY_NAME: str = Field(default="аллоя")
     PUBLIC_LEGAL_ENTITY_NAME_LATIN: str = Field(default="Alloya")
     EMAIL_DOMAIN: str = Field(default="alloya.ru")
@@ -50,14 +52,10 @@ class Config(BaseSettings):
     STORAGE_SECRET_KEY: str = Field(default="minioadmin")
     STORAGE_BUCKET: str = Field(default="alloya")
     RETENTION_CALL_DAYS: int = Field(default=365)
-
-    QDRANT_HOST: str = Field(default="qdrant")
-    QDRANT_PORT: int = Field(default=6333)
+    KNOWLEDGE_BACKEND: KnowledgeBackendEnum = Field(default=KnowledgeBackendEnum.VECTOR_STORE)
 
     UNIONE_API_KEY: str = Field(default="")
     FIRECRAWL_API_KEY: str = Field(default="")
-    MISTRAL_API_KEY: str = Field(default="")
-    LLAMAPARSE_API_KEY: str = Field(default="")
     EMAIL_ENABLED: bool = Field(default=True)
 
     TELEGRAM_BOT_TOKEN: str = Field(default="")

@@ -13,7 +13,7 @@ from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
 from src.ai.call_analyst import analyze_sentiment, classify_call_outcome
-from src.ai.models import DEFAULT_CHAT_MODEL, ModelProviderEnum
+from src.ai.models import DEFAULT_AGENT_MODEL, ModelProviderEnum, serialize_units
 from src.enums.billing import CostCategoryEnum
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.telephony import (
@@ -74,6 +74,23 @@ from src.utils.text_utils import substitute_variables
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_file_citations(output_items: list[dict]) -> list[dict]:
+    # Yandex bundles annotations in response.completed; dedupe by file_id.
+    citations: list[dict] = []
+    seen: set[str] = set()
+    for item in output_items:
+        for content in item.get("content", []) or []:
+            for ann in content.get("annotations") or []:
+                if ann.get("type") != "file_citation":
+                    continue
+                file_id = ann.get("file_id")
+                if not file_id or file_id in seen:
+                    continue
+                seen.add(file_id)
+                citations.append({"file_id": file_id, "filename": ann.get("filename", "")})
+    return citations
 
 
 class CallWebSocketHandler:
@@ -150,10 +167,7 @@ class CallWebSocketHandler:
         logger.info(f"Starting WebSocket handler for call {self.call_id}")
 
         try:
-            ws_url, ws_headers = build_ws_connection_params(
-                self.assistant_config.llm_model,
-                self.assistant_config.temperature,
-            )
+            ws_url, ws_headers = build_ws_connection_params(self.assistant_config.llm_model)
             async with websockets.connect(ws_url, additional_headers=ws_headers) as provider_ws:
                 self.provider_ws = provider_ws
                 await self.initialize_session(provider_ws)
@@ -185,6 +199,7 @@ class CallWebSocketHandler:
             content=message.content,
             sequence=sequence,
             audio_offset_ms=message.audio_offset_ms,
+            citations=message.citations,
         )
 
         self.state.messages.append(message)
@@ -263,6 +278,7 @@ class CallWebSocketHandler:
                     "audio": base64.b64encode(pcm16_24k).decode(),
                 }
                 await provider_ws.send(orjson.dumps(audio_append).decode())
+                self.tokens.add_input_audio(len(pcm16_24k), 24000)  # Yandex per-second billing
             else:
                 audio_append = {"type": "input_audio_buffer.append", "audio": event.audio_payload}
                 await provider_ws.send(orjson.dumps(audio_append).decode())
@@ -565,6 +581,7 @@ class CallWebSocketHandler:
             if audio_b64:
                 try:
                     pcm_data = base64.b64decode(audio_b64)
+                    self.tokens.add_output_audio(len(pcm_data), 44100)  # Yandex per-second billing
                     pcm8k = resample_pcm16(pcm_data, 44100, 8000)
                     mulaw = lin2ulaw(pcm8k)
                     return {
@@ -643,6 +660,7 @@ class CallWebSocketHandler:
                     elif content.get("type") in ("tool_call", "function_call"):
                         await self.handle_tool_call(content)
 
+            citations = _extract_file_citations(output_items)
             full_text = " ".join(t.strip() for t in transcripts if t and t.strip())
             if full_text:
                 logger.info(f"Call {self.call_id} - Assistant response ({len(full_text)} chars)")
@@ -650,7 +668,11 @@ class CallWebSocketHandler:
                 if audio_offset is None and self.recorder:
                     audio_offset = self.recorder.get_offset_ms()
                 await self.update_call_messages(
-                    MessageBuilder.assistant_message(full_text, audio_offset_ms=audio_offset)
+                    MessageBuilder.assistant_message(
+                        full_text,
+                        audio_offset_ms=audio_offset,
+                        citations=citations or None,
+                    )
                 )
 
             await self.update_token_usage(response.get("response", {}).get("usage", {}))
@@ -720,9 +742,18 @@ class CallWebSocketHandler:
     async def update_token_usage(self, usage: dict[str, Any]) -> None:
         if usage:
             try:
-                self.tokens.update_from_openai(usage)
+                self.tokens.update_from_openai(usage, cached_inclusive=self.provider != ModelProviderEnum.YANDEX)
             except Exception:
                 logger.exception(f"Error updating token usage for call {self.call_id}")
+
+    async def _record_realtime_cost(self) -> None:
+        await CostService.record_cost(
+            self.call.workspace_id,
+            self.call.id,
+            CostCategoryEnum.REALTIME_TOKENS,
+            self.assistant_config.llm_model,
+            self.tokens.to_units(),
+        )
 
     async def handle_speech_started_event(self) -> None:
         if self.state.mark_queue and self.state.response_start_timestamp is not None:
@@ -839,18 +870,12 @@ class CallWebSocketHandler:
             self.call.currency,
         )
 
-        await CostService.record_realtime_tokens(
-            self.call.workspace_id,
-            self.call.id,
-            self.call.cost_details,
-            self.assistant_config.llm_model,
-        )
+        await self._record_realtime_cost()
         async with db_context() as db:
             await db.merge(self.call)
             await db.commit()
 
-        # Pay-as-you-go: debit the prepaid balance by what we just billed,
-        # then fire auto-reload if enabled and balance fell below threshold.
+        # Debit prepaid balance; trigger auto-reload if below threshold.
         if self.call.billed_cost:
             await debit_balance(self.call.workspace_id, self.call.billed_cost)
             await _maybe_trigger_auto_reload(self.call.workspace_id)
@@ -883,19 +908,14 @@ class CallWebSocketHandler:
         end_ts = self.state.call_end_time
         wallclock_seconds = max(0.0, (end_ts - start_ts).total_seconds()) if start_ts and end_ts else 0.0
 
-        price_text_usd, price_audio_usd, price_total_usd = self.tokens.calculate_cost(self.assistant_config.llm_model)
-
         self.call.status = CallStatusEnum.COMPLETED
         self.call.started_at = start_ts
         self.call.ended_at = end_ts
         self.call.end_call_reason = end_call_reason
         self.call.duration = int(wallclock_seconds)  # provisional; overwritten by recording duration in _save_recording
         self.call.cost_details = {
-            "price_text_usd": round(price_text_usd, 6),
-            "price_audio_usd": round(price_audio_usd, 6),
-            "price_total_usd": round(price_total_usd, 6),
+            "usage": serialize_units(self.tokens.to_units()),
             "wallclock_seconds": round(wallclock_seconds, 2),
-            "tokens": self.tokens.to_dict(),
             "turn_latency": self.state.turn_latency.to_summary(),
         }
 
@@ -924,8 +944,7 @@ class CallWebSocketHandler:
             logger.exception(f"Error saving recording for call {self.call_id}")
 
     async def _run_post_call_analysis(self, end_call_reason: EndCallReasonEnum) -> None:
-        # Analysis results are committed to DB before outcome routing so that
-        # background tasks (e.g. email) read committed summary/sentiment data.
+        # Commit analysis before routing so email tasks see committed summary/sentiment.
         messages = list(self.state.messages)
 
         sentiment_result = None
@@ -949,7 +968,7 @@ class CallWebSocketHandler:
                 self.call.workspace_id,
                 self.call.id,
                 CostCategoryEnum.SENTIMENT_ANALYSIS,
-                DEFAULT_CHAT_MODEL,
+                DEFAULT_AGENT_MODEL,
                 sentiment_result.usage.input_tokens,
                 sentiment_result.usage.output_tokens,
             )
@@ -977,7 +996,7 @@ class CallWebSocketHandler:
                 self.call.workspace_id,
                 self.call.id,
                 CostCategoryEnum.OUTCOME_CLASSIFICATION,
-                DEFAULT_CHAT_MODEL,
+                DEFAULT_AGENT_MODEL,
                 classification.usage.input_tokens,
                 classification.usage.output_tokens,
             )
@@ -1092,8 +1111,7 @@ class CallWebSocketHandler:
                 ),
             )
 
-            # taskiq task does its own DB roundtrip so we don't hold
-            # a session open during the bot HTTP calls.
+            # Taskiq does its own DB roundtrip — don't hold a session over bot HTTP.
             await notify_workspace_new_call_task.kiq(str(self.call.id))
 
     async def _close_connections(self) -> None:
@@ -1130,20 +1148,9 @@ class CallWebSocketHandler:
             self.call.currency,
         )
 
-        price_text, price_audio, price_total = self.tokens.calculate_cost(self.assistant_config.llm_model)
-        self.call.cost_details = {
-            "price_text_usd": round(price_text, 6),
-            "price_audio_usd": round(price_audio, 6),
-            "price_total_usd": round(price_total, 6),
-            "tokens": self.tokens.to_dict(),
-        }
+        self.call.cost_details = {"usage": serialize_units(self.tokens.to_units())}
 
-        await CostService.record_realtime_tokens(
-            self.call.workspace_id,
-            self.call.id,
-            self.call.cost_details,
-            self.assistant_config.llm_model,
-        )
+        await self._record_realtime_cost()
         async with db_context() as db:
             await db.merge(self.call)
             await db.commit()

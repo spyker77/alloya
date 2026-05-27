@@ -24,3 +24,10 @@ class IntegrationStatusEnum(StrEnum):
     NEEDS_REAUTH = "needs_reauth"
     DISABLED = "disabled"
     ERROR = "error"
+
+
+class IntegrationAuthFieldKindEnum(StrEnum):
+    # Shapes a render hint to the frontend form builder for AuthMethod.fields.
+    TEXT = "text"
+    SECRET = "secret"
+    URL = "url"

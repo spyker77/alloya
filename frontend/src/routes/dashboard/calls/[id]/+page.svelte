@@ -770,12 +770,12 @@
 	{/if}
 
 	{#if downloadError}
-		<div class="border-warning/20 bg-warning-muted text-warning rounded-md border p-4">
+		<Alert variant="warning">
 			<div class="flex items-center gap-2">
 				<CircleAlert class="h-4 w-4" />
 				{downloadError}
 			</div>
-		</div>
+		</Alert>
 	{/if}
 
 	{#if isLoading}

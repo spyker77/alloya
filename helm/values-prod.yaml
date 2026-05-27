@@ -1,5 +1,5 @@
 # Prod environment. Defaults below assume MANAGED infra (Yandex Cloud
-# Postgres / managed Redis / S3-compatible object storage / managed Qdrant).
+# Postgres / managed Redis / S3-compatible object storage / Yandex AI Studio Vector Store).
 # Endpoints + credentials live in secrets-prod.yaml (SOPS-encrypted).
 #
 # If you're running your own infra in-cluster instead, flip the relevant
@@ -98,6 +98,3 @@ minio:
     # No bootstrap Job against managed object storage; create the bucket
     # out-of-band with Terraform or the cloud console.
     enabled: false
-
-qdrant:
-  enabled: false

@@ -24,7 +24,12 @@ from src.models.workspace import Workspace, WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.user import UserUpdate
 from src.security.password import get_password_hash, verify_password
-from src.services.compliance import collect_workspace_storage_keys, purge_workspace_external_data
+from src.services.compliance import (
+    collect_workspace_file_ids,
+    collect_workspace_storage_keys,
+    collect_workspace_vector_store_ids,
+    purge_workspace_external_data,
+)
 from src.services.consent import CURRENT_CONSENT_VERSION
 from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
@@ -272,12 +277,14 @@ class UserService:
             if owner_count <= 1 and member_count <= 1:
                 workspace = await self.db.get(Workspace, workspace_id)
                 external_keys = await collect_workspace_storage_keys(self.db, workspace_id)
+                vector_store_ids = await collect_workspace_vector_store_ids(self.db, workspace_id)
+                yandex_file_ids = await collect_workspace_file_ids(self.db, workspace_id)
                 await self.db.delete(user)
                 if workspace is not None:
                     await self.db.delete(workspace)
                 await self.db.commit()
                 if workspace is not None:
-                    await purge_workspace_external_data(workspace_id, external_keys)
+                    await purge_workspace_external_data(workspace_id, external_keys, vector_store_ids, yandex_file_ids)
                 logger.info(f"User {user_id} and workspace {workspace_id} deleted (solo owner)")
                 return AccountDeletionResult(success=True, workspace_deleted=True)
 

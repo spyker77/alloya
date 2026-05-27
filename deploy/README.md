@@ -12,7 +12,7 @@ Single-server deployment with Docker Compose + Caddy for **alloya.ru**.
    ssh root@31.130.148.84 "chmod 600 /apps/alloya/.env.prod && $EDITOR /apps/alloya/.env.prod"
    ```
 
-   Fill real values (`OPENAI_API_KEY`, `TWILIO_*`, `SECRET_KEY`, `POSTGRES_PASSWORD`,
+   Fill real values (`YANDEX_API_KEY`, `YANDEX_FOLDER_ID`, `SECRET_KEY`, `POSTGRES_PASSWORD`,
    `STORAGE_*`, etc.) directly on the server. `deploy.sh` preflights the file's
    presence and refuses to deploy without it.
 
@@ -52,12 +52,12 @@ Internet → Caddy:443
               ├─ /openapi.json → backend:8000
               └─ /storage/* → minio:9000
 
-backend:8000 ← db:5432, valkey:6379, minio:9000, qdrant:6333
+backend:8000 ← db:5432, valkey:6379, minio:9000
               │
               ├─ PostgreSQL: Relational data (users, assistants, calls)
               ├─ Valkey: Caching + pub/sub for live events
               ├─ MinIO: S3-compatible storage for call recordings
-              └─ Qdrant: Vector database for knowledge base RAG
+              └─ Yandex AI Studio Vector Store: knowledge-base RAG (managed)
 ```
 
 Only Caddy is exposed publicly (ports 80/443).
@@ -81,11 +81,17 @@ Caddy enforces rate limits (per IP) using the `caddy-ratelimit` plugin:
 Edit `/apps/alloya/.env.prod` **on the server** (the file `compose.yml` reads via
 `env_file:`). Keys worth paying attention to:
 
-- **OpenAI**: `OPENAI_API_KEY`
-- **Twilio**: `TWILIO_TEST_CALL_PHONE_NUMBER`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_SID`, `TWILIO_AUTH_TOKEN`
+- **Yandex AI Studio**: `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` — see *Yandex folder isolation* below
 - **Security**: `SECRET_KEY` (generate: `python3 -c "import secrets; print(secrets.token_urlsafe(64))"`)
 - **Database**: `POSTGRES_PASSWORD`
 - **Storage**: `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`
+
+## Yandex folder isolation — REQUIRED for prod safety
+
+Yandex Cloud's **folder** is the security and billing boundary. Each environment
+(prod, staging, dev) MUST use its own folder + its own service account + its own
+API key. Without isolation, a developer running `sweep_vector_store_orphans.py
+--apply` against the prod folder by accident would delete real customer KB data.
 
 See `deploy/.env.prod.example` for the full template + defaults.
 

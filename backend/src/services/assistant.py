@@ -3,7 +3,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 from fastapi import Depends
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -20,6 +20,8 @@ from src.schemas.assistant import (
     AssistantLeaderboardResponse,
     AssistantUpdate,
 )
+from src.services.knowledge import KnowledgeService
+from src.taskiq.tasks.knowledge import attach_documents_to_assistant_task
 from src.utils.db_utils import paginate
 from src.utils.image import normalize_avatar
 from src.utils.naming import generate_clone_name
@@ -140,7 +142,16 @@ class AssistantService:
         knowledge_document_ids: list[UUID],
         workspace_id: UUID,
     ) -> None:
+        prior_docs: list[KnowledgeDocument] = list(getattr(assistant, "knowledge_documents", []) or [])
+        prior_ids = {d.id for d in prior_docs}
+        knowledge_service = KnowledgeService(self.db)
+
         if not knowledge_document_ids:
+            for doc in prior_docs:
+                try:
+                    await knowledge_service.unlink_document_from_assistant(assistant, doc)
+                except Exception as e:
+                    logger.warning(f"Failed to unlink doc {doc.id} from assistant {assistant.id}: {e}")
             assistant.knowledge_documents = []
             return
 
@@ -151,7 +162,23 @@ class AssistantService:
             )
         )
         valid_docs = list(result.scalars().all())
+        new_ids = {d.id for d in valid_docs}
+        to_attach = [d for d in valid_docs if d.id not in prior_ids]
+        to_detach = [d for d in prior_docs if d.id not in new_ids]
+
+        for doc in to_detach:
+            try:
+                await knowledge_service.unlink_document_from_assistant(assistant, doc)
+            except Exception as e:
+                logger.warning(f"Failed to unlink doc {doc.id} from assistant {assistant.id}: {e}")
         assistant.knowledge_documents = valid_docs
+
+        if to_attach:
+            await self.db.flush()  # ensure M2M edges visible to the background task
+            try:
+                await attach_documents_to_assistant_task.kiq(str(assistant.id), [str(d.id) for d in to_attach])
+            except Exception:
+                logger.exception(f"Failed to enqueue attach task for assistant {assistant.id}")
 
     async def create_assistant(self, data: AssistantCreate, workspace_id: UUID) -> Assistant:
         knowledge_document_ids = data.knowledge_document_ids
@@ -213,8 +240,8 @@ class AssistantService:
         if not assistant:
             return False
 
-        # Delete S3 object after DB commit — orphan blob is safer than orphan row.
         avatar_key = assistant.avatar_url
+        vector_store_id = assistant.vector_store_id
 
         await self.db.execute(delete(Assistant).where(Assistant.id == assistant_id))
         await self.db.commit()
@@ -224,6 +251,13 @@ class AssistantService:
                 await delete_file(avatar_key)
             except Exception:
                 logger.exception(f"Failed to delete avatar object for assistant {assistant_id}: {avatar_key}")
+
+        if vector_store_id:
+            # Only the store is per-assistant; file_ids stay (other assistants may still link them).
+            try:
+                await KnowledgeService(self.db).backend.delete_store(vector_store_id)
+            except Exception:
+                logger.exception(f"Failed to delete Yandex Vector Store {vector_store_id} for assistant {assistant_id}")
 
         logger.info(f"Deleted assistant {assistant_id}")
         return True
@@ -314,13 +348,17 @@ class AssistantService:
         )
         return await paginate(self.db, query, page=page, page_size=page_size)
 
-    async def check_name_exists(self, name: str, workspace_id: UUID, exclude_assistant_id: UUID | None = None) -> bool:
-        query = select(Assistant).where(Assistant.workspace_id == workspace_id, Assistant.name == name)
-        if exclude_assistant_id:
-            query = query.where(Assistant.id != exclude_assistant_id)
+    async def list_assistant_ids_for_workspace(self, workspace_id: UUID) -> list[UUID]:
+        # Cheap id-only fetch for fan-out paths (sync, broadcast, etc.); avoids loading full ORM rows.
+        result = await self.db.execute(select(Assistant.id).where(Assistant.workspace_id == workspace_id))
+        return [row[0] for row in result.all()]
 
-        result = await self.db.execute(query)
-        return result.scalar_one_or_none() is not None
+    async def check_name_exists(self, name: str, workspace_id: UUID, exclude_assistant_id: UUID | None) -> bool:
+        clause = exists().where(Assistant.workspace_id == workspace_id, Assistant.name == name)
+        if exclude_assistant_id:
+            clause = clause.where(Assistant.id != exclude_assistant_id)
+        result = await self.db.execute(select(clause))
+        return bool(result.scalar())
 
     async def clone_assistant(self, assistant_id: UUID, workspace_id: UUID) -> Assistant | None:
         source = await self.get_assistant_by_id(assistant_id, workspace_id)
@@ -328,7 +366,9 @@ class AssistantService:
             return None
 
         clone_name = await generate_clone_name(
-            source.name, lambda name: self.check_name_exists(name, workspace_id), max_length=255
+            source.name,
+            lambda name: self.check_name_exists(name, workspace_id, exclude_assistant_id=None),
+            max_length=255,
         )
 
         clone = Assistant(
@@ -360,7 +400,8 @@ class AssistantService:
         await self.db.flush()
 
         if source.knowledge_documents:
-            clone.knowledge_documents = list(source.knowledge_documents)
+            # Gives the clone its own VS + attachments; bare M2M rows would mean no KB until next sync.
+            await self._sync_knowledge_documents(clone, [d.id for d in source.knowledge_documents], workspace_id)
 
         await self.db.commit()
 

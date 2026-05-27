@@ -19,7 +19,6 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.infrastructure.firecrawl as firecrawl_module
-import src.infrastructure.openrouter as openrouter_module
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
 from src.ai.tool_definitions import ToolDefinition
@@ -36,7 +35,7 @@ from src.enums.billing import (
 )
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum, WorkspaceRoleEnum
-from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
+from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, WebsiteSourceStatusEnum
 from src.enums.telephony import (
     CallDirectionEnum,
@@ -82,6 +81,7 @@ from src.security.auth import ActiveWorkspace, AuthContext
 from src.security.jwt import create_access_token
 from src.services.assistant import AssistantService
 from src.services.health import HealthService
+from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.services.live import LiveConnectionManager
 from src.services.numbers import AttachedRental, AttachedSipTrunk, RentalCatalog, RentalRegion, SipTestResult
 from src.services.plan_catalog import reconcile_plan_catalog
@@ -131,9 +131,9 @@ async def _clear_integration_token_cache():
 
 
 @pytest.fixture(autouse=True)
-def _reset_openrouter_clients(monkeypatch):
-    monkeypatch.setattr(openrouter_module, "_openrouter_client", None)
-    monkeypatch.setattr(openrouter_module, "_openrouter_provider", None)
+def _reset_fake_knowledge_backend():
+    FakeKnowledgeBackend.reset()
+    yield
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -226,13 +226,6 @@ async def patch_httpx_for_testing(monkeypatch, test_client):
 
 
 @pytest.fixture
-def mock_openai_client(monkeypatch):
-    mock_client = MagicMock()
-    monkeypatch.setattr(openrouter_module, "_openrouter_client", mock_client)
-    return mock_client
-
-
-@pytest.fixture
 def mock_firecrawl_client(monkeypatch):
     mock_client = AsyncMock()
     mock_client.start_crawl = AsyncMock(return_value=MagicMock(id="test-job-id"))
@@ -266,7 +259,7 @@ def mock_send_email():
 
 @pytest.fixture
 def health_check_state(monkeypatch):
-    state = {"database": True, "redis": True, "qdrant": True, "storage": True}
+    state = {"database": True, "redis": True, "storage": True}
 
     async def fake_db(self) -> bool:
         return state["database"]
@@ -274,15 +267,11 @@ def health_check_state(monkeypatch):
     async def fake_redis(self) -> bool:
         return state["redis"]
 
-    async def fake_qdrant(self) -> bool:
-        return state["qdrant"]
-
     async def fake_storage(self) -> bool:
         return state["storage"]
 
     monkeypatch.setattr(HealthService, "check_database", fake_db)
     monkeypatch.setattr(HealthService, "check_redis", fake_redis)
-    monkeypatch.setattr(HealthService, "check_qdrant", fake_qdrant)
     monkeypatch.setattr(HealthService, "check_storage", fake_storage)
     return state
 
@@ -438,6 +427,7 @@ def assistant_config_factory(test_user):
             "workspace_id": test_user.workspace_id,
             "name": "Test Assistant",
             "system_prompt": "You are a helpful assistant.",
+            "raw_system_prompt": "You are a helpful assistant.",
             "language": LanguageEnum.EN,
             "voice": OpenAIVoiceEnum.ALLOY,
             "llm_model": "gpt-realtime-1.5",
@@ -485,6 +475,7 @@ async def create_call(db_session, test_user):
                 "voice": OpenAIVoiceEnum.ALLOY.value,
                 "llm_model": "gpt-realtime-1.5",
                 "system_prompt": "You are a helpful assistant.",
+                "raw_system_prompt": "You are a helpful assistant.",
                 "language": LanguageEnum.EN.value,
             },
         }
@@ -705,7 +696,6 @@ async def create_knowledge_document(db_session, test_user):
             "content_type": "text/plain",
             "file_size": 100,
             "storage_key": f"knowledge/{user.workspace_id}/test.txt",
-            "chunk_count": 1,
             "status": KnowledgeDocumentStatusEnum.READY,
             "workspace_id": user.workspace_id,
         }
@@ -721,6 +711,24 @@ async def create_knowledge_document(db_session, test_user):
 @pytest.fixture
 async def test_knowledge_document(create_knowledge_document):
     return await create_knowledge_document()
+
+
+@pytest.fixture
+def mock_vs_client(monkeypatch):
+    client = MagicMock()
+    client.vector_stores = MagicMock()
+    client.vector_stores.create = AsyncMock()
+    client.vector_stores.delete = AsyncMock()
+    client.vector_stores.search = AsyncMock()
+    client.vector_stores.files = MagicMock()
+    client.vector_stores.files.create_and_poll = AsyncMock()
+    client.vector_stores.files.delete = AsyncMock()
+    client.vector_stores.files.list = AsyncMock()
+    client.files = MagicMock()
+    client.files.create = AsyncMock()
+    client.files.delete = AsyncMock()
+    monkeypatch.setattr("src.services.knowledge_backends.get_yandex_vector_store_client", lambda: client)
+    return client
 
 
 @pytest.fixture
@@ -1297,7 +1305,7 @@ def fake_integration_spec_factory():
         fields: tuple[AuthField, ...] = (
             ()
             if auth_type == IntegrationAuthTypeEnum.MARKETPLACE_INSTALL
-            else (AuthField(key="user_token", label_i18n_key="user_token", kind="secret"),)
+            else (AuthField(key="user_token", label_i18n_key="user_token", kind=IntegrationAuthFieldKindEnum.SECRET),)
         )
 
         return ProviderSpec(

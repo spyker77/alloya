@@ -1,8 +1,10 @@
 import asyncio
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from src.main import app
+from src.services.health import HealthService
 
 
 async def test_liveness_returns_ok(root_test_client):
@@ -20,7 +22,6 @@ async def test_health_all_deps_healthy(root_test_client, health_check_state):
     assert body["checks"] == {
         "database": {"ok": True, "gating": True},
         "redis": {"ok": True, "gating": True},
-        "qdrant": {"ok": True, "gating": False},
         "storage": {"ok": True, "gating": False},
     }
 
@@ -30,7 +31,6 @@ async def test_health_all_deps_healthy(root_test_client, health_check_state):
     [
         ("database", 503, "unhealthy"),
         ("redis", 503, "unhealthy"),
-        ("qdrant", 200, "degraded"),
         ("storage", 200, "degraded"),
     ],
 )
@@ -52,6 +52,27 @@ async def test_health_dep_failure(
     assert body["checks"][failed_dep]["ok"] is False
     # No detail leak — failure messages stay in server logs, not the body.
     assert "error" not in body["checks"][failed_dep]
+
+
+async def test_run_returns_true_on_success():
+    factory = AsyncMock(return_value=None)
+    assert await HealthService(db=MagicMock(), redis=MagicMock())._run(factory, "dep") is True
+    factory.assert_awaited_once()
+
+
+async def test_run_returns_false_on_timeout(monkeypatch):
+    async def slow() -> None:
+        await asyncio.sleep(10)
+
+    # Tight cap so the test completes in <100ms instead of waiting the real 2s default.
+    monkeypatch.setattr("src.services.health.CHECK_TIMEOUT_SECONDS", 0.05)
+    assert await HealthService(db=MagicMock(), redis=MagicMock())._run(slow, "dep") is False
+
+
+async def test_run_returns_false_on_exception():
+    factory = AsyncMock(side_effect=RuntimeError("dep blew up"))
+    assert await HealthService(db=MagicMock(), redis=MagicMock())._run(factory, "dep") is False
+    factory.assert_awaited_once()
 
 
 async def test_health_shutdown_short_circuits_dep_checks(root_test_client, health_check_state):

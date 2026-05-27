@@ -1,9 +1,10 @@
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import delete, func, select
 
+from src.ai.models import Unit, price_usage
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
@@ -54,32 +55,34 @@ def test_calculate_billable_cost_returns_int():
     assert isinstance(result, int)
 
 
-async def test_record_realtime_tokens(test_user):
-    cost_details = {
-        "price_total_usd": 0.05,
-        "price_text_usd": 0.01,
-        "price_audio_usd": 0.04,
-        "tokens": {"input_text": 100, "output_text": 50, "input_audio": 200, "output_audio": 100},
+async def test_record_cost_realtime(test_user):
+    units = {
+        Unit.INPUT_TEXT_TOKEN: 100,
+        Unit.OUTPUT_TEXT_TOKEN: 50,
+        Unit.INPUT_AUDIO_TOKEN: 200,
+        Unit.OUTPUT_AUDIO_TOKEN: 100,
     }
+    expected_usd = price_usage("gpt-realtime-1.5", units)
 
-    await CostService.record_realtime_tokens(test_user.workspace_id, None, cost_details, "gpt-realtime-1.5")
+    await CostService.record_cost(
+        test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-1.5", units
+    )
 
     event = await _get_single_cost_event()
     assert event.category == CostCategoryEnum.REALTIME_TOKENS
-    assert event.amount_minor == round(0.05 * USD_TO_RUB * 100)
+    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
     assert event.source == "gpt-realtime-1.5"
     assert event.workspace_id == test_user.workspace_id
-    assert event.detail["tokens"]["input_text"] == 100
-    assert event.detail["text_cost_usd"] == 0.01
-    assert event.detail["audio_cost_usd"] == 0.04
-    assert event.detail["provider_cost_usd"] == 0.05
+    assert event.detail["usage"]["input_text_token"] == 100
+    assert event.detail["provider_cost_usd"] == pytest.approx(expected_usd)
     assert event.detail["usd_to_rub"] == USD_TO_RUB
 
 
-async def test_record_realtime_tokens_zero_cost_skipped(test_user):
-    cost_details = {"price_total_usd": 0, "tokens": {}}
-    await CostService.record_realtime_tokens(test_user.workspace_id, None, cost_details, "gpt-realtime-1.5")
+async def test_record_cost_zero_units_skipped(test_user):
+    await CostService.record_cost(
+        test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-1.5", {}
+    )
     assert await _count_cost_events() == 0
 
 
@@ -97,8 +100,8 @@ async def test_record_chat_completion(test_user):
     assert event.category == CostCategoryEnum.SENTIMENT_ANALYSIS
     assert event.currency == CurrencyEnum.RUB
     assert event.source == "gpt-5.4"
-    assert event.detail["input_tokens"] == 500
-    assert event.detail["output_tokens"] == 100
+    assert event.detail["usage"]["input_text_token"] == 500
+    assert event.detail["usage"]["output_text_token"] == 100
     assert event.detail["usd_to_rub"] == USD_TO_RUB
     # gpt-5.4: input_per_m=2.50, output_per_m=15.0 → (500*2.50 + 100*15.0) / 1e6 = 0.002750 USD
     assert event.amount_minor == round(0.002750 * USD_TO_RUB * 100)
@@ -108,8 +111,8 @@ async def test_record_chat_completion_zero_tokens_skipped(test_user):
     await CostService.record_chat_completion(
         test_user.workspace_id,
         None,
-        CostCategoryEnum.EMBEDDING,
-        "text-embedding-3-small",
+        CostCategoryEnum.OUTCOME_CLASSIFICATION,
+        "gpt-5.4",
         0,
     )
 
@@ -120,8 +123,8 @@ async def test_record_chat_completion_extra_detail(test_user):
     await CostService.record_chat_completion(
         test_user.workspace_id,
         None,
-        CostCategoryEnum.EMBEDDING,
-        "text-embedding-3-small",
+        CostCategoryEnum.OUTCOME_CLASSIFICATION,
+        "gpt-5.4",
         200,
         50,
         extra_detail={"original_query": "test"},
@@ -129,16 +132,15 @@ async def test_record_chat_completion_extra_detail(test_user):
 
     event = await _get_single_cost_event()
     assert event.detail["original_query"] == "test"
-    assert event.detail["input_tokens"] == 200
-    assert event.detail["output_tokens"] == 50
-    # text-embedding-3-small: input_per_m=0.02, output_per_m=0.0 → (200*0.02 + 50*0.0) / 1e6 = 0.000004 USD
-    assert event.amount_minor == round(0.000004 * USD_TO_RUB * 100)
+    assert event.detail["usage"]["input_text_token"] == 200
+    assert event.detail["usage"]["output_text_token"] == 50
+    # gpt-5.4: input_per_m=2.50, output_per_m=15.0 → (200*2.50 + 50*15.0) / 1e6 = 0.00125 USD
+    assert event.amount_minor == round(0.00125 * USD_TO_RUB * 100)
 
 
-async def test_record_telephony(test_user):
-    await CostService.record_telephony(
+async def test_record_external_usd_telephony(test_user):
+    await CostService.record_external_usd(
         test_user.workspace_id,
-        None,
         CostCategoryEnum.TELEPHONY_VOICE,
         "twilio",
         0.042,
@@ -155,31 +157,33 @@ async def test_record_telephony(test_user):
     assert event.detail["usd_to_rub"] == USD_TO_RUB
 
 
-async def test_record_telephony_zero_amount_skipped(test_user):
-    await CostService.record_telephony(test_user.workspace_id, None, CostCategoryEnum.TELEPHONY_SMS, "twilio", 0.0)
+async def test_record_external_usd_zero_amount_skipped(test_user):
+    await CostService.record_external_usd(test_user.workspace_id, CostCategoryEnum.TELEPHONY_SMS, "twilio", 0.0)
     assert await _count_cost_events() == 0
 
 
-async def test_record_realtime_tokens_none_call_id(test_user):
-    await CostService.record_realtime_tokens(
+async def test_record_cost_none_call_id(test_user):
+    await CostService.record_cost(
         test_user.workspace_id,
         None,
-        {"price_total_usd": 0.01, "tokens": {}},
+        CostCategoryEnum.REALTIME_TOKENS,
         "gpt-realtime-1.5",
+        {Unit.OUTPUT_TEXT_TOKEN: 100},
     )
 
     event = await _get_single_cost_event()
     assert event.call_id is None
 
 
-async def test_record_realtime_tokens_with_call_id(create_call):
+async def test_record_cost_with_call_id(create_call):
     call = await create_call()
 
-    await CostService.record_realtime_tokens(
+    await CostService.record_cost(
         call.workspace_id,
         call.id,
-        {"price_total_usd": 0.02, "tokens": {}},
+        CostCategoryEnum.REALTIME_TOKENS,
         "gpt-realtime-1.5",
+        {Unit.OUTPUT_TEXT_TOKEN: 200},
     )
 
     event = await _get_single_cost_event()
@@ -187,72 +191,66 @@ async def test_record_realtime_tokens_with_call_id(create_call):
     assert event.workspace_id == call.workspace_id
 
 
-@patch("src.services.billing.db_context", side_effect=RuntimeError("db connection failed"))
-async def test_record_realtime_tokens_error_logged_not_raised(_mock_db_ctx, test_user):
-    await CostService.record_realtime_tokens(
+async def test_record_cost_error_logged_not_raised(monkeypatch, test_user):
+    monkeypatch.setattr(
+        "src.services.cost_tracking.db_context",
+        MagicMock(side_effect=RuntimeError("db connection failed")),
+    )
+    await CostService.record_cost(
         test_user.workspace_id,
         None,
-        {"price_total_usd": 0.05, "tokens": {}},
+        CostCategoryEnum.REALTIME_TOKENS,
         "gpt-realtime-1.5",
+        {Unit.OUTPUT_TEXT_TOKEN: 100},
     )
 
 
-@patch("src.services.billing.db_context", side_effect=RuntimeError("db connection failed"))
-async def test_record_chat_completion_error_logged_not_raised(_mock_db_ctx, test_user):
-    await CostService.record_chat_completion(
-        test_user.workspace_id,
-        None,
-        CostCategoryEnum.PLAYGROUND,
-        "gpt-4o",
-        100,
-        50,
+async def test_record_chat_completion_error_logged_not_raised(monkeypatch, test_user, caplog):
+    monkeypatch.setattr(
+        "src.services.cost_tracking.db_context",
+        MagicMock(side_effect=RuntimeError("db connection failed")),
     )
+    with caplog.at_level("WARNING"):
+        await CostService.record_chat_completion(
+            test_user.workspace_id,
+            None,
+            CostCategoryEnum.PLAYGROUND,
+            "gpt-4o",
+            100,
+            50,
+        )
+    assert any("Failed to record" in r.message for r in caplog.records)
 
 
-@patch("src.services.billing.db_context", side_effect=RuntimeError("db connection failed"))
-async def test_record_telephony_error_logged_not_raised(_mock_db_ctx, test_user):
-    await CostService.record_telephony(test_user.workspace_id, None, CostCategoryEnum.TELEPHONY_VOICE, "twilio", 0.05)
-
-
-async def test_record_knowledge_cost(test_user):
-    await CostService.record_knowledge_cost(
-        test_user.workspace_id,
-        CostCategoryEnum.DOCUMENT_EXTRACTION,
-        "mistral-ocr-latest",
-        0.018,
-        detail={"document_id": "abc-123", "pages": 9, "content_type": "application/pdf"},
+async def test_record_external_usd_error_logged_not_raised(monkeypatch, test_user, caplog):
+    monkeypatch.setattr(
+        "src.services.cost_tracking.db_context",
+        MagicMock(side_effect=RuntimeError("db connection failed")),
     )
-
-    event = await _get_single_cost_event()
-    assert event.category == CostCategoryEnum.DOCUMENT_EXTRACTION
-    assert event.amount_minor == round(0.018 * USD_TO_RUB * 100)
-    assert event.currency == CurrencyEnum.RUB
-    assert event.source == "mistral-ocr-latest"
-    assert event.call_id is None
-    assert event.detail["document_id"] == "abc-123"
-    assert event.detail["pages"] == 9
-    assert event.detail["provider_cost_usd"] == 0.018
-    assert event.detail["usd_to_rub"] == USD_TO_RUB
+    with caplog.at_level("WARNING"):
+        await CostService.record_external_usd(test_user.workspace_id, CostCategoryEnum.TELEPHONY_VOICE, "twilio", 0.05)
+    assert any("Failed to record" in r.message for r in caplog.records)
 
 
-async def test_record_knowledge_cost_zero_amount_skipped(test_user):
-    await CostService.record_knowledge_cost(
+async def test_record_external_usd_knowledge(test_user):
+    await CostService.record_external_usd(
         test_user.workspace_id,
         CostCategoryEnum.WEBSITE_CRAWL,
         "firecrawl",
-        0.0,
+        0.018,
+        detail={"source_id": "abc-123", "pages": 9},
     )
-    assert await _count_cost_events() == 0
 
-
-@patch("src.services.billing.db_context", side_effect=RuntimeError("db connection failed"))
-async def test_record_knowledge_cost_error_logged_not_raised(_mock_db_ctx, test_user):
-    await CostService.record_knowledge_cost(
-        test_user.workspace_id,
-        CostCategoryEnum.DOCUMENT_EXTRACTION,
-        "llamaparse",
-        0.03,
-    )
+    event = await _get_single_cost_event()
+    assert event.category == CostCategoryEnum.WEBSITE_CRAWL
+    assert event.amount_minor == round(0.018 * USD_TO_RUB * 100)
+    assert event.currency == CurrencyEnum.RUB
+    assert event.source == "firecrawl"
+    assert event.call_id is None
+    assert event.detail["source_id"] == "abc-123"
+    assert event.detail["pages"] == 9
+    assert event.detail["provider_cost_usd"] == 0.018
+    assert event.detail["usd_to_rub"] == USD_TO_RUB
 
 
 async def test_call_billing_trial_no_usage_is_free(test_user):
@@ -293,8 +291,11 @@ async def test_call_billing_no_subscription_falls_back_to_flat_rate(test_user, d
     assert cost == calculate_billable_cost(60, CurrencyEnum.RUB)
 
 
-@patch("src.services.billing.db_context", side_effect=RuntimeError("db connection failed"))
-async def test_call_billing_db_error_falls_back_to_full_rate(_mock_db_ctx, test_user):
+async def test_call_billing_db_error_falls_back_to_full_rate(monkeypatch, test_user):
+    monkeypatch.setattr(
+        "src.services.billing.db_context",
+        MagicMock(side_effect=RuntimeError("db connection failed")),
+    )
     cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
     assert cost == calculate_billable_cost(60, CurrencyEnum.RUB)
 

@@ -173,8 +173,7 @@ async def test_erase_no_matching_calls(test_client, auth_headers):
     assert data["campaigns_scrubbed"] == 0
 
 
-@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
-async def test_erase_deletes_calls_and_recordings(mock_delete_file, test_client, auth_headers, create_call, db_session):
+async def test_erase_deletes_calls_and_recordings(test_client, auth_headers, create_call, db_session):
     call = await create_call(
         with_recording=True,
         direction=CallDirectionEnum.OUTGOING,
@@ -183,13 +182,16 @@ async def test_erase_deletes_calls_and_recordings(mock_delete_file, test_client,
     )
     await db_session.commit()
 
-    response = await test_client.post("/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers)
+    with patch("src.services.compliance.delete_file", new_callable=AsyncMock) as mock_delete_file:
+        response = await test_client.post(
+            "/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers
+        )
 
-    assert response.status_code == 200
-    data = response.json()
-    assert data["calls_deleted"] == 1
-    assert data["recordings_deleted"] == 1
-    mock_delete_file.assert_awaited_once_with(call.recording_key)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["calls_deleted"] == 1
+        assert data["recordings_deleted"] == 1
+        mock_delete_file.assert_awaited_once_with(call.recording_key)
 
 
 @pytest.mark.parametrize(
@@ -200,9 +202,8 @@ async def test_erase_deletes_calls_and_recordings(mock_delete_file, test_client,
     ],
     ids=["with_unrelated_calls", "without_any_calls"],
 )
-@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
 async def test_erase_scrubs_campaigns(
-    mock_delete_file,
+    monkeypatch,
     test_client,
     auth_headers,
     create_call,
@@ -211,6 +212,7 @@ async def test_erase_scrubs_campaigns(
     has_matching_calls,
     expected_calls_deleted,
 ):
+    monkeypatch.setattr("src.services.compliance.delete_file", AsyncMock())
     if has_matching_calls:
         # Create a call that does NOT match the target phone.
         await create_call(
@@ -234,15 +236,17 @@ async def test_erase_scrubs_campaigns(
     assert data["campaigns_scrubbed"] == 1
 
 
-@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
 async def test_erase_handles_recording_deletion_failure(
-    mock_delete_file,
+    monkeypatch,
     test_client,
     auth_headers,
     create_call,
     db_session,
 ):
-    mock_delete_file.side_effect = Exception("Storage unavailable")
+    monkeypatch.setattr(
+        "src.services.compliance.delete_file",
+        AsyncMock(side_effect=Exception("Storage unavailable")),
+    )
 
     await create_call(
         direction=CallDirectionEnum.OUTGOING,
@@ -259,9 +263,7 @@ async def test_erase_handles_recording_deletion_failure(
     assert data["recordings_deleted"] == 0
 
 
-@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
 async def test_erase_cross_workspace_isolation(
-    mock_delete_file,
     test_client,
     auth_headers,
     create_call,
@@ -278,12 +280,15 @@ async def test_erase_cross_workspace_isolation(
     )
     await db_session.commit()
 
-    # Erase from the default test_user's workspace — should not touch the other workspace's call.
-    response = await test_client.post("/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers)
+    with patch("src.services.compliance.delete_file", new_callable=AsyncMock) as mock_delete_file:
+        # Erase from the default test_user's workspace — should not touch the other workspace's call.
+        response = await test_client.post(
+            "/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers
+        )
 
-    assert response.status_code == 200
-    assert response.json()["calls_deleted"] == 0
-    mock_delete_file.assert_not_awaited()
+        assert response.status_code == 200
+        assert response.json()["calls_deleted"] == 0
+        mock_delete_file.assert_not_awaited()
 
 
 async def test_collect_workspace_storage_keys(create_call, db_session, test_user):
@@ -305,34 +310,51 @@ async def test_collect_workspace_storage_keys_empty(db_session):
     assert keys.avatar_keys == []
 
 
-@patch("src.services.compliance.get_qdrant_client")
-@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
-async def test_purge_workspace_external_data_counts(mock_delete_file, mock_qdrant):
-    mock_qdrant.return_value.delete_collection = AsyncMock(return_value=True)
+async def test_purge_workspace_external_data_counts():
+    with (
+        patch("src.services.compliance.delete_file", new_callable=AsyncMock) as mock_delete_file,
+        patch("src.services.compliance.get_yandex_vector_store_client") as mock_yandex,
+    ):
+        mock_yandex.return_value.vector_stores.delete = AsyncMock(return_value=None)
+        mock_yandex.return_value.files.delete = AsyncMock(return_value=None)
 
-    counts = await purge_workspace_external_data(
-        uuid4(),
-        WorkspaceStorageKeys(
-            recording_keys=["a.mp3", "b.mp3"],
-            document_keys=["knowledge/x/doc.pdf"],
-            avatar_keys=["avatars/y/a.webp"],
-        ),
+        counts = await purge_workspace_external_data(
+            uuid4(),
+            WorkspaceStorageKeys(
+                recording_keys=["a.mp3", "b.mp3"],
+                document_keys=["knowledge/x/doc.pdf"],
+                avatar_keys=["avatars/y/a.webp"],
+            ),
+            vector_store_ids=["vs-a1", "vs-a2"],
+            yandex_file_ids=["file-1"],
+        )
+
+        assert counts.recordings_deleted == 2
+        assert counts.documents_deleted == 1
+        assert counts.avatars_deleted == 1
+        assert counts.vectors_dropped is True
+        assert mock_delete_file.await_count == 4
+        assert mock_yandex.return_value.vector_stores.delete.await_count == 2
+
+
+async def test_purge_workspace_external_data_is_best_effort(monkeypatch):
+    monkeypatch.setattr(
+        "src.services.compliance.delete_file",
+        AsyncMock(side_effect=Exception("storage unavailable")),
     )
+    with patch("src.services.compliance.get_yandex_vector_store_client") as mock_yandex:
+        mock_yandex.return_value.vector_stores.delete = AsyncMock(side_effect=Exception("not found"))
+        mock_yandex.return_value.files.delete = AsyncMock(side_effect=Exception("not found"))
 
-    assert counts.recordings_deleted == 2
-    assert counts.documents_deleted == 1
-    assert counts.avatars_deleted == 1
-    assert counts.vectors_dropped is True
-    assert mock_delete_file.await_count == 4
+        counts = await purge_workspace_external_data(
+            uuid4(), WorkspaceStorageKeys(["a.mp3"], [], []), vector_store_ids=["vs-xyz"]
+        )
+
+        assert counts.recordings_deleted == 0
+        assert counts.vectors_dropped is False
 
 
-@patch("src.services.compliance.get_qdrant_client")
-@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
-async def test_purge_workspace_external_data_is_best_effort(mock_delete_file, mock_qdrant):
-    mock_delete_file.side_effect = Exception("storage unavailable")
-    mock_qdrant.return_value.delete_collection = AsyncMock(side_effect=Exception("collection missing"))
-
-    counts = await purge_workspace_external_data(uuid4(), WorkspaceStorageKeys(["a.mp3"], [], []))
-
-    assert counts.recordings_deleted == 0
+async def test_purge_workspace_external_data_skips_vector_store_when_unset():
+    # No store ids materialized → vector-store delete is skipped entirely.
+    counts = await purge_workspace_external_data(uuid4(), WorkspaceStorageKeys([], [], []), vector_store_ids=None)
     assert counts.vectors_dropped is False

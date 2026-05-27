@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from src.ai.models import DEFAULT_CHAT_MODEL
+from src.ai.models import DEFAULT_AGENT_MODEL
 from src.ai.self_improve import (
     MAX_ACTIVE_GUIDELINES,
     REFLECTION_LOCK_TTL,
@@ -113,7 +113,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
                     workspace_id,
                     call_uuid,
                     category,
-                    DEFAULT_CHAT_MODEL,
+                    DEFAULT_AGENT_MODEL,
                     usage.input_tokens,
                     usage.output_tokens,
                 )

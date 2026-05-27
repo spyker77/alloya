@@ -4,13 +4,18 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum, IntegrationStatusEnum
+from src.enums.integration import (
+    IntegrationAuthFieldKindEnum,
+    IntegrationAuthTypeEnum,
+    IntegrationProviderEnum,
+    IntegrationStatusEnum,
+)
 
 
 class IntegrationAuthFieldSchema(BaseModel):
     key: str
     label_i18n_key: str
-    kind: str
+    kind: IntegrationAuthFieldKindEnum
     placeholder: str
     help_i18n_key: str | None
     required: bool

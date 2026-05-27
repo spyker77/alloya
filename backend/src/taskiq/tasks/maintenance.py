@@ -1,14 +1,19 @@
 import logging
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.config import CONFIG
+from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.factory import get_number_manager
+from src.models.assistant import Assistant, assistant_knowledge_documents
+from src.models.knowledge_document import KnowledgeDocument
 from src.models.phone_number import PhoneNumber
 from src.services.call_session import CallSessionService
+from src.services.knowledge import KnowledgeService
 from src.services.numbers import AttachedSipTrunk
 from src.services.retention import RetentionService
 from src.services.telephony_cost import TelephonyCostReconciler
@@ -16,6 +21,42 @@ from src.taskiq import broker
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
+# Real ingest is <90s; doc stuck past this means the worker crashed mid-ingest.
+STALE_KNOWLEDGE_DOC_THRESHOLD = timedelta(minutes=15)
+
+
+@broker.task(schedule=[{"cron": "*/30 * * * *"}])  # every 30 minutes
+async def reconcile_assistant_vector_stores_task() -> dict[str, Any]:
+    # Repairs missing-attach drift; Yandex auto-detaches on file delete so detach-side is skipped.
+    stats = {"assistants_checked": 0, "assistants_repaired": 0, "files_attached": 0, "failed": 0}
+
+    async with db_context() as db:
+        result = await db.execute(
+            select(Assistant.id)
+            .join(assistant_knowledge_documents, Assistant.id == assistant_knowledge_documents.c.assistant_id)
+            .distinct()
+        )
+        assistant_ids = [row[0] for row in result.all()]
+
+    for aid in assistant_ids:
+        async with db_context() as db:
+            try:
+                service = KnowledgeService(db)
+                stats["assistants_checked"] += 1
+                # reindex no-ops when in sync; cheaper than per-doc precheck.
+                outcome = await service.reindex_assistant_store(aid, KnowledgeSyncReasonEnum.SYNC_MISMATCH)
+            except Exception:
+                logger.exception(f"Drift reconcile failed for assistant {aid}")
+                stats["failed"] += 1
+                continue
+            if outcome.processed:
+                stats["assistants_repaired"] += 1
+                stats["files_attached"] += outcome.processed
+
+    if stats["assistants_repaired"]:
+        logger.info(f"Assistant VS drift reconcile: {stats}")
+    return stats
 
 
 @broker.task(schedule=[{"cron": "* * * * *"}])  # every minute
@@ -32,6 +73,33 @@ async def cleanup_stale_call_sessions_task() -> dict[str, Any]:
 
         except Exception as e:
             logger.exception("Error cleaning up stale call sessions")
+            return {"status": "error", "message": str(e)}
+
+
+@broker.task(schedule=[{"cron": "* * * * *"}])  # every minute
+async def cleanup_stale_knowledge_documents_task() -> dict[str, Any]:
+    # Only reap NULL file_id rows; populated means upload succeeded and retry can finish indexing.
+    cutoff = utcnow() - STALE_KNOWLEDGE_DOC_THRESHOLD
+    async with db_context() as db:
+        try:
+            result = await db.execute(
+                update(KnowledgeDocument)
+                .where(
+                    KnowledgeDocument.status == KnowledgeDocumentStatusEnum.PROCESSING,
+                    KnowledgeDocument.created_at < cutoff,
+                    KnowledgeDocument.vector_store_file_id.is_(None),
+                )
+                .values(
+                    status=KnowledgeDocumentStatusEnum.FAILED,
+                    error_message="Ingest timed out — worker crashed mid-processing",
+                )
+            )
+            await db.commit()
+            if result.rowcount:
+                logger.warning(f"Reaped {result.rowcount} stale PROCESSING knowledge document(s)")
+            return {"stale_docs_reaped": result.rowcount}
+        except Exception as e:
+            logger.exception("Error reaping stale knowledge documents")
             return {"status": "error", "message": str(e)}
 
 

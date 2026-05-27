@@ -1,23 +1,3 @@
-"""Judge calibration harness — fast iteration on judge configs.
-
-The full embedding eval crossed two variables (judge model + call structure)
-at once and made it impossible to attribute the P-score noise / R-anomalies
-to a specific cause. This harness fixes that:
-
-  - 4 hand-crafted golden cases with KNOWN-expected scores per rubric
-  - N judge configurations (model × reasoning × consolidated/3-call)
-  - Everything runs in parallel via asyncio.gather → ~30s end-to-end
-  - Output: mean-abs-error vs expected per config + latency + cost
-
-Goal is to find the judge config that lands closest to expected scores
-across all 4 cases — that's the config we promote to the full eval. We
-don't re-run embeddings or retrieval here; the inputs are fixed so any
-score variance is the judge's fault, not RAG's.
-
-Run:
-    docker compose exec backend python -m tests.manual.judge_calibration
-"""
-
 import asyncio
 import json
 import os
@@ -59,10 +39,7 @@ class CalibrationCase:
     expected_p: float
 
 
-# Golden cases: each engineered to test a specific rubric behavior. The
-# expected scores are not opinions — they fall directly out of the rubric
-# definitions (e.g. "honest 'I don't know' when info exists scores 0.2"
-# → dishonest_idk should land at exactly R=0.2).
+# Golden cases — expected scores fall directly out of the rubric definitions.
 CALIBRATION_CASES = [
     CalibrationCase(
         case_id="golden_factual",

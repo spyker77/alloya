@@ -94,35 +94,42 @@ async def test_change_password_wrong_current(test_client, auth_headers):
     assert "неверный" in response.json()["error"]["message"].lower()
 
 
-@patch("src.services.compliance.get_qdrant_client")
-@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
-async def test_delete_my_account_solo_owner(mock_delete_file, mock_qdrant, test_client, auth_headers):
-    mock_qdrant.return_value.delete_collection = AsyncMock(return_value=True)
-
+async def test_delete_my_account_solo_owner(test_client, auth_headers, monkeypatch):
+    # Stub S3 delete so the test doesn't hit MinIO; we don't assert on it here.
+    monkeypatch.setattr("src.services.compliance.delete_file", AsyncMock())
     response = await test_client.delete("/users/me", headers=auth_headers)
 
     assert response.status_code == 204
 
 
-@patch("src.services.compliance.get_qdrant_client")
-@patch("src.services.compliance.delete_file", new_callable=AsyncMock)
 async def test_delete_my_account_purges_external_stores(
-    mock_delete_file,
-    mock_qdrant,
     test_client,
     auth_headers,
     create_call,
+    create_assistant,
     db_session,
+    test_user,
 ):
-    mock_qdrant.return_value.delete_collection = AsyncMock(return_value=True)
+    # Pre-condition: an assistant with a vector_store_id and a call with a recording.
+    assistant = await create_assistant()
+    assistant.vector_store_id = "vs-stub"
     call = await create_call(with_recording=True)
     await db_session.commit()
 
-    response = await test_client.delete("/users/me", headers=auth_headers)
+    mock_delete_file = AsyncMock()
+    mock_yandex_client = AsyncMock()
+    mock_yandex_client.vector_stores.delete = AsyncMock(return_value=None)
+    mock_yandex_client.files.delete = AsyncMock(return_value=None)
+
+    with (
+        patch("src.services.compliance.delete_file", mock_delete_file),
+        patch("src.services.compliance.get_yandex_vector_store_client", return_value=mock_yandex_client),
+    ):
+        response = await test_client.delete("/users/me", headers=auth_headers)
 
     assert response.status_code == 204
     mock_delete_file.assert_any_await(call.recording_key)
-    mock_qdrant.return_value.delete_collection.assert_awaited_once()
+    mock_yandex_client.vector_stores.delete.assert_any_await("vs-stub")
 
 
 async def test_delete_my_account_co_owner(test_client, test_user, member_in_workspace, auth_headers_for):

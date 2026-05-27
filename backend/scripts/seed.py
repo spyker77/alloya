@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
@@ -91,9 +92,7 @@ if TEST_AUDIO_PATH.exists():
 # Итоговые сводки завершённых звонков — по типам ролей ассистентов.
 # Используются в UI и на лендинге как примеры реальных разговоров.
 SAMPLE_SUMMARIES = [
-    # ============================================================
     # Поддержка (входящие обращения клиентов)
-    # ============================================================
     "Клиент уточнял наличие товара на складе. Получил информацию об остатках, вопрос решён в рамках одного звонка.",
     "Техническая поддержка по проблеме входа в личный кабинет. Клиент проведён по шагам сброса пароля, доступ восстановлен.",
     "Клиент запросил возврат за недавний заказ. Заявка оформлена, сроки возврата на карту — до пяти рабочих дней.",
@@ -103,9 +102,7 @@ SAMPLE_SUMMARIES = [
     "Клиент не получил подтверждение оплаты на почту. Проверена папка «Спам», письмо найдено, вопрос закрыт.",
     "Обращение по отслеживанию посылки СДЭК. Трек-номер отправлен в СМС, срок доставки — 2–3 дня.",
     "Вопрос по условиям гарантии на электротехнику. Клиенту отправлены ссылки на регламент и форму заявки.",
-    # ============================================================
     # Продажи (исходящие квалификационные звонки)
-    # ============================================================
     "Исходящий звонок по тёплому лиду. Клиент заинтересован в тарифе «Океан», согласовал получение кейсов по email.",
     "Квалификация лида завершена. ЛПР подтверждён, демо назначено на следующую среду в 11:00.",
     "Последующий звонок по сделке. Клиент попросил перезвонить после согласования бюджета — контакт через четверг.",
@@ -113,27 +110,21 @@ SAMPLE_SUMMARIES = [
     "Звонок по запросу с сайта. Потенциальный клиент согласен на демо — слот во вторник 14:00 забронирован.",
     "Исходящий звонок по базе «спящих» клиентов. Запрос обновления КП, отправлено в течение часа.",
     "Квалификация заявки на платформу. Выяснен объём звонков (около 400 в день), назначен разговор с руководителем.",
-    # ============================================================
     # Оценка удовлетворённости (опросы NPS и обратной связи)
-    # ============================================================
     "Опрос удовлетворённости после обращения в поддержку. Оценка — 9 из 10, положительный отзыв о скорости ответа.",
     "NPS-опрос. Клиент поставил 8 из 10, предложил ускорить первичный отклик в чате.",
     "Контрольный звонок по качеству. Клиент подтвердил, что вопрос полностью решён, благодарит оператора.",
     "Сбор обратной связи по новому кабинету. Клиент отметил удобство, но попросил добавить экспорт отчётов в Excel.",
     "Опрос удовлетворённости после покупки. Оценка — 10 из 10, клиент готов оставить отзыв на Яндекс.Картах.",
     "NPS-опрос «детрактора». Клиент указал на долгое рассмотрение рекламации — тикет эскалирован руководителю.",
-    # ============================================================
     # Сбор данных (верификация и счётчики)
-    # ============================================================
     "Показания счётчика успешно зафиксированы. Электросчётчик: 12 345 кВт·ч, лицевой счёт 4567890.",
     "Сбор данных завершён. Показания счётчика воды — 8 234 м³, записаны и подтверждены клиентом.",
     "Верификация контактных данных. Обновлены email и мобильный номер в карточке клиента.",
     "Звонок по сбору данных. Уточнён и зафиксирован фактический адрес доставки счетов.",
     "Актуализация контактных предпочтений. Клиент согласился на рассылку по email, СМС отключены.",
     "Подтверждение персональных данных по 152-ФЗ. Клиент идентифицирован, согласие на обработку получено.",
-    # ============================================================
     # QA-агент (автоматические системные проверки)
-    # ============================================================
     "Автоматический тестовый звонок завершён успешно. Все шаги верификации пройдены, качество аудио — в норме.",
     "Системный тест. Распознавание речи подтверждено, задержка ответа — в пределах допустимого.",
     "QA-прогон завершён. Критерии пройдены, ошибок в маршрутизации и вызове инструментов не обнаружено.",
@@ -145,7 +136,7 @@ def _build_role_based_assistant(
     name: str,
     description: str | None = None,
     language: LanguageEnum = LanguageEnum.RU,
-    llm_model: str = "gpt-realtime-1.5",
+    llm_model: str = DEFAULT_REALTIME_MODEL,
     voice: str | None = None,
 ) -> dict:
     """Build an assistant config from a role, using role defaults."""
@@ -175,96 +166,82 @@ def _build_role_based_assistant(
 # Образцовые ассистенты — по одному-два на каждую роль.
 # Используют встроенную систему ролей с оптимизированными настройками.
 MOCK_ASSISTANTS = [
-    # ============================================================
     # Поддержка — входящие обращения
-    # ============================================================
     _build_role_based_assistant(
         role=AgentRoleEnum.SUPPORT_AGENT,
         name="Алексей из поддержки",
         description="Входящие обращения клиентов и поддержка",
         language=LanguageEnum.RU,
-        llm_model="gpt-realtime-1.5",
-        voice="cedar",
+        llm_model=DEFAULT_REALTIME_MODEL,
+        voice="zahar",  # м
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.SUPPORT_AGENT,
         name="Ольга из справочной",
         description="Консультации по тарифам, доставке и возвратам",
         language=LanguageEnum.RU,
-        llm_model="gpt-realtime-1.5",
-        voice="marin",
+        llm_model=DEFAULT_REALTIME_MODEL,
+        voice="alena",  # ж
     ),
-    # ============================================================
     # Продажи — исходящие звонки
-    # ============================================================
     _build_role_based_assistant(
         role=AgentRoleEnum.SALES_AGENT,
         name="Мария из продаж",
         description="Исходящие звонки по продажам",
         language=LanguageEnum.RU,
-        llm_model="gpt-realtime-1.5",
-        voice="marin",
+        llm_model=DEFAULT_REALTIME_MODEL,
+        voice="marina",  # ж
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.SALES_AGENT,
         name="Дмитрий из отдела продаж",
         description="Холодные звонки и отработка заявок с сайта",
         language=LanguageEnum.RU,
-        llm_model="gpt-realtime-1.5",
-        voice="cedar",
+        llm_model=DEFAULT_REALTIME_MODEL,
+        voice="filipp",  # м
     ),
-    # ============================================================
     # Удовлетворённость — опросы NPS и обратной связи
-    # ============================================================
     _build_role_based_assistant(
         role=AgentRoleEnum.SATISFACTION_AGENT,
         name="Нина из отдела качества",
         description="Опросы удовлетворённости, сбор NPS и обратной связи",
         language=LanguageEnum.RU,
-        llm_model="gpt-realtime-1.5",
-        voice="marin",
+        llm_model=DEFAULT_REALTIME_MODEL,
+        voice="jane",  # ж
     ),
-    # ============================================================
     # Квалификация лидов
-    # ============================================================
     _build_role_based_assistant(
         role=AgentRoleEnum.QUALIFICATION_AGENT,
         name="Иван из квалификации",
         description="Квалификация входящих лидов и сбор ключевой информации",
         language=LanguageEnum.RU,
-        llm_model="gpt-realtime-1.5",
-        voice="cedar",
+        llm_model=DEFAULT_REALTIME_MODEL,
+        voice="ermil",  # м
     ),
-    # ============================================================
     # Реактивация — возврат «спящих» клиентов
-    # ============================================================
     _build_role_based_assistant(
         role=AgentRoleEnum.REACTIVATION_AGENT,
         name="Агент реактивации",
         description="Возврат неактивных клиентов и актуализация контактов",
         language=LanguageEnum.RU,
-        llm_model="gpt-realtime-1.5",
-        voice="marin",
+        llm_model=DEFAULT_REALTIME_MODEL,
+        voice="omazh",  # ж
     ),
-    # ============================================================
     # Произвольный ассистент — кастомный промпт
-    # ============================================================
     _build_role_based_assistant(
         role=AgentRoleEnum.CUSTOM,
         name="Пользовательский ассистент",
         description="Полностью настраиваемый агент под сценарий заказчика",
         language=LanguageEnum.RU,
-        llm_model="gpt-realtime-1.5",
-        voice="cedar",
+        llm_model=DEFAULT_REALTIME_MODEL,
+        voice="alexander",  # м
     ),
 ]
 
 # Образцовые диалоги — на русском, реалистичные сценарии по ролям.
 # Используются как примеры расшифровок в UI и на лендинге.
 MOCK_MESSAGES = [
-    # ============================================================
     # Поддержка — входящие обращения (первым говорит клиент)
-    # ============================================================
     # Алексей из поддержки — статус заказа
     [
         {"speaker": "caller", "message": "Здравствуйте, у меня вопрос по моему заказу."},
@@ -321,9 +298,7 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Нет, всё понятно. До свидания."},
         {"speaker": "assistant", "message": "Всего доброго!"},
     ],
-    # ============================================================
     # Продажи — исходящие звонки (первым говорит ассистент)
-    # ============================================================
     # Мария из продаж — квалификация лида
     [
         {
@@ -370,9 +345,7 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Возможно. Пришлите сначала материалы."},
         {"speaker": "assistant", "message": "Хорошо! На какой email отправить?"},
     ],
-    # ============================================================
     # Удовлетворённость — исходящие опросы
-    # ============================================================
     # Нина из отдела качества — NPS-опрос
     [
         {
@@ -414,9 +387,7 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Время ожидания на линии можно бы сократить."},
         {"speaker": "assistant", "message": "Записала. Спасибо вам за обратную связь!"},
     ],
-    # ============================================================
     # Сбор данных — верификация и счётчики
-    # ============================================================
     # Агент сбора данных — верификация контактов
     [
         {
@@ -467,9 +438,7 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Нет, это всё. Спасибо!"},
         {"speaker": "assistant", "message": "Всего доброго, до свидания!"},
     ],
-    # ============================================================
     # QA-агент — автоматические проверки
-    # ============================================================
     # QA — проверка системы
     [
         {
@@ -564,43 +533,49 @@ async def seed_assistants(session, workspace_id: str):
                 "Кирилл из поддержки",
                 "Общая клиентская поддержка",
                 LanguageEnum.RU,
-                "cedar",
+                "kirill",  # м
             ),
             (
                 AgentRoleEnum.SUPPORT_AGENT,
                 "Татьяна из службы заботы",
                 "Первичная линия поддержки и маршрутизация обращений",
                 LanguageEnum.RU,
-                "marin",
+                "dasha",  # ж
             ),
             (
                 AgentRoleEnum.QUALIFICATION_AGENT,
                 "Светлана из квалификации",
                 "Квалификация входящих лидов и скрининг заявок",
                 LanguageEnum.RU,
-                "marin",
+                "julia",  # ж
             ),
             (
                 AgentRoleEnum.CUSTOM,
                 "Кастомный ассистент под задачу",
                 "Полностью настраиваемый агент под сценарий заказчика",
                 LanguageEnum.RU,
-                "cedar",
+                "anton",  # м
             ),
             (
                 AgentRoleEnum.QUALIFICATION_AGENT,
                 "Лукас из квалификации",
                 "Квалификация лидов и скрининг потенциальных клиентов",
                 LanguageEnum.RU,
-                "cedar",
+                "zahar",  # м
             ),
-            (AgentRoleEnum.SALES_AGENT, "Эмма из продаж", "Исходящие коммерческие звонки", LanguageEnum.RU, "marin"),
+            (
+                AgentRoleEnum.SALES_AGENT,
+                "Эмма из продаж",
+                "Исходящие коммерческие звонки",
+                LanguageEnum.RU,
+                "lera",
+            ),  # ж
             (
                 AgentRoleEnum.REACTIVATION_AGENT,
                 "Агент по возврату клиентов",
                 "Звонки для возврата неактивных клиентов",
                 LanguageEnum.RU,
-                None,
+                "masha",  # ж
             ),
             (
                 AgentRoleEnum.CUSTOM,
@@ -613,7 +588,7 @@ async def seed_assistants(session, workspace_id: str):
 
         existing_names = {a.name for a in existing_assistants + new_assistants}
         total_current = len(existing_assistants) + len(new_assistants)
-        models = ["gpt-realtime-1.5"]
+        models = [DEFAULT_REALTIME_MODEL]
 
         for i, (role, name, desc, lang, voice_override) in enumerate(additional_role_configs):
             if total_current + i >= NUM_ASSISTANTS:
@@ -661,6 +636,7 @@ def build_assistant_config(assistant: Assistant) -> dict:
         name=assistant.name,
         description=assistant.description,
         system_prompt=assistant.system_prompt,
+        raw_system_prompt=assistant.system_prompt,
         language=assistant.language,
         voice=assistant.voice,
         llm_model=assistant.llm_model,
@@ -706,9 +682,7 @@ async def seed_calls(
     now = datetime.now(UTC)
     calls_to_create = NUM_CALLS - len(existing_calls)
 
-    # Outgoing CallerID is the workspace's own DID — Russian numbers
-    # since the demo product is RU-locale. The dashboard never showed
-    # the US ones in production anyway; they were leftover sample data.
+    # RU CallerIDs — demo is RU-locale.
     outgoing_numbers = [
         "+74951234567",  # Москва (495)
         "+78121234567",  # Санкт-Петербург (812)
@@ -716,10 +690,7 @@ async def seed_calls(
         "+78007005060",  # 8-800 toll-free
     ]
 
-    # Round-robin through all assistants so every row in the assistants
-    # list shows realistic call/cost stats. ``random.choice`` would skew
-    # towards a few hot assistants and leave others with zeroes — fine
-    # for sampling, ugly in screenshots.
+    # Round-robin so every assistant row has realistic stats (random.choice skews).
     assistant_pool = list(assistants) if assistants else [None]
     random.shuffle(assistant_pool)
 
@@ -739,28 +710,18 @@ async def seed_calls(
 
         cost_details = None
         if status == CallStatusEnum.COMPLETED:
-            input_audio_tokens = random.randint(100, 500)
-            output_audio_tokens = random.randint(50, 300)
-
-            # Synthesize realistic per-turn latency stats so the call
-            # detail page's "Задержка" widget renders a value instead of
-            # an em-dash. Numbers chosen from observed gpt-realtime-1.5
-            # production traces: median ~600 ms, tails to ~1.5 s.
+            # Synthesize realistic latency + usage facts so the detail page widgets render.
             turn_count = max(2, duration // random.randint(8, 14))
             latency_median = random.randint(420, 720)
             cost_details = {
-                "price_text_usd": 0.0,
-                "price_audio_usd": cost,
-                "price_total_usd": cost,
-                "wallclock_seconds": float(duration),
-                "tokens": {
-                    "input_text": 0,
-                    "input_audio": input_audio_tokens,
-                    "cached_input_text": 0,
-                    "cached_input_audio": 0,
-                    "output_text": 0,
-                    "output_audio": output_audio_tokens,
+                "usage": {
+                    "input_text_token": random.randint(800, 2500),
+                    "cached_input_text_token": random.randint(0, 1500),
+                    "output_text_token": random.randint(20, 120),
+                    "input_audio_second": round(duration * random.uniform(0.3, 0.5), 2),
+                    "output_audio_second": round(duration * random.uniform(0.3, 0.5), 2),
                 },
+                "wallclock_seconds": float(duration),
                 "turn_latency": {
                     "turn_count": turn_count,
                     "pipeline": {
@@ -774,8 +735,6 @@ async def seed_calls(
 
         messages = random.choice(MOCK_MESSAGES) if status == CallStatusEnum.COMPLETED else []
 
-        # Russian E.164 mobile range — the demo workspace is RU-locale,
-        # so a US area code in the recent-calls feed reads as a leftover.
         outgoing = random.choice(outgoing_numbers)
         called = f"+79{random.randint(100_000_000, 999_999_999)}"
 
@@ -916,11 +875,7 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
     # Use the first assistant as the default for inbound calls.
     default_assistant = assistants[0] if assistants else None
 
-    # Prefer the env-configured Twilio test number if present (so dev
-    # boxes that have provisioned a real test DID continue to seed
-    # against it). Otherwise drop back to a plausible Russian-locale
-    # placeholder so the dashboard isn't empty for demos and the
-    # marketing screenshots don't show "0 active numbers".
+    # Prefer env-configured Twilio test DID; otherwise use a RU placeholder.
     if CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER:
         phone_number_value = CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER
         provider = TelephonyProviderEnum.TWILIO
@@ -952,42 +907,30 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
 
 
 async def seed_knowledge_documents(session, workspace_id: str, assistants: list[Assistant]):
-    """Create demo knowledge documents so the KB tab isn't empty in screenshots.
-
-    These are metadata-only rows — no real files in S3, no Qdrant
-    embeddings. The dashboard listing renders from DB metadata alone, so
-    this is enough to populate the "Документы" tab convincingly. Status
-    is READY so they don't show as "processing"; chunk_count is filled
-    in with realistic numbers so the per-document size column has data.
-    """
+    # Metadata-only rows (no files in S3 or VS) — enough for the KB tab to render.
     result = await session.execute(select(KnowledgeDocument).where(KnowledgeDocument.workspace_id == workspace_id))
     if list(result.scalars().all()):
         print("\nKnowledge documents already exist, skipping creation")
         return
 
     print("\nCreating demo knowledge documents...")
-    # Russian filenames for the marketing demo — the dashboard renders the
-    # original_filename verbatim, so transliterated names look out of place
-    # next to the rest of the localised UI.
     docs = [
-        ("Меню — Золотой олень.pdf", "application/pdf", 412_788, 47),
+        ("Меню — Золотой олень.pdf", "application/pdf", 412_788),
         (
             "Политика возвратов.docx",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             84_211,
-            12,
         ),
-        ("Частые вопросы клиентов.md", "text/markdown", 18_734, 24),
-        ("Регламент бронирования столиков.txt", "text/plain", 9_452, 8),
+        ("Частые вопросы клиентов.md", "text/markdown", 18_734),
+        ("Регламент бронирования столиков.txt", "text/plain", 9_452),
     ]
-    for filename, content_type, size, chunks in docs:
+    for filename, content_type, size in docs:
         doc = KnowledgeDocument(
             filename=filename,
             original_filename=filename,
             content_type=content_type,
             file_size=size,
             storage_key=f"knowledge/{workspace_id}/{filename}",
-            chunk_count=chunks,
             status=KnowledgeDocumentStatusEnum.READY,
             source_type=KnowledgeSourceTypeEnum.UPLOAD,
             workspace_id=workspace_id,
@@ -1020,10 +963,6 @@ async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]
 
     print("\nCreating demo campaigns...")
     now = datetime.now(UTC)
-    # Prefer assistants with Russian names so the campaign list doesn't
-    # show "Alloya" (the default English-named house assistant) for every
-    # row. Fall back to the first assistant if none of the curated ones
-    # exist (e.g. partial seed).
     russian_named = [a for a in assistants if not a.name.lower().startswith("alloya")]
     pool = russian_named or assistants
     # Campaign tuples: (name, description, status, schedule_type, started_offset_days, completed_offset_days, list_size)
@@ -1076,15 +1015,10 @@ async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]
     ]
 
     for idx, (name, desc, status, schedule_type, started_off, completed_off, list_size) in enumerate(campaigns_spec):
-        # Synthesize a plausible call list — the API treats it as opaque
-        # JSON, so any list of {phone, name} dicts renders correctly.
-        # Russian E.164 mobile range to match the rest of the demo data.
         call_list = [
             {"phone": f"+79{random.randint(100_000_000, 999_999_999)}", "name": None} for _ in range(list_size)
         ]
         scheduled_at = now + timedelta(days=2) if status == CampaignStatusEnum.SCHEDULED else None
-        # Round-robin across the Russian-named pool so the assistants
-        # column reads as varied (not "Alloya, Alloya, Alloya, …").
         campaign = Campaign(
             name=name,
             description=desc,
@@ -1120,8 +1054,7 @@ async def seed_billing_data(session, workspace_id: str) -> None:
 
     print("\nSeeding billing data (subscription, payment methods, payments)...")
 
-    # Route through the real production path so the demo sub has
-    # identical shape to any customer-converted sub.
+    # Route through prod path so demo sub matches customer-converted sub.
     subscription = await PaymentService(session)._activate_or_create_subscription(
         workspace_id=workspace_id,
         plan_id=tree_plan.id,
@@ -1130,9 +1063,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
     )
     now = subscription.current_period_start
 
-    # --- 2. Payment methods ---
-    # Seed tokens go through the same envelope-crypto primitive as real
-    # webhook-captured tokens, so local dev matches production on-disk.
     crypto = get_default_crypto()
     visa_ct, visa_ver = crypto.encrypt_string("tok_visa_demo_4242")
     mc_ct, mc_ver = crypto.encrypt_string("tok_mc_demo_8888")
@@ -1160,7 +1090,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
     )
     session.add_all([visa_card, mc_card])
 
-    # --- 3. Payment history (5 records across last few months) ---
     payments = [
         # Current month — succeeded
         Payment(
@@ -1236,19 +1165,11 @@ async def seed_database() -> None:
             # Step 4: Create calls with messages and recordings.
             await seed_calls(session, workspace_id, assistants)
 
-            # Step 5: Knowledge documents + campaigns. Metadata-only rows
-            # so the KB and campaigns tabs aren't empty in the demo —
-            # purely cosmetic (no real files, no Qdrant embeddings, no
-            # call dispatch), but enough for the dashboard to render
-            # convincing list views.
+            # Step 5: KB docs + campaigns (cosmetic metadata only).
             await seed_knowledge_documents(session, workspace_id, assistants)
             await seed_campaigns(session, workspace_id, assistants)
 
-            # Step 6: Seed billing data (subscription, payment methods, payments)
-            # for the demo workspace. The BillingPlan catalog itself
-            # (trial + Sprout/Tree/Oasis) is seeded by the initial
-            # alembic migration — it's canonical business config, not
-            # demo data, so it ships with every deploy.
+            # Step 6: Billing data (BillingPlan catalog itself comes from alembic).
             await seed_billing_data(session, workspace_id)
 
             print("\n✅ Seed data complete!")

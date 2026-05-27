@@ -97,7 +97,6 @@
 </div>
 
 <style>
-	/* Markdown preview typography styles */
 	.markdown-preview {
 		font-size: 0.875rem;
 		line-height: 1.625;

@@ -60,7 +60,7 @@ async def list_providers(_ws: WorkspaceMember) -> IntegrationProviderListRespons
 
 @router.get("/connections")
 async def list_connections(ws: WorkspaceMember, service: IntegrationSvc) -> IntegrationConnectionListResponse:
-    """Возвращает активные подключения к внешним сервисам рабочего пространства. Секретные поля credentials маскируются."""
+    """Возвращает активные подключения к внешним сервисам рабочего пространства. Секретные поля `credentials` маскируются."""
     items = await service.list_connections(ws.workspace_id)
     return IntegrationConnectionListResponse(items=items)
 
@@ -92,7 +92,7 @@ async def update_connection(
     ws: WorkspaceAdmin,
     service: IntegrationSvc,
 ) -> IntegrationConnectionResponse:
-    """Обновляет имя или credentials подключения. Сменить провайдера нельзя — удалите и создайте заново."""
+    """Обновляет имя или `credentials` подключения. Сменить провайдера нельзя — удалите и создайте заново."""
     connection = await service.update_connection(
         workspace_id=ws.workspace_id,
         connection_id=connection_id,
@@ -118,17 +118,8 @@ async def marketplace_install_callback(
     user_data: str | None = None,
     user_data_sign: str | None = None,
 ) -> IntegrationConnectionResponse:
-    """Принимает редирект от маркетплейса провайдера и активирует connection в рабочем пространстве.
-
-    Параметры query строки документированы выше под YCLIENTS-частный контракт
-    (`salon_id` + `user_data` + `user_data_sign`). На уровне реализации мы
-    форвардим **все** параметры запроса в установщик — будущие провайдеры с
-    другим набором параметров сразу заработают, а HMAC-подпись YCLIENTS
-    считается со всего user_data, поэтому терять параметры нельзя.
-    """
-    # Note: the named params above exist for OpenAPI typing only; the installer
-    # itself reads from query_params so any extra fields a provider appends are
-    # passed through verbatim.
+    """Принимает редирект от маркетплейса провайдера и активирует подключение."""
+    # Named params are for OpenAPI typing only; installer reads raw query_params (HMAC over full payload).
     _ = salon_id, user_data, user_data_sign
     return await service.install_from_marketplace(
         workspace_id=ws.workspace_id,

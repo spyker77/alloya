@@ -6,7 +6,7 @@
 	import { goto } from '$app/navigation';
 	import { getPlaygroundWebSocketUrl, getToken, tryRefresh } from '$lib/api/client';
 	import { queueTestCall } from '$lib/api/generated';
-	import type { PlaygroundMessage } from '$lib/api/ws-types';
+	import type { Citation, PlaygroundMessage } from '$lib/api/ws-types';
 	import { toast } from 'svelte-sonner';
 	import { APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, AUDIO_SAMPLE_RATE } from '$lib/constants';
 	import { PCMPlayer } from '$lib/utils/pcm-player';
@@ -23,16 +23,12 @@
 	import { Alert } from '$lib/components/ui/alert';
 	import { Phone, MessageSquare, Mic, SendHorizontal, CircleAlert } from 'lucide-svelte';
 
-	// ── Props ──────────────────────────────────────────────────────
-
 	interface Props {
 		assistantId: string;
 		onclose: () => void;
 	}
 
 	let { assistantId, onclose }: Props = $props();
-
-	// ── State ──────────────────────────────────────────────────────
 
 	type TestMode = 'phone' | 'chat' | 'voice';
 	let testMode: TestMode = $state('phone');
@@ -51,7 +47,8 @@
 	let ws: WebSocket | null = null;
 
 	// Chat
-	let chatMessages: Array<{ role: 'user' | 'assistant'; content: string }> = $state([]);
+	let chatMessages: Array<{ role: 'user' | 'assistant'; content: string; citations?: Citation[] }> = $state([]);
+	let streamingCitations: Citation[] = $state([]);
 	let chatInput = $state('');
 	let isStreaming = $state(false);
 	let streamingContent = $state('');
@@ -61,8 +58,6 @@
 	let micContext: AudioContext | null = null;
 	let mediaStream: MediaStream | null = null;
 	let player: PCMPlayer | null = null;
-
-	// ── Lifecycle ──────────────────────────────────────────────────
 
 	onMount(() => {
 		return () => {
@@ -86,8 +81,6 @@
 		};
 	});
 
-	// ── Phone ──────────────────────────────────────────────────────
-
 	async function triggerTestCall(phoneNumber: string) {
 		if (!assistantId || !phoneNumber) return;
 
@@ -108,8 +101,6 @@
 		}
 	}
 
-	// ── WebSocket ──────────────────────────────────────────────────
-
 	function connect(wsMode: 'chat' | 'web-call') {
 		if (!assistantId || isConnecting) return;
 
@@ -120,6 +111,7 @@
 		chatMessages = [];
 		transcripts = [];
 		streamingContent = '';
+		streamingCitations = [];
 
 		isConnecting = true;
 		userInitiatedDisconnect = false;
@@ -221,8 +213,6 @@
 		restartSession();
 	}
 
-	// ── Messages ───────────────────────────────────────────────────
-
 	function handleMessage(data: PlaygroundMessage) {
 		switch (data.type) {
 			case 'session.started':
@@ -250,6 +240,7 @@
 			case 'response.start':
 				isStreaming = true;
 				streamingContent = '';
+				streamingCitations = [];
 				break;
 
 			case 'response.delta':
@@ -258,12 +249,28 @@
 				}
 				break;
 
+			case 'citation':
+				// Server-internal file_search emitted a file_citation annotation — surface the
+				// grounding source(s) so the operator can verify which KB doc drove the answer.
+				if (data.filename) {
+					streamingCitations = [...streamingCitations, { filename: data.filename, file_id: data.file_id || '' }];
+				}
+				break;
+
 			case 'response.done':
 				if (streamingContent || data.content) {
-					chatMessages = [...chatMessages, { role: 'assistant', content: streamingContent || data.content || '' }];
+					chatMessages = [
+						...chatMessages,
+						{
+							role: 'assistant',
+							content: streamingContent || data.content || '',
+							citations: streamingCitations.length ? streamingCitations : undefined
+						}
+					];
 				}
 				isStreaming = false;
 				streamingContent = '';
+				streamingCitations = [];
 				break;
 
 			case 'message.received':
@@ -287,8 +294,6 @@
 		ws.send(JSON.stringify({ type: 'message', content: chatInput }));
 		chatInput = '';
 	}
-
-	// ── Audio ──────────────────────────────────────────────────────
 
 	async function startAudioCapture() {
 		try {
@@ -428,6 +433,23 @@
 									{isLastInGroup}
 									class={isFirstInGroup && index !== 0 ? 'mt-4' : ''}
 								/>
+								{#if message.role === 'assistant' && message.citations?.length}
+									<div class="flex flex-wrap gap-1.5 px-3 pt-1 pb-1 text-xs">
+										{#each message.citations as citation (citation.file_id || citation.filename)}
+											<span
+												class="bg-muted text-muted-foreground inline-flex items-center gap-1 rounded-md px-2 py-0.5"
+												title={citation.file_id ? `file_id: ${citation.file_id}` : ''}
+											>
+												<svg viewBox="0 0 16 16" fill="currentColor" class="h-3 w-3">
+													<path
+														d="M3.5 1.5A1.5 1.5 0 0 1 5 0h6a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 14.5v-13zM5 1a.5.5 0 0 0-.5.5v13a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5v-13a.5.5 0 0 0-.5-.5H5z"
+													/>
+												</svg>
+												{citation.filename}
+											</span>
+										{/each}
+									</div>
+								{/if}
 							{/each}
 							{#if isStreaming && streamingContent}
 								<ChatBubble

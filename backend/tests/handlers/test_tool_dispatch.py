@@ -6,7 +6,6 @@ import pytest
 from src.ai.tool_definitions import (
     END_CALL,
     SCHEDULE_CALLBACK,
-    SEARCH_KNOWLEDGE,
     SEND_DTMF,
     SEND_NOTIFICATION_EMAIL,
     SEND_SMS,
@@ -18,39 +17,25 @@ from src.enums.integration import IntegrationProviderEnum
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.integrations import registry as integration_registry
 from src.services.custom_tool import ToolExecutionResult
-from src.services.knowledge import SearchOutcome, SearchResult
 
 DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 
 
-@pytest.mark.parametrize(
-    "fmt,extract_name",
-    [
-        ("realtime", lambda t: t.get("name")),
-        ("chat", lambda t: t["function"]["name"]),
-    ],
-    ids=["realtime", "chat"],
-)
-async def test_build_tools_always_includes_end_call(tool_dispatcher, fmt, extract_name):
+@pytest.mark.parametrize("fmt", ["realtime", "responses"])
+async def test_build_tools_always_includes_end_call(tool_dispatcher, fmt):
     tools = await tool_dispatcher.build_tools(fmt)
-    tool_names = [extract_name(t) for t in tools]
+    tool_names = [t.get("name") for t in tools]
     assert END_CALL.name in tool_names
 
 
-async def test_build_tools_realtime_format(tool_dispatcher):
-    tools = await tool_dispatcher.build_tools("realtime")
+@pytest.mark.parametrize("fmt", ["realtime", "responses"])
+async def test_build_tools_flat_function_shape(tool_dispatcher, fmt):
+    # Realtime and Responses both use the flat function-tool wire shape.
+    tools = await tool_dispatcher.build_tools(fmt)
     end_call = next(t for t in tools if t.get("name") == END_CALL.name)
     assert end_call["type"] == "function"
     assert "description" in end_call
     assert "parameters" in end_call
-
-
-async def test_build_tools_chat_format(tool_dispatcher):
-    tools = await tool_dispatcher.build_tools("chat")
-    end_call = next(t for t in tools if t["function"]["name"] == END_CALL.name)
-    assert end_call["type"] == "function"
-    assert "function" in end_call
-    assert "description" in end_call["function"]
 
 
 @pytest.mark.parametrize(
@@ -81,31 +66,90 @@ async def test_build_tools_twilio_tools(assistant_config_factory, include_twilio
         assert (tool_def.name in tool_names) is expected_present
 
 
-@pytest.mark.parametrize(
-    "has_knowledge,expected_present",
-    [
-        (False, False),
-        (True, True),
-    ],
-    ids=["no_documents", "has_documents"],
-)
-async def test_build_tools_search_knowledge(tool_dispatcher, has_knowledge, expected_present):
-    tool_dispatcher.has_knowledge = has_knowledge
+async def test_build_tools_no_knowledge_no_file_search(tool_dispatcher):
+    tool_dispatcher.has_knowledge = False
     tool_dispatcher.knowledge_checked = True
     tools = await tool_dispatcher.build_tools("realtime")
-    tool_names = [t.get("name") for t in tools]
-    assert (SEARCH_KNOWLEDGE.name in tool_names) is expected_present
+    assert not any(t.get("name") == "file_search" for t in tools)
+    assert not any(t.get("type") == "file_search" for t in tools)
 
 
-@pytest.mark.parametrize(
-    "fmt,extract_name",
-    [
-        ("realtime", lambda t: t.get("name")),
-        ("chat", lambda t: t.get("function", {}).get("name")),
-    ],
-    ids=["realtime", "chat"],
-)
-async def test_build_tools_includes_custom_tools(assistant_config_factory, fmt, extract_name):
+async def test_build_tools_realtime_emits_file_search_with_vector_store(tool_dispatcher):
+    tool_dispatcher.has_knowledge = True
+    tool_dispatcher.knowledge_checked = True
+    tool_dispatcher.vector_store_id = "vs-test"
+
+    tools = await tool_dispatcher.build_tools("realtime")
+
+    fs = next((t for t in tools if t.get("name") == "file_search"), None)
+    assert fs is not None
+    assert fs["type"] == "function"
+    assert fs["description"] == "vs-test"
+    assert fs["parameters"] == {}
+
+
+async def test_build_tools_responses_emits_typed_file_search_with_vector_store(tool_dispatcher):
+    tool_dispatcher.has_knowledge = True
+    tool_dispatcher.knowledge_checked = True
+    tool_dispatcher.vector_store_id = "vs-test"
+
+    tools = await tool_dispatcher.build_tools("responses")
+
+    fs = next((t for t in tools if t.get("type") == "file_search"), None)
+    assert fs is not None
+    assert fs["vector_store_ids"] == ["vs-test"]
+    assert fs["max_num_results"] == 3
+    assert not any(t.get("type") == "function" and t.get("name") == "file_search" for t in tools)
+
+
+async def test_build_tools_no_file_search_without_store(tool_dispatcher):
+    tool_dispatcher.has_knowledge = True
+    tool_dispatcher.knowledge_checked = True
+    tool_dispatcher.vector_store_id = None
+
+    tools = await tool_dispatcher.build_tools("realtime")
+
+    assert not any(t.get("name") == "file_search" for t in tools)
+    assert not any(t.get("type") == "file_search" for t in tools)
+
+
+async def test_check_knowledge_loads_vector_store_id(tool_dispatcher):
+    with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
+        mock_db = AsyncMock()
+        mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
+        mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        with patch(f"{DISPATCH_MODULE}.KnowledgeService") as MockKS:
+            mock_ks = AsyncMock()
+            mock_ks.assistant_has_documents = AsyncMock(return_value=True)
+            mock_ks.get_assistant_vector_store_id = AsyncMock(return_value="vs-abc")
+            MockKS.return_value = mock_ks
+
+            await tool_dispatcher.check_knowledge()
+
+    assert tool_dispatcher.vector_store_id == "vs-abc"
+
+
+async def test_check_knowledge_skips_store_lookup_when_no_documents(tool_dispatcher):
+    with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
+        mock_db = AsyncMock()
+        mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
+        mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        with patch(f"{DISPATCH_MODULE}.KnowledgeService") as MockKS:
+            mock_ks = AsyncMock()
+            mock_ks.assistant_has_documents = AsyncMock(return_value=False)
+            mock_ks.get_assistant_vector_store_id = AsyncMock(return_value="vs-abc")
+            MockKS.return_value = mock_ks
+
+            await tool_dispatcher.check_knowledge()
+
+    assert tool_dispatcher.vector_store_id is None
+    mock_ks.get_assistant_vector_store_id.assert_not_awaited()
+
+
+@pytest.mark.parametrize("fmt", ["realtime", "responses"])
+async def test_build_tools_includes_custom_tools(assistant_config_factory, fmt):
     custom_tool = {
         "type": "function",
         "function": {
@@ -120,7 +164,7 @@ async def test_build_tools_includes_custom_tools(assistant_config_factory, fmt, 
         mock_get.return_value = MagicMock()
         d = ToolDispatcher(ctx=ctx)
     tools = await d.build_tools(fmt)
-    tool_names = [extract_name(t) for t in tools]
+    tool_names = [t.get("name") for t in tools]
     assert "get_weather" in tool_names
 
 
@@ -174,96 +218,6 @@ async def test_check_knowledge_handles_exception(tool_dispatcher):
 
     assert result is False
     assert tool_dispatcher.has_knowledge is False
-
-
-async def test_search_knowledge_returns_formatted_results(tool_dispatcher):
-    with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
-        mock_db = AsyncMock()
-        mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
-        mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
-
-        with patch(f"{DISPATCH_MODULE}.KnowledgeService") as MockKS:
-            mock_ks = AsyncMock()
-            mock_ks.search = AsyncMock(
-                return_value=SearchOutcome(
-                    results=[
-                        SearchResult(
-                            text="Chunk about pricing: $99/mo",
-                            filename="pricing.md",
-                            score=0.92,
-                            chunk_index=0,
-                            document_id="doc-1",
-                        ),
-                        SearchResult(
-                            text="Chunk about support hours",
-                            filename="support.md",
-                            score=0.85,
-                            chunk_index=1,
-                            document_id="doc-2",
-                        ),
-                    ],
-                    embedding_tokens=0,
-                )
-            )
-            MockKS.return_value = mock_ks
-
-            result, timing = await tool_dispatcher.search_knowledge("pricing")
-
-    assert "базе знаний" in result
-    assert "$99/mo" in result
-    assert "pricing.md" in result
-    assert "92%" in result
-    assert timing is not None
-    assert "total_ms" in timing
-
-
-async def test_search_knowledge_returns_no_results_message(tool_dispatcher):
-    with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
-        mock_db = AsyncMock()
-        mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
-        mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
-
-        with patch(f"{DISPATCH_MODULE}.KnowledgeService") as MockKS:
-            mock_ks = AsyncMock()
-            mock_ks.search = AsyncMock(return_value=SearchOutcome(results=[], embedding_tokens=0))
-            MockKS.return_value = mock_ks
-
-            result, timing = await tool_dispatcher.search_knowledge("nonexistent topic")
-
-    assert "не нашёл" in result
-    assert timing is not None
-
-
-async def test_search_knowledge_returns_error_on_exception(tool_dispatcher):
-    with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
-        mock_db_ctx.return_value.__aenter__ = AsyncMock(side_effect=Exception("DB error"))
-
-        result, timing = await tool_dispatcher.search_knowledge("anything")
-
-    assert "не получается" in result
-    assert timing is not None
-    assert "error" in timing
-
-
-async def test_search_knowledge_passes_correct_params(tool_dispatcher):
-    with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
-        mock_db = AsyncMock()
-        mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
-        mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
-
-        with patch(f"{DISPATCH_MODULE}.KnowledgeService") as MockKS:
-            mock_ks = AsyncMock()
-            mock_ks.search = AsyncMock(return_value=SearchOutcome(results=[], embedding_tokens=0))
-            MockKS.return_value = mock_ks
-
-            _result, _timing = await tool_dispatcher.search_knowledge("test query")
-
-            mock_ks.search.assert_awaited_once_with(
-                workspace_id=tool_dispatcher.ctx.assistant_config.workspace_id,
-                query="test query",
-                limit=3,
-                assistant_id=tool_dispatcher.ctx.assistant_id,
-            )
 
 
 async def test_execute_custom_tool_returns_result_when_server_configured(assistant_config_factory):

@@ -35,15 +35,12 @@ async def _wait_for_ws_disconnect(websocket: WebSocket) -> None:
     except WebSocketDisconnect:
         raise
     except RuntimeError:
-        # Starlette raises RuntimeError (not WebSocketDisconnect) when receive() is called after disconnect.
-        # ``from None`` — the conversion is intentional; the original RuntimeError would just be noise.
+        # Starlette quirk: receive() after disconnect raises RuntimeError, not WebSocketDisconnect.
         raise WebSocketDisconnect(code=1000) from None
 
 
 async def _run_with_disconnect_detection(forward_coro, websocket: WebSocket) -> bool:
-    # Both pubsub.listen() and websocket.send_json() block — without a concurrent reader,
-    # a client close frame goes undetected until the next Redis event arrives (may never).
-    # Returns True if forward_coro finished, raises WebSocketDisconnect if client left first.
+    # Concurrent reader is required so client close is detected without a Redis event.
     forward_task = asyncio.create_task(forward_coro)
     disconnect_task = asyncio.create_task(_wait_for_ws_disconnect(websocket))
 
@@ -319,14 +316,7 @@ async def _forward_demo_events(pubsub, call_id: str, websocket: WebSocket) -> No
 
 @router.websocket("/ws/demo/{call_id}")
 async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
-    """Public read-only transcript stream for website demo calls.
-
-    When the WebSocket disconnects before the call ends (dialog closed,
-    tab closed, browser crash, etc.), the call is automatically hung up.
-    Demo calls have no other viewer — the WebSocket IS the user's only
-    connection, so disconnect always means "stop the call".
-    """
-    # 1. Authenticate demo token and verify call_id matches.
+    # Disconnect before call_ended = hang up; demo WS is the only viewer.
     token_call_id = authenticate_demo_websocket(websocket)
     if not token_call_id or token_call_id != call_id:
         await websocket.close(code=4001, reason="Invalid demo token")

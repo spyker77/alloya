@@ -1,6 +1,6 @@
 # Alloya Backend
 
-FastAPI backend for voice AI calls via Twilio / Voximplant + OpenAI Realtime API.
+FastAPI backend for voice AI calls via Twilio / Voximplant + Yandex AI Studio Realtime API.
 
 ## Tech stack
 
@@ -9,9 +9,9 @@ FastAPI backend for voice AI calls via Twilio / Voximplant + OpenAI Realtime API
 - Valkey (Redis-compatible) for caching, pub/sub, and the taskiq broker
 - taskiq for background jobs and scheduled crons (renewals, reconcilers)
 - MinIO (S3-compatible) for recordings
-- Qdrant for vector search
-- Twilio Media Streams + Voximplant scenarios (WebSocket bridge)
-- OpenAI Realtime API
+- Yandex AI Studio Vector Store for knowledge-base retrieval (native `file_search`)
+- Voximplant scenarios (WebSocket bridge)
+- Yandex AI Studio realtime + Responses API
 - PydanticAI for structured call analysis (sentiment, mood curve, outcome classification)
 - CloudPayments + bePaid for card payments; LegalEntity wire-transfer flow
 - JWT auth + Argon2 password hashing; Fernet for at-rest secret encryption
@@ -49,9 +49,9 @@ uv lock                       # Update uv.lock after changes
 - `src/main.py` — App setup, lifespan startup/shutdown hooks
 - `src/api/` — REST and WebSocket endpoints (auth, assistants, calls, campaigns, knowledge, analytics, integrations, billing, phone numbers, webhooks)
 - `src/ai/` — PydanticAI agents (sentiment, mood, outcome) + tool definitions
-- `src/handlers/` — Call handlers (Twilio / Voximplant ↔ OpenAI Realtime bridge)
+- `src/handlers/` — Call handlers (Twilio / Voximplant ↔ Yandex Realtime bridge)
 - `src/services/` — Business logic, one file per domain (assistants, billing, calls, campaigns, integrations, invoices, knowledge, live, notifications, numbers, payment, phone_number, subscription_renewal, telephony_cost, trial, user, workspace, …)
-- `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, MinIO storage, Qdrant, OpenAI, Twilio, Voximplant managers under `numbers/`, payment providers under `payments/`)
+- `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, MinIO storage, Yandex AI Studio, Voximplant managers under `numbers/`, payment providers under `payments/`)
 - `src/taskiq/` — Background tasks and crons (renewals, reconcilers, webhooks, email)
 - `src/security/` — JWT, password hashing, request auth dependencies
 

@@ -54,14 +54,6 @@ spec:
             {{- include "alloya.containerSecurityContext" . | nindent 12 }}
           {{- include "alloya.initContainerResources" . | nindent 10 }}
         {{- end }}
-        {{- if .Values.qdrant.enabled }}
-        - name: wait-for-qdrant
-          image: {{ .Values.images.initHelper }}
-          command: ["sh", "-c", "until nc -z {{ .Release.Name }}-qdrant {{ .Values.qdrant.httpPort }}; do echo waiting for qdrant; sleep 2; done"]
-          securityContext:
-            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
-          {{- include "alloya.initContainerResources" . | nindent 10 }}
-        {{- end }}
         {{- if .Values.minio.enabled }}
         - name: wait-for-minio
           image: {{ .Values.images.initHelper }}

@@ -12,6 +12,7 @@ from src.enums.telephony import (
     EndCallReasonEnum,
     InboundCallErrorEnum,
     PhoneNumberStatusEnum,
+    SentimentEnum,
     VoicemailActionEnum,
 )
 from src.services.call import CallService
@@ -122,6 +123,23 @@ async def test_list_calls_filter_by_direction(test_user, create_call, db_session
 
     assert total == 1
     assert calls[0].direction == CallDirectionEnum.INCOMING
+
+
+async def test_list_calls_filter_by_sentiment(test_user, create_call, db_session):
+    call_service = CallService(db_session)
+    await create_call(sentiment=SentimentEnum.POSITIVE)
+    await create_call(sentiment=SentimentEnum.NEGATIVE)
+    await create_call(sentiment=SentimentEnum.NEGATIVE)
+    await create_call(sentiment=None)
+    await db_session.commit()
+
+    calls, total = await call_service.list_calls_for_workspace(
+        test_user.workspace_id,
+        sentiment=SentimentEnum.NEGATIVE,
+    )
+
+    assert total == 2
+    assert all(c.sentiment == SentimentEnum.NEGATIVE for c in calls)
 
 
 async def test_list_calls_filter_by_assistant_id(test_user, create_call, create_assistant, db_session):
@@ -308,34 +326,32 @@ async def test_get_call_by_sid_for_workspace_wrong_workspace(create_call, create
     assert result is None
 
 
-@patch("src.services.call.get_twilio_client")
-async def test_hangup_call_success(mock_twilio, create_call, db_session):
+async def test_hangup_call_success(create_call, db_session):
     call_service = CallService(db_session)
     mock_client = MagicMock()
     mock_client.calls.return_value.update_async = AsyncMock()
-    mock_twilio.return_value = mock_client
 
     call = await create_call(status=CallStatusEnum.PROCESSING, call_sid="CA_HANGUP_TEST")
     await db_session.commit()
 
-    result = await call_service.hangup_call(call)
+    with patch("src.services.call.get_twilio_client", return_value=mock_client):
+        result = await call_service.hangup_call(call)
 
     assert result.status == CallStatusEnum.COMPLETED
     assert result.twilio_terminated is True
     mock_client.calls.assert_called_with("CA_HANGUP_TEST")
 
 
-@patch("src.services.call.get_twilio_client")
-async def test_hangup_call_twilio_failure(mock_twilio, create_call, db_session):
+async def test_hangup_call_twilio_failure(create_call, db_session):
     call_service = CallService(db_session)
     mock_client = MagicMock()
     mock_client.calls.return_value.update_async = AsyncMock(side_effect=Exception("Twilio error"))
-    mock_twilio.return_value = mock_client
 
     call = await create_call(status=CallStatusEnum.PROCESSING, call_sid="CA_HANGUP_FAIL")
     await db_session.commit()
 
-    result = await call_service.hangup_call(call)
+    with patch("src.services.call.get_twilio_client", return_value=mock_client):
+        result = await call_service.hangup_call(call)
 
     # Should still mark as completed locally.
     assert result.status == CallStatusEnum.COMPLETED
@@ -359,7 +375,10 @@ async def test_handle_status_callback_completed(create_call, db_session):
 
 
 async def test_handle_status_callback_ends_session_outgoing(
-    create_call, create_phone_number, create_call_session, db_session
+    create_call,
+    create_phone_number,
+    create_call_session,
+    db_session,
 ):
     call_service = CallService(db_session)
     phone = await create_phone_number(phone_number="+14155550100")
@@ -389,7 +408,10 @@ async def test_handle_status_callback_ends_session_outgoing(
 
 
 async def test_handle_status_callback_defers_when_session_active(
-    create_call, create_phone_number, create_call_session, db_session
+    create_call,
+    create_phone_number,
+    create_call_session,
+    db_session,
 ):
     call_service = CallService(db_session)
     phone = await create_phone_number(phone_number="+14155550111")
@@ -422,7 +444,10 @@ async def test_handle_status_callback_defers_when_session_active(
 
 
 async def test_handle_status_callback_ends_session_incoming(
-    create_call, create_phone_number, create_call_session, db_session
+    create_call,
+    create_phone_number,
+    create_call_session,
+    db_session,
 ):
     call_service = CallService(db_session)
     phone = await create_phone_number(phone_number="+14155550101")
@@ -533,12 +558,10 @@ async def test_handle_amd_callback_machine_continue(create_call, assistant_confi
     assert result.action_taken == AMDActionEnum.CONTINUE
 
 
-@patch("src.services.call.get_twilio_client")
-async def test_handle_amd_callback_machine_hangup(mock_twilio, create_call, assistant_config_factory, db_session):
+async def test_handle_amd_callback_machine_hangup(create_call, assistant_config_factory, db_session):
     call_service = CallService(db_session)
     mock_client = MagicMock()
     mock_client.calls.return_value.update_async = AsyncMock()
-    mock_twilio.return_value = mock_client
 
     config = assistant_config_factory(voicemail_action=VoicemailActionEnum.HANGUP)
     call = await create_call(
@@ -548,16 +571,15 @@ async def test_handle_amd_callback_machine_hangup(mock_twilio, create_call, assi
     )
     await db_session.commit()
 
-    result = await call_service.handle_amd_callback(call, "machine_start")
+    with patch("src.services.call.get_twilio_client", return_value=mock_client):
+        result = await call_service.handle_amd_callback(call, "machine_start")
 
     assert result.is_voicemail is True
     assert result.action_taken == AMDActionEnum.HANGUP
     mock_client.calls.assert_called_with("CA_AMD_HANGUP")
 
 
-@patch("src.services.call.get_twilio_client")
 async def test_handle_amd_callback_machine_leave_message(
-    mock_twilio,
     create_call,
     assistant_config_factory,
     db_session,
@@ -565,7 +587,6 @@ async def test_handle_amd_callback_machine_leave_message(
     call_service = CallService(db_session)
     mock_client = MagicMock()
     mock_client.calls.return_value.update_async = AsyncMock()
-    mock_twilio.return_value = mock_client
 
     config = assistant_config_factory(
         voicemail_action=VoicemailActionEnum.LEAVE_MESSAGE,
@@ -578,7 +599,8 @@ async def test_handle_amd_callback_machine_leave_message(
     )
     await db_session.commit()
 
-    result = await call_service.handle_amd_callback(call, "machine_end_beep")
+    with patch("src.services.call.get_twilio_client", return_value=mock_client):
+        result = await call_service.handle_amd_callback(call, "machine_end_beep")
 
     assert result.is_voicemail is True
     assert result.action_taken == AMDActionEnum.LEFT_MESSAGE
@@ -609,9 +631,7 @@ async def test_handle_amd_callback_unknown_answered_by(create_call, assistant_co
     assert call.answered_by == AnsweredByEnum.UNKNOWN
 
 
-@patch("src.services.call.get_twilio_client")
 async def test_handle_amd_callback_leave_message_failure(
-    mock_twilio,
     create_call,
     assistant_config_factory,
     db_session,
@@ -619,7 +639,6 @@ async def test_handle_amd_callback_leave_message_failure(
     call_service = CallService(db_session)
     mock_client = MagicMock()
     mock_client.calls.return_value.update_async = AsyncMock(side_effect=Exception("Twilio API error"))
-    mock_twilio.return_value = mock_client
 
     config = assistant_config_factory(
         voicemail_action=VoicemailActionEnum.LEAVE_MESSAGE,
@@ -632,7 +651,8 @@ async def test_handle_amd_callback_leave_message_failure(
     )
     await db_session.commit()
 
-    result = await call_service.handle_amd_callback(call, "machine_end_beep")
+    with patch("src.services.call.get_twilio_client", return_value=mock_client):
+        result = await call_service.handle_amd_callback(call, "machine_end_beep")
 
     assert result.is_voicemail is True
     assert result.action_taken == AMDActionEnum.LEAVE_MESSAGE_FAILED

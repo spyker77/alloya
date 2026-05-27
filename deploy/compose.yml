@@ -30,8 +30,6 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
-      qdrant:
-        condition: service_healthy
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
       interval: 10s
@@ -51,8 +49,6 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
-      qdrant:
-        condition: service_healthy
     env_file: .env.prod
     command: [ "taskiq", "worker", "src.taskiq:broker", "--workers", "1" ]
     mem_limit: 2g
@@ -67,8 +63,6 @@ services:
       valkey:
         condition: service_healthy
       minio:
-        condition: service_healthy
-      qdrant:
         condition: service_healthy
     env_file: .env.prod
     command: [ "taskiq", "scheduler", "src.taskiq.scheduler:scheduler" ]
@@ -113,18 +107,6 @@ services:
       timeout: 5s
       retries: 3
 
-  qdrant:
-    container_name: qdrant
-    image: qdrant/qdrant:v1.17
-    restart: unless-stopped
-    volumes:
-      - qdrant_data:/qdrant/storage
-    healthcheck:
-      test: [ "CMD-SHELL", "bash -c ':> /dev/tcp/localhost/6333'" ]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-
   caddy:
     container_name: caddy
     build:
@@ -151,6 +133,5 @@ volumes:
   postgres_data:
   valkey_data:
   minio_data:
-  qdrant_data:
   caddy_data:
   caddy_config:

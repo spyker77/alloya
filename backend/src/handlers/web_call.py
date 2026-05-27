@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import logging
 from dataclasses import dataclass, field
@@ -12,8 +13,9 @@ from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
 from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL, ModelProviderEnum
-from src.ai.tool_definitions import END_CALL, SEARCH_KNOWLEDGE
+from src.ai.tool_definitions import END_CALL
 from src.enums.assistant import FirstMessageModeEnum
+from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import build_ws_connection_params, get_provider, send_tool_response
@@ -71,10 +73,7 @@ class WebCallHandler:
         self.state.start_time = utcnow()
 
         try:
-            ws_url, ws_headers = build_ws_connection_params(
-                self.assistant_config.llm_model,
-                self.assistant_config.temperature,
-            )
+            ws_url, ws_headers = build_ws_connection_params(self.assistant_config.llm_model)
             async with websockets.connect(ws_url, additional_headers=ws_headers) as provider_ws:
                 self.provider_ws = provider_ws
                 self.state.connected = True
@@ -83,10 +82,18 @@ class WebCallHandler:
 
                 await self.initialize_session(provider_ws)
 
-                await asyncio.gather(
-                    self.receive_from_browser(provider_ws),
-                    self.send_to_browser_from_openai(provider_ws),
-                )
+                # First task to finish ends the call; cancel the other so finally records cost.
+                tasks = {
+                    asyncio.create_task(self.receive_from_browser(provider_ws)),
+                    asyncio.create_task(self.send_to_browser_from_openai(provider_ws)),
+                }
+                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+                for task in done:
+                    task.result()  # surface any exception to the handler below
 
         except WebSocketDisconnect:
             logger.info(f"Browser disconnected from web call {self.session_id}")
@@ -165,18 +172,15 @@ class WebCallHandler:
         }
 
     async def _build_yandex_session_update(self, config, voice: str, turn_detection) -> dict:
-        # Yandex: OpenAI-compatible protocol with PCM16 — 24kHz in (browser AudioWorklet), 44.1kHz out.
+        # Yandex: model in URL, auto-transcribed input. PCM16 24kHz in / 44.1kHz out.
         return {
             "type": "session.update",
             "session": {
-                "type": "realtime",
-                "model": config.llm_model,
                 "output_modalities": ["audio"],
                 "audio": {
                     "input": {
                         "format": {"type": "audio/pcm", "rate": 24000},
                         "turn_detection": turn_detection,
-                        "transcription": {"model": config.llm_model},
                     },
                     "output": {
                         "format": {"type": "audio/pcm", "rate": 44100},
@@ -224,6 +228,8 @@ class WebCallHandler:
                         else:
                             audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
                             await provider_ws.send(orjson.dumps(audio_append).decode())
+                            if self.provider == ModelProviderEnum.YANDEX:  # per-second billing
+                                self.state.tokens.add_input_audio(len(base64.b64decode(data["audio"])), 24000)
 
                 elif event_type == "end":
                     logger.info(f"Web call {self.session_id} - Browser requested end")
@@ -232,13 +238,11 @@ class WebCallHandler:
         except WebSocketDisconnect:
             logger.info(f"Browser disconnected from web call {self.session_id}")
         except RuntimeError:
-            # Starlette raises RuntimeError("WebSocket is not connected") when
-            # the browser closes during iter_text() (e.g. tab switch / navigate).
+            # Starlette raises this when the browser closes during iter_text().
             logger.info(f"Browser connection closed for web call {self.session_id}")
         except Exception:
             logger.exception(f"Error receiving from browser in web call {self.session_id}")
         finally:
-            # Signal the OpenAI loop to stop so it doesn't run indefinitely after disconnect.
             self.state.finalized = True
 
     async def send_to_browser_from_openai(self, provider_ws) -> None:
@@ -262,7 +266,9 @@ class WebCallHandler:
         match event_type:
             case "error":
                 logger.error(f"Web call {self.session_id} - OpenAI error: {response}")
-            case "response.audio.delta" if "delta" in response:
+            case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:
+                if self.provider == ModelProviderEnum.YANDEX:  # per-second billing
+                    self.state.tokens.add_output_audio(len(base64.b64decode(response["delta"])), 44100)
                 await self.send_to_browser({"type": "audio", "audio": response["delta"]})
             case "conversation.item.input_audio_transcription.completed":
                 transcript = response.get("transcript", "")
@@ -326,7 +332,7 @@ class WebCallHandler:
     async def _handle_response_done(self, response: dict) -> None:
         usage = response.get("response", {}).get("usage", {})
         if usage:
-            self.state.tokens.update_from_openai(usage)
+            self.state.tokens.update_from_openai(usage, cached_inclusive=self.provider != ModelProviderEnum.YANDEX)
 
         output_items = response.get("response", {}).get("output", [])
         transcripts = []
@@ -352,8 +358,7 @@ class WebCallHandler:
             self.vad_enable_task = asyncio.create_task(self._delayed_enable_turn_detection())
 
     async def _handle_tool_call(self, item: dict) -> None:
-        # Every tool call must get a function_call_output + response.create back,
-        # otherwise the Realtime API hangs waiting for the result.
+        # Realtime API hangs without function_call_output + response.create.
         tool_name = item.get("name")
         call_id = item.get("call_id")
         args_raw = item.get("arguments")
@@ -373,14 +378,6 @@ class WebCallHandler:
                 await self.send_to_browser({"type": "call_ended", "reason": "assistant_request"})
                 self.state.finalized = True
                 await self._send_tool_response(call_id, tool_name, '{"status": "call_ended"}')
-
-            case SEARCH_KNOWLEDGE.name:
-                query = args.get("query", "")
-                await self.send_to_browser(
-                    {"type": "tool_call", "name": tool_name, "message": f"Searching knowledge base: {query}"}
-                )
-                output, _timing = await self.dispatcher.search_knowledge(query)
-                await self._send_tool_response(call_id, tool_name, output)
 
             case _:
                 # Integration Hub tools first — workspace-scoped providers.
@@ -446,27 +443,14 @@ class WebCallHandler:
             logger.info(f"Web call {self.session_id} - Enabled turn detection")
 
     async def _record_session_cost(self) -> None:
-        model = self.assistant_config.llm_model
-        price_text, price_audio, price_total = self.state.tokens.calculate_cost(model)
-
-        if price_total <= 0:
-            return
-
-        cost_details = {
-            "price_text_usd": round(price_text, 6),
-            "price_audio_usd": round(price_audio, 6),
-            "price_total_usd": round(price_total, 6),
-            "tokens": self.state.tokens.to_dict(),
-            "session_type": "web_call_test",
-        }
-
-        await CostService.record_realtime_tokens(
+        await CostService.record_cost(
             self.assistant_config.workspace_id,
-            None,  # no call record for test sessions
-            cost_details,
-            model,
+            None,  # no call record for playground sessions
+            CostCategoryEnum.PLAYGROUND,
+            self.assistant_config.llm_model,
+            self.state.tokens.to_units(),
+            {"session_type": "web_call_playground"},
         )
-        logger.info(f"Web call {self.session_id} - Recorded test session cost: ${price_total:.6f}")
 
     async def send_to_browser(self, data: dict) -> None:
         with contextlib.suppress(Exception):

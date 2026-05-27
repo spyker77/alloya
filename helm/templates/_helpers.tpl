@@ -46,8 +46,8 @@ seccompProfile:
 
 {{/*
 Restricted-PSS container context WITHOUT pinning runAsUser — for infra
-images that declare their own USER (postgres=70, valkey=999, qdrant=1000,
-minio=1000). The pod-level securityContext in each StatefulSet fills in
+images that declare their own USER (postgres=70, valkey=999, minio=1000).
+The pod-level securityContext in each StatefulSet fills in
 the right fsGroup so mounted PVCs are writable.
 */}}
 {{- define "alloya.infraContainerSecurityContext" -}}

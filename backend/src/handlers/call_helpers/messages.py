@@ -4,11 +4,12 @@ from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.constants import AUDIO
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class MessageInput:
     speaker: SpeakerEnum
     content: str
     audio_offset_ms: int | None = None
+    citations: list[dict] | None = None
 
 
 def _rewind_offset(offset_ms: int | None) -> int | None:
@@ -31,11 +32,16 @@ class MessageBuilder:
         )
 
     @staticmethod
-    def assistant_message(content: str, audio_offset_ms: int | None = None) -> MessageInput:
+    def assistant_message(
+        content: str,
+        audio_offset_ms: int | None = None,
+        citations: list[dict] | None = None,
+    ) -> MessageInput:
         return MessageInput(
             speaker=SpeakerEnum.ASSISTANT,
             content=content,
             audio_offset_ms=_rewind_offset(audio_offset_ms),
+            citations=citations,
         )
 
     @staticmethod

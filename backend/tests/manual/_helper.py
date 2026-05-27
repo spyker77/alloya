@@ -16,7 +16,7 @@ _BACKEND_ROOT = str(Path(__file__).resolve().parents[2])
 if _BACKEND_ROOT not in sys.path:
     sys.path.insert(0, _BACKEND_ROOT)
 
-from src.ai.models import get_realtime_pricing
+from src.ai.models import MODEL_REGISTRY, Unit
 
 # Default credentials: demo user with real Twilio number.
 DEFAULT_EMAIL = "demo@alloya.ru"
@@ -336,23 +336,23 @@ def default_message_printer(message: dict) -> None:
 
 
 def get_realtime_pricing_ref(model_id: str) -> dict:
-    # Ensure the backend package root is importable.
+    # Per-million USD token rates for the cost-profiling display, read from the rate book.
     _backend_root = str(Path(__file__).resolve().parent.parent.parent)
     if _backend_root not in sys.path:
         sys.path.insert(0, _backend_root)
 
-    try:
-        p = get_realtime_pricing(model_id)
-        return {
-            "input_text": p.INPUT_TEXT_PER_M,
-            "cached_input_text": p.CACHED_INPUT_TEXT_PER_M,
-            "output_text": p.OUTPUT_TEXT_PER_M,
-            "input_audio": p.INPUT_AUDIO_PER_M,
-            "cached_input_audio": p.CACHED_INPUT_AUDIO_PER_M,
-            "output_audio": p.OUTPUT_AUDIO_PER_M,
-        }
-    except ImportError, KeyError:
+    spec = MODEL_REGISTRY.get(model_id)
+    if not spec:
         return {}
+    r = spec.rates
+    return {
+        "input_text": r.get(Unit.INPUT_TEXT_TOKEN, 0.0) * 1_000_000,
+        "cached_input_text": r.get(Unit.CACHED_INPUT_TEXT_TOKEN, 0.0) * 1_000_000,
+        "output_text": r.get(Unit.OUTPUT_TEXT_TOKEN, 0.0) * 1_000_000,
+        "input_audio": r.get(Unit.INPUT_AUDIO_TOKEN, 0.0) * 1_000_000,
+        "cached_input_audio": r.get(Unit.CACHED_INPUT_AUDIO_TOKEN, 0.0) * 1_000_000,
+        "output_audio": r.get(Unit.OUTPUT_AUDIO_TOKEN, 0.0) * 1_000_000,
+    }
 
 
 def upload_knowledge_document(base_url: str, auth_headers: dict, file_path) -> str:
@@ -392,7 +392,7 @@ def wait_for_processing(base_url: str, auth_headers: dict, doc_id: str, timeout:
         status = doc["status"]
 
         if status == "ready":
-            print(f"   Document processed: {doc['chunk_count']} chunks")
+            print("   Document processed")
             return
 
         if status == "error":

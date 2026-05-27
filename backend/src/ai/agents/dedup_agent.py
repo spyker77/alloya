@@ -2,10 +2,8 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
-from pydantic_ai.models.openai import OpenAIChatModel
 
-from src.ai.models import DEFAULT_CHAT_MODEL
-from src.infrastructure.openrouter import get_openrouter_provider
+from src.infrastructure.yandex import build_default_agent_model
 
 
 class DedupVerdict(BaseModel):
@@ -60,7 +58,7 @@ INSTRUCTIONS = """\
 
 
 dedup_agent = Agent(
-    OpenAIChatModel(f"openai/{DEFAULT_CHAT_MODEL}", provider=get_openrouter_provider()),
+    build_default_agent_model(),
     deps_type=DedupDeps,
     output_type=DedupVerdict,
     defer_model_check=True,

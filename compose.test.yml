@@ -13,8 +13,6 @@ services:
         condition: service_healthy
       minio-test:
         condition: service_healthy
-      qdrant-test:
-        condition: service_healthy
     env_file: .env.test
     command: [ "./scripts/start_tests.sh" ]
     user: "${UID:-1000}:${GID:-1000}"
@@ -52,14 +50,3 @@ services:
       interval: 5s
       timeout: 3s
       retries: 3
-
-  qdrant-test:
-    container_name: qdrant-test
-    image: qdrant/qdrant:v1.17
-    environment:
-      QDRANT__LOG_LEVEL: WARN
-    healthcheck:
-      test: [ "CMD-SHELL", "bash -c ':> /dev/tcp/localhost/6333' || exit 1" ]
-      interval: 5s
-      timeout: 3s
-      retries: 5

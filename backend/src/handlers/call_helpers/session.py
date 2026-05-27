@@ -42,7 +42,6 @@ def build_openai_session_update(
 
 
 def build_yandex_session_update(
-    model: str,
     voice: str,
     system_message: str,
     tools: list[dict],
@@ -51,14 +50,11 @@ def build_yandex_session_update(
     return {
         "type": "session.update",
         "session": {
-            "type": "realtime",
-            "model": model,
             "output_modalities": ["audio"],
             "audio": {
                 "input": {
                     "format": {"type": "audio/pcm", "rate": 24000},
                     "turn_detection": turn_detection,
-                    "transcription": {"model": model},
                 },
                 "output": {
                     "format": {"type": "audio/pcm", "rate": 44100},
@@ -111,8 +107,6 @@ class CallSessionManager:
         self.handler = call_handler
 
     def _build_initial_message(self, config) -> str | None:
-        # When recording is enabled the consent message is always spoken —
-        # either merged with the greeting or on its own.
         consent = config.recording_consent_message if config.recording_enabled else None
 
         first_message = config.first_message
@@ -159,7 +153,6 @@ class CallSessionManager:
         elif provider == ModelProviderEnum.YANDEX:
             turn_detection = None if initial_message else build_vad_config(config.vad_mode)
             session_update = build_yandex_session_update(
-                model=config.llm_model,
                 voice=config.voice,
                 system_message=self.handler.system_message,
                 tools=tools,
@@ -205,8 +198,6 @@ class CallSessionManager:
             logger.info(f"Waiting for greeting playback to complete for call {self.handler.call_id}")
             deadline = time.monotonic() + TIMEOUTS.GREETING_PLAYBACK_MAX
 
-            # Polling mark_queue (mutated by websocket handler) against a deadline — asyncio.Event
-            # would require a cross-task refactor; polling is acceptable here.
             while self.handler.state.mark_queue and time.monotonic() < deadline:
                 await asyncio.sleep(TIMEOUTS.MARK_QUEUE_POLL_INTERVAL)
 
@@ -231,7 +222,6 @@ class CallSessionManager:
 
         if provider == ModelProviderEnum.YANDEX:
             session_update = build_yandex_session_update(
-                model=config.llm_model,
                 voice=config.voice,
                 system_message=self.handler.system_message,
                 tools=tools,

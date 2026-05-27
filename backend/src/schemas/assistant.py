@@ -105,7 +105,7 @@ class AssistantCreate(BaseModel):
         if MODEL_REGISTRY[v].deprecated:
             raise ValueError(
                 f"Model '{v}' is deprecated and cannot be used for new or updated assistants. "
-                f"Use one of: {[m for m, s in MODEL_REGISTRY.items() if not s.deprecated and s.pricing]}"
+                f"Use one of: {[m for m, s in MODEL_REGISTRY.items() if not s.deprecated and s.voices]}"
             )
         return v
 
@@ -171,7 +171,7 @@ class AssistantUpdate(BaseModel):
         if MODEL_REGISTRY[v].deprecated:
             raise ValueError(
                 f"Model '{v}' is deprecated and cannot be used for new or updated assistants. "
-                f"Use one of: {[m for m, s in MODEL_REGISTRY.items() if not s.deprecated and s.pricing]}"
+                f"Use one of: {[m for m, s in MODEL_REGISTRY.items() if not s.deprecated and s.voices]}"
             )
         return v
 

@@ -1,11 +1,10 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import pytest
 from sqlalchemy import select
 
-from src.ai.tool_definitions import END_CALL, SEARCH_KNOWLEDGE
+from src.ai.tool_definitions import END_CALL
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import LanguageEnum
 from src.handlers.chat_playground import ChatPlaygroundHandler
@@ -13,44 +12,58 @@ from src.models.cost_event import CostEvent
 from src.schemas.playground import ChatMessage
 
 
-def _make_text_response(content: str, prompt_tokens: int = 0, completion_tokens: int = 0):
-    message = SimpleNamespace(content=content, tool_calls=None)
-    choice = SimpleNamespace(message=message)
+def _text_delta(delta: str):
+    return SimpleNamespace(type="response.output_text.delta", delta=delta)
+
+
+def _function_call_done(name: str, call_id: str, arguments: str = "{}"):
+    item = SimpleNamespace(type="function_call", name=name, call_id=call_id, arguments=arguments)
+    return SimpleNamespace(type="response.output_item.done", item=item)
+
+
+def _completed(input_tokens: int = 0, output_tokens: int = 0, citations: list[tuple[str, str]] | None = None):
+    # Yandex bundles file_citation annotations into response.completed (not as streamed
+    # annotation.added events). Citations is a list of (filename, file_id) pairs.
     usage = (
-        SimpleNamespace(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
-        if prompt_tokens or completion_tokens
+        SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens)
+        if input_tokens or output_tokens
         else None
     )
-    return SimpleNamespace(choices=[choice], usage=usage)
+    annotations = [SimpleNamespace(type="file_citation", filename=fn, file_id=fid) for fn, fid in (citations or [])]
+    content_part = SimpleNamespace(text="", annotations=annotations)
+    output_item = SimpleNamespace(type="message", content=[content_part])
+    resp = SimpleNamespace(usage=usage, output=[output_item])
+    return SimpleNamespace(type="response.completed", response=resp)
 
 
-def _make_tool_response(tool_calls_data: list[dict], content: str | None = None):
-    tool_calls = []
-    for tc in tool_calls_data:
-        func = SimpleNamespace(name=tc["name"], arguments=tc.get("arguments", "{}"))
-        tool_call = SimpleNamespace(id=tc["id"], type="function", function=func)
-        tool_call.model_dump = MagicMock(
-            return_value={
-                "id": tc["id"],
-                "type": "function",
-                "function": {"name": tc["name"], "arguments": tc.get("arguments", "{}")},
-            }
-        )
-        tool_calls.append(tool_call)
-    message = SimpleNamespace(content=content, tool_calls=tool_calls)
-    choice = SimpleNamespace(message=message)
-    return SimpleNamespace(choices=[choice], usage=None)
+class _FakeStream:
+    """Async-iterable wrapping a list of streaming events, mimicking AsyncStream."""
+
+    def __init__(self, events: list):
+        self._events = list(events)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self._events:
+            raise StopAsyncIteration
+        return self._events.pop(0)
 
 
-async def _make_stream_chunks(texts: list[str], prompt_tokens: int = 0, completion_tokens: int = 0):
-    for text in texts:
-        delta = SimpleNamespace(content=text, tool_calls=None)
-        choice = SimpleNamespace(delta=delta)
-        yield SimpleNamespace(choices=[choice], usage=None)
-    if prompt_tokens or completion_tokens:
-        yield SimpleNamespace(
-            choices=[], usage=SimpleNamespace(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
-        )
+def _stream(*events) -> _FakeStream:
+    # Always cap with `response.completed` unless caller already provided one.
+    if not events or getattr(events[-1], "type", None) != "response.completed":
+        events = (*events, _completed())
+    return _FakeStream(list(events))
+
+
+def _empty_async_iter():
+    async def _gen():
+        if False:
+            yield
+
+    return _gen()
 
 
 def _sent_messages(mock_ws) -> list[dict]:
@@ -61,142 +74,102 @@ def _messages_by_role(handler, role: str) -> list[ChatMessage]:
     return [m for m in handler.state.messages if m.role == role]
 
 
-def _mock_client(handler, **create_kwargs) -> None:
+def _mock_client_streams(handler, streams: list) -> AsyncMock:
+    # Each invocation of responses.create returns the next stream in `streams`.
+    iter_streams = iter(streams)
+
+    async def _create(**_kwargs):
+        return next(iter_streams)
+
     handler.client = AsyncMock()
-    handler.client.chat.completions.create = AsyncMock(**create_kwargs)
+    handler.client.responses.create = AsyncMock(side_effect=_create)
+    return handler.client.responses.create
 
 
 async def test_build_tools_includes_end_call_always(playground_handler):
-    tools = await playground_handler.dispatcher.build_tools("chat")
-    tool_names = [t["function"]["name"] for t in tools]
+    tools = await playground_handler.dispatcher.build_tools("responses")
+    tool_names = [t.get("name") for t in tools]
     assert END_CALL.name in tool_names
 
 
-async def test_build_tools_excludes_search_knowledge_when_no_documents(playground_handler):
-    tools = await playground_handler.dispatcher.build_tools("chat")
-    tool_names = [t["function"]["name"] for t in tools]
-    assert SEARCH_KNOWLEDGE.name not in tool_names
+async def test_build_tools_no_knowledge_no_file_search(playground_handler):
+    tools = await playground_handler.dispatcher.build_tools("responses")
+    assert not any(t.get("type") == "file_search" for t in tools)
 
 
-async def test_build_tools_includes_search_knowledge_when_has_knowledge(playground_handler):
+async def test_build_tools_no_file_search_without_store(playground_handler):
     playground_handler.dispatcher.has_knowledge = True
     playground_handler.dispatcher.knowledge_checked = True
-    tools = await playground_handler.dispatcher.build_tools("chat")
-    tool_names = [t["function"]["name"] for t in tools]
-    assert SEARCH_KNOWLEDGE.name in tool_names
+    playground_handler.dispatcher.vector_store_id = None
+
+    tools = await playground_handler.dispatcher.build_tools("responses")
+    assert not any(t.get("type") == "file_search" for t in tools)
 
 
-async def test_execute_tool_calls_end_call_stops_conversation(playground_handler, mock_websocket):
-    tool_calls = [{"id": "call_1", "type": "function", "function": {"name": "end_call", "arguments": "{}"}}]
-    should_stop = await playground_handler._execute_tool_calls(tool_calls)
+async def test_build_tools_emits_file_search_typed_with_store(playground_handler):
+    playground_handler.dispatcher.has_knowledge = True
+    playground_handler.dispatcher.knowledge_checked = True
+    playground_handler.dispatcher.vector_store_id = "vs-pre"
 
-    assert should_stop is True
-    sent = _sent_messages(mock_websocket)
-    assert any(m.get("type") == "tool_call" and m.get("name") == "end_call" for m in sent)
-    assert len(_messages_by_role(playground_handler, "tool")) == 1
-
-
-async def test_execute_tool_calls_search_knowledge(playground_handler):
-    with patch.object(playground_handler.dispatcher, "search_knowledge", return_value=("Found: pricing is $99", None)):
-        tool_calls = [
-            {
-                "id": "call_2",
-                "type": "function",
-                "function": {"name": "search_knowledge", "arguments": '{"query":"pricing"}'},
-            }
-        ]
-        should_stop = await playground_handler._execute_tool_calls(tool_calls)
-
-    assert should_stop is False
-    tool_msgs = _messages_by_role(playground_handler, "tool")
-    assert len(tool_msgs) == 1
-    assert "pricing" in tool_msgs[0].content.lower() or "$99" in tool_msgs[0].content
+    tools = await playground_handler.dispatcher.build_tools("responses")
+    fs = next((t for t in tools if t.get("type") == "file_search"), None)
+    assert fs is not None
+    assert fs["vector_store_ids"] == ["vs-pre"]
+    assert fs["max_num_results"] == 3
 
 
-async def test_execute_tool_calls_unknown_tool_returns_not_available(playground_handler):
-    tool_calls = [{"id": "call_3", "type": "function", "function": {"name": "transfer_call", "arguments": "{}"}}]
-    should_stop = await playground_handler._execute_tool_calls(tool_calls)
-
-    assert should_stop is False
-    tool_msgs = _messages_by_role(playground_handler, "tool")
-    assert len(tool_msgs) == 1
-    assert "not available" in tool_msgs[0].content
-
-
-async def test_execute_tool_calls_handles_malformed_json_args(playground_handler):
-    tool_calls = [
-        {
-            "id": "call_bad",
-            "type": "function",
-            "function": {"name": "transfer_call", "arguments": "{not valid json!!!"},
-        }
-    ]
-    # Should not raise — falls back to empty dict for args.
-    should_stop = await playground_handler._execute_tool_calls(tool_calls)
-
-    assert should_stop is False
-    assert len(_messages_by_role(playground_handler, "tool")) == 1
-
-
-async def test_generate_response_pure_text(playground_handler, mock_websocket):
+async def test_generate_response_streams_text_to_browser(playground_handler, mock_websocket):
     playground_handler.state.messages.append(ChatMessage(role="user", content="Hello"))
-    _mock_client(playground_handler, return_value=_make_text_response("Hi there!"))
+    _mock_client_streams(playground_handler, [_stream(_text_delta("Hi "), _text_delta("there!"))])
 
     await playground_handler._generate_response()
 
     sent = _sent_messages(mock_websocket)
     assert any(m["type"] == "response.start" for m in sent)
-    assert any(m["type"] == "response.delta" and m["content"] == "Hi there!" for m in sent)
-    assert any(m["type"] == "response.done" and m["content"] == "Hi there!" for m in sent)
+    deltas = [m["content"] for m in sent if m["type"] == "response.delta"]
+    assert deltas == ["Hi ", "there!"]
+    done = next(m for m in sent if m["type"] == "response.done")
+    assert done["content"] == "Hi there!"
+
     assistant_msgs = _messages_by_role(playground_handler, "assistant")
     assert len(assistant_msgs) == 1
     assert assistant_msgs[0].content == "Hi there!"
 
 
-async def test_generate_response_with_tool_call(playground_handler, mock_websocket):
-    playground_handler.dispatcher.has_knowledge = True
-    playground_handler.dispatcher.knowledge_checked = True
-    playground_handler.state.messages.append(ChatMessage(role="user", content="What is the menu?"))
-
-    tool_response = _make_tool_response([{"id": "call_1", "name": "search_knowledge", "arguments": '{"query":"menu"}'}])
-    text_response = _make_text_response("The menu includes pasta.")
-    call_count = 0
-
-    async def mock_create(**kwargs):
-        nonlocal call_count
-        call_count += 1
-        return tool_response if call_count == 1 else text_response
-
-    _mock_client(playground_handler, side_effect=mock_create)
-
-    with patch.object(playground_handler.dispatcher, "search_knowledge", return_value=("Found: pasta EUR 12", None)):
-        await playground_handler._generate_response()
-
-    assert call_count == 2
-    sent = _sent_messages(mock_websocket)
-    assert any(m["type"] == "tool_call" and m["name"] == "search_knowledge" for m in sent)
-    assert any(m["type"] == "response.done" and m["content"] == "The menu includes pasta." for m in sent)
-
-
-async def test_generate_response_end_call_stops_early(playground_handler, mock_websocket):
+async def test_generate_response_end_call_stops_after_first_turn(playground_handler, mock_websocket):
     playground_handler.state.messages.append(ChatMessage(role="user", content="Goodbye"))
-    _mock_client(
+    create = _mock_client_streams(playground_handler, [_stream(_function_call_done("end_call", "call_x"))])
+
+    await playground_handler._generate_response()
+
+    assert any(m.get("name") == "end_call" for m in _sent_messages(mock_websocket) if m["type"] == "tool_call")
+    assert create.await_count == 1  # no follow-up turn
+
+
+async def test_generate_response_dispatches_unknown_tool_then_completes(playground_handler, mock_websocket):
+    playground_handler.state.messages.append(ChatMessage(role="user", content="transfer"))
+    _mock_client_streams(
         playground_handler,
-        return_value=_make_tool_response([{"id": "call_1", "name": "end_call", "arguments": "{}"}]),
+        [
+            _stream(_function_call_done("transfer_call", "call_t")),
+            _stream(_text_delta("Sorry, can't transfer here.")),
+        ],
     )
 
     await playground_handler._generate_response()
 
-    sent = _sent_messages(mock_websocket)
-    assert any(m["type"] == "tool_call" and m["name"] == "end_call" for m in sent)
-    assert any(m["type"] == "response.done" for m in sent)
-    # Should NOT have made a second call.
-    assert playground_handler.client.chat.completions.create.call_count == 1
+    tool_msgs = _messages_by_role(playground_handler, "tool")
+    assert tool_msgs and "not available" in tool_msgs[0].content
+    assistant_msgs = _messages_by_role(playground_handler, "assistant")
+    assert assistant_msgs and "transfer" in assistant_msgs[0].content.lower()
 
 
-async def test_generate_response_accumulates_token_usage(playground_handler):
+async def test_generate_response_accumulates_usage_across_stream(playground_handler):
     playground_handler.state.messages.append(ChatMessage(role="user", content="Hi"))
-    _mock_client(playground_handler, return_value=_make_text_response("Hello!", prompt_tokens=25, completion_tokens=40))
+    _mock_client_streams(
+        playground_handler,
+        [_FakeStream([_text_delta("Hello"), _completed(input_tokens=25, output_tokens=40)])],
+    )
 
     await playground_handler._generate_response()
 
@@ -204,58 +177,95 @@ async def test_generate_response_accumulates_token_usage(playground_handler):
     assert playground_handler.state.total_output_tokens == 40
 
 
-async def test_generate_response_exhausts_max_tool_rounds_then_streams(playground_handler, mock_websocket):
+async def test_generate_response_ships_full_history_each_turn(playground_handler):
+    # Stateless: each turn passes the full conversation as input=[...], no previous_response_id.
+    playground_handler.state.messages.append(ChatMessage(role="user", content="первая реплика"))
+    create = _mock_client_streams(playground_handler, [_stream(_text_delta("Привет!"))])
+
+    await playground_handler._generate_response()
+
+    assert create.await_count == 1
+    kwargs = create.await_args_list[0].kwargs
+    assert "previous_response_id" not in kwargs
+    assert kwargs["input"] == [{"role": "user", "content": "первая реплика"}]
+    assert kwargs["stream"] is True
+
+
+async def test_generate_response_exhausts_max_tool_rounds_then_no_tools(playground_handler, mock_websocket):
     playground_handler.state.messages.append(ChatMessage(role="user", content="loop"))
-
-    tool_resp = _make_tool_response([{"id": "call_loop", "name": "transfer_call", "arguments": "{}"}])
-    call_count = 0
-
-    async def mock_create(**kwargs):
-        nonlocal call_count
-        call_count += 1
-        if kwargs.get("stream"):
-            return _make_stream_chunks(["Final answer"])
-        return tool_resp
-
-    _mock_client(playground_handler, side_effect=mock_create)
+    # 5 looping function-calls, then the no-tools fallback streams text.
+    looping_streams = [_stream(_function_call_done("transfer_call", f"call_{i}")) for i in range(5)]
+    final_stream = _stream(_text_delta("Final answer"))
+    create = _mock_client_streams(playground_handler, [*looping_streams, final_stream])
 
     await playground_handler._generate_response()
 
-    # 5 tool-round calls + 1 streaming fallback = 6 total.
-    assert call_count == 6
-    sent = _sent_messages(mock_websocket)
-    assert any(m["type"] == "response.done" and m["content"] == "Final answer" for m in sent)
+    assert create.await_count == 6
+    # The last call must NOT have tools.
+    assert "tools" not in create.await_args_list[-1].kwargs
+    done = next(m for m in _sent_messages(mock_websocket) if m["type"] == "response.done")
+    assert done["content"] == "Final answer"
 
 
-async def test_generate_response_sends_error_on_exception(playground_handler, mock_websocket):
+async def test_generate_response_forwards_file_search_citations(playground_handler, mock_websocket):
+    playground_handler.state.messages.append(ChatMessage(role="user", content="что у вас по ценам?"))
+    _mock_client_streams(
+        playground_handler,
+        [
+            _FakeStream(
+                [
+                    _text_delta("Стартовый тариф стоит 299 руб."),
+                    _completed(
+                        citations=[
+                            ("pricing.md", "file-abc"),
+                            ("pricing.md", "file-abc"),  # duplicate, must be de-duped
+                            ("policy.pdf", "file-def"),
+                        ]
+                    ),
+                ]
+            )
+        ],
+    )
+
+    await playground_handler._generate_response()
+
+    citations = [m for m in _sent_messages(mock_websocket) if m["type"] == "citation"]
+    assert len(citations) == 2  # de-duplicated
+    assert {c["filename"] for c in citations} == {"pricing.md", "policy.pdf"}
+    assert all("file_id" in c for c in citations)
+
+
+async def test_generate_response_emits_error_on_stream_failure(playground_handler, mock_websocket):
     playground_handler.state.messages.append(ChatMessage(role="user", content="boom"))
-    _mock_client(playground_handler, side_effect=RuntimeError("API down"))
+    playground_handler.client = AsyncMock()
+    playground_handler.client.responses.create = AsyncMock(side_effect=RuntimeError("API down"))
 
     await playground_handler._generate_response()
 
-    sent = _sent_messages(mock_websocket)
-    assert any(m["type"] == "error" for m in sent)
+    assert any(m["type"] == "error" for m in _sent_messages(mock_websocket))
 
 
 async def test_handle_user_message_adds_message_and_triggers_response(playground_handler, mock_websocket):
-    _mock_client(playground_handler, return_value=_make_text_response("Reply"))
+    _mock_client_streams(playground_handler, [_stream(_text_delta("Reply"))])
 
     await playground_handler._handle_user_message("Здравствуй")
 
     user_msgs = _messages_by_role(playground_handler, "user")
     assert len(user_msgs) == 1
     assert user_msgs[0].content == "Здравствуй"
-    sent = _sent_messages(mock_websocket)
-    assert any(m["type"] == "message.received" and m["content"] == "Здравствуй" for m in sent)
+    assert any(m["type"] == "message.received" for m in _sent_messages(mock_websocket))
 
 
 async def test_handle_user_message_ignores_blank_input(playground_handler):
-    _mock_client(playground_handler)
+    playground_handler.client = AsyncMock()
+    playground_handler.client.responses.create = AsyncMock()
+    # No system message until handle_session runs — _handle_user_message must early-exit on blank input.
+    assert len(playground_handler.state.messages) == 0
 
     await playground_handler._handle_user_message("   ")
 
-    assert len(playground_handler.state.messages) == 1  # only system message
-    playground_handler.client.chat.completions.create.assert_not_called()
+    assert len(playground_handler.state.messages) == 0
+    playground_handler.client.responses.create.assert_not_called()
 
 
 async def test_send_assistant_message_streams_greeting(playground_handler, mock_websocket):
@@ -268,30 +278,6 @@ async def test_send_assistant_message_streams_greeting(playground_handler, mock_
     assert sent[-1]["content"] == "Welcome!"
     assistant_msgs = _messages_by_role(playground_handler, "assistant")
     assert len(assistant_msgs) == 1
-    assert assistant_msgs[0].content == "Welcome!"
-
-
-async def test_stream_from_openai_sends_deltas_and_accumulates(playground_handler, mock_websocket):
-    stream = _make_stream_chunks(["Hello", " world"])
-    await playground_handler._stream_from_openai(stream)
-
-    sent = _sent_messages(mock_websocket)
-    assert sent[0]["type"] == "response.start"
-    deltas = [m["content"] for m in sent if m["type"] == "response.delta"]
-    assert deltas == ["Hello", " world"]
-    assert sent[-1]["type"] == "response.done"
-    assert sent[-1]["content"] == "Hello world"
-    assistant_msgs = _messages_by_role(playground_handler, "assistant")
-    assert len(assistant_msgs) == 1
-    assert assistant_msgs[0].content == "Hello world"
-
-
-async def test_stream_from_openai_tracks_usage_on_final_chunk(playground_handler):
-    stream = _make_stream_chunks(["Hi"], prompt_tokens=10, completion_tokens=5)
-    await playground_handler._stream_from_openai(stream)
-
-    assert playground_handler.state.total_input_tokens == 10
-    assert playground_handler.state.total_output_tokens == 5
 
 
 async def test_record_session_cost_zero_tokens_skips(playground_handler, db_session):
@@ -318,29 +304,47 @@ async def test_record_session_cost_nonzero_tokens_records(playground_handler, db
 
 async def test_send_to_browser_swallows_send_errors(playground_handler, mock_websocket):
     mock_websocket.send_json = AsyncMock(side_effect=RuntimeError("connection closed"))
-    # Should not raise.
     await playground_handler.send_to_browser({"type": "test"})
 
 
-@pytest.mark.parametrize(
-    "system_prompt,expected_count,expected_content",
-    [
-        ("You are a helpful bot.", 1, "You are a helpful bot."),
-        ("", 0, None),
-    ],
-    ids=["with_system_prompt", "empty_system_prompt"],
-)
-async def test_init_system_prompt(
-    mock_websocket, assistant_config_factory, system_prompt, expected_count, expected_content
-):
-    config = assistant_config_factory(system_prompt=system_prompt, language=LanguageEnum.EN)
+async def test_init_does_not_eagerly_assemble_system_prompt(mock_websocket, assistant_config_factory):
+    config = assistant_config_factory(
+        system_prompt="ASSEMBLED voice prompt", raw_system_prompt="raw operator text", language=LanguageEnum.EN
+    )
     handler = ChatPlaygroundHandler(
         websocket=mock_websocket,
         assistant_config=config,
         user_id=uuid4(),
         assistant_id=uuid4(),
     )
-    system_msgs = _messages_by_role(handler, "system")
-    assert len(system_msgs) == expected_count
-    if expected_content is not None:
-        assert system_msgs[0].content == expected_content
+    assert handler._system_instructions == ""
+    assert len(_messages_by_role(handler, "system")) == 0
+
+
+async def test_handle_session_assembles_text_mode_prompt_from_raw(mock_websocket, assistant_config_factory):
+    config = assistant_config_factory(
+        system_prompt="voice-rules-laden",
+        raw_system_prompt="Ты ассистент тестовой компании.",
+        language=LanguageEnum.EN,
+    )
+    handler = ChatPlaygroundHandler(
+        websocket=mock_websocket,
+        assistant_config=config,
+        user_id=uuid4(),
+        assistant_id=uuid4(),
+    )
+    # Stub dispatcher: has_knowledge=True so the KB hint is included.
+    handler.dispatcher.check_knowledge = AsyncMock(return_value=True)
+    handler.dispatcher.has_knowledge = True
+    # Skip the websocket loop — we only care about pre-loop assembly.
+    mock_websocket.iter_text = lambda: _empty_async_iter()
+
+    await handler.handle_session()
+
+    # Voice-only blocks (TTS format + exit) are dropped in text mode; conversational rules stay.
+    assert "## Правила речи" not in handler._system_instructions
+    assert "Завершение разговора" not in handler._system_instructions
+    assert "## Базовые правила общения" in handler._system_instructions
+    assert "`file_search`" in handler._system_instructions  # KB hint present
+    assert "Ты ассистент тестовой компании." in handler._system_instructions  # raw user prompt inlined
+    assert "voice-rules-laden" not in handler._system_instructions  # voice-mode system_prompt NOT used

@@ -6,45 +6,7 @@ from pydantic import ValidationError
 
 from src.schemas.campaign import CampaignCreate
 from src.schemas.website_knowledge import WebsiteSourceCreate
-from src.utils.cron_utils import cron_matches_now, is_valid_cron, validate_cron
-
-
-@pytest.mark.parametrize(
-    "expr",
-    [
-        "* * * * *",
-        "30 14 * * *",
-        "*/5 * * * *",
-        "0 9-17 * * 1-5",
-        "0 0 1 * *",
-        "30 14 * * 1,3,5",
-        "0 */2 * * *",
-        "0 9 * * 0",
-        "0 9 * * 7",  # 7 as Sunday
-    ],
-)
-def test_is_valid_cron_accepts_valid(expr: str):
-    assert is_valid_cron(expr) is True
-
-
-@pytest.mark.parametrize(
-    "expr",
-    [
-        "invalid cron",
-        "",
-        None,
-        "* * *",  # too few fields
-        "* * * * * *",  # too many fields (6-field with seconds not allowed)
-        "60 * * * *",  # minute > 59
-        "* 25 * * *",  # hour > 23
-        "* * 32 * *",  # day > 31
-        "* * * 13 *",  # month > 12
-        "* * * * 8",  # weekday > 7
-        "abc * * * *",
-    ],
-)
-def test_is_valid_cron_rejects_invalid(expr: str | None):
-    assert is_valid_cron(expr) is False
+from src.utils.cron_utils import cron_matches_now, validate_cron
 
 
 def test_cron_matches_now_every_minute():

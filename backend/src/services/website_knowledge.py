@@ -90,8 +90,6 @@ class WebsiteKnowledgeService:
         await self.db.delete(source)
         await self.db.commit()
 
-        await KnowledgeService.invalidate_cache(workspace_id)
-
     @staticmethod
     async def sync_website_page_status(
         db: AsyncSession,
@@ -171,8 +169,6 @@ class WebsiteKnowledgeService:
 
         await self.db.delete(page)
         await self.db.commit()
-
-        await KnowledgeService.invalidate_cache(workspace_id)
 
     async def link_all_pages_to_assistant(self, source_id: UUID, assistant_id: UUID) -> int:
         result = await self.db.execute(

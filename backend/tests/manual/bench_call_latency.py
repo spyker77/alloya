@@ -83,10 +83,7 @@ NO_TOOLS_CALLER = {
     "recording_consent_message": "Этот звонок записывается для контроля качества.",
 }
 
-# Scenario B: With tools — triggers knowledge search, measures tool overhead.
-# NOTE: This prompt intentionally avoids mentioning tool names.
-# The prompt assembler adds Available Capabilities (including search_knowledge).
-# This mirrors production behavior where users don't know internal tool names.
+# Scenario B: With tools — triggers native file_search, measures tool overhead.
 WITH_TOOLS_RESTAURANT = {
     "description": "Latency Bench — с инструментами, ресторан",
     "system_prompt": (
@@ -302,14 +299,8 @@ def run_round(
         for turn_idx_str, timing in sorted(tool_timings.items(), key=lambda x: int(x[0])):
             turn_idx = int(turn_idx_str)
             total = timing.get("total_ms", 0)
-            emb = timing.get("embedding_ms")
-            qdr = timing.get("qdrant_ms")
             search_total = timing.get("search_total_ms")
             parts = [f"total={total:.0f}ms"]
-            if emb is not None:
-                parts.append(f"embedding={emb:.0f}ms")
-            if qdr is not None:
-                parts.append(f"qdrant={qdr:.0f}ms")
             if search_total is not None:
                 overhead = total - search_total if search_total else 0
                 parts.append(f"overhead={overhead:.0f}ms")
@@ -600,10 +591,8 @@ def print_latency_report(
 
             # Tool timing breakdown.
             if all_tool_timings:
-                print(_row("  TOOL TIMING BREAKDOWN (search_knowledge):"))
+                print(_row("  TOOL TIMING BREAKDOWN:"))
                 totals = [t.get("total_ms", 0) for t in all_tool_timings if t.get("total_ms")]
-                embs = [t.get("embedding_ms", 0) for t in all_tool_timings if t.get("embedding_ms") is not None]
-                qdrs = [t.get("qdrant_ms", 0) for t in all_tool_timings if t.get("qdrant_ms") is not None]
                 overheads = [
                     t["total_ms"] - t["search_total_ms"]
                     for t in all_tool_timings
@@ -612,10 +601,6 @@ def print_latency_report(
 
                 if totals:
                     print(_row(f"    Total (n={len(totals)}):     median={pctl(totals, 50):.0f}ms"))
-                if embs:
-                    print(_row(f"    Embedding:              median={pctl(embs, 50):.0f}ms"))
-                if qdrs:
-                    print(_row(f"    Qdrant:                 median={pctl(qdrs, 50):.0f}ms"))
                 if overheads:
                     print(_row(f"    Overhead (DB/billing):  median={pctl(overheads, 50):.0f}ms"))
                 print(_row(""))

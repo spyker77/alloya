@@ -1,5 +1,3 @@
-// ─── Tier Definitions ────────────────────────────────────────────────
-
 export type PricingTierKey = 'sprout' | 'tree' | 'oasis';
 
 export interface PricingTier {
@@ -38,8 +36,6 @@ export const PRICING_TIERS: readonly PricingTier[] = [
 	}
 ] as const;
 
-// ─── ROI Calculator Constants ────────────────────────────────────────
-
 export const ROI = {
 	WORKING_DAYS: 22,
 	HOURS_PER_DAY: 8,
@@ -57,8 +53,6 @@ export const SLIDER = {
 	DURATION_STEP: 1,
 	DURATION_DEFAULT: 3
 } as const;
-
-// ─── Calculation Functions ───────────────────────────────────────────
 
 export function computeMonthlyMinutes(callsPerDay: number, avgDuration: number): number {
 	return callsPerDay * avgDuration * ROI.WORKING_DAYS;

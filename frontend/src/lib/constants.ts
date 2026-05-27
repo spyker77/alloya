@@ -22,7 +22,6 @@ import type {
 	WorkspaceRoleEnum
 } from '$lib/api/generated';
 
-// Call Status
 export const CallStatus = {
 	SCHEDULED: 'scheduled',
 	QUEUED: 'queued',
@@ -34,7 +33,6 @@ export const CallStatus = {
 
 export type CallStatusType = CallStatusEnum;
 
-// Call Direction
 export const CallDirection = {
 	OUTGOING: 'outgoing',
 	INCOMING: 'incoming'
@@ -42,7 +40,6 @@ export const CallDirection = {
 
 export type CallDirectionType = CallDirectionEnum;
 
-// Language - covers every language an AI assistant can speak on calls.
 export const Language = {
 	EN: 'en',
 	RU: 'ru'
@@ -50,8 +47,7 @@ export const Language = {
 
 export type LanguageType = LanguageEnumGen;
 
-// Message Role (for LLM-style conversation messages). Frontend-only —
-// the backend uses ``SpeakerEnum`` for persisted call transcripts.
+// Frontend-only; backend persists transcripts via SpeakerEnum.
 export const MessageRole = {
 	SYSTEM: 'system',
 	USER: 'user',
@@ -60,7 +56,6 @@ export const MessageRole = {
 
 export type MessageRoleType = (typeof MessageRole)[keyof typeof MessageRole];
 
-// Speaker (for call transcript messages)
 export const Speaker = {
 	CALLER: 'caller',
 	ASSISTANT: 'assistant',
@@ -70,7 +65,6 @@ export const Speaker = {
 
 export type SpeakerType = SpeakerEnum;
 
-// Sentiment
 export const Sentiment = {
 	POSITIVE: 'positive',
 	NEUTRAL: 'neutral',
@@ -79,7 +73,6 @@ export const Sentiment = {
 
 export type SentimentType = SentimentEnum;
 
-// End Call Reason
 export const EndCallReason = {
 	USER_HANGUP: 'user_hangup',
 	ASSISTANT_HANGUP: 'assistant_hangup',
@@ -94,7 +87,6 @@ export const EndCallReason = {
 
 export type EndCallReasonType = EndCallReasonEnum;
 
-// Campaign Status
 export const CampaignStatus = {
 	DRAFT: 'draft',
 	SCHEDULED: 'scheduled',
@@ -106,7 +98,6 @@ export const CampaignStatus = {
 
 export type CampaignStatusType = CampaignStatusEnum;
 
-// Schedule Type
 export const ScheduleType = {
 	IMMEDIATE: 'immediate',
 	SCHEDULED: 'scheduled',
@@ -115,7 +106,6 @@ export const ScheduleType = {
 
 export type ScheduleTypeType = ScheduleTypeEnum;
 
-// Knowledge Document Status
 export const KnowledgeDocumentStatus = {
 	PROCESSING: 'processing',
 	READY: 'ready',
@@ -124,7 +114,6 @@ export const KnowledgeDocumentStatus = {
 
 export type KnowledgeDocumentStatusType = KnowledgeDocumentStatusEnum;
 
-// Website Source Status
 export const WebsiteSourceStatus = {
 	IDLE: 'idle',
 	CRAWLING: 'crawling',
@@ -133,7 +122,6 @@ export const WebsiteSourceStatus = {
 
 export type WebsiteSourceStatusType = WebsiteSourceStatusEnum;
 
-// Workspace Role
 export const WorkspaceRole = {
 	OWNER: 'owner',
 	ADMIN: 'admin',
@@ -143,7 +131,6 @@ export const WorkspaceRole = {
 
 export type WorkspaceRoleType = WorkspaceRoleEnum;
 
-// First Message Mode
 export const FirstMessageMode = {
 	ASSISTANT_SPEAKS_FIRST: 'assistant-speaks-first',
 	USER_SPEAKS_FIRST: 'user-speaks-first'
@@ -151,7 +138,6 @@ export const FirstMessageMode = {
 
 export type FirstMessageModeType = FirstMessageModeEnum;
 
-// Voicemail Action
 export const VoicemailAction = {
 	HANGUP: 'hangup',
 	LEAVE_MESSAGE: 'leave_message',
@@ -160,7 +146,6 @@ export const VoicemailAction = {
 
 export type VoicemailActionType = VoicemailActionEnum;
 
-// Builtin Tool
 export const BuiltinTool = {
 	TRANSFER: 'transfer',
 	DTMF: 'dtmf',
@@ -171,8 +156,6 @@ export const BuiltinTool = {
 
 export type BuiltinToolType = BuiltinToolEnum;
 
-// Subscription Status — the backend only emits 4 states; the previous
-// ``EXPIRED`` entry was dead code (no backend path produced it).
 export const SubscriptionStatus = {
 	TRIALING: 'trialing',
 	ACTIVE: 'active',
@@ -182,7 +165,6 @@ export const SubscriptionStatus = {
 
 export type SubscriptionStatusType = SubscriptionStatusEnum;
 
-// Payment Status
 export const PaymentStatus = {
 	PENDING: 'pending',
 	SUCCEEDED: 'succeeded',
@@ -198,8 +180,7 @@ export const InvoiceStatus = {
 
 export type InvoiceStatusType = InvoiceStatusEnum;
 
-// Payment Provider — `bank_transfer` covers wire-transfer billing for
-// Russian legal entities.
+// `bank_transfer` covers wire-transfer billing for Russian legal entities.
 export const PaymentProvider = {
 	CLOUDPAYMENTS: 'cloudpayments',
 	BEPAID: 'bepaid',
@@ -208,7 +189,6 @@ export const PaymentProvider = {
 
 export type PaymentProviderType = PaymentProviderEnum;
 
-// Legal Entity Profile Status
 export const LegalEntityProfileStatus = {
 	DRAFT: 'draft',
 	INVOICE_REQUESTED: 'invoice_requested',
@@ -226,7 +206,6 @@ export const BillingPlanTier = {
 
 export type BillingPlanTierType = (typeof BillingPlanTier)[keyof typeof BillingPlanTier];
 
-// AnsweredBy — who picked up the phone.
 export const AnsweredBy = {
 	HUMAN: 'human',
 	MACHINE_START: 'machine_start',
@@ -250,14 +229,13 @@ export type CallOutcomeType = CallOutcomeEnum;
 
 export const StatusBadgeVariant: Record<string, 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'error'> =
 	{
-		// Call statuses
 		[CallStatus.SCHEDULED]: 'secondary',
 		[CallStatus.QUEUED]: 'warning',
 		[CallStatus.PROCESSING]: 'warning',
 		[CallStatus.COMPLETED]: 'success',
 		[CallStatus.CANCELLED]: 'outline',
 		[CallStatus.ERROR]: 'error',
-		// Campaign statuses (shared values like 'scheduled'/'completed' are covered above)
+		// 'scheduled'/'completed' campaign statuses share Call values above.
 		[CampaignStatus.RUNNING]: 'success',
 		[CampaignStatus.PAUSED]: 'warning',
 		[CampaignStatus.STOPPED]: 'error',
@@ -265,32 +243,19 @@ export const StatusBadgeVariant: Record<string, 'default' | 'secondary' | 'outli
 		[SubscriptionStatus.TRIALING]: 'secondary',
 		[SubscriptionStatus.ACTIVE]: 'success',
 		[SubscriptionStatus.PAST_DUE]: 'warning',
-		// Payment statuses
 		[PaymentStatus.PENDING]: 'warning',
 		[PaymentStatus.SUCCEEDED]: 'success',
 		[PaymentStatus.FAILED]: 'error'
 	} as const;
 
-// Helper to get badge variant from status (works for both call and campaign)
 export function getStatusBadgeVariant(
 	status: string
 ): 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'error' {
 	return StatusBadgeVariant[status] ?? 'secondary';
 }
 
-// Available voices for OpenAI Realtime API
+// Yandex-only: realtime runs on Yandex; OpenAI/Gemini voices intentionally absent from picker.
 export const VOICES = [
-	'alloy',
-	'ash',
-	'ballad',
-	'cedar',
-	'coral',
-	'echo',
-	'marin',
-	'sage',
-	'shimmer',
-	'verse',
-	// Yandex voices (Russian-optimized).
 	'marina',
 	'dasha',
 	'alena',
@@ -308,16 +273,10 @@ export const VOICES = [
 ] as const;
 export type VoiceType = (typeof VOICES)[number];
 
-// Available realtime models.  Adding a model here + in backend MODEL_REGISTRY
-// is all that's needed to support a new model across the platform.
-export const MODELS = [
-	{ id: 'gpt-realtime-1.5', deprecated: false },
-	{ id: 'gemini-3.1-flash-live-preview', deprecated: false },
-	{ id: 'speech-realtime-250923', deprecated: false }
-] as const;
+// OpenAI/Gemini live in backend MODEL_REGISTRY for eval only; UI offers Yandex.
+export const MODELS = [{ id: 'speech-realtime-250923', deprecated: false }] as const;
 export type ModelType = (typeof MODELS)[number]['id'];
 
-// Status priority for sorting (completed > processing > queued > error)
 export const STATUS_PRIORITY: Record<string, number> = {
 	[CallStatus.COMPLETED]: 1,
 	[CallStatus.PROCESSING]: 2,
@@ -348,9 +307,14 @@ export const DEFAULT_MAX_DURATION_SECONDS = 300;
 
 export const DEFAULT_TEMPERATURE = 0.7;
 
-export const DEFAULT_VOICE: VoiceEnum = 'alloy';
+export const DEFAULT_VOICE: VoiceType = 'marina';
 
-export const DEFAULT_MODEL = 'gpt-realtime-1.5';
+// Legacy OpenAI/Gemini voices can survive on older assistants — coerce so Select isn't blank.
+export function coerceVoice(v: string | null | undefined): VoiceType {
+	return (VOICES as readonly string[]).includes(v ?? '') ? (v as VoiceType) : DEFAULT_VOICE;
+}
+
+export const DEFAULT_MODEL = 'speech-realtime-250923';
 
 export const DEFAULT_LANGUAGE: LanguageEnum = 'ru';
 

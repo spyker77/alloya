@@ -1,12 +1,3 @@
-/**
- * Cross-area messages (Russian) loaded by every route.
- *
- * Includes UI primitives (common/errors/aria/nav), auth flow,
- * and a handful of keys reused across area boundaries (10
- * settings_* keys used by accept-invite; 3 website_pricing_*
- * keys used by the dashboard billing tab).
- */
-
 import { plural } from './plural';
 
 export const aria_loading = (): string => 'Загрузка';
@@ -141,6 +132,7 @@ export const errors_failedtoinitiatecall = (): string => 'Не удалось н
 export const errors_failedtoloadassistants = (): string => 'Не удалось загрузить ассистентов';
 export const errors_failedtoloadcall = (): string => 'Не удалось загрузить звонок';
 export const errors_failedtoloadcalls = (): string => 'Не удалось загрузить звонки';
+export const errors_failedtoloadcampaigns = (): string => 'Не удалось загрузить кампании';
 export const errors_failedtoloaddata = (): string => 'Не удалось загрузить данные';
 export const errors_failedtoloadpages = (): string => 'Не удалось загрузить страницы';
 export const errors_failedtorefreshpage = (): string => 'Не удалось обновить страницу';

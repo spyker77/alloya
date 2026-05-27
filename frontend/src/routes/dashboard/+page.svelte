@@ -155,7 +155,7 @@
 	{/if}
 
 	<!-- Period-aware primary stats -->
-	<div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+	<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
 		<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
 			{#snippet value()}{summary?.total_calls ?? 0}{/snippet}
 			{#snippet subtitle()}<p class="text-muted-foreground text-xs">{periodLabel}</p>{/snippet}

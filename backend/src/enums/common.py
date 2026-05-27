@@ -46,3 +46,10 @@ class TaskSkipReasonEnum(StrEnum):
     CALL_NOT_FOUND = "call_not_found"
     NO_MEMBERS = "no_members"
     ALREADY_PROCESSED = "already_processed"
+
+
+class HealthStatusEnum(StrEnum):
+    OK = "ok"
+    DEGRADED = "degraded"
+    UNHEALTHY = "unhealthy"
+    SHUTTING_DOWN = "shutting_down"

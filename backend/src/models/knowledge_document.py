@@ -15,7 +15,6 @@ class KnowledgeDocument(AbstractBase):
     content_type: Mapped[str] = mapped_column(String(255), nullable=False)
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
     storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
-    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[KnowledgeDocumentStatusEnum] = mapped_column(
         Enum(KnowledgeDocumentStatusEnum, native_enum=False, length=64),
         default=KnowledgeDocumentStatusEnum.PROCESSING,
@@ -25,6 +24,7 @@ class KnowledgeDocument(AbstractBase):
         Enum(KnowledgeSourceTypeEnum, native_enum=False, length=64),
         default=KnowledgeSourceTypeEnum.UPLOAD,
     )
+    vector_store_file_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),

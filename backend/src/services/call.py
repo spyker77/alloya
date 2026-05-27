@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from twilio.twiml.voice_response import VoiceResponse
 
-from src.ai.prompt_assembler import assemble_system_prompt
+from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.enums.telephony import (
     AMDActionEnum,
     AnsweredByEnum,
@@ -18,6 +18,7 @@ from src.enums.telephony import (
     EndCallReasonEnum,
     InboundCallErrorEnum,
     PhoneNumberStatusEnum,
+    SentimentEnum,
     TwilioCallStatusEnum,
     VoicemailActionEnum,
 )
@@ -387,6 +388,7 @@ class CallService:
         status: CallStatusEnum | None = None,
         direction: CallDirectionEnum | None = None,
         assistant_id: UUID | None = None,
+        sentiment: SentimentEnum | None = None,
     ) -> tuple[list[Call], int]:
         conditions = [Call.workspace_id == workspace_id]
         if search:
@@ -398,6 +400,8 @@ class CallService:
             conditions.append(Call.direction == direction)
         if assistant_id:
             conditions.append(Call.assistant_id == assistant_id)
+        if sentiment:
+            conditions.append(Call.sentiment == sentiment)
 
         query = select(Call).options(selectinload(Call.messages)).where(*conditions).order_by(Call.created_at.desc())
         return await paginate(self.db, query, page=page, page_size=page_size)
@@ -447,18 +451,19 @@ class CallService:
 
         user_prompt = assistant.enhanced_system_prompt or assistant.system_prompt
 
-        # Assemble at call time: voice rules + dynamic capability declarations + user-editable prompt.
         final_prompt = assemble_system_prompt(
             user_prompt,
             assistant.enabled_builtin_tools,
             has_knowledge_base=len(assistant.knowledge_documents) > 0,
             custom_tools=assistant.tools,
+            mode=PromptModeEnum.VOICE,
         )
 
         return AssistantConfig(
             workspace_id=assistant.workspace_id,
             name=assistant.name,
             system_prompt=final_prompt,
+            raw_system_prompt=user_prompt,
             language=assistant.language,
             tools=assistant.tools,
             voice=assistant.voice,

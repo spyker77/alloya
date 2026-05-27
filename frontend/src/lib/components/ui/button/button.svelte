@@ -28,7 +28,6 @@
 	export type ButtonVariant = VariantProps<typeof buttonVariants>['variant'];
 	export type ButtonSize = VariantProps<typeof buttonVariants>['size'];
 
-	// Exported props type for external use
 	export interface ButtonProps {
 		variant?: ButtonVariant;
 		size?: ButtonSize;
@@ -71,12 +70,10 @@
 {/if}
 
 <style>
-	/* Primary buttons get a subtle brand glow (adapts to theme via CSS variable) */
 	:global(.btn-default) {
 		box-shadow: 0 2px 10px color-mix(in srgb, var(--color-primary) 30%, transparent);
 	}
 
-	/* Hover states - color-only shift (shadow stays at resting size). */
 	:global(.btn-default:hover:not(:disabled)) {
 		background-color: var(--color-primary-hover);
 	}
@@ -94,7 +91,6 @@
 		background-color: var(--color-muted);
 	}
 
-	/* Active states for touch feedback - scale + subtle push down */
 	:global(.btn-default:active:not(:disabled)) {
 		background-color: var(--color-primary);
 		opacity: 0.9;

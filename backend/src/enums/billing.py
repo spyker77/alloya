@@ -86,7 +86,6 @@ class CostCategoryEnum(StrEnum):
     TELEPHONY_SMS = "telephony_sms"
     PHONE_NUMBER_RENTAL = "phone_number_rental"
     PLAYGROUND = "playground"
-    DOCUMENT_EXTRACTION = "document_extraction"
     WEBSITE_CRAWL = "website_crawl"
     SELF_LEARNING = "self_learning"
     SELF_LEARNING_DEDUP = "self_learning_dedup"

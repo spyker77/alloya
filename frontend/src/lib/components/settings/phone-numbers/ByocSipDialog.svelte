@@ -17,7 +17,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Switch } from '$lib/components/ui/switch';
+	import { SwitchRow } from '$lib/components/ui/switch-row';
 	import { ChevronDown, Phone, ShieldCheck } from 'lucide-svelte';
 	import { canSubmitByocForm, validateE164, validateSipUri } from './helpers';
 
@@ -283,13 +283,13 @@
 				/>
 			</div>
 
-			<div class="flex items-center justify-between gap-3">
-				<div>
-					<span class="text-sm font-medium">{m.settings_phonebyoc_registerrequired()}</span>
-					<p class="text-muted-foreground text-xs">{m.settings_phonebyoc_registerrequiredhint()}</p>
-				</div>
-				<Switch bind:checked={registerRequired} disabled={isSubmitting} />
-			</div>
+			<SwitchRow
+				bind:checked={registerRequired}
+				disabled={isSubmitting}
+				title={m.settings_phonebyoc_registerrequired()}
+				description={m.settings_phonebyoc_registerrequiredhint()}
+				variant="compact"
+			/>
 		</div>
 
 		<!-- Advanced (collapsed by default) -->
@@ -328,20 +328,20 @@
 						<Label class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
 							{m.settings_capabilities()}
 						</Label>
-						<div class="flex items-center justify-between">
-							<div>
-								<span class="text-sm font-medium">{m.settings_voicecalls()}</span>
-								<p class="text-muted-foreground text-xs">{m.settings_voicecallshint()}</p>
-							</div>
-							<Switch bind:checked={voiceEnabled} disabled={isSubmitting} />
-						</div>
-						<div class="flex items-center justify-between">
-							<div>
-								<span class="text-sm font-medium">{m.settings_smsmessages()}</span>
-								<p class="text-muted-foreground text-xs">{m.settings_smsmessageshint()}</p>
-							</div>
-							<Switch bind:checked={smsEnabled} disabled={isSubmitting} />
-						</div>
+						<SwitchRow
+							bind:checked={voiceEnabled}
+							disabled={isSubmitting}
+							title={m.settings_voicecalls()}
+							description={m.settings_voicecallshint()}
+							variant="compact"
+						/>
+						<SwitchRow
+							bind:checked={smsEnabled}
+							disabled={isSubmitting}
+							title={m.settings_smsmessages()}
+							description={m.settings_smsmessageshint()}
+							variant="compact"
+						/>
 					</div>
 				</div>
 			{/if}

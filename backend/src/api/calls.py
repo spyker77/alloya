@@ -15,7 +15,7 @@ from src.dependencies import (
     WorkspaceMember,
 )
 from src.enums.common import LanguageEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum
 from src.infrastructure.redis import redis_context
 from src.infrastructure.storage import get_file_url
 from src.schemas.call import (
@@ -56,11 +56,12 @@ async def list_calls(
     status: CallStatusEnum | None = Query(None),
     direction: CallDirectionEnum | None = Query(None),
     assistant_id: UUID | None = Query(None),
+    sentiment: SentimentEnum | None = Query(None),
 ) -> CallListResponse:
     """
     Возвращает постраничный список звонков рабочего пространства. Поддерживает
-    поиск по номеру и фильтры по статусу, направлению и ассистенту. Сортировка —
-    от новых к старым.
+    поиск по номеру и фильтры по статусу, направлению, ассистенту и настроению.
+    Сортировка — от новых к старым.
     """
     calls, total = await call_service.list_calls_for_workspace(
         ws.workspace_id,
@@ -70,6 +71,7 @@ async def list_calls(
         status=status,
         direction=direction,
         assistant_id=assistant_id,
+        sentiment=sentiment,
     )
 
     return CallListResponse(items=calls, total=total, page=page, page_size=page_size)
@@ -233,18 +235,13 @@ async def queue_demo_call(
     if not assistant_config:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-ассистент не найден")
 
-    # Enrich the in-memory config snapshot before creating the call.
-    # These mutations do not affect the DB row.
-    # 0. Inject the assistant's persona so the LLM knows its own name.
     assistant_config.system_prompt += (
         f"\n\n## Идентичность\n\nВаше имя — **{DEMO_ASSISTANT_NAME}**. "
         "Всегда представляйтесь этим именем, когда спрашивают, кто вы."
     )
-    # 1. Append vertical-specific context to the system prompt (if provided).
     addendum = get_demo_context_addendum(request_body.context)
     if addendum:
         assistant_config.system_prompt += "\n\n" + addendum
-    # 2. Match greeting and language to the visitor's locale.
     if request_body.locale:
         with contextlib.suppress(ValueError):
             locale_lang = LanguageEnum(request_body.locale)

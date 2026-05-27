@@ -84,8 +84,15 @@ async def test_list_calls_pagination(test_client, auth_headers, create_call, db_
             "direction",
             lambda value: value == "incoming",
         ),
+        (
+            [{"sentiment": "positive"}, {"sentiment": "negative"}, {"sentiment": "negative"}],
+            "sentiment=negative",
+            2,
+            "sentiment",
+            lambda value: value == "negative",
+        ),
     ],
-    ids=["search_by_called_number", "filter_by_status", "filter_by_direction"],
+    ids=["search_by_called_number", "filter_by_status", "filter_by_direction", "filter_by_sentiment"],
 )
 async def test_list_calls_filters(
     test_client,

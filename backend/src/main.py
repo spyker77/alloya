@@ -37,8 +37,6 @@ from src.enums.common import EnvironmentEnum
 from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
 from src.infrastructure.numbers.factory import close_voximplant_http_client
-from src.infrastructure.openrouter import close_openrouter_client
-from src.infrastructure.qdrant import close_qdrant_client
 from src.infrastructure.redis import close_redis_pool
 from src.infrastructure.storage import init_storage
 from src.infrastructure.twilio import close_twilio_client
@@ -86,9 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await live_manager.stop()
 
     await close_redis_pool()
-    await close_openrouter_client()
     await close_twilio_client()
-    await close_qdrant_client()
     await close_voximplant_http_client()
 
     if not broker.is_worker_process:

@@ -156,12 +156,12 @@ class TelephonyCostReconciler:
                     stats["voice_skipped"] += 1
                     continue
 
-                await CostService.record_telephony(
+                await CostService.record_external_usd(
                     workspace_id=workspace_id,
                     call_id=call_id,
                     category=CostCategoryEnum.TELEPHONY_VOICE,
-                    provider=provider,
-                    amount=price,
+                    source=provider,
+                    amount_usd=price,
                     detail={"call_sid": call_sid},
                 )
                 stats["voice_recorded"] += 1
@@ -221,12 +221,12 @@ class TelephonyCostReconciler:
                     stats["sms_skipped"] += 1
                     continue
 
-                await CostService.record_telephony(
+                await CostService.record_external_usd(
                     workspace_id=workspace_id,
                     call_id=call_id,
                     category=CostCategoryEnum.TELEPHONY_SMS,
-                    provider=provider,
-                    amount=price,
+                    source=provider,
+                    amount_usd=price,
                     detail={"message_sid": sid},
                 )
                 stats["sms_recorded"] += 1

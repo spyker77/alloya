@@ -19,7 +19,6 @@ class KnowledgeDocumentResponse(BaseModel):
     original_filename: str
     content_type: str
     file_size: int
-    chunk_count: int
     status: KnowledgeDocumentStatusEnum
     error_message: str | None
     source_type: KnowledgeSourceTypeEnum

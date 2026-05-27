@@ -7,10 +7,10 @@
 	import { createCampaign } from '$lib/api/generated';
 
 	import { toast } from 'svelte-sonner';
-	import { ChevronLeft } from 'lucide-svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { CampaignForm } from '$lib/components/campaign-form';
+	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { ScheduleType, type ScheduleTypeType } from '$lib/constants';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
@@ -65,15 +65,11 @@
 <DashboardPageMeta title={m.campaigns_new_title()} />
 
 <div class="space-y-8">
-	<div class="flex items-center gap-4">
-		<Button variant="ghost" size="icon" href="/dashboard/campaigns" aria-label={m.common_goback()}>
-			<ChevronLeft class="h-5 w-5" />
-		</Button>
-		<div>
-			<h1 class="text-3xl font-bold tracking-tight text-balance">{m.campaigns_newcampaign()}</h1>
-			<p class="text-muted-foreground text-pretty">{m.campaigns_form_subtitle()}</p>
-		</div>
-	</div>
+	<PageHeader
+		backHref="/dashboard/campaigns"
+		title={m.campaigns_newcampaign()}
+		description={m.campaigns_form_subtitle()}
+	/>
 
 	<form onsubmit={handleSubmit} novalidate class="space-y-6">
 		<CampaignForm

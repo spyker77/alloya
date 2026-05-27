@@ -1,8 +1,6 @@
 import * as m from '$lib/i18n/messages-dashboard';
 import { PaymentStatus, type PaymentStatusType, SubscriptionStatus, type SubscriptionStatusType } from '$lib/constants';
 
-// ─── Campaign statuses ───────────────────────────────────────────────
-
 const CAMPAIGN_STATUS = {
 	completed: m.campaigns_status_completed,
 	draft: m.campaigns_status_draft,
@@ -15,8 +13,6 @@ const CAMPAIGN_STATUS = {
 export function campaignStatusLabel(status: string) {
 	return CAMPAIGN_STATUS[status as keyof typeof CAMPAIGN_STATUS]?.() ?? status;
 }
-
-// ─── Call statuses ───────────────────────────────────────────────────
 
 const CALL_STATUS = {
 	cancelled: m.calls_status_cancelled,
@@ -31,8 +27,6 @@ export function callStatusLabel(status: string) {
 	return CALL_STATUS[status as keyof typeof CALL_STATUS]?.() ?? status;
 }
 
-// ─── Call directions ─────────────────────────────────────────────────
-
 const CALL_DIRECTION = {
 	incoming: m.calls_direction_incoming,
 	incomingCall: m.calls_direction_incomingcall,
@@ -44,8 +38,6 @@ export function callDirectionLabel(direction: string) {
 	return CALL_DIRECTION[direction as keyof typeof CALL_DIRECTION]?.() ?? direction;
 }
 
-// ─── Call sentiments ─────────────────────────────────────────────────
-
 const CALL_SENTIMENT = {
 	negative: m.calls_sentiment_negative,
 	neutral: m.calls_sentiment_neutral,
@@ -55,8 +47,6 @@ const CALL_SENTIMENT = {
 export function callSentimentLabel(sentiment: string) {
 	return CALL_SENTIMENT[sentiment as keyof typeof CALL_SENTIMENT]?.() ?? sentiment;
 }
-
-// ─── Call end reasons ────────────────────────────────────────────────
 
 const CALL_END_REASON = {
 	assistant_hangup: m.calls_endreason_assistant_hangup,
@@ -74,8 +64,6 @@ export function callEndReasonLabel(reason: string) {
 	return CALL_END_REASON[reason as keyof typeof CALL_END_REASON]?.() ?? reason;
 }
 
-// ─── Workspace roles ─────────────────────────────────────────────────
-
 const WORKSPACE_ROLE = {
 	admin: m.settings_role_admin,
 	member: m.settings_role_member,
@@ -86,8 +74,6 @@ const WORKSPACE_ROLE = {
 export function workspaceRoleLabel(role: string) {
 	return WORKSPACE_ROLE[role as keyof typeof WORKSPACE_ROLE]?.() ?? role;
 }
-
-// ─── Dashboard assistant roles ───────────────────────────────────────
 
 const DASHBOARD_ROLE = {
 	appointment_agent: {
@@ -141,8 +127,6 @@ export function dashboardRoleMessages(role: string) {
 	return DASHBOARD_ROLE[role as keyof typeof DASHBOARD_ROLE];
 }
 
-// ─── Billing statuses ────────────────────────────────────────────────
-
 const SUBSCRIPTION_STATUS: Record<SubscriptionStatusType, () => string> = {
 	[SubscriptionStatus.TRIALING]: m.billing_status_trialing,
 	[SubscriptionStatus.ACTIVE]: m.billing_status_active,
@@ -164,8 +148,6 @@ export function paymentStatusLabel(status: string): string {
 	return PAYMENT_STATUS[status as PaymentStatusType]?.() ?? status;
 }
 
-// ─── Legal forms (region-namespaced) ─────────────────────────────────
-
 const LEGAL_FORM = {
 	ru_llc: m.settings_legal_form_ru_llc,
 	ru_ip: m.settings_legal_form_ru_ip,
@@ -182,8 +164,6 @@ const LEGAL_FORM = {
 export function legalFormLabel(form: string): string {
 	return LEGAL_FORM[form as keyof typeof LEGAL_FORM]?.() ?? form;
 }
-
-// ─── Integration statuses ────────────────────────────────────────────
 
 const INTEGRATION_STATUS = {
 	active: m.integrations_status_active,

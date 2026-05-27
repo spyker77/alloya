@@ -64,7 +64,7 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
     try:
         recording_url = None
         if recording_key:
-            relative_url = await get_file_url(recording_key, expires_in=86400 * 7)
+            relative_url = await get_file_url(recording_key, expires_in=int(timedelta(days=7).total_seconds()))
             if relative_url:
                 recording_url = make_absolute_url(relative_url)
 

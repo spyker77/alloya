@@ -210,12 +210,7 @@
 						<p class="font-medium">{m.billing_spend_cap_title()}</p>
 						<p class="text-muted-foreground text-sm">{m.billing_spend_cap_description()}</p>
 					</div>
-					<Switch
-						checked={spendCapEnabled}
-						disabled={spendCapSaving}
-						onchange={(checked) => (spendCapEnabled = checked)}
-						aria-label={m.billing_spend_cap_title()}
-					/>
+					<Switch bind:checked={spendCapEnabled} disabled={spendCapSaving} aria-label={m.billing_spend_cap_title()} />
 				</div>
 				<div>
 					<Label for="spend-cap-input">{m.billing_spend_cap_amount()} ({currencySymbol})</Label>
@@ -243,9 +238,8 @@
 						<p class="text-muted-foreground text-sm">{m.billing_auto_reload_description()}</p>
 					</div>
 					<Switch
-						checked={autoReloadEnabled}
+						bind:checked={autoReloadEnabled}
 						disabled={autoReloadSaving || !hasPaymentMethod}
-						onchange={(checked) => (autoReloadEnabled = checked)}
 						aria-label={m.billing_auto_reload_title()}
 					/>
 				</div>

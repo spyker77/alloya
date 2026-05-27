@@ -1,10 +1,3 @@
-/**
- * Website / marketing messages (Russian).
- *
- * Loaded by `(website)` routes and `lib/components/website/*`.
- * Other areas must NOT import from here.
- */
-
 export const website_about_founder1_bio = (): string =>
 	'Я отвечаю за то, чтобы ИИ аллоя решал проблемы вашего бизнеса, а не оставался просто красивой демкой. Вы хотите обсудить партнёрство, посчитать окупаемость или предложить идею?';
 export const website_about_founder1_name = (): string => 'Покаташкин Евгений';

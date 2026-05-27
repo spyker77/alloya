@@ -8,7 +8,6 @@ from src.models._base import AbstractBase
 
 
 class AssistantGuideline(AbstractBase):
-    # Reverted rows remain for audit — operators can see what the AI tried and walked back.
     __tablename__ = "assistant_guidelines"
     __table_args__ = (Index("ix_assistant_guidelines_assistant_status", "assistant_id", "status"),)
 

@@ -28,7 +28,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
-	import { Switch } from '$lib/components/ui/switch';
+	import { SwitchRow } from '$lib/components/ui/switch-row';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import {
 		TriangleAlert,
@@ -725,20 +725,20 @@
 					{m.settings_capabilities()}
 				</Label>
 				<div class="space-y-3">
-					<div class="flex items-center justify-between">
-						<div>
-							<span class="text-sm font-medium">{m.settings_voicecalls()}</span>
-							<p class="text-muted-foreground text-xs">{m.settings_voicecallshint()}</p>
-						</div>
-						<Switch bind:checked={newPhoneVoiceEnabled} disabled={updateAction.isLoading} />
-					</div>
-					<div class="flex items-center justify-between">
-						<div>
-							<span class="text-sm font-medium">{m.settings_smsmessages()}</span>
-							<p class="text-muted-foreground text-xs">{m.settings_smsmessageshint()}</p>
-						</div>
-						<Switch bind:checked={newPhoneSmsEnabled} disabled={updateAction.isLoading} />
-					</div>
+					<SwitchRow
+						bind:checked={newPhoneVoiceEnabled}
+						disabled={updateAction.isLoading}
+						title={m.settings_voicecalls()}
+						description={m.settings_voicecallshint()}
+						variant="compact"
+					/>
+					<SwitchRow
+						bind:checked={newPhoneSmsEnabled}
+						disabled={updateAction.isLoading}
+						title={m.settings_smsmessages()}
+						description={m.settings_smsmessageshint()}
+						variant="compact"
+					/>
 				</div>
 			</div>
 

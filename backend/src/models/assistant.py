@@ -64,10 +64,9 @@ class Assistant(AbstractBase):
     auto_retry_max_attempts: Mapped[int] = mapped_column(default=3)
     auto_retry_delay_minutes: Mapped[int] = mapped_column(default=60)
     self_improve_enabled: Mapped[bool] = mapped_column(default=False)
-    # Regenerated after each reflection run; readers prefer this over system_prompt.
     enhanced_system_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # None = no allowlist (all ACTIVE connections); empty list = explicitly deny all.
     enabled_integration_connection_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    vector_store_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),

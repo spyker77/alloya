@@ -22,6 +22,7 @@ class AssistantConfig(BaseModel):
     name: str
     description: str | None = None
     system_prompt: str
+    raw_system_prompt: str
     language: LanguageEnum
     voice: VoiceEnum
     llm_model: str

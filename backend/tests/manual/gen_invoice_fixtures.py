@@ -1,15 +1,3 @@
-"""Generate synthetic legal-entity documents for the invoice-parsing preflight.
-
-Writes a fixture set under tests/manual/fixtures/ — RU/BY/KZ company cards and
-invoices plus deliberately hard cases (low-res scan, skewed photo, stamp over the
-tax ID, multi-page, missing required field). Every document carries FAKE but
-structurally-valid data; a <stem>.truth.json ground-truth file is written next to
-each so `check_invoice_parsing.py --expect` can score parsing accuracy.
-
-Binaries are gitignored — this script is the source of truth, rerun any time:
-    python tests/manual/gen_invoice_fixtures.py
-"""
-
 import json
 from pathlib import Path
 

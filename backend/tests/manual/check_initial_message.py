@@ -22,7 +22,6 @@ from _helper import (
 
 API_BASE_URL = "http://localhost:8000"
 
-# ── Scenarios ──────────────────────────────────────────────────────────
 
 CONSENT_TEXT = "Этот звонок записывается."
 GREETING_TEXT = "Здравствуйте, чем могу помочь?"
@@ -259,9 +258,6 @@ def _make_caller_config(scenario: Scenario) -> dict:
     return config
 
 
-# ── Validation ─────────────────────────────────────────────────────────
-
-
 def _find_first_assistant_message(messages: list[dict]) -> str | None:
     for msg in messages:
         if msg.get("speaker") == "assistant":
@@ -336,9 +332,6 @@ def _validate_scenario(
             passed.append("Greeting correctly omitted in consent-only mode")
 
     return passed, failed
-
-
-# ── Call execution ─────────────────────────────────────────────────────
 
 
 def _find_inbound_call(auth_headers: dict, outbound_call_id: str, max_wait: int = 10) -> dict | None:
@@ -454,9 +447,6 @@ def run_scenario(
 
     passed, failed = _validate_scenario(scenario, inbound_messages)
     return len(failed) == 0, passed, failed
-
-
-# ── Main ───────────────────────────────────────────────────────────────
 
 
 def main():

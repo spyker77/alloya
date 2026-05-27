@@ -1,14 +1,22 @@
+from contextlib import asynccontextmanager
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.models.assistant import assistant_knowledge_documents
+from src.services.knowledge import KnowledgeService
 from src.services.numbers import SipTestResult, UnsupportedCountryError
 from src.taskiq.tasks.maintenance import (
     cleanup_stale_call_sessions_task,
+    cleanup_stale_knowledge_documents_task,
     healthcheck_byoc_sip_trunks_task,
+    reconcile_assistant_vector_stores_task,
     reconcile_telephony_costs_task,
 )
+from src.utils.time_utils import utcnow
 
 
 @pytest.mark.parametrize("stale_count", [0, 3], ids=["none_stale", "some_stale"])
@@ -196,3 +204,73 @@ async def test_healthcheck_empty_workspace_returns_zeros(db_session, monkeypatch
     )
     result = await healthcheck_byoc_sip_trunks_task()
     assert result == {"checked": 0, "ok": 0, "failed": 0, "skipped": 0}
+
+
+async def test_cleanup_stale_knowledge_documents_reaps_old_processing(db_session, create_knowledge_document):
+    # Doc stuck in PROCESSING past the threshold with NULL file_id should be marked FAILED.
+    doc = await create_knowledge_document(content_type="text/plain", status=KnowledgeDocumentStatusEnum.PROCESSING)
+    doc.created_at = utcnow() - timedelta(minutes=30)
+    doc.vector_store_file_id = None
+    await db_session.commit()
+
+    result = await cleanup_stale_knowledge_documents_task()
+
+    assert result["stale_docs_reaped"] == 1
+    await db_session.refresh(doc)
+    assert doc.status == KnowledgeDocumentStatusEnum.FAILED
+    assert doc.error_message and "timed out" in doc.error_message
+
+
+async def test_cleanup_stale_skips_recent_processing(db_session, create_knowledge_document):
+    # Recently-created PROCESSING doc should be left alone (still in flight).
+    doc = await create_knowledge_document(content_type="text/plain", status=KnowledgeDocumentStatusEnum.PROCESSING)
+    await db_session.commit()
+
+    result = await cleanup_stale_knowledge_documents_task()
+
+    assert result["stale_docs_reaped"] == 0
+    await db_session.refresh(doc)
+    assert doc.status == KnowledgeDocumentStatusEnum.PROCESSING
+
+
+async def test_cleanup_stale_skips_processing_with_file_id(db_session, create_knowledge_document):
+    # If the upload phase committed a file_id, retry can complete the index — don't reap.
+    doc = await create_knowledge_document(content_type="text/plain", status=KnowledgeDocumentStatusEnum.PROCESSING)
+    doc.created_at = utcnow() - timedelta(minutes=30)
+    doc.vector_store_file_id = "file-uploaded-but-not-indexed"
+    await db_session.commit()
+
+    result = await cleanup_stale_knowledge_documents_task()
+
+    assert result["stale_docs_reaped"] == 0
+    await db_session.refresh(doc)
+    assert doc.status == KnowledgeDocumentStatusEnum.PROCESSING
+
+
+async def test_reconcile_attaches_missing_files_when_link_errored_earlier(
+    db_session,
+    create_assistant,
+    create_knowledge_document,
+):
+    service = KnowledgeService(db_session)
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
+    await service.process_document(doc, b"content")
+    assistant = await create_assistant()
+    # Simulate silent-failure state: M2M wired but Yandex never attached.
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+    )
+    await db_session.commit()
+    assert assistant.vector_store_id is None
+
+    @asynccontextmanager
+    async def _scope():
+        yield db_session
+
+    with patch("src.taskiq.tasks.maintenance.db_context", side_effect=_scope):
+        result = await reconcile_assistant_vector_stores_task()
+
+    assert result["assistants_repaired"] == 1
+    assert result["files_attached"] == 1
+    await db_session.refresh(assistant)
+    assert assistant.vector_store_id is not None

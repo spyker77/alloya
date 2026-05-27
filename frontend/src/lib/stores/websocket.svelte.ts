@@ -11,24 +11,7 @@ import {
 } from '$lib/constants';
 import type { SpeakerType } from '$lib/constants';
 
-/**
- * All WebSocket event types for the workspace live channel.
- *
- * Backend publishes events via:
- * - publish_workspace_event(workspace_id, event) — the ONLY publish API
- *
- * Frontend subscribes via:
- * - liveWebSocket.on('event_type', handler)
- *
- * To add a new event:
- * 1. Add the type to this union
- * 2. Publish from backend: await publish_workspace_event(ws_id, {"type": "...", ...})
- * 3. Subscribe in the relevant page/component
- *
- * NOTE: `active_calls`, `ping`, and `pong` are frontend-only transport types
- * not defined in backend `LiveMessageTypeEnum`. The frontend type is the
- * intentional superset — backend enum only covers DB-persisted event types.
- */
+// Superset of backend LiveMessageTypeEnum: adds frontend-only transport types (active_calls/ping/pong).
 export type WebSocketEvent =
 	| {
 			type: 'call_started';
@@ -209,7 +192,7 @@ class WebSocketStore {
 		this.#error = null;
 
 		try {
-			// Pass token via Sec-WebSocket-Protocol header (not URL) to avoid leaking in logs
+			// Token via Sec-WebSocket-Protocol (not URL) to avoid leaking in logs.
 			this.#ws = new WebSocket(this.#getWebSocketUrl(), [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL]);
 
 			this.#ws.onopen = () => {
@@ -234,8 +217,6 @@ class WebSocketStore {
 			this.#ws.onmessage = (event) => {
 				try {
 					const data: WebSocketEvent = JSON.parse(event.data);
-
-					// Dispatch to registered handlers
 					const handlers = this.#eventHandlers.get(data.type) || [];
 					handlers.forEach((handler) => handler(data));
 				} catch (e) {
@@ -321,7 +302,6 @@ class WebSocketStore {
 		}
 		this.#eventHandlers.get(eventType)!.push(handler as (event: WebSocketEvent) => void);
 
-		// Return unsubscribe function
 		return () => {
 			const handlers = this.#eventHandlers.get(eventType);
 			if (handlers) {

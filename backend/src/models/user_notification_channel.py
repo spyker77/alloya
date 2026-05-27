@@ -10,6 +10,7 @@ from src.models._base import AbstractBase
 
 class UserNotificationChannel(AbstractBase):
     __tablename__ = "user_notification_channels"
+    __table_args__ = (UniqueConstraint("user_id", "kind", name="uq_user_notification_channels_user_kind"),)
 
     kind: Mapped[NotificationChannelKindEnum] = mapped_column(
         Enum(NotificationChannelKindEnum, native_enum=False, length=64),
@@ -45,5 +46,3 @@ class UserNotificationChannel(AbstractBase):
     )
 
     user: Mapped["User"] = relationship("User", lazy="raise")
-
-    __table_args__ = (UniqueConstraint("user_id", "kind", name="uq_user_notification_channels_user_kind"),)

@@ -1,263 +1,232 @@
 from contextlib import asynccontextmanager
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
+from uuid import uuid4
 
-import pymupdf
-
-from src.enums.knowledge import (
-    KnowledgeDocumentStatusEnum,
-    KnowledgeSyncReasonEnum,
-    KnowledgeSyncStatusEnum,
-)
-from src.infrastructure.db import db_context
+from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncStatusEnum
 from src.infrastructure.storage import save_file
-from src.schemas.knowledge import KnowledgeReindexResult
-from src.services.document_extraction import ExtractionResult
+from src.models.assistant import assistant_knowledge_documents
 from src.services.knowledge import KnowledgeService
-from src.taskiq.tasks.knowledge import process_knowledge_document_task, sync_knowledge_workspace_task
+from src.taskiq.tasks.knowledge import (
+    attach_documents_to_assistant_task,
+    process_knowledge_document_task,
+    sync_knowledge_assistant_task,
+)
 
 
-async def test_process_knowledge_document_task_already_processed(db_session, test_user, create_knowledge_document):
-    # Create document already in "ready" state.
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, chunk_count=5)
+async def test_process_knowledge_document_task_already_ready_is_skipped(
+    db_session,
+    test_user,
+    create_knowledge_document,
+):
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY)
     await db_session.commit()
 
     result = await process_knowledge_document_task(str(doc.id), str(test_user.workspace_id))
 
     assert result["status"] == "skipped"
-    assert "ready" in result["message"]
 
 
 async def test_process_knowledge_document_task_file_not_found(db_session, test_user, create_knowledge_document):
-    # Create document without uploading file.
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING, chunk_count=0)
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
     doc.storage_key = "nonexistent/path/file.txt"
     await db_session.commit()
 
     result = await process_knowledge_document_task(str(doc.id), str(test_user.workspace_id))
 
     assert result["status"] == "error"
-    assert "не найден в хранилище" in result["message"]
-
     await db_session.refresh(doc)
     assert doc.status == KnowledgeDocumentStatusEnum.FAILED
 
 
-async def test_process_knowledge_document_task_pdf(
-    db_session,
-    test_user,
-    create_knowledge_document,
-    mock_openai_client,
-):
-    # `parents[1]` is `tests/` — where the PDF fixture lives.
-    pdf_path = Path(__file__).resolve().parents[1] / "test-text.pdf"
-    pdf_bytes = pdf_path.read_bytes()
-    doc = await create_knowledge_document(
-        status=KnowledgeDocumentStatusEnum.PROCESSING,
-        chunk_count=0,
-        content_type="application/pdf",
-        filename="test-text.pdf",
-        storage_key=f"knowledge/{test_user.workspace_id}/test-text.pdf",
-    )
-    await save_file(doc.storage_key, pdf_bytes, content_type="application/pdf")
+async def test_process_knowledge_document_task_happy_path(db_session, test_user, create_knowledge_document):
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
+    await save_file(doc.storage_key, b"hello world contents", "text/plain")
     await db_session.commit()
 
-    # Override mock to return embeddings matching input count (PDF produces many chunks).
-    async def mock_create(**kwargs):
-        input_texts = kwargs["input"]
-        usage = type("usage", (), {"prompt_tokens": len(input_texts) * 10})()
-        return type(
-            "obj", (), {"data": [type("obj", (), {"embedding": [0.1] * 1536})() for _ in input_texts], "usage": usage}
-        )()
+    # task opens its own db_context — point that to the test session.
+    @asynccontextmanager
+    async def _scope():
+        yield db_session
 
-    mock_openai_client.embeddings.create = mock_create
-
-    # Mock Mistral OCR to avoid needing API key in tests.
-    async def mock_extract(data, content_type="application/pdf"):
-        doc_pdf = pymupdf.open(stream=data, filetype="pdf")
-        pages = [page.get_text() for page in doc_pdf]
-        return ExtractionResult(
-            text="\n\n".join(pages),
-            pages=len(pages),
-            provider="mistral-ocr-latest",
-            cost_per_page=0.002,
-        )
-
-    with patch("src.services.knowledge.extract_mistral_ocr", side_effect=mock_extract):
+    with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
         result = await process_knowledge_document_task(str(doc.id), str(test_user.workspace_id))
 
     assert result["status"] == "success"
     await db_session.refresh(doc)
     assert doc.status == KnowledgeDocumentStatusEnum.READY
-    assert doc.chunk_count > 0
-
-    service = KnowledgeService(db_session)
-    collection = await service.qdrant.get_collection(f"workspace_{test_user.workspace_id}")
-    points_count = getattr(collection, "points_count", 0) or 0
-    assert points_count >= doc.chunk_count
+    assert doc.vector_store_file_id is not None
 
 
-async def test_sync_knowledge_workspace_task_force_reason(db_session, test_user, create_knowledge_document):
-    await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, chunk_count=2)
-    await db_session.commit()
-
-    with patch(
-        "src.services.knowledge.KnowledgeService.reindex_workspace_documents",
-        new_callable=AsyncMock,
-    ) as mock_reindex:
-        mock_reindex.return_value = KnowledgeReindexResult(
-            status=KnowledgeSyncStatusEnum.SUCCESS,
-            processed=1,
-            failed=0,
-            reason=KnowledgeSyncReasonEnum.FORCE,
-        )
-        result = await sync_knowledge_workspace_task(str(test_user.workspace_id), "force")
-
-    mock_reindex.assert_awaited_once()
-    args, _ = mock_reindex.call_args
-    assert args[1] == KnowledgeSyncReasonEnum.FORCE
-    assert result["status"] == "success"
-
-
-async def test_sync_knowledge_workspace_task_missing_only(db_session, test_user, create_knowledge_document):
-    await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, chunk_count=1)
-    await db_session.commit()
-
-    with patch("src.taskiq.tasks.knowledge.KnowledgeService") as mock_service_class:
-        mock_service = MagicMock()
-        mock_service.qdrant.get_collection = AsyncMock(return_value=MagicMock())
-        mock_service.reindex_missing_documents = AsyncMock(
-            return_value=KnowledgeReindexResult(
-                status=KnowledgeSyncStatusEnum.SKIPPED,
-                processed=0,
-                failed=0,
-                reason=KnowledgeSyncReasonEnum.MANUAL,
-            )
-        )
-        mock_service_class.return_value = mock_service
-
-        result = await sync_knowledge_workspace_task(str(test_user.workspace_id), "manual")
-
-    mock_service.reindex_missing_documents.assert_awaited_once()
-    assert result["status"] == KnowledgeSyncStatusEnum.SKIPPED.value
-
-
-async def test_sync_knowledge_workspace_task_invalid_reason(db_session, test_user, create_knowledge_document):
-    await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, chunk_count=1)
-    await db_session.commit()
-
-    result = await sync_knowledge_workspace_task(str(test_user.workspace_id), "invalid_reason")
-
-    assert result["status"] == "error"
+async def test_sync_knowledge_assistant_task_invalid_reason_returns_error(db_session, create_assistant):
+    assistant = await create_assistant()
+    result = await sync_knowledge_assistant_task(str(assistant.id), "this_is_not_a_reason")
+    assert result["status"] == KnowledgeSyncStatusEnum.ERROR.value
     assert "Unknown sync reason" in result["message"]
 
 
-async def test_process_knowledge_document_task_processing_error(
+async def test_sync_knowledge_assistant_task_force_purges_and_reindexes(
+    db_session,
+    create_assistant,
+    create_knowledge_document,
+):
+    # Wire up an assistant with one ready+attached doc.
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
+    await save_file(doc.storage_key, b"some content for reindex", content_type="text/plain")
+    service = KnowledgeService(db_session)
+    await service.process_document(doc, b"some content for reindex")
+    assistant = await create_assistant()
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+    )
+    await service.link_document_to_assistant(assistant, doc)
+    await db_session.commit()
+    prior_store = assistant.vector_store_id
+    assert prior_store is not None
+
+    @asynccontextmanager
+    async def _scope():
+        yield db_session
+
+    with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
+        result = await sync_knowledge_assistant_task(str(assistant.id), "force")
+
+    assert result["status"] == KnowledgeSyncStatusEnum.SUCCESS.value
+    # New store id post-purge
+    await db_session.refresh(assistant)
+    assert assistant.vector_store_id != prior_store
+
+
+async def test_sync_knowledge_assistant_task_mismatch_reattaches_missing_docs(
+    db_session,
+    create_assistant,
+    create_knowledge_document,
+):
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
+    service = KnowledgeService(db_session)
+    await service.process_document(doc, b"content")
+    assistant = await create_assistant()
+    # Link in M2M without triggering link_document_to_assistant — simulates drift.
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+    )
+    await db_session.commit()
+    assert assistant.vector_store_id is None
+
+    @asynccontextmanager
+    async def _scope():
+        yield db_session
+
+    with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
+        result = await sync_knowledge_assistant_task(str(assistant.id), "sync_mismatch")
+
+    assert result["status"] == KnowledgeSyncStatusEnum.SUCCESS.value
+    assert result["processed"] == 1
+    await db_session.refresh(assistant)
+    assert assistant.vector_store_id is not None
+
+
+async def test_process_knowledge_document_task_marks_failed_on_processing_error(
     db_session,
     test_user,
     create_knowledge_document,
-    mock_openai_client,
+    monkeypatch,
 ):
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING, chunk_count=0)
-    await save_file(doc.storage_key, b"Test content", content_type="text/plain")
+    # Covers the exception branch: doc gets FAILED + error_message + LiveDocumentFailedEvent.
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
+    await save_file(doc.storage_key, b"payload", "text/plain")
     await db_session.commit()
 
-    with patch("src.services.knowledge.get_qdrant_client") as mock_qdrant:
-        mock_client = MagicMock()
-        mock_client.get_collections = AsyncMock(side_effect=Exception("Qdrant connection error"))
-        mock_qdrant.return_value = mock_client
+    async def _boom(self, doc, file_data):
+        raise RuntimeError("yandex exploded")
 
+    monkeypatch.setattr(KnowledgeService, "process_document", _boom)
+
+    @asynccontextmanager
+    async def _scope():
+        yield db_session
+
+    with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
         result = await process_knowledge_document_task(str(doc.id), str(test_user.workspace_id))
 
     assert result["status"] == "error"
-    assert "Qdrant connection error" in result["message"]
-
+    assert "yandex exploded" in result["message"]
     await db_session.refresh(doc)
     assert doc.status == KnowledgeDocumentStatusEnum.FAILED
-    assert "Qdrant connection error" in doc.error_message
+    assert doc.error_message and "yandex exploded" in doc.error_message
 
 
-async def test_sync_knowledge_workspace_task_collection_missing(db_session, test_user, create_knowledge_document):
-    await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, chunk_count=2)
-    await db_session.commit()
-
-    with patch("src.taskiq.tasks.knowledge.KnowledgeService") as mock_service_class:
-        mock_service = MagicMock()
-        mock_service.qdrant.get_collection = AsyncMock(side_effect=Exception("Collection not found"))
-        mock_service.reindex_workspace_documents = AsyncMock(
-            return_value=KnowledgeReindexResult(
-                status=KnowledgeSyncStatusEnum.SUCCESS,
-                processed=1,
-                failed=0,
-                reason=KnowledgeSyncReasonEnum.COLLECTION_MISSING,
-            )
-        )
-        mock_service_class.return_value = mock_service
-
-        result = await sync_knowledge_workspace_task(str(test_user.workspace_id), "manual")
-
-    mock_service.reindex_workspace_documents.assert_awaited_once()
-    args, _ = mock_service.reindex_workspace_documents.call_args
-    assert args[1] == KnowledgeSyncReasonEnum.COLLECTION_MISSING
-    assert result["status"] == "success"
-
-
-async def test_sync_knowledge_workspace_task_collection_other_error(db_session, test_user, create_knowledge_document):
-    await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, chunk_count=1)
-    await db_session.commit()
-
-    with patch("src.taskiq.tasks.knowledge.KnowledgeService") as mock_service_class:
-        mock_service = MagicMock()
-        mock_service.qdrant.get_collection = AsyncMock(side_effect=Exception("Connection refused"))
-        mock_service_class.return_value = mock_service
-
-        result = await sync_knowledge_workspace_task(str(test_user.workspace_id), "manual")
-
-    assert result["status"] == KnowledgeSyncStatusEnum.ERROR.value
-    assert "Connection refused" in result["message"]
-
-
-async def test_process_knowledge_document_task_db_error_in_error_handler(
+async def test_attach_documents_to_assistant_task_links_each_doc(
     db_session,
-    test_user,
+    create_assistant,
     create_knowledge_document,
-    caplog,
 ):
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING, chunk_count=0)
-    await save_file(doc.storage_key, b"Test content", content_type="text/plain")
+    # Happy path: task iterates doc_ids and links each one. Counts success/fail.
+    assistant = await create_assistant()
+    doc1 = await create_knowledge_document(
+        status=KnowledgeDocumentStatusEnum.READY,
+        vector_store_file_id="file-fake-1",
+    )
+    doc2 = await create_knowledge_document(
+        status=KnowledgeDocumentStatusEnum.READY,
+        vector_store_file_id="file-fake-2",
+    )
     await db_session.commit()
-
-    doc_id = str(doc.id)
-    ws_id = str(test_user.workspace_id)
-
-    # Phase 1 uses the real db_context (loads doc successfully).
-    # Phase 2 fails due to Qdrant error, then the error-recovery Phase also fails.
-
-    real_db_context = db_context
-    call_count = 0
 
     @asynccontextmanager
-    async def mock_db_ctx():
-        nonlocal call_count
-        call_count += 1
-        if call_count <= 2:
-            # Phase 1 + 1c: use real db_context so doc loads successfully.
-            async with real_db_context() as session:
-                yield session
-        else:
-            # Error-recovery phase: simulate DB failure.
-            raise Exception("DB is down")
+    async def _scope():
+        yield db_session
 
-    with (
-        patch("src.services.knowledge.get_qdrant_client") as mock_qdrant,
-        patch("src.taskiq.tasks.knowledge.db_context", mock_db_ctx),
-    ):
-        # Make the main processing fail.
-        mock_client = MagicMock()
-        mock_client.get_collections = AsyncMock(side_effect=Exception("Qdrant connection error"))
-        mock_qdrant.return_value = mock_client
+    with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
+        result = await attach_documents_to_assistant_task(str(assistant.id), [str(doc1.id), str(doc2.id)])
 
-        result = await process_knowledge_document_task(doc_id, ws_id)
+    assert result == {"status": "success", "attached": 2, "failed": 0}
+    await db_session.refresh(assistant)
+    assert assistant.vector_store_id is not None
 
-    assert result["status"] == "error"
-    assert "Failed to update document status" in caplog.text
+
+async def test_attach_documents_to_assistant_task_returns_error_if_assistant_missing(db_session):
+    @asynccontextmanager
+    async def _scope():
+        yield db_session
+
+    with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
+        result = await attach_documents_to_assistant_task(str(uuid4()), [str(uuid4())])
+
+    assert result == {"status": "error", "message": "Assistant not found"}
+
+
+async def test_attach_documents_to_assistant_task_counts_failures_and_continues(
+    db_session,
+    create_assistant,
+    create_knowledge_document,
+    monkeypatch,
+):
+    # One doc raises during link, the other succeeds — counter reflects both.
+    assistant = await create_assistant()
+    doc_good = await create_knowledge_document(
+        status=KnowledgeDocumentStatusEnum.READY,
+        vector_store_file_id="file-fake-good",
+    )
+    doc_bad = await create_knowledge_document(
+        status=KnowledgeDocumentStatusEnum.READY,
+        vector_store_file_id="file-fake-bad",
+    )
+    await db_session.commit()
+
+    real_link = KnowledgeService.link_document_to_assistant
+
+    async def _selective_fail(self, assistant_arg, doc_arg):
+        if doc_arg.id == doc_bad.id:
+            raise RuntimeError("attach failed for bad doc")
+        await real_link(self, assistant_arg, doc_arg)
+
+    monkeypatch.setattr(KnowledgeService, "link_document_to_assistant", _selective_fail)
+
+    @asynccontextmanager
+    async def _scope():
+        yield db_session
+
+    with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
+        result = await attach_documents_to_assistant_task(str(assistant.id), [str(doc_good.id), str(doc_bad.id)])
+
+    assert result == {"status": "success", "attached": 1, "failed": 1}

@@ -3,12 +3,12 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callStatusLabel } from '$lib/i18n/lookups-dashboard';
+	import { callSentimentLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { cancelCall, hangupCall, listCalls, queueDialRequest } from '$lib/api/generated';
-	import type { CallResponse as Call, CallStatusEnum, CallDirectionEnum } from '$lib/api/generated';
+	import type { CallResponse as Call, CallStatusEnum, CallDirectionEnum, SentimentEnum } from '$lib/api/generated';
 	import { collectPaged } from '$lib/utils/paginate';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
@@ -34,7 +34,20 @@
 	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FilterBar } from '$lib/components/ui/filter-bar';
-	import { Download, Phone, CircleCheck, ChartColumn, Clock, CreditCard, Plus, Send, Inbox } from 'lucide-svelte';
+	import {
+		Download,
+		Phone,
+		CircleCheck,
+		ChartColumn,
+		Clock,
+		CreditCard,
+		Plus,
+		Send,
+		Inbox,
+		Smile,
+		Frown,
+		Meh
+	} from 'lucide-svelte';
 	import {
 		buildCsv,
 		downloadBlob,
@@ -54,6 +67,7 @@
 		getStatusBadgeVariant,
 		CallStatus,
 		CallDirection,
+		Sentiment,
 		SEARCH_DEBOUNCE_MS
 	} from '$lib/constants';
 	import { createResource } from '$lib/utils/resource.svelte';
@@ -95,9 +109,10 @@
 	let searchQuery = $state(page.url.searchParams.get('search') ?? '');
 	let statusFilter = $state<string>(page.url.searchParams.get('status') ?? 'all');
 	let directionFilter = $state<string>(page.url.searchParams.get('direction') ?? 'all');
+	let sentimentFilter = $state<string>(page.url.searchParams.get('sentiment') ?? 'all');
 
 	// Sorting state (client-side sort on current page)
-	type SortColumn = 'direction' | 'number' | 'date' | 'duration' | 'cost' | 'status';
+	type SortColumn = 'direction' | 'number' | 'date' | 'duration' | 'cost' | 'status' | 'sentiment';
 	let sortColumn = $state<SortColumn>('date');
 	let sortDirection = $state<SortDirection>('desc');
 
@@ -113,13 +128,16 @@
 	let phoneError = $state('');
 
 	// Check if any filter is active
-	const hasActiveFilters = $derived(searchQuery !== '' || statusFilter !== 'all' || directionFilter !== 'all');
+	const hasActiveFilters = $derived(
+		searchQuery !== '' || statusFilter !== 'all' || directionFilter !== 'all' || sentimentFilter !== 'all'
+	);
 
 	function buildFilterParams() {
 		return {
 			search: searchQuery || undefined,
 			status: statusFilter === 'all' ? undefined : (statusFilter as CallStatusEnum),
-			direction: directionFilter === 'all' ? undefined : (directionFilter as CallDirectionEnum)
+			direction: directionFilter === 'all' ? undefined : (directionFilter as CallDirectionEnum),
+			sentiment: sentimentFilter === 'all' ? undefined : (sentimentFilter as SentimentEnum)
 		};
 	}
 
@@ -131,6 +149,8 @@
 		else url.searchParams.delete('status');
 		if (directionFilter !== 'all') url.searchParams.set('direction', directionFilter);
 		else url.searchParams.delete('direction');
+		if (sentimentFilter !== 'all') url.searchParams.set('sentiment', sentimentFilter);
+		else url.searchParams.delete('sentiment');
 		url.searchParams.set('page', String(targetPage));
 		url.searchParams.set('page_size', String(pageSize));
 		return url.toString();
@@ -221,6 +241,16 @@
 				case 'status':
 					comparison = (STATUS_PRIORITY[a.status] || 99) - (STATUS_PRIORITY[b.status] || 99);
 					break;
+				case 'sentiment': {
+					// Order positive → neutral → negative; nulls last regardless of direction.
+					const rank = { positive: 0, neutral: 1, negative: 2 } as const;
+					const aRank = a.sentiment ? rank[a.sentiment] : Infinity;
+					const bRank = b.sentiment ? rank[b.sentiment] : Infinity;
+					if (aRank === Infinity && bRank !== Infinity) return 1;
+					if (bRank === Infinity && aRank !== Infinity) return -1;
+					comparison = aRank - bRank;
+					break;
+				}
 			}
 
 			return sortDirection === 'desc' ? -comparison : comparison;
@@ -239,6 +269,7 @@
 				m.csv_callednumber(),
 				m.csv_outgoingnumber(),
 				m.csv_status(),
+				m.csv_sentiment(),
 				m.csv_duration(),
 				m.csv_cost(),
 				m.csv_date()
@@ -248,6 +279,7 @@
 				call.called_number,
 				call.outgoing_number,
 				call.status,
+				call.sentiment ?? '',
 				call.duration?.toString() || '0',
 				call.billed_cost?.toFixed(2) || '0.00',
 				parseUTCDate(call.created_at).toISOString()
@@ -278,6 +310,7 @@
 		searchQuery = '';
 		statusFilter = 'all';
 		directionFilter = 'all';
+		sentimentFilter = 'all';
 		fetchFiltered();
 	}
 
@@ -477,6 +510,22 @@
 		>
 			{#snippet filters()}
 				<div class="w-full sm:w-40">
+					<Label for="direction" class="mb-2 block text-sm">{m.calls_table_direction()}</Label>
+					<Select
+						id="direction"
+						bind:value={directionFilter}
+						class="h-10"
+						onchange={handleFilterChange}
+						options={[
+							{ value: 'all', label: m.calls_filters_all() },
+							...[
+								{ value: CallDirection.INCOMING, label: m.calls_direction_incoming() },
+								{ value: CallDirection.OUTGOING, label: m.calls_direction_outgoing() }
+							].sort((a, b) => a.label.localeCompare(b.label))
+						]}
+					/>
+				</div>
+				<div class="w-full sm:w-40">
 					<Label for="status" class="mb-2 block text-sm">{m.calls_table_status()}</Label>
 					<Select
 						id="status"
@@ -497,17 +546,18 @@
 					/>
 				</div>
 				<div class="w-full sm:w-40">
-					<Label for="direction" class="mb-2 block text-sm">{m.calls_table_direction()}</Label>
+					<Label for="sentiment" class="mb-2 block text-sm">{m.calls_table_sentiment()}</Label>
 					<Select
-						id="direction"
-						bind:value={directionFilter}
+						id="sentiment"
+						bind:value={sentimentFilter}
 						class="h-10"
 						onchange={handleFilterChange}
 						options={[
 							{ value: 'all', label: m.calls_filters_all() },
 							...[
-								{ value: CallDirection.INCOMING, label: m.calls_direction_incoming() },
-								{ value: CallDirection.OUTGOING, label: m.calls_direction_outgoing() }
+								{ value: Sentiment.POSITIVE, label: m.calls_sentiment_positive() },
+								{ value: Sentiment.NEUTRAL, label: m.calls_sentiment_neutral() },
+								{ value: Sentiment.NEGATIVE, label: m.calls_sentiment_negative() }
 							].sort((a, b) => a.label.localeCompare(b.label))
 						]}
 					/>
@@ -581,7 +631,9 @@
 					{ column: 'cost', direction: 'desc', label: m.calls_details_cost() + ' ↓' },
 					{ column: 'cost', direction: 'asc', label: m.calls_details_cost() + ' ↑' },
 					{ column: 'status', direction: 'desc', label: m.calls_table_status() + ' ↓' },
-					{ column: 'status', direction: 'asc', label: m.calls_table_status() + ' ↑' }
+					{ column: 'status', direction: 'asc', label: m.calls_table_status() + ' ↑' },
+					{ column: 'sentiment', direction: 'asc', label: m.calls_table_sentiment() + ' ↑' },
+					{ column: 'sentiment', direction: 'desc', label: m.calls_table_sentiment() + ' ↓' }
 				]}
 				{sortColumn}
 				{sortDirection}
@@ -621,7 +673,27 @@
 										</div>
 										<p class="text-muted-foreground mt-1 text-xs">{formatDate(call.created_at)}</p>
 									</div>
-									<Badge variant={getStatusBadgeVariant(call.status)}>{callStatusLabel(call.status)}</Badge>
+									<div class="flex flex-col items-end gap-1">
+										<Badge variant={getStatusBadgeVariant(call.status)}>{callStatusLabel(call.status)}</Badge>
+										{#if call.sentiment}
+											<Badge
+												variant={call.sentiment === Sentiment.POSITIVE
+													? 'success'
+													: call.sentiment === Sentiment.NEGATIVE
+														? 'error'
+														: 'secondary'}
+											>
+												{#if call.sentiment === Sentiment.POSITIVE}
+													<Smile class="mr-1 h-3 w-3" />
+												{:else if call.sentiment === Sentiment.NEGATIVE}
+													<Frown class="mr-1 h-3 w-3" />
+												{:else}
+													<Meh class="mr-1 h-3 w-3" />
+												{/if}
+												{callSentimentLabel(call.sentiment)}
+											</Badge>
+										{/if}
+									</div>
 								</div>
 							</CardContent>
 						</Card>
@@ -668,6 +740,13 @@
 							<SortableTableHead
 								column="status"
 								label={m.calls_table_status()}
+								{sortColumn}
+								{sortDirection}
+								ontoggle={handleSort}
+							/>
+							<SortableTableHead
+								column="sentiment"
+								label={m.calls_table_sentiment()}
 								{sortColumn}
 								{sortDirection}
 								ontoggle={handleSort}
@@ -725,6 +804,28 @@
 								<TableCell>{call.billed_cost ? formatCostMinor(call.billed_cost, call.currency) : '-'}</TableCell>
 								<TableCell>
 									<Badge variant={getStatusBadgeVariant(call.status)}>{callStatusLabel(call.status)}</Badge>
+								</TableCell>
+								<TableCell>
+									{#if call.sentiment}
+										<Badge
+											variant={call.sentiment === Sentiment.POSITIVE
+												? 'success'
+												: call.sentiment === Sentiment.NEGATIVE
+													? 'error'
+													: 'secondary'}
+										>
+											{#if call.sentiment === Sentiment.POSITIVE}
+												<Smile class="mr-1 h-3 w-3" />
+											{:else if call.sentiment === Sentiment.NEGATIVE}
+												<Frown class="mr-1 h-3 w-3" />
+											{:else}
+												<Meh class="mr-1 h-3 w-3" />
+											{/if}
+											{callSentimentLabel(call.sentiment)}
+										</Badge>
+									{:else}
+										<span class="text-muted-foreground text-sm">—</span>
+									{/if}
 								</TableCell>
 								<TableCell>
 									<span class="text-muted-foreground text-sm">{formatDate(call.created_at)}</span>

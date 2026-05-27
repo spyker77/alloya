@@ -55,7 +55,7 @@
 
 	// Mirror the backend upload limits — enforced inline so we fail before the round-trip.
 	const MAX_UPLOAD_FILES = 20;
-	const MAX_FILE_SIZE = 20 * 1024 * 1024;
+	const MAX_FILE_SIZE = 128 * 1024 * 1024; // Yandex Vector Store per-file max.
 
 	type Tab = 'documents' | 'websites';
 	let activeTab = $state<Tab>((page.url.searchParams.get('tab') as Tab) || 'documents');
@@ -457,7 +457,7 @@
 
 <DashboardPageMeta title={m.knowledge_title()} />
 
-<div class="space-y-8">
+<div class="space-y-6">
 	<div>
 		<h1 class="text-3xl font-bold tracking-tight text-balance">{m.knowledge_title()}</h1>
 		<p class="text-muted-foreground text-pretty">{m.knowledge_description()}</p>
@@ -489,7 +489,7 @@
 			<CardContent>
 				<!-- Upload Zone -->
 				<FileDropZone
-					accept=".pdf,.docx,.txt,.md"
+					accept=".pdf,.docx,.xlsx,.txt,.md"
 					multiple
 					size="lg"
 					label={m.knowledge_dropfileshere()}
@@ -498,7 +498,7 @@
 					maxFiles={MAX_UPLOAD_FILES}
 					maxFilesText={m.common_max_files_exceeded({ max: MAX_UPLOAD_FILES })}
 					maxSize={MAX_FILE_SIZE}
-					maxSizeText={m.common_file_too_large({ maxMb: 20 })}
+					maxSizeText={m.common_file_too_large({ maxMb: 128 })}
 					loading={uploadAction.isLoading}
 					loadingText={m.knowledge_uploading()}
 					onupload={handleFileUpload}

@@ -38,7 +38,7 @@
 		{/if}
 		<div>
 			<div class="flex items-center gap-3">
-				<h1 class="text-3xl font-bold tracking-tight">{title}</h1>
+				<h1 class="text-3xl font-bold tracking-tight text-balance">{title}</h1>
 				{#if titleExtra}
 					{@render titleExtra()}
 				{/if}
@@ -46,7 +46,7 @@
 			{#if descriptionExtra}
 				{@render descriptionExtra()}
 			{:else if description}
-				<p class="text-muted-foreground">{description}</p>
+				<p class="text-muted-foreground text-pretty">{description}</p>
 			{/if}
 		</div>
 	</div>

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
-from src.ai.models import get_realtime_pricing
+from src.ai.models import Unit
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.messages import MessageInput
 
@@ -189,24 +189,40 @@ class TokenUsage:
     cached_input_audio: int = 0
     output_text: int = 0
     output_audio: int = 0
+    input_audio_seconds: float = 0.0
+    output_audio_seconds: float = 0.0
 
-    def update_from_openai(self, usage: dict) -> None:
+    def add_input_audio(self, num_bytes: int, sample_rate: int) -> None:
+        self.input_audio_seconds += num_bytes / (sample_rate * 2)  # PCM16 → 2 bytes/sample
+
+    def add_output_audio(self, num_bytes: int, sample_rate: int) -> None:
+        self.output_audio_seconds += num_bytes / (sample_rate * 2)
+
+    def update_from_openai(self, usage: dict, cached_inclusive: bool = True) -> None:
+        # OpenAI includes cached in input counts; Yandex reports them exclusive. Normalize to inclusive.
         if not usage:
             return
         input_details = usage.get("input_token_details", {})
         output_details = usage.get("output_token_details", {})
         cached_details = input_details.get("cached_tokens_details", {})
 
-        self.input_text += int(input_details.get("text_tokens", 0))
-        self.input_audio += int(input_details.get("audio_tokens", 0))
-        self.cached_input_text += int(cached_details.get("text_tokens", 0))
-        self.cached_input_audio += int(cached_details.get("audio_tokens", 0))
+        text = int(input_details.get("text_tokens", 0))
+        audio = int(input_details.get("audio_tokens", 0))
+        cached_text = int(cached_details.get("text_tokens", 0))
+        cached_audio = int(cached_details.get("audio_tokens", 0))
+        if not cached_inclusive:
+            text += cached_text
+            audio += cached_audio
+
+        self.input_text += text
+        self.input_audio += audio
+        self.cached_input_text += cached_text
+        self.cached_input_audio += cached_audio
         self.output_text += int(output_details.get("text_tokens", 0))
         self.output_audio += int(output_details.get("audio_tokens", 0))
 
     def update_from_gemini(self, usage: dict) -> None:
-        # Gemini sends usageMetadata per audio chunk, not per turn, and does not
-        # report cached tokens separately.
+        # Gemini emits usageMetadata per chunk; no separate cached counts.
         if not usage:
             return
         for detail in usage.get("responseTokensDetails", []):
@@ -222,31 +238,15 @@ class TokenUsage:
             else:
                 self.input_text += count
 
-    def calculate_cost(self, model_name: str) -> tuple[float, float, float]:
-        pricing = get_realtime_pricing(model_name)
-        non_cached_text = self.input_text - self.cached_input_text
-        non_cached_audio = self.input_audio - self.cached_input_audio
-
-        price_text_usd = (
-            (non_cached_text * pricing.INPUT_TEXT_PER_M)
-            + (self.cached_input_text * pricing.CACHED_INPUT_TEXT_PER_M)
-            + (self.output_text * pricing.OUTPUT_TEXT_PER_M)
-        ) / 1_000_000.0
-
-        price_audio_usd = (
-            (non_cached_audio * pricing.INPUT_AUDIO_PER_M)
-            + (self.cached_input_audio * pricing.CACHED_INPUT_AUDIO_PER_M)
-            + (self.output_audio * pricing.OUTPUT_AUDIO_PER_M)
-        ) / 1_000_000.0
-
-        return price_text_usd, price_audio_usd, price_text_usd + price_audio_usd
-
-    def to_dict(self) -> dict:
+    def to_units(self) -> dict[Unit, float]:
+        # Emit both audio tokens and seconds; rate book prices whichever it bills (no double-count).
         return {
-            "input_text": self.input_text,
-            "input_audio": self.input_audio,
-            "cached_input_text": self.cached_input_text,
-            "cached_input_audio": self.cached_input_audio,
-            "output_text": self.output_text,
-            "output_audio": self.output_audio,
+            Unit.INPUT_TEXT_TOKEN: max(0, self.input_text - self.cached_input_text),
+            Unit.CACHED_INPUT_TEXT_TOKEN: self.cached_input_text,
+            Unit.OUTPUT_TEXT_TOKEN: self.output_text,
+            Unit.INPUT_AUDIO_TOKEN: max(0, self.input_audio - self.cached_input_audio),
+            Unit.CACHED_INPUT_AUDIO_TOKEN: self.cached_input_audio,
+            Unit.OUTPUT_AUDIO_TOKEN: self.output_audio,
+            Unit.INPUT_AUDIO_SECOND: round(self.input_audio_seconds, 2),
+            Unit.OUTPUT_AUDIO_SECOND: round(self.output_audio_seconds, 2),
         }

@@ -239,7 +239,7 @@ async def test_refresh_website_page_task_unchanged_content(
     source = await create_website_source()
     content = "This is enough content to pass the minimum word count filter for testing purposes in the crawler."
 
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, chunk_count=5)
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY)
 
     content_hash = hashlib.sha256(WebsiteCrawlerService._normalize_markdown(content).encode()).hexdigest()
     page = await create_website_page(
@@ -270,7 +270,7 @@ async def test_refresh_website_page_task_success_reprocesses(
     mock_firecrawl_client,
 ):
     source = await create_website_source()
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, chunk_count=5)
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY)
     await save_file(doc.storage_key, b"old content", content_type="text/markdown")
     page = await create_website_page(source, knowledge_document_id=doc.id, content_hash="old-hash")
 
@@ -326,7 +326,7 @@ async def test_refresh_website_page_task_exception_updates_status(
     mock_firecrawl_client,
 ):
     source = await create_website_source()
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, chunk_count=1)
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY)
     page = await create_website_page(source, knowledge_document_id=doc.id)
 
     mock_firecrawl_client.scrape = AsyncMock(side_effect=Exception("Network error"))

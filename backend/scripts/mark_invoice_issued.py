@@ -1,24 +1,5 @@
-"""Mark a wire-transfer invoice as issued and transition the profile.
-
-Run this after the operator has generated the invoice in T-Bank Бизнес and
-emailed it to the customer, but *before* the wire transfer has actually
-landed. It moves the profile from ``invoice_requested`` (or ``draft``, if
-the operator bypassed the in-app request) to ``invoiced``, and records
-the invoice number so the customer can reference it in their bank UI.
-
-The actual subscription activation happens separately, in
-``activate_wire_payment.py``, once the payment arrives on the bank statement.
-
-Typical usage:
-
-    docker compose exec backend python -m scripts.mark_invoice_issued \\
-        --workspace-id daae0034-858c-425c-8751-21a08e7d532b \\
-        --invoice-number TB-2026-000123
-
-Idempotent: running twice with the same invoice number is a no-op. Running
-with a different invoice number on an already-invoiced profile refuses to
-overwrite unless ``--force`` is passed.
-"""
+# Mark a wire-transfer invoice as issued; activation happens in activate_wire_payment.py.
+# Usage: docker compose exec backend python -m scripts.mark_invoice_issued --workspace-id <uuid> --invoice-number <ref>
 
 import argparse
 import asyncio
@@ -40,7 +21,7 @@ logger = logging.getLogger("mark_invoice_issued")
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser()
     parser.add_argument("--workspace-id", required=True, type=UUID, help="Target workspace UUID")
     parser.add_argument(
         "--invoice-number",
@@ -72,14 +53,12 @@ async def _run(args: argparse.Namespace) -> int:
             )
             return 2
 
-        # Idempotency: same invoice number on the same profile is a no-op.
         if profile.status == LegalEntityProfileStatusEnum.INVOICED and profile.invoice_number == args.invoice_number:
             logger.info(
                 f"Profile for workspace {args.workspace_id} is already marked invoiced with this reference ({args.invoice_number}) — no-op.",
             )
             return 0
 
-        # Prevent silently clobbering a different invoice number.
         if (
             profile.status == LegalEntityProfileStatusEnum.INVOICED
             and profile.invoice_number
@@ -91,7 +70,6 @@ async def _run(args: argparse.Namespace) -> int:
             )
             return 3
 
-        # Don't regress past ``invoiced``.
         if profile.status == LegalEntityProfileStatusEnum.PAID:
             logger.error(
                 f"Profile for workspace {args.workspace_id} is already PAID — marking it as invoiced again would regress the state machine.",
@@ -110,8 +88,6 @@ async def _run(args: argparse.Namespace) -> int:
         profile.invoice_number = args.invoice_number
         profile.invoiced_at = utcnow()
 
-        # Resolve workspace name for the customer-facing email before commit
-        # so a missing workspace fails fast (shouldn't happen — FK guarantees it).
         workspace = (await db.execute(select(Workspace).where(Workspace.id == args.workspace_id))).scalar_one_or_none()
         workspace_name = workspace.name if workspace else str(args.workspace_id)
         contact_email = profile.contact_email
@@ -123,8 +99,7 @@ async def _run(args: argparse.Namespace) -> int:
             f"Marked invoice issued for workspace {args.workspace_id} (invoice_number={args.invoice_number})",
         )
 
-    # Notify the customer out-of-band (fire-and-forget — don't let a flaky
-    # SMTP server roll back the state transition we already committed).
+    # Notify out-of-band — don't roll back the committed state on SMTP failure.
     try:
         sent = await send_invoice_issued_email(
             to_email=contact_email,

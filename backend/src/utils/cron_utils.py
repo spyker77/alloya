@@ -5,14 +5,6 @@ from croniter import croniter
 from pydantic import AfterValidator
 
 
-def is_valid_cron(cron_expression: str | None) -> bool:
-    if not cron_expression:
-        return False
-    if len(cron_expression.strip().split()) != 5:
-        return False
-    return croniter.is_valid(cron_expression)
-
-
 def validate_cron(v: str | None) -> str | None:
     if v is None:
         return None

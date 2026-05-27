@@ -43,7 +43,7 @@ async def create_assistant(
     assistant_service: AssistantSvc,
 ) -> AssistantResponse:
     """Создаёт нового ассистента в рабочем пространстве. Имя должно быть уникальным в пределах рабочего пространства."""
-    if await assistant_service.check_name_exists(data.name, ws.workspace_id):
+    if await assistant_service.check_name_exists(data.name, ws.workspace_id, exclude_assistant_id=None):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Ассистент с именем «{data.name}» уже существует",

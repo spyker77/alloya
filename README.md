@@ -1,12 +1,12 @@
 # Alloya
 
-AI-powered voice assistant platform using **Twilio Media Streams**, **Voximplant**, and the **OpenAI Realtime API**.
+AI-powered voice assistant platform using **Twilio Media Streams**, **Voximplant**, and the **Yandex AI Studio Realtime API**.
 
 ## Features
 
 - **Multi-user auth** - Register/login with JWT, workspace invites
 - **AI Assistants** - Configure prompts, voice, language, temperature, voicemail detection
-- **Knowledge Base** - Upload documents (PDF, text, markdown) for RAG-powered responses during calls
+- **Knowledge Base** - Upload documents (PDF, DOCX, text, markdown); Yandex AI Studio Vector Store + native file_search retrieval during calls
 - **Call management** - Outbound queue, history, transcripts with timestamps, recordings, cost tracking
 - **Campaigns** - Outbound call campaigns with scheduling and batch dialing
 - **Playground** - Test assistant configurations with simulated calls
@@ -39,7 +39,7 @@ Users are organized into **workspaces** with role-based access:
 
    ```bash
    cp .env.example .env
-   $EDITOR .env    # paste real keys: OPENAI_API_KEY, YANDEX_API_KEY, TWILIO_*, SECRET_KEY, …
+   $EDITOR .env    # paste real keys: YANDEX_API_KEY, YANDEX_FOLDER_ID, SECRET_KEY, …
    ```
 
    `.env` is gitignored. Compose reads it via `env_file: .env` on every service.
@@ -57,7 +57,6 @@ Users are organized into **workspaces** with role-based access:
    - App: <http://localhost>
    - API docs: <http://localhost/docs>
    - MinIO console: <http://localhost:9001> (minioadmin/minioadmin)
-   - Qdrant dashboard: <http://localhost:6333/dashboard>
 
 **Demo login:** `demo@alloya.ru` / `DemoPass0+` (after `make seed`)
 
@@ -110,10 +109,10 @@ make all        # Lint + test everything CI runs
 - **Backend:** FastAPI + SQLAlchemy 2.x (async) + PostgreSQL
 - **Frontend:** SvelteKit 5 + Svelte 5 (runes) + TypeScript + Tailwind CSS v4
 - **UI:** bits-ui v2, lucide-svelte, svelte-sonner
-- **AI Analysis:** OpenAI + PydanticAI agents for sentiment, mood curve, and outcome classification
-- **Voice:** Twilio Media Streams / Voximplant + OpenAI Realtime API
-- **Storage:** MinIO (S3-compatible) for recordings
-- **Vector Search:** Qdrant for knowledge base RAG
+- **AI Analysis:** Yandex AI Studio + PydanticAI agents for sentiment, mood curve, and outcome classification
+- **Voice:** Voximplant + Yandex AI Studio Realtime API
+- **Storage:** MinIO (S3-compatible) for recordings + uploaded knowledge files
+- **Knowledge:** Yandex AI Studio Vector Store + native file_search tool
 - **Messaging:** Valkey pub/sub for live updates
 - **Auth:** JWT + Argon2
 - **Deployment:** Docker + Caddy (reverse proxy), K8s-ready
@@ -121,7 +120,7 @@ make all        # Lint + test everything CI runs
 ## Structure
 
 ```bash
-backend/     FastAPI + SQLAlchemy + Twilio + OpenAI
+backend/     FastAPI + SQLAlchemy + Yandex AI Studio
 frontend/    SvelteKit + Tailwind
 deploy/      Active prod deploy (single-server Docker Compose + Caddy)
 helm/        Kubernetes chart (ready for cloud; see helm/README.md)
@@ -325,7 +324,7 @@ literal.** The six base env vars define a deployment's identity:
 
 ```bash
 REGION=RU                              # CountryCodeEnum: RU|BY|KZ
-PUBLIC_BASE_URL=https://alloya.ru      # → /privacy, /terms, OpenRouter Referer
+PUBLIC_BASE_URL=https://alloya.ru      # → /privacy, /terms, canonical links
 EMAIL_DOMAIN=alloya.ru                 # → hello@, support@, demo@, billing@
 LEGAL_ENTITY_NAME=ООО «Аллоя»          # → email footers, JSON-LD, dashboard
 LEGAL_ENTITY_NAME_LATIN=OOO Alloya     # → ffmpeg recording metadata
@@ -415,8 +414,8 @@ atomic.
 
 When to revisit: a bounded context with truly disjoint data and a real
 independent-deploy or independent-scale need. Most likely candidate is the
-live call orchestration layer (Voximplant scenario + OpenAI Realtime WS
-loop) — stateful, scales differently, fails independently. Phone management
+live call orchestration layer (Voximplant scenario + Yandex AI Studio
+Realtime WS loop) — stateful, scales differently, fails independently. Phone management
 and billing stay together regardless.
 
 ## License

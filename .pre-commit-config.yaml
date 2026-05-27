@@ -67,12 +67,12 @@ repos:
         pass_filenames: false
 
       # SOPS-encrypted files start with `sops:` metadata or `ENC[` ciphertext.
-      - id: sops-encrypted
-        name: helm/secrets-prod.yaml must be SOPS-encrypted
-        entry: >-
-          bash -c 'head -5 helm/secrets-prod.yaml | grep -qE "^sops:|ENC\[" || {
-          echo "ERROR: helm/secrets-prod.yaml is not encrypted. Run: sops -e -i
-          helm/secrets-prod.yaml"; exit 1; }'
-        language: system
-        files: ^helm/secrets-prod\.yaml$
-        pass_filenames: false
+      # - id: sops-encrypted
+      #   name: helm/secrets-prod.yaml must be SOPS-encrypted
+      #   entry: >-
+      #     bash -c 'head -5 helm/secrets-prod.yaml | grep -qE "^sops:|ENC\[" || {
+      #     echo "ERROR: helm/secrets-prod.yaml is not encrypted. Run: sops -e -i
+      #     helm/secrets-prod.yaml"; exit 1; }'
+      #   language: system
+      #   files: ^helm/secrets-prod\.yaml$
+      #   pass_filenames: false

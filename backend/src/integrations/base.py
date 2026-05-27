@@ -1,19 +1,17 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 from src.ai.tool_definitions import ToolDefinition
-from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
-
-FieldKind = Literal["text", "secret", "url"]
+from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 
 
 @dataclass(frozen=True)
 class AuthField:
     key: str
     label_i18n_key: str
-    kind: FieldKind = "text"
+    kind: IntegrationAuthFieldKindEnum = IntegrationAuthFieldKindEnum.TEXT
     placeholder: str = ""
     help_i18n_key: str | None = None
     required: bool = True

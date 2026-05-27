@@ -4,71 +4,95 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
+from src.ai.models import Unit, price_usage
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.models.cost_event import CostEvent
 from src.services.cost_tracking import USD_TO_RUB, CostService
 from src.utils.time_utils import utcnow
 
-# A model known to exist in MODEL_REGISTRY with non-zero input/output pricing.
-# Using the chat-model entries so ``compute_chat_cost`` returns a real number.
 _CHAT_MODEL = "gpt-4o"  # input=2.50 USD/M, output=10.00 USD/M
+_REALTIME_MODEL = "gpt-realtime-1.5"  # OpenAI realtime (audio billed per token)
+_YANDEX_REALTIME = "speech-realtime-250923"  # Yandex realtime (audio billed per second)
 
-# A realtime model used only as an opaque tag in detail — no pricing lookup.
-_REALTIME_MODEL = "gpt-realtime-1.5"
 
-
-async def test_record_realtime_tokens_writes_cost_event(create_call, test_user, db_session):
+async def test_record_cost_realtime_token_billed(create_call, test_user, db_session):
+    # OpenAI realtime: audio billed per token. Raw units are stored for re-pricing.
     call = await create_call()
     await db_session.commit()
 
-    cost_details = {
-        "price_total_usd": 0.042,
-        "price_text_usd": 0.010,
-        "price_audio_usd": 0.032,
-        "tokens": {"input_text": 100, "input_audio": 500, "output_text": 50, "output_audio": 200},
+    units = {
+        Unit.INPUT_TEXT_TOKEN: 100,
+        Unit.OUTPUT_TEXT_TOKEN: 50,
+        Unit.INPUT_AUDIO_TOKEN: 500,
+        Unit.OUTPUT_AUDIO_TOKEN: 200,
     }
-    await CostService.record_realtime_tokens(test_user.workspace_id, call.id, cost_details, _REALTIME_MODEL)
+    expected_usd = price_usage(_REALTIME_MODEL, units)
+    await CostService.record_cost(
+        test_user.workspace_id, call.id, CostCategoryEnum.REALTIME_TOKENS, _REALTIME_MODEL, units
+    )
 
     result = await db_session.execute(
         select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.REALTIME_TOKENS)
     )
     event = result.scalar_one()
-    assert event.amount_minor == round(0.042 * USD_TO_RUB * 100)
+    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
     assert event.source == _REALTIME_MODEL
-    assert event.detail["tokens"] == cost_details["tokens"]
-    assert event.detail["provider_cost_usd"] == pytest.approx(0.042)
+    assert event.detail["usage"]["input_text_token"] == 100
+    assert event.detail["usage"]["output_audio_token"] == 200
+    assert event.detail["provider_cost_usd"] == pytest.approx(expected_usd)
     assert event.detail["usd_to_rub"] == USD_TO_RUB
 
 
-async def test_record_realtime_tokens_skips_when_zero_cost(create_call, test_user, db_session, caplog):
+async def test_record_cost_yandex_realtime_additive(create_call, test_user, db_session):
+    # Yandex realtime: same path, but priced as text tokens + audio SECONDS (additive).
     call = await create_call()
     await db_session.commit()
 
-    cost_details = {
-        "price_total_usd": 0.0,
-        "tokens": {"input_text": 10, "input_audio": 0, "output_text": 5, "output_audio": 0},
-    }
-    with caplog.at_level("WARNING"):
-        await CostService.record_realtime_tokens(test_user.workspace_id, call.id, cost_details, _REALTIME_MODEL)
+    units = {Unit.OUTPUT_TEXT_TOKEN: 1_000, Unit.INPUT_AUDIO_SECOND: 10.0, Unit.OUTPUT_AUDIO_SECOND: 4.0}
+    expected_usd = price_usage(_YANDEX_REALTIME, units)
+    await CostService.record_cost(
+        test_user.workspace_id, call.id, CostCategoryEnum.REALTIME_TOKENS, _YANDEX_REALTIME, units
+    )
 
-    result = await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))
-    assert result.scalar_one_or_none() is None
-    assert any("Zero cost" in r.message and _REALTIME_MODEL in r.message for r in caplog.records)
+    result = await db_session.execute(
+        select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.REALTIME_TOKENS)
+    )
+    event = result.scalar_one()
+    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    assert event.source == _YANDEX_REALTIME
+    assert event.detail["usage"]["input_audio_second"] == 10.0
+    assert event.detail["usage"]["output_text_token"] == 1_000
+    # Token component is real, not dropped.
+    assert event.detail["provider_cost_usd"] > price_usage(_YANDEX_REALTIME, {Unit.INPUT_AUDIO_SECOND: 10.0})
 
 
-async def test_record_realtime_tokens_swallows_missing_key(create_call, test_user, db_session, caplog):
+@pytest.mark.parametrize(
+    "model,units,expected_log",
+    [
+        # All-zero usage → silent skip (no event, no warning).
+        (_REALTIME_MODEL, {Unit.INPUT_TEXT_TOKEN: 0, Unit.OUTPUT_TEXT_TOKEN: 0}, None),
+        # Positive usage the model doesn't price (audio-seconds on an OpenAI model) → warn.
+        (_REALTIME_MODEL, {Unit.INPUT_AUDIO_SECOND: 30.0}, "Zero cost"),
+        # Unknown model → price_usage raises KeyError, swallowed and logged.
+        ("model-does-not-exist", {Unit.OUTPUT_TEXT_TOKEN: 100}, "Failed to record"),
+    ],
+)
+async def test_record_cost_writes_no_event(model, units, expected_log, create_call, test_user, db_session, caplog):
     call = await create_call()
     await db_session.commit()
 
-    bad_details = {"tokens": {"input_text": 1, "input_audio": 0, "output_text": 0, "output_audio": 0}}
     with caplog.at_level("WARNING"):
-        await CostService.record_realtime_tokens(test_user.workspace_id, call.id, bad_details, _REALTIME_MODEL)
+        await CostService.record_cost(test_user.workspace_id, call.id, CostCategoryEnum.REALTIME_TOKENS, model, units)
 
     result = await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))
     assert result.scalar_one_or_none() is None
-    assert any("Failed to record realtime token cost" in r.message for r in caplog.records)
+    warned = [r.message for r in caplog.records if "Zero cost" in r.message or "Failed to record" in r.message]
+    if expected_log is None:
+        assert not warned
+    else:
+        assert any(expected_log in m for m in warned)
 
 
 @pytest.mark.parametrize(
@@ -102,8 +126,8 @@ async def test_record_chat_completion_writes_per_category(category, create_call,
     event = result.scalar_one()
     assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
     assert event.source == _CHAT_MODEL
-    assert event.detail["input_tokens"] == 1_000
-    assert event.detail["output_tokens"] == 500
+    assert event.detail["usage"]["input_text_token"] == 1_000
+    assert event.detail["usage"]["output_text_token"] == 500
 
 
 async def test_record_chat_completion_merges_extra_detail(create_call, test_user, db_session):
@@ -124,7 +148,7 @@ async def test_record_chat_completion_merges_extra_detail(create_call, test_user
     event = result.scalar_one()
     assert event.detail["reflection_kind"] == "guideline"
     assert event.detail["iteration"] == 2
-    assert event.detail["input_tokens"] == 100  # base fields preserved
+    assert event.detail["usage"]["input_text_token"] == 100  # base fields preserved
 
 
 async def test_record_chat_completion_swallows_unknown_model(create_call, test_user, db_session, caplog):
@@ -147,31 +171,27 @@ async def test_record_chat_completion_swallows_unknown_model(create_call, test_u
 
 
 @pytest.mark.parametrize(
-    "method_name,category,has_call",
+    "category,has_call",
     [
-        ("record_telephony", CostCategoryEnum.TELEPHONY_VOICE, True),
-        ("record_telephony", CostCategoryEnum.TELEPHONY_SMS, True),
-        ("record_knowledge_cost", CostCategoryEnum.WEBSITE_CRAWL, False),
-        ("record_knowledge_cost", CostCategoryEnum.DOCUMENT_EXTRACTION, False),
-        ("record_knowledge_cost", CostCategoryEnum.EMBEDDING, False),
+        (CostCategoryEnum.TELEPHONY_VOICE, True),
+        (CostCategoryEnum.TELEPHONY_SMS, True),
+        (CostCategoryEnum.WEBSITE_CRAWL, False),
+        (CostCategoryEnum.EMBEDDING, False),
     ],
 )
-async def test_record_amount_converts_usd_to_rub(method_name, category, has_call, create_call, test_user, db_session):
+async def test_record_external_usd_converts_to_rub(category, has_call, create_call, test_user, db_session):
     call = await create_call() if has_call else None
     await db_session.commit()
 
     amount_usd = 0.123
-    method = getattr(CostService, method_name)
-    kwargs = {
-        "workspace_id": test_user.workspace_id,
-        "category": category,
-        "provider": "test-provider",
-        "amount": amount_usd,
-        "detail": {"trace": "x"},
-    }
-    if has_call:
-        kwargs["call_id"] = call.id
-    await method(**kwargs)
+    await CostService.record_external_usd(
+        workspace_id=test_user.workspace_id,
+        category=category,
+        source="test-provider",
+        amount_usd=amount_usd,
+        call_id=call.id if has_call else None,
+        detail={"trace": "x"},
+    )
 
     result = await db_session.execute(
         select(CostEvent).where(CostEvent.workspace_id == test_user.workspace_id, CostEvent.category == category)
@@ -181,21 +201,21 @@ async def test_record_amount_converts_usd_to_rub(method_name, category, has_call
     assert event.source == "test-provider"
     assert event.detail["trace"] == "x"
     assert event.detail["provider_cost_usd"] == pytest.approx(amount_usd)
-    # Knowledge costs are workspace-scoped and must not reference a call.
+    # Workspace-scoped (no call) when has_call=False.
     assert (event.call_id is None) is (not has_call)
 
 
 @pytest.mark.parametrize("amount", [0.0, -0.5])
-async def test_record_telephony_skips_non_positive(amount, create_call, test_user, db_session):
+async def test_record_external_usd_skips_non_positive(amount, create_call, test_user, db_session):
     call = await create_call()
     await db_session.commit()
 
-    await CostService.record_telephony(
+    await CostService.record_external_usd(
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
-        provider="twilio",
-        amount=amount,
+        source="twilio",
+        amount_usd=amount,
     )
 
     result = await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))
@@ -203,12 +223,12 @@ async def test_record_telephony_skips_non_positive(amount, create_call, test_use
 
 
 @pytest.mark.parametrize("amount", [0.0, -0.01])
-async def test_record_knowledge_cost_skips_non_positive(amount, test_user, db_session):
-    await CostService.record_knowledge_cost(
+async def test_record_external_usd_workspace_scope_skips_non_positive(amount, test_user, db_session):
+    await CostService.record_external_usd(
         workspace_id=test_user.workspace_id,
         category=CostCategoryEnum.EMBEDDING,
-        provider="openai",
-        amount=amount,
+        source="openai",
+        amount_usd=amount,
     )
 
     result = await db_session.execute(select(CostEvent).where(CostEvent.workspace_id == test_user.workspace_id))
@@ -216,28 +236,29 @@ async def test_record_knowledge_cost_skips_non_positive(amount, test_user, db_se
 
 
 async def test_aggregate_workspace_costs_groups_by_category(create_call, test_user, db_session):
-    call = await create_call()
+    call_a = await create_call()
+    call_b = await create_call()
     await db_session.commit()
 
-    await CostService.record_telephony(
+    await CostService.record_external_usd(
         workspace_id=test_user.workspace_id,
-        call_id=call.id,
+        call_id=call_a.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
-        provider="twilio",
-        amount=0.10,
+        source="twilio",
+        amount_usd=0.10,
     )
-    await CostService.record_telephony(
+    await CostService.record_external_usd(
         workspace_id=test_user.workspace_id,
-        call_id=call.id,
+        call_id=call_b.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
-        provider="twilio",
-        amount=0.20,
+        source="twilio",
+        amount_usd=0.20,
     )
-    await CostService.record_knowledge_cost(
+    await CostService.record_external_usd(
         workspace_id=test_user.workspace_id,
         category=CostCategoryEnum.EMBEDDING,
-        provider="openai",
-        amount=0.05,
+        source="openai",
+        amount_usd=0.05,
     )
 
     agg = await CostService.aggregate_workspace_costs(test_user.workspace_id)
@@ -249,13 +270,69 @@ async def test_aggregate_workspace_costs_groups_by_category(create_call, test_us
     assert agg[CostCategoryEnum.EMBEDDING.value] == round(0.05 * USD_TO_RUB * 100)
 
 
-async def test_aggregate_workspace_costs_respects_period_bounds(create_call, test_user, db_session):
+async def test_record_external_usd_dedups_voice_on_unique_violation(create_call, test_user, db_session, caplog):
     call = await create_call()
+    await db_session.commit()
+
+    await CostService.record_external_usd(
+        workspace_id=test_user.workspace_id,
+        call_id=call.id,
+        category=CostCategoryEnum.TELEPHONY_VOICE,
+        source="twilio",
+        amount_usd=0.10,
+        detail={"call_sid": "CA1"},
+    )
+    with caplog.at_level("INFO", logger="src.services.cost_tracking"):
+        # MUST NOT RAISE — IntegrityError is caught.
+        await CostService.record_external_usd(
+            workspace_id=test_user.workspace_id,
+            call_id=call.id,
+            category=CostCategoryEnum.TELEPHONY_VOICE,
+            source="twilio",
+            amount_usd=0.10,
+            detail={"call_sid": "CA1"},
+        )
+
+    assert any("Skipping duplicate telephony_voice" in r.message for r in caplog.records)
+
+
+async def test_record_external_usd_dedups_sms_per_message_sid(create_call, test_user, db_session, caplog):
+    # SMS unique key includes detail->>'message_sid' — duplicate sid on same call must be silently
+    # rejected and logged at INFO.
+    call = await create_call()
+    await db_session.commit()
+
+    await CostService.record_external_usd(
+        workspace_id=test_user.workspace_id,
+        call_id=call.id,
+        category=CostCategoryEnum.TELEPHONY_SMS,
+        source="twilio",
+        amount_usd=0.01,
+        detail={"message_sid": "SM_a"},
+    )
+    with caplog.at_level("INFO", logger="src.services.cost_tracking"):
+        # Duplicate of SM_a — should be silently dedup'd, no raise.
+        await CostService.record_external_usd(
+            workspace_id=test_user.workspace_id,
+            call_id=call.id,
+            category=CostCategoryEnum.TELEPHONY_SMS,
+            source="twilio",
+            amount_usd=0.01,
+            detail={"message_sid": "SM_a"},
+        )
+
+    assert any("Skipping duplicate telephony_sms" in r.message and "SM_a" in r.message for r in caplog.records)
+
+
+async def test_aggregate_workspace_costs_respects_period_bounds(create_call, test_user, db_session):
+    # (call_id, category) is unique-per-call for telephony — use two calls so both rows persist.
+    call_old = await create_call()
+    call_recent = await create_call()
 
     now = utcnow()
     old_event = CostEvent(
         workspace_id=test_user.workspace_id,
-        call_id=call.id,
+        call_id=call_old.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
         amount_minor=10_000,
         currency=CurrencyEnum.RUB,
@@ -264,7 +341,7 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
     )
     recent_event = CostEvent(
         workspace_id=test_user.workspace_id,
-        call_id=call.id,
+        call_id=call_recent.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
         amount_minor=5_000,
         currency=CurrencyEnum.RUB,

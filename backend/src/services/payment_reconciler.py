@@ -172,7 +172,7 @@ class PaymentReconciler:
                 if event.event_type in (WebhookEventType.PAYMENT_SUCCEEDED, WebhookEventType.PAYMENT_FAILED):
                     async with db_context() as db:
                         service = PaymentService(db)
-                    await service.process_payment_webhook(event, provider_enum, skip_cross_check=True)
+                        await service.process_payment_webhook(event, provider_enum, skip_cross_check=True)
                     key = "succeeded" if event.event_type == WebhookEventType.PAYMENT_SUCCEEDED else "failed"
                     stats[key] += 1
                 elif created_at <= max_age_cutoff:

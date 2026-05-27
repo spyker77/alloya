@@ -11,6 +11,14 @@ from src.models._base import AbstractBase
 
 class IntegrationConnection(AbstractBase):
     __tablename__ = "integration_connections"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "provider",
+            "external_account_id",
+            name="uq_integration_connections_workspace_provider_account",
+        ),
+    )
 
     provider: Mapped[IntegrationProviderEnum] = mapped_column(
         Enum(IntegrationProviderEnum, native_enum=False, length=64),
@@ -46,13 +54,4 @@ class IntegrationConnection(AbstractBase):
         "Workspace",
         back_populates="integration_connections",
         lazy="raise",
-    )
-
-    __table_args__ = (
-        UniqueConstraint(
-            "workspace_id",
-            "provider",
-            "external_account_id",
-            name="uq_integration_connections_workspace_provider_account",
-        ),
     )

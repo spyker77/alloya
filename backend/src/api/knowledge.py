@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
-from src.dependencies import KnowledgeSvc, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import AssistantSvc, KnowledgeSvc, WorkspaceAdmin, WorkspaceMember
 from src.enums.knowledge import KnowledgeSourceTypeEnum, KnowledgeSyncStatusEnum
 from src.infrastructure.storage import get_file_url
 from src.schemas.knowledge import (
@@ -12,8 +12,8 @@ from src.schemas.knowledge import (
     KnowledgeSyncRequest,
     KnowledgeSyncResponse,
 )
-from src.services.knowledge import MAX_FILE_SIZE, SUPPORTED_MIMES, KnowledgeService
-from src.taskiq.tasks.knowledge import sync_knowledge_workspace_task
+from src.services.knowledge import MAX_FILE_SIZE, SUPPORTED_MIMES
+from src.taskiq.tasks.knowledge import process_knowledge_document_task, sync_knowledge_assistant_task
 from src.utils.uploads import read_validated_upload
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
@@ -51,20 +51,24 @@ async def upload_document(
         content_type=content_type,
         file_data=file_data,
     )
-
-    await KnowledgeService.invalidate_cache(ws.workspace_id)
-
+    await process_knowledge_document_task.kiq(str(doc.id), str(ws.workspace_id))
     return doc
 
 
 @router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
-async def sync_knowledge(payload: KnowledgeSyncRequest, ws: WorkspaceAdmin) -> KnowledgeSyncResponse:
+async def sync_knowledge(
+    payload: KnowledgeSyncRequest,
+    ws: WorkspaceAdmin,
+    assistant_service: AssistantSvc,
+) -> KnowledgeSyncResponse:
     """
-    Асинхронно переиндексирует базу знаний рабочего пространства. Возвращает
-    управление сразу; о завершении узнавайте через live-поток или повторный
-    опрос.
+    Асинхронно переиндексирует базы знаний всех ассистентов рабочего пространства.
+    Возвращает управление сразу; о завершении узнавайте через live-поток или
+    повторный опрос.
     """
-    await sync_knowledge_workspace_task.kiq(str(ws.workspace_id), payload.reason.value)
+    assistant_ids = await assistant_service.list_assistant_ids_for_workspace(ws.workspace_id)
+    for assistant_id in assistant_ids:
+        await sync_knowledge_assistant_task.kiq(str(assistant_id), payload.reason.value)
     return KnowledgeSyncResponse(status=KnowledgeSyncStatusEnum.QUEUED, reason=payload.reason)
 
 
@@ -83,8 +87,6 @@ async def delete_document(document_id: UUID, ws: WorkspaceAdmin, service: Knowle
     deleted = await service.delete_document(document_id, ws.workspace_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Документ не найден")
-
-    await KnowledgeService.invalidate_cache(ws.workspace_id)
 
 
 @router.get("/{document_id}/download")

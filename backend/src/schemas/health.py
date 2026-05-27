@@ -1,8 +1,6 @@
-from typing import Literal
-
 from pydantic import BaseModel
 
-HealthStatus = Literal["ok", "degraded", "unhealthy", "shutting_down"]
+from src.enums.common import HealthStatusEnum
 
 
 class CheckResult(BaseModel):
@@ -11,6 +9,6 @@ class CheckResult(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    status: HealthStatus
+    status: HealthStatusEnum
     accepting_requests: bool
     checks: dict[str, CheckResult] | None = None

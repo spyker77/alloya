@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request, Response, status
 
 from src.dependencies import HealthSvc
+from src.enums.common import HealthStatusEnum
 from src.schemas.health import HealthResponse
 
 router = APIRouter(tags=["health"])
@@ -16,7 +17,7 @@ async def health_check(request: Request, response: Response, health: HealthSvc) 
     shutdown_event = getattr(request.app.state, "shutdown_event", None)
     if shutdown_event and shutdown_event.is_set():
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        return HealthResponse(status="shutting_down", accepting_requests=False)
+        return HealthResponse(status=HealthStatusEnum.SHUTTING_DOWN, accepting_requests=False)
 
     snapshot = await health.snapshot()
     if not snapshot.accepting_requests:

@@ -16,7 +16,7 @@
 	import { auth } from '$lib/stores/auth.svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
-	import { Switch } from '$lib/components/ui/switch';
+	import { SwitchRow } from '$lib/components/ui/switch-row';
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { PasswordInput } from '$lib/components/ui/password-input';
@@ -291,18 +291,13 @@
 		</CardHeader>
 		<CardContent class="divide-border divide-y">
 			<!-- Marketing email consent -->
-			<div class="flex items-center justify-between gap-4 py-4 first:pt-0">
-				<div class="space-y-0.5">
-					<p class="text-sm font-medium">{m.settings_consent_marketing_title()}</p>
-					<p class="text-muted-foreground text-sm">{m.settings_consent_marketing_desc()}</p>
-				</div>
-				<Switch
-					checked={marketingConsent}
-					onchange={handleMarketingToggle}
-					disabled={loadConsents.isLoading || consentSaving}
-					aria-label={m.settings_consent_marketing_title()}
-				/>
-			</div>
+			<SwitchRow
+				checked={marketingConsent}
+				onchange={handleMarketingToggle}
+				disabled={loadConsents.isLoading || consentSaving}
+				title={m.settings_consent_marketing_title()}
+				description={m.settings_consent_marketing_desc()}
+			/>
 			<!-- Data export -->
 			<div class="flex items-center justify-between gap-4 py-4 last:pb-0">
 				<div class="space-y-0.5">

@@ -1,11 +1,3 @@
-/**
- * Dashboard messages (Russian).
- *
- * Loaded by `dashboard/` routes and dashboard-domain components
- * (settings/, assistant-form/, assistant-test-card/, campaign-form/,
- * and ui/ components that touch call/audio/campaign content).
- */
-
 import { plural } from './plural';
 import { common_calls_count } from './messages-shared';
 
@@ -394,6 +386,7 @@ export const calls_table_created = (): string => 'Создан';
 export const calls_table_direction = (): string => 'Направление';
 export const calls_table_duration = (): string => 'Длительность';
 export const calls_table_number = (): string => 'Номер';
+export const calls_table_sentiment = (): string => 'Настроение';
 export const calls_table_status = (): string => 'Статус';
 export const calls_title = (): string => 'Звонки';
 export const calls_call_title = (): string => 'Звонок';
@@ -512,6 +505,7 @@ export const csv_date = (): string => 'Дата';
 export const csv_direction = (): string => 'Направление';
 export const csv_duration = (): string => 'Длительность (с)';
 export const csv_outgoingnumber = (): string => 'Исходящий номер';
+export const csv_sentiment = (): string => 'Настроение';
 export const csv_status = (): string => 'Статус';
 export const dashboard_alltime = (): string => 'За всё время';
 export const dashboard_avgpercall = (p: { value: string | number }): string => `В среднем ${p.value}`;
@@ -712,7 +706,7 @@ export const knowledge_pagewordcount = (): string => 'Слова';
 export const knowledge_statusfailed = (): string => 'Ошибка';
 export const knowledge_statusprocessing = (): string => 'Обработка';
 export const knowledge_statusready = (): string => 'Готов';
-export const knowledge_supportedformats = (): string => 'PDF, DOCX, TXT и Markdown файлы до 20 МБ';
+export const knowledge_supportedformats = (): string => 'PDF, DOCX, XLSX, TXT и Markdown файлы до 128 МБ';
 export const knowledge_title = (): string => 'База знаний';
 export const knowledge_uploading = (): string => 'Загрузка...';
 export const knowledge_websiteautoupdate = (): string => 'Автообновление';

@@ -14,7 +14,7 @@ def get_provider(llm_model: str) -> ModelProviderEnum:
     return spec.provider if spec else ModelProviderEnum.OPENAI
 
 
-def build_ws_connection_params(llm_model: str, temperature: float) -> tuple[str, dict]:
+def build_ws_connection_params(llm_model: str) -> tuple[str, dict]:
     provider = get_provider(llm_model)
 
     if provider == ModelProviderEnum.GOOGLE:
@@ -26,13 +26,12 @@ def build_ws_connection_params(llm_model: str, temperature: float) -> tuple[str,
         return url, {}
 
     if provider == ModelProviderEnum.YANDEX:
+        # Native endpoint, not the /realtime/openai compat shim (shim verbalizes function calls).
         model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{llm_model}"
-        url = (
-            f"wss://rest-assistant.api.cloud.yandex.net/v1/realtime/openai?model={model_uri}&temperature={temperature}"
-        )
-        return url, {"Authorization": f"api-key {CONFIG.YANDEX_API_KEY}"}
+        url = f"wss://ai.api.cloud.yandex.net/v1/realtime?model={model_uri}"
+        return url, {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 
-    url = f"wss://api.openai.com/v1/realtime?model={llm_model}&temperature={temperature}"
+    url = f"wss://api.openai.com/v1/realtime?model={llm_model}"
     return url, {"Authorization": f"Bearer {CONFIG.OPENAI_API_KEY}"}
 
 
@@ -50,8 +49,7 @@ async def send_tool_response(
 
     try:
         if provider == ModelProviderEnum.GOOGLE:
-            # Gemini sends one toolResponse message; OpenAI/Yandex need two
-            # messages: conversation.item.create + response.create.
+            # Gemini: one toolResponse. OpenAI/Yandex: conversation.item.create + response.create.
             msg = {
                 "toolResponse": {
                     "functionResponses": [{"id": tool_call_id, "name": tool_name, "response": {"result": output}}]

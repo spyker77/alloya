@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
+from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations.base import (
     AuthField,
     AuthMethod,
@@ -30,14 +30,14 @@ AUTH_METHOD = AuthMethod(
         AuthField(
             key="subdomain",
             label_i18n_key="integrations_retailcrm_field_subdomain",
-            kind="text",
+            kind=IntegrationAuthFieldKindEnum.TEXT,
             placeholder="acme",
             help_i18n_key="integrations_retailcrm_field_subdomain_help",
         ),
         AuthField(
             key="api_key",
             label_i18n_key="integrations_retailcrm_field_api_key",
-            kind="secret",
+            kind=IntegrationAuthFieldKindEnum.SECRET,
             help_i18n_key="integrations_retailcrm_field_api_key_help",
         ),
     ),

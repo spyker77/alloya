@@ -350,24 +350,6 @@ async def test_integration_tool_none_output_falls_through_to_custom(call_tools_e
     mock_dispatcher.execute_custom_tool.assert_called_once()
 
 
-async def test_search_knowledge_dispatches_to_tool_dispatcher(call_tools_executor):
-    executor, handler = call_tools_executor()
-
-    mock_dispatcher = MagicMock()
-    mock_dispatcher.search_knowledge = AsyncMock(
-        return_value=("Knowledge result", {"tool": "search_knowledge", "total_ms": 50.0})
-    )
-    mock_dispatcher.build_tools = AsyncMock(return_value=[])
-    executor.dispatcher = mock_dispatcher
-
-    item = {"name": "search_knowledge", "arguments": {"query": "test query"}, "call_id": "c1"}
-
-    await executor.handle_tool_call(item)
-
-    mock_dispatcher.search_knowledge.assert_called_once_with("test query")
-    handler.provider_ws.send.assert_called()
-
-
 async def test_send_notification_email_queues_task(call_tools_executor):
     executor, _ = call_tools_executor()
     item = {

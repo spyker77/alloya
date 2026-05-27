@@ -3,7 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { tick, type Snippet } from 'svelte';
-	import { translateKey } from '$lib/i18n/lookups-dashboard';
+	import { translateKey, voiceLabel } from '$lib/i18n/lookups-dashboard';
 	import { listConnections, listDocuments, listProviders, listSources } from '$lib/api/generated';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
@@ -328,7 +328,7 @@
 				<Select
 					id="voice"
 					bind:value={voice}
-					options={VOICES.map((v) => ({ value: v, label: v.charAt(0).toUpperCase() + v.slice(1) }))}
+					options={VOICES.map((v) => ({ value: v, label: voiceLabel(v) }))}
 					{disabled}
 				/>
 			</div>
@@ -484,40 +484,40 @@
 				{:else}
 					<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
 						{#each knowledgeItems as item (item.id)}
-							<label
-								class="hover:bg-muted/50 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
+							{@const switchId = `kb-toggle-${item.kind}-${item.id}`}
+							{@const isChecked =
+								item.kind === 'doc'
+									? selectedKnowledgeDocIds.includes(item.id)
+									: selectedWebsiteSourceIds.includes(item.id)}
+							<div
+								class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
 							>
-								<div class="flex min-w-0 flex-1 items-center gap-2">
+								<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
 									{#if item.kind === 'doc'}
 										<FileText class="text-info h-4 w-4 shrink-0" />
 									{:else}
 										<Globe class="text-success h-4 w-4 shrink-0" />
 									{/if}
 									<span class="truncate text-sm">{item.name}</span>
-								</div>
+								</label>
 								<Switch
-									checked={item.kind === 'doc'
-										? selectedKnowledgeDocIds.includes(item.id)
-										: selectedWebsiteSourceIds.includes(item.id)}
-									onchange={() => {
+									id={switchId}
+									checked={isChecked}
+									onchange={(next) => {
 										if (item.kind === 'doc') {
-											if (selectedKnowledgeDocIds.includes(item.id)) {
-												selectedKnowledgeDocIds = selectedKnowledgeDocIds.filter((id) => id !== item.id);
-											} else {
-												selectedKnowledgeDocIds = [...selectedKnowledgeDocIds, item.id];
-											}
+											selectedKnowledgeDocIds = next
+												? [...selectedKnowledgeDocIds, item.id]
+												: selectedKnowledgeDocIds.filter((id) => id !== item.id);
 										} else {
-											if (selectedWebsiteSourceIds.includes(item.id)) {
-												selectedWebsiteSourceIds = selectedWebsiteSourceIds.filter((id) => id !== item.id);
-											} else {
-												selectedWebsiteSourceIds = [...selectedWebsiteSourceIds, item.id];
-											}
+											selectedWebsiteSourceIds = next
+												? [...selectedWebsiteSourceIds, item.id]
+												: selectedWebsiteSourceIds.filter((id) => id !== item.id);
 										}
 									}}
 									{disabled}
 									aria-label={item.name}
 								/>
-							</label>
+							</div>
 						{/each}
 					</div>
 				{/if}
@@ -564,10 +564,11 @@
 				{:else if !useAllIntegrations}
 					<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
 						{#each sortedIntegrationConnections as connection (connection.id)}
-							<label
-								class="hover:bg-muted/50 flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
+							{@const switchId = `integration-toggle-${connection.id}`}
+							<div
+								class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
 							>
-								<div class="flex min-w-0 flex-1 items-center gap-2">
+								<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
 									<Plug class="text-primary h-4 w-4 shrink-0" />
 									<div class="min-w-0">
 										<div class="flex items-center gap-2">
@@ -584,14 +585,15 @@
 											{providerLabel(connection.provider)} • {integrationStatusLabel(connection.status)}
 										</div>
 									</div>
-								</div>
+								</label>
 								<Switch
+									id={switchId}
 									checked={(selectedIntegrationConnectionIds ?? []).includes(connection.id)}
 									onchange={() => toggleIntegrationConnection(connection.id)}
 									disabled={disabled || connection.status !== 'active'}
 									aria-label={connection.display_name}
 								/>
-							</label>
+							</div>
 						{/each}
 					</div>
 				{/if}

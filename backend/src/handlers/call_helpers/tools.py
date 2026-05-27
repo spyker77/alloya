@@ -5,7 +5,6 @@ import orjson
 from src.ai.tool_definitions import (
     END_CALL,
     SCHEDULE_CALLBACK,
-    SEARCH_KNOWLEDGE,
     SEND_DTMF,
     SEND_NOTIFICATION_EMAIL,
     SEND_SMS,
@@ -121,17 +120,6 @@ class CallToolsExecutor:
                     tool_call_id = item.get("call_id") or item.get("id")
                     output = await self._handle_send_notification_email(to_email, subject, body)
                     await self.handler.update_call_messages(MessageBuilder.tool_result_message(name, output))
-                    await self._send_tool_response(tool_call_id, name, output)
-                return
-
-            if name == SEARCH_KNOWLEDGE.name:
-                query = args.get("query")
-                if query:
-                    logger.info(f"Call {self.handler.call_id} - *** SEARCH_KNOWLEDGE: {query} ***")
-                    tool_call_id = item.get("call_id") or item.get("id")
-                    output, timing = await self._ensure_dispatcher().search_knowledge(query)
-                    if timing:
-                        self.handler.state.turn_latency.record_tool_timing(timing)
                     await self._send_tool_response(tool_call_id, name, output)
                 return
 

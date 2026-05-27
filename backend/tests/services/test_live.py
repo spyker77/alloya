@@ -1,10 +1,11 @@
 import asyncio
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
 
 from src.enums.live import LiveMessageTypeEnum
+from src.enums.telephony import CallStatusEnum, EndCallReasonEnum
 from src.schemas.live_events import (
     BaseLiveEvent,
     LiveCallEndedData,
@@ -18,7 +19,7 @@ from src.schemas.live_events import (
     LiveTranscriptMessage,
     LiveTranscriptUpdateEvent,
 )
-from src.services.live import LiveConnectionManager, publish_workspace_event
+from src.services.live import LiveConnectionManager, hangup_demo_call, publish_workspace_event
 
 
 async def test_connect(live_manager, mock_websocket):
@@ -382,3 +383,49 @@ async def test_publish_audio_suppresses_exceptions():
         manager = LiveConnectionManager()
         # Should not raise.
         await manager.publish_audio(uuid4(), "some-audio-data")
+
+
+async def test_hangup_demo_call_cancels_queued_call(create_call, db_session):
+    call = await create_call(status=CallStatusEnum.QUEUED)
+    await db_session.commit()
+
+    await hangup_demo_call(call.id)
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.CANCELLED
+
+
+async def test_hangup_demo_call_terminates_processing_call_via_twilio(create_call, db_session):
+    call = await create_call(status=CallStatusEnum.PROCESSING, call_sid="CA_demo_sid")
+    await db_session.commit()
+
+    twilio_client = MagicMock()
+    twilio_client.calls.return_value.update_async = AsyncMock()
+    with patch("src.services.live.get_twilio_client", return_value=twilio_client):
+        await hangup_demo_call(call.id)
+
+    twilio_client.calls.assert_called_once_with("CA_demo_sid")
+    twilio_client.calls.return_value.update_async.assert_awaited_once()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+    assert call.end_call_reason == EndCallReasonEnum.USER_HANGUP
+    assert call.ended_at is not None
+
+
+async def test_hangup_demo_call_marks_completed_when_twilio_fails(create_call, db_session):
+    # Twilio failure is best-effort — DB state still moves to COMPLETED so the call doesn't get stuck.
+    call = await create_call(status=CallStatusEnum.PROCESSING, call_sid="CA_demo_sid")
+    await db_session.commit()
+
+    twilio_client = MagicMock()
+    twilio_client.calls.return_value.update_async = AsyncMock(side_effect=RuntimeError("twilio down"))
+    with patch("src.services.live.get_twilio_client", return_value=twilio_client):
+        await hangup_demo_call(call.id)
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+
+
+async def test_hangup_demo_call_missing_call_is_noop(db_session):
+    # No exception, no state change — just returns.
+    await hangup_demo_call(uuid4())

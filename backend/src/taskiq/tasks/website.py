@@ -124,7 +124,7 @@ async def process_crawl_results_task(website_source_id: str, crawl_id: str | Non
         crawl_result = await service.fetch_crawl_results(crawl_id, config)
 
         if crawl_result.total_pages_from_api > 0:
-            await CostService.record_knowledge_cost(
+            await CostService.record_external_usd(
                 config.workspace_id,
                 CostCategoryEnum.WEBSITE_CRAWL,
                 "firecrawl",
@@ -230,7 +230,7 @@ async def refresh_website_page_task(page_id: str, workspace_id: str) -> dict[str
     try:
         scrape_result = await get_firecrawl_client().scrape(page_url, formats=["markdown"])
 
-        await CostService.record_knowledge_cost(
+        await CostService.record_external_usd(
             ws_id,
             CostCategoryEnum.WEBSITE_CRAWL,
             "firecrawl",

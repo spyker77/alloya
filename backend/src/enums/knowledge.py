@@ -10,8 +10,6 @@ class KnowledgeDocumentStatusEnum(StrEnum):
 class KnowledgeSyncReasonEnum(StrEnum):
     MANUAL = "manual"
     FORCE = "force"
-    EMPTY_SEARCH = "empty_search"
-    COLLECTION_MISSING = "collection_missing"
     SYNC_MISMATCH = "sync_mismatch"
     NO_READY_DOCS = "no_ready_docs"
 
@@ -34,7 +32,6 @@ class WebsiteSourceStatusEnum(StrEnum):
     FAILED = "failed"
 
 
-class EmbeddingModeEnum(StrEnum):
-    # Yandex selects text-search-doc vs text-search-query (asymmetric); OpenAI is metadata-only.
-    DOCUMENT = "document"
-    QUERY = "query"
+class KnowledgeBackendEnum(StrEnum):
+    VECTOR_STORE = "vector_store"
+    FAKE = "fake"  # for tests

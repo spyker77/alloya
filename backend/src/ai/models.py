@@ -1,19 +1,25 @@
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
 
 from src.enums.assistant import GeminiVoiceEnum, ModelProviderEnum, OpenAIVoiceEnum, YandexVoiceEnum
 
 logger = logging.getLogger(__name__)
 
+PER_M = 1_000_000
 
-@dataclass(frozen=True)
-class RealtimePricing:
-    INPUT_TEXT_PER_M: float
-    CACHED_INPUT_TEXT_PER_M: float
-    OUTPUT_TEXT_PER_M: float
-    INPUT_AUDIO_PER_M: float
-    CACHED_INPUT_AUDIO_PER_M: float
-    OUTPUT_AUDIO_PER_M: float
+
+class Unit(StrEnum):
+    # Billable usage units. One rate book (ModelSpec.rates) prices every operation —
+    # chat, embeddings and realtime — as a sum of line items, regardless of provider.
+    INPUT_TEXT_TOKEN = "input_text_token"
+    CACHED_INPUT_TEXT_TOKEN = "cached_input_text_token"
+    OUTPUT_TEXT_TOKEN = "output_text_token"
+    INPUT_AUDIO_TOKEN = "input_audio_token"
+    CACHED_INPUT_AUDIO_TOKEN = "cached_input_audio_token"
+    OUTPUT_AUDIO_TOKEN = "output_audio_token"
+    INPUT_AUDIO_SECOND = "input_audio_second"  # Yandex realtime bills audio per second, not per token
+    OUTPUT_AUDIO_SECOND = "output_audio_second"
 
 
 @dataclass(frozen=True)
@@ -22,12 +28,20 @@ class ModelSpec:
     display_name: str
     provider: ModelProviderEnum
     rpm: int
-    input_per_m: float  # 0.0 for realtime-only
-    output_per_m: float  # 0.0 for realtime-only
-    pricing: RealtimePricing | None = None
+    # USD per single unit. Token rates written as `per_m / PER_M`. A model only lists
+    # the units it actually bills; pricing sums whatever units a usage record reports.
+    rates: dict[Unit, float] = field(default_factory=dict)
     voices: tuple[str, ...] = ()
     # True → frontend shows warning badge; new assistants reject it; existing keep working until migration.
     deprecated: bool = False
+
+    @property
+    def input_per_m(self) -> float:
+        return self.rates.get(Unit.INPUT_TEXT_TOKEN, 0.0) * PER_M
+
+    @property
+    def output_per_m(self) -> float:
+        return self.rates.get(Unit.OUTPUT_TEXT_TOKEN, 0.0) * PER_M
 
 
 MODEL_REGISTRY: dict[str, ModelSpec] = {
@@ -36,16 +50,14 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         display_name="GPT Realtime 1.5",
         provider=ModelProviderEnum.OPENAI,
         rpm=200,
-        input_per_m=0.0,
-        output_per_m=0.0,
-        pricing=RealtimePricing(
-            INPUT_TEXT_PER_M=4.0,
-            CACHED_INPUT_TEXT_PER_M=0.40,
-            OUTPUT_TEXT_PER_M=16.0,
-            INPUT_AUDIO_PER_M=32.0,
-            CACHED_INPUT_AUDIO_PER_M=0.40,
-            OUTPUT_AUDIO_PER_M=64.0,
-        ),
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 4.0 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 0.40 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 16.0 / PER_M,
+            Unit.INPUT_AUDIO_TOKEN: 32.0 / PER_M,
+            Unit.CACHED_INPUT_AUDIO_TOKEN: 0.40 / PER_M,
+            Unit.OUTPUT_AUDIO_TOKEN: 64.0 / PER_M,
+        },
         voices=tuple(OpenAIVoiceEnum),
     ),
     "gemini-3.1-flash-live-preview": ModelSpec(
@@ -53,16 +65,12 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         display_name="Gemini 3.1 Flash Live",
         provider=ModelProviderEnum.GOOGLE,
         rpm=100,
-        input_per_m=0.0,
-        output_per_m=0.0,
-        pricing=RealtimePricing(
-            INPUT_TEXT_PER_M=0.75,
-            CACHED_INPUT_TEXT_PER_M=0.0,  # no cached text pricing
-            OUTPUT_TEXT_PER_M=4.50,
-            INPUT_AUDIO_PER_M=3.00,
-            CACHED_INPUT_AUDIO_PER_M=0.0,  # no cached audio pricing
-            OUTPUT_AUDIO_PER_M=12.00,
-        ),
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 0.75 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 4.50 / PER_M,
+            Unit.INPUT_AUDIO_TOKEN: 3.00 / PER_M,
+            Unit.OUTPUT_AUDIO_TOKEN: 12.00 / PER_M,
+        },
         voices=tuple(GeminiVoiceEnum),
     ),
     "speech-realtime-250923": ModelSpec(
@@ -70,16 +78,15 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         display_name="Yandex Realtime",
         provider=ModelProviderEnum.YANDEX,
         rpm=100,
-        input_per_m=0.0,
-        output_per_m=0.0,
-        pricing=RealtimePricing(
-            INPUT_TEXT_PER_M=6.557,
-            CACHED_INPUT_TEXT_PER_M=1.639,
-            OUTPUT_TEXT_PER_M=6.557,
-            INPUT_AUDIO_PER_M=6.557,
-            CACHED_INPUT_AUDIO_PER_M=1.639,
-            OUTPUT_AUDIO_PER_M=6.557,
-        ),
+        # Additive bill: generated text tokens + audio per second (in/out). Token rates
+        # from the Model Gallery sync; audio per-second from the voice-agent pricing page.
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 6.557376 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 6.557376 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 1.639344 / PER_M,
+            Unit.INPUT_AUDIO_SECOND: 0.0002163934,
+            Unit.OUTPUT_AUDIO_SECOND: 0.0001663934,
+        },
         voices=tuple(YandexVoiceEnum),
     ),
     "gpt-4o": ModelSpec(
@@ -87,65 +94,36 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         display_name="GPT-4o",
         provider=ModelProviderEnum.OPENAI,
         rpm=500,
-        input_per_m=2.50,
-        output_per_m=10.0,
+        rates={Unit.INPUT_TEXT_TOKEN: 2.50 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 10.0 / PER_M},
     ),
     "gpt-5.4": ModelSpec(
         id="gpt-5.4",
         display_name="GPT-5.4",
         provider=ModelProviderEnum.OPENAI,
         rpm=500,
-        input_per_m=2.50,
-        output_per_m=15.0,
+        rates={Unit.INPUT_TEXT_TOKEN: 2.50 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 15.0 / PER_M},
     ),
     "yandexgpt-5.1": ModelSpec(
         id="yandexgpt-5.1",
         display_name="YandexGPT Pro 5.1",
         provider=ModelProviderEnum.YANDEX,
         rpm=200,
-        input_per_m=6.56,
-        output_per_m=6.56,
+        rates={Unit.INPUT_TEXT_TOKEN: 6.557 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 6.557 / PER_M},
     ),
     "gemini-3.5-flash": ModelSpec(
         id="gemini-3.5-flash",
         display_name="Gemini 3.5 Flash",
         provider=ModelProviderEnum.GOOGLE,
         rpm=500,
-        input_per_m=1.50,
-        output_per_m=9.0,
-    ),
-    "text-embedding-3-small": ModelSpec(
-        id="text-embedding-3-small",
-        display_name="Embedding 3 Small",
-        provider=ModelProviderEnum.OPENAI,
-        rpm=3000,
-        input_per_m=0.02,
-        output_per_m=0.0,
-    ),
-    "text-search-doc": ModelSpec(
-        id="text-search-doc",
-        display_name="Yandex Text Search Doc",
-        provider=ModelProviderEnum.YANDEX,
-        rpm=3000,
-        input_per_m=0.083,
-        output_per_m=0.0,
-    ),
-    "text-search-query": ModelSpec(
-        id="text-search-query",
-        display_name="Yandex Text Search Query",
-        provider=ModelProviderEnum.YANDEX,
-        rpm=3000,
-        input_per_m=0.083,
-        output_per_m=0.0,
+        rates={Unit.INPUT_TEXT_TOKEN: 1.50 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 9.0 / PER_M},
     ),
 }
 
 DEFAULT_CHAT_MODEL = "gpt-5.4"
-DEFAULT_REALTIME_MODEL = "gpt-realtime-1.5"
+DEFAULT_AGENT_MODEL = "yandexgpt-5.1"
+DEFAULT_REALTIME_MODEL = "speech-realtime-250923"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
-DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 
-# Playground uses the OpenAI client; non-OpenAI realtime models fall back to gpt-4o here.
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-1.5": "gpt-4o",
     "gemini-3.1-flash-live-preview": "gemini-3.1-flash-lite-preview",
@@ -169,17 +147,14 @@ def resolve_voice(model_id: str, voice: str) -> str:
     return default
 
 
-def compute_chat_cost(model_id: str, input_tokens: int, output_tokens: int) -> float:
+def price_usage(model_id: str, units: dict[Unit, float]) -> float:
+    # The single pricing primitive (USD): cost = Σ(quantity × unit rate). Units a model
+    # doesn't price contribute nothing, so callers may pass every fact they collected.
     spec = MODEL_REGISTRY.get(model_id)
     if spec is None:
         raise KeyError(f"Unknown model '{model_id}'. Available: {list(MODEL_REGISTRY)}")
-    return (input_tokens * spec.input_per_m + output_tokens * spec.output_per_m) / 1_000_000
+    return sum((qty * spec.rates.get(unit, 0.0) for unit, qty in units.items()), 0.0)
 
 
-def get_realtime_pricing(model_id: str) -> RealtimePricing:
-    spec = MODEL_REGISTRY.get(model_id)
-    if spec is None:
-        raise KeyError(f"Unknown model '{model_id}'. Available: {list(MODEL_REGISTRY)}")
-    if spec.pricing is None:
-        raise KeyError(f"Model '{model_id}' has no realtime pricing")
-    return spec.pricing
+def serialize_units(units: dict[Unit, float]) -> dict[str, float]:
+    return {unit.value: qty for unit, qty in units.items() if qty}

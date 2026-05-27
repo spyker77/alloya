@@ -33,7 +33,7 @@ async def test_sync_website_page_status_updates_page(
     create_knowledge_document,
 ):
     source = await create_website_source()
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING, chunk_count=0)
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
     page = await create_website_page(
         source,
         knowledge_document_id=doc.id,
@@ -54,7 +54,7 @@ async def test_sync_website_page_status_with_error_message(
     create_knowledge_document,
 ):
     source = await create_website_source()
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING, chunk_count=0)
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
     page = await create_website_page(
         source,
         knowledge_document_id=doc.id,

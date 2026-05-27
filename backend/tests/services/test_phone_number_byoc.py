@@ -4,11 +4,7 @@ from uuid import uuid4
 import pytest
 from tests.conftest import FakeCrypto, FakeNumberManager
 
-from src.enums.telephony import (
-    PhoneNumberSourceEnum,
-    PhoneNumberStatusEnum,
-    SipTransportEnum,
-)
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum
 from src.schemas.phone_number import ByocSipCreate
 from src.services.numbers import (
     AttachedSipTrunk,

@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
+from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations.amocrm.client import AmocrmClient
 from src.integrations.amocrm.tools import AMOCRM_TOOL_PREFIX, AMOCRM_TOOLS, CREATE_LEAD, FIND_CONTACT
 from src.integrations.base import (
@@ -22,14 +22,14 @@ AUTH_METHOD = AuthMethod(
         AuthField(
             key="subdomain",
             label_i18n_key="integrations_amocrm_field_subdomain",
-            kind="text",
+            kind=IntegrationAuthFieldKindEnum.TEXT,
             placeholder="acme",
             help_i18n_key="integrations_amocrm_field_subdomain_help",
         ),
         AuthField(
             key="access_token",
             label_i18n_key="integrations_amocrm_field_access_token",
-            kind="secret",
+            kind=IntegrationAuthFieldKindEnum.SECRET,
             help_i18n_key="integrations_amocrm_field_access_token_help",
         ),
     ),

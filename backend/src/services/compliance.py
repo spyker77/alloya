@@ -10,8 +10,8 @@ from sqlalchemy.orm import selectinload
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum
 from src.infrastructure.db import get_db
-from src.infrastructure.qdrant import get_qdrant_client
 from src.infrastructure.storage import delete_file
+from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.campaign import Campaign
@@ -186,6 +186,27 @@ class WorkspaceStorageKeys:
     avatar_keys: list[str]
 
 
+async def collect_workspace_vector_store_ids(db: AsyncSession, workspace_id: UUID) -> list[str]:
+    result = await db.execute(
+        select(Assistant.vector_store_id).where(
+            Assistant.workspace_id == workspace_id,
+            Assistant.vector_store_id.isnot(None),
+        )
+    )
+    return [vsid for vsid in result.scalars().all() if vsid]
+
+
+async def collect_workspace_file_ids(db: AsyncSession, workspace_id: UUID) -> list[str]:
+    # Purge file_ids so they don't orphan after every assistant VS is deleted.
+    result = await db.execute(
+        select(KnowledgeDocument.vector_store_file_id).where(
+            KnowledgeDocument.workspace_id == workspace_id,
+            KnowledgeDocument.vector_store_file_id.isnot(None),
+        )
+    )
+    return [fid for fid in result.scalars().all() if fid]
+
+
 async def collect_workspace_storage_keys(db: AsyncSession, workspace_id: UUID) -> WorkspaceStorageKeys:
     recordings = (
         (
@@ -225,14 +246,30 @@ async def collect_workspace_storage_keys(db: AsyncSession, workspace_id: UUID) -
     )
 
 
-async def purge_workspace_external_data(workspace_id: UUID, keys: WorkspaceStorageKeys) -> WorkspaceErasureCounts:
+async def purge_workspace_external_data(
+    workspace_id: UUID,
+    keys: WorkspaceStorageKeys,
+    vector_store_ids: list[str] | None = None,
+    yandex_file_ids: list[str] | None = None,
+) -> WorkspaceErasureCounts:
     counts = WorkspaceErasureCounts()
 
-    collection = f"workspace_{workspace_id}"
-    try:
-        counts.vectors_dropped = bool(await get_qdrant_client().delete_collection(collection_name=collection))
-    except Exception as e:
-        logger.warning(f"Failed to drop Qdrant collection {collection}: {e}")
+    # 152-FZ: best-effort purge of VSs + files; DB delete already committed.
+    if vector_store_ids:
+        client = get_yandex_vector_store_client()
+        for vsid in vector_store_ids:
+            try:
+                await client.vector_stores.delete(vsid)
+                counts.vectors_dropped = True
+            except Exception as e:
+                logger.warning(f"Failed to delete Yandex Vector Store {vsid} for workspace {workspace_id}: {e}")
+    if yandex_file_ids:
+        client = get_yandex_vector_store_client()
+        for fid in yandex_file_ids:
+            try:
+                await client.files.delete(fid)
+            except Exception as e:
+                logger.warning(f"Failed to delete Yandex file {fid} for workspace {workspace_id}: {e}")
 
     for label, key_list in (
         ("recording", keys.recording_keys),

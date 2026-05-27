@@ -3,7 +3,7 @@ import re
 from datetime import date, timedelta
 from typing import Any
 
-from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
+from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations.base import (
     AuthField,
     AuthMethod,
@@ -31,14 +31,14 @@ AUTH_METHOD = AuthMethod(
         AuthField(
             key="account_id",
             label_i18n_key="integrations_bnovo_field_account_id",
-            kind="text",
+            kind=IntegrationAuthFieldKindEnum.TEXT,
             placeholder="32145",
             help_i18n_key="integrations_bnovo_field_account_id_help",
         ),
         AuthField(
             key="api_password",
             label_i18n_key="integrations_bnovo_field_password",
-            kind="secret",
+            kind=IntegrationAuthFieldKindEnum.SECRET,
             help_i18n_key="integrations_bnovo_field_password_help",
         ),
     ),

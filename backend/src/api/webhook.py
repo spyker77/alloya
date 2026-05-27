@@ -29,12 +29,7 @@ router = APIRouter(prefix="/webhook", tags=["webhook"])
 
 
 def _media_stream_url(call_id: UUID, host: str) -> str:
-    """Canonical wss:// URL of the media-stream endpoint for one call.
-
-    Embeds a short-lived HMAC-signed token (``?token=…``) bound to ``call_id``;
-    the WS handler verifies it on connect. Twilio/Voximplant don't sign their
-    media streams, so this is our defense against UUID-knower attacks.
-    """
+    # HMAC token guards against UUID-knower attacks; providers don't sign media streams.
     token = create_stream_token(call_id)
     return f"wss://{host}/api/webhook/call/{call_id}/media-stream?token={token}"
 
@@ -44,13 +39,6 @@ async def _handle_inbound_via_adapter(
     adapter: TelephonyWebhookAdapter,
     call_service: CallSvc,
 ) -> Response:
-    """Shared inbound flow: verify signature → parse → dispatch → respond.
-
-    Every provider follows the same shape (auth, parse, business decision,
-    provider-shaped response). The adapter handles the provider-specific
-    edges; this helper is the only place the lifecycle lives, so we can't
-    skip a step on one provider and not the other.
-    """
     if not await adapter.verify_signature(request):
         logger.warning(f"Inbound webhook signature mismatch (adapter={type(adapter).__name__})")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_webhook_signature")
@@ -93,14 +81,11 @@ async def _handle_inbound_via_adapter(
 async def handle_twilio_incoming_call(
     request: Request,
     call_service: CallSvc,
-    # PascalCase form params declared so OpenAPI documents the Twilio
-    # contract; the adapter re-reads them from ``request.form()`` because
-    # signature verification needs the raw form before parsing.
+    # PascalCase params document the Twilio contract in OpenAPI.
     From: str = Form(...),
     To: str = Form(...),
     CallSid: str = Form(...),
 ) -> Response:
-    """Twilio Voice inbound webhook (TwiML form → TwiML response)."""
     return await _handle_inbound_via_adapter(
         request=request,
         adapter=create_telephony_webhook_adapter(TelephonyProviderEnum.TWILIO),
@@ -110,15 +95,7 @@ async def handle_twilio_incoming_call(
 
 @router.post("/call/scenario")
 async def handle_voximplant_scenario_inbound(request: Request, call_service: CallSvc) -> Response:
-    """Voximplant VoxEngine inbound webhook (JSON → JSON / problem+json).
-
-    Backward-compat invariant: once shipped, the request and response
-    field sets may evolve only additively. New optional fields are fine;
-    removing or renaming any of ``caller / called / session_id /
-    call_id / ws_url`` would force a coordinated VoxEngine scenario
-    redeploy at every customer that's connected — coordinate carefully
-    if you ever need to.
-    """
+    # Additive-only field evolution: renaming caller/called/session_id/call_id/ws_url breaks deployed VoxEngine scenarios.
     return await _handle_inbound_via_adapter(
         request=request,
         adapter=create_telephony_webhook_adapter(TelephonyProviderEnum.VOXIMPLANT),
@@ -142,8 +119,7 @@ async def handle_outgoing_call(call_id: UUID, request: Request, call_service: Ca
         return HTMLResponse(content=str(response), media_type="application/xml")
 
     host = CONFIG.DOMAIN or request.url.hostname or "localhost"
-    # Outgoing-call webhook is Twilio-only; build TwiML directly rather than going
-    # through ``_handle_inbound_via_adapter`` (which expects an inbound payload).
+    # Outgoing-call webhook is Twilio-only — bypass the inbound helper.
     return twilio_adapter.build_success_response(
         call_id=str(call_id),
         ws_url=_media_stream_url(call_id, host),
@@ -153,8 +129,7 @@ async def handle_outgoing_call(call_id: UUID, request: Request, call_service: Ca
 
 @router.websocket("/call/{call_id}/media-stream")
 async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
-    # Auth before accept(): Twilio/Voximplant don't sign media-stream connections,
-    # so we sign our own URL and verify the per-call token here.
+    # Auth before accept(): providers don't sign media-stream connections.
     token = websocket.query_params.get("token", "")
     token_call_id = decode_stream_token(token) if token else None
     if token_call_id != call_id:

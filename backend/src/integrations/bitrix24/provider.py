@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
+from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations.base import (
     AuthField,
     AuthMethod,
@@ -29,7 +29,7 @@ AUTH_METHOD = AuthMethod(
         AuthField(
             key="webhook_url",
             label_i18n_key="integrations_bitrix24_field_webhook_url",
-            kind="secret",
+            kind=IntegrationAuthFieldKindEnum.SECRET,
             placeholder="https://acme.bitrix24.ru/rest/12/abcdef0123456789/",
             help_i18n_key="integrations_bitrix24_field_webhook_url_help",
         ),

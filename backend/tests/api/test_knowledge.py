@@ -5,7 +5,7 @@ from src.enums.common import WorkspaceRoleEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.infrastructure.storage import save_file
 from src.models.knowledge_document import KnowledgeDocument
-from src.services.knowledge import KNOWLEDGE_CACHE_KEY, MAX_FILE_SIZE
+from src.services.knowledge import MAX_FILE_SIZE
 
 
 async def test_list_documents_empty(test_client, auth_headers):
@@ -18,7 +18,7 @@ async def test_list_documents_empty(test_client, auth_headers):
 
 
 async def test_upload_document_success(test_client, auth_headers):
-    with patch("src.taskiq.tasks.knowledge.process_knowledge_document_task") as mock_task:
+    with patch("src.api.knowledge.process_knowledge_document_task") as mock_task:
         mock_task.kiq = AsyncMock()
 
         pdf_content = b"%PDF-1.4\nTest PDF content"
@@ -79,34 +79,33 @@ async def test_upload_document_member_forbidden(test_client, create_auth_headers
     assert response.status_code == 403
 
 
-async def test_sync_knowledge_queued(test_client, auth_headers):
-    with patch("src.api.knowledge.sync_knowledge_workspace_task") as mock_task:
+async def test_sync_knowledge_queued(test_client, auth_headers, create_assistant):
+    # Per-assistant sync — endpoint iterates workspace assistants and dispatches one task each.
+    await create_assistant()
+    with patch("src.api.knowledge.sync_knowledge_assistant_task") as mock_task:
         mock_task.kiq = AsyncMock()
 
-        response = await test_client.post(
-            "/knowledge/sync",
-            json={"reason": "manual"},
-            headers=auth_headers,
-        )
+        response = await test_client.post("/knowledge/sync", json={"reason": "manual"}, headers=auth_headers)
 
         assert response.status_code == 202
         data = response.json()
         assert data["status"] == "queued"
         assert data["reason"] == "manual"
-        mock_task.kiq.assert_called_once()
+        assert mock_task.kiq.await_count >= 1
 
 
-async def test_sync_knowledge_force_reason(test_client, auth_headers):
-    with patch("src.api.knowledge.sync_knowledge_workspace_task") as mock_task:
+async def test_sync_knowledge_force_reason(test_client, auth_headers, create_assistant):
+    await create_assistant()
+    with patch("src.api.knowledge.sync_knowledge_assistant_task") as mock_task:
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post("/knowledge/sync", json={"reason": "force"}, headers=auth_headers)
 
         assert response.status_code == 202
         data = response.json()
-        assert data["status"] == "queued"
         assert data["reason"] == "force"
-        mock_task.kiq.assert_called_once()
+        assert mock_task.kiq.await_count >= 1
+        # Each kiq call is (assistant_id_str, reason_str).
         assert mock_task.kiq.call_args.args[1] == "force"
 
 
@@ -132,19 +131,6 @@ async def test_delete_document_not_found(test_client, auth_headers):
     assert response.status_code == 404
 
 
-async def test_delete_document_clears_cache(
-    test_client, auth_headers, create_knowledge_document, test_user, redis_client
-):
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY)
-    cache_key = KNOWLEDGE_CACHE_KEY.format(workspace_id=test_user.workspace_id)
-    await redis_client.set(cache_key, "1")
-
-    response = await test_client.delete(f"/knowledge/{doc.id}", headers=auth_headers)
-
-    assert response.status_code == 204
-    assert await redis_client.get(cache_key) is None
-
-
 async def test_delete_document_member_forbidden(test_client, create_auth_headers):
     member_headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
     fake_id = str(uuid4())
@@ -162,7 +148,6 @@ async def test_get_document_success(test_client, auth_headers, db_session, test_
         content_type="application/pdf",
         file_size=1024,
         storage_key="knowledge/test/test.pdf",
-        chunk_count=5,
         status=KnowledgeDocumentStatusEnum.READY,
         workspace_id=test_user.workspace_id,
     )
@@ -194,7 +179,6 @@ async def test_download_document_success(test_client, auth_headers, db_session, 
         content_type="application/pdf",
         file_size=512,
         storage_key=f"knowledge/{test_user.workspace_id}/download-test.pdf",
-        chunk_count=1,
         status=KnowledgeDocumentStatusEnum.READY,
         workspace_id=test_user.workspace_id,
     )

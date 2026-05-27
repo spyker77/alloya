@@ -10,16 +10,7 @@ interface AuthState {
 	sessionExpired: boolean;
 }
 
-// Single module-level reactive state bag. Consumers read it as
-// ``auth.state.user`` etc., which keeps the rune proxy in the dependency
-// chain and stays reactive without any wrapper class.
-//
-// SSR note: this is shared across concurrent server requests. All mutators
-// below are either guarded by ``browser`` (``init``) or only called from
-// client-driven flows (login/register/logout run on user clicks, never
-// during load). Keep it that way — any server-side write from here would
-// leak state between requests. If we ever need per-request auth on the
-// server, switch to setContext/getContext populated in a +layout.ts load.
+// Module-level state is shared across SSR requests — keep mutators client-only or `browser`-guarded.
 const state = $state<AuthState>({
 	user: null,
 	isAuthenticated: false,
@@ -90,8 +81,7 @@ async function register(
 }
 
 async function logout() {
-	// Clear the HttpOnly refresh cookie server-side. Best-effort — continue
-	// with client-side cleanup even if the request fails.
+	// Best-effort: clear HttpOnly refresh cookie server-side, but proceed regardless.
 	try {
 		await apiLogout({ throwOnError: true });
 	} catch {

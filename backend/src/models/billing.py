@@ -128,8 +128,6 @@ class PaymentMethod(AbstractBase):
 class Payment(AbstractBase):
     __tablename__ = "payments"
     __table_args__ = (
-        # Dedup guard for webhook replay — without this, a duplicate provider
-        # notification could create two SUCCEEDED payments for one charge.
         Index(
             "ix_payments_provider_txn_unique",
             "payment_provider",

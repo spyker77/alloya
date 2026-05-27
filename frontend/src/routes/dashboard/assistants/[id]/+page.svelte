@@ -56,6 +56,7 @@
 		DEFAULT_MAX_DURATION_SECONDS,
 		DEFAULT_TEMPERATURE,
 		DEFAULT_VOICE,
+		coerceVoice,
 		PERIOD_DAYS,
 		LEGACY_PERIOD_GRANULARITY,
 		type LegacyChartPeriod,
@@ -371,7 +372,7 @@
 		vadMode = assistantData.vad_mode ?? DEFAULT_VAD_MODE;
 		silenceTimeoutSeconds = assistantData.silence_timeout_seconds ?? DEFAULT_SILENCE_TIMEOUT_SECONDS;
 		maxDurationSeconds = assistantData.max_duration_seconds ?? DEFAULT_MAX_DURATION_SECONDS;
-		voice = assistantData.voice;
+		voice = coerceVoice(assistantData.voice);
 		language = assistantData.language;
 		sendFirstMessage = assistantData.first_message_mode === FirstMessageMode.ASSISTANT_SPEAKS_FIRST;
 		firstMessage = assistantData.first_message || '';

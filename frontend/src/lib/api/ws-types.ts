@@ -1,3 +1,8 @@
+export interface Citation {
+	filename: string;
+	file_id: string;
+}
+
 export interface PlaygroundMessage {
 	type: string;
 	speaker?: 'user' | 'assistant';
@@ -11,4 +16,6 @@ export interface PlaygroundMessage {
 	session_id?: string;
 	speaking?: boolean;
 	done?: boolean;
+	filename?: string;
+	file_id?: string;
 }

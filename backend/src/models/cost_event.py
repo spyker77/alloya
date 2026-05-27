@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Enum, ForeignKey, String
+from sqlalchemy import BigInteger, Enum, ForeignKey, Index, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -9,9 +9,23 @@ from src.models._base import AbstractBase
 
 
 class CostEvent(AbstractBase):
-    # Append-only COGS ledger — internal margin analysis only, never shown to customers.
-    # call_id is NULL for workspace-scoped costs (crawls, embeddings); set for per-call costs.
     __tablename__ = "cost_events"
+    __table_args__ = (
+        Index(
+            "uq_cost_events_telephony_voice",
+            "call_id",
+            text("(detail ->> 'call_sid')"),
+            unique=True,
+            postgresql_where="category = 'telephony_voice' AND (detail ->> 'call_sid') IS NOT NULL",
+        ),
+        Index(
+            "uq_cost_events_telephony_sms",
+            "call_id",
+            text("(detail ->> 'message_sid')"),
+            unique=True,
+            postgresql_where="category = 'telephony_sms' AND (detail ->> 'message_sid') IS NOT NULL",
+        ),
+    )
 
     category: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)

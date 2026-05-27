@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -10,6 +10,8 @@ from src.enums.common import LanguageEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.schemas.assistant import AssistantCreate, AssistantUpdate
 from src.services.assistant import AssistantService
+from src.services.knowledge import KnowledgeService
+from src.services.knowledge_backends import FakeKnowledgeBackend
 
 
 async def test_get_assistant_by_id(db_session, create_assistant, test_user):
@@ -252,10 +254,10 @@ async def test_check_name_exists(db_session, create_assistant, test_user):
     name = f"Unique {uuid4()}"
     await create_assistant(name=name)
 
-    exists = await assistant_service.check_name_exists(name, test_user.workspace_id)
+    exists = await assistant_service.check_name_exists(name, test_user.workspace_id, exclude_assistant_id=None)
     assert exists is True
 
-    exists = await assistant_service.check_name_exists("Nonexistent", test_user.workspace_id)
+    exists = await assistant_service.check_name_exists("Nonexistent", test_user.workspace_id, exclude_assistant_id=None)
     assert exists is False
 
 
@@ -267,7 +269,7 @@ async def test_check_name_exists_with_exclusion(db_session, create_assistant, te
     exists = await assistant_service.check_name_exists(name, test_user.workspace_id, exclude_assistant_id=assistant.id)
     assert exists is False
 
-    exists = await assistant_service.check_name_exists(name, test_user.workspace_id)
+    exists = await assistant_service.check_name_exists(name, test_user.workspace_id, exclude_assistant_id=None)
     assert exists is True
 
 
@@ -278,8 +280,8 @@ async def test_check_name_exists_user_isolation(db_session, create_assistant, cr
     name = "Same Name"
     await create_assistant(name=name, owner=user1)
 
-    exists_for_user1 = await assistant_service.check_name_exists(name, user1.workspace_id)
-    exists_for_user2 = await assistant_service.check_name_exists(name, user2.workspace_id)
+    exists_for_user1 = await assistant_service.check_name_exists(name, user1.workspace_id, exclude_assistant_id=None)
+    exists_for_user2 = await assistant_service.check_name_exists(name, user2.workspace_id, exclude_assistant_id=None)
 
     assert exists_for_user1 is True
     assert exists_for_user2 is False
@@ -677,8 +679,6 @@ def test_reject_deprecated_model_rejects_deprecated():
             display_name="Old Model",
             provider=ModelProviderEnum.OPENAI,
             rpm=100,
-            input_per_m=0.0,
-            output_per_m=0.0,
             deprecated=True,
         ),
     }
@@ -775,3 +775,94 @@ async def test_unrelated_update_preserves_enhanced_prompt(db_session, create_ass
     assert updated is not None
     assert updated.name == "New Name"
     assert updated.enhanced_system_prompt == "Enhanced version."
+
+
+async def test_delete_assistant_drops_yandex_vector_store(
+    db_session,
+    create_assistant,
+    create_knowledge_document,
+    test_user,
+):
+    knowledge_service = KnowledgeService(db_session)
+    doc = await create_knowledge_document(content_type="text/plain")
+    await knowledge_service.process_document(doc, b"content")
+    assistant = await create_assistant()
+    await knowledge_service.link_document_to_assistant(assistant, doc)
+    store_id = assistant.vector_store_id
+    assert store_id is not None
+    assert store_id in FakeKnowledgeBackend._attachments
+
+    assistant_service = AssistantService(db_session)
+    await assistant_service.delete_assistant(assistant.id, test_user.workspace_id)
+
+    # The store should be gone from the fake backend's state, mirroring Yandex delete_store().
+    assert store_id not in FakeKnowledgeBackend._attachments
+
+
+async def test_sync_knowledge_documents_enqueues_attach_task_and_commits_m2m(
+    db_session,
+    create_assistant,
+    create_knowledge_document,
+    test_user,
+):
+    # Adds are deferred to background task so PATCH /assistants returns fast.
+    # M2M edge must commit synchronously; attach task picks it up asynchronously.
+    knowledge_service = KnowledgeService(db_session)
+    doc = await create_knowledge_document(content_type="text/plain")
+    await knowledge_service.process_document(doc, b"content")
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    assistant_service = AssistantService(db_session)
+    mock_task = MagicMock()
+    mock_task.kiq = AsyncMock()
+    with patch("src.services.assistant.attach_documents_to_assistant_task", mock_task):
+        await assistant_service._sync_knowledge_documents(assistant, [doc.id], test_user.workspace_id)
+
+    await db_session.refresh(assistant, attribute_names=["knowledge_documents"])
+    assert doc.id in {d.id for d in assistant.knowledge_documents}
+    mock_task.kiq.assert_awaited_once_with(str(assistant.id), [str(doc.id)])
+
+
+async def test_sync_knowledge_documents_does_not_fail_if_kiq_errors(
+    db_session,
+    create_assistant,
+    create_knowledge_document,
+    test_user,
+    caplog,
+):
+    # If the broker is unreachable, PATCH /assistants must still succeed —
+    # M2M commits, reconciler repairs the missed attach on the next 30-min sweep.
+    knowledge_service = KnowledgeService(db_session)
+    doc = await create_knowledge_document(content_type="text/plain")
+    await knowledge_service.process_document(doc, b"content")
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    assistant_service = AssistantService(db_session)
+    mock_task = MagicMock()
+    mock_task.kiq = AsyncMock(side_effect=RuntimeError("broker down"))
+    with (
+        patch("src.services.assistant.attach_documents_to_assistant_task", mock_task),
+        caplog.at_level("WARNING"),
+    ):
+        await assistant_service._sync_knowledge_documents(assistant, [doc.id], test_user.workspace_id)
+
+    await db_session.refresh(assistant, attribute_names=["knowledge_documents"])
+    assert doc.id in {d.id for d in assistant.knowledge_documents}
+    assert any("Failed to enqueue attach task" in r.message for r in caplog.records)
+
+
+async def test_clone_assistant_does_not_inherit_source_vector_store_id(db_session, create_assistant, test_user):
+    source = await create_assistant()
+    # Pre-populate source.vector_store_id to ensure the clone path doesn't accidentally copy it.
+    source.vector_store_id = "fake-vs-source-stub"
+    await db_session.commit()
+
+    assistant_service = AssistantService(db_session)
+    clone = await assistant_service.clone_assistant(source.id, test_user.workspace_id)
+
+    assert clone is not None
+    assert clone.id != source.id
+    # Without linked docs, the clone gets no store (lazy creation only on first attach).
+    assert clone.vector_store_id is None

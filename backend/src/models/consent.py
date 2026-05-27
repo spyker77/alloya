@@ -9,7 +9,6 @@ from src.models._base import AbstractBase
 
 class Consent(AbstractBase):
     __tablename__ = "consents"
-    # A consent must document a subject — an account (user_id) or an anonymous form lead (subject_email).
     __table_args__ = (CheckConstraint("user_id IS NOT NULL OR subject_email IS NOT NULL", name="consent_has_subject"),)
 
     consent_type: Mapped[ConsentTypeEnum] = mapped_column(

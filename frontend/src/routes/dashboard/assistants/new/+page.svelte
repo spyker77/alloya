@@ -16,7 +16,6 @@
 
 	import { toast } from 'svelte-sonner';
 	import {
-		ChevronLeft,
 		FlaskConical,
 		TrendingUp,
 		Smile,
@@ -33,6 +32,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Avatar } from '$lib/components/ui/avatar';
+	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { AssistantForm } from '$lib/components/assistant-form';
 	import {
 		FirstMessageMode,
@@ -44,6 +44,7 @@
 		DEFAULT_VOICE,
 		DEFAULT_MODEL,
 		DEFAULT_LANGUAGE,
+		coerceVoice,
 		type VoicemailActionType
 	} from '$lib/constants';
 	import { getErrorMessage } from '$lib/utils';
@@ -96,7 +97,7 @@
 		firstMessage = role.default_first_message || '';
 		sendFirstMessage = role.default_first_message_mode === FirstMessageMode.ASSISTANT_SPEAKS_FIRST;
 
-		voice = role.default_voice;
+		voice = coerceVoice(role.default_voice);
 		temperature = role.default_temperature;
 
 		enabledBuiltinTools = role.default_enabled_builtin_tools || [];
@@ -193,15 +194,11 @@
 <DashboardPageMeta title={m.assistants_new_title()} />
 
 <div class="space-y-8">
-	<div class="flex items-center gap-4">
-		<Button variant="ghost" size="icon" href="/dashboard/assistants" aria-label={m.common_goback()}>
-			<ChevronLeft class="h-5 w-5" />
-		</Button>
-		<div>
-			<h1 class="text-3xl font-bold tracking-tight text-balance">{m.assistants_newassistant()}</h1>
-			<p class="text-muted-foreground text-pretty">{m.assistants_createassistantsubtitle()}</p>
-		</div>
-	</div>
+	<PageHeader
+		backHref="/dashboard/assistants"
+		title={m.assistants_newassistant()}
+		description={m.assistants_createassistantsubtitle()}
+	/>
 
 	<!-- Role Selection Section -->
 	<Card>

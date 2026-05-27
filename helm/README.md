@@ -1,8 +1,9 @@
 # Alloya Helm chart
 
 Single chart deploying `backend` + `frontend` + `taskiq-worker` + `taskiq-scheduler`.
-Infra (Postgres / Valkey / MinIO / Qdrant) runs in-cluster for local smoke tests
-and points at managed services (Yandex Cloud) in prod.
+Infra (Postgres / Valkey / MinIO) runs in-cluster for local smoke tests
+and points at managed services (Yandex Cloud) in prod. Knowledge-base
+retrieval uses Yandex AI Studio Vector Store directly.
 
 ## Layout
 
@@ -19,7 +20,6 @@ helm/
     ├── postgres/        # StatefulSet (in-cluster only)
     ├── valkey/          # StatefulSet (in-cluster only)
     ├── minio/           # StatefulSet + bucket-init Job
-    ├── qdrant/          # StatefulSet (in-cluster only)
     └── ingress/         # Traefik IngressRoute
 ```
 
@@ -68,7 +68,7 @@ helm plugin install https://github.com/jkroepke/helm-secrets
 ```bash
 sops helm/secrets-prod.yaml       # opens $EDITOR with decrypted content
 # edit, save, exit
-git commit -am "rotate OpenAI prod key"
+git commit -am "rotate Yandex prod API key"
 ```
 
 The file stays encrypted on disk; the diff in git is encrypted ciphertext.
@@ -121,8 +121,8 @@ make k8s-down      # uninstall + delete namespace
    `docker exec ... ctr images import`. Docker Desktop's k8s is
    kind-based; without this step kubelet returns `ErrImageNeverPull`.
 3. Runs `helm upgrade --install` with `values.yaml` plus all local
-   overrides inline as `--set` flags. Provider keys (OpenAI, Yandex,
-   Voximplant, …) are placeholders so the chart renders; features that
+   overrides inline as `--set` flags. Provider keys (Yandex, Voximplant,
+   Twilio, payment providers, …) are placeholders so the chart renders; features that
    need them stay off until you `make k8s-up` with real values from your
    shell environment.
 
@@ -210,7 +210,7 @@ rotation.
 
 If the prod age private key is lost: the encrypted `secrets-prod.yaml`
 is unrecoverable. Recovery requires re-issuing every external API key
-(OpenAI, Yandex, Voximplant, payment provider, …), regenerating internal
+(Yandex, Voximplant, Twilio, payment provider, …), regenerating internal
 secrets, generating a new age keypair, and re-encrypting from scratch.
 
 Keep the age private key in **two places**: a hardware-backed keychain

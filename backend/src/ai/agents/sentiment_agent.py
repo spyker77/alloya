@@ -1,10 +1,8 @@
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
-from pydantic_ai.models.openai import OpenAIChatModel
 
-from src.ai.models import DEFAULT_CHAT_MODEL
 from src.enums.telephony import SentimentEnum
-from src.infrastructure.openrouter import get_openrouter_provider
+from src.infrastructure.yandex import build_default_agent_model
 
 
 class MoodPoint(BaseModel):
@@ -71,7 +69,7 @@ INSTRUCTIONS = """\
 
 
 sentiment_agent = Agent(
-    OpenAIChatModel(f"openai/{DEFAULT_CHAT_MODEL}", provider=get_openrouter_provider()),
+    build_default_agent_model(),
     output_type=SentimentResult,
     instructions=INSTRUCTIONS,
     defer_model_check=True,

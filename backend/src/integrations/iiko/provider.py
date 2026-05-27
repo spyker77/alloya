@@ -2,7 +2,7 @@ import logging
 import re
 from typing import Any
 
-from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
+from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations.base import (
     AuthField,
     AuthMethod,
@@ -24,7 +24,7 @@ AUTH_METHOD = AuthMethod(
         AuthField(
             key="api_login",
             label_i18n_key="integrations_iiko_field_api_login",
-            kind="secret",
+            kind=IntegrationAuthFieldKindEnum.SECRET,
             help_i18n_key="integrations_iiko_field_api_login_help",
         ),
     ),

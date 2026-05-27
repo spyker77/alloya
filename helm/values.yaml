@@ -123,6 +123,10 @@ config:
   allowedOrigins: '[]'
   # Bump when rotating Fernet keys in secrets.
   integrationEncryptionCurrentVersion: 1
+  # Provider COGS is priced in USD then stored as canonical RUB. Volatile —
+  # override per cluster and refresh periodically; stored per cost_event so
+  # historicals stay exact.
+  usdToRub: "77.0"
 
 # -------------------------------------------------------------------------
 # Infra — each toggles via ``.enabled``. On for self-contained clusters,
@@ -175,35 +179,17 @@ minio:
     limits:
       memory: "512Mi"
 
-qdrant:
-  enabled: false
-  image: qdrant/qdrant:v1.17
-  replicaCount: 1
-  httpPort: 6333
-  grpcPort: 6334
-  persistence:
-    enabled: true
-    size: 5Gi
-  resources:
-    requests:
-      cpu: "200m"
-      memory: "512Mi"
-    limits:
-      memory: "1Gi"
-
 # -------------------------------------------------------------------------
 # Secrets placeholders — real values come from secrets-{env}.yaml.
 # -------------------------------------------------------------------------
 
 secrets:
-  openaiApiKey: ""
   yandexApiKey: ""
   yandexFolderId: ""
   voximplantAccountId: ""
   voximplantApiKeyId: ""
   voximplantRuleId: ""
   firecrawlApiKey: ""
-  mistralApiKey: ""
 
   databaseUrl: ""
   databaseHost: ""
@@ -220,9 +206,6 @@ secrets:
   storageBucket: ""
   storageAccessKey: ""
   storageSecretKey: ""
-
-  qdrantHost: ""
-  qdrantPort: "6333"
 
   secretKey: ""
   internalApiKey: ""

@@ -12,7 +12,7 @@ from src.infrastructure.db import db_context
 from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.workspace import Workspace
-from src.schemas.call import AssistantConfig
+from src.services.call import CallService
 from src.services.campaign import CampaignService
 from src.services.phone_number import PhoneNumberService
 from src.taskiq import broker
@@ -124,30 +124,11 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                 campaigns_triggered += 1
 
                 assistant = campaign.assistant
-                assistant_config = AssistantConfig(
-                    workspace_id=campaign.workspace_id,
-                    name=assistant.name,
-                    system_prompt=assistant.system_prompt,
-                    language=assistant.language,
-                    tools=assistant.tools,
-                    voice=assistant.voice,
-                    llm_model=assistant.llm_model,
-                    temperature=assistant.temperature,
-                    enabled_builtin_tools=assistant.enabled_builtin_tools,
-                    first_message_mode=assistant.first_message_mode,
-                    first_message=assistant.first_message,
-                    max_duration_seconds=assistant.max_duration_seconds,
-                    voicemail_detection=assistant.voicemail_detection,
-                    voicemail_action=assistant.voicemail_action,
-                    voicemail_message=assistant.voicemail_message,
-                    role_type=assistant.role_type,
-                    transcript_email_recipients=assistant.transcript_email_recipients,
-                    forward_phone_number=assistant.forward_phone_number,
-                    auto_retry_enabled=assistant.auto_retry_enabled,
-                    auto_retry_max_attempts=assistant.auto_retry_max_attempts,
-                    auto_retry_delay_minutes=assistant.auto_retry_delay_minutes,
-                    enabled_integration_connection_ids=assistant.enabled_integration_connection_ids,
-                ).model_dump(mode="json")
+                config = await CallService(db).load_assistant_config(assistant.id, campaign.workspace_id)
+                if not config:
+                    logger.warning(f"Campaign {campaign.id}: assistant {assistant.id} not loadable, skipping")
+                    continue
+                assistant_config = config.model_dump(mode="json")
 
                 phone_service = PhoneNumberService(db)
                 phone_record, _ = await phone_service.get_available_phone_for_workspace(campaign.workspace_id)
@@ -304,27 +285,11 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
                 return {"status": "error", "message": "Нет списка контактов"}
 
             assistant = campaign.assistant
-            assistant_config = AssistantConfig(
-                workspace_id=campaign.workspace_id,
-                name=assistant.name,
-                system_prompt=assistant.system_prompt,
-                language=assistant.language,
-                tools=assistant.tools,
-                voice=assistant.voice,
-                llm_model=assistant.llm_model,
-                temperature=assistant.temperature,
-                enabled_builtin_tools=assistant.enabled_builtin_tools,
-                first_message_mode=assistant.first_message_mode,
-                first_message=assistant.first_message,
-                max_duration_seconds=assistant.max_duration_seconds,
-                voicemail_detection=assistant.voicemail_detection,
-                voicemail_action=assistant.voicemail_action,
-                voicemail_message=assistant.voicemail_message,
-                role_type=assistant.role_type,
-                transcript_email_recipients=assistant.transcript_email_recipients,
-                forward_phone_number=assistant.forward_phone_number,
-                enabled_integration_connection_ids=assistant.enabled_integration_connection_ids,
-            ).model_dump(mode="json")
+            config = await CallService(db).load_assistant_config(assistant.id, campaign.workspace_id)
+            if not config:
+                logger.error(f"Campaign {camp_id}: assistant {assistant.id} not loadable")
+                return {"status": "error", "message": "Ассистент не найден"}
+            assistant_config = config.model_dump(mode="json")
 
             phone_service = PhoneNumberService(db)
             phone_record, _ = await phone_service.get_available_phone_for_workspace(campaign.workspace_id)
