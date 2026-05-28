@@ -21,7 +21,9 @@ logger = logging.getLogger("mark_invoice_issued")
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description="Mark a wire-transfer invoice as issued; activation happens in activate_wire_payment.py."
+    )
     parser.add_argument("--workspace-id", required=True, type=UUID, help="Target workspace UUID")
     parser.add_argument(
         "--invoice-number",

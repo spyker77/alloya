@@ -27,7 +27,7 @@ def build_ws_connection_params(llm_model: str) -> tuple[str, dict]:
 
     if provider == ModelProviderEnum.YANDEX:
         # Native endpoint, not the /realtime/openai compat shim (shim verbalizes function calls).
-        model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{llm_model}"
+        model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{llm_model}/latest"
         url = f"wss://ai.api.cloud.yandex.net/v1/realtime?model={model_uri}"
         return url, {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 

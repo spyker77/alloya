@@ -13,7 +13,7 @@ from src.utils.time_utils import utcnow
 
 _CHAT_MODEL = "gpt-4o"  # input=2.50 USD/M, output=10.00 USD/M
 _REALTIME_MODEL = "gpt-realtime-1.5"  # OpenAI realtime (audio billed per token)
-_YANDEX_REALTIME = "speech-realtime-250923"  # Yandex realtime (audio billed per second)
+_YANDEX_REALTIME = "speech-realtime-260528"  # Yandex realtime (audio billed per second)
 
 
 async def test_record_cost_realtime_token_billed(create_call, test_user, db_session):

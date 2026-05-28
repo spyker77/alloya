@@ -64,7 +64,7 @@
 
 <DashboardPageMeta title={m.campaigns_new_title()} />
 
-<div class="space-y-8">
+<div class="space-y-6">
 	<PageHeader
 		backHref="/dashboard/campaigns"
 		title={m.campaigns_newcampaign()}

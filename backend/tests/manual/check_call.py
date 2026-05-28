@@ -37,7 +37,7 @@ ASSISTANT_CONFIG = {
 # Preset configurations for quick provider switching.
 PROVIDER_PRESETS = {
     "openai": {"llm_model": "gpt-realtime-1.5", "voice": "alloy", "language": "en"},
-    "yandex": {"llm_model": "speech-realtime-250923", "voice": "dasha", "language": "ru"},
+    "yandex": {"llm_model": "speech-realtime-260528", "voice": "dasha", "language": "ru"},
     "gemini": {"llm_model": "gemini-3.1-flash-live-preview", "voice": "Kore", "language": "en"},
 }
 
@@ -50,7 +50,7 @@ def main():
         "--to",
         help="Phone number to call (default: $ALLOYA_TEST_PHONE — your own verified mobile)",
     )
-    parser.add_argument("--model", help="LLM model override (e.g. speech-realtime-250923)")
+    parser.add_argument("--model", help="LLM model override (e.g. speech-realtime-260528)")
     parser.add_argument("--voice", help="Voice override (e.g. dasha)")
     parser.add_argument("--language", help="Language override (e.g. ru)")
     parser.add_argument(

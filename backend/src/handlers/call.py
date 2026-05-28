@@ -581,8 +581,8 @@ class CallWebSocketHandler:
             if audio_b64:
                 try:
                     pcm_data = base64.b64decode(audio_b64)
-                    self.tokens.add_output_audio(len(pcm_data), 44100)  # Yandex per-second billing
-                    pcm8k = resample_pcm16(pcm_data, 44100, 8000)
+                    self.tokens.add_output_audio(len(pcm_data), 24000)  # Yandex per-second billing
+                    pcm8k = resample_pcm16(pcm_data, 24000, 8000)
                     mulaw = lin2ulaw(pcm8k)
                     return {
                         **msg,

@@ -8,7 +8,7 @@
 	import { queueTestCall } from '$lib/api/generated';
 	import type { Citation, PlaygroundMessage } from '$lib/api/ws-types';
 	import { toast } from 'svelte-sonner';
-	import { APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, AUDIO_SAMPLE_RATE } from '$lib/constants';
+	import { APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, AUDIO_OUTPUT_SAMPLE_RATE } from '$lib/constants';
 	import { PCMPlayer } from '$lib/utils/pcm-player';
 	import { getErrorMessage, isValidE164 } from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -298,7 +298,14 @@
 	async function startAudioCapture() {
 		try {
 			micContext = new AudioContext();
-			mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			mediaStream = await navigator.mediaDevices.getUserMedia({
+				audio: {
+					channelCount: 1,
+					echoCancellation: true,
+					noiseSuppression: true,
+					autoGainControl: true
+				}
+			});
 
 			const source = micContext.createMediaStreamSource(mediaStream);
 
@@ -316,7 +323,7 @@
 			source.connect(workletNode);
 			workletNode.connect(micContext.destination);
 
-			player = new PCMPlayer({ sampleRate: AUDIO_SAMPLE_RATE });
+			player = new PCMPlayer({ sampleRate: AUDIO_OUTPUT_SAMPLE_RATE });
 		} catch (err) {
 			console.error('Failed to start audio capture:', err);
 		}

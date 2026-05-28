@@ -457,6 +457,7 @@ class CallService:
             has_knowledge_base=len(assistant.knowledge_documents) > 0,
             custom_tools=assistant.tools,
             mode=PromptModeEnum.VOICE,
+            voice=assistant.voice,
         )
 
         return AssistantConfig(

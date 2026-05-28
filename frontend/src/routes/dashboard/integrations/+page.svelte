@@ -9,6 +9,7 @@
 	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
+	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Badge, type BadgeVariant } from '$lib/components/ui/badge';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -135,11 +136,7 @@
 <DashboardPageMeta title={m.integrations_title()} />
 
 <div class="space-y-6">
-	<!-- Header -->
-	<div>
-		<h1 class="text-3xl font-bold tracking-tight text-balance">{m.integrations_title()}</h1>
-		<p class="text-muted-foreground text-pretty">{m.integrations_subtitle()}</p>
-	</div>
+	<PageHeader title={m.integrations_title()} description={m.integrations_subtitle()} />
 
 	{#if loadError}
 		<Alert variant="error">{loadError}</Alert>

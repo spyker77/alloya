@@ -209,8 +209,8 @@ async def run_session(ws_url: str, token: str, pcm: bytes | None, require_stt: b
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--model", default="speech-realtime-250923", help="Realtime model id from the registry.")
+    parser = argparse.ArgumentParser(description="Headless web-call probe (STT→LLM→TTS realtime pipeline).")
+    parser.add_argument("--model", default="speech-realtime-260528", help="Realtime model id from the registry.")
     parser.add_argument("--voice", default="marina")
     parser.add_argument("--system-prompt", help="Override the assistant system prompt (e.g. to probe tool calling).")
     parser.add_argument("--first-message", help="Override the assistant first message.")

@@ -172,7 +172,6 @@ class WebCallHandler:
         }
 
     async def _build_yandex_session_update(self, config, voice: str, turn_detection) -> dict:
-        # Yandex: model in URL, auto-transcribed input. PCM16 24kHz in / 44.1kHz out.
         return {
             "type": "session.update",
             "session": {
@@ -183,7 +182,7 @@ class WebCallHandler:
                         "turn_detection": turn_detection,
                     },
                     "output": {
-                        "format": {"type": "audio/pcm", "rate": 44100},
+                        "format": {"type": "audio/pcm", "rate": 24000},
                         "voice": voice,
                     },
                 },
@@ -268,7 +267,7 @@ class WebCallHandler:
                 logger.error(f"Web call {self.session_id} - OpenAI error: {response}")
             case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:
                 if self.provider == ModelProviderEnum.YANDEX:  # per-second billing
-                    self.state.tokens.add_output_audio(len(base64.b64decode(response["delta"])), 44100)
+                    self.state.tokens.add_output_audio(len(base64.b64decode(response["delta"])), 24000)
                 await self.send_to_browser({"type": "audio", "audio": response["delta"]})
             case "conversation.item.input_audio_transcription.completed":
                 transcript = response.get("transcript", "")

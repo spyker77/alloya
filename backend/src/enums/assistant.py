@@ -42,6 +42,30 @@ class YandexVoiceEnum(StrEnum):
     ANTON = "anton"
 
 
+FEMININE_YANDEX_VOICES: frozenset[YandexVoiceEnum] = frozenset(
+    {
+        YandexVoiceEnum.MARINA,
+        YandexVoiceEnum.DASHA,
+        YandexVoiceEnum.ALENA,
+        YandexVoiceEnum.JANE,
+        YandexVoiceEnum.JULIA,
+        YandexVoiceEnum.LERA,
+        YandexVoiceEnum.MASHA,
+        YandexVoiceEnum.OMAZH,
+    }
+)
+MASCULINE_YANDEX_VOICES: frozenset[YandexVoiceEnum] = frozenset(
+    {
+        YandexVoiceEnum.FILIPP,
+        YandexVoiceEnum.ERMIL,
+        YandexVoiceEnum.ZAHAR,
+        YandexVoiceEnum.ALEXANDER,
+        YandexVoiceEnum.KIRILL,
+        YandexVoiceEnum.ANTON,
+    }
+)
+
+
 VoiceEnum = OpenAIVoiceEnum | GeminiVoiceEnum | YandexVoiceEnum
 
 

@@ -57,7 +57,7 @@ def build_yandex_session_update(
                     "turn_detection": turn_detection,
                 },
                 "output": {
-                    "format": {"type": "audio/pcm", "rate": 44100},
+                    "format": {"type": "audio/pcm", "rate": 24000},
                     "voice": voice,
                 },
             },

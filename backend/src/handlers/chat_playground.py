@@ -75,6 +75,7 @@ class ChatPlaygroundHandler:
             has_knowledge_base=self.dispatcher.has_knowledge,
             custom_tools=self.assistant_config.tools,
             mode=PromptModeEnum.TEXT,
+            voice=self.assistant_config.voice,
         )
         if self._system_instructions:
             self.state.messages.append(ChatMessage(role=MessageRoleEnum.SYSTEM, content=self._system_instructions))

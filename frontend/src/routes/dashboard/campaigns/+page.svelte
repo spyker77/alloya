@@ -10,6 +10,7 @@
 	import { listCampaigns } from '$lib/api/generated';
 	import type { CampaignResponse as Campaign, CampaignStatusEnum } from '$lib/api/generated';
 	import { Button } from '$lib/components/ui/button';
+	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Card, CardContent } from '$lib/components/ui/card';
@@ -178,17 +179,14 @@
 <DashboardPageMeta title={m.campaigns_title()} />
 
 <div class="space-y-6">
-	<!-- Header -->
-	<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-		<div>
-			<h1 class="text-3xl font-bold tracking-tight text-balance">{m.campaigns_title()}</h1>
-			<p class="text-muted-foreground text-pretty">{m.campaigns_subtitle()}</p>
-		</div>
-		<Button href="/dashboard/campaigns/new">
-			<Plus class="mr-2 h-4 w-4" />
-			{m.campaigns_newcampaign()}
-		</Button>
-	</div>
+	<PageHeader title={m.campaigns_title()} description={m.campaigns_subtitle()}>
+		{#snippet actions()}
+			<Button href="/dashboard/campaigns/new">
+				<Plus class="mr-2 h-4 w-4" />
+				{m.campaigns_newcampaign()}
+			</Button>
+		{/snippet}
+	</PageHeader>
 
 	{#if error}
 		<Alert variant="error">{error}</Alert>

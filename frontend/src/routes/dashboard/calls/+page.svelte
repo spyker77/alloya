@@ -12,6 +12,7 @@
 	import { collectPaged } from '$lib/utils/paginate';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
+	import { PageHeader } from '$lib/components/ui/page-header';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
@@ -398,13 +399,8 @@
 <DashboardPageMeta title={m.calls_title()} />
 
 <div class="space-y-6">
-	<!-- Header -->
-	<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-		<div>
-			<h1 class="text-3xl font-bold tracking-tight text-balance">{m.calls_title()}</h1>
-			<p class="text-muted-foreground text-pretty">{m.calls_subtitle()}</p>
-		</div>
-		<div class="flex items-center gap-2">
+	<PageHeader title={m.calls_title()} description={m.calls_subtitle()}>
+		{#snippet actions()}
 			<Button variant="outline" onclick={exportToCsv} disabled={exportAction.isLoading || totalCalls === 0}>
 				<Download class="mr-2 h-4 w-4" />
 				{m.calls_exportcsv()}{exportAction.isLoading ? '...' : ''}
@@ -417,8 +413,8 @@
 					{m.calls_newcall()}
 				{/if}
 			</Button>
-		</div>
-	</div>
+		{/snippet}
+	</PageHeader>
 
 	{#if error}
 		<Alert variant="error">{error}</Alert>

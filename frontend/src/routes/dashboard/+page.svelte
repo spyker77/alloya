@@ -13,6 +13,7 @@
 	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
@@ -116,20 +117,17 @@
 <DashboardPageMeta title={m.dashboard_title()} />
 
 <div class="space-y-6">
-	<!-- Header with page-level period selector. All data below derives from
-	     this one control — stat cards, KPI row, and chart all stay in sync. -->
-	<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-		<div>
-			<h1 class="text-3xl font-bold tracking-tight text-balance">{m.dashboard_title()}</h1>
-			<p class="text-muted-foreground text-pretty">{m.dashboard_subtitle()}</p>
-		</div>
-		<SegmentedControl
-			segments={periodSegments}
-			value={period}
-			onchange={(id) => changePeriod(id as DashboardPeriod)}
-			class="w-full sm:w-auto"
-		/>
-	</div>
+	<!-- Page-level period selector drives all data below — stat cards, KPI row, and chart stay in sync. -->
+	<PageHeader title={m.dashboard_title()} description={m.dashboard_subtitle()}>
+		{#snippet actions()}
+			<SegmentedControl
+				segments={periodSegments}
+				value={period}
+				onchange={(id) => changePeriod(id as DashboardPeriod)}
+				class="w-full sm:w-auto"
+			/>
+		{/snippet}
+	</PageHeader>
 
 	{#if error}
 		<Alert variant="error">{error}</Alert>

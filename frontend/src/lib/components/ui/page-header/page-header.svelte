@@ -6,8 +6,8 @@
 	import type { Snippet } from 'svelte';
 
 	interface Props {
-		backHref: string;
 		title: string;
+		backHref?: string;
 		description?: string;
 		class?: string;
 		leading?: Snippet;
@@ -17,8 +17,8 @@
 	}
 
 	let {
-		backHref,
 		title,
+		backHref,
 		description,
 		class: className,
 		leading,
@@ -30,9 +30,11 @@
 
 <div class={cn('flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between', className)}>
 	<div class="flex items-center gap-4">
-		<Button variant="ghost" size="icon" href={backHref} aria-label={m.common_goback()}>
-			<ChevronLeft class="h-5 w-5" />
-		</Button>
+		{#if backHref}
+			<Button variant="ghost" size="icon" href={backHref} aria-label={m.common_goback()}>
+				<ChevronLeft class="h-5 w-5" />
+			</Button>
+		{/if}
 		{#if leading}
 			{@render leading()}
 		{/if}
@@ -51,7 +53,7 @@
 		</div>
 	</div>
 	{#if actions}
-		<div class="flex flex-wrap items-center gap-2 pl-14 sm:pl-0">
+		<div class={cn('flex flex-wrap items-center gap-2', backHref && 'pl-14 sm:pl-0')}>
 			{@render actions()}
 		</div>
 	{/if}

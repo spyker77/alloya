@@ -319,8 +319,7 @@
 
 <DashboardPageMeta title={source?.name ?? m.knowledge_title()} />
 
-<div class="space-y-8">
-	<!-- Header -->
+<div class="space-y-6">
 	<PageHeader backHref="/dashboard/knowledge?tab=websites" title={source.name}>
 		{#snippet descriptionExtra()}
 			<a

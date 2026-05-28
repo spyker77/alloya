@@ -74,9 +74,9 @@ def test_yandex_realtime_bills_text_tokens_and_audio_seconds():
         Unit.INPUT_AUDIO_SECOND: 60.0,
         Unit.OUTPUT_AUDIO_SECOND: 20.0,
     }
-    total = price_usage("speech-realtime-250923", units)
+    total = price_usage("speech-realtime-260528", units)
 
-    text = (1_000 + 500) * 6.557376 / _PER_M
+    text = (1_000 * 0.819672 + 500 * 1.639344) / _PER_M
     audio = 60.0 * 0.0002163934 + 20.0 * 0.0001663934
     assert total == pytest.approx(text + audio)
     assert text > 0  # the previously-dropped component
@@ -85,7 +85,7 @@ def test_yandex_realtime_bills_text_tokens_and_audio_seconds():
 @pytest.mark.parametrize(
     "model,unbilled_unit",
     [
-        ("speech-realtime-250923", Unit.OUTPUT_AUDIO_TOKEN),  # Yandex bills audio per second, not per token
+        ("speech-realtime-260528", Unit.OUTPUT_AUDIO_TOKEN),  # Yandex bills audio per second, not per token
         ("gpt-realtime-1.5", Unit.OUTPUT_AUDIO_SECOND),  # OpenAI bills audio per token, not per second
     ],
 )

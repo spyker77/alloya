@@ -274,7 +274,7 @@ export const VOICES = [
 export type VoiceType = (typeof VOICES)[number];
 
 // OpenAI/Gemini live in backend MODEL_REGISTRY for eval only; UI offers Yandex.
-export const MODELS = [{ id: 'speech-realtime-250923', deprecated: false }] as const;
+export const MODELS = [{ id: 'speech-realtime-260528', deprecated: false }] as const;
 export type ModelType = (typeof MODELS)[number]['id'];
 
 export const STATUS_PRIORITY: Record<string, number> = {
@@ -314,7 +314,7 @@ export function coerceVoice(v: string | null | undefined): VoiceType {
 	return (VOICES as readonly string[]).includes(v ?? '') ? (v as VoiceType) : DEFAULT_VOICE;
 }
 
-export const DEFAULT_MODEL = 'speech-realtime-250923';
+export const DEFAULT_MODEL = 'speech-realtime-260528';
 
 export const DEFAULT_LANGUAGE: LanguageEnum = 'ru';
 
@@ -326,7 +326,11 @@ export const MAX_RECONNECT_DELAY_MS = 30000;
 
 export const WS_HEARTBEAT_INTERVAL_MS = 15000;
 
-export const AUDIO_SAMPLE_RATE = 24000;
+// Browser ↔ Yandex realtime: symmetric 24kHz in/out (matches backend session config).
+// 24kHz chosen empirically — same perceptual quality as 44.1kHz for speech, half the bandwidth,
+// ~170ms faster TTF, matches Yandex TTS native ~22kHz output range.
+export const AUDIO_INPUT_SAMPLE_RATE = 24000;
+export const AUDIO_OUTPUT_SAMPLE_RATE = 24000;
 
 export const LIVE_CALL_SAMPLE_RATE = 8000;
 

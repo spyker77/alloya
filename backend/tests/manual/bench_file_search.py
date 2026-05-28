@@ -169,7 +169,7 @@ async def run_realtime(store_id: str, query: tuple[str, str, list[list[str]], st
                         "type": "session.update",
                         "session": {
                             "output_modalities": ["audio"],
-                            "audio": {"output": {"format": {"type": "audio/pcm", "rate": 44100}, "voice": "marina"}},
+                            "audio": {"output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marina"}},
                             "instructions": _system_prompt(PromptModeEnum.VOICE),
                             "tools": [tool],
                         },
@@ -325,7 +325,9 @@ async def main(runs: int, arms: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description="A/B bench: Yandex file_search arm (text + realtime) on a fixed query set."
+    )
     parser.add_argument("--runs", type=int, default=3, help="Runs per query for variance smoothing.")
     parser.add_argument(
         "--arm", choices=["text", "realtime", "both"], default="both", help="Which arm(s) to benchmark."

@@ -88,7 +88,7 @@
 
 	:global(.btn-outline:not(.text-destructive):hover:not(:disabled)),
 	:global(.btn-ghost:not(.text-destructive):hover:not(:disabled)) {
-		background-color: var(--color-muted);
+		background-color: color-mix(in srgb, var(--color-foreground) 6%, transparent);
 	}
 
 	:global(.btn-default:active:not(:disabled)) {
@@ -104,8 +104,12 @@
 	}
 
 	:global(.btn-outline:active:not(:disabled)),
-	:global(.btn-secondary:active:not(:disabled)),
 	:global(.btn-ghost:active:not(:disabled)) {
+		background-color: color-mix(in srgb, var(--color-foreground) 10%, transparent);
+		transform: scale(0.98) translateY(1px);
+	}
+
+	:global(.btn-secondary:active:not(:disabled)) {
 		background-color: var(--color-muted);
 		transform: scale(0.98) translateY(1px);
 	}

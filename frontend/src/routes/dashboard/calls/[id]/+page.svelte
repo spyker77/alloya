@@ -703,7 +703,7 @@
 
 <DashboardPageMeta title={m.calls_call_title()} />
 
-<div class="space-y-8">
+<div class="space-y-6">
 	<PageHeader backHref="/dashboard/calls" title={m.calls_calldetails()} description={m.calls_details_callinformation()}>
 		{#snippet actions()}
 			{#if call?.status === CallStatus.COMPLETED}

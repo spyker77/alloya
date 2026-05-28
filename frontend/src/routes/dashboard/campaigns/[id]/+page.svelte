@@ -358,8 +358,7 @@
 
 <DashboardPageMeta title={campaign?.name ?? m.campaigns_title()} />
 
-<div class="space-y-8">
-	<!-- Header with actions -->
+<div class="space-y-6">
 	<PageHeader
 		backHref="/dashboard/campaigns"
 		title={campaign?.name ?? m.campaigns_title()}

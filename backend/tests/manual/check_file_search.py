@@ -117,7 +117,7 @@ async def check_realtime(store_id: str) -> bool:
                         "type": "session.update",
                         "session": {
                             "output_modalities": ["audio"],
-                            "audio": {"output": {"format": {"type": "audio/pcm", "rate": 44100}, "voice": "marina"}},
+                            "audio": {"output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": "marina"}},
                             "instructions": _system_prompt(mode=PromptModeEnum.VOICE),
                             "tools": [file_search_tool],
                         },

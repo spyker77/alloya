@@ -10,8 +10,6 @@ PER_M = 1_000_000
 
 
 class Unit(StrEnum):
-    # Billable usage units. One rate book (ModelSpec.rates) prices every operation —
-    # chat, embeddings and realtime — as a sum of line items, regardless of provider.
     INPUT_TEXT_TOKEN = "input_text_token"
     CACHED_INPUT_TEXT_TOKEN = "cached_input_text_token"
     OUTPUT_TEXT_TOKEN = "output_text_token"
@@ -28,8 +26,6 @@ class ModelSpec:
     display_name: str
     provider: ModelProviderEnum
     rpm: int
-    # USD per single unit. Token rates written as `per_m / PER_M`. A model only lists
-    # the units it actually bills; pricing sums whatever units a usage record reports.
     rates: dict[Unit, float] = field(default_factory=dict)
     voices: tuple[str, ...] = ()
     # True → frontend shows warning badge; new assistants reject it; existing keep working until migration.
@@ -73,17 +69,15 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         },
         voices=tuple(GeminiVoiceEnum),
     ),
-    "speech-realtime-250923": ModelSpec(
-        id="speech-realtime-250923",
+    "speech-realtime-260528": ModelSpec(
+        id="speech-realtime-260528",
         display_name="Yandex Realtime",
         provider=ModelProviderEnum.YANDEX,
         rpm=100,
-        # Additive bill: generated text tokens + audio per second (in/out). Token rates
-        # from the Model Gallery sync; audio per-second from the voice-agent pricing page.
         rates={
-            Unit.INPUT_TEXT_TOKEN: 6.557376 / PER_M,
-            Unit.OUTPUT_TEXT_TOKEN: 6.557376 / PER_M,
-            Unit.CACHED_INPUT_TEXT_TOKEN: 1.639344 / PER_M,
+            Unit.INPUT_TEXT_TOKEN: 0.819672 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 1.639344 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 0.204918 / PER_M,
             Unit.INPUT_AUDIO_SECOND: 0.0002163934,
             Unit.OUTPUT_AUDIO_SECOND: 0.0001663934,
         },
@@ -121,13 +115,13 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
 
 DEFAULT_CHAT_MODEL = "gpt-5.4"
 DEFAULT_AGENT_MODEL = "yandexgpt-5.1"
-DEFAULT_REALTIME_MODEL = "speech-realtime-250923"
+DEFAULT_REALTIME_MODEL = "speech-realtime-260528"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-1.5": "gpt-4o",
     "gemini-3.1-flash-live-preview": "gemini-3.1-flash-lite-preview",
-    "speech-realtime-250923": "yandexgpt-5.1",
+    "speech-realtime-260528": "yandexgpt-5.1",
 }
 
 

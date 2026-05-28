@@ -9,6 +9,7 @@
 	import { auth } from '$lib/stores/auth.svelte';
 	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { Alert } from '$lib/components/ui/alert';
@@ -135,11 +136,7 @@
 <DashboardPageMeta title={m.settings_title()} />
 
 <div class="space-y-6">
-	<!-- Header -->
-	<div>
-		<h1 class="text-3xl font-bold tracking-tight text-balance">{m.settings_title()}</h1>
-		<p class="text-muted-foreground text-pretty">{m.settings_subtitle()}</p>
-	</div>
+	<PageHeader title={m.settings_title()} description={m.settings_subtitle()} />
 
 	<!-- Tabs: ordered by user journey (identity → team → infrastructure → integrations → operations → compliance) -->
 	<TabNavigation

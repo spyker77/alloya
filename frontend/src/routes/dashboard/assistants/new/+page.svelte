@@ -193,7 +193,7 @@
 
 <DashboardPageMeta title={m.assistants_new_title()} />
 
-<div class="space-y-8">
+<div class="space-y-6">
 	<PageHeader
 		backHref="/dashboard/assistants"
 		title={m.assistants_newassistant()}

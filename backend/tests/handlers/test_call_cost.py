@@ -11,7 +11,7 @@ from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.cost_event import CostEvent
 from src.services.cost_tracking import USD_TO_RUB
 
-_YANDEX_MODEL = "speech-realtime-250923"
+_YANDEX_MODEL = "speech-realtime-260528"
 
 # Real Yandex realtime response.done.usage shapes captured from a live web-call run.
 _YANDEX_FIRST_TURN = {

@@ -27,7 +27,9 @@ logger = logging.getLogger("activate_wire_payment")
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description="Record a wire-transfer payment and activate the workspace's subscription."
+    )
     parser.add_argument("--workspace-id", required=True, type=UUID, help="Target workspace UUID")
     parser.add_argument("--plan-slug", required=True, help="Billing plan slug (e.g. sprout, tree, oasis)")
     parser.add_argument(

@@ -29,7 +29,9 @@ async def _run(assistant_id: UUID, reindex: bool) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description="Drop + rebuild an assistant's Yandex VS from M2M edges; files in storage untouched."
+    )
     parser.add_argument("--assistant-id", type=UUID, required=True, help="Assistant whose index should be purged.")
     parser.add_argument(
         "--no-reindex",

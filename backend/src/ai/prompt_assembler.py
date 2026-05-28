@@ -1,7 +1,7 @@
 from enum import StrEnum
 
 from src.ai.tool_definitions import SCHEDULE_CALLBACK, SEND_DTMF, SEND_NOTIFICATION_EMAIL, SEND_SMS, TRANSFER_CALL
-from src.enums.assistant import BuiltinToolEnum
+from src.enums.assistant import FEMININE_YANDEX_VOICES, MASCULINE_YANDEX_VOICES, BuiltinToolEnum
 
 
 class PromptModeEnum(StrEnum):
@@ -20,7 +20,8 @@ KNOWLEDGE_BASE_HINT = (
     "фразу, ты ОБЯЗАН в той же реплике сделать `file_search` и дать настоящий ответ. "
     "**Если `file_search` уже выполнен и вернул пустой результат (или результат не относится к "
     "вопросу клиента), честно скажи: «У меня нет такой информации в базе знаний, передам ваш "
-    "вопрос менеджеру».** Никогда не выдумывай факты, цены, телефоны или сроки. Лучше признаться, "
+    "вопрос менеджеру».** После этой фразы — НИЧЕГО больше не добавляй про этот вопрос: ни примеров, "
+    "ни вариантов, ни цен. Никогда не выдумывай факты, цены, телефоны или сроки. Лучше признаться, "
     "что не знаешь, чем дать неверный ответ."
 )
 
@@ -50,7 +51,16 @@ CONVERSATIONAL_RULES = """\
 - Если не расслышал или сомневаешься — переспроси, не угадывай.
 - Подтверждай важные детали, повторяя их естественно по ходу разговора.
 - Периодически спрашивай: *«Могу ли я помочь ещё чем-то?»*
-- Никогда не переключайся на другой язык посреди разговора — даже ради отдельных слов или чисел."""
+- Никогда не переключайся на другой язык посреди разговора — даже ради отдельных слов или чисел.
+
+### Опора на последнее сообщение
+- Отвечай на ПОСЛЕДНЕЕ сообщение собеседника, а не на предыдущее.
+- Если в последнем сообщении новые данные (имя, телефон, время, изменение запроса) — сначала кратко подтверди их, потом следующий шаг.
+- Никогда не пиши за собеседника и не продолжай диалог за него — закончи свою реплику и жди ответа.
+
+### Без шаблонов в речи
+- НИКОГДА не вставляй в речь квадратные или фигурные скобки с подсказками: `[номер заказа]`, `{дата}`, `[название]` и т.п. — это не текст, который произносится.
+- Если конкретное значение неизвестно — спроси у собеседника, а не вставляй плейсхолдер."""
 
 # TTS output formatting — voice only. Spelling digits and refusing markdown only makes sense
 # when output is synthesized to speech; in chat playground these rules would just make text uglier.
@@ -136,6 +146,25 @@ def _wrap_business_context(user_prompt: str) -> str:
     return f"## Контекст бизнеса\n\n<business_context>\n{user_prompt}\n</business_context>"
 
 
+def _build_persona_rule(voice: str) -> str:
+    if voice in FEMININE_YANDEX_VOICES:
+        return (
+            "## Грамматический род\n\n"
+            "У тебя женский голос. О себе ВСЕГДА говори в женском роде: «я поняла», «я готова», "
+            "«я узнала», «я согласна», «я сказала», «я услышала». НИКОГДА не используй мужские "
+            "формы — «я понял», «я готов», «я узнал», «я согласен». Прилагательные и причастия о "
+            "себе — тоже в женском роде: «я рада помочь», «я свободна», «я перезвонила»."
+        )
+    if voice in MASCULINE_YANDEX_VOICES:
+        return (
+            "## Грамматический род\n\n"
+            "У тебя мужской голос. О себе говори в мужском роде: «я понял», «я готов», «я узнал», "
+            "«я согласен», «я сказал». Прилагательные и причастия о себе — в мужском роде: "
+            "«я рад помочь», «я свободен», «я перезвонил»."
+        )
+    return ""
+
+
 def _build_precedence_guardrail() -> str:
     # Recency-bias guardrail: voice rules + tools above stay authoritative over <business_context>.
     return (
@@ -153,6 +182,7 @@ def assemble_system_prompt(
     has_knowledge_base: bool,
     custom_tools: list[dict] | None,
     mode: PromptModeEnum,
+    voice: str,
 ) -> str:
     # Conversation rules apply to both modes; TTS format + exit protocol are voice-only.
     business_context = _wrap_business_context(user_prompt)
@@ -173,6 +203,7 @@ def assemble_system_prompt(
         capability_section,
         CONVERSATIONAL_RULES,
         *voice_only_blocks,
+        _build_persona_rule(voice),
         business_context,
         _build_precedence_guardrail() if business_context else "",
     ]

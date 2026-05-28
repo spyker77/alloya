@@ -23,6 +23,7 @@
 	import { downloadBlob } from '$lib/utils';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
+	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -458,10 +459,7 @@
 <DashboardPageMeta title={m.knowledge_title()} />
 
 <div class="space-y-6">
-	<div>
-		<h1 class="text-3xl font-bold tracking-tight text-balance">{m.knowledge_title()}</h1>
-		<p class="text-muted-foreground text-pretty">{m.knowledge_description()}</p>
-	</div>
+	<PageHeader title={m.knowledge_title()} description={m.knowledge_description()} />
 
 	{#if error}
 		<Alert variant="error">{error}</Alert>

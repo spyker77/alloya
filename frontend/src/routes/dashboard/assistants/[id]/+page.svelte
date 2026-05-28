@@ -554,7 +554,7 @@
 
 <DashboardPageMeta title={assistant?.name ?? m.assistants_title()} />
 
-<div class="space-y-8">
+<div class="space-y-6">
 	<PageHeader
 		backHref="/dashboard/assistants"
 		title={assistant?.name ?? m.assistants_editassistant()}

@@ -15,6 +15,7 @@
 		AssistantLeaderboardEntry
 	} from '$lib/api/generated';
 	import { Button } from '$lib/components/ui/button';
+	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Card, CardContent } from '$lib/components/ui/card';
@@ -231,16 +232,14 @@
 <DashboardPageMeta title={m.assistants_title()} />
 
 <div class="space-y-6">
-	<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-		<div>
-			<h1 class="text-3xl font-bold tracking-tight text-balance">{m.assistants_title()}</h1>
-			<p class="text-muted-foreground text-pretty">{m.assistants_subtitle()}</p>
-		</div>
-		<Button href="/dashboard/assistants/new">
-			<Plus class="mr-2 h-4 w-4" />
-			{m.assistants_newassistant()}
-		</Button>
-	</div>
+	<PageHeader title={m.assistants_title()} description={m.assistants_subtitle()}>
+		{#snippet actions()}
+			<Button href="/dashboard/assistants/new">
+				<Plus class="mr-2 h-4 w-4" />
+				{m.assistants_newassistant()}
+			</Button>
+		{/snippet}
+	</PageHeader>
 
 	{#if error}
 		<Alert variant="error">{error}</Alert>

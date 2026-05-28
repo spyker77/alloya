@@ -11,6 +11,7 @@
 	import { getLiveCalls, sendWhisper } from '$lib/api/generated';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
+	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -365,15 +366,8 @@
 <DashboardPageMeta title={m.live_title()} />
 
 <div class="space-y-6">
-	<!-- Header -->
-	<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-		<div>
-			<h1 class="text-3xl font-bold tracking-tight text-balance">{m.live_title()}</h1>
-			<p class="text-muted-foreground text-pretty">{m.live_subtitle()}</p>
-		</div>
-
-		<div class="flex items-center gap-3">
-			<!-- Connection Status -->
+	<PageHeader title={m.live_title()} description={m.live_subtitle()}>
+		{#snippet actions()}
 			<div class="flex items-center gap-2">
 				{#if wsState.status === 'connecting'}
 					<Spinner size="sm" />
@@ -397,8 +391,8 @@
 					{m.live_reconnect()}
 				</Button>
 			{/if}
-		</div>
-	</div>
+		{/snippet}
+	</PageHeader>
 
 	{#if wsState.error}
 		<Alert variant="error">{wsState.error}</Alert>

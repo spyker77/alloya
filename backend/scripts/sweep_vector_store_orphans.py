@@ -104,7 +104,9 @@ async def main(apply: bool) -> int:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description="Audit + optionally delete orphan Yandex vector stores and assistants-purpose files."
+    )
     parser.add_argument("--apply", action="store_true", help="Actually delete (otherwise audit-only)")
     args = parser.parse_args()
     sys.exit(asyncio.run(main(args.apply)))
