@@ -575,7 +575,7 @@ class CallWebSocketHandler:
     def _normalize_yandex_event(self, msg: dict) -> dict:
         event_type = msg.get("type", "")
 
-        # Convert PCM16 44.1kHz → mulaw 8kHz for Twilio.
+        # Convert PCM16 24kHz → mulaw 8kHz for Twilio.
         if event_type in ("response.audio.delta", "response.output_audio.delta"):
             audio_b64 = msg.get("delta", "")
             if audio_b64:

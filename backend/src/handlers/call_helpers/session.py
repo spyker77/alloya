@@ -13,6 +13,10 @@ from src.utils.text_utils import substitute_variables
 
 logger = logging.getLogger(__name__)
 
+# Telephony carries G.711 mulaw end-to-end; the browser playground streams PCM16 at 24kHz.
+TELEPHONY_AUDIO_FORMAT = {"type": "audio/pcmu"}
+BROWSER_AUDIO_FORMAT = {"type": "audio/pcm", "rate": 24000}
+
 
 def build_openai_session_update(
     model: str,
@@ -20,6 +24,7 @@ def build_openai_session_update(
     system_message: str,
     tools: list[dict],
     turn_detection: dict | None,
+    audio_format: dict,
 ) -> dict:
     return {
         "type": "session.update",
@@ -29,11 +34,11 @@ def build_openai_session_update(
             "output_modalities": ["audio"],
             "audio": {
                 "input": {
-                    "format": {"type": "audio/pcmu"},
+                    "format": audio_format,
                     "turn_detection": turn_detection,
                     "transcription": {"model": DEFAULT_TRANSCRIPTION_MODEL},
                 },
-                "output": {"format": {"type": "audio/pcmu"}, "voice": voice},
+                "output": {"format": audio_format, "voice": voice},
             },
             "instructions": system_message,
             "tools": tools,
@@ -43,6 +48,7 @@ def build_openai_session_update(
 
 def build_yandex_session_update(
     voice: str,
+    amplua: str,
     system_message: str,
     tools: list[dict],
     turn_detection: dict | None,
@@ -59,6 +65,7 @@ def build_yandex_session_update(
                 "output": {
                     "format": {"type": "audio/pcm", "rate": 24000},
                     "voice": voice,
+                    "role": amplua,
                 },
             },
             "instructions": system_message,
@@ -154,6 +161,7 @@ class CallSessionManager:
             turn_detection = None if initial_message else build_vad_config(config.vad_mode)
             session_update = build_yandex_session_update(
                 voice=config.voice,
+                amplua=config.amplua,
                 system_message=self.handler.system_message,
                 tools=tools,
                 turn_detection=turn_detection,
@@ -171,6 +179,7 @@ class CallSessionManager:
                 system_message=self.handler.system_message,
                 tools=tools,
                 turn_detection=turn_detection,
+                audio_format=TELEPHONY_AUDIO_FORMAT,
             )
             await ws.send(orjson.dumps(session_update).decode())
 
@@ -223,6 +232,7 @@ class CallSessionManager:
         if provider == ModelProviderEnum.YANDEX:
             session_update = build_yandex_session_update(
                 voice=config.voice,
+                amplua=config.amplua,
                 system_message=self.handler.system_message,
                 tools=tools,
                 turn_detection=build_vad_config(config.vad_mode),
@@ -234,5 +244,6 @@ class CallSessionManager:
                 system_message=self.handler.system_message,
                 tools=tools,
                 turn_detection=build_vad_config(config.vad_mode),
+                audio_format=TELEPHONY_AUDIO_FORMAT,
             )
         await ws.send(orjson.dumps(session_update).decode())

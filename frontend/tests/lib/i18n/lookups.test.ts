@@ -8,7 +8,7 @@ describe('voiceLabel', () => {
 		expect(voiceLabel('dasha')).toBe('Даша');
 		expect(voiceLabel('alena')).toBe('Алёна');
 		expect(voiceLabel('alexander')).toBe('Александр');
-		expect(voiceLabel('filipp')).toBe('Филипп');
+		expect(voiceLabel('anton')).toBe('Антон');
 	});
 
 	it('case-insensitive for Yandex map lookup', () => {

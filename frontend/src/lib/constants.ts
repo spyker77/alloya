@@ -264,7 +264,6 @@ export const VOICES = [
 	'lera',
 	'masha',
 	'omazh',
-	'filipp',
 	'ermil',
 	'zahar',
 	'alexander',
@@ -304,8 +303,6 @@ export const DEFAULT_VAD_MODE: VadModeEnum = 'medium';
 export const DEFAULT_SILENCE_TIMEOUT_SECONDS = 30;
 
 export const DEFAULT_MAX_DURATION_SECONDS = 300;
-
-export const DEFAULT_TEMPERATURE = 0.7;
 
 export const DEFAULT_VOICE: VoiceType = 'marina';
 

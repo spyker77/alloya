@@ -39,7 +39,6 @@ ASSISTANT_CONFIG = {
         "Поздоровайся и ответь на реплику собеседника одним коротким предложением."
     ),
     "language": "ru",
-    "temperature": 0.7,
     "vad_mode": "medium",
     "silence_timeout_seconds": 15,
     "max_duration_seconds": 60,

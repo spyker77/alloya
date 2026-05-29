@@ -50,6 +50,13 @@ export const assistants_filters_searchplaceholder = (): string => 'Поиск п
 export const assistants_form_advancedoptions = (): string => 'Дополнительно';
 export const assistants_form_advancedoptionsdesc = (): string =>
 	'Тонкая настройка поведения и возможностей ассистента.';
+export const assistants_form_amplua = (): string => 'Амплуа';
+export const assistants_form_amplua_evil = (): string => 'Раздражённое';
+export const assistants_form_amplua_friendly = (): string => 'Дружелюбное';
+export const assistants_form_amplua_good = (): string => 'Радостное';
+export const assistants_form_amplua_neutral = (): string => 'Нейтральное';
+export const assistants_form_amplua_strict = (): string => 'Строгое';
+export const assistants_form_amplua_whisper = (): string => 'Шёпот';
 export const assistants_form_autoretry = (): string => 'Автоперезвон';
 export const assistants_form_autoretrydesc = (): string =>
 	'Автоматически перезванивать, если абонент не ответил, занят или сработала голосовая почта.';
@@ -107,16 +114,11 @@ export const assistants_form_sendfirstmessage = (): string => 'Начать зв
 export const assistants_form_silencetimeout = (): string => 'Терпение';
 export const assistants_form_silencetimeoutdesc = (): string => 'Время ожидания до завершения тихого звонка.';
 export const assistants_form_smstool = (): string => 'Отправка СМС';
-export const assistants_form_smstooldesc = (): string =>
-	'Разрешить ассистенту отправлять СМС со ссылками и подробностями.';
+export const assistants_form_smstooldesc = (): string => 'Разрешить ассистенту отправлять информацию на телефон.';
 export const assistants_form_systemprompt = (): string => 'Инструкции';
 export const assistants_form_systempromptdesc = (): string => 'Как ваш ассистент должен себя вести.';
 export const assistants_form_systempromptplaceholder = (): string =>
 	'Вы — дружелюбный ассистент службы поддержки клиентов...';
-export const assistants_form_temperature = (): string => 'Креативность';
-export const assistants_form_temperaturebalanced = (): string => 'Сбалансированный';
-export const assistants_form_temperaturecreative = (): string => 'Творческий';
-export const assistants_form_temperatureprecise = (): string => 'Точный';
 export const assistants_form_tools = (): string => 'Навыки';
 export const assistants_form_toolsdesc = (): string => 'Что умеет ваш ассистент.';
 export const assistants_form_toolsjsoninvalid = (): string => 'Неверный синтаксис JSON';

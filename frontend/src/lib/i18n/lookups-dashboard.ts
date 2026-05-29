@@ -185,7 +185,6 @@ const YANDEX_VOICE_LABELS: Record<string, string> = {
 	lera: 'Лера',
 	masha: 'Маша',
 	omazh: 'Омаж',
-	filipp: 'Филипп',
 	ermil: 'Ермил',
 	zahar: 'Захар',
 	alexander: 'Александр',
@@ -198,6 +197,20 @@ export function voiceLabel(voice: string): string {
 	const explicit = YANDEX_VOICE_LABELS[voice.toLowerCase()];
 	if (explicit) return explicit;
 	return voice.charAt(0).toUpperCase() + voice.slice(1);
+}
+
+const AMPLUA_LABELS: Record<string, () => string> = {
+	neutral: m.assistants_form_amplua_neutral,
+	good: m.assistants_form_amplua_good,
+	friendly: m.assistants_form_amplua_friendly,
+	strict: m.assistants_form_amplua_strict,
+	evil: m.assistants_form_amplua_evil,
+	whisper: m.assistants_form_amplua_whisper
+};
+
+export function ampluaLabel(amplua: string): string {
+	if (!amplua) return '';
+	return AMPLUA_LABELS[amplua]?.() ?? amplua;
 }
 
 const messageMap = m as unknown as Record<string, (() => string) | undefined>;

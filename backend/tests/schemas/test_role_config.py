@@ -2,7 +2,13 @@ import re
 
 import pytest
 
-from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum, FirstMessageModeEnum
+from src.enums.assistant import (
+    VOICE_AMPLUA_COMPATIBILITY,
+    AgentRoleEnum,
+    BuiltinToolEnum,
+    FirstMessageModeEnum,
+    YandexVoiceEnum,
+)
 from src.enums.common import LanguageEnum
 from src.schemas.role_config import ROLE_CONFIGS
 
@@ -81,13 +87,6 @@ def test_role_tools_are_valid_enum_values(role):
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
-def test_role_temperature_within_sensible_bounds(role):
-    # AssistantCreate validator enforces 0.0-1.0; role defaults should fit.
-    cfg = ROLE_CONFIGS[role]
-    assert 0.0 <= cfg.default_temperature <= 1.0
-
-
-@pytest.mark.parametrize("role", list(AgentRoleEnum))
 def test_role_duration_and_timeouts_positive(role):
     cfg = ROLE_CONFIGS[role]
     assert cfg.default_silence_timeout_seconds > 0
@@ -95,3 +94,16 @@ def test_role_duration_and_timeouts_positive(role):
     # Max call duration must exceed silence timeout (otherwise silence timeout
     # can never fire before the hard cap).
     assert cfg.default_max_duration_seconds > cfg.default_silence_timeout_seconds
+
+
+@pytest.mark.parametrize("role", list(AgentRoleEnum))
+def test_role_default_amplua_compatible_with_default_voice(role):
+    cfg = ROLE_CONFIGS[role]
+    assert isinstance(cfg.default_voice, YandexVoiceEnum), (
+        f"{role.value}: expected Yandex voice, got {cfg.default_voice!r}"
+    )
+    allowed = VOICE_AMPLUA_COMPATIBILITY[cfg.default_voice]
+    assert cfg.default_amplua in allowed, (
+        f"{role.value}: amplua {cfg.default_amplua.value} not in {sorted(a.value for a in allowed)} "
+        f"for voice {cfg.default_voice.value}"
+    )

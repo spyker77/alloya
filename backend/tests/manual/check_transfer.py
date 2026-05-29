@@ -22,7 +22,6 @@ ASSISTANT_CONFIG = {
     "llm_model": "gpt-realtime-1.5",
     "voice": "alloy",
     "language": "en",
-    "temperature": 0.5,
     "vad_mode": "medium",
     "silence_timeout_seconds": 30,
     "max_duration_seconds": 120,

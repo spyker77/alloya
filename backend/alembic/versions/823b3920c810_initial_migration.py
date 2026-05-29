@@ -1,8 +1,8 @@
 """Initial migration
 
-Revision ID: a382fa0eca32
+Revision ID: 823b3920c810
 Revises:
-Create Date: 2026-04-27 14:32:40.931367
+Create Date: 2026-05-29 07:16:30.101069
 
 """
 
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "a382fa0eca32"
+revision: str = "823b3920c810"
 down_revision: str | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -32,7 +32,7 @@ def upgrade() -> None:
         sa.Column("yearly_price", sa.Integer(), nullable=False),
         sa.Column(
             "currency",
-            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False),
+            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("included_minutes", sa.Integer(), nullable=False),
@@ -46,18 +46,32 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_billing_plans_slug"), "billing_plans", ["slug"], unique=True)
     op.create_table(
+        "users",
+        sa.Column("email", sa.String(length=255), nullable=False),
+        sa.Column("password_hash", sa.String(length=255), nullable=False),
+        sa.Column("name", sa.String(length=255), nullable=True),
+        sa.Column("is_active", sa.Boolean(), nullable=False),
+        sa.Column("last_login_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("token_version", sa.Integer(), nullable=False),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("email"),
+    )
+    op.create_table(
         "workspaces",
         sa.Column("name", sa.String(length=255), nullable=False),
         sa.Column("slug", sa.String(length=100), nullable=False),
         sa.Column(
             "country_code",
-            sa.Enum("RU", "BY", "KZ", name="countrycodeenum", native_enum=False),
+            sa.Enum("RU", "BY", "KZ", name="countrycodeenum", native_enum=False, length=64),
             server_default="RU",
             nullable=False,
         ),
         sa.Column(
             "billing_currency",
-            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False),
+            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -90,21 +104,45 @@ def upgrade() -> None:
         sa.Column("description", sa.Text(), nullable=True),
         sa.Column("avatar_url", sa.String(length=500), nullable=True),
         sa.Column("system_prompt", sa.Text(), nullable=False),
-        sa.Column("llm_model", sa.String(length=50), nullable=False),
-        sa.Column("temperature", sa.Float(), nullable=False),
-        sa.Column("vad_mode", sa.Enum("LOW", "MEDIUM", "HIGH", name="vadmodeenum", native_enum=False), nullable=False),
+        sa.Column("llm_model", sa.String(length=100), nullable=False),
+        sa.Column(
+            "vad_mode",
+            sa.Enum("LOW", "MEDIUM", "HIGH", name="vadmodeenum", native_enum=False, length=64),
+            nullable=False,
+        ),
         sa.Column("silence_timeout_seconds", sa.Integer(), nullable=False),
         sa.Column("max_duration_seconds", sa.Integer(), nullable=False),
-        sa.Column("voice", sa.String(length=50), nullable=False),
-        sa.Column("language", sa.Enum("EN", "RU", name="languageenum", native_enum=False), nullable=False),
+        sa.Column("voice", sa.String(length=100), nullable=False),
+        sa.Column(
+            "amplua",
+            sa.Enum(
+                "NEUTRAL",
+                "GOOD",
+                "FRIENDLY",
+                "STRICT",
+                "EVIL",
+                "WHISPER",
+                name="yandexampluaenum",
+                native_enum=False,
+                length=64,
+            ),
+            nullable=False,
+        ),
+        sa.Column("language", sa.Enum("EN", "RU", name="languageenum", native_enum=False, length=64), nullable=False),
         sa.Column("tools", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("enabled_builtin_tools", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-        sa.Column("first_message_mode", sa.String(length=50), nullable=False),
+        sa.Column(
+            "first_message_mode",
+            sa.Enum(
+                "ASSISTANT_SPEAKS_FIRST", "USER_SPEAKS_FIRST", name="firstmessagemodeenum", native_enum=False, length=64
+            ),
+            nullable=False,
+        ),
         sa.Column("first_message", sa.Text(), nullable=True),
         sa.Column("voicemail_detection", sa.Boolean(), nullable=False),
         sa.Column(
             "voicemail_action",
-            sa.Enum("HANGUP", "LEAVE_MESSAGE", "CONTINUE", name="voicemailactionenum", native_enum=False),
+            sa.Enum("HANGUP", "LEAVE_MESSAGE", "CONTINUE", name="voicemailactionenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("voicemail_message", sa.Text(), nullable=True),
@@ -124,6 +162,7 @@ def upgrade() -> None:
                 "SUPPORT_AGENT",
                 name="agentroleenum",
                 native_enum=False,
+                length=64,
             ),
             nullable=False,
         ),
@@ -135,6 +174,7 @@ def upgrade() -> None:
         sa.Column("self_improve_enabled", sa.Boolean(), nullable=False),
         sa.Column("enhanced_system_prompt", sa.Text(), nullable=True),
         sa.Column("enabled_integration_connection_ids", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("vector_store_id", sa.String(length=255), nullable=True),
         sa.Column("workspace_id", sa.Uuid(), nullable=False),
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
@@ -143,7 +183,40 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(op.f("ix_assistants_role_type"), "assistants", ["role_type"], unique=False)
+    op.create_index(op.f("ix_assistants_vector_store_id"), "assistants", ["vector_store_id"], unique=False)
     op.create_index(op.f("ix_assistants_workspace_id"), "assistants", ["workspace_id"], unique=False)
+    op.create_table(
+        "consents",
+        sa.Column(
+            "consent_type",
+            sa.Enum("PD_PROCESSING", "MARKETING_EMAIL", name="consenttypeenum", native_enum=False, length=64),
+            nullable=False,
+        ),
+        sa.Column("granted", sa.Boolean(), nullable=False),
+        sa.Column(
+            "source",
+            sa.Enum(
+                "REGISTRATION",
+                "CONTACT_FORM",
+                "PREFERENCE_CENTER",
+                name="consentsourceenum",
+                native_enum=False,
+                length=64,
+            ),
+            nullable=False,
+        ),
+        sa.Column("policy_version", sa.String(length=32), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=True),
+        sa.Column("subject_email", sa.String(length=255), nullable=True),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.CheckConstraint("user_id IS NOT NULL OR subject_email IS NOT NULL", name="consent_has_subject"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(op.f("ix_consents_consent_type"), "consents", ["consent_type"], unique=False)
+    op.create_index(op.f("ix_consents_user_id"), "consents", ["user_id"], unique=False)
     op.create_table(
         "integration_connections",
         sa.Column(
@@ -157,6 +230,7 @@ def upgrade() -> None:
                 "BNOVO",
                 name="integrationproviderenum",
                 native_enum=False,
+                length=64,
             ),
             nullable=False,
         ),
@@ -170,8 +244,10 @@ def upgrade() -> None:
                 "WEBHOOK_URL",
                 "LONG_LIVED_TOKEN",
                 "OAUTH2",
+                "MARKETPLACE_INSTALL",
                 name="integrationauthtypeenum",
                 native_enum=False,
+                length=64,
             ),
             nullable=False,
         ),
@@ -180,7 +256,15 @@ def upgrade() -> None:
         sa.Column("config", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column(
             "status",
-            sa.Enum("ACTIVE", "NEEDS_REAUTH", "DISABLED", "ERROR", name="integrationstatusenum", native_enum=False),
+            sa.Enum(
+                "ACTIVE",
+                "NEEDS_REAUTH",
+                "DISABLED",
+                "ERROR",
+                name="integrationstatusenum",
+                native_enum=False,
+                length=64,
+            ),
             nullable=False,
         ),
         sa.Column("last_error", sa.Text(), nullable=True),
@@ -207,21 +291,21 @@ def upgrade() -> None:
         "knowledge_documents",
         sa.Column("filename", sa.String(length=255), nullable=False),
         sa.Column("original_filename", sa.String(length=255), nullable=False),
-        sa.Column("content_type", sa.String(length=100), nullable=False),
+        sa.Column("content_type", sa.String(length=255), nullable=False),
         sa.Column("file_size", sa.Integer(), nullable=False),
         sa.Column("storage_key", sa.String(length=500), nullable=False),
-        sa.Column("chunk_count", sa.Integer(), nullable=False),
         sa.Column(
             "status",
-            sa.Enum("PROCESSING", "READY", "FAILED", name="knowledgedocumentstatusenum", native_enum=False),
+            sa.Enum("PROCESSING", "READY", "FAILED", name="knowledgedocumentstatusenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("error_message", sa.Text(), nullable=True),
         sa.Column(
             "source_type",
-            sa.Enum("UPLOAD", "WEBSITE", name="knowledgesourcetypeenum", native_enum=False),
+            sa.Enum("UPLOAD", "WEBSITE", name="knowledgesourcetypeenum", native_enum=False, length=64),
             nullable=False,
         ),
+        sa.Column("vector_store_file_id", sa.String(length=255), nullable=True),
         sa.Column("workspace_id", sa.Uuid(), nullable=False),
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
@@ -229,16 +313,50 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
+    op.create_index(
+        op.f("ix_knowledge_documents_vector_store_file_id"),
+        "knowledge_documents",
+        ["vector_store_file_id"],
+        unique=False,
+    )
     op.create_index(op.f("ix_knowledge_documents_workspace_id"), "knowledge_documents", ["workspace_id"], unique=False)
     op.create_table(
         "legal_entity_profiles",
         sa.Column(
             "legal_form",
-            sa.Enum("LLC", "IP", "JSC", "NONPROFIT", name="legalformenum", native_enum=False),
+            sa.Enum(
+                "RU_LLC",
+                "RU_IP",
+                "RU_JSC",
+                "RU_NONPROFIT",
+                "BY_LLC",
+                "BY_IP",
+                "BY_UNITARY",
+                "KZ_LLP",
+                "KZ_IP",
+                "KZ_JSC",
+                name="legalformenum",
+                native_enum=False,
+                length=64,
+            ),
             nullable=False,
         ),
         sa.Column("entity_name", sa.String(length=500), nullable=False),
-        sa.Column("inn", sa.String(length=12), nullable=False),
+        sa.Column("tax_id", sa.String(length=20), nullable=False),
+        sa.Column(
+            "tax_id_kind",
+            sa.Enum(
+                "INN_RU_ORG",
+                "INN_RU_IP",
+                "UNP_BY",
+                "BIN_KZ",
+                "IIN_KZ",
+                name="taxidkindenum",
+                native_enum=False,
+                length=64,
+            ),
+            nullable=False,
+        ),
         sa.Column("kpp", sa.String(length=9), nullable=True),
         sa.Column("ogrn", sa.String(length=15), nullable=True),
         sa.Column("legal_address", sa.Text(), nullable=False),
@@ -248,13 +366,33 @@ def upgrade() -> None:
         sa.Column(
             "status",
             sa.Enum(
-                "DRAFT", "INVOICE_REQUESTED", "INVOICED", "PAID", name="legalentityprofilestatusenum", native_enum=False
+                "DRAFT",
+                "INVOICE_REQUESTED",
+                "INVOICED",
+                "PAID",
+                name="legalentityprofilestatusenum",
+                native_enum=False,
+                length=64,
             ),
             nullable=False,
         ),
         sa.Column("invoice_requested_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("invoice_number", sa.String(length=64), nullable=True),
         sa.Column("invoiced_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "invoiced_via",
+            sa.Enum(
+                "CLOUDPAYMENTS",
+                "BEPAID",
+                "BANK_TRANSFER",
+                "TBANK_BUSINESS",
+                "TOCHKA_BUSINESS",
+                name="paymentproviderenum",
+                native_enum=False,
+                length=64,
+            ),
+            nullable=True,
+        ),
         sa.Column("workspace_id", sa.Uuid(), nullable=False),
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
@@ -262,8 +400,8 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(op.f("ix_legal_entity_profiles_inn"), "legal_entity_profiles", ["inn"], unique=False)
     op.create_index(op.f("ix_legal_entity_profiles_status"), "legal_entity_profiles", ["status"], unique=False)
+    op.create_index(op.f("ix_legal_entity_profiles_tax_id"), "legal_entity_profiles", ["tax_id"], unique=False)
     op.create_index(
         op.f("ix_legal_entity_profiles_workspace_id"), "legal_entity_profiles", ["workspace_id"], unique=True
     )
@@ -271,7 +409,16 @@ def upgrade() -> None:
         "payment_methods",
         sa.Column(
             "payment_provider",
-            sa.Enum("CLOUDPAYMENTS", "BEPAID", "BANK_TRANSFER", name="paymentproviderenum", native_enum=False),
+            sa.Enum(
+                "CLOUDPAYMENTS",
+                "BEPAID",
+                "BANK_TRANSFER",
+                "TBANK_BUSINESS",
+                "TOCHKA_BUSINESS",
+                name="paymentproviderenum",
+                native_enum=False,
+                length=64,
+            ),
             nullable=False,
         ),
         sa.Column("provider_token_encrypted", sa.LargeBinary(), nullable=False),
@@ -293,18 +440,35 @@ def upgrade() -> None:
         "subscriptions",
         sa.Column(
             "status",
-            sa.Enum("TRIALING", "ACTIVE", "PAST_DUE", "CANCELLED", name="subscriptionstatusenum", native_enum=False),
+            sa.Enum(
+                "TRIALING",
+                "ACTIVE",
+                "PAST_DUE",
+                "CANCELLED",
+                name="subscriptionstatusenum",
+                native_enum=False,
+                length=64,
+            ),
             nullable=False,
         ),
         sa.Column(
             "payment_provider",
-            sa.Enum("CLOUDPAYMENTS", "BEPAID", "BANK_TRANSFER", name="paymentproviderenum", native_enum=False),
+            sa.Enum(
+                "CLOUDPAYMENTS",
+                "BEPAID",
+                "BANK_TRANSFER",
+                "TBANK_BUSINESS",
+                "TOCHKA_BUSINESS",
+                name="paymentproviderenum",
+                native_enum=False,
+                length=64,
+            ),
             nullable=True,
         ),
         sa.Column("billing_anchor_day", sa.Integer(), nullable=False),
         sa.Column(
             "billing_interval",
-            sa.Enum("MONTHLY", "YEARLY", name="billingintervalenum", native_enum=False),
+            sa.Enum("MONTHLY", "YEARLY", name="billingintervalenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("current_period_start", sa.DateTime(timezone=True), nullable=False),
@@ -314,7 +478,7 @@ def upgrade() -> None:
         sa.Column("retry_count", sa.Integer(), nullable=False),
         sa.Column("next_retry_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("credit_balance", sa.Integer(), nullable=False),
-        sa.Column("period_debit_minor", sa.Integer(), server_default="0", nullable=False),
+        sa.Column("period_debit_minor", sa.Integer(), nullable=False),
         sa.Column("spend_cap", sa.Integer(), nullable=True),
         sa.Column("auto_reload_enabled", sa.Boolean(), nullable=False),
         sa.Column("auto_reload_threshold_minor", sa.Integer(), nullable=True),
@@ -332,228 +496,23 @@ def upgrade() -> None:
     op.create_index(op.f("ix_subscriptions_status"), "subscriptions", ["status"], unique=False)
     op.create_index(op.f("ix_subscriptions_workspace_id"), "subscriptions", ["workspace_id"], unique=True)
     op.create_table(
-        "users",
-        sa.Column("email", sa.String(length=255), nullable=False),
-        sa.Column("password_hash", sa.String(length=255), nullable=False),
-        sa.Column("name", sa.String(length=255), nullable=True),
-        sa.Column("is_active", sa.Boolean(), nullable=False),
-        sa.Column("last_login_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("token_version", sa.Integer(), server_default="0", nullable=False),
-        sa.Column("test_call_number", sa.String(length=20), nullable=True),
-        sa.Column("workspace_id", sa.Uuid(), nullable=True),
+        "user_notification_channels",
         sa.Column(
-            "workspace_role",
-            sa.Enum("OWNER", "ADMIN", "MEMBER", "VIEWER", name="workspaceroleenum", native_enum=False),
-            nullable=False,
-        ),
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="SET NULL"),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("email"),
-    )
-    op.create_index(op.f("ix_users_workspace_id"), "users", ["workspace_id"], unique=False)
-    op.create_table(
-        "website_sources",
-        sa.Column("url", sa.String(length=500), nullable=False),
-        sa.Column("name", sa.String(length=255), nullable=False),
-        sa.Column("max_depth", sa.Integer(), nullable=False),
-        sa.Column("max_pages", sa.Integer(), nullable=False),
-        sa.Column(
-            "status",
-            sa.Enum("IDLE", "CRAWLING", "FAILED", name="websitesourcestatusenum", native_enum=False),
-            nullable=False,
-        ),
-        sa.Column("error_message", sa.Text(), nullable=True),
-        sa.Column("page_count", sa.Integer(), nullable=False),
-        sa.Column("cron_expression", sa.String(length=100), nullable=True),
-        sa.Column("include_paths", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("exclude_paths", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("external_crawl_id", sa.String(length=100), nullable=True),
-        sa.Column("last_crawled_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("crawl_started_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("workspace_id", sa.Uuid(), nullable=False),
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    op.create_index(op.f("ix_website_sources_workspace_id"), "website_sources", ["workspace_id"], unique=False)
-    op.create_table(
-        "assistant_knowledge_documents",
-        sa.Column("assistant_id", sa.Uuid(), nullable=False),
-        sa.Column("knowledge_document_id", sa.Uuid(), nullable=False),
-        sa.ForeignKeyConstraint(["assistant_id"], ["assistants.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["knowledge_document_id"], ["knowledge_documents.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("assistant_id", "knowledge_document_id"),
-    )
-    op.create_table(
-        "campaigns",
-        sa.Column("name", sa.String(length=255), nullable=False),
-        sa.Column("description", sa.Text(), nullable=True),
-        sa.Column(
-            "schedule_type",
-            sa.Enum("IMMEDIATE", "SCHEDULED", "RECURRING", name="scheduletypeenum", native_enum=False),
-            nullable=False,
-        ),
-        sa.Column("scheduled_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("cron_expression", sa.String(length=100), nullable=True),
-        sa.Column("call_list", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("calling_hours", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column(
-            "status",
-            sa.Enum(
-                "DRAFT",
-                "SCHEDULED",
-                "RUNNING",
-                "PAUSED",
-                "COMPLETED",
-                "STOPPED",
-                name="campaignstatusenum",
-                native_enum=False,
-            ),
-            nullable=False,
-        ),
-        sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("last_call_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("workspace_id", sa.Uuid(), nullable=False),
-        sa.Column("assistant_id", sa.Uuid(), nullable=False),
-        sa.Column("created_by_id", sa.Uuid(), nullable=True),
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.ForeignKeyConstraint(["assistant_id"], ["assistants.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["created_by_id"], ["users.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    op.create_index(op.f("ix_campaigns_assistant_id"), "campaigns", ["assistant_id"], unique=False)
-    op.create_index(op.f("ix_campaigns_status"), "campaigns", ["status"], unique=False)
-    op.create_index(op.f("ix_campaigns_workspace_id"), "campaigns", ["workspace_id"], unique=False)
-    op.create_table(
-        "payments",
-        sa.Column("amount", sa.Integer(), nullable=False),
-        sa.Column(
-            "currency",
-            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False),
-            nullable=False,
-        ),
-        sa.Column(
-            "status",
-            sa.Enum("PENDING", "SUCCEEDED", "FAILED", "REFUNDED", name="paymentstatusenum", native_enum=False),
-            nullable=False,
-        ),
-        sa.Column("description", sa.String(length=500), nullable=True),
-        sa.Column("plan_id", sa.Uuid(), nullable=True),
-        sa.Column(
-            "billing_interval",
-            sa.Enum("MONTHLY", "YEARLY", name="billingintervalenum", native_enum=False),
-            nullable=True,
-        ),
-        sa.Column(
-            "payment_provider",
-            sa.Enum("CLOUDPAYMENTS", "BEPAID", "BANK_TRANSFER", name="paymentproviderenum", native_enum=False),
-            nullable=False,
-        ),
-        sa.Column("provider_transaction_id", sa.String(length=255), nullable=True),
-        sa.Column("provider_data", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("paid_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("refunded_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("workspace_id", sa.Uuid(), nullable=False),
-        sa.Column("subscription_id", sa.Uuid(), nullable=True),
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.ForeignKeyConstraint(["plan_id"], ["billing_plans.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["subscription_id"], ["subscriptions.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    op.create_index(op.f("ix_payments_plan_id"), "payments", ["plan_id"], unique=False)
-    op.create_index(op.f("ix_payments_provider_transaction_id"), "payments", ["provider_transaction_id"], unique=False)
-    op.create_index(
-        "ix_payments_provider_txn_unique",
-        "payments",
-        ["payment_provider", "provider_transaction_id"],
-        unique=True,
-        postgresql_where="provider_transaction_id IS NOT NULL",
-    )
-    op.create_index(op.f("ix_payments_status"), "payments", ["status"], unique=False)
-    op.create_index(op.f("ix_payments_subscription_id"), "payments", ["subscription_id"], unique=False)
-    op.create_index(op.f("ix_payments_workspace_id"), "payments", ["workspace_id"], unique=False)
-    op.create_table(
-        "phone_numbers",
-        sa.Column("phone_number", sa.String(length=20), nullable=False),
-        sa.Column("friendly_name", sa.String(length=255), nullable=True),
-        sa.Column("country_code", sa.String(length=5), nullable=True),
-        sa.Column("marketed_number", sa.String(length=20), nullable=True),
-        sa.Column(
-            "provider", sa.Enum("TWILIO", "VOXIMPLANT", name="telephonyproviderenum", native_enum=False), nullable=False
-        ),
-        sa.Column(
-            "source",
-            sa.Enum("PROVIDER_RENTED", "BYOC_SIP", "BYOC_FORWARDING", name="phonenumbersourceenum", native_enum=False),
+            "kind",
+            sa.Enum("EMAIL", "TELEGRAM", "MAX", name="notificationchannelkindenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column(
             "status",
             sa.Enum(
                 "PENDING",
-                "PROVISIONING",
                 "ACTIVE",
-                "SUSPENDED",
-                "RELEASING",
-                "RELEASED",
-                "FAILED",
-                name="phonenumberstatusenum",
+                "DISABLED",
+                "ERROR",
+                name="notificationchannelstatusenum",
                 native_enum=False,
+                length=64,
             ),
-            nullable=False,
-        ),
-        sa.Column("capabilities", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("sip_uri", sa.String(length=255), nullable=True),
-        sa.Column("sip_username", sa.String(length=255), nullable=True),
-        sa.Column("sip_password_ciphertext", sa.LargeBinary(), nullable=True),
-        sa.Column("sip_password_version", sa.Integer(), nullable=True),
-        sa.Column(
-            "sip_transport", sa.Enum("UDP", "TCP", "TLS", name="siptransportenum", native_enum=False), nullable=True
-        ),
-        sa.Column("sip_register_required", sa.Boolean(), nullable=True),
-        sa.Column("sip_outbound_proxy", sa.String(length=255), nullable=True),
-        sa.Column("sip_provider_resource_id", sa.String(length=100), nullable=True),
-        sa.Column("last_test_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("last_test_result", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("released_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("monthly_fee_minor", sa.Integer(), server_default="0", nullable=False),
-        sa.Column("next_charged_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("last_charged_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("suspended_until", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("workspace_id", sa.Uuid(), nullable=False),
-        sa.Column("assistant_id", sa.Uuid(), nullable=True),
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.ForeignKeyConstraint(["assistant_id"], ["assistants.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    op.create_index(op.f("ix_phone_numbers_phone_number"), "phone_numbers", ["phone_number"], unique=True)
-    op.create_index(op.f("ix_phone_numbers_source"), "phone_numbers", ["source"], unique=False)
-    op.create_index(op.f("ix_phone_numbers_status"), "phone_numbers", ["status"], unique=False)
-    op.create_index(op.f("ix_phone_numbers_workspace_id"), "phone_numbers", ["workspace_id"], unique=False)
-    op.create_table(
-        "user_notification_channels",
-        sa.Column(
-            "kind",
-            sa.Enum("EMAIL", "TELEGRAM", "MAX", name="notificationchannelkindenum", native_enum=False),
-            nullable=False,
-        ),
-        sa.Column(
-            "status",
-            sa.Enum("PENDING", "ACTIVE", "DISABLED", "ERROR", name="notificationchannelstatusenum", native_enum=False),
             nullable=False,
         ),
         sa.Column(
@@ -588,6 +547,264 @@ def upgrade() -> None:
         op.f("ix_user_notification_channels_user_id"), "user_notification_channels", ["user_id"], unique=False
     )
     op.create_table(
+        "website_sources",
+        sa.Column("url", sa.String(length=500), nullable=False),
+        sa.Column("name", sa.String(length=255), nullable=False),
+        sa.Column("max_depth", sa.Integer(), nullable=False),
+        sa.Column("max_pages", sa.Integer(), nullable=False),
+        sa.Column(
+            "status",
+            sa.Enum("IDLE", "CRAWLING", "FAILED", name="websitesourcestatusenum", native_enum=False, length=64),
+            nullable=False,
+        ),
+        sa.Column("error_message", sa.Text(), nullable=True),
+        sa.Column("page_count", sa.Integer(), nullable=False),
+        sa.Column("cron_expression", sa.String(length=100), nullable=True),
+        sa.Column("include_paths", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("exclude_paths", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("external_crawl_id", sa.String(length=100), nullable=True),
+        sa.Column("last_crawled_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("crawl_started_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("workspace_id", sa.Uuid(), nullable=False),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(op.f("ix_website_sources_workspace_id"), "website_sources", ["workspace_id"], unique=False)
+    op.create_table(
+        "workspace_invites",
+        sa.Column("code", sa.String(length=32), nullable=False),
+        sa.Column(
+            "role",
+            sa.Enum("OWNER", "ADMIN", "MEMBER", "VIEWER", name="workspaceroleenum", native_enum=False, length=64),
+            nullable=False,
+        ),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("max_uses", sa.Integer(), nullable=True),
+        sa.Column("uses", sa.Integer(), nullable=False),
+        sa.Column("workspace_id", sa.Uuid(), nullable=False),
+        sa.Column("created_by_id", sa.Uuid(), nullable=True),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["created_by_id"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(op.f("ix_workspace_invites_code"), "workspace_invites", ["code"], unique=True)
+    op.create_index(op.f("ix_workspace_invites_created_by_id"), "workspace_invites", ["created_by_id"], unique=False)
+    op.create_index(op.f("ix_workspace_invites_workspace_id"), "workspace_invites", ["workspace_id"], unique=False)
+    op.create_table(
+        "workspace_memberships",
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("workspace_id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "role",
+            sa.Enum("OWNER", "ADMIN", "MEMBER", "VIEWER", name="workspaceroleenum", native_enum=False, length=64),
+            nullable=False,
+        ),
+        sa.Column("joined_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("user_id", "workspace_id", name="uq_workspace_memberships_user_workspace"),
+    )
+    op.create_index(op.f("ix_workspace_memberships_user_id"), "workspace_memberships", ["user_id"], unique=False)
+    op.create_index(
+        op.f("ix_workspace_memberships_workspace_id"), "workspace_memberships", ["workspace_id"], unique=False
+    )
+    op.create_table(
+        "assistant_knowledge_documents",
+        sa.Column("assistant_id", sa.Uuid(), nullable=False),
+        sa.Column("knowledge_document_id", sa.Uuid(), nullable=False),
+        sa.ForeignKeyConstraint(["assistant_id"], ["assistants.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["knowledge_document_id"], ["knowledge_documents.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("assistant_id", "knowledge_document_id"),
+    )
+    op.create_table(
+        "campaigns",
+        sa.Column("name", sa.String(length=255), nullable=False),
+        sa.Column("description", sa.Text(), nullable=True),
+        sa.Column(
+            "schedule_type",
+            sa.Enum("IMMEDIATE", "SCHEDULED", "RECURRING", name="scheduletypeenum", native_enum=False, length=64),
+            nullable=False,
+        ),
+        sa.Column("scheduled_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("cron_expression", sa.String(length=100), nullable=True),
+        sa.Column("call_list", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("calling_hours", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column(
+            "status",
+            sa.Enum(
+                "DRAFT",
+                "SCHEDULED",
+                "RUNNING",
+                "PAUSED",
+                "COMPLETED",
+                "STOPPED",
+                name="campaignstatusenum",
+                native_enum=False,
+                length=64,
+            ),
+            nullable=False,
+        ),
+        sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_call_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("workspace_id", sa.Uuid(), nullable=False),
+        sa.Column("assistant_id", sa.Uuid(), nullable=False),
+        sa.Column("created_by_id", sa.Uuid(), nullable=True),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["assistant_id"], ["assistants.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["created_by_id"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(op.f("ix_campaigns_assistant_id"), "campaigns", ["assistant_id"], unique=False)
+    op.create_index(op.f("ix_campaigns_created_by_id"), "campaigns", ["created_by_id"], unique=False)
+    op.create_index(op.f("ix_campaigns_status"), "campaigns", ["status"], unique=False)
+    op.create_index(op.f("ix_campaigns_workspace_id"), "campaigns", ["workspace_id"], unique=False)
+    op.create_table(
+        "payments",
+        sa.Column("amount", sa.Integer(), nullable=False),
+        sa.Column(
+            "currency",
+            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False, length=64),
+            nullable=False,
+        ),
+        sa.Column(
+            "status",
+            sa.Enum("PENDING", "SUCCEEDED", "FAILED", name="paymentstatusenum", native_enum=False, length=64),
+            nullable=False,
+        ),
+        sa.Column("description", sa.String(length=500), nullable=True),
+        sa.Column("plan_id", sa.Uuid(), nullable=True),
+        sa.Column(
+            "billing_interval",
+            sa.Enum("MONTHLY", "YEARLY", name="billingintervalenum", native_enum=False, length=64),
+            nullable=True,
+        ),
+        sa.Column(
+            "payment_provider",
+            sa.Enum(
+                "CLOUDPAYMENTS",
+                "BEPAID",
+                "BANK_TRANSFER",
+                "TBANK_BUSINESS",
+                "TOCHKA_BUSINESS",
+                name="paymentproviderenum",
+                native_enum=False,
+                length=64,
+            ),
+            nullable=False,
+        ),
+        sa.Column("provider_transaction_id", sa.String(length=255), nullable=True),
+        sa.Column("provider_data", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("paid_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("workspace_id", sa.Uuid(), nullable=False),
+        sa.Column("subscription_id", sa.Uuid(), nullable=True),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["plan_id"], ["billing_plans.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["subscription_id"], ["subscriptions.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(op.f("ix_payments_plan_id"), "payments", ["plan_id"], unique=False)
+    op.create_index(op.f("ix_payments_provider_transaction_id"), "payments", ["provider_transaction_id"], unique=False)
+    op.create_index(
+        "ix_payments_provider_txn_unique",
+        "payments",
+        ["payment_provider", "provider_transaction_id"],
+        unique=True,
+        postgresql_where="provider_transaction_id IS NOT NULL",
+    )
+    op.create_index(op.f("ix_payments_status"), "payments", ["status"], unique=False)
+    op.create_index(op.f("ix_payments_subscription_id"), "payments", ["subscription_id"], unique=False)
+    op.create_index(op.f("ix_payments_workspace_id"), "payments", ["workspace_id"], unique=False)
+    op.create_table(
+        "phone_numbers",
+        sa.Column("phone_number", sa.String(length=20), nullable=False),
+        sa.Column("friendly_name", sa.String(length=255), nullable=True),
+        sa.Column("country_code", sa.String(length=5), nullable=True),
+        sa.Column("marketed_number", sa.String(length=20), nullable=True),
+        sa.Column(
+            "provider",
+            sa.Enum("TWILIO", "VOXIMPLANT", name="telephonyproviderenum", native_enum=False, length=64),
+            nullable=False,
+        ),
+        sa.Column(
+            "source",
+            sa.Enum(
+                "PROVIDER_RENTED",
+                "BYOC_SIP",
+                "BYOC_FORWARDING",
+                name="phonenumbersourceenum",
+                native_enum=False,
+                length=64,
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "status",
+            sa.Enum(
+                "PENDING",
+                "PROVISIONING",
+                "ACTIVE",
+                "SUSPENDED",
+                "RELEASING",
+                "RELEASED",
+                "FAILED",
+                name="phonenumberstatusenum",
+                native_enum=False,
+                length=64,
+            ),
+            nullable=False,
+        ),
+        sa.Column("capabilities", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("sip_uri", sa.String(length=255), nullable=True),
+        sa.Column("sip_username", sa.String(length=255), nullable=True),
+        sa.Column("sip_password_ciphertext", sa.LargeBinary(), nullable=True),
+        sa.Column("sip_password_version", sa.Integer(), nullable=True),
+        sa.Column(
+            "sip_transport",
+            sa.Enum("UDP", "TCP", "TLS", name="siptransportenum", native_enum=False, length=64),
+            nullable=True,
+        ),
+        sa.Column("sip_register_required", sa.Boolean(), nullable=True),
+        sa.Column("sip_outbound_proxy", sa.String(length=255), nullable=True),
+        sa.Column("sip_provider_resource_id", sa.String(length=100), nullable=True),
+        sa.Column("last_test_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_test_result", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("released_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("monthly_fee_minor", sa.Integer(), nullable=False),
+        sa.Column("next_charged_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_charged_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("suspended_until", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("workspace_id", sa.Uuid(), nullable=False),
+        sa.Column("assistant_id", sa.Uuid(), nullable=True),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["assistant_id"], ["assistants.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(op.f("ix_phone_numbers_assistant_id"), "phone_numbers", ["assistant_id"], unique=False)
+    op.create_index(op.f("ix_phone_numbers_phone_number"), "phone_numbers", ["phone_number"], unique=True)
+    op.create_index(op.f("ix_phone_numbers_source"), "phone_numbers", ["source"], unique=False)
+    op.create_index(op.f("ix_phone_numbers_status"), "phone_numbers", ["status"], unique=False)
+    op.create_index(op.f("ix_phone_numbers_workspace_id"), "phone_numbers", ["workspace_id"], unique=False)
+    op.create_table(
         "website_pages",
         sa.Column("url", sa.String(length=2000), nullable=False),
         sa.Column("path", sa.String(length=2000), nullable=False),
@@ -596,7 +813,7 @@ def upgrade() -> None:
         sa.Column("is_locked", sa.Boolean(), nullable=False),
         sa.Column(
             "status",
-            sa.Enum("PROCESSING", "READY", "FAILED", name="knowledgedocumentstatusenum", native_enum=False),
+            sa.Enum("PROCESSING", "READY", "FAILED", name="knowledgedocumentstatusenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("error_message", sa.Text(), nullable=True),
@@ -616,31 +833,11 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_website_pages_website_source_id"), "website_pages", ["website_source_id"], unique=False)
     op.create_table(
-        "workspace_invites",
-        sa.Column("code", sa.String(length=32), nullable=False),
-        sa.Column(
-            "role",
-            sa.Enum("OWNER", "ADMIN", "MEMBER", "VIEWER", name="workspaceroleenum", native_enum=False),
-            nullable=False,
-        ),
-        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("max_uses", sa.Integer(), nullable=True),
-        sa.Column("uses", sa.Integer(), nullable=False),
-        sa.Column("workspace_id", sa.Uuid(), nullable=False),
-        sa.Column("created_by_id", sa.Uuid(), nullable=True),
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.ForeignKeyConstraint(["created_by_id"], ["users.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    op.create_index(op.f("ix_workspace_invites_code"), "workspace_invites", ["code"], unique=True)
-    op.create_index(op.f("ix_workspace_invites_workspace_id"), "workspace_invites", ["workspace_id"], unique=False)
-    op.create_table(
         "calls",
         sa.Column(
-            "direction", sa.Enum("OUTGOING", "INCOMING", name="calldirectionenum", native_enum=False), nullable=False
+            "direction",
+            sa.Enum("OUTGOING", "INCOMING", name="calldirectionenum", native_enum=False, length=64),
+            nullable=False,
         ),
         sa.Column("called_number", sa.String(length=20), nullable=False),
         sa.Column("outgoing_number", sa.String(length=20), nullable=False),
@@ -655,6 +852,7 @@ def upgrade() -> None:
                 "UNKNOWN",
                 name="answeredbyenum",
                 native_enum=False,
+                length=64,
             ),
             nullable=True,
         ),
@@ -678,13 +876,14 @@ def upgrade() -> None:
                 "UNKNOWN",
                 name="endcallreasonenum",
                 native_enum=False,
+                length=64,
             ),
             nullable=True,
         ),
         sa.Column("summary", sa.Text(), nullable=True),
         sa.Column(
             "sentiment",
-            sa.Enum("POSITIVE", "NEUTRAL", "NEGATIVE", name="sentimentenum", native_enum=False),
+            sa.Enum("POSITIVE", "NEUTRAL", "NEGATIVE", name="sentimentenum", native_enum=False, length=64),
             nullable=True,
         ),
         sa.Column("sentiment_score", sa.Float(), nullable=True),
@@ -692,16 +891,23 @@ def upgrade() -> None:
         sa.Column(
             "outcome",
             sa.Enum(
-                "RESOLVED", "PARTIAL", "UNRESOLVED", "NO_CONNECTION", "ERROR", name="calloutcomeenum", native_enum=False
+                "RESOLVED",
+                "PARTIAL",
+                "UNRESOLVED",
+                "NO_CONNECTION",
+                "ERROR",
+                name="calloutcomeenum",
+                native_enum=False,
+                length=64,
             ),
             nullable=True,
         ),
-        sa.Column("outcome_summary", sa.String(length=280), nullable=True),
+        sa.Column("outcome_summary", sa.Text(), nullable=True),
         sa.Column("outcome_extracted_data", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("scheduled_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "schedule_type",
-            sa.Enum("IMMEDIATE", "SCHEDULED", "RECURRING", name="scheduletypeenum", native_enum=False),
+            sa.Enum("IMMEDIATE", "SCHEDULED", "RECURRING", name="scheduletypeenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("retry_count", sa.Integer(), nullable=False),
@@ -710,7 +916,7 @@ def upgrade() -> None:
         sa.Column("billed_cost", sa.Integer(), nullable=True),
         sa.Column(
             "currency",
-            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False),
+            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("cost_details", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
@@ -726,6 +932,7 @@ def upgrade() -> None:
                 "ERROR",
                 name="callstatusenum",
                 native_enum=False,
+                length=64,
             ),
             nullable=False,
         ),
@@ -766,11 +973,13 @@ def upgrade() -> None:
         sa.Column("total", sa.Integer(), nullable=False),
         sa.Column(
             "currency",
-            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False),
+            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column(
-            "status", sa.Enum("FINALIZED", "VOIDED", name="invoicestatusenum", native_enum=False), nullable=False
+            "status",
+            sa.Enum("FINALIZED", "VOIDED", name="invoicestatusenum", native_enum=False, length=64),
+            nullable=False,
         ),
         sa.Column("issued_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("workspace_id", sa.Uuid(), nullable=False),
@@ -796,7 +1005,7 @@ def upgrade() -> None:
         sa.Column("transcript_excerpt", sa.Text(), nullable=False),
         sa.Column(
             "status",
-            sa.Enum("ACTIVE", "PENDING", "REVERTED", name="assistantguidelinestatusenum", native_enum=False),
+            sa.Enum("ACTIVE", "PENDING", "REVERTED", name="assistantguidelinestatusenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("workspace_id", sa.Uuid(), nullable=False),
@@ -816,6 +1025,9 @@ def upgrade() -> None:
     op.create_index(
         "ix_assistant_guidelines_assistant_status", "assistant_guidelines", ["assistant_id", "status"], unique=False
     )
+    op.create_index(
+        op.f("ix_assistant_guidelines_source_call_id"), "assistant_guidelines", ["source_call_id"], unique=False
+    )
     op.create_index(op.f("ix_assistant_guidelines_status"), "assistant_guidelines", ["status"], unique=False)
     op.create_index(
         op.f("ix_assistant_guidelines_workspace_id"), "assistant_guidelines", ["workspace_id"], unique=False
@@ -825,7 +1037,14 @@ def upgrade() -> None:
         sa.Column(
             "status",
             sa.Enum(
-                "CONNECTING", "ACTIVE", "ENDED", "FAILED", "STALE", name="callsessionstatusenum", native_enum=False
+                "CONNECTING",
+                "ACTIVE",
+                "ENDED",
+                "FAILED",
+                "STALE",
+                name="callsessionstatusenum",
+                native_enum=False,
+                length=64,
             ),
             nullable=False,
         ),
@@ -852,6 +1071,7 @@ def upgrade() -> None:
                 "UNKNOWN",
                 name="endcallreasonenum",
                 native_enum=False,
+                length=64,
             ),
             nullable=True,
         ),
@@ -874,10 +1094,10 @@ def upgrade() -> None:
     op.create_table(
         "cost_events",
         sa.Column("category", sa.String(length=50), nullable=False),
-        sa.Column("amount", sa.Float(), nullable=False),
+        sa.Column("amount_minor", sa.BigInteger(), nullable=False),
         sa.Column(
             "currency",
-            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False),
+            sa.Enum("EUR", "USD", "RUB", "BYN", "KZT", name="currencyenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("source", sa.String(length=50), nullable=True),
@@ -894,16 +1114,31 @@ def upgrade() -> None:
     op.create_index(op.f("ix_cost_events_call_id"), "cost_events", ["call_id"], unique=False)
     op.create_index(op.f("ix_cost_events_category"), "cost_events", ["category"], unique=False)
     op.create_index(op.f("ix_cost_events_workspace_id"), "cost_events", ["workspace_id"], unique=False)
+    op.create_index(
+        "uq_cost_events_telephony_sms",
+        "cost_events",
+        ["call_id", sa.literal_column("(detail ->> 'message_sid')")],
+        unique=True,
+        postgresql_where="category = 'telephony_sms' AND (detail ->> 'message_sid') IS NOT NULL",
+    )
+    op.create_index(
+        "uq_cost_events_telephony_voice",
+        "cost_events",
+        ["call_id", sa.literal_column("(detail ->> 'call_sid')")],
+        unique=True,
+        postgresql_where="category = 'telephony_voice' AND (detail ->> 'call_sid') IS NOT NULL",
+    )
     op.create_table(
         "messages",
         sa.Column(
             "speaker",
-            sa.Enum("CALLER", "ASSISTANT", "TOOL_CALL", "SYSTEM", name="speakerenum", native_enum=False),
+            sa.Enum("CALLER", "ASSISTANT", "TOOL_CALL", "SYSTEM", name="speakerenum", native_enum=False, length=64),
             nullable=False,
         ),
         sa.Column("content", sa.Text(), nullable=False),
         sa.Column("sequence", sa.Integer(), nullable=False),
         sa.Column("audio_offset_ms", sa.Integer(), nullable=True),
+        sa.Column("citations", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("call_id", sa.Uuid(), nullable=False),
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
@@ -921,6 +1156,16 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_messages_speaker"), table_name="messages")
     op.drop_index(op.f("ix_messages_call_id"), table_name="messages")
     op.drop_table("messages")
+    op.drop_index(
+        "uq_cost_events_telephony_voice",
+        table_name="cost_events",
+        postgresql_where="category = 'telephony_voice' AND (detail ->> 'call_sid') IS NOT NULL",
+    )
+    op.drop_index(
+        "uq_cost_events_telephony_sms",
+        table_name="cost_events",
+        postgresql_where="category = 'telephony_sms' AND (detail ->> 'message_sid') IS NOT NULL",
+    )
     op.drop_index(op.f("ix_cost_events_workspace_id"), table_name="cost_events")
     op.drop_index(op.f("ix_cost_events_category"), table_name="cost_events")
     op.drop_index(op.f("ix_cost_events_call_id"), table_name="cost_events")
@@ -932,6 +1177,7 @@ def downgrade() -> None:
     op.drop_table("call_sessions")
     op.drop_index(op.f("ix_assistant_guidelines_workspace_id"), table_name="assistant_guidelines")
     op.drop_index(op.f("ix_assistant_guidelines_status"), table_name="assistant_guidelines")
+    op.drop_index(op.f("ix_assistant_guidelines_source_call_id"), table_name="assistant_guidelines")
     op.drop_index("ix_assistant_guidelines_assistant_status", table_name="assistant_guidelines")
     op.drop_index(op.f("ix_assistant_guidelines_assistant_id"), table_name="assistant_guidelines")
     op.drop_table("assistant_guidelines")
@@ -951,21 +1197,14 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_calls_call_sid"), table_name="calls")
     op.drop_index(op.f("ix_calls_assistant_id"), table_name="calls")
     op.drop_table("calls")
-    op.drop_index(op.f("ix_workspace_invites_workspace_id"), table_name="workspace_invites")
-    op.drop_index(op.f("ix_workspace_invites_code"), table_name="workspace_invites")
-    op.drop_table("workspace_invites")
     op.drop_index(op.f("ix_website_pages_website_source_id"), table_name="website_pages")
     op.drop_index(op.f("ix_website_pages_knowledge_document_id"), table_name="website_pages")
     op.drop_table("website_pages")
-    op.drop_index(op.f("ix_user_notification_channels_user_id"), table_name="user_notification_channels")
-    op.drop_index(op.f("ix_user_notification_channels_status"), table_name="user_notification_channels")
-    op.drop_index(op.f("ix_user_notification_channels_kind"), table_name="user_notification_channels")
-    op.drop_index(op.f("ix_user_notification_channels_enrollment_token"), table_name="user_notification_channels")
-    op.drop_table("user_notification_channels")
     op.drop_index(op.f("ix_phone_numbers_workspace_id"), table_name="phone_numbers")
     op.drop_index(op.f("ix_phone_numbers_status"), table_name="phone_numbers")
     op.drop_index(op.f("ix_phone_numbers_source"), table_name="phone_numbers")
     op.drop_index(op.f("ix_phone_numbers_phone_number"), table_name="phone_numbers")
+    op.drop_index(op.f("ix_phone_numbers_assistant_id"), table_name="phone_numbers")
     op.drop_table("phone_numbers")
     op.drop_index(op.f("ix_payments_workspace_id"), table_name="payments")
     op.drop_index(op.f("ix_payments_subscription_id"), table_name="payments")
@@ -978,13 +1217,24 @@ def downgrade() -> None:
     op.drop_table("payments")
     op.drop_index(op.f("ix_campaigns_workspace_id"), table_name="campaigns")
     op.drop_index(op.f("ix_campaigns_status"), table_name="campaigns")
+    op.drop_index(op.f("ix_campaigns_created_by_id"), table_name="campaigns")
     op.drop_index(op.f("ix_campaigns_assistant_id"), table_name="campaigns")
     op.drop_table("campaigns")
     op.drop_table("assistant_knowledge_documents")
+    op.drop_index(op.f("ix_workspace_memberships_workspace_id"), table_name="workspace_memberships")
+    op.drop_index(op.f("ix_workspace_memberships_user_id"), table_name="workspace_memberships")
+    op.drop_table("workspace_memberships")
+    op.drop_index(op.f("ix_workspace_invites_workspace_id"), table_name="workspace_invites")
+    op.drop_index(op.f("ix_workspace_invites_created_by_id"), table_name="workspace_invites")
+    op.drop_index(op.f("ix_workspace_invites_code"), table_name="workspace_invites")
+    op.drop_table("workspace_invites")
     op.drop_index(op.f("ix_website_sources_workspace_id"), table_name="website_sources")
     op.drop_table("website_sources")
-    op.drop_index(op.f("ix_users_workspace_id"), table_name="users")
-    op.drop_table("users")
+    op.drop_index(op.f("ix_user_notification_channels_user_id"), table_name="user_notification_channels")
+    op.drop_index(op.f("ix_user_notification_channels_status"), table_name="user_notification_channels")
+    op.drop_index(op.f("ix_user_notification_channels_kind"), table_name="user_notification_channels")
+    op.drop_index(op.f("ix_user_notification_channels_enrollment_token"), table_name="user_notification_channels")
+    op.drop_table("user_notification_channels")
     op.drop_index(op.f("ix_subscriptions_workspace_id"), table_name="subscriptions")
     op.drop_index(op.f("ix_subscriptions_status"), table_name="subscriptions")
     op.drop_index(op.f("ix_subscriptions_plan_id"), table_name="subscriptions")
@@ -992,16 +1242,21 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_payment_methods_workspace_id"), table_name="payment_methods")
     op.drop_table("payment_methods")
     op.drop_index(op.f("ix_legal_entity_profiles_workspace_id"), table_name="legal_entity_profiles")
+    op.drop_index(op.f("ix_legal_entity_profiles_tax_id"), table_name="legal_entity_profiles")
     op.drop_index(op.f("ix_legal_entity_profiles_status"), table_name="legal_entity_profiles")
-    op.drop_index(op.f("ix_legal_entity_profiles_inn"), table_name="legal_entity_profiles")
     op.drop_table("legal_entity_profiles")
     op.drop_index(op.f("ix_knowledge_documents_workspace_id"), table_name="knowledge_documents")
+    op.drop_index(op.f("ix_knowledge_documents_vector_store_file_id"), table_name="knowledge_documents")
     op.drop_table("knowledge_documents")
     op.drop_index(op.f("ix_integration_connections_workspace_id"), table_name="integration_connections")
     op.drop_index(op.f("ix_integration_connections_status"), table_name="integration_connections")
     op.drop_index(op.f("ix_integration_connections_provider"), table_name="integration_connections")
     op.drop_table("integration_connections")
+    op.drop_index(op.f("ix_consents_user_id"), table_name="consents")
+    op.drop_index(op.f("ix_consents_consent_type"), table_name="consents")
+    op.drop_table("consents")
     op.drop_index(op.f("ix_assistants_workspace_id"), table_name="assistants")
+    op.drop_index(op.f("ix_assistants_vector_store_id"), table_name="assistants")
     op.drop_index(op.f("ix_assistants_role_type"), table_name="assistants")
     op.drop_table("assistants")
     op.drop_index(op.f("ix_api_keys_workspace_id"), table_name="api_keys")
@@ -1009,6 +1264,7 @@ def downgrade() -> None:
     op.drop_table("api_keys")
     op.drop_index(op.f("ix_workspaces_slug"), table_name="workspaces")
     op.drop_table("workspaces")
+    op.drop_table("users")
     op.drop_index(op.f("ix_billing_plans_slug"), table_name="billing_plans")
     op.drop_table("billing_plans")
     # ### end Alembic commands ###

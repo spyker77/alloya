@@ -211,6 +211,23 @@ async def test_rent_409_when_category_out_of_stock(
     assert response.status_code == 409
 
 
+async def test_rent_404_when_region_not_in_catalog(
+    test_client,
+    auth_headers,
+    create_subscription,
+    patch_rental_manager,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    patch_rental_manager(
+        FakeRentalManager(regions=[RentalRegion(region_id="99", name="Other", monthly_fee_minor=37_000)])
+    )
+
+    response = await test_client.post("/phone-numbers/rental", json=_rental_payload(), headers=auth_headers)
+
+    assert response.status_code == 404
+    assert "not found" in response.json()["error"]["message"].lower()
+
+
 @pytest.mark.parametrize(
     "exc, expected_status",
     [

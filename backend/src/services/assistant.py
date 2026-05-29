@@ -19,6 +19,7 @@ from src.schemas.assistant import (
     AssistantLeaderboardEntry,
     AssistantLeaderboardResponse,
     AssistantUpdate,
+    _validate_voice_amplua,
 )
 from src.services.knowledge import KnowledgeService
 from src.taskiq.tasks.knowledge import attach_documents_to_assistant_task
@@ -208,6 +209,13 @@ class AssistantService:
         update_data = data.model_dump(exclude_unset=True)
         knowledge_document_ids = update_data.pop("knowledge_document_ids", None)
         knowledge_docs_was_set = "knowledge_document_ids" in data.model_dump(exclude_unset=True)
+
+        # voice/amplua cross-validation: when only one of them is changing, validate against the existing other.
+        if "voice" in update_data or "amplua" in update_data:
+            effective_voice = update_data.get("voice", assistant.voice)
+            effective_amplua = update_data.get("amplua", assistant.amplua)
+            _validate_voice_amplua(effective_voice, effective_amplua)
+
         if update_data.get("enabled_integration_connection_ids") is not None:
             update_data["enabled_integration_connection_ids"] = [
                 str(cid) for cid in update_data["enabled_integration_connection_ids"]
@@ -377,11 +385,11 @@ class AssistantService:
             description=source.description,
             system_prompt=source.system_prompt,
             llm_model=source.llm_model,
-            temperature=source.temperature,
             vad_mode=source.vad_mode,
             silence_timeout_seconds=source.silence_timeout_seconds,
             max_duration_seconds=source.max_duration_seconds,
             voice=source.voice,
+            amplua=source.amplua,
             language=source.language,
             tools=source.tools,
             enabled_builtin_tools=source.enabled_builtin_tools,

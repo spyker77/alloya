@@ -3,7 +3,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.enums.assistant import FirstMessageModeEnum
-from src.handlers.call_helpers.session import CallSessionManager
+from src.handlers.call_helpers.session import (
+    BROWSER_AUDIO_FORMAT,
+    TELEPHONY_AUDIO_FORMAT,
+    CallSessionManager,
+    build_openai_session_update,
+    build_yandex_session_update,
+)
 
 
 def _make_session_manager(
@@ -123,3 +129,36 @@ def test_initial_message_assistant_speaks_first_but_no_message(first_message):
         first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
     )
     assert manager._build_initial_message(manager.handler.assistant_config) is None
+
+
+def test_yandex_session_includes_role():
+    update = build_yandex_session_update(
+        voice="marina",
+        amplua="neutral",
+        system_message="x",
+        tools=[],
+        turn_detection=None,
+    )
+    output = update["session"]["audio"]["output"]
+    assert output["voice"] == "marina"
+    assert output["role"] == "neutral"
+
+
+@pytest.mark.parametrize(
+    "audio_format",
+    [TELEPHONY_AUDIO_FORMAT, BROWSER_AUDIO_FORMAT],
+    ids=["telephony", "browser"],
+)
+def test_openai_session_applies_audio_format(audio_format):
+    update = build_openai_session_update(
+        model="gpt-realtime",
+        voice="alloy",
+        system_message="x",
+        tools=[],
+        turn_detection=None,
+        audio_format=audio_format,
+    )
+    audio = update["session"]["audio"]
+    assert audio["input"]["format"] == audio_format
+    assert audio["output"]["format"] == audio_format
+    assert audio["output"]["voice"] == "alloy"

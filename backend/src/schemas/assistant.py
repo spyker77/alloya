@@ -6,16 +6,34 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from src.ai.models import MODEL_REGISTRY
 from src.enums.assistant import (
+    VOICE_AMPLUA_COMPATIBILITY,
     AgentRoleEnum,
     BuiltinToolEnum,
     FirstMessageModeEnum,
     VadModeEnum,
     VoiceEnum,
+    YandexAmpluaEnum,
+    YandexVoiceEnum,
 )
 from src.enums.common import LanguageEnum
 from src.enums.telephony import VoicemailActionEnum
 from src.schemas.dial import E164_PATTERN
 from src.schemas.knowledge import KnowledgeDocumentResponse
+
+
+def _validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str) -> None:
+    try:
+        voice_enum = YandexVoiceEnum(voice)
+    except ValueError:
+        return  # non-Yandex voice — amplua is irrelevant
+    allowed = VOICE_AMPLUA_COMPATIBILITY[voice_enum]
+    amplua_enum = YandexAmpluaEnum(amplua)
+    if amplua_enum not in allowed:
+        allowed_list = ", ".join(sorted(a.value for a in allowed))
+        raise ValueError(
+            f"Амплуа «{amplua_enum.value}» не поддерживается голосом «{voice_enum.value}». "
+            f"Доступные амплуа: {allowed_list}."
+        )
 
 
 class AssistantCreate(BaseModel):
@@ -24,8 +42,11 @@ class AssistantCreate(BaseModel):
     description: str | None = Field(None, max_length=1000)
     language: LanguageEnum = Field(..., description="Language for the assistant")
     voice: VoiceEnum = Field(..., description="Voice for the realtime model")
+    amplua: YandexAmpluaEnum = Field(
+        default=YandexAmpluaEnum.NEUTRAL,
+        description="Yandex voice persona (амплуа); must be compatible with the selected voice.",
+    )
     llm_model: str = Field(..., description="Realtime model identifier from the model registry")
-    temperature: float = Field(default=0.8, ge=0.0, le=1.0, description="AI creativity (0=focused, 1=creative)")
     vad_mode: VadModeEnum = Field(
         default=VadModeEnum.MEDIUM,
         description="Turn detection responsiveness: low (patient), medium (balanced), high (responsive)",
@@ -127,6 +148,11 @@ class AssistantCreate(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def require_voice_amplua_compatible(self) -> Self:
+        _validate_voice_amplua(self.voice, self.amplua)
+        return self
+
 
 class AssistantUpdate(BaseModel):
     name: str | None = None
@@ -134,8 +160,8 @@ class AssistantUpdate(BaseModel):
     system_prompt: str | None = None
     language: LanguageEnum | None = None
     voice: VoiceEnum | None = None
+    amplua: YandexAmpluaEnum | None = None
     llm_model: str | None = None
-    temperature: float | None = Field(None, ge=0.0, le=1.0)
     vad_mode: VadModeEnum | None = None
     silence_timeout_seconds: int | None = Field(None, ge=5, le=120)
     max_duration_seconds: int | None = Field(None, ge=30, le=3600)
@@ -193,6 +219,12 @@ class AssistantUpdate(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def require_voice_amplua_compatible(self) -> Self:
+        if self.voice is not None and self.amplua is not None:
+            _validate_voice_amplua(self.voice, self.amplua)
+        return self
+
 
 class AssistantResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -203,8 +235,8 @@ class AssistantResponse(BaseModel):
     system_prompt: str
     language: LanguageEnum
     voice: VoiceEnum
+    amplua: YandexAmpluaEnum
     llm_model: str
-    temperature: float
     vad_mode: VadModeEnum
     silence_timeout_seconds: int
     max_duration_seconds: int

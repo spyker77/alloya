@@ -6,6 +6,7 @@ from src.enums.assistant import (
     FirstMessageModeEnum,
     VadModeEnum,
     VoiceEnum,
+    YandexAmpluaEnum,
     YandexVoiceEnum,
 )
 from src.enums.common import LanguageEnum
@@ -23,8 +24,8 @@ class RoleConfig:
     default_first_message: str | None  # None means user speaks first
     default_first_message_mode: FirstMessageModeEnum
     default_voice: VoiceEnum
+    default_amplua: YandexAmpluaEnum
     default_language: LanguageEnum
-    default_temperature: float
     default_enabled_builtin_tools: list[BuiltinToolEnum]
     default_vad_mode: VadModeEnum
     default_silence_timeout_seconds: int
@@ -511,8 +512,8 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.CUSTOM]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
+        default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_language=LanguageEnum.RU,
-        default_temperature=0.7,
         default_enabled_builtin_tools=[],
         default_vad_mode=VadModeEnum.MEDIUM,
         default_silence_timeout_seconds=30,
@@ -533,8 +534,8 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.APPOINTMENT_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
+        default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_language=LanguageEnum.RU,
-        default_temperature=0.6,
         default_enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
             BuiltinToolEnum.SCHEDULE_CALLBACK,
@@ -558,9 +559,9 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.QUALIFICATION_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.QUALIFICATION_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=YandexVoiceEnum.MARINA,
+        default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good`
+        default_amplua=YandexAmpluaEnum.GOOD,
         default_language=LanguageEnum.RU,
-        default_temperature=0.6,
         default_enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
             BuiltinToolEnum.SCHEDULE_CALLBACK,
@@ -585,8 +586,8 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.REMINDER_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
+        default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_language=LanguageEnum.RU,
-        default_temperature=0.6,
         default_enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
             BuiltinToolEnum.SCHEDULE_CALLBACK,
@@ -609,9 +610,9 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SALES_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SALES_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=YandexVoiceEnum.MARINA,  # warm, persuasive
+        default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good` for upbeat pitch
+        default_amplua=YandexAmpluaEnum.GOOD,
         default_language=LanguageEnum.RU,
-        default_temperature=0.7,
         default_enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
             BuiltinToolEnum.SCHEDULE_CALLBACK,
@@ -636,8 +637,8 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SATISFACTION_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
+        default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_language=LanguageEnum.RU,
-        default_temperature=0.5,
         default_enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
             BuiltinToolEnum.SCHEDULE_CALLBACK,
@@ -660,9 +661,9 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SUPPORT_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SUPPORT_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=YandexVoiceEnum.MARINA,  # calm, reassuring
+        default_voice=YandexVoiceEnum.MARINA,  # calm, reassuring; friendly delivery
+        default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_language=LanguageEnum.RU,
-        default_temperature=0.7,
         default_enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
             BuiltinToolEnum.SCHEDULE_CALLBACK,
@@ -687,8 +688,8 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.REACTIVATION_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
+        default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_language=LanguageEnum.RU,
-        default_temperature=0.7,
         default_enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
             BuiltinToolEnum.SCHEDULE_CALLBACK,
@@ -713,8 +714,8 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.CONFIRMATION_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
+        default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_language=LanguageEnum.RU,
-        default_temperature=0.5,
         default_enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
             BuiltinToolEnum.SEND_NOTIFICATION_EMAIL,

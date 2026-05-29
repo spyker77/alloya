@@ -4,7 +4,7 @@ from sqlalchemy import Column, Enum, ForeignKey, Integer, String, Table, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VadModeEnum
+from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VadModeEnum, YandexAmpluaEnum
 from src.enums.common import LanguageEnum
 from src.enums.telephony import VoicemailActionEnum
 from src.models._base import AbstractBase, Base
@@ -26,7 +26,6 @@ class Assistant(AbstractBase):
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
     llm_model: Mapped[str] = mapped_column(String(100), nullable=False)
-    temperature: Mapped[float] = mapped_column(default=0.8)
     vad_mode: Mapped[VadModeEnum] = mapped_column(
         Enum(VadModeEnum, native_enum=False, length=64),
         nullable=False,
@@ -35,6 +34,11 @@ class Assistant(AbstractBase):
     silence_timeout_seconds: Mapped[int] = mapped_column(Integer, default=30)
     max_duration_seconds: Mapped[int] = mapped_column(Integer, default=300)
     voice: Mapped[str] = mapped_column(String(100), nullable=False)
+    amplua: Mapped[YandexAmpluaEnum] = mapped_column(
+        Enum(YandexAmpluaEnum, native_enum=False, length=64),
+        nullable=False,
+        default=YandexAmpluaEnum.NEUTRAL,
+    )
     language: Mapped[LanguageEnum] = mapped_column(Enum(LanguageEnum, native_enum=False, length=64), nullable=False)
     tools: Mapped[list] = mapped_column(JSONB, default=list)
     enabled_builtin_tools: Mapped[list] = mapped_column(JSONB, default=list)

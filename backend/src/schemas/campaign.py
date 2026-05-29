@@ -9,6 +9,7 @@ from src.enums.assistant import (
     BuiltinToolEnum,
     FirstMessageModeEnum,
     VadModeEnum,
+    YandexAmpluaEnum,
 )
 from src.enums.assistant import (
     VoiceEnum as VoiceUnion,
@@ -128,8 +129,8 @@ class RoleDefinitionResponse(BaseModel):
     default_first_message: str | None
     default_first_message_mode: FirstMessageModeEnum
     default_voice: VoiceUnion
+    default_amplua: YandexAmpluaEnum
     default_language: LanguageEnum
-    default_temperature: float
     default_enabled_builtin_tools: list[BuiltinToolEnum]
     default_vad_mode: VadModeEnum
     default_silence_timeout_seconds: int

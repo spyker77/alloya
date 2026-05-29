@@ -4,7 +4,13 @@ from uuid import uuid4
 import pytest
 from PIL import Image
 
-from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, OpenAIVoiceEnum
+from src.enums.assistant import (
+    AgentRoleEnum,
+    FirstMessageModeEnum,
+    OpenAIVoiceEnum,
+    YandexAmpluaEnum,
+    YandexVoiceEnum,
+)
 from src.infrastructure.storage import get_file
 from src.models.assistant import Assistant as AssistantModel
 from src.services.assistant import MAX_AVATAR_SIZE, AssistantService
@@ -306,6 +312,20 @@ async def test_update_assistant_partial(test_client, auth_headers, create_assist
     data = response.json()
     assert data["name"] == "Original Name"
     assert data["voice"] == OpenAIVoiceEnum.CORAL.value
+
+
+async def test_create_incompatible_voice_amplua_returns_422(test_client, auth_headers, assistant_payload):
+    data = assistant_payload(voice=YandexVoiceEnum.ZAHAR.value, amplua=YandexAmpluaEnum.WHISPER.value)
+    response = await test_client.post("/assistants", json=data, headers=auth_headers)
+    assert response.status_code == 422
+
+
+async def test_update_amplua_only_incompatible_returns_422(test_client, auth_headers, create_assistant):
+    assistant = await create_assistant(voice=YandexVoiceEnum.ZAHAR.value, amplua=YandexAmpluaEnum.NEUTRAL.value)
+    response = await test_client.patch(
+        f"/assistants/{assistant.id}", json={"amplua": YandexAmpluaEnum.WHISPER.value}, headers=auth_headers
+    )
+    assert response.status_code == 422
 
 
 async def test_update_assistant_same_name(test_client, auth_headers, create_assistant):

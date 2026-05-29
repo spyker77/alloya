@@ -139,7 +139,10 @@ async def update_assistant(
                 status_code=status.HTTP_409_CONFLICT, detail=f"Ассистент с именем «{data.name}» уже существует"
             )
 
-    assistant = await assistant_service.update_assistant(assistant_id, data, ws.workspace_id)
+    try:
+        assistant = await assistant_service.update_assistant(assistant_id, data, ws.workspace_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from e
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await _build_response(assistant)

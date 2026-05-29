@@ -40,13 +40,18 @@
 		DEFAULT_VAD_MODE,
 		DEFAULT_SILENCE_TIMEOUT_SECONDS,
 		DEFAULT_MAX_DURATION_SECONDS,
-		DEFAULT_TEMPERATURE,
 		DEFAULT_VOICE,
 		DEFAULT_MODEL,
 		DEFAULT_LANGUAGE,
 		coerceVoice,
 		type VoicemailActionType
 	} from '$lib/constants';
+	import {
+		DEFAULT_AMPLUA,
+		defaultAmpluaForVoice,
+		isAmpluaCompatible,
+		type YandexAmpluaType
+	} from '$lib/data/voice-amplua';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 
@@ -56,11 +61,11 @@
 	let description = $state('');
 	let systemPrompt = $state('');
 	let llmModel = $state(DEFAULT_MODEL);
-	let temperature = $state(DEFAULT_TEMPERATURE);
 	let vadMode = $state(DEFAULT_VAD_MODE);
 	let silenceTimeoutSeconds = $state(DEFAULT_SILENCE_TIMEOUT_SECONDS);
 	let maxDurationSeconds = $state(DEFAULT_MAX_DURATION_SECONDS);
 	let voice = $state(DEFAULT_VOICE);
+	let amplua = $state<YandexAmpluaType>(DEFAULT_AMPLUA);
 	let language = $state(DEFAULT_LANGUAGE);
 	let sendFirstMessage = $state(true);
 	let firstMessage = $state('');
@@ -98,7 +103,8 @@
 		sendFirstMessage = role.default_first_message_mode === FirstMessageMode.ASSISTANT_SPEAKS_FIRST;
 
 		voice = coerceVoice(role.default_voice);
-		temperature = role.default_temperature;
+		const proposedAmplua = (role.default_amplua as YandexAmpluaType | undefined) ?? defaultAmpluaForVoice(voice);
+		amplua = isAmpluaCompatible(voice, proposedAmplua) ? proposedAmplua : defaultAmpluaForVoice(voice);
 
 		enabledBuiltinTools = role.default_enabled_builtin_tools || [];
 		vadMode = role.default_vad_mode ?? DEFAULT_VAD_MODE;
@@ -130,11 +136,11 @@
 				description: description || null,
 				system_prompt: systemPrompt,
 				llm_model: llmModel,
-				temperature,
 				vad_mode: vadMode,
 				silence_timeout_seconds: silenceTimeoutSeconds,
 				max_duration_seconds: maxDurationSeconds,
 				voice,
+				amplua,
 				language,
 				first_message_mode: sendFirstMessage
 					? FirstMessageMode.ASSISTANT_SPEAKS_FIRST
@@ -278,11 +284,11 @@
 			bind:description
 			bind:systemPrompt
 			bind:llmModel
-			bind:temperature
 			bind:vadMode
 			bind:silenceTimeoutSeconds
 			bind:maxDurationSeconds
 			bind:voice
+			bind:amplua
 			bind:sendFirstMessage
 			bind:firstMessage
 			bind:toolsJson

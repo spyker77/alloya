@@ -251,7 +251,6 @@ def build_assistant_config(role_type: str, role_def: dict) -> dict:
         "first_message_mode": role_def["default_first_message_mode"],
         "voice": role_def["default_voice"],
         "language": role_def["default_language"],
-        "temperature": role_def["default_temperature"],
         "vad_mode": role_def["default_vad_mode"],
         "silence_timeout_seconds": role_def["default_silence_timeout_seconds"],
         "max_duration_seconds": role_def["default_max_duration_seconds"],

@@ -54,7 +54,6 @@
 		DEFAULT_VAD_MODE,
 		DEFAULT_SILENCE_TIMEOUT_SECONDS,
 		DEFAULT_MAX_DURATION_SECONDS,
-		DEFAULT_TEMPERATURE,
 		DEFAULT_VOICE,
 		coerceVoice,
 		PERIOD_DAYS,
@@ -62,6 +61,12 @@
 		type LegacyChartPeriod,
 		type VoicemailActionType
 	} from '$lib/constants';
+	import {
+		DEFAULT_AMPLUA,
+		defaultAmpluaForVoice,
+		isAmpluaCompatible,
+		type YandexAmpluaType
+	} from '$lib/data/voice-amplua';
 	import {
 		formatCost,
 		formatCostMinor,
@@ -207,11 +212,11 @@
 	let description = $state('');
 	let systemPrompt = $state('');
 	let llmModel = $state('');
-	let temperature = $state(DEFAULT_TEMPERATURE);
 	let vadMode = $state(DEFAULT_VAD_MODE);
 	let silenceTimeoutSeconds = $state(DEFAULT_SILENCE_TIMEOUT_SECONDS);
 	let maxDurationSeconds = $state(DEFAULT_MAX_DURATION_SECONDS);
 	let voice = $state<Assistant['voice']>(DEFAULT_VOICE);
+	let amplua = $state<YandexAmpluaType>(DEFAULT_AMPLUA);
 	let language = $state<Assistant['language']>('ru');
 	let sendFirstMessage = $state(true);
 	let firstMessage = $state('');
@@ -253,11 +258,11 @@
 		description: string;
 		systemPrompt: string;
 		llmModel: string;
-		temperature: number;
 		vadMode: string;
 		silenceTimeoutSeconds: number;
 		maxDurationSeconds: number;
 		voice: string;
+		amplua: YandexAmpluaType;
 		language: string;
 		sendFirstMessage: boolean;
 		firstMessage: string;
@@ -287,11 +292,11 @@
 			description,
 			systemPrompt,
 			llmModel,
-			temperature,
 			vadMode,
 			silenceTimeoutSeconds,
 			maxDurationSeconds,
 			voice,
+			amplua,
 			language,
 			sendFirstMessage,
 			firstMessage,
@@ -368,11 +373,12 @@
 		description = assistantData.description || '';
 		systemPrompt = assistantData.system_prompt;
 		llmModel = assistantData.llm_model;
-		temperature = assistantData.temperature;
 		vadMode = assistantData.vad_mode ?? DEFAULT_VAD_MODE;
 		silenceTimeoutSeconds = assistantData.silence_timeout_seconds ?? DEFAULT_SILENCE_TIMEOUT_SECONDS;
 		maxDurationSeconds = assistantData.max_duration_seconds ?? DEFAULT_MAX_DURATION_SECONDS;
 		voice = coerceVoice(assistantData.voice);
+		// Legacy rows may hold an amplua incompatible with their current voice — fall back to default.
+		amplua = isAmpluaCompatible(voice, assistantData.amplua) ? assistantData.amplua : defaultAmpluaForVoice(voice);
 		language = assistantData.language;
 		sendFirstMessage = assistantData.first_message_mode === FirstMessageMode.ASSISTANT_SPEAKS_FIRST;
 		firstMessage = assistantData.first_message || '';
@@ -425,11 +431,11 @@
 				description: description || null,
 				system_prompt: systemPrompt,
 				llm_model: llmModel,
-				temperature,
 				vad_mode: vadMode,
 				silence_timeout_seconds: silenceTimeoutSeconds,
 				max_duration_seconds: maxDurationSeconds,
 				voice,
+				amplua,
 				language,
 				first_message_mode: sendFirstMessage
 					? FirstMessageMode.ASSISTANT_SPEAKS_FIRST
@@ -659,11 +665,11 @@
 					bind:description
 					bind:systemPrompt
 					bind:llmModel
-					bind:temperature
 					bind:vadMode
 					bind:silenceTimeoutSeconds
 					bind:maxDurationSeconds
 					bind:voice
+					bind:amplua
 					bind:sendFirstMessage
 					bind:firstMessage
 					bind:toolsJson

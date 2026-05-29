@@ -3,7 +3,14 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { tick, type Snippet } from 'svelte';
-	import { translateKey, voiceLabel } from '$lib/i18n/lookups-dashboard';
+	import { ampluaLabel, translateKey, voiceLabel } from '$lib/i18n/lookups-dashboard';
+	import {
+		compatibleAmpluaFor,
+		defaultAmpluaForVoice,
+		isAmpluaCompatible,
+		DEFAULT_AMPLUA,
+		type YandexAmpluaType
+	} from '$lib/data/voice-amplua';
 	import { listConnections, listDocuments, listProviders, listSources } from '$lib/api/generated';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
@@ -29,7 +36,6 @@
 	import {
 		VOICES,
 		DEFAULT_MODEL,
-		DEFAULT_TEMPERATURE,
 		DEFAULT_VAD_MODE,
 		DEFAULT_SILENCE_TIMEOUT_SECONDS,
 		DEFAULT_MAX_DURATION_SECONDS,
@@ -45,11 +51,11 @@
 		description = $bindable(''),
 		systemPrompt = $bindable(''),
 		llmModel = $bindable(DEFAULT_MODEL),
-		temperature = $bindable(DEFAULT_TEMPERATURE),
 		vadMode = $bindable(DEFAULT_VAD_MODE),
 		silenceTimeoutSeconds = $bindable(DEFAULT_SILENCE_TIMEOUT_SECONDS),
 		maxDurationSeconds = $bindable(DEFAULT_MAX_DURATION_SECONDS),
 		voice = $bindable(DEFAULT_VOICE),
+		amplua = $bindable<YandexAmpluaType>(DEFAULT_AMPLUA),
 		sendFirstMessage = $bindable(true),
 		firstMessage = $bindable(''),
 		toolsJson = $bindable(''),
@@ -77,11 +83,11 @@
 		description: string;
 		systemPrompt: string;
 		llmModel: string;
-		temperature: number;
 		vadMode: string;
 		silenceTimeoutSeconds: number;
 		maxDurationSeconds: number;
 		voice: string;
+		amplua: YandexAmpluaType;
 		sendFirstMessage: boolean;
 		firstMessage: string;
 		toolsJson: string;
@@ -298,13 +304,12 @@
 		<div class="flex flex-1 flex-col space-y-1.5">
 			<CardTitle>{m.assistants_form_basicinfo()}</CardTitle>
 			<CardDescription>
-				{m.assistants_form_basicinfodesc()}{#if hiredAtLabel}
-					<span class="opacity-60" aria-hidden="true"> · </span>{hiredAtLabel}{/if}
+				{hiredAtLabel ?? m.assistants_form_basicinfodesc()}
 			</CardDescription>
 		</div>
 	</CardHeader>
 	<CardContent class="space-y-4">
-		<div class="grid gap-4 md:grid-cols-2">
+		<div class="grid gap-4 md:grid-cols-3">
 			<div class="space-y-2">
 				<Label for="name">{m.assistants_form_name()} *</Label>
 				<Input
@@ -327,8 +332,26 @@
 				<Label for="voice">{m.assistants_form_voice()}</Label>
 				<Select
 					id="voice"
-					bind:value={voice}
+					value={voice}
 					options={VOICES.map((v) => ({ value: v, label: voiceLabel(v) }))}
+					{disabled}
+					onchange={(next) => {
+						voice = next as typeof voice;
+						if (!isAmpluaCompatible(voice, amplua)) {
+							amplua = defaultAmpluaForVoice(voice);
+						}
+					}}
+				/>
+			</div>
+			<div class="space-y-2">
+				<Label for="amplua">{m.assistants_form_amplua()}</Label>
+				<Select
+					id="amplua"
+					value={amplua}
+					onchange={(next) => {
+						amplua = next as YandexAmpluaType;
+					}}
+					options={compatibleAmpluaFor(voice).map((a) => ({ value: a, label: ampluaLabel(a) }))}
 					{disabled}
 				/>
 			</div>
@@ -341,17 +364,6 @@
 				bind:value={description}
 				{disabled}
 			/>
-		</div>
-		<div class="space-y-2">
-			<Label for="temperature">{m.assistants_form_temperature()}</Label>
-			<Slider id="temperature" min={0} max={1} step={0.1} bind:value={temperature} {disabled} />
-			<div class="text-muted-foreground flex justify-between text-xs">
-				<span class={temperature <= 0.3 ? 'text-primary' : ''}>{m.assistants_form_temperatureprecise()}</span>
-				<span class={temperature > 0.3 && temperature < 0.7 ? 'text-primary' : ''}
-					>{m.assistants_form_temperaturebalanced()}</span
-				>
-				<span class={temperature >= 0.7 ? 'text-primary' : ''}>{m.assistants_form_temperaturecreative()}</span>
-			</div>
 		</div>
 	</CardContent>
 </Card>

@@ -97,8 +97,8 @@ class JudgeConfig:
 
 
 CONFIGS = [
-    JudgeConfig("opus-3calls", "anthropic/claude-opus-4.7", reasoning=False, consolidated=False),
-    JudgeConfig("opus-1call", "anthropic/claude-opus-4.7", reasoning=False, consolidated=True),
+    JudgeConfig("opus-3calls", "anthropic/claude-opus-4.8", reasoning=False, consolidated=False),
+    JudgeConfig("opus-1call", "anthropic/claude-opus-4.8", reasoning=False, consolidated=True),
     JudgeConfig("ds-reason-3calls", "deepseek/deepseek-v4-pro", reasoning=True, consolidated=False),
     JudgeConfig("ds-reason-1call", "deepseek/deepseek-v4-pro", reasoning=True, consolidated=True),
     JudgeConfig("ds-noreason-3calls", "deepseek/deepseek-v4-pro", reasoning=False, consolidated=False),
@@ -142,7 +142,6 @@ def _build_kwargs(model: str, messages: list[dict], reasoning: bool, response_fo
     kwargs: dict = {
         "model": model,
         "messages": messages,
-        "temperature": 0,
         "extra_headers": OPENROUTER_HEADERS,
     }
     if response_format is not None:

@@ -96,6 +96,8 @@ async def rent_phone_number(
     """
     try:
         phone = await phone_service.rent_phone_number(data, ws.workspace_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except PermissionError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except InsufficientBalanceError as e:

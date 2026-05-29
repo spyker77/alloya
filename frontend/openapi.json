@@ -7543,14 +7543,13 @@
             ],
             "title": "Voice"
           },
+          "amplua": {
+            "$ref": "#/components/schemas/YandexAmpluaEnum",
+            "default": "neutral"
+          },
           "llm_model": {
             "type": "string",
             "title": "Llm Model"
-          },
-          "temperature": {
-            "type": "number",
-            "title": "Temperature",
-            "default": 0.8
           },
           "vad_mode": {
             "$ref": "#/components/schemas/VadModeEnum",
@@ -7747,18 +7746,15 @@
             "title": "Voice",
             "description": "Voice for the realtime model"
           },
+          "amplua": {
+            "$ref": "#/components/schemas/YandexAmpluaEnum",
+            "description": "Yandex voice persona (амплуа); must be compatible with the selected voice.",
+            "default": "neutral"
+          },
           "llm_model": {
             "type": "string",
             "title": "Llm Model",
             "description": "Realtime model identifier from the model registry"
-          },
-          "temperature": {
-            "type": "number",
-            "maximum": 1.0,
-            "minimum": 0.0,
-            "title": "Temperature",
-            "description": "AI creativity (0=focused, 1=creative)",
-            "default": 0.8
           },
           "vad_mode": {
             "$ref": "#/components/schemas/VadModeEnum",
@@ -8138,13 +8134,12 @@
             ],
             "title": "Voice"
           },
+          "amplua": {
+            "$ref": "#/components/schemas/YandexAmpluaEnum"
+          },
           "llm_model": {
             "type": "string",
             "title": "Llm Model"
-          },
-          "temperature": {
-            "type": "number",
-            "title": "Temperature"
           },
           "vad_mode": {
             "$ref": "#/components/schemas/VadModeEnum"
@@ -8319,8 +8314,8 @@
           "system_prompt",
           "language",
           "voice",
+          "amplua",
           "llm_model",
-          "temperature",
           "vad_mode",
           "silence_timeout_seconds",
           "max_duration_seconds",
@@ -8411,6 +8406,16 @@
             ],
             "title": "Voice"
           },
+          "amplua": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YandexAmpluaEnum"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "llm_model": {
             "anyOf": [
               {
@@ -8421,19 +8426,6 @@
               }
             ],
             "title": "Llm Model"
-          },
-          "temperature": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 1.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Temperature"
           },
           "vad_mode": {
             "anyOf": [
@@ -13346,12 +13338,11 @@
             ],
             "title": "Default Voice"
           },
+          "default_amplua": {
+            "$ref": "#/components/schemas/YandexAmpluaEnum"
+          },
           "default_language": {
             "$ref": "#/components/schemas/LanguageEnum"
-          },
-          "default_temperature": {
-            "type": "number",
-            "title": "Default Temperature"
           },
           "default_enabled_builtin_tools": {
             "items": {
@@ -13402,8 +13393,8 @@
           "default_first_message",
           "default_first_message_mode",
           "default_voice",
+          "default_amplua",
           "default_language",
-          "default_temperature",
           "default_enabled_builtin_tools",
           "default_vad_mode",
           "default_silence_timeout_seconds",
@@ -14989,6 +14980,18 @@
         ],
         "title": "WorkspaceUpdateRequest"
       },
+      "YandexAmpluaEnum": {
+        "type": "string",
+        "enum": [
+          "neutral",
+          "good",
+          "friendly",
+          "strict",
+          "evil",
+          "whisper"
+        ],
+        "title": "YandexAmpluaEnum"
+      },
       "YandexVoiceEnum": {
         "type": "string",
         "enum": [
@@ -15000,7 +15003,6 @@
           "lera",
           "masha",
           "omazh",
-          "filipp",
           "ermil",
           "zahar",
           "alexander",

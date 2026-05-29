@@ -12,14 +12,19 @@ import websockets
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
-from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL, ModelProviderEnum
+from src.ai.models import ModelProviderEnum
 from src.ai.tool_definitions import END_CALL
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import build_ws_connection_params, get_provider, send_tool_response
-from src.handlers.call_helpers.session import build_gemini_setup
+from src.handlers.call_helpers.session import (
+    BROWSER_AUDIO_FORMAT,
+    build_gemini_setup,
+    build_openai_session_update,
+    build_yandex_session_update,
+)
 from src.handlers.call_helpers.state import TokenUsage
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.schemas.call import AssistantConfig
@@ -149,47 +154,25 @@ class WebCallHandler:
         )
 
     async def _build_openai_session_update(self, config, voice: str, turn_detection) -> dict:
-        return {
-            "type": "session.update",
-            "session": {
-                "type": "realtime",
-                "model": config.llm_model,
-                "output_modalities": ["audio"],
-                "audio": {
-                    "input": {
-                        "format": {"type": "audio/pcm", "rate": 24000},
-                        "turn_detection": turn_detection,
-                        "transcription": {"model": DEFAULT_TRANSCRIPTION_MODEL},
-                    },
-                    "output": {
-                        "format": {"type": "audio/pcm", "rate": 24000},
-                        "voice": voice,
-                    },
-                },
-                "instructions": self.system_message,
-                "tools": await self.dispatcher.build_tools("realtime"),
-            },
-        }
+        tools = await self.dispatcher.build_tools("realtime")
+        return build_openai_session_update(
+            model=config.llm_model,
+            voice=voice,
+            system_message=self.system_message,
+            tools=tools,
+            turn_detection=turn_detection,
+            audio_format=BROWSER_AUDIO_FORMAT,
+        )
 
     async def _build_yandex_session_update(self, config, voice: str, turn_detection) -> dict:
-        return {
-            "type": "session.update",
-            "session": {
-                "output_modalities": ["audio"],
-                "audio": {
-                    "input": {
-                        "format": {"type": "audio/pcm", "rate": 24000},
-                        "turn_detection": turn_detection,
-                    },
-                    "output": {
-                        "format": {"type": "audio/pcm", "rate": 24000},
-                        "voice": voice,
-                    },
-                },
-                "instructions": self.system_message,
-                "tools": await self.dispatcher.build_tools("realtime"),
-            },
-        }
+        tools = await self.dispatcher.build_tools("realtime")
+        return build_yandex_session_update(
+            voice=voice,
+            amplua=config.amplua,
+            system_message=self.system_message,
+            tools=tools,
+            turn_detection=turn_detection,
+        )
 
     async def _send_greeting(self, ws, message: str) -> None:
         logger.info(f"Web call {self.session_id} - Sending greeting: {message[:50]}...")

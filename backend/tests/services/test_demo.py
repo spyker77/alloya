@@ -95,15 +95,15 @@ def test_get_demo_context_addendum_returns_none_for_unknown_slug():
 @pytest.mark.parametrize(
     "slug",
     [
-        "kliniki",
-        "masterskie",
-        "nedvizhimost",
-        "oteli",
-        "strakhovanie",
-        "nalogovye",
-        "roznitsa",
-        "avtosalony",
-        "energetika",
+        "beauty",
+        "clinics",
+        "auto-dealers",
+        "auto-repair",
+        "hotels",
+        "restaurants",
+        "education",
+        "real-estate",
+        "ecommerce",
     ],
 )
 def test_get_demo_context_addendum_returns_content_for_known_slugs(slug):

@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
-from src.enums.assistant import AgentRoleEnum
+from src.enums.assistant import AgentRoleEnum, YandexVoiceEnum, default_amplua_for_voice
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
@@ -147,8 +147,8 @@ def _build_role_based_assistant(
         "system_prompt": config.default_prompt,
         "llm_model": llm_model,
         "voice": voice or config.default_voice.value,
+        "amplua": default_amplua_for_voice(YandexVoiceEnum(voice or config.default_voice.value)),
         "language": language,
-        "temperature": config.default_temperature,
         "vad_mode": config.default_vad_mode,
         "silence_timeout_seconds": config.default_silence_timeout_seconds,
         "max_duration_seconds": config.default_max_duration_seconds,
@@ -198,7 +198,7 @@ MOCK_ASSISTANTS = [
         description="Холодные звонки и отработка заявок с сайта",
         language=LanguageEnum.RU,
         llm_model=DEFAULT_REALTIME_MODEL,
-        voice="filipp",  # м
+        voice="zahar",  # м
     ),
     # Удовлетворённость — опросы NPS и обратной связи
     _build_role_based_assistant(
@@ -605,8 +605,8 @@ async def seed_assistants(session, workspace_id: str):
                 system_prompt=config.default_prompt,
                 llm_model=random.choice(models),
                 voice=voice_override or config.default_voice.value,
+                amplua=default_amplua_for_voice(YandexVoiceEnum(voice_override or config.default_voice.value)),
                 language=lang,
-                temperature=config.default_temperature,
                 vad_mode=config.default_vad_mode,
                 silence_timeout_seconds=config.default_silence_timeout_seconds,
                 max_duration_seconds=config.default_max_duration_seconds,
@@ -640,7 +640,6 @@ def build_assistant_config(assistant: Assistant) -> dict:
         language=assistant.language,
         voice=assistant.voice,
         llm_model=assistant.llm_model,
-        temperature=assistant.temperature,
         vad_mode=assistant.vad_mode,
         silence_timeout_seconds=assistant.silence_timeout_seconds,
         max_duration_seconds=assistant.max_duration_seconds,
