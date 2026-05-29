@@ -20,7 +20,7 @@ ASSISTANT_CONFIG = {
     "system_prompt": """You are a test assistant for verifying outbound calls work correctly.
     Have a very brief conversation (2-3 exchanges maximum), then politely say goodbye and use the end_call tool to end the call.
     Be friendly but concise. After the second or third exchange, always hang up.""",
-    "llm_model": "gpt-realtime-1.5",
+    "llm_model": "gpt-realtime-2",
     "voice": "alloy",
     "language": "en",
     "vad_mode": "medium",
@@ -35,7 +35,7 @@ ASSISTANT_CONFIG = {
 
 # Preset configurations for quick provider switching.
 PROVIDER_PRESETS = {
-    "openai": {"llm_model": "gpt-realtime-1.5", "voice": "alloy", "language": "en"},
+    "openai": {"llm_model": "gpt-realtime-2", "voice": "alloy", "language": "en"},
     "yandex": {"llm_model": "speech-realtime-260528", "voice": "dasha", "language": "ru"},
 }
 

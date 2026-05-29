@@ -18,7 +18,7 @@ ASSISTANT_NAME = "Incoming Call Test"
 ASSISTANT_CONFIG = {
     "description": "Test assistant for incoming call testing",
     "system_prompt": "You are a helpful assistant. Greet the caller and have a brief conversation.",
-    "llm_model": "gpt-realtime-1.5",
+    "llm_model": "gpt-realtime-2",
     "voice": "alloy",
     "language": "en",
     "vad_mode": "medium",

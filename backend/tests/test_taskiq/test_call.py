@@ -83,7 +83,7 @@ async def test_process_call_task_with_voicemail_detection(db_session, test_user,
     assistant_config = {
         "workspace_id": str(test_user.workspace_id),
         "name": "Test Assistant",
-        "llm_model": "gpt-realtime-1.5",
+        "llm_model": "gpt-realtime-2",
         "system_prompt": "You are helpful.",
         "raw_system_prompt": "You are helpful.",
         "language": "en",

@@ -32,7 +32,7 @@ RECEIVER_CONFIG = {
         "After each phrase, respond with just 'Дальше' (next). "
         "When the caller says they are done or says goodbye, say 'До свидания' and end the call."
     ),
-    "llm_model": "gpt-realtime-1.5",
+    "llm_model": "gpt-realtime-2",
     "voice": "shimmer",
     "language": "ru",
     "vad_mode": "medium",
@@ -75,7 +75,7 @@ def _build_speaker_config(phrases: list[dict]) -> dict:
     return {
         "description": "Audio collection speaker — reads test phrases",
         "system_prompt": _build_speaker_prompt(phrases),
-        "llm_model": "gpt-realtime-1.5",
+        "llm_model": "gpt-realtime-2",
         "voice": "echo",
         "language": lang,
         "vad_mode": "medium",

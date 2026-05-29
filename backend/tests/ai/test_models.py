@@ -86,7 +86,7 @@ def test_yandex_realtime_bills_text_tokens_and_audio_seconds():
     "model,unbilled_unit",
     [
         ("speech-realtime-260528", Unit.OUTPUT_AUDIO_TOKEN),  # Yandex bills audio per second, not per token
-        ("gpt-realtime-1.5", Unit.OUTPUT_AUDIO_SECOND),  # OpenAI bills audio per token, not per second
+        ("gpt-realtime-2", Unit.OUTPUT_AUDIO_SECOND),  # OpenAI bills audio per token, not per second
     ],
 )
 def test_realtime_model_ignores_unbilled_audio_unit(model, unbilled_unit):

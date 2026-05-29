@@ -2,12 +2,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
+import pytest
+from openai import APITimeoutError
 from sqlalchemy import select
 
 from src.ai.tool_definitions import END_CALL
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import LanguageEnum
-from src.handlers.chat_playground import ChatPlaygroundHandler
+from src.handlers.chat_playground import MAX_TURN_RETRIES, ChatPlaygroundHandler
 from src.models.cost_event import CostEvent
 from src.schemas.playground import ChatMessage
 
@@ -48,7 +51,10 @@ class _FakeStream:
     async def __anext__(self):
         if not self._events:
             raise StopAsyncIteration
-        return self._events.pop(0)
+        event = self._events.pop(0)
+        if isinstance(event, Exception):
+            raise event  # an Exception event simulates a mid-stream failure
+        return event
 
 
 def _stream(*events) -> _FakeStream:
@@ -75,11 +81,15 @@ def _messages_by_role(handler, role: str) -> list[ChatMessage]:
 
 
 def _mock_client_streams(handler, streams: list) -> AsyncMock:
-    # Each invocation of responses.create returns the next stream in `streams`.
+    # Each responses.create call yields the next item; an Exception item is raised
+    # (simulates a transient API failure before any output streams).
     iter_streams = iter(streams)
 
     async def _create(**_kwargs):
-        return next(iter_streams)
+        item = next(iter_streams)
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     handler.client = AsyncMock()
     handler.client.responses.create = AsyncMock(side_effect=_create)
@@ -243,6 +253,68 @@ async def test_generate_response_emits_error_on_stream_failure(playground_handle
     await playground_handler._generate_response()
 
     assert any(m["type"] == "error" for m in _sent_messages(mock_websocket))
+
+
+async def test_generate_response_retries_transient_error_then_recovers(playground_handler, mock_websocket, monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr("src.handlers.chat_playground.asyncio.sleep", sleep)
+    playground_handler.state.messages.append(ChatMessage(role="user", content="Hi"))
+    create = _mock_client_streams(
+        playground_handler,
+        [APITimeoutError(request=httpx.Request("POST", "http://test")), _stream(_text_delta("Готово"))],
+    )
+
+    await playground_handler._generate_response()
+
+    sent = _sent_messages(mock_websocket)
+    done = next(m for m in sent if m["type"] == "response.done")
+    assert done["content"] == "Готово"
+    assert all(m["type"] != "error" for m in sent)
+    assert create.await_count == 2  # first attempt raised, second succeeded
+    sleep.assert_awaited_once()
+
+
+async def test_generate_response_transient_error_to_exhaustion_then_errors(
+    playground_handler,
+    mock_websocket,
+    monkeypatch,
+):
+    sleep = AsyncMock()
+    monkeypatch.setattr("src.handlers.chat_playground.asyncio.sleep", sleep)
+    playground_handler.state.messages.append(ChatMessage(role="user", content="Hi"))
+    create = _mock_client_streams(
+        playground_handler,
+        [APITimeoutError(request=httpx.Request("POST", "http://test")) for _ in range(MAX_TURN_RETRIES + 1)],
+    )
+
+    await playground_handler._generate_response()
+
+    assert any(m["type"] == "error" for m in _sent_messages(mock_websocket))
+    assert create.await_count == MAX_TURN_RETRIES + 1
+    assert sleep.await_count == MAX_TURN_RETRIES  # backoff only between the guarded attempts
+
+
+@pytest.mark.parametrize(
+    "make_streams",
+    [
+        # Retryable error, but output already streamed — retrying would double-emit.
+        lambda: [_FakeStream([_text_delta("Привет"), APITimeoutError(request=httpx.Request("POST", "http://test"))])],
+        # Non-retryable error from the start.
+        lambda: [ValueError("not transient")],
+    ],
+    ids=["after_partial_stream", "non_retryable"],
+)
+async def test_generate_response_does_not_retry(make_streams, playground_handler, mock_websocket, monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr("src.handlers.chat_playground.asyncio.sleep", sleep)
+    playground_handler.state.messages.append(ChatMessage(role="user", content="Hi"))
+    create = _mock_client_streams(playground_handler, make_streams())
+
+    await playground_handler._generate_response()
+
+    assert any(m["type"] == "error" for m in _sent_messages(mock_websocket))
+    assert create.await_count == 1
+    sleep.assert_not_awaited()
 
 
 async def test_handle_user_message_adds_message_and_triggers_response(playground_handler, mock_websocket):

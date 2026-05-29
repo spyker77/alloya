@@ -23,7 +23,7 @@ ASSISTANT_CONFIG = {
         "'This is a test call. Goodbye!' and then end the call. "
         "Do not wait for any response — just say goodbye and hang up."
     ),
-    "llm_model": "gpt-realtime-1.5",
+    "llm_model": "gpt-realtime-2",
     "voice": "alloy",
     "language": "en",
     "vad_mode": "medium",

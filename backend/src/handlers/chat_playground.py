@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -7,6 +8,7 @@ from uuid import UUID, uuid4
 import orjson
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
+from openai import APIConnectionError, APITimeoutError, InternalServerError
 
 from src.ai.models import get_chat_model
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
@@ -25,6 +27,13 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 5
+
+# Yandex SDK runs with max_retries=0 (latency cap), so a single transient blip would otherwise
+# surface as a user-facing "Failed to generate response". Retry the turn at the app level for
+# clearly-transient errors — but only before any output has streamed, to avoid double-emitting.
+MAX_TURN_RETRIES = 2
+RETRY_BASE_DELAY = 0.5
+RETRYABLE_ERRORS = (APITimeoutError, APIConnectionError, InternalServerError)
 
 
 @dataclass
@@ -62,6 +71,7 @@ class ChatPlaygroundHandler:
             )
         )
         self._system_instructions: str = ""
+        self._streamed_this_turn = False
 
     async def handle_session(self) -> None:
         logger.info(f"Starting chat session {self.session_id}")
@@ -127,7 +137,7 @@ class ChatPlaygroundHandler:
             conv_input = self._build_responses_input()
 
             for _round in range(MAX_TOOL_ROUNDS):
-                assistant_text, function_calls = await self._stream_one_turn(conv_input, tools=tools or None)
+                assistant_text, function_calls = await self._stream_turn_with_retry(conv_input, tools=tools or None)
 
                 if function_calls:
                     for fc in function_calls:
@@ -156,7 +166,7 @@ class ChatPlaygroundHandler:
                 f"Chat {self.session_id} - Reached max tool rounds ({MAX_TOOL_ROUNDS}), "
                 "generating final response without tools"
             )
-            assistant_text, _ = await self._stream_one_turn(conv_input, tools=None)
+            assistant_text, _ = await self._stream_turn_with_retry(conv_input, tools=None)
             if assistant_text:
                 self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
             await self.send_to_browser({"type": "response.done", "content": assistant_text})
@@ -165,7 +175,24 @@ class ChatPlaygroundHandler:
             logger.exception(f"Error generating response for chat {self.session_id}")
             await self.send_to_browser({"type": "error", "message": "Failed to generate response. Please try again."})
 
-    async def _stream_one_turn(self, conv_input: list[dict], *, tools: list[dict] | None) -> tuple[str, list[Any]]:
+    async def _stream_turn_with_retry(self, conv_input: list[dict], tools: list[dict] | None) -> tuple[str, list[Any]]:
+        for attempt in range(MAX_TURN_RETRIES):
+            self._streamed_this_turn = False
+            try:
+                return await self._stream_one_turn(conv_input, tools=tools)
+            except RETRYABLE_ERRORS as e:
+                if self._streamed_this_turn:
+                    raise
+                delay = RETRY_BASE_DELAY * (2**attempt)
+                logger.warning(
+                    f"Chat {self.session_id} - transient API error ({type(e).__name__}), "
+                    f"retry {attempt + 1}/{MAX_TURN_RETRIES} in {delay:.1f}s"
+                )
+                await asyncio.sleep(delay)
+        self._streamed_this_turn = False
+        return await self._stream_one_turn(conv_input, tools=tools)
+
+    async def _stream_one_turn(self, conv_input: list[dict], tools: list[dict] | None) -> tuple[str, list[Any]]:
         kwargs: dict[str, Any] = {
             "model": self.model_uri,
             "instructions": self._system_instructions,
@@ -187,6 +214,7 @@ class ChatPlaygroundHandler:
                 if not announced_start:
                     await self.send_to_browser({"type": "response.start"})
                     announced_start = True
+                    self._streamed_this_turn = True
                 delta = getattr(event, "delta", "") or ""
                 if delta:
                     text_buffer += delta

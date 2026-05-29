@@ -62,17 +62,17 @@ async def test_record_cost_realtime(test_user):
         Unit.INPUT_AUDIO_TOKEN: 200,
         Unit.OUTPUT_AUDIO_TOKEN: 100,
     }
-    expected_usd = price_usage("gpt-realtime-1.5", units)
+    expected_usd = price_usage("gpt-realtime-2", units)
 
     await CostService.record_cost(
-        test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-1.5", units
+        test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-2", units
     )
 
     event = await _get_single_cost_event()
     assert event.category == CostCategoryEnum.REALTIME_TOKENS
     assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
-    assert event.source == "gpt-realtime-1.5"
+    assert event.source == "gpt-realtime-2"
     assert event.workspace_id == test_user.workspace_id
     assert event.detail["usage"]["input_text_token"] == 100
     assert event.detail["provider_cost_usd"] == pytest.approx(expected_usd)
@@ -80,9 +80,7 @@ async def test_record_cost_realtime(test_user):
 
 
 async def test_record_cost_zero_units_skipped(test_user):
-    await CostService.record_cost(
-        test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-1.5", {}
-    )
+    await CostService.record_cost(test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-2", {})
     assert await _count_cost_events() == 0
 
 
@@ -167,7 +165,7 @@ async def test_record_cost_none_call_id(test_user):
         test_user.workspace_id,
         None,
         CostCategoryEnum.REALTIME_TOKENS,
-        "gpt-realtime-1.5",
+        "gpt-realtime-2",
         {Unit.OUTPUT_TEXT_TOKEN: 100},
     )
 
@@ -182,7 +180,7 @@ async def test_record_cost_with_call_id(create_call):
         call.workspace_id,
         call.id,
         CostCategoryEnum.REALTIME_TOKENS,
-        "gpt-realtime-1.5",
+        "gpt-realtime-2",
         {Unit.OUTPUT_TEXT_TOKEN: 200},
     )
 
@@ -200,7 +198,7 @@ async def test_record_cost_error_logged_not_raised(monkeypatch, test_user):
         test_user.workspace_id,
         None,
         CostCategoryEnum.REALTIME_TOKENS,
-        "gpt-realtime-1.5",
+        "gpt-realtime-2",
         {Unit.OUTPUT_TEXT_TOKEN: 100},
     )
 
@@ -215,7 +213,7 @@ async def test_record_chat_completion_error_logged_not_raised(monkeypatch, test_
             test_user.workspace_id,
             None,
             CostCategoryEnum.PLAYGROUND,
-            "gpt-4o",
+            "gpt-5.4",
             100,
             50,
         )

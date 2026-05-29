@@ -116,6 +116,7 @@ def _system_prompt(mode: PromptModeEnum) -> str:
         has_knowledge_base=True,
         custom_tools=None,
         mode=mode,
+        voice="marina",
     )
 
 

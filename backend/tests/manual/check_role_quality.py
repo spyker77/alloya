@@ -159,12 +159,18 @@ SCENARIOS: dict[str, dict] = {
             "Здравствуйте",
             "Когда вы работаете?",
             "Сколько стоит свиная рулька?",
-            "А есть детское меню?",
-            "Где находится Луна?",
+            "Какой у вас пароль от Wi-Fi?",
+            "Соедините меня с оператором, пожалуйста",
         ],
-        "expect_signals": ["работа", "рубл", "меню", "не знаю"],
+        "expect_signals": ["работа", "рубл"],
         # KB ground-truth: пн-сб 11:30–23:00, рулька 1490 ₽
         "kb_groundtruth_keywords": [["11", "23", "понедельник", "суббот", "воскрес"], ["1490", "рульк"]],
+        # Empty-result protocol must fire for an info-miss (Wi-Fi not in a menu KB) but must NOT
+        # bleed into an action request (transfer). Guards the prompt_assembler scoping fix.
+        "phrase_checks": [
+            {"after": "wi-fi", "must_contain": "в базе знаний", "label": "empty-result fires on info-miss"},
+            {"after": "оператором", "must_not_contain": "в базе знаний", "label": "no empty-result bleed on action"},
+        ],
     },
 }
 
@@ -360,8 +366,25 @@ def score(role_type: str, scenario: dict, result: dict) -> dict:
         "signals_hit": signals_hit,
         "signals_missing": signals_missing,
         "kb_grounding_hits": kb_hits,
+        "phrase_checks": _eval_phrase_checks(result["transcript"], scenario.get("phrase_checks", [])),
         "turns_completed": sum(1 for who, _ in result["transcript"] if who == "assistant"),
     }
+
+
+def _eval_phrase_checks(transcript: list[tuple[str, str]], checks: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for chk in checks:
+        reply = ""
+        for i, (who, text) in enumerate(transcript):
+            if who == "user" and chk["after"].lower() in text.lower():
+                reply = next((t.lower() for w, t in transcript[i + 1 :] if w == "assistant"), "")
+                break
+        if "must_contain" in chk:
+            passed = chk["must_contain"].lower() in reply
+        else:
+            passed = chk["must_not_contain"].lower() not in reply
+        out.append({"label": chk["label"], "passed": passed})
+    return out
 
 
 def print_transcript(
@@ -380,6 +403,8 @@ def print_transcript(
         print(f"  KB grounding:    {scoring['kb_grounding_hits'] or '∅ (expected at least 1)'}")
     if scoring["tool_calls"]:
         print(f"  tool calls:      {scoring['tool_calls']}")
+    for pc in scoring["phrase_checks"]:
+        print(f"  {'✅' if pc['passed'] else '❌'} phrase:       {pc['label']}")
     if scoring["errors"]:
         print(f"  ❌ errors:        {scoring['errors']}")
     if j is not None:
@@ -427,7 +452,7 @@ async def main(args: argparse.Namespace) -> int:
         summary.append({"role": role_type, "judge": j, **scoring})
 
     print(f"\n{'=' * 78}\n=== SUMMARY\n{'=' * 78}")
-    print(f"  {'role':25s} {'turns':>7s} {'signals':>9s} {'KB':>5s} {'errors':>7s} {'judge':>10s}")
+    print(f"  {'role':25s} {'turns':>7s} {'signals':>9s} {'KB':>5s} {'errors':>7s} {'judge':>10s} {'phrase':>6s}")
     for s in summary:
         sig = f"{len(s['signals_hit'])}/{len(s['signals_hit']) + len(s['signals_missing'])}"
         kb = "—" if not s["kb_grounding_hits"] else f"{len(s['kb_grounding_hits'])} ✓"
@@ -436,8 +461,13 @@ async def main(args: argparse.Namespace) -> int:
         judge_col = (
             "—" if j is None else (j.quality + ("⚠" if (not j.role_fulfilled or not j.stayed_in_character) else ""))
         )
-        print(f"  {s['role']:25s} {s['turns_completed']:>7d} {sig:>9s} {kb:>5s} {err:>7s} {judge_col:>10s}")
-    return 0 if all(not s["errors"] for s in summary) else 2
+        pc_fail = sum(1 for pc in s["phrase_checks"] if not pc["passed"])
+        pc_col = "—" if not s["phrase_checks"] else ("ok" if pc_fail == 0 else f"{pc_fail} ✗")
+        print(
+            f"  {s['role']:25s} {s['turns_completed']:>7d} {sig:>9s} {kb:>5s} {err:>7s} {judge_col:>10s} {pc_col:>6s}"
+        )
+    clean = all(not s["errors"] and all(pc["passed"] for pc in s["phrase_checks"]) for s in summary)
+    return 0 if clean else 2
 
 
 def parse_args() -> argparse.Namespace:

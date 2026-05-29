@@ -25,7 +25,7 @@ from _helper import (
 
 API_BASE_URL = "http://localhost:8000"
 ASSISTANT_NAME_PREFIX = "Latency Bench"
-DEFAULT_MODELS = ["gpt-realtime-1.5"]
+DEFAULT_MODELS = ["gpt-realtime-2"]
 DEFAULT_ROUNDS = 10
 
 # Competitor benchmark thresholds (milliseconds).

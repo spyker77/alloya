@@ -13,7 +13,7 @@ class Unit(StrEnum):
     INPUT_AUDIO_TOKEN = "input_audio_token"
     CACHED_INPUT_AUDIO_TOKEN = "cached_input_audio_token"
     OUTPUT_AUDIO_TOKEN = "output_audio_token"
-    INPUT_AUDIO_SECOND = "input_audio_second"  # Yandex realtime bills audio per second, not per token
+    INPUT_AUDIO_SECOND = "input_audio_second"
     OUTPUT_AUDIO_SECOND = "output_audio_second"
 
 
@@ -25,8 +25,9 @@ class ModelSpec:
     rpm: int
     rates: dict[Unit, float] = field(default_factory=dict)
     voices: tuple[str, ...] = ()
-    # True → frontend shows warning badge; new assistants reject it; existing keep working until migration.
-    deprecated: bool = False
+    deprecated: bool = (
+        False  # frontend shows warning badge (new assistants reject it, existing keep working until migration)
+    )
 
     @property
     def input_per_m(self) -> float:
@@ -38,15 +39,15 @@ class ModelSpec:
 
 
 MODEL_REGISTRY: dict[str, ModelSpec] = {
-    "gpt-realtime-1.5": ModelSpec(
-        id="gpt-realtime-1.5",
-        display_name="GPT Realtime 1.5",
+    "gpt-realtime-2": ModelSpec(
+        id="gpt-realtime-2",
+        display_name="GPT Realtime 2",
         provider=ModelProviderEnum.OPENAI,
         rpm=200,
         rates={
             Unit.INPUT_TEXT_TOKEN: 4.0 / PER_M,
             Unit.CACHED_INPUT_TEXT_TOKEN: 0.40 / PER_M,
-            Unit.OUTPUT_TEXT_TOKEN: 16.0 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 24.0 / PER_M,
             Unit.INPUT_AUDIO_TOKEN: 32.0 / PER_M,
             Unit.CACHED_INPUT_AUDIO_TOKEN: 0.40 / PER_M,
             Unit.OUTPUT_AUDIO_TOKEN: 64.0 / PER_M,
@@ -66,13 +67,6 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
             Unit.OUTPUT_AUDIO_SECOND: 0.0001663934,
         },
         voices=tuple(YandexVoiceEnum),
-    ),
-    "gpt-4o": ModelSpec(
-        id="gpt-4o",
-        display_name="GPT-4o",
-        provider=ModelProviderEnum.OPENAI,
-        rpm=500,
-        rates={Unit.INPUT_TEXT_TOKEN: 2.50 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 10.0 / PER_M},
     ),
     "gpt-5.4": ModelSpec(
         id="gpt-5.4",
@@ -96,7 +90,7 @@ DEFAULT_REALTIME_MODEL = "speech-realtime-260528"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
-    "gpt-realtime-1.5": "gpt-4o",
+    "gpt-realtime-2": "gpt-5.4",
     "speech-realtime-260528": "yandexgpt-5.1",
 }
 

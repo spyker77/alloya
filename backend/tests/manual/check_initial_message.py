@@ -44,7 +44,7 @@ SCENARIOS: list[Scenario] = [
             "system_prompt": (
                 "You are a test assistant. Greet the caller. When they say goodbye, immediately call the end_call tool."
             ),
-            "llm_model": "gpt-realtime-1.5",
+            "llm_model": "gpt-realtime-2",
             "voice": "alloy",
             "language": "ru",
             "vad_mode": "medium",
@@ -72,7 +72,7 @@ SCENARIOS: list[Scenario] = [
                 "the recording consent. Then wait for the caller to speak. "
                 "When they say goodbye, immediately call the end_call tool."
             ),
-            "llm_model": "gpt-realtime-1.5",
+            "llm_model": "gpt-realtime-2",
             "voice": "alloy",
             "language": "ru",
             "vad_mode": "medium",
@@ -98,7 +98,7 @@ SCENARIOS: list[Scenario] = [
             "system_prompt": (
                 "You are a test assistant. Greet the caller. When they say goodbye, immediately call the end_call tool."
             ),
-            "llm_model": "gpt-realtime-1.5",
+            "llm_model": "gpt-realtime-2",
             "voice": "alloy",
             "language": "ru",
             "vad_mode": "medium",
@@ -125,7 +125,7 @@ SCENARIOS: list[Scenario] = [
                 "Respond briefly to whatever they say. "
                 "When they say goodbye, immediately call the end_call tool."
             ),
-            "llm_model": "gpt-realtime-1.5",
+            "llm_model": "gpt-realtime-2",
             "voice": "alloy",
             "language": "ru",
             "vad_mode": "medium",
@@ -149,7 +149,7 @@ SCENARIOS: list[Scenario] = [
         receiver_config={
             "description": "Test: long multi-sentence Russian greeting",
             "system_prompt": "You are the receptionist for a dental practice. When they say goodbye, immediately call end_call.",
-            "llm_model": "gpt-realtime-1.5",
+            "llm_model": "gpt-realtime-2",
             "voice": "alloy",
             "language": "ru",
             "vad_mode": "medium",
@@ -175,7 +175,7 @@ SCENARIOS: list[Scenario] = [
         receiver_config={
             "description": "Test: English greeting",
             "system_prompt": "You are a receptionist. When they say goodbye, immediately call end_call.",
-            "llm_model": "gpt-realtime-1.5",
+            "llm_model": "gpt-realtime-2",
             "voice": "alloy",
             "language": "en",
             "vad_mode": "medium",
@@ -198,7 +198,7 @@ SCENARIOS: list[Scenario] = [
         receiver_config={
             "description": "Test: potentially sensitive debt collection greeting",
             "system_prompt": "You are a payment reminder agent. When they say goodbye, immediately call end_call.",
-            "llm_model": "gpt-realtime-1.5",
+            "llm_model": "gpt-realtime-2",
             "voice": "alloy",
             "language": "ru",
             "vad_mode": "medium",
@@ -235,7 +235,7 @@ def _make_caller_config(scenario: Scenario) -> dict:
     config: dict = {
         "description": f"Caller for: {scenario.name}",
         "system_prompt": CALLER_SYSTEM_PROMPT.format(scenario_instructions=scenario.caller_prompt_extra),
-        "llm_model": "gpt-realtime-1.5",
+        "llm_model": "gpt-realtime-2",
         "voice": "echo",
         "language": "ru",
         "vad_mode": "medium",

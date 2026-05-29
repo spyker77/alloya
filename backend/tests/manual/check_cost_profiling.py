@@ -699,7 +699,7 @@ Be concise and natural. This is a phone call, so keep it brief."""
 RESTAURANT_CONFIG = {
     "description": "Cost Profiling — restaurant with knowledge",
     "system_prompt": _RESTAURANT_PROMPT,
-    "llm_model": "gpt-realtime-1.5",
+    "llm_model": "gpt-realtime-2",
     "voice": "alloy",
     "language": "en",
     "silence_timeout_seconds": 30,
@@ -719,7 +719,7 @@ Ask exactly these questions, one at a time, waiting for the full answer:
 2. "Are you open on Saturday and until when?"
 After the second answer, say: "Great, I'd like to book a table. Can you call me back tomorrow at 2pm to confirm?"
 Wait for the response, then thank them and invoke end_call.""",
-    "llm_model": "gpt-realtime-1.5",
+    "llm_model": "gpt-realtime-2",
     "voice": "echo",
     "language": "en",
     "silence_timeout_seconds": 30,
@@ -742,7 +742,7 @@ Express your frustration naturally, one point at a time, waiting for the respons
 4. After their response: "I'm very disappointed. I used to be a regular. I want to speak to the manager."
 5. After their response, regardless of what they say: "Fine. I'll think about it." Then invoke end_call.
 Sound genuinely upset throughout — raise your voice, sigh, express disappointment.""",
-    "llm_model": "gpt-realtime-1.5",
+    "llm_model": "gpt-realtime-2",
     "voice": "echo",
     "language": "en",
     "silence_timeout_seconds": 30,
@@ -969,7 +969,7 @@ def main():
         default=DEFAULT_ROUND_DELAY,
         help=f"Delay between rounds in seconds (default: {DEFAULT_ROUND_DELAY})",
     )
-    parser.add_argument("--model", default="gpt-realtime-1.5", help="Realtime model")
+    parser.add_argument("--model", default="gpt-realtime-2", help="Realtime model")
     parser.add_argument(
         "--scenario",
         choices=["positive", "negative", "both"],

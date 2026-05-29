@@ -19,7 +19,7 @@ API_BASE_URL = "http://localhost:8000"
 # NOTE: The system prompt deliberately does NOT mention any tool names.
 # The model must discover transfer_call and end_call from tool definitions alone.
 ASSISTANT_CONFIG = {
-    "llm_model": "gpt-realtime-1.5",
+    "llm_model": "gpt-realtime-2",
     "voice": "alloy",
     "language": "en",
     "vad_mode": "medium",

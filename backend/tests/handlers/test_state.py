@@ -176,9 +176,9 @@ def test_to_units_priced_by_openai_matches_legacy_formula():
         output_text=800,
         output_audio=4000,
     )
-    cost = price_usage("gpt-realtime-1.5", usage.to_units())
+    cost = price_usage("gpt-realtime-2", usage.to_units())
 
-    expected_text = (400 * 4.0 + 600 * 0.40 + 800 * 16.0) / 1_000_000
+    expected_text = (400 * 4.0 + 600 * 0.40 + 800 * 24.0) / 1_000_000
     expected_audio = (3000 * 32.0 + 2000 * 0.40 + 4000 * 64.0) / 1_000_000
     assert cost == pytest.approx(expected_text + expected_audio)
 
@@ -208,7 +208,7 @@ def test_yandex_session_priced_additively_from_to_units():
 def test_to_units_priced_model_specific():
     usage = TokenUsage(input_text=1000, input_audio=5000, output_text=800, output_audio=4000)
 
-    total_openai = price_usage("gpt-realtime-1.5", usage.to_units())
+    total_openai = price_usage("gpt-realtime-2", usage.to_units())
     total_yandex = price_usage("speech-realtime-260528", usage.to_units())
 
     # Same usage prices differently per model (Yandex bills audio per second, not per token).
@@ -225,8 +225,8 @@ def test_price_usage_unknown_model_raises_from_to_units():
 def test_chat_only_model_prices_only_text_units():
     # A non-realtime model has no audio rates → audio facts cost nothing (no crash).
     usage = TokenUsage(input_text=100, input_audio=500, output_text=50, output_audio=400)
-    cost = price_usage("gpt-4o", usage.to_units())
-    assert cost == pytest.approx((100 * 2.50 + 50 * 10.0) / 1_000_000)
+    cost = price_usage("gpt-5.4", usage.to_units())
+    assert cost == pytest.approx((100 * 2.50 + 50 * 15.0) / 1_000_000)
 
 
 def test_to_units_large_token_counts():
@@ -236,7 +236,7 @@ def test_to_units_large_token_counts():
         output_text=10**12,
         output_audio=10**12,
     )
-    total = price_usage("gpt-realtime-1.5", usage.to_units())
+    total = price_usage("gpt-realtime-2", usage.to_units())
 
     assert isinstance(total, float)
     assert total > 1_000_000
@@ -264,4 +264,4 @@ def test_to_units_floors_cached_exceeding_total():
     assert units[Unit.INPUT_TEXT_TOKEN] == 0
     assert units[Unit.CACHED_INPUT_TEXT_TOKEN] == 200
     assert units[Unit.INPUT_AUDIO_TOKEN] == 0
-    assert price_usage("gpt-realtime-1.5", units) >= 0
+    assert price_usage("gpt-realtime-2", units) >= 0

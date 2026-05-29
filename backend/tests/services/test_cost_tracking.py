@@ -11,8 +11,8 @@ from src.models.cost_event import CostEvent
 from src.services.cost_tracking import USD_TO_RUB, CostService
 from src.utils.time_utils import utcnow
 
-_CHAT_MODEL = "gpt-4o"  # input=2.50 USD/M, output=10.00 USD/M
-_REALTIME_MODEL = "gpt-realtime-1.5"  # OpenAI realtime (audio billed per token)
+_CHAT_MODEL = "gpt-5.4"  # input=2.50 USD/M, output=15.00 USD/M
+_REALTIME_MODEL = "gpt-realtime-2"  # OpenAI realtime (audio billed per token)
 _YANDEX_REALTIME = "speech-realtime-260528"  # Yandex realtime (audio billed per second)
 
 
@@ -118,8 +118,8 @@ async def test_record_chat_completion_writes_per_category(category, create_call,
         output_tokens=500,
     )
 
-    # gpt-4o: 1000 * 2.50/M + 500 * 10/M = 0.0025 + 0.005 = 0.0075 USD
-    expected_usd = 0.0075
+    # gpt-5.4: 1000 * 2.50/M + 500 * 15/M = 0.0025 + 0.0075 = 0.010 USD
+    expected_usd = 0.010
     result = await db_session.execute(
         select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == category)
     )

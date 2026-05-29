@@ -1047,7 +1047,7 @@ export const website_pricing_included_assistants_stat = (): string => '∞';
 export const website_pricing_included_assistants_statlabel = (): string => 'ассистентов';
 export const website_pricing_included_assistants_title = (): string => 'Безлимит ассистентов';
 export const website_pricing_included_knowledge_description = (): string =>
-	'Загружайте документы или целые сайты. ИИ аллоя отвечает на основе вашей информации.';
+	'Загружайте любые документы — ИИ аллоя отвечает на основе вашей информации.';
 export const website_pricing_included_knowledge_stat = (): string => 'RAG';
 export const website_pricing_included_knowledge_statlabel = (): string => 'контекст';
 export const website_pricing_included_knowledge_title = (): string => 'База знаний';

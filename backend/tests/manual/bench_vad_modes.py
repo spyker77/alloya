@@ -16,7 +16,7 @@ import websockets
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 WS_URL = "wss://api.openai.com/v1/realtime"
 TTS_URL = "https://api.openai.com/v1/audio/speech"
-DEFAULT_MODEL = "gpt-realtime-1.5"
+DEFAULT_MODEL = "gpt-realtime-2"
 
 # PCM16 24kHz mono — native format for both TTS and Realtime API.
 SAMPLE_RATE = 24000
