@@ -37,7 +37,6 @@ ASSISTANT_CONFIG = {
 PROVIDER_PRESETS = {
     "openai": {"llm_model": "gpt-realtime-1.5", "voice": "alloy", "language": "en"},
     "yandex": {"llm_model": "speech-realtime-260528", "voice": "dasha", "language": "ru"},
-    "gemini": {"llm_model": "gemini-3.1-flash-live-preview", "voice": "Kore", "language": "en"},
 }
 
 

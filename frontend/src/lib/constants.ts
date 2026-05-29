@@ -254,7 +254,7 @@ export function getStatusBadgeVariant(
 	return StatusBadgeVariant[status] ?? 'secondary';
 }
 
-// Yandex-only: realtime runs on Yandex; OpenAI/Gemini voices intentionally absent from picker.
+// Yandex-only: realtime runs on Yandex; OpenAI voices intentionally absent from picker.
 export const VOICES = [
 	'marina',
 	'dasha',
@@ -272,7 +272,7 @@ export const VOICES = [
 ] as const;
 export type VoiceType = (typeof VOICES)[number];
 
-// OpenAI/Gemini live in backend MODEL_REGISTRY for eval only; UI offers Yandex.
+// OpenAI lives in backend MODEL_REGISTRY for eval only; UI offers Yandex.
 export const MODELS = [{ id: 'speech-realtime-260528', deprecated: false }] as const;
 export type ModelType = (typeof MODELS)[number]['id'];
 
@@ -294,9 +294,9 @@ export function validateCron(expression: string): boolean {
 
 export const COMPLETED_CALL_REMOVAL_DELAY_MS = 60000;
 
-import type { VadModeEnum, OpenAiVoiceEnum, GeminiVoiceEnum, YandexVoiceEnum, LanguageEnum } from '$lib/api/generated';
+import type { VadModeEnum, OpenAiVoiceEnum, YandexVoiceEnum, LanguageEnum } from '$lib/api/generated';
 
-export type VoiceEnum = OpenAiVoiceEnum | GeminiVoiceEnum | YandexVoiceEnum;
+export type VoiceEnum = OpenAiVoiceEnum | YandexVoiceEnum;
 
 export const DEFAULT_VAD_MODE: VadModeEnum = 'medium';
 
@@ -306,7 +306,7 @@ export const DEFAULT_MAX_DURATION_SECONDS = 300;
 
 export const DEFAULT_VOICE: VoiceType = 'marina';
 
-// Legacy OpenAI/Gemini voices can survive on older assistants — coerce so Select isn't blank.
+// Legacy OpenAI voices can survive on older assistants — coerce so Select isn't blank.
 export function coerceVoice(v: string | null | undefined): VoiceType {
 	return (VOICES as readonly string[]).includes(v ?? '') ? (v as VoiceType) : DEFAULT_VOICE;
 }

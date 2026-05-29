@@ -5,7 +5,6 @@ from src.ai.tool_definitions import (
     SEND_NOTIFICATION_EMAIL,
     SEND_SMS,
     TRANSFER_CALL,
-    openai_tools_to_gemini_declarations,
 )
 
 
@@ -44,35 +43,6 @@ def test_send_sms_to_realtime_format():
     assert "message" in result["parameters"]["properties"]
     assert result["parameters"]["properties"]["message"]["type"] == "string"
     assert result["parameters"]["required"] == ["message"]
-
-
-def test_end_call_to_gemini_format():
-    result = END_CALL.to_gemini_format()
-
-    assert result["name"] == "end_call"
-    assert "Завершить звонок" in result["description"]
-    assert "additionalProperties" not in result.get("parameters", {})
-
-
-def test_openai_tools_to_gemini_declarations():
-    openai_tools = [END_CALL.to_realtime_format(), TRANSFER_CALL.to_realtime_format()]
-    declarations = openai_tools_to_gemini_declarations(openai_tools)
-
-    assert len(declarations) == 2
-    assert declarations[0]["name"] == "end_call"
-    assert declarations[1]["name"] == "transfer_call"
-    for decl in declarations:
-        assert "type" not in decl  # Gemini doesn't use "type": "function"
-        assert "additionalProperties" not in decl.get("parameters", {})
-
-
-def test_openai_tools_to_gemini_declarations_empty():
-    assert openai_tools_to_gemini_declarations([]) == []
-
-
-def test_openai_tools_to_gemini_declarations_skips_non_function():
-    tools = [{"type": "something_else", "name": "foo"}]
-    assert openai_tools_to_gemini_declarations(tools) == []
 
 
 def test_transfer_call_to_realtime_format():

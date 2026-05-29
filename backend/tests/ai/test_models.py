@@ -1,6 +1,6 @@
 import pytest
 
-from src.ai.models import MODEL_REGISTRY, Unit, price_usage, resolve_voice
+from src.ai.models import MODEL_REGISTRY, Unit, price_usage
 
 _PER_M = 1_000_000
 
@@ -98,24 +98,6 @@ def test_realtime_model_ignores_unbilled_audio_unit(model, unbilled_unit):
 
 def test_registry_realtime_models_with_voices():
     realtime_with_voices = {mid: s for mid, s in MODEL_REGISTRY.items() if s.voices}
-    assert len(realtime_with_voices) >= 2, "Expected at least OpenAI + Gemini"
+    assert len(realtime_with_voices) >= 2, "Expected at least OpenAI + Yandex"
     for mid, spec in realtime_with_voices.items():
         assert all(isinstance(v, str) for v in spec.voices), f"{mid} voices must be strings"
-
-
-def test_resolve_voice_valid_openai():
-    assert resolve_voice("gpt-realtime-1.5", "alloy") == "alloy"
-
-
-def test_resolve_voice_valid_gemini():
-    assert resolve_voice("gemini-3.1-flash-live-preview", "Aoede") == "Aoede"
-
-
-def test_resolve_voice_invalid_falls_back_to_first():
-    result = resolve_voice("gemini-3.1-flash-live-preview", "alloy")
-    spec = MODEL_REGISTRY["gemini-3.1-flash-live-preview"]
-    assert result == spec.voices[0]
-
-
-def test_resolve_voice_unknown_model_returns_unchanged():
-    assert resolve_voice("nonexistent-model", "whatever") == "whatever"

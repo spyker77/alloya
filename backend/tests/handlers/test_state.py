@@ -205,52 +205,15 @@ def test_yandex_session_priced_additively_from_to_units():
     assert cost == pytest.approx(text + audio)
 
 
-def test_token_usage_update_from_gemini():
-    usage = TokenUsage()
-    usage.update_from_gemini(
-        {
-            "promptTokensDetails": [
-                {"modality": "TEXT", "tokenCount": 500},
-                {"modality": "AUDIO", "tokenCount": 200},
-            ],
-            "responseTokensDetails": [
-                {"modality": "TEXT", "tokenCount": 50},
-                {"modality": "AUDIO", "tokenCount": 100},
-            ],
-        }
-    )
-
-    assert usage.input_text == 500
-    assert usage.input_audio == 200
-    assert usage.output_text == 50
-    assert usage.output_audio == 100
-    assert usage.cached_input_text == 0
-    assert usage.cached_input_audio == 0
-
-
-def test_token_usage_update_from_gemini_accumulates():
-    usage = TokenUsage()
-    usage.update_from_gemini({"responseTokensDetails": [{"modality": "AUDIO", "tokenCount": 4}]})
-    usage.update_from_gemini({"responseTokensDetails": [{"modality": "AUDIO", "tokenCount": 6}]})
-
-    assert usage.output_audio == 10
-
-
-def test_token_usage_update_from_gemini_empty():
-    usage = TokenUsage()
-    usage.update_from_gemini({})
-    assert usage.input_text == 0
-    assert usage.output_audio == 0
-
-
 def test_to_units_priced_model_specific():
     usage = TokenUsage(input_text=1000, input_audio=5000, output_text=800, output_audio=4000)
 
     total_openai = price_usage("gpt-realtime-1.5", usage.to_units())
-    total_gemini = price_usage("gemini-3.1-flash-live-preview", usage.to_units())
+    total_yandex = price_usage("speech-realtime-260528", usage.to_units())
 
-    # Gemini is cheaper than OpenAI for audio-heavy workloads.
-    assert total_gemini < total_openai
+    # Same usage prices differently per model (Yandex bills audio per second, not per token).
+    assert total_openai > 0
+    assert total_openai != total_yandex
 
 
 def test_price_usage_unknown_model_raises_from_to_units():

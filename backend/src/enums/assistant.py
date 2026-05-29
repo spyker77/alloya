@@ -14,17 +14,6 @@ class OpenAIVoiceEnum(StrEnum):
     CEDAR = "cedar"
 
 
-class GeminiVoiceEnum(StrEnum):
-    AOEDE = "Aoede"
-    CHARON = "Charon"
-    FENRIR = "Fenrir"
-    KORE = "Kore"
-    LEDA = "Leda"
-    ORUS = "Orus"
-    PUCK = "Puck"
-    ZEPHYR = "Zephyr"
-
-
 class YandexVoiceEnum(StrEnum):
     MARINA = "marina"
     DASHA = "dasha"
@@ -95,7 +84,7 @@ def default_amplua_for_voice(voice: YandexVoiceEnum) -> YandexAmpluaEnum:
     return YandexAmpluaEnum.NEUTRAL if YandexAmpluaEnum.NEUTRAL in allowed else next(iter(allowed))
 
 
-VoiceEnum = OpenAIVoiceEnum | GeminiVoiceEnum | YandexVoiceEnum
+VoiceEnum = OpenAIVoiceEnum | YandexVoiceEnum
 
 
 class VadModeEnum(StrEnum):
@@ -137,6 +126,5 @@ class AgentRoleEnum(StrEnum):
 
 class ModelProviderEnum(StrEnum):
     OPENAI = "openai"
-    GOOGLE = "google"
     AMAZON = "amazon"
     YANDEX = "yandex"

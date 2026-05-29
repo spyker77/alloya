@@ -14,7 +14,6 @@ class Config(BaseSettings):
     model_config = SettingsConfigDict(env_file=str(PROJECT_ROOT / ".env"), extra="ignore")
 
     OPENAI_API_KEY: str = Field(default="")
-    GOOGLE_API_KEY: str = Field(default="")
     YANDEX_API_KEY: str = Field(default="")
     YANDEX_FOLDER_ID: str = Field(default="")
     TIMEWEB_AI_API_KEY: str = Field(default="")

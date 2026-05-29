@@ -1,10 +1,7 @@
-import logging
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from src.enums.assistant import GeminiVoiceEnum, ModelProviderEnum, OpenAIVoiceEnum, YandexVoiceEnum
-
-logger = logging.getLogger(__name__)
+from src.enums.assistant import ModelProviderEnum, OpenAIVoiceEnum, YandexVoiceEnum
 
 PER_M = 1_000_000
 
@@ -56,19 +53,6 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         },
         voices=tuple(OpenAIVoiceEnum),
     ),
-    "gemini-3.1-flash-live-preview": ModelSpec(
-        id="gemini-3.1-flash-live-preview",
-        display_name="Gemini 3.1 Flash Live",
-        provider=ModelProviderEnum.GOOGLE,
-        rpm=100,
-        rates={
-            Unit.INPUT_TEXT_TOKEN: 0.75 / PER_M,
-            Unit.OUTPUT_TEXT_TOKEN: 4.50 / PER_M,
-            Unit.INPUT_AUDIO_TOKEN: 3.00 / PER_M,
-            Unit.OUTPUT_AUDIO_TOKEN: 12.00 / PER_M,
-        },
-        voices=tuple(GeminiVoiceEnum),
-    ),
     "speech-realtime-260528": ModelSpec(
         id="speech-realtime-260528",
         display_name="Yandex Realtime",
@@ -104,13 +88,6 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         rpm=200,
         rates={Unit.INPUT_TEXT_TOKEN: 6.557 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 6.557 / PER_M},
     ),
-    "gemini-3.5-flash": ModelSpec(
-        id="gemini-3.5-flash",
-        display_name="Gemini 3.5 Flash",
-        provider=ModelProviderEnum.GOOGLE,
-        rpm=500,
-        rates={Unit.INPUT_TEXT_TOKEN: 1.50 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 9.0 / PER_M},
-    ),
 }
 
 DEFAULT_CHAT_MODEL = "gpt-5.4"
@@ -120,25 +97,12 @@ DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-1.5": "gpt-4o",
-    "gemini-3.1-flash-live-preview": "gemini-3.1-flash-lite-preview",
     "speech-realtime-260528": "yandexgpt-5.1",
 }
 
 
 def get_chat_model(realtime_model: str) -> str:
     return REALTIME_TO_CHAT_MODEL.get(realtime_model, realtime_model)
-
-
-def resolve_voice(model_id: str, voice: str) -> str:
-    spec = MODEL_REGISTRY.get(model_id)
-    if not spec or not spec.voices:
-        return voice
-    if voice in spec.voices:
-        return voice
-
-    default = spec.voices[0]
-    logger.warning(f"Voice '{voice}' not available for model '{model_id}', using '{default}'")
-    return default
 
 
 def price_usage(model_id: str, units: dict[Unit, float]) -> float:

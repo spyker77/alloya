@@ -4,10 +4,9 @@ import time
 
 import orjson
 
-from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL, ModelProviderEnum, resolve_voice
-from src.ai.tool_definitions import openai_tools_to_gemini_declarations
-from src.enums.assistant import FirstMessageModeEnum, VadModeEnum
-from src.handlers.call_helpers.constants import GEMINI_VAD_PRESETS, TIMEOUTS, build_vad_config
+from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL, ModelProviderEnum
+from src.enums.assistant import FirstMessageModeEnum
+from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.provider import get_provider
 from src.utils.text_utils import substitute_variables
 
@@ -74,41 +73,6 @@ def build_yandex_session_update(
     }
 
 
-def build_gemini_setup(
-    model: str,
-    system_message: str,
-    voice: str,
-    vad_mode: VadModeEnum,
-    tools: list[dict],
-) -> dict:
-    gemini_voice = resolve_voice(model, voice)
-    vad_config = GEMINI_VAD_PRESETS.get(vad_mode, GEMINI_VAD_PRESETS[VadModeEnum.MEDIUM])
-    function_declarations = openai_tools_to_gemini_declarations(tools)
-
-    setup: dict = {
-        "setup": {
-            "model": f"models/{model}",
-            "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                "speechConfig": {
-                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": gemini_voice}},
-                },
-            },
-            "systemInstruction": {
-                "parts": [{"text": system_message}],
-            },
-            "realtimeInputConfig": {
-                "automaticActivityDetection": vad_config,
-            },
-            "inputAudioTranscription": {},
-            "outputAudioTranscription": {},
-        },
-    }
-    if function_declarations:
-        setup["setup"]["tools"] = [{"functionDeclarations": function_declarations}]
-    return setup
-
-
 class CallSessionManager:
     def __init__(self, call_handler):
         self.handler = call_handler
@@ -132,32 +96,7 @@ class CallSessionManager:
         initial_message = self._build_initial_message(config)
         provider = get_provider(config.llm_model)
 
-        if provider == ModelProviderEnum.GOOGLE:
-            system_message = self.handler.system_message
-            if initial_message:
-                system_message = (
-                    f"IMPORTANT: Your very first message to the caller MUST be exactly: "
-                    f'"{initial_message}". Say nothing else before this.\n\n'
-                    f"{system_message}"
-                )
-
-            setup = build_gemini_setup(
-                model=config.llm_model,
-                system_message=system_message,
-                voice=config.voice,
-                vad_mode=config.vad_mode,
-                tools=tools,
-            )
-            await ws.send(orjson.dumps(setup).decode())
-            raw = await ws.recv()
-            resp = orjson.loads(raw)
-            if "setupComplete" in resp:
-                logger.info(f"Gemini session established for call {self.handler.call_id}")
-
-            if initial_message:
-                self.handler.state.waiting_for_initial_greeting = True
-                await ws.send(orjson.dumps({"realtimeInput": {"text": "Begin the call."}}).decode())
-        elif provider == ModelProviderEnum.YANDEX:
+        if provider == ModelProviderEnum.YANDEX:
             turn_detection = None if initial_message else build_vad_config(config.vad_mode)
             session_update = build_yandex_session_update(
                 voice=config.voice,
@@ -169,7 +108,7 @@ class CallSessionManager:
             await ws.send(orjson.dumps(session_update).decode())
 
             if initial_message:
-                await self._send_initial_message(ws, initial_message, provider)
+                await self._send_initial_message(ws, initial_message)
         else:
             # Disable VAD while the assistant speaks first (consent and/or greeting).
             turn_detection = None if initial_message else build_vad_config(config.vad_mode)
@@ -184,23 +123,19 @@ class CallSessionManager:
             await ws.send(orjson.dumps(session_update).decode())
 
             if initial_message:
-                await self._send_initial_message(ws, initial_message, provider)
+                await self._send_initial_message(ws, initial_message)
 
-    async def _send_initial_message(self, ws, message: str, provider: ModelProviderEnum):
+    async def _send_initial_message(self, ws, message: str):
         logger.info(f"Sending initial assistant message for call {self.handler.call_id}: {message[:100]}...")
 
         await asyncio.sleep(TIMEOUTS.SESSION_INIT_WAIT)
         self.handler.state.waiting_for_initial_greeting = True
 
-        if provider == ModelProviderEnum.GOOGLE:
-            prompt = {"realtimeInput": {"text": f"Say exactly the following and nothing else: {message}"}}
-            await ws.send(orjson.dumps(prompt).decode())
-        else:
-            response_create = {
-                "type": "response.create",
-                "response": {"instructions": f"Say exactly the following and nothing else:\n\n{message}"},
-            }
-            await ws.send(orjson.dumps(response_create).decode())
+        response_create = {
+            "type": "response.create",
+            "response": {"instructions": f"Say exactly the following and nothing else:\n\n{message}"},
+        }
+        await ws.send(orjson.dumps(response_create).decode())
 
     async def wait_for_greeting_playback_then_enable_vad(self) -> None:
         try:
@@ -222,9 +157,6 @@ class CallSessionManager:
 
     async def enable_turn_detection(self, ws) -> None:
         provider = get_provider(self.handler.assistant_config.llm_model)
-        if provider == ModelProviderEnum.GOOGLE:
-            return  # gemini VAD is always active (configured at setup), so this is a no-op
-
         logger.info(f"Enabling turn detection for call {self.handler.call_id}")
         config = self.handler.assistant_config
         tools = await self.handler.tools_executor.build_tools_list()

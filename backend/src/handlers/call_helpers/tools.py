@@ -311,7 +311,6 @@ class CallToolsExecutor:
     async def _send_tool_response(self, tool_call_id: str | None, tool_name: str, output: str):
         await send_tool_response(
             ws=self.handler.provider_ws,
-            provider=self.handler.provider,
             tool_call_id=tool_call_id or "",
             tool_name=tool_name,
             output=output,

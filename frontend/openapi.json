@@ -7535,9 +7535,6 @@
                 "$ref": "#/components/schemas/OpenAIVoiceEnum"
               },
               {
-                "$ref": "#/components/schemas/GeminiVoiceEnum"
-              },
-              {
                 "$ref": "#/components/schemas/YandexVoiceEnum"
               }
             ],
@@ -7735,9 +7732,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/OpenAIVoiceEnum"
-              },
-              {
-                "$ref": "#/components/schemas/GeminiVoiceEnum"
               },
               {
                 "$ref": "#/components/schemas/YandexVoiceEnum"
@@ -8126,9 +8120,6 @@
                 "$ref": "#/components/schemas/OpenAIVoiceEnum"
               },
               {
-                "$ref": "#/components/schemas/GeminiVoiceEnum"
-              },
-              {
                 "$ref": "#/components/schemas/YandexVoiceEnum"
               }
             ],
@@ -8393,9 +8384,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/OpenAIVoiceEnum"
-              },
-              {
-                "$ref": "#/components/schemas/GeminiVoiceEnum"
               },
               {
                 "$ref": "#/components/schemas/YandexVoiceEnum"
@@ -10646,20 +10634,6 @@
           "message"
         ],
         "title": "ForgotPasswordResponse"
-      },
-      "GeminiVoiceEnum": {
-        "type": "string",
-        "enum": [
-          "Aoede",
-          "Charon",
-          "Fenrir",
-          "Kore",
-          "Leda",
-          "Orus",
-          "Puck",
-          "Zephyr"
-        ],
-        "title": "GeminiVoiceEnum"
       },
       "GranularityEnum": {
         "type": "string",
@@ -13328,9 +13302,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/OpenAIVoiceEnum"
-              },
-              {
-                "$ref": "#/components/schemas/GeminiVoiceEnum"
               },
               {
                 "$ref": "#/components/schemas/YandexVoiceEnum"

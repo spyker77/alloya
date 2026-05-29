@@ -17,14 +17,6 @@ def get_provider(llm_model: str) -> ModelProviderEnum:
 def build_ws_connection_params(llm_model: str) -> tuple[str, dict]:
     provider = get_provider(llm_model)
 
-    if provider == ModelProviderEnum.GOOGLE:
-        url = (
-            "wss://generativelanguage.googleapis.com/ws/"
-            "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-            f"?key={CONFIG.GOOGLE_API_KEY}"
-        )
-        return url, {}
-
     if provider == ModelProviderEnum.YANDEX:
         # Native endpoint, not the /realtime/openai compat shim (shim verbalizes function calls).
         model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{llm_model}/latest"
@@ -37,7 +29,6 @@ def build_ws_connection_params(llm_model: str) -> tuple[str, dict]:
 
 async def send_tool_response(
     ws: Any,
-    provider: ModelProviderEnum,
     tool_call_id: str,
     tool_name: str,
     output: str,
@@ -48,23 +39,14 @@ async def send_tool_response(
         return
 
     try:
-        if provider == ModelProviderEnum.GOOGLE:
-            # Gemini: one toolResponse. OpenAI/Yandex: conversation.item.create + response.create.
-            msg = {
-                "toolResponse": {
-                    "functionResponses": [{"id": tool_call_id, "name": tool_name, "response": {"result": output}}]
-                },
-            }
-            await ws.send(orjson.dumps(msg).decode())
-        else:
-            await ws.send(
-                orjson.dumps(
-                    {
-                        "type": "conversation.item.create",
-                        "item": {"type": "function_call_output", "call_id": tool_call_id, "output": output},
-                    }
-                ).decode()
-            )
-            await ws.send(orjson.dumps({"type": "response.create"}).decode())
+        await ws.send(
+            orjson.dumps(
+                {
+                    "type": "conversation.item.create",
+                    "item": {"type": "function_call_output", "call_id": tool_call_id, "output": output},
+                }
+            ).decode()
+        )
+        await ws.send(orjson.dumps({"type": "response.create"}).decode())
     except Exception:
         logger.exception(f"Call {call_id} - Error sending tool response for {tool_name}")

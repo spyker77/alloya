@@ -65,23 +65,6 @@ DTMF = DTMFConstants()
 SHUTDOWN = ShutdownConstants()
 
 
-# Gemini exposes only LOW and HIGH sensitivity; MEDIUM maps to low start + high end.
-GEMINI_VAD_PRESETS: dict[VadModeEnum, dict] = {
-    VadModeEnum.LOW: {
-        "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
-        "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
-    },
-    VadModeEnum.MEDIUM: {
-        "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
-        "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
-    },
-    VadModeEnum.HIGH: {
-        "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
-        "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
-    },
-}
-
-
 SERVER_VAD_PRESETS: dict[VadModeEnum, dict] = {
     VadModeEnum.LOW: {"type": "server_vad", "threshold": 0.6, "prefix_padding_ms": 300, "silence_duration_ms": 800},
     VadModeEnum.MEDIUM: {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500},

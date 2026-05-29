@@ -16,25 +16,6 @@ class ToolDefinition:
             "parameters": {**self.parameters, "additionalProperties": False},
         }
 
-    def to_gemini_format(self) -> dict[str, Any]:
-        declaration: dict[str, Any] = {"name": self.name, "description": self.description}
-        if self.parameters:
-            declaration["parameters"] = {k: v for k, v in self.parameters.items() if k != "additionalProperties"}
-        return declaration
-
-
-def openai_tools_to_gemini_declarations(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    declarations = []
-    for tool in tools:
-        if tool.get("type") == "function":
-            declaration: dict[str, Any] = {"name": tool["name"]}
-            if "description" in tool:
-                declaration["description"] = tool["description"]
-            if "parameters" in tool:
-                declaration["parameters"] = {k: v for k, v in tool["parameters"].items() if k != "additionalProperties"}
-            declarations.append(declaration)
-    return declarations
-
 
 END_CALL = ToolDefinition(
     name="end_call",

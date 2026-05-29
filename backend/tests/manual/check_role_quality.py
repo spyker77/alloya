@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
+from src.enums.assistant import FirstMessageModeEnum
 from src.infrastructure.yandex import build_default_agent_model
 
 
@@ -68,6 +69,7 @@ TOKEN_SUBPROTOCOL_PREFIX = "access_token."
 APP_SUBPROTOCOL = "alloya.v1"
 KB_PATH = Path(__file__).parent.parent / "restaurant_knowledge.md"
 RESPONSE_TIMEOUT = 30.0
+GREETING_TIMEOUT = 30.0
 
 # Roles + scripted multi-turn conversations. Each script probes role-specific behavior:
 # correct opening, info-gathering pattern, refusal of off-topic, tool/KB use.
@@ -286,7 +288,17 @@ async def run_chat_turn(ws, message: str) -> dict:
     return {"text": response_text.strip(), "tool_calls": tool_calls}
 
 
-async def run_scenario(token: str, assistant_id: str, role_type: str, scenario: dict) -> dict:
+async def _drain_greeting(ws) -> None:
+    try:
+        async with asyncio.timeout(GREETING_TIMEOUT):
+            async for raw in ws:
+                if json.loads(raw).get("type") == "response.done":
+                    return
+    except TimeoutError:
+        return
+
+
+async def run_scenario(token: str, assistant_id: str, role_type: str, scenario: dict, speaks_first: bool) -> dict:
     url = f"{WS_BASE_URL}/api/playground/chat?assistant_id={assistant_id}"
     subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
     transcript: list[tuple[str, str]] = []
@@ -294,6 +306,8 @@ async def run_scenario(token: str, assistant_id: str, role_type: str, scenario: 
     errors: list[str] = []
     try:
         async with websockets.connect(url, subprotocols=subprotocols, max_size=None) as ws:
+            if speaks_first:
+                await _drain_greeting(ws)
             for turn in scenario["turns"]:
                 transcript.append(("user", turn))
                 resp = await run_chat_turn(ws, turn)
@@ -405,7 +419,8 @@ async def main(args: argparse.Namespace) -> int:
         if scenario["needs_kb"]:
             link_document_to_assistant(API_BASE_URL, auth, assistant_id, doc_id)
 
-        result = await run_scenario(token, assistant_id, role_type, scenario)
+        speaks_first = role_def["default_first_message_mode"] == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST
+        result = await run_scenario(token, assistant_id, role_type, scenario, speaks_first)
         scoring = score(role_type, scenario, result)
         j = await judge(role_type, role_def, result) if not args.skip_judge else None
         print_transcript(role_type, scenario, result, scoring, j, verbose=args.verbose)

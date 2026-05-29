@@ -221,23 +221,6 @@ class TokenUsage:
         self.output_text += int(output_details.get("text_tokens", 0))
         self.output_audio += int(output_details.get("audio_tokens", 0))
 
-    def update_from_gemini(self, usage: dict) -> None:
-        # Gemini emits usageMetadata per chunk; no separate cached counts.
-        if not usage:
-            return
-        for detail in usage.get("responseTokensDetails", []):
-            count = int(detail.get("tokenCount", 0))
-            if detail.get("modality") == "AUDIO":
-                self.output_audio += count
-            else:
-                self.output_text += count
-        for detail in usage.get("promptTokensDetails", []):
-            count = int(detail.get("tokenCount", 0))
-            if detail.get("modality") == "AUDIO":
-                self.input_audio += count
-            else:
-                self.input_text += count
-
     def to_units(self) -> dict[Unit, float]:
         # Emit both audio tokens and seconds; rate book prices whichever it bills (no double-count).
         return {

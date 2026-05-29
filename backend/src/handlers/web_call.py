@@ -21,7 +21,6 @@ from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import build_ws_connection_params, get_provider, send_tool_response
 from src.handlers.call_helpers.session import (
     BROWSER_AUDIO_FORMAT,
-    build_gemini_setup,
     build_openai_session_update,
     build_yandex_session_update,
 )
@@ -122,14 +121,7 @@ class WebCallHandler:
             config.first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST and config.first_message
         )
 
-        if self.provider == ModelProviderEnum.GOOGLE:
-            setup = await self._build_gemini_setup(config)
-            await ws.send(orjson.dumps(setup).decode())
-            raw = await ws.recv()
-            resp = orjson.loads(raw)
-            if "setupComplete" in resp:
-                logger.info(f"Web call {self.session_id} - Gemini session established")
-        elif self.provider == ModelProviderEnum.YANDEX:
+        if self.provider == ModelProviderEnum.YANDEX:
             turn_detection_config = None if will_send_greeting else build_vad_config(config.vad_mode)
             session_update = await self._build_yandex_session_update(config, voice, turn_detection_config)
             await ws.send(orjson.dumps(session_update).decode())
@@ -142,16 +134,6 @@ class WebCallHandler:
 
         if will_send_greeting:
             await self._send_greeting(ws, config.first_message)
-
-    async def _build_gemini_setup(self, config) -> dict:
-        tools = await self.dispatcher.build_tools("realtime")
-        return build_gemini_setup(
-            model=config.llm_model,
-            system_message=self.system_message,
-            voice=config.voice,
-            vad_mode=config.vad_mode,
-            tools=tools,
-        )
 
     async def _build_openai_session_update(self, config, voice: str, turn_detection) -> dict:
         tools = await self.dispatcher.build_tools("realtime")
@@ -180,15 +162,11 @@ class WebCallHandler:
         await asyncio.sleep(TIMEOUTS.SESSION_INIT_WAIT)
         self.state.waiting_for_initial_greeting = True
 
-        if self.provider == ModelProviderEnum.GOOGLE:
-            prompt = {"realtimeInput": {"text": f"Say exactly the following and nothing else: {message}"}}
-            await ws.send(orjson.dumps(prompt).decode())
-        else:
-            response_create = {
-                "type": "response.create",
-                "response": {"instructions": f"Say exactly the following and nothing else:\n\n{message}"},
-            }
-            await ws.send(orjson.dumps(response_create).decode())
+        response_create = {
+            "type": "response.create",
+            "response": {"instructions": f"Say exactly the following and nothing else:\n\n{message}"},
+        }
+        await ws.send(orjson.dumps(response_create).decode())
 
     async def receive_from_browser(self, provider_ws) -> None:
         try:
@@ -201,17 +179,10 @@ class WebCallHandler:
 
                 if event_type == "audio":
                     if provider_ws.state.name == "OPEN":
-                        if self.provider == ModelProviderEnum.GOOGLE:
-                            # Browser sends PCM16 24kHz — Gemini accepts it directly.
-                            audio_msg = {
-                                "realtimeInput": {"audio": {"data": data["audio"], "mimeType": "audio/pcm;rate=24000"}}
-                            }
-                            await provider_ws.send(orjson.dumps(audio_msg).decode())
-                        else:
-                            audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
-                            await provider_ws.send(orjson.dumps(audio_append).decode())
-                            if self.provider == ModelProviderEnum.YANDEX:  # per-second billing
-                                self.state.tokens.add_input_audio(len(base64.b64decode(data["audio"])), 24000)
+                        audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
+                        await provider_ws.send(orjson.dumps(audio_append).decode())
+                        if self.provider == ModelProviderEnum.YANDEX:  # per-second billing
+                            self.state.tokens.add_input_audio(len(base64.b64decode(data["audio"])), 24000)
 
                 elif event_type == "end":
                     logger.info(f"Web call {self.session_id} - Browser requested end")
@@ -232,10 +203,7 @@ class WebCallHandler:
             async for raw_message in provider_ws:
                 response = orjson.loads(raw_message)
 
-                if self.provider == ModelProviderEnum.GOOGLE:
-                    await self._handle_gemini_message(response)
-                else:
-                    await self._handle_openai_message(response)
+                await self._handle_openai_message(response)
 
                 if self.state.finalized:
                     break
@@ -265,51 +233,6 @@ class WebCallHandler:
                 await self.send_to_browser({"type": "user_speaking", "speaking": False})
             case "session.created" | "session.updated":
                 pass
-
-    async def _handle_gemini_message(self, msg: dict) -> None:
-        if "setupComplete" in msg:
-            return
-
-        if "usageMetadata" in msg:
-            self.state.tokens.update_from_gemini(msg["usageMetadata"])
-
-        if "toolCall" in msg:
-            for fc in msg["toolCall"].get("functionCalls", []):
-                item = {
-                    "type": "function_call",
-                    "call_id": fc.get("id", ""),
-                    "name": fc.get("name", ""),
-                    "arguments": orjson.dumps(fc.get("args", {})).decode(),
-                }
-                await self._handle_tool_call(item)
-            return
-
-        server_content = msg.get("serverContent", {})
-        if not server_content:
-            return
-
-        # Both Gemini and browser use PCM16 24kHz — pass audio through.
-        for part in server_content.get("modelTurn", {}).get("parts", []):
-            if "inlineData" in part:
-                audio_b64 = part["inlineData"].get("data", "")
-                if audio_b64:
-                    await self.send_to_browser({"type": "audio", "audio": audio_b64})
-
-        input_tx = server_content.get("inputTranscription", {})
-        if input_tx.get("text"):
-            self.state.messages.append(MessageBuilder.caller_message(input_tx["text"]))
-            await self.send_to_browser({"type": "transcript", "speaker": "user", "text": input_tx["text"]})
-
-        output_tx = server_content.get("outputTranscription", {})
-        if output_tx.get("text"):
-            self.state.messages.append(MessageBuilder.assistant_message(output_tx["text"]))
-            await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": output_tx["text"]})
-
-        if server_content.get("interrupted"):
-            await self.send_to_browser({"type": "user_speaking", "speaking": True})
-
-        if server_content.get("turnComplete") and self.state.waiting_for_initial_greeting:
-            self.state.waiting_for_initial_greeting = False
 
     async def _handle_response_done(self, response: dict) -> None:
         usage = response.get("response", {}).get("usage", {})
@@ -392,7 +315,6 @@ class WebCallHandler:
     async def _send_tool_response(self, call_id: str | None, tool_name: str, output: str) -> None:
         await send_tool_response(
             ws=self.provider_ws,
-            provider=self.provider,
             tool_call_id=call_id or "",
             tool_name=tool_name,
             output=output,
@@ -408,8 +330,6 @@ class WebCallHandler:
             logger.warning(f"Failed to enable turn detection for session {self.session_id}: {e}")
 
     async def _enable_turn_detection(self) -> None:
-        if self.provider == ModelProviderEnum.GOOGLE:
-            return  # gemini VAD is always active
         if self.provider_ws:
             config = self.assistant_config
             voice = config.voice

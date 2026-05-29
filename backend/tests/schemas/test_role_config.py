@@ -38,10 +38,10 @@ def test_role_prompt_is_russian(role):
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
-def test_role_prompt_mentions_each_enabled_tool(role):
+def test_role_prompt_has_no_internal_tool_names(role):
     cfg = ROLE_CONFIGS[role]
-    for tool in cfg.default_enabled_builtin_tools:
-        assert tool.value in cfg.default_prompt, f"{role.value} enables {tool.value} but the prompt never mentions it"
+    leaked = re.compile(r"`[a-z][a-z_]+`").findall(cfg.default_prompt)
+    assert not leaked, f"{role.value} prompt leaks internal tool identifier(s): {leaked}"
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))

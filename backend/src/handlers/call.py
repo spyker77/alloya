@@ -255,20 +255,7 @@ class CallWebSocketHandler:
         if provider_ws.state.name == "OPEN":
             self.state.latest_media_timestamp = event.timestamp
 
-            if self.provider == ModelProviderEnum.GOOGLE:
-                # Telephony sends mulaw 8kHz → decode to PCM16 8kHz → Gemini resamples internally.
-                mulaw_bytes = base64.b64decode(event.audio_payload)
-                pcm16_8k = ulaw2lin(mulaw_bytes)
-                audio_msg = {
-                    "realtimeInput": {
-                        "audio": {
-                            "data": base64.b64encode(pcm16_8k).decode(),
-                            "mimeType": "audio/pcm;rate=8000",
-                        },
-                    },
-                }
-                await provider_ws.send(orjson.dumps(audio_msg).decode())
-            elif self.provider == ModelProviderEnum.YANDEX:
+            if self.provider == ModelProviderEnum.YANDEX:
                 # Telephony sends mulaw 8kHz → decode to PCM16 8kHz → resample to 24kHz for Yandex.
                 mulaw_bytes = base64.b64decode(event.audio_payload)
                 pcm16_8k = ulaw2lin(mulaw_bytes)
@@ -415,21 +402,16 @@ class CallWebSocketHandler:
                                 "[SUPERVISOR INSTRUCTION — not from the caller. "
                                 f"Apply this guidance to your next response]: {text}"
                             )
-                            if self.provider == ModelProviderEnum.GOOGLE:
-                                await self.provider_ws.send(
-                                    orjson.dumps({"realtimeInput": {"text": whisper_text}}).decode()
-                                )
-                            else:
-                                # Inject as user-role text item (silent — no response.create).
-                                conversation_item = {
-                                    "type": "conversation.item.create",
-                                    "item": {
-                                        "type": "message",
-                                        "role": MessageRoleEnum.USER,
-                                        "content": [{"type": "input_text", "text": whisper_text}],
-                                    },
-                                }
-                                await self.provider_ws.send(orjson.dumps(conversation_item).decode())
+                            # Inject as user-role text item (silent — no response.create).
+                            conversation_item = {
+                                "type": "conversation.item.create",
+                                "item": {
+                                    "type": "message",
+                                    "role": MessageRoleEnum.USER,
+                                    "content": [{"type": "input_text", "text": whisper_text}],
+                                },
+                            }
+                            await self.provider_ws.send(orjson.dumps(conversation_item).decode())
 
                         if self.call.workspace_id:
                             await publish_workspace_event(
@@ -470,14 +452,7 @@ class CallWebSocketHandler:
             async for raw_message in provider_ws:
                 response = orjson.loads(raw_message)
 
-                if self.provider == ModelProviderEnum.GOOGLE:
-                    # Gemini token usage is sent per-chunk, not per-turn.
-                    if "usageMetadata" in response:
-                        self.tokens.update_from_gemini(response["usageMetadata"])
-
-                    for normalized in self._normalize_gemini_event(response):
-                        await self.openai_dispatcher.dispatch_openai_event(normalized)
-                elif self.provider == ModelProviderEnum.YANDEX:
+                if self.provider == ModelProviderEnum.YANDEX:
                     normalized = self._normalize_yandex_event(response)
                     await self.openai_dispatcher.dispatch_openai_event(normalized)
                 else:
@@ -489,88 +464,6 @@ class CallWebSocketHandler:
         except Exception:
             logger.exception(f"Error in receive_from_provider for call {self.call_id}")
             await self.finalize_call_once()
-
-    def _normalize_gemini_event(self, msg: dict) -> list[dict]:
-        events = []
-
-        if "setupComplete" in msg:
-            events.append({"type": "session.created"})
-            return events
-
-        if "toolCall" in msg:
-            tool_call = msg["toolCall"]
-            output_items = [
-                {
-                    "type": "function_call",
-                    "call_id": fc.get("id", ""),
-                    "name": fc.get("name", ""),
-                    "arguments": orjson.dumps(fc.get("args", {})).decode(),
-                }
-                for fc in tool_call.get("functionCalls", [])
-            ]
-            events.append({"type": "response.done", "response": {"output": output_items}})
-            return events
-
-        server_content = msg.get("serverContent", {})
-        if not server_content:
-            return events
-
-        model_turn = server_content.get("modelTurn", {})
-        for part in model_turn.get("parts", []):
-            if "inlineData" in part:
-                # Gemini sends PCM16 24kHz — convert to mulaw 8kHz for Twilio.
-                audio_b64 = part["inlineData"].get("data", "")
-                if audio_b64:
-                    try:
-                        pcm24k = base64.b64decode(audio_b64)
-                        pcm8k = resample_pcm16(pcm24k, 24000, 8000)
-                        mulaw = lin2ulaw(pcm8k)
-                        events.append(
-                            {
-                                "type": "response.output_audio.delta",
-                                "delta": base64.b64encode(mulaw).decode(),
-                            }
-                        )
-                    except Exception as e:
-                        logger.warning(f"Gemini audio→μ-law conversion failed for call {self.call_id}: {e}")
-
-        input_tx = server_content.get("inputTranscription", {})
-        if input_tx.get("text"):
-            events.append(
-                {
-                    "type": "conversation.item.input_audio_transcription.completed",
-                    "transcript": input_tx["text"],
-                }
-            )
-
-        # Don't dispatch outputTranscription — we extract from response.done.
-        output_tx = server_content.get("outputTranscription", {})
-
-        if server_content.get("interrupted"):
-            events.append({"type": "input_audio_buffer.speech_started"})
-
-        if server_content.get("turnComplete"):
-            transcripts = []
-            if output_tx.get("text"):
-                transcripts.append(output_tx["text"])
-
-            events.append(
-                {
-                    "type": "response.done",
-                    "response": {
-                        "output": [
-                            {
-                                "type": "message",
-                                "content": [{"type": "output_text", "text": t} for t in transcripts],
-                            }
-                        ]
-                        if transcripts
-                        else [],
-                    },
-                }
-            )
-
-        return events
 
     def _normalize_yandex_event(self, msg: dict) -> dict:
         event_type = msg.get("type", "")
@@ -759,8 +652,7 @@ class CallWebSocketHandler:
         if self.state.mark_queue and self.state.response_start_timestamp is not None:
             elapsed_time = self.state.latest_media_timestamp - self.state.response_start_timestamp
 
-            if self.state.last_assistant_item and self.provider_ws and self.provider != ModelProviderEnum.GOOGLE:
-                # Gemini handles barge-in server-side; only OpenAI needs explicit truncation.
+            if self.state.last_assistant_item and self.provider_ws:
                 truncate_event = {
                     "type": "conversation.item.truncate",
                     "item_id": self.state.last_assistant_item,
