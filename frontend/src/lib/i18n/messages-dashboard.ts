@@ -149,7 +149,7 @@ export const assistants_form_voicemailmessage = (): string => 'Сообщени�
 export const assistants_form_voicemailmessageplaceholder = (): string =>
 	'Здравствуйте, пожалуйста, перезвоните нам при возможности.';
 export const assistants_knowledge_description = (): string =>
-	'Выберите файлы и сайты, которые ассистент сможет использовать во время звонков.';
+	'Выберите файлы, которые ассистент сможет использовать во время звонков.';
 export const assistants_knowledge_manage = (): string => 'Управлять базой знаний';
 export const assistants_knowledge_nosources = (): string => 'Нет источников знаний';
 export const assistants_knowledge_title = (): string => 'База знаний';
@@ -664,11 +664,6 @@ export const integrations_install_title = (): string => 'Подключение 
 export const integrations_yclients_description = (): string =>
 	'Изучайте услуги, ищите свободное время и бронируйте посещение в YCLIENTS.';
 export const integrations_yclients_name = (): string => 'YCLIENTS';
-export const knowledge_addwebsite = (): string => 'Добавить сайт';
-export const knowledge_addwebsitedesc = (): string =>
-	'Вставьте адрес сайта, и мы автоматически прочитаем и изучим его содержимое для вашей базы знаний.';
-export const knowledge_addwebsitetitle = (): string => 'Добавить сайт';
-export const knowledge_collapseall = (): string => 'Свернуть все';
 export const knowledge_columndate = (): string => 'Загружен';
 export const knowledge_columnname = (): string => 'Название';
 export const knowledge_columnsize = (): string => 'Размер';
@@ -678,70 +673,17 @@ export const knowledge_deletedocumentconfirm = (): string =>
 export const knowledge_deletedocumenttitle = (): string => 'Удаление документа';
 export const knowledge_description = (): string => 'Помогите ассистентам отвечать на вопросы.';
 export const knowledge_documentsdescription = (): string => 'Загрузите документы в базу знаний.';
-export const knowledge_documentstab = (): string => 'Документы';
 export const knowledge_documentstitle = (): string => 'Документы';
 export const knowledge_download = (): string => 'Скачать';
 export const knowledge_dropfileshere = (): string => 'Перетащите файлы сюда';
-export const knowledge_expandall = (): string => 'Развернуть все';
 export const knowledge_nodocuments = (): string => 'Документов пока нет';
 export const knowledge_nodocumentshint = (): string => 'Дайте вашей ИИ-команде необходимые знания.';
-export const knowledge_nopages = (): string => 'Страниц пока нет';
-export const knowledge_nopageshint = (): string => 'Страницы появятся здесь после чтения сайта.';
-export const knowledge_nowebsites = (): string => 'Сайтов пока нет';
-export const knowledge_nowebsiteshint = (): string =>
-	'Добавьте адрес сайта для автоматического чтения и изучения его содержимого.';
-export const knowledge_pagecolumncrawled = (): string => 'Последнее чтение';
-export const knowledge_pagecolumnlocked = (): string => 'Заблокирована';
-export const knowledge_pagecolumnstatus = (): string => 'Статус';
-export const knowledge_pagecolumntitle = (): string => 'Страница';
-export const knowledge_pagecontent = (): string => 'Содержимое';
-export const knowledge_pageeditordesc = (): string =>
-	'Отредактируйте содержимое страницы. При сохранении страница будет заблокирована от будущих обновлений.';
-export const knowledge_pageeditortitle = (): string => 'Редактирование содержимого страницы';
-export const knowledge_pagelocked = (): string => 'Заблокирована';
-export const knowledge_pagelockedhint = (): string => 'Заблокированные страницы пропускаются при обновлении.';
-export const knowledge_pagerefresh = (): string => 'Обновить';
-export const knowledge_pagesdescription = (p: { name: string | number }): string => `Страницы сайта ${p.name}`;
-export const knowledge_pagestitle = (): string => 'Страницы';
-export const knowledge_pageurl = (): string => 'Адрес';
-export const knowledge_pagewordcount = (): string => 'Слова';
 export const knowledge_statusfailed = (): string => 'Ошибка';
 export const knowledge_statusprocessing = (): string => 'Обработка';
 export const knowledge_statusready = (): string => 'Готов';
 export const knowledge_supportedformats = (): string => 'PDF, DOCX, XLSX, TXT и Markdown файлы до 128 МБ';
 export const knowledge_title = (): string => 'База знаний';
 export const knowledge_uploading = (): string => 'Загрузка...';
-export const knowledge_websiteautoupdate = (): string => 'Автообновление';
-export const knowledge_websitecolumncrawled = (): string => 'Последнее чтение';
-export const knowledge_websitecolumnname = (): string => 'Сайт';
-export const knowledge_websitecolumnpages = (): string => 'Страницы';
-export const knowledge_websitecolumnstatus = (): string => 'Статус';
-export const knowledge_websitecrawlerrortitle = (): string => 'Ошибка чтения';
-export const knowledge_websitecrawling = (p: { max_pages: string | number; pages_crawled: string | number }): string =>
-	`Чтение... ${p.pages_crawled} из ${p.max_pages} страниц`;
-export const knowledge_websitecrawlstarting = (): string => 'Начало чтения...';
-export const knowledge_websitedeleteconfirm = (): string =>
-	'Вы уверены, что хотите удалить этот сайт и все его страницы? Это действие нельзя отменить.';
-export const knowledge_websitedeletetitle = (): string => 'Удаление сайта';
-export const knowledge_websitefrequencydaily = (): string => 'Ежедневно';
-export const knowledge_websitefrequencymonthly = (): string => 'Ежемесячно';
-export const knowledge_websitefrequencyweekly = (): string => 'Еженедельно';
-export const knowledge_websitemaxdepth = (): string => 'Глубина страниц';
-export const knowledge_websitemaxpages = (): string => 'Макс. страниц';
-export const knowledge_websitename = (): string => 'Название';
-export const knowledge_websitenameplaceholder = (): string => 'Мой сайт';
-export const knowledge_websiteoptions = (): string => 'Показать параметры';
-export const knowledge_websitepages = (p: { count: string | number }): string => `${p.count} страниц`;
-export const knowledge_websiterecrawl = (): string => 'Перечитать';
-export const knowledge_websitesdescription = (): string => 'Чтение сайтов для автоматического изучения их содержимого.';
-export const knowledge_websitestab = (): string => 'Сайты';
-export const knowledge_websitestatuscrawling = (): string => 'Чтение';
-export const knowledge_websitestatusfailed = (): string => 'Ошибка';
-export const knowledge_websitestatusidle = (): string => 'Ожидание';
-export const knowledge_websiteupdatefrequency = (): string => 'Частота обновления';
-export const knowledge_websiteurl = (): string => 'Адрес сайта';
-export const knowledge_websiteurlplaceholder = (): string => 'https://example.com';
-export const knowledge_websiteviewpages = (): string => 'Просмотр страниц';
 export const live_callcompleted = (p: { duration: string | number }): string => `Звонок завершён (${p.duration})`;
 export const live_callendedwitherror = (p: { error: string | number }): string =>
 	`Звонок завершился с ошибкой: ${p.error}`;
@@ -1277,9 +1219,6 @@ export const toasts_documentfailed = (p: { name: string | number }): string => `
 export const toasts_documentready = (p: { name: string | number }): string => `${p.name} готов`;
 export const toasts_documentsuploaded = (p: { count: string | number; label: string | number }): string =>
 	`Загружено: ${p.count} ${p.label}`;
-export const toasts_pagedeleted = (): string => 'Страница успешно удалена';
-export const toasts_pagerefreshstarted = (): string => 'Обновление страницы начато';
-export const toasts_pageupdated = (): string => 'Страница успешно обновлена';
 export const toasts_phonenumberrented = (): string => 'Номер подключён и активен';
 export const toasts_phonenumberdeleted = (): string => 'Номер телефона успешно удалён';
 export const toasts_phonenumberupdated = (): string => 'Номер телефона успешно обновлён';
@@ -1296,12 +1235,6 @@ export const toasts_uploadfaileddetails = (p: {
 	label: string | number;
 	names: string | number;
 }): string => `Ошибка загрузки (${p.count} ${p.label}): ${p.names}`;
-export const toasts_websitecrawlcomplete = (p: { count: string | number }): string =>
-	`Сайт прочитан — изучено страниц: ${p.count}`;
-export const toasts_websitecrawlfailed = (): string => 'Не удалось прочитать сайт';
-export const toasts_websitecrawlstarted = (): string => 'Повторное чтение начато';
-export const toasts_websitecreated = (): string => 'Сайт добавлен — чтение начато';
-export const toasts_websitedeleted = (): string => 'Сайт успешно удалён';
 export const whisper_inputlabel = (): string => 'Сообщение подсказки';
 export const whisper_label = (): string => 'Подсказка';
 export const whisper_placeholder = (): string => 'Подсказать ассистенту...';

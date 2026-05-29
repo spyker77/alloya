@@ -16,7 +16,6 @@ from src.taskiq.tasks.campaign import (
 from src.taskiq.tasks.email import send_daily_digest_task, send_transcript_email_task
 from src.taskiq.tasks.knowledge import process_knowledge_document_task, sync_knowledge_assistant_task
 from src.taskiq.tasks.reflection import reflect_on_call_task
-from src.taskiq.tasks.website import crawl_website_task, refresh_website_page_task
 
 
 @pytest.mark.parametrize(
@@ -27,8 +26,6 @@ from src.taskiq.tasks.website import crawl_website_task, refresh_website_page_ta
         (send_transcript_email_task, lambda: (str(uuid4()), ["user@example.com"]), "error", "message", "не найден"),
         (send_daily_digest_task, lambda: (str(uuid4()), ["user@example.com"]), "error", "message", "не найден"),
         (process_campaign_calls_task, lambda: (str(uuid4()),), "error", "message", "не найден"),
-        (crawl_website_task, lambda: (str(uuid4()),), "skipped", "message", "не найден"),
-        (refresh_website_page_task, lambda: (str(uuid4()), str(uuid4())), "error", "message", "не найден"),
         (reflect_on_call_task, lambda: (str(uuid4()),), "skipped", "reason", "call_not_found"),
     ],
     ids=[
@@ -37,8 +34,6 @@ from src.taskiq.tasks.website import crawl_website_task, refresh_website_page_ta
         "transcript_email",
         "daily_digest",
         "campaign_calls",
-        "crawl_website",
-        "refresh_page",
         "reflect_on_call",
     ],
 )

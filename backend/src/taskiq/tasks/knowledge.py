@@ -57,10 +57,6 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
             service = KnowledgeService(db)
             assistant_ids_to_attach = await service.process_document(doc, file_data)
             doc.status = KnowledgeDocumentStatusEnum.READY
-
-            from src.services.website_knowledge import WebsiteKnowledgeService  # circular: imports tasks
-
-            await WebsiteKnowledgeService.sync_website_page_status(db, doc_id, KnowledgeDocumentStatusEnum.READY)
             await db.commit()
 
         # Fan out per-assistant attach off the worker session — Yandex create_and_poll
@@ -80,15 +76,6 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
                 if doc:
                     doc.status = KnowledgeDocumentStatusEnum.FAILED
                     doc.error_message = str(e)[:500]
-
-                from src.services.website_knowledge import WebsiteKnowledgeService  # circular: imports tasks
-
-                await WebsiteKnowledgeService.sync_website_page_status(
-                    db,
-                    doc_id,
-                    KnowledgeDocumentStatusEnum.FAILED,
-                    error_message=str(e)[:200],
-                )
                 await db.commit()
 
                 if original_filename:

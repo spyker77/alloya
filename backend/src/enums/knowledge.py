@@ -21,17 +21,6 @@ class KnowledgeSyncStatusEnum(StrEnum):
     ERROR = "error"
 
 
-class KnowledgeSourceTypeEnum(StrEnum):
-    UPLOAD = "upload"
-    WEBSITE = "website"
-
-
-class WebsiteSourceStatusEnum(StrEnum):
-    IDLE = "idle"
-    CRAWLING = "crawling"
-    FAILED = "failed"
-
-
 class KnowledgeBackendEnum(StrEnum):
     VECTOR_STORE = "vector_store"
     FAKE = "fake"  # for tests

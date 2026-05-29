@@ -100,30 +100,6 @@ export type WebSocketEvent =
 			timestamp: string;
 	  }
 	| {
-			type: 'website_crawl_started';
-			website_source_id: string;
-			timestamp: string;
-	  }
-	| {
-			type: 'website_crawl_progress';
-			website_source_id: string;
-			pages_crawled: number;
-			max_pages: number;
-			timestamp: string;
-	  }
-	| {
-			type: 'website_crawl_complete';
-			website_source_id: string;
-			page_count: number;
-			timestamp: string;
-	  }
-	| {
-			type: 'website_crawl_failed';
-			website_source_id: string;
-			error: string;
-			timestamp: string;
-	  }
-	| {
 			type: 'phone_status_changed';
 			phone_id: string;
 			status: string;

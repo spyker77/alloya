@@ -22,7 +22,6 @@ from src.models.call import Call
 from src.models.phone_number import PhoneNumber
 from src.schemas.call import AssistantConfig
 from src.security.jwt import create_stream_token, decode_stream_token
-from src.taskiq.tasks.website import handle_crawl_failure_task, process_crawl_results_task
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhook", tags=["webhook"])
@@ -264,23 +263,3 @@ async def _dequeue_next_caller(workspace_id: UUID) -> None:
 
     except Exception:
         logger.exception(f"Failed to dequeue caller for workspace {workspace_id}")
-
-
-@router.post("/crawl")
-async def handle_crawl_callback(request: Request) -> None:
-    payload = await request.json()
-    event_type = payload.get("type")  # "crawl.completed" | "crawl.failed"
-    crawl_id = payload.get("id")
-    metadata = payload.get("metadata", {})
-    source_id = metadata.get("source_id")
-
-    if not source_id:
-        return
-
-    logger.info(f"Crawl webhook: type={event_type}, source_id={source_id}, crawl_id={crawl_id}")
-
-    if event_type == "crawl.completed":
-        await process_crawl_results_task.kiq(source_id, crawl_id)
-    elif event_type == "crawl.failed":
-        error = payload.get("error") or "Crawl failed"
-        await handle_crawl_failure_task.kiq(source_id, error[:500])

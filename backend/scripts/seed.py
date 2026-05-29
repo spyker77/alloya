@@ -14,7 +14,7 @@ from src.enums.assistant import AgentRoleEnum, YandexVoiceEnum, default_amplua_f
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
-from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSourceTypeEnum
+from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallStatusEnum,
@@ -931,7 +931,6 @@ async def seed_knowledge_documents(session, workspace_id: str, assistants: list[
             file_size=size,
             storage_key=f"knowledge/{workspace_id}/{filename}",
             status=KnowledgeDocumentStatusEnum.READY,
-            source_type=KnowledgeSourceTypeEnum.UPLOAD,
             workspace_id=workspace_id,
         )
         # Link each doc to the first assistant so the assistant detail page

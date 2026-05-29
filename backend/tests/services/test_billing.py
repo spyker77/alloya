@@ -232,27 +232,6 @@ async def test_record_external_usd_error_logged_not_raised(monkeypatch, test_use
     assert any("Failed to record" in r.message for r in caplog.records)
 
 
-async def test_record_external_usd_knowledge(test_user):
-    await CostService.record_external_usd(
-        test_user.workspace_id,
-        CostCategoryEnum.WEBSITE_CRAWL,
-        "firecrawl",
-        0.018,
-        detail={"source_id": "abc-123", "pages": 9},
-    )
-
-    event = await _get_single_cost_event()
-    assert event.category == CostCategoryEnum.WEBSITE_CRAWL
-    assert event.amount_minor == round(0.018 * USD_TO_RUB * 100)
-    assert event.currency == CurrencyEnum.RUB
-    assert event.source == "firecrawl"
-    assert event.call_id is None
-    assert event.detail["source_id"] == "abc-123"
-    assert event.detail["pages"] == 9
-    assert event.detail["provider_cost_usd"] == 0.018
-    assert event.detail["usd_to_rub"] == USD_TO_RUB
-
-
 async def test_call_billing_trial_no_usage_is_free(test_user):
     cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
     assert cost == 0

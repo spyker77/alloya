@@ -5,7 +5,6 @@ import pytest
 from pydantic import ValidationError
 
 from src.schemas.campaign import CampaignCreate
-from src.schemas.website_knowledge import WebsiteSourceCreate
 from src.utils.cron_utils import cron_matches_now, validate_cron
 
 
@@ -144,26 +143,6 @@ def test_cron_matches_now_weekday_7_as_sunday(date: datetime, expected: bool):
 )
 def test_cron_matches_now_edge_cases(cron_expression: str, date: datetime, expected: bool):
     assert cron_matches_now(cron_expression, date) is expected
-
-
-def test_website_source_create_rejects_invalid_cron():
-    with pytest.raises(ValidationError, match="Invalid cron expression"):
-        WebsiteSourceCreate(url="https://example.com", cron_expression="not valid")
-
-
-def test_website_source_create_accepts_valid_cron():
-    s = WebsiteSourceCreate(url="https://example.com", cron_expression="0 9 * * 1-5")
-    assert s.cron_expression == "0 9 * * 1-5"
-
-
-def test_website_source_create_accepts_none_cron():
-    s = WebsiteSourceCreate(url="https://example.com", cron_expression=None)
-    assert s.cron_expression is None
-
-
-def test_website_source_create_normalizes_empty_to_none():
-    s = WebsiteSourceCreate(url="https://example.com", cron_expression="")
-    assert s.cron_expression is None
 
 
 def test_campaign_create_rejects_invalid_cron():

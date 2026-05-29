@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.knowledge import (
     KnowledgeDocumentStatusEnum,
-    KnowledgeSourceTypeEnum,
     KnowledgeSyncReasonEnum,
     KnowledgeSyncStatusEnum,
 )
@@ -236,13 +235,12 @@ class KnowledgeService:
         workspace_id: UUID,
         page: int = 1,
         page_size: int = 50,
-        source_type: KnowledgeSourceTypeEnum | None = None,
     ) -> tuple[list[KnowledgeDocument], int]:
-        filters = [KnowledgeDocument.workspace_id == workspace_id]
-        if source_type is not None:
-            filters.append(KnowledgeDocument.source_type == source_type)
-
-        query = select(KnowledgeDocument).where(*filters).order_by(KnowledgeDocument.created_at.desc())
+        query = (
+            select(KnowledgeDocument)
+            .where(KnowledgeDocument.workspace_id == workspace_id)
+            .order_by(KnowledgeDocument.created_at.desc())
+        )
         return await paginate(self.db, query, page=page, page_size=page_size)
 
     async def get_document_by_id(self, doc_id: UUID, workspace_id: UUID) -> KnowledgeDocument | None:

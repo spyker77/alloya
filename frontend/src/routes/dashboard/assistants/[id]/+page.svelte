@@ -12,10 +12,7 @@
 		deleteAssistant,
 		getAnalyticsSummary,
 		getCallsAnalytics,
-		getLinkedSources,
-		linkAssistant,
 		listAssistantCalls,
-		unlinkAssistant,
 		updateAssistant
 	} from '$lib/api/generated';
 	import type {
@@ -234,7 +231,6 @@
 	let autoRetryMaxAttempts = $state(3);
 	let autoRetryDelayMinutes = $state(60);
 	let selectedKnowledgeDocIds = $state<string[]>([]);
-	let selectedWebsiteSourceIds = $state<string[]>([]);
 	let selectedIntegrationConnectionIds = $state<string[] | null>(null);
 	let error = $state('');
 
@@ -280,7 +276,6 @@
 		autoRetryMaxAttempts: number;
 		autoRetryDelayMinutes: number;
 		selectedKnowledgeDocIds: string[];
-		selectedWebsiteSourceIds: string[];
 		selectedIntegrationConnectionIds: string[] | null;
 	}
 
@@ -314,7 +309,6 @@
 			autoRetryMaxAttempts,
 			autoRetryDelayMinutes,
 			selectedKnowledgeDocIds: [...selectedKnowledgeDocIds],
-			selectedWebsiteSourceIds: [...selectedWebsiteSourceIds],
 			selectedIntegrationConnectionIds:
 				selectedIntegrationConnectionIds === null ? null : [...selectedIntegrationConnectionIds]
 		};
@@ -395,21 +389,10 @@
 		autoRetryEnabled = assistantData.auto_retry_enabled ?? false;
 		autoRetryMaxAttempts = assistantData.auto_retry_max_attempts ?? 3;
 		autoRetryDelayMinutes = assistantData.auto_retry_delay_minutes ?? 60;
-		selectedKnowledgeDocIds = (assistantData.knowledge_documents ?? [])
-			.filter((doc) => doc.source_type === 'upload')
-			.map((doc) => doc.id);
+		selectedKnowledgeDocIds = (assistantData.knowledge_documents ?? []).map((doc) => doc.id);
 		selectedIntegrationConnectionIds = assistantData.enabled_integration_connection_ids ?? null;
 
 		needsKnowledgeLoad = true;
-
-		// Load linked website source IDs for this assistant.
-		getLinkedSources({ path: { assistant_id: assistantData.id }, throwOnError: true }).then((ids) => {
-			selectedWebsiteSourceIds = ids;
-			// Re-take snapshot after website sources are loaded.
-			queueMicrotask(() => {
-				savedSnapshot = takeSnapshot();
-			});
-		});
 
 		// Take a snapshot of the initial form state for unsaved changes detection.
 		// Use queueMicrotask to ensure all $state bindings have settled.
@@ -459,24 +442,6 @@
 			};
 
 			await updateAssistant({ path: { assistant_id: id }, body: payload, throwOnError: true });
-
-			// Sync website source links (link added / unlink removed).
-			if (savedSnapshot) {
-				const addedSources = selectedWebsiteSourceIds.filter(
-					(sid) => !savedSnapshot!.selectedWebsiteSourceIds.includes(sid)
-				);
-				const removedSources = savedSnapshot.selectedWebsiteSourceIds.filter(
-					(sid) => !selectedWebsiteSourceIds.includes(sid)
-				);
-				await Promise.all([
-					...addedSources.map((sid) =>
-						linkAssistant({ path: { source_id: sid }, body: { assistant_id: id }, throwOnError: true })
-					),
-					...removedSources.map((sid) =>
-						unlinkAssistant({ path: { source_id: sid }, body: { assistant_id: id }, throwOnError: true })
-					)
-				]);
-			}
 
 			savedSnapshot = takeSnapshot();
 			toast.success(m.toasts_assistantupdated());
@@ -682,7 +647,6 @@
 					bind:transcriptEmails
 					bind:forwardPhoneNumber
 					bind:selectedKnowledgeDocIds
-					bind:selectedWebsiteSourceIds
 					bind:selfImproveEnabled
 					bind:autoRetryEnabled
 					bind:autoRetryMaxAttempts

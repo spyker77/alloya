@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
 from src.dependencies import AssistantSvc, KnowledgeSvc, WorkspaceAdmin, WorkspaceMember
-from src.enums.knowledge import KnowledgeSourceTypeEnum, KnowledgeSyncStatusEnum
+from src.enums.knowledge import KnowledgeSyncStatusEnum
 from src.infrastructure.storage import get_file_url
 from src.schemas.knowledge import (
     KnowledgeDocumentDownloadResponse,
@@ -25,10 +25,9 @@ async def list_documents(
     service: KnowledgeSvc,
     page: int = 1,
     page_size: int = 50,
-    source_type: KnowledgeSourceTypeEnum | None = None,
 ) -> KnowledgeDocumentListResponse:
-    """Возвращает постраничный список документов базы знаний с опциональным фильтром по типу источника."""
-    items, total = await service.list_documents(ws.workspace_id, page, page_size, source_type=source_type)
+    """Возвращает постраничный список документов базы знаний."""
+    items, total = await service.list_documents(ws.workspace_id, page, page_size)
     return KnowledgeDocumentListResponse(items=items, total=total, page=page, page_size=page_size)
 
 

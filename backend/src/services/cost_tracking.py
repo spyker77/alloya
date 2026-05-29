@@ -19,8 +19,6 @@ COST_PRECISION = 6
 # Stored per cost_event so the FX rate that priced each row is recoverable.
 USD_TO_RUB: float = CONFIG.USD_TO_RUB
 
-FIRECRAWL_COST_PER_PAGE = 0.00633  # $19 / 3,000 credits (Hobby tier), 1 credit per crawled page
-
 
 class CostService:
     @staticmethod

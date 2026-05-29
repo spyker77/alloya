@@ -189,7 +189,6 @@ secrets:
   voximplantAccountId: ""
   voximplantApiKeyId: ""
   voximplantRuleId: ""
-  firecrawlApiKey: ""
 
   databaseUrl: ""
   databaseHost: ""

@@ -5,7 +5,6 @@ from pydantic import BaseModel, ConfigDict
 
 from src.enums.knowledge import (
     KnowledgeDocumentStatusEnum,
-    KnowledgeSourceTypeEnum,
     KnowledgeSyncReasonEnum,
     KnowledgeSyncStatusEnum,
 )
@@ -21,7 +20,6 @@ class KnowledgeDocumentResponse(BaseModel):
     file_size: int
     status: KnowledgeDocumentStatusEnum
     error_message: str | None
-    source_type: KnowledgeSourceTypeEnum
     created_at: datetime
     updated_at: datetime
 

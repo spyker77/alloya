@@ -75,13 +75,6 @@ class Workspace(AbstractBase):
         passive_deletes="all",
         lazy="raise",
     )
-    website_sources: Mapped[list["WebsiteSource"]] = relationship(
-        "WebsiteSource",
-        back_populates="workspace",
-        cascade="save-update, merge",
-        passive_deletes="all",
-        lazy="raise",
-    )
     campaigns: Mapped[list["Campaign"]] = relationship(
         "Campaign",
         back_populates="workspace",

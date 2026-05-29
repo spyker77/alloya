@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlalchemy import Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSourceTypeEnum
+from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.models._base import AbstractBase
 
 
@@ -20,10 +20,6 @@ class KnowledgeDocument(AbstractBase):
         default=KnowledgeDocumentStatusEnum.PROCESSING,
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    source_type: Mapped[KnowledgeSourceTypeEnum] = mapped_column(
-        Enum(KnowledgeSourceTypeEnum, native_enum=False, length=64),
-        default=KnowledgeSourceTypeEnum.UPLOAD,
-    )
     vector_store_file_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
 
     workspace_id: Mapped[UUID] = mapped_column(

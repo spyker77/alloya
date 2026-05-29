@@ -99,30 +99,6 @@ class LiveDocumentFailedEvent(BaseLiveEvent):
     error: str
 
 
-class LiveWebsiteCrawlStartedEvent(BaseLiveEvent):
-    type: LiveMessageTypeEnum = LiveMessageTypeEnum.WEBSITE_CRAWL_STARTED
-    website_source_id: str
-
-
-class LiveWebsiteCrawlProgressEvent(BaseLiveEvent):
-    type: LiveMessageTypeEnum = LiveMessageTypeEnum.WEBSITE_CRAWL_PROGRESS
-    website_source_id: str
-    pages_crawled: int
-    max_pages: int
-
-
-class LiveWebsiteCrawlCompleteEvent(BaseLiveEvent):
-    type: LiveMessageTypeEnum = LiveMessageTypeEnum.WEBSITE_CRAWL_COMPLETE
-    website_source_id: str
-    page_count: int
-
-
-class LiveWebsiteCrawlFailedEvent(BaseLiveEvent):
-    type: LiveMessageTypeEnum = LiveMessageTypeEnum.WEBSITE_CRAWL_FAILED
-    website_source_id: str
-    error: str
-
-
 class LivePhoneStatusChangedEvent(BaseLiveEvent):
     type: LiveMessageTypeEnum = LiveMessageTypeEnum.PHONE_STATUS_CHANGED
     phone_id: str

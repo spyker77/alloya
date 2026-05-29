@@ -175,7 +175,6 @@ async def test_record_chat_completion_swallows_unknown_model(create_call, test_u
     [
         (CostCategoryEnum.TELEPHONY_VOICE, True),
         (CostCategoryEnum.TELEPHONY_SMS, True),
-        (CostCategoryEnum.WEBSITE_CRAWL, False),
         (CostCategoryEnum.EMBEDDING, False),
     ],
 )

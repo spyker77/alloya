@@ -30,7 +30,6 @@ from src.api.roles import router as roles_router
 from src.api.testing import router as testing_router
 from src.api.users import router as users_router
 from src.api.webhook import router as webhook_router
-from src.api.website_knowledge import router as website_knowledge_router
 from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
 from src.enums.common import EnvironmentEnum
@@ -138,7 +137,6 @@ api_router.include_router(campaigns_router)
 api_router.include_router(assistants_router)
 api_router.include_router(roles_router)
 api_router.include_router(calls_router)
-api_router.include_router(website_knowledge_router)
 api_router.include_router(knowledge_router)
 api_router.include_router(integrations_router)
 api_router.include_router(phone_numbers_router)

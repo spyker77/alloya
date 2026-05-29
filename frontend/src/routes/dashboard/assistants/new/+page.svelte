@@ -6,7 +6,7 @@
 	import { dashboardRoleMessages } from '$lib/i18n/lookups-dashboard';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { createAssistant, linkAssistant } from '$lib/api/generated';
+	import { createAssistant } from '$lib/api/generated';
 	import type {
 		AssistantCreate,
 		RoleDefinitionResponse as RoleDefinition,
@@ -84,7 +84,6 @@
 	let autoRetryDelayMinutes = $state(60);
 	let selectedRole = $state<AgentRole>('custom');
 	let selectedKnowledgeDocIds = $state<string[]>([]);
-	let selectedWebsiteSourceIds = $state<string[]>([]);
 	// New assistants default to "no allowlist" so they can use every active
 	// workspace integration out of the box; users opt in to scoping later.
 	let selectedIntegrationConnectionIds = $state<string[] | null>(null);
@@ -164,20 +163,7 @@
 				enabled_integration_connection_ids: selectedIntegrationConnectionIds
 			};
 
-			const created = await createAssistant({ body: payload, throwOnError: true });
-
-			// Link selected website sources to the new assistant.
-			if (selectedWebsiteSourceIds.length > 0) {
-				await Promise.all(
-					selectedWebsiteSourceIds.map((sid) =>
-						linkAssistant({
-							path: { source_id: sid },
-							body: { assistant_id: created.id },
-							throwOnError: true
-						})
-					)
-				);
-			}
+			await createAssistant({ body: payload, throwOnError: true });
 
 			toast.success(m.toasts_assistantcreated());
 			goto('/dashboard/assistants');
@@ -301,7 +287,6 @@
 			bind:transcriptEmails
 			bind:forwardPhoneNumber
 			bind:selectedKnowledgeDocIds
-			bind:selectedWebsiteSourceIds
 			bind:selfImproveEnabled
 			bind:autoRetryEnabled
 			bind:autoRetryMaxAttempts

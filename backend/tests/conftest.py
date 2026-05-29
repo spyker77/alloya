@@ -18,7 +18,6 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import src.infrastructure.firecrawl as firecrawl_module
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
 from src.ai.tool_definitions import ToolDefinition
@@ -36,7 +35,7 @@ from src.enums.billing import (
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
-from src.enums.knowledge import KnowledgeDocumentStatusEnum, WebsiteSourceStatusEnum
+from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallSessionStatusEnum,
@@ -70,8 +69,6 @@ from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
 from src.models.phone_number import PhoneNumber
 from src.models.user import User
-from src.models.website_page import WebsitePage
-from src.models.website_source import WebsiteSource
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.notifications.registry import CHANNELS as NOTIFICATION_CHANNELS
@@ -86,7 +83,6 @@ from src.services.live import LiveConnectionManager
 from src.services.numbers import AttachedRental, AttachedSipTrunk, RentalCatalog, RentalRegion, SipTestResult
 from src.services.plan_catalog import reconcile_plan_catalog
 from src.services.user import UserService
-from src.services.website_crawler import WebsiteCrawlerService
 from src.services.workspace import WorkspaceService
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
@@ -223,14 +219,6 @@ async def patch_httpx_for_testing(monkeypatch, test_client):
         original_init(self, *args, **kwargs)
 
     monkeypatch.setattr(httpx.AsyncClient, "__init__", patched_init)
-
-
-@pytest.fixture
-def mock_firecrawl_client(monkeypatch):
-    mock_client = AsyncMock()
-    mock_client.start_crawl = AsyncMock(return_value=MagicMock(id="test-job-id"))
-    monkeypatch.setattr(firecrawl_module, "_firecrawl_client", mock_client)
-    return mock_client
 
 
 SEND_EMAIL_CONSUMERS = (
@@ -729,71 +717,6 @@ def mock_vs_client(monkeypatch):
     client.files.delete = AsyncMock()
     monkeypatch.setattr("src.services.knowledge_backends.get_yandex_vector_store_client", lambda: client)
     return client
-
-
-@pytest.fixture
-def mock_crawler_service():
-    def _factory(workspace_id, page_count=3):
-        mock_crawl_result = MagicMock()
-        mock_crawl_result.seen_urls = set()
-        mock_crawl_result.total_pages_from_api = page_count
-        mock_crawl_result.pages = [MagicMock()] * page_count
-
-        mock_instance = MagicMock()
-        mock_instance.fetch_crawl_results = AsyncMock(return_value=mock_crawl_result)
-        mock_instance.persist_crawl_results = AsyncMock(return_value=[])
-        mock_instance.cleanup_stale_pages = AsyncMock()
-        mock_instance.finalize_success = AsyncMock(return_value=(page_count, workspace_id))
-        mock_instance.start_crawl = AsyncMock(return_value="fc-mock-id")
-
-        mock_cls = MagicMock(wraps=WebsiteCrawlerService)
-        mock_cls.return_value = mock_instance
-        return mock_cls, mock_instance
-
-    return _factory
-
-
-@pytest.fixture
-async def create_website_source(db_session, test_user):
-    async def _create(owner=None, **overrides):
-        target_user = owner or test_user
-        data = {
-            "url": "https://example.com",
-            "name": "Example",
-            "max_depth": 3,
-            "max_pages": 100,
-            "status": WebsiteSourceStatusEnum.IDLE,
-            "page_count": 0,
-            "workspace_id": target_user.workspace_id,
-        }
-        data.update(overrides)
-        source = WebsiteSource(**data)
-        db_session.add(source)
-        await db_session.commit()
-        return source
-
-    return _create
-
-
-@pytest.fixture
-async def create_website_page(db_session):
-    async def _create(source, **overrides):
-        data = {
-            "url": f"https://example.com/{uuid4().hex[:8]}",
-            "path": f"/{uuid4().hex[:8]}",
-            "title": "Test Page",
-            "content_hash": uuid4().hex,
-            "word_count": 100,
-            "status": KnowledgeDocumentStatusEnum.READY,
-            "website_source_id": source.id,
-        }
-        data.update(overrides)
-        page = WebsitePage(**data)
-        db_session.add(page)
-        await db_session.commit()
-        return page
-
-    return _create
 
 
 @pytest.fixture

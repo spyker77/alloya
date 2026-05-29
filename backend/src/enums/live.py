@@ -10,8 +10,4 @@ class LiveMessageTypeEnum(StrEnum):
     DOCUMENT_READY = "document_ready"
     DOCUMENT_FAILED = "document_failed"
     CALL_SNAPSHOT = "call_snapshot"
-    WEBSITE_CRAWL_STARTED = "website_crawl_started"
-    WEBSITE_CRAWL_PROGRESS = "website_crawl_progress"
-    WEBSITE_CRAWL_COMPLETE = "website_crawl_complete"
-    WEBSITE_CRAWL_FAILED = "website_crawl_failed"
     PHONE_STATUS_CHANGED = "phone_status_changed"

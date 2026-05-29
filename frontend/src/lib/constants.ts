@@ -18,7 +18,6 @@ import type {
 	SpeakerEnum,
 	SubscriptionStatusEnum,
 	VoicemailActionEnum,
-	WebsiteSourceStatusEnum,
 	WorkspaceRoleEnum
 } from '$lib/api/generated';
 
@@ -113,14 +112,6 @@ export const KnowledgeDocumentStatus = {
 } as const satisfies Record<string, KnowledgeDocumentStatusEnum>;
 
 export type KnowledgeDocumentStatusType = KnowledgeDocumentStatusEnum;
-
-export const WebsiteSourceStatus = {
-	IDLE: 'idle',
-	CRAWLING: 'crawling',
-	FAILED: 'failed'
-} as const satisfies Record<string, WebsiteSourceStatusEnum>;
-
-export type WebsiteSourceStatusType = WebsiteSourceStatusEnum;
 
 export const WorkspaceRole = {
 	OWNER: 'owner',

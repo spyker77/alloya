@@ -30,7 +30,6 @@ from src.services.notification import NotificationService, get_notification_serv
 from src.services.payment import PaymentService, get_payment_service
 from src.services.phone_number import PhoneNumberService, get_phone_number_service
 from src.services.user import UserService, get_user_service
-from src.services.website_knowledge import WebsiteKnowledgeService, get_website_knowledge_service
 from src.services.workspace import WorkspaceService, get_workspace_service
 
 Db = Annotated[AsyncSession, Depends(get_db)]
@@ -56,5 +55,4 @@ NotificationSvc = Annotated[NotificationService, Depends(get_notification_servic
 PaymentSvc = Annotated[PaymentService, Depends(get_payment_service)]
 PhoneNumberSvc = Annotated[PhoneNumberService, Depends(get_phone_number_service)]
 UserSvc = Annotated[UserService, Depends(get_user_service)]
-WebsiteKnowledgeSvc = Annotated[WebsiteKnowledgeService, Depends(get_website_knowledge_service)]
 WorkspaceSvc = Annotated[WorkspaceService, Depends(get_workspace_service)]

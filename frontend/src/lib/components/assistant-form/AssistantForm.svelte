@@ -11,12 +11,11 @@
 		DEFAULT_AMPLUA,
 		type YandexAmpluaType
 	} from '$lib/data/voice-amplua';
-	import { listConnections, listDocuments, listProviders, listSources } from '$lib/api/generated';
+	import { listConnections, listDocuments, listProviders } from '$lib/api/generated';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
 		IntegrationProviderSchema as IntegrationProviderInfo,
-		KnowledgeDocumentResponse as KnowledgeDocument,
-		WebsiteSourceResponse as WebsiteSource
+		KnowledgeDocumentResponse as KnowledgeDocument
 	} from '$lib/api/generated';
 	import { integrationStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
@@ -44,7 +43,7 @@
 	} from '$lib/constants';
 	import { toolsJsonExample, toggleBuiltinTool, validateToolsJson } from './helpers';
 	import { formatDurationLong } from '$lib/utils';
-	import { Plus, FileText, Globe, ChevronDown, Check, Plug } from 'lucide-svelte';
+	import { Plus, FileText, ChevronDown, Check, Plug } from 'lucide-svelte';
 
 	let {
 		name = $bindable(''),
@@ -68,7 +67,6 @@
 		transcriptEmails = $bindable<string[]>([]),
 		forwardPhoneNumber = $bindable(''),
 		selectedKnowledgeDocIds = $bindable<string[]>([]),
-		selectedWebsiteSourceIds = $bindable<string[]>([]),
 		selfImproveEnabled = $bindable(false),
 		autoRetryEnabled = $bindable(false),
 		autoRetryMaxAttempts = $bindable(3),
@@ -100,7 +98,6 @@
 		transcriptEmails: string[];
 		forwardPhoneNumber: string;
 		selectedKnowledgeDocIds: string[];
-		selectedWebsiteSourceIds: string[];
 		selfImproveEnabled: boolean;
 		autoRetryEnabled: boolean;
 		autoRetryMaxAttempts: number;
@@ -117,7 +114,6 @@
 	let toolsJsonError = $state('');
 	let isLoadingKnowledge = $state(false);
 	let availableKnowledgeDocs = $state<KnowledgeDocument[]>([]);
-	let availableWebsiteSources = $state<WebsiteSource[]>([]);
 	let isLoadingIntegrations = $state(false);
 	let availableIntegrationConnections = $state<IntegrationConnection[]>([]);
 	let availableIntegrationProviders = $state<IntegrationProviderInfo[]>([]);
@@ -143,15 +139,12 @@
 			.map((x) => x.c);
 	});
 
-	type KnowledgeItem =
-		| { kind: 'doc'; id: string; name: string; data: KnowledgeDocument }
-		| { kind: 'website'; id: string; name: string; data: WebsiteSource };
+	type KnowledgeItem = { id: string; name: string; data: KnowledgeDocument };
 
 	let knowledgeItems = $derived<KnowledgeItem[]>(
-		[
-			...availableKnowledgeDocs.map((d) => ({ kind: 'doc' as const, id: d.id, name: d.original_filename, data: d })),
-			...availableWebsiteSources.map((w) => ({ kind: 'website' as const, id: w.id, name: w.name, data: w }))
-		].sort((a, b) => a.name.localeCompare(b.name))
+		[...availableKnowledgeDocs.map((d) => ({ id: d.id, name: d.original_filename, data: d }))].sort((a, b) =>
+			a.name.localeCompare(b.name)
+		)
 	);
 
 	// Validation error state
@@ -192,12 +185,8 @@
 	export async function loadKnowledgeDocuments() {
 		isLoadingKnowledge = true;
 		try {
-			const [docsResponse, websitesResponse] = await Promise.all([
-				listDocuments({ query: { page: 1, page_size: 100, source_type: 'upload' }, throwOnError: true }),
-				listSources({ query: { page: 1, page_size: 100 }, throwOnError: true })
-			]);
+			const docsResponse = await listDocuments({ query: { page: 1, page_size: 100 }, throwOnError: true });
 			availableKnowledgeDocs = docsResponse.items;
-			availableWebsiteSources = (websitesResponse.items ?? []).filter((w) => w.page_count > 0);
 		} catch (err) {
 			console.error('Failed to load knowledge documents:', err);
 		} finally {
@@ -489,42 +478,29 @@
 			</div>
 		{:else}
 			<div class="space-y-4">
-				{#if availableKnowledgeDocs.length === 0 && availableWebsiteSources.length === 0}
+				{#if availableKnowledgeDocs.length === 0}
 					<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
 						{m.assistants_knowledge_nosources()}
 					</div>
 				{:else}
 					<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
 						{#each knowledgeItems as item (item.id)}
-							{@const switchId = `kb-toggle-${item.kind}-${item.id}`}
-							{@const isChecked =
-								item.kind === 'doc'
-									? selectedKnowledgeDocIds.includes(item.id)
-									: selectedWebsiteSourceIds.includes(item.id)}
+							{@const switchId = `kb-toggle-${item.id}`}
+							{@const isChecked = selectedKnowledgeDocIds.includes(item.id)}
 							<div
 								class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
 							>
 								<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-									{#if item.kind === 'doc'}
-										<FileText class="text-info h-4 w-4 shrink-0" />
-									{:else}
-										<Globe class="text-success h-4 w-4 shrink-0" />
-									{/if}
+									<FileText class="text-info h-4 w-4 shrink-0" />
 									<span class="truncate text-sm">{item.name}</span>
 								</label>
 								<Switch
 									id={switchId}
 									checked={isChecked}
 									onchange={(next) => {
-										if (item.kind === 'doc') {
-											selectedKnowledgeDocIds = next
-												? [...selectedKnowledgeDocIds, item.id]
-												: selectedKnowledgeDocIds.filter((id) => id !== item.id);
-										} else {
-											selectedWebsiteSourceIds = next
-												? [...selectedWebsiteSourceIds, item.id]
-												: selectedWebsiteSourceIds.filter((id) => id !== item.id);
-										}
+										selectedKnowledgeDocIds = next
+											? [...selectedKnowledgeDocIds, item.id]
+											: selectedKnowledgeDocIds.filter((id) => id !== item.id);
 									}}
 									{disabled}
 									aria-label={item.name}

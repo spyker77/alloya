@@ -54,7 +54,6 @@ class Config(BaseSettings):
     KNOWLEDGE_BACKEND: KnowledgeBackendEnum = Field(default=KnowledgeBackendEnum.VECTOR_STORE)
 
     UNIONE_API_KEY: str = Field(default="")
-    FIRECRAWL_API_KEY: str = Field(default="")
     EMAIL_ENABLED: bool = Field(default=True)
 
     TELEGRAM_BOT_TOKEN: str = Field(default="")

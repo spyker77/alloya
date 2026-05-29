@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSourceTypeEnum, KnowledgeSyncReasonEnum
+from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum
 from src.infrastructure.storage import get_file, save_file
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.services.knowledge import KnowledgeService
@@ -43,18 +43,6 @@ async def test_list_documents_returns_workspace_docs(db_session, create_knowledg
 
     _items, total = await knowledge_service.list_documents(test_user.workspace_id)
     assert total == 3
-
-
-async def test_list_documents_filters_by_source_type(db_session, create_knowledge_document, test_user):
-    knowledge_service = KnowledgeService(db_session)
-    await create_knowledge_document(filename="uploaded.txt", source_type=KnowledgeSourceTypeEnum.UPLOAD)
-    await create_knowledge_document(filename="page.md", source_type=KnowledgeSourceTypeEnum.WEBSITE)
-
-    items, total = await knowledge_service.list_documents(
-        test_user.workspace_id, source_type=KnowledgeSourceTypeEnum.UPLOAD
-    )
-    assert total == 1
-    assert items[0].source_type == KnowledgeSourceTypeEnum.UPLOAD
 
 
 async def test_list_documents_ignores_other_workspace(
