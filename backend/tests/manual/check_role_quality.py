@@ -263,8 +263,6 @@ def build_assistant_config(role_type: str, role_def: dict) -> dict:
         "silence_timeout_seconds": role_def["default_silence_timeout_seconds"],
         "max_duration_seconds": role_def["default_max_duration_seconds"],
         "enabled_builtin_tools": role_def.get("default_enabled_builtin_tools") or [],
-        "voicemail_detection_enabled": role_def["default_voicemail_detection"],
-        "voicemail_action": role_def["default_voicemail_action"],
         "auto_retry_enabled": role_def["default_auto_retry_enabled"],
         "max_retry_attempts": role_def["default_max_retry_attempts"],
         "retry_delay_minutes": role_def["default_retry_delay_minutes"],

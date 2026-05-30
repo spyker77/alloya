@@ -35,24 +35,3 @@ class TwilioControlClient:
         except Exception:
             logger.exception(f"Error transferring call {call_sid}")
             return False
-
-    async def send_dtmf(self, call_sid: str, digits: str) -> bool:
-        try:
-            client = get_twilio_client()
-            await client.calls(call_sid).update_async(
-                method="POST",
-                twiml=f'<Response><Play digits="{digits}"/></Response>',
-            )
-            return True
-        except Exception:
-            logger.exception(f"Error sending DTMF for call {call_sid}")
-            return False
-
-    async def send_sms(self, from_number: str, to_number: str, body: str) -> str | None:
-        try:
-            client = get_twilio_client()
-            message = await client.messages.create_async(to=to_number, from_=from_number, body=body)
-            return message.sid
-        except Exception:
-            logger.exception("Error sending SMS")
-            return None

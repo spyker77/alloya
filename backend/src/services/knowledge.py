@@ -18,6 +18,7 @@ from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.knowledge import KnowledgeReindexResult
 from src.services.knowledge_backends import KnowledgeBackend, get_knowledge_backend
 from src.utils.db_utils import paginate
+from src.utils.uploads import sanitize_filename
 
 logger = logging.getLogger(__name__)
 
@@ -45,12 +46,13 @@ class KnowledgeService:
         file_data: bytes,
     ) -> KnowledgeDocument:
         doc_id = uuid4()
-        storage_key = f"knowledge/{workspace_id}/{doc_id}/{filename}"
+        safe_name = sanitize_filename(filename)
+        storage_key = f"knowledge/{workspace_id}/{doc_id}/{safe_name}"
         await save_file(storage_key, file_data, content_type)
 
         doc = KnowledgeDocument(
             id=doc_id,
-            filename=filename,
+            filename=safe_name,
             original_filename=filename,
             content_type=content_type,
             file_size=len(file_data),

@@ -8,24 +8,46 @@ from sqlalchemy import select
 from src.ai.tool_definitions import (
     END_CALL,
     SCHEDULE_CALLBACK,
-    SEND_DTMF,
     SEND_NOTIFICATION_EMAIL,
-    SEND_SMS,
-    TRANSFER_CALL,
+    TRANSFER_TO_HUMAN,
+    build_transfer_to_assistant_tool,
 )
 from src.enums.assistant import BuiltinToolEnum
 from src.enums.integration import IntegrationStatusEnum
 from src.infrastructure.db import db_context
 from src.integrations import registry as integration_registry
+from src.integrations.crypto import get_default_crypto
 from src.integrations.dispatch import dispatch_integration_tool
 from src.models.integration import IntegrationConnection
+from src.models.mcp import McpConnection
 from src.schemas.call import AssistantConfig
 from src.services.custom_tool import CustomToolService, ToolExecutionResult, get_custom_tool_service
 from src.services.knowledge import KnowledgeService
+from src.services.mcp_client import McpClientError, get_mcp_client_service
 
 logger = logging.getLogger(__name__)
 
 ToolFormat = Literal["realtime", "responses"]
+
+# Per-connection prefix namespaces MCP tools so two connections (or an MCP tool and a
+# builtin/custom tool) can't collide. Reversed at dispatch by matching the connection id.
+MCP_TOOL_PREFIX = "mcp_"
+# Tight timeout for the call-setup tools/list fetch so a slow/dead MCP server can't stall a call.
+MCP_DISCOVER_TIMEOUT = 5.0
+
+
+def _mcp_prefix(connection_id: UUID) -> str:
+    return f"{MCP_TOOL_PREFIX}{connection_id.hex[:8]}_"
+
+
+def tool_names_from_realtime_tools(tools: list[dict]) -> frozenset[str]:
+    names = set()
+    for tool in tools:
+        name = tool.get("name") or (tool.get("function") or {}).get("name")
+        if name:
+            names.add(name)
+    return frozenset(names)
+
 
 # Yandex reserves this name; realtime repurposes `description` to carry vector_store_id.
 FILE_SEARCH_TOOL_NAME = "file_search"
@@ -59,15 +81,14 @@ class ToolDispatcher:
         if include_twilio_tools:
             enabled = config.enabled_builtin_tools
             if BuiltinToolEnum.TRANSFER in enabled:
-                tools.append(_to_realtime(TRANSFER_CALL))
-            if BuiltinToolEnum.DTMF in enabled:
-                tools.append(_to_realtime(SEND_DTMF))
-            if BuiltinToolEnum.SMS in enabled:
-                tools.append(_to_realtime(SEND_SMS))
+                tools.append(_to_realtime(TRANSFER_TO_HUMAN))
             if BuiltinToolEnum.SCHEDULE_CALLBACK in enabled:
                 tools.append(_to_realtime(SCHEDULE_CALLBACK))
             if BuiltinToolEnum.SEND_NOTIFICATION_EMAIL in enabled:
                 tools.append(_to_realtime(SEND_NOTIFICATION_EMAIL))
+
+        if config.teammates:
+            tools.append(build_transfer_to_assistant_tool([t.name for t in config.teammates]))
 
         if await self.check_knowledge() and self.vector_store_id:
             tools.append(
@@ -92,8 +113,82 @@ class ToolDispatcher:
                 tools.append(tool)
 
         tools.extend(_to_realtime(tool_def) for tool_def in await self._integration_tool_definitions())
+        tools.extend(await self._mcp_tool_definitions())
 
         return tools
+
+    async def _load_mcp_connections(self) -> list[McpConnection]:
+        config = self.ctx.assistant_config
+        allowlist = config.enabled_mcp_connection_ids
+        if allowlist is not None and not allowlist:
+            return []
+        async with db_context() as db:
+            stmt = select(McpConnection).where(McpConnection.workspace_id == config.workspace_id)
+            if allowlist is not None:
+                stmt = stmt.where(McpConnection.id.in_(allowlist))
+            result = await db.execute(stmt)
+            return list(result.scalars().all())
+
+    async def _mcp_tool_definitions(self) -> list[dict]:
+        try:
+            connections = await self._load_mcp_connections()
+        except Exception as e:
+            logger.warning(f"Session {self.ctx.session_id} - mcp connection lookup failed: {e}")
+            return []
+
+        tools: list[dict] = []
+        for conn in connections:
+            prefix = _mcp_prefix(conn.id)
+            discovered = await self._discover_mcp_tools(conn)
+            tools.extend(
+                {
+                    "type": "function",
+                    "name": prefix + tool["name"],
+                    "description": tool.get("description", ""),
+                    "parameters": tool.get("parameters") or {"type": "object", "properties": {}},
+                }
+                for tool in discovered
+            )
+        return tools
+
+    async def _discover_mcp_tools(self, conn: McpConnection) -> list[dict]:
+        try:
+            token = get_default_crypto().decrypt_string(conn.encrypted_credentials, version=conn.encryption_key_version)
+            return await get_mcp_client_service().discover_tools(
+                conn.server_url,
+                conn.transport,
+                token,
+                timeout=MCP_DISCOVER_TIMEOUT,
+            )
+        except Exception as e:
+            logger.warning(f"Session {self.ctx.session_id} - mcp discover failed for {conn.id}: {e}")
+            return []
+
+    async def execute_mcp_tool(self, tool_name: str, arguments: dict) -> str | None:
+        if not tool_name or not tool_name.startswith(MCP_TOOL_PREFIX):
+            return None
+
+        try:
+            connections = await self._load_mcp_connections()
+        except Exception as e:
+            logger.warning(f"Session {self.ctx.session_id} - mcp connection lookup failed: {e}")
+            return None
+
+        for conn in connections:
+            prefix = _mcp_prefix(conn.id)
+            if not tool_name.startswith(prefix):
+                continue
+            original = tool_name[len(prefix) :]
+            token = get_default_crypto().decrypt_string(conn.encrypted_credentials, version=conn.encryption_key_version)
+            try:
+                return await get_mcp_client_service().call_tool(
+                    conn.server_url, conn.transport, token, original, arguments
+                )
+            except McpClientError as e:
+                logger.warning(f"Session {self.ctx.session_id} - mcp tool '{tool_name}' failed: {e}")
+                return "Не удалось обратиться к внешнему инструменту. Попробуйте чуть позже."
+
+        return None
 
     async def _integration_tool_definitions(self) -> list:
         # Swallow failures — integrations are supplementary, not load-bearing.
@@ -130,14 +225,12 @@ class ToolDispatcher:
             return None
         config = self.ctx.assistant_config
         try:
-            async with db_context() as db:
-                return await dispatch_integration_tool(
-                    db,
-                    workspace_id=config.workspace_id,
-                    tool_name=tool_name,
-                    arguments=arguments,
-                    enabled_connection_ids=config.enabled_integration_connection_ids,
-                )
+            return await dispatch_integration_tool(
+                workspace_id=config.workspace_id,
+                tool_name=tool_name,
+                arguments=arguments,
+                enabled_connection_ids=config.enabled_integration_connection_ids,
+            )
         except Exception as e:
             logger.exception(f"Session {self.ctx.session_id} - integration tool '{tool_name}' crashed: {e}")
             return "Не удалось обратиться к внешней системе. Попробуйте чуть позже."

@@ -21,7 +21,7 @@
 	import { MessageList } from '$lib/components/ui/message-list';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
 	import { Alert } from '$lib/components/ui/alert';
-	import { Phone, MessageSquare, Mic, SendHorizontal, CircleAlert } from 'lucide-svelte';
+	import { Phone, MessageSquare, Mic, SendHorizontal, CircleAlert, ArrowRightLeft } from 'lucide-svelte';
 
 	interface Props {
 		assistantId: string;
@@ -47,14 +47,16 @@
 	let ws: WebSocket | null = null;
 
 	// Chat
-	let chatMessages: Array<{ role: 'user' | 'assistant'; content: string; citations?: Citation[] }> = $state([]);
+	let chatMessages: Array<{ role: 'user' | 'assistant' | 'handoff'; content: string; citations?: Citation[] }> = $state(
+		[]
+	);
 	let streamingCitations: Citation[] = $state([]);
 	let chatInput = $state('');
 	let isStreaming = $state(false);
 	let streamingContent = $state('');
 
 	// Voice
-	let transcripts: Array<{ speaker: 'user' | 'assistant'; text: string }> = $state([]);
+	let transcripts: Array<{ speaker: 'user' | 'assistant' | 'handoff'; text: string }> = $state([]);
 	let micContext: AudioContext | null = null;
 	let mediaStream: MediaStream | null = null;
 	let player: PCMPlayer | null = null;
@@ -250,8 +252,6 @@
 				break;
 
 			case 'citation':
-				// Server-internal file_search emitted a file_citation annotation — surface the
-				// grounding source(s) so the operator can verify which KB doc drove the answer.
 				if (data.filename) {
 					streamingCitations = [...streamingCitations, { filename: data.filename, file_id: data.file_id || '' }];
 				}
@@ -276,6 +276,16 @@
 			case 'message.received':
 				if (data.role === 'user' && data.content) {
 					chatMessages = [...chatMessages, { role: 'user', content: data.content }];
+				}
+				break;
+
+			case 'handoff':
+				if (data.assistant) {
+					if (testMode === 'chat') {
+						chatMessages = [...chatMessages, { role: 'handoff', content: data.assistant }];
+					} else {
+						transcripts = [...transcripts, { speaker: 'handoff', text: data.assistant }];
+					}
 				}
 				break;
 
@@ -433,13 +443,26 @@
 								{@const isFirstInGroup = index === 0 || prevRole !== message.role}
 								{@const isLastInGroup = index === chatMessages.length - 1 || nextRole !== message.role}
 
-								<ChatBubble
-									content={message.content}
-									role={message.role}
-									{isFirstInGroup}
-									{isLastInGroup}
-									class={isFirstInGroup && index !== 0 ? 'mt-4' : ''}
-								/>
+								{#if message.role === 'handoff'}
+									<div class="my-3 flex items-center gap-2.5" role="status" aria-live="polite">
+										<span class="bg-border h-px flex-1"></span>
+										<span
+											class="text-muted-foreground bg-muted inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
+										>
+											<ArrowRightLeft class="h-3.5 w-3.5" strokeWidth={2} />
+											{m.playground_handoff({ name: message.content })}
+										</span>
+										<span class="bg-border h-px flex-1"></span>
+									</div>
+								{:else}
+									<ChatBubble
+										content={message.content}
+										role={message.role}
+										{isFirstInGroup}
+										{isLastInGroup}
+										class={isFirstInGroup && index !== 0 ? 'mt-4' : ''}
+									/>
+								{/if}
 								{#if message.role === 'assistant' && message.citations?.length}
 									<div class="flex flex-wrap gap-1.5 px-3 pt-1 pb-1 text-xs">
 										{#each message.citations as citation (citation.file_id || citation.filename)}
@@ -496,13 +519,26 @@
 							{@const isFirstInGroup = index === 0 || prevSpeaker !== transcript.speaker}
 							{@const isLastInGroup = index === transcripts.length - 1 || nextSpeaker !== transcript.speaker}
 
-							<ChatBubble
-								content={transcript.text}
-								role={transcript.speaker === 'user' ? 'user' : 'assistant'}
-								{isFirstInGroup}
-								{isLastInGroup}
-								class={isFirstInGroup && index !== 0 ? 'mt-4' : ''}
-							/>
+							{#if transcript.speaker === 'handoff'}
+								<div class="my-3 flex items-center gap-2.5" role="status" aria-live="polite">
+									<span class="bg-border h-px flex-1"></span>
+									<span
+										class="text-muted-foreground bg-muted inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
+									>
+										<ArrowRightLeft class="h-3.5 w-3.5" strokeWidth={2} />
+										{m.playground_handoff({ name: transcript.text })}
+									</span>
+									<span class="bg-border h-px flex-1"></span>
+								</div>
+							{:else}
+								<ChatBubble
+									content={transcript.text}
+									role={transcript.speaker === 'user' ? 'user' : 'assistant'}
+									{isFirstInGroup}
+									{isLastInGroup}
+									class={isFirstInGroup && index !== 0 ? 'mt-4' : ''}
+								/>
+							{/if}
 						{/each}
 					</div>
 				{/if}

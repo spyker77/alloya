@@ -21,7 +21,7 @@
 	import type {
 		CampaignResponse as Campaign,
 		CampaignStatsResponse as CampaignStats,
-		CallResponse as Call
+		CallSummaryResponse as Call
 	} from '$lib/api/generated';
 
 	import { toast } from 'svelte-sonner';
@@ -199,10 +199,14 @@
 		}
 	}
 
+	// Re-sync the form only when the loaded record changes (navigation/clone) — not on a same-record
+	// data refresh, which would clobber unsaved edits.
+	let loadedCampaignId: string | undefined;
 	$effect(() => {
 		const campaign_data = data.campaign;
+		if (!campaign_data || campaign_data.id === loadedCampaignId) return;
+		loadedCampaignId = campaign_data.id;
 		untrack(() => {
-			if (!campaign_data) return;
 			name = campaign_data.name;
 			description = campaign_data.description || '';
 			assistantId = campaign_data.assistant_id;

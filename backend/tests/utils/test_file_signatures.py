@@ -51,6 +51,28 @@ def test_docx_accepts_zip_headers():
         )
 
 
+def test_xlsx_accepts_zip_headers():
+    # XLSX is also a ZIP (OOXML) — it must pass the same way DOCX does (regression: was unregistered).
+    for marker in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
+        assert (
+            verify_signature(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                marker + b"\x00" * 32,
+            )
+            is True
+        )
+
+
+def test_xlsx_rejects_non_zip_bytes():
+    assert (
+        verify_signature(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            PDF_HEAD,
+        )
+        is False
+    )
+
+
 def test_docx_rejects_non_zip_bytes():
     assert (
         verify_signature(

@@ -1,28 +1,28 @@
 from dataclasses import dataclass
 
 
-@dataclass
+@dataclass(frozen=True)
 class TelephonyStreamStarted:
     stream_id: str
 
 
-@dataclass
+@dataclass(frozen=True)
 class TelephonyMediaReceived:
     audio_payload: str  # base64-encoded audio in provider-native format
     timestamp: int
 
 
-@dataclass
+@dataclass(frozen=True)
 class TelephonyStreamStopped:
     pass
 
 
-@dataclass
+@dataclass(frozen=True)
 class TelephonyMarkReceived:
     name: str
 
 
-@dataclass
+@dataclass(frozen=True)
 class TelephonyDTMFReceived:
     digit: str
 

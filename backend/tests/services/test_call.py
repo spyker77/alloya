@@ -2,10 +2,10 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from src.enums.common import LanguageEnum
 from src.enums.telephony import (
-    AMDActionEnum,
-    AnsweredByEnum,
     CallDirectionEnum,
     CallSessionStatusEnum,
     CallStatusEnum,
@@ -13,8 +13,8 @@ from src.enums.telephony import (
     InboundCallErrorEnum,
     PhoneNumberStatusEnum,
     SentimentEnum,
-    VoicemailActionEnum,
 )
+from src.models.call import Call
 from src.services.call import CallService
 from src.services.call_session import STALE_THRESHOLD_SECONDS
 from src.utils.time_utils import utcnow
@@ -250,12 +250,9 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
         voice="coral",
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
-        voicemail_detection=True,
-        voicemail_action="hangup",
-        voicemail_message="Please leave a message",
         max_duration_seconds=600,
         forward_phone_number="+1234567890",
-        enabled_builtin_tools=["transfer", "sms"],
+        enabled_builtin_tools=["transfer"],
         role_type="sales_agent",
         transcript_email_recipients=["admin@example.com"],
     )
@@ -270,12 +267,9 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
     assert config.language == "ru"
     assert config.first_message == "Hello!"
     assert config.first_message_mode == "assistant-speaks-first"
-    assert config.voicemail_detection is True
-    assert config.voicemail_action == "hangup"
-    assert config.voicemail_message == "Please leave a message"
     assert config.max_duration_seconds == 600
     assert config.forward_phone_number == "+1234567890"
-    assert config.enabled_builtin_tools == ["transfer", "sms"]
+    assert config.enabled_builtin_tools == ["transfer"]
     assert config.role_type == "sales_agent"
     assert config.transcript_email_recipients == ["admin@example.com"]
 
@@ -534,128 +528,89 @@ async def test_handle_status_callback_invalid_duration(create_call, db_session):
     assert call.duration == 0  # should default to 0
 
 
-async def test_handle_amd_callback_human(create_call, assistant_config_factory, db_session):
+async def _retry_calls(db_session, parent_id):
+    result = await db_session.execute(select(Call).where(Call.parent_call_id == parent_id))
+    return list(result.scalars().all())
+
+
+async def test_status_callback_no_answer_schedules_retry(create_call, assistant_config_factory, db_session):
     call_service = CallService(db_session)
-    config = assistant_config_factory()
+    config = assistant_config_factory(auto_retry_enabled=True, auto_retry_max_attempts=3)
     call = await create_call(status=CallStatusEnum.PROCESSING, assistant_config=config.model_dump(mode="json"))
     await db_session.commit()
 
-    result = await call_service.handle_amd_callback(call, "human")
+    await call_service.handle_status_callback(call, "no-answer", "0")
 
-    assert result.is_voicemail is False
-    assert result.action_taken == AMDActionEnum.NONE
+    await db_session.refresh(call)
+    assert call.end_call_reason == EndCallReasonEnum.NO_ANSWER
+
+    retries = await _retry_calls(db_session, call.id)
+    assert len(retries) == 1
+    assert retries[0].status == CallStatusEnum.SCHEDULED
+    assert retries[0].retry_count == 1
+    assert retries[0].scheduled_at is not None
 
 
-async def test_handle_amd_callback_machine_continue(create_call, assistant_config_factory, db_session):
+async def test_status_callback_busy_schedules_retry(create_call, assistant_config_factory, db_session):
     call_service = CallService(db_session)
-    config = assistant_config_factory(voicemail_action=VoicemailActionEnum.CONTINUE)
+    config = assistant_config_factory(auto_retry_enabled=True)
     call = await create_call(status=CallStatusEnum.PROCESSING, assistant_config=config.model_dump(mode="json"))
     await db_session.commit()
 
-    result = await call_service.handle_amd_callback(call, "machine_start")
+    await call_service.handle_status_callback(call, "busy", "0")
 
-    assert result.is_voicemail is True
-    assert result.action_taken == AMDActionEnum.CONTINUE
+    await db_session.refresh(call)
+    assert call.end_call_reason == EndCallReasonEnum.BUSY
+    assert len(await _retry_calls(db_session, call.id)) == 1
 
 
-async def test_handle_amd_callback_machine_hangup(create_call, assistant_config_factory, db_session):
+async def test_status_callback_no_answer_disabled_no_retry(create_call, assistant_config_factory, db_session):
     call_service = CallService(db_session)
-    mock_client = MagicMock()
-    mock_client.calls.return_value.update_async = AsyncMock()
+    config = assistant_config_factory(auto_retry_enabled=False)
+    call = await create_call(status=CallStatusEnum.PROCESSING, assistant_config=config.model_dump(mode="json"))
+    await db_session.commit()
 
-    config = assistant_config_factory(voicemail_action=VoicemailActionEnum.HANGUP)
+    await call_service.handle_status_callback(call, "no-answer", "0")
+
+    assert await _retry_calls(db_session, call.id) == []
+
+
+async def test_status_callback_respects_max_attempts(create_call, assistant_config_factory, db_session):
+    call_service = CallService(db_session)
+    config = assistant_config_factory(auto_retry_enabled=True, auto_retry_max_attempts=2)
     call = await create_call(
         status=CallStatusEnum.PROCESSING,
-        call_sid="CA_AMD_HANGUP",
+        retry_count=2,
         assistant_config=config.model_dump(mode="json"),
     )
     await db_session.commit()
 
-    with patch("src.services.call.get_twilio_client", return_value=mock_client):
-        result = await call_service.handle_amd_callback(call, "machine_start")
+    await call_service.handle_status_callback(call, "no-answer", "0")
 
-    assert result.is_voicemail is True
-    assert result.action_taken == AMDActionEnum.HANGUP
-    mock_client.calls.assert_called_with("CA_AMD_HANGUP")
+    assert await _retry_calls(db_session, call.id) == []
 
 
-async def test_handle_amd_callback_machine_leave_message(
-    create_call,
-    assistant_config_factory,
-    db_session,
-):
+async def test_status_callback_canceled_no_retry(create_call, assistant_config_factory, db_session):
     call_service = CallService(db_session)
-    mock_client = MagicMock()
-    mock_client.calls.return_value.update_async = AsyncMock()
-
-    config = assistant_config_factory(
-        voicemail_action=VoicemailActionEnum.LEAVE_MESSAGE,
-        voicemail_message="Please call back",
-    )
-    call = await create_call(
-        status=CallStatusEnum.PROCESSING,
-        call_sid="CA_AMD_MSG",
-        assistant_config=config.model_dump(mode="json"),
-    )
+    config = assistant_config_factory(auto_retry_enabled=True)
+    call = await create_call(status=CallStatusEnum.PROCESSING, assistant_config=config.model_dump(mode="json"))
     await db_session.commit()
 
-    with patch("src.services.call.get_twilio_client", return_value=mock_client):
-        result = await call_service.handle_amd_callback(call, "machine_end_beep")
+    result = await call_service.handle_status_callback(call, "canceled", "0")
 
-    assert result.is_voicemail is True
-    assert result.action_taken == AMDActionEnum.LEFT_MESSAGE
+    assert result.new_status == CallStatusEnum.CANCELLED
+    assert await _retry_calls(db_session, call.id) == []
 
 
-async def test_handle_amd_callback_no_config(create_call, db_session):
+async def test_status_callback_no_config_no_retry(create_call, db_session):
     call_service = CallService(db_session)
     call = await create_call(status=CallStatusEnum.PROCESSING)
     call.assistant_config = None
     await db_session.commit()
 
-    result = await call_service.handle_amd_callback(call, "machine_start")
+    await call_service.handle_status_callback(call, "no-answer", "0")
 
-    assert result.is_voicemail is True
-    assert result.action_taken == AMDActionEnum.NONE
-
-
-async def test_handle_amd_callback_unknown_answered_by(create_call, assistant_config_factory, db_session):
-    call_service = CallService(db_session)
-    config = assistant_config_factory()
-    call = await create_call(status=CallStatusEnum.PROCESSING, assistant_config=config.model_dump(mode="json"))
-    await db_session.commit()
-
-    result = await call_service.handle_amd_callback(call, "unknown_value")
-
-    assert result.is_voicemail is False
-    await db_session.refresh(call)
-    assert call.answered_by == AnsweredByEnum.UNKNOWN
-
-
-async def test_handle_amd_callback_leave_message_failure(
-    create_call,
-    assistant_config_factory,
-    db_session,
-):
-    call_service = CallService(db_session)
-    mock_client = MagicMock()
-    mock_client.calls.return_value.update_async = AsyncMock(side_effect=Exception("Twilio API error"))
-
-    config = assistant_config_factory(
-        voicemail_action=VoicemailActionEnum.LEAVE_MESSAGE,
-        voicemail_message="Please call back",
-    )
-    call = await create_call(
-        status=CallStatusEnum.PROCESSING,
-        call_sid="CA_AMD_FAIL",
-        assistant_config=config.model_dump(mode="json"),
-    )
-    await db_session.commit()
-
-    with patch("src.services.call.get_twilio_client", return_value=mock_client):
-        result = await call_service.handle_amd_callback(call, "machine_end_beep")
-
-    assert result.is_voicemail is True
-    assert result.action_taken == AMDActionEnum.LEAVE_MESSAGE_FAILED
+    assert await _retry_calls(db_session, call.id) == []
 
 
 async def test_process_inbound_call_success(create_assistant, create_phone_number, test_user, db_session):

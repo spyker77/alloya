@@ -239,7 +239,7 @@ async def test_monthly_to_yearly_charges_full_yearly_price(
         )
 
     assert result.amount_charged > 0
-    assert result.amount_charged > 500_000  # Must be large, not micro-prorated
+    assert result.amount_charged > 500_000  # must be large, not micro-prorated
 
     # Subscription should have a new yearly period starting now.
     refreshed = await db_session.execute(select(Subscription).where(Subscription.id == sub.id))
@@ -278,8 +278,8 @@ async def test_yearly_to_monthly_credits_remaining(
         billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
-    assert result.amount_charged == 0  # Downgrade -- no charge
-    assert result.credit_applied > 500_000  # Large credit
+    assert result.amount_charged == 0  # downgrade -- no charge
+    assert result.credit_applied > 500_000  # large credit
 
 
 async def test_same_interval_uses_original_proration(
@@ -320,6 +320,53 @@ async def test_same_interval_uses_original_proration(
     updated_sub = refreshed.scalar_one()
     period_length = (updated_sub.current_period_end - updated_sub.current_period_start).days
     assert period_length <= 31  # Still a monthly period
+
+
+async def test_change_plan_commits_pending_payment_before_charge(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+    create_payment_method,
+):
+    old_plan = await create_billing_plan(slug="lock-old", monthly_price=100_000)
+    new_plan = await create_billing_plan(slug="lock-new", monthly_price=300_000)
+    now = utcnow()
+    await create_subscription(
+        plan=old_plan,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        current_period_start=now - timedelta(days=15),
+        current_period_end=now + timedelta(days=15),
+    )
+    await create_payment_method()
+
+    pending_seen_at_charge: list[int] = []
+
+    async def _charge(**kwargs):
+        rows = await db_session.execute(
+            select(Payment).where(
+                Payment.workspace_id == test_user.workspace_id,
+                Payment.status == PaymentStatusEnum.PENDING,
+            )
+        )
+        pending_seen_at_charge.extend(p.amount for p in rows.scalars().all())
+        return ChargeResult(success=True, provider_transaction_id="txn-lock-1")
+
+    mock_provider = AsyncMock()
+    mock_provider.charge_token = AsyncMock(side_effect=_charge)
+
+    service = PaymentService(db_session)
+    with patch("src.services.payment.create_payment_provider", return_value=mock_provider):
+        result = await service.change_plan(
+            workspace_id=test_user.workspace_id,
+            new_plan_id=new_plan.id,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+        )
+
+    assert result.amount_charged > 0
+    assert result.amount_charged in pending_seen_at_charge  # PENDING row was already committed at charge time
+    final = await db_session.execute(select(Payment).where(Payment.workspace_id == test_user.workspace_id))
+    assert PaymentStatusEnum.SUCCEEDED in [p.status for p in final.scalars().all()]
 
 
 async def test_first_failure_sets_retry_schedule(

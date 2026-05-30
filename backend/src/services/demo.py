@@ -24,7 +24,7 @@ DEMO_WORKSPACE_SLUG = "demo-workspace"
 DEMO_ASSISTANT_NAME = "аллоя"
 
 
-@dataclass
+@dataclass(frozen=True)
 class DemoAssistantInfo:
     assistant_id: UUID
     workspace_id: UUID
@@ -87,8 +87,6 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                     max_duration_seconds=180,
                     first_message_mode=config.default_first_message_mode.value,
                     first_message=config.default_first_message,
-                    voicemail_detection=False,
-                    voicemail_action=config.default_voicemail_action.value,
                     role_type=AgentRoleEnum.SUPPORT_AGENT,
                     enabled_builtin_tools=[],
                     recording_enabled=False,

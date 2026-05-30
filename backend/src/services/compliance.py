@@ -179,7 +179,7 @@ class WorkspaceErasureCounts:
     vectors_dropped: bool = False
 
 
-@dataclass
+@dataclass(frozen=True)
 class WorkspaceStorageKeys:
     recording_keys: list[str]
     document_keys: list[str]

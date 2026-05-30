@@ -28,8 +28,6 @@ def _config_to_response(config: RoleConfig) -> RoleDefinitionResponse:
         default_vad_mode=config.default_vad_mode,
         default_silence_timeout_seconds=config.default_silence_timeout_seconds,
         default_max_duration_seconds=config.default_max_duration_seconds,
-        default_voicemail_detection=config.default_voicemail_detection,
-        default_voicemail_action=config.default_voicemail_action,
         default_auto_retry_enabled=config.default_auto_retry_enabled,
         default_max_retry_attempts=config.default_max_retry_attempts,
         default_retry_delay_minutes=config.default_retry_delay_minutes,

@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { getStatusBadgeVariant, CallStatus, StatusBadgeVariant, validateCron } from '$lib/constants';
+import {
+	getStatusBadgeVariant,
+	CallStatus,
+	StatusBadgeVariant,
+	validateCron,
+	coerceVoice,
+	DEFAULT_VOICE,
+	VOICES
+} from '$lib/constants';
 
 describe('getStatusBadgeVariant', () => {
 	it.each([
@@ -63,4 +71,18 @@ describe('validateCron', () => {
 	])('validateCron(%j) → %s (%s)', (input, expected) => {
 		expect(validateCron(input)).toBe(expected);
 	});
+});
+
+describe('coerceVoice', () => {
+	it('passes a known voice through unchanged', () => {
+		const known = VOICES.find((v) => v !== DEFAULT_VOICE) ?? DEFAULT_VOICE;
+		expect(coerceVoice(known)).toBe(known);
+	});
+
+	it.each([null, undefined, '', 'alloy', 'shimmer', 'unknown_voice'])(
+		'coerces %j to DEFAULT_VOICE (legacy/unknown → no blank Select)',
+		(input) => {
+			expect(coerceVoice(input)).toBe(DEFAULT_VOICE);
+		}
+	);
 });

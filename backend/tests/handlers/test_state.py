@@ -84,6 +84,29 @@ async def test_task_state_cancel_all_includes_whisper_listener():
     assert state.whisper_listener.cancelled() or state.whisper_listener.done()
 
 
+async def test_task_state_cancel_all_skips_current_task():
+    state = TaskState()
+
+    async def dummy_task():
+        await asyncio.sleep(100)
+
+    other = asyncio.create_task(dummy_task())
+
+    async def runs_cancel_all():
+        # Simulate finalize being invoked from within a lifecycle task.
+        state.call_timeout = asyncio.current_task()
+        state.master_failsafe = other
+        state.cancel_all()
+        # If cancel_all cancelled us, this await would raise CancelledError.
+        await asyncio.sleep(0.01)
+        return "completed"
+
+    result = await asyncio.create_task(runs_cancel_all())
+
+    assert result == "completed"  # the running task finished its post-cancel_all work
+    assert other.cancelled() or other.done()  # sibling tasks are still cancelled
+
+
 def test_token_usage_defaults():
     usage = TokenUsage()
 

@@ -151,6 +151,28 @@ async def test_record_chat_completion_merges_extra_detail(create_call, test_user
     assert event.detail["usage"]["input_text_token"] == 100  # base fields preserved
 
 
+async def test_record_chat_completion_splits_cached_at_discounted_rate(create_call, test_user, db_session):
+    call = await create_call()
+    await db_session.commit()
+
+    await CostService.record_chat_completion(
+        workspace_id=test_user.workspace_id,
+        call_id=call.id,
+        category=CostCategoryEnum.OUTCOME_CLASSIFICATION,
+        model="aliceai-llm-flash",
+        input_tokens=1_000,
+        output_tokens=100,
+        cached_tokens=800,
+    )
+
+    event = (await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))).scalar_one()
+    assert event.detail["usage"]["input_text_token"] == 200  # 1000 inclusive − 800 cached
+    assert event.detail["usage"]["cached_input_text_token"] == 800
+    assert event.detail["usage"]["output_text_token"] == 100
+    expected_usd = (200 * 0.819672 + 800 * 0.204918 + 100 * 1.639344) / 1_000_000
+    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+
+
 async def test_record_chat_completion_swallows_unknown_model(create_call, test_user, db_session, caplog):
     call = await create_call()
     await db_session.commit()

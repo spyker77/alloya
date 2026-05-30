@@ -18,7 +18,7 @@
 	import type {
 		AssistantResponse as Assistant,
 		AssistantUpdate,
-		CallResponse as Call,
+		CallSummaryResponse as Call,
 		AnalyticsSummary,
 		AnalyticsCallsResponse,
 		BuiltinToolEnum
@@ -47,7 +47,6 @@
 		STATUS_PRIORITY,
 		CallDirection,
 		FirstMessageMode,
-		VoicemailAction,
 		DEFAULT_VAD_MODE,
 		DEFAULT_SILENCE_TIMEOUT_SECONDS,
 		DEFAULT_MAX_DURATION_SECONDS,
@@ -55,8 +54,7 @@
 		coerceVoice,
 		PERIOD_DAYS,
 		LEGACY_PERIOD_GRANULARITY,
-		type LegacyChartPeriod,
-		type VoicemailActionType
+		type LegacyChartPeriod
 	} from '$lib/constants';
 	import {
 		DEFAULT_AMPLUA,
@@ -219,9 +217,6 @@
 	let firstMessage = $state('');
 	let toolsJson = $state('');
 	let enabledBuiltinTools = $state<BuiltinToolEnum[]>([]);
-	let voicemailDetection = $state(false);
-	let voicemailAction = $state<VoicemailActionType>(VoicemailAction.HANGUP);
-	let voicemailMessage = $state('');
 	let recordingEnabled = $state(true);
 	let recordingConsentMessage = $state('');
 	let transcriptEmails = $state<string[]>([]);
@@ -232,6 +227,7 @@
 	let autoRetryDelayMinutes = $state(60);
 	let selectedKnowledgeDocIds = $state<string[]>([]);
 	let selectedIntegrationConnectionIds = $state<string[] | null>(null);
+	let selectedMcpConnectionIds = $state<string[] | null>(null);
 	let error = $state('');
 
 	// Test panel state
@@ -245,6 +241,7 @@
 			needsKnowledgeLoad = false;
 			assistantFormRef.loadKnowledgeDocuments();
 			assistantFormRef.loadIntegrations();
+			assistantFormRef.loadMcpConnections();
 		}
 	});
 
@@ -264,9 +261,6 @@
 		firstMessage: string;
 		toolsJson: string;
 		enabledBuiltinTools: string[];
-		voicemailDetection: boolean;
-		voicemailAction: string;
-		voicemailMessage: string;
 		recordingEnabled: boolean;
 		recordingConsentMessage: string;
 		transcriptEmails: string[];
@@ -277,6 +271,7 @@
 		autoRetryDelayMinutes: number;
 		selectedKnowledgeDocIds: string[];
 		selectedIntegrationConnectionIds: string[] | null;
+		selectedMcpConnectionIds: string[] | null;
 	}
 
 	let savedSnapshot: FormSnapshot | null = $state(null);
@@ -297,9 +292,6 @@
 			firstMessage,
 			toolsJson,
 			enabledBuiltinTools: [...enabledBuiltinTools],
-			voicemailDetection,
-			voicemailAction,
-			voicemailMessage,
 			recordingEnabled,
 			recordingConsentMessage,
 			transcriptEmails: [...transcriptEmails],
@@ -310,7 +302,8 @@
 			autoRetryDelayMinutes,
 			selectedKnowledgeDocIds: [...selectedKnowledgeDocIds],
 			selectedIntegrationConnectionIds:
-				selectedIntegrationConnectionIds === null ? null : [...selectedIntegrationConnectionIds]
+				selectedIntegrationConnectionIds === null ? null : [...selectedIntegrationConnectionIds],
+			selectedMcpConnectionIds: selectedMcpConnectionIds === null ? null : [...selectedMcpConnectionIds]
 		};
 	}
 
@@ -378,9 +371,6 @@
 		firstMessage = assistantData.first_message || '';
 		toolsJson = assistantData.tools?.length ? JSON.stringify(assistantData.tools, null, 2) : '';
 		enabledBuiltinTools = assistantData.enabled_builtin_tools || [];
-		voicemailDetection = assistantData.voicemail_detection ?? false;
-		voicemailAction = assistantData.voicemail_action ?? VoicemailAction.HANGUP;
-		voicemailMessage = assistantData.voicemail_message || '';
 		recordingEnabled = assistantData.recording_enabled ?? true;
 		recordingConsentMessage = assistantData.recording_consent_message || '';
 		transcriptEmails = assistantData.transcript_email_recipients ?? [];
@@ -391,6 +381,7 @@
 		autoRetryDelayMinutes = assistantData.auto_retry_delay_minutes ?? 60;
 		selectedKnowledgeDocIds = (assistantData.knowledge_documents ?? []).map((doc) => doc.id);
 		selectedIntegrationConnectionIds = assistantData.enabled_integration_connection_ids ?? null;
+		selectedMcpConnectionIds = assistantData.enabled_mcp_connection_ids ?? null;
 
 		needsKnowledgeLoad = true;
 
@@ -426,9 +417,6 @@
 				first_message: firstMessage || null,
 				tools: toolsJson.trim() ? JSON.parse(toolsJson) : [],
 				enabled_builtin_tools: enabledBuiltinTools,
-				voicemail_detection: voicemailDetection,
-				voicemail_action: voicemailAction,
-				voicemail_message: voicemailMessage || null,
 				recording_enabled: recordingEnabled,
 				recording_consent_message: recordingConsentMessage || null,
 				transcript_email_recipients: transcriptEmails,
@@ -438,7 +426,8 @@
 				auto_retry_max_attempts: autoRetryMaxAttempts,
 				auto_retry_delay_minutes: autoRetryDelayMinutes,
 				knowledge_document_ids: selectedKnowledgeDocIds,
-				enabled_integration_connection_ids: selectedIntegrationConnectionIds
+				enabled_integration_connection_ids: selectedIntegrationConnectionIds,
+				enabled_mcp_connection_ids: selectedMcpConnectionIds
 			};
 
 			await updateAssistant({ path: { assistant_id: id }, body: payload, throwOnError: true });
@@ -517,9 +506,14 @@
 		}
 	}
 
+	// Re-sync the form only when the loaded record changes (navigation/clone) — not on a same-record
+	// data refresh, which would clobber unsaved edits.
+	let loadedAssistantId: string | undefined;
 	$effect(() => {
-		const assistant = data.assistant;
-		untrack(() => populateForm(assistant));
+		const a = data.assistant;
+		if (!a || a.id === loadedAssistantId) return;
+		loadedAssistantId = a.id;
+		untrack(() => populateForm(a));
 	});
 </script>
 
@@ -639,9 +633,6 @@
 					bind:firstMessage
 					bind:toolsJson
 					bind:enabledBuiltinTools
-					bind:voicemailDetection
-					bind:voicemailAction
-					bind:voicemailMessage
 					bind:recordingEnabled
 					bind:recordingConsentMessage
 					bind:transcriptEmails
@@ -652,6 +643,7 @@
 					bind:autoRetryMaxAttempts
 					bind:autoRetryDelayMinutes
 					bind:selectedIntegrationConnectionIds
+					bind:selectedMcpConnectionIds
 					selectedRoleKey={assistant?.role_type}
 					disabled={saveAction.isLoading}
 					hiredAtLabel={assistant ? m.assistants_detail_hired({ date: formatDate(assistant.created_at) }) : undefined}

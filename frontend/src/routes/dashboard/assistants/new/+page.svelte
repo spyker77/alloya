@@ -36,15 +36,13 @@
 	import { AssistantForm } from '$lib/components/assistant-form';
 	import {
 		FirstMessageMode,
-		VoicemailAction,
 		DEFAULT_VAD_MODE,
 		DEFAULT_SILENCE_TIMEOUT_SECONDS,
 		DEFAULT_MAX_DURATION_SECONDS,
 		DEFAULT_VOICE,
 		DEFAULT_MODEL,
 		DEFAULT_LANGUAGE,
-		coerceVoice,
-		type VoicemailActionType
+		coerceVoice
 	} from '$lib/constants';
 	import {
 		DEFAULT_AMPLUA,
@@ -71,9 +69,6 @@
 	let firstMessage = $state('');
 	let toolsJson = $state('');
 	let enabledBuiltinTools = $state<BuiltinToolEnum[]>([]);
-	let voicemailDetection = $state(false);
-	let voicemailAction = $state<VoicemailActionType>(VoicemailAction.HANGUP);
-	let voicemailMessage = $state('');
 	let recordingEnabled = $state(true);
 	let recordingConsentMessage = $state(m.assistants_form_recordingconsentmessageplaceholder());
 	let transcriptEmails = $state<string[]>([]);
@@ -87,6 +82,7 @@
 	// New assistants default to "no allowlist" so they can use every active
 	// workspace integration out of the box; users opt in to scoping later.
 	let selectedIntegrationConnectionIds = $state<string[] | null>(null);
+	let selectedMcpConnectionIds = $state<string[] | null>(null);
 
 	// Role-based configuration — initialized from load function
 	let roles = $derived(data.roles);
@@ -113,9 +109,6 @@
 		autoRetryEnabled = role.default_auto_retry_enabled ?? false;
 		autoRetryMaxAttempts = role.default_max_retry_attempts ?? 3;
 		autoRetryDelayMinutes = role.default_retry_delay_minutes ?? 60;
-
-		voicemailDetection = role.default_voicemail_detection ?? false;
-		voicemailAction = (role.default_voicemail_action as VoicemailActionType) || VoicemailAction.HANGUP;
 	}
 
 	onMount(async () => {
@@ -126,6 +119,7 @@
 
 		await assistantFormRef.loadKnowledgeDocuments();
 		await assistantFormRef.loadIntegrations();
+		await assistantFormRef.loadMcpConnections();
 	});
 
 	const createAction = createResource(
@@ -147,9 +141,6 @@
 				first_message: firstMessage || null,
 				tools: toolsJson.trim() ? JSON.parse(toolsJson) : [],
 				enabled_builtin_tools: enabledBuiltinTools,
-				voicemail_detection: voicemailDetection,
-				voicemail_action: voicemailAction,
-				voicemail_message: voicemailMessage || null,
 				recording_enabled: recordingEnabled,
 				recording_consent_message: recordingConsentMessage || null,
 				transcript_email_recipients: transcriptEmails,
@@ -160,7 +151,8 @@
 				auto_retry_delay_minutes: autoRetryDelayMinutes,
 				role_type: selectedRole,
 				knowledge_document_ids: selectedKnowledgeDocIds.length > 0 ? selectedKnowledgeDocIds : null,
-				enabled_integration_connection_ids: selectedIntegrationConnectionIds
+				enabled_integration_connection_ids: selectedIntegrationConnectionIds,
+				enabled_mcp_connection_ids: selectedMcpConnectionIds
 			};
 
 			await createAssistant({ body: payload, throwOnError: true });
@@ -279,9 +271,6 @@
 			bind:firstMessage
 			bind:toolsJson
 			bind:enabledBuiltinTools
-			bind:voicemailDetection
-			bind:voicemailAction
-			bind:voicemailMessage
 			bind:recordingEnabled
 			bind:recordingConsentMessage
 			bind:transcriptEmails
@@ -292,6 +281,7 @@
 			bind:autoRetryMaxAttempts
 			bind:autoRetryDelayMinutes
 			bind:selectedIntegrationConnectionIds
+			bind:selectedMcpConnectionIds
 			selectedRoleKey={selectedRole}
 			disabled={createAction.isLoading}
 			{profileSlot}

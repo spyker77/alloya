@@ -55,9 +55,10 @@ const CALL_END_REASON = {
 	heartbeat_timeout: m.calls_endreason_heartbeat_timeout,
 	max_duration_reached: m.calls_endreason_max_duration_reached,
 	silence_timeout: m.calls_endreason_silence_timeout,
+	no_answer: m.calls_endreason_no_answer,
+	busy: m.calls_endreason_busy,
 	unknown: m.calls_endreason_unknown,
-	user_hangup: m.calls_endreason_user_hangup,
-	voicemail_detected: m.calls_endreason_voicemail_detected
+	user_hangup: m.calls_endreason_user_hangup
 } as const;
 
 export function callEndReasonLabel(reason: string) {

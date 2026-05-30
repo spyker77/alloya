@@ -2782,6 +2782,434 @@
         }
       }
     },
+    "/api/teams": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Create Team",
+        "description": "Создаёт команду ассистентов. Имя должно быть уникальным в пределах рабочего пространства.",
+        "operationId": "create_team",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "List Teams",
+        "description": "Возвращает постраничный список команд с опциональным поиском по имени и описанию.",
+        "operationId": "list_teams",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 10,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/teams/templates": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "List Team Templates",
+        "description": "Возвращает каталог готовых шаблонов команд по отраслям (стоматология, автосервис и т.д.).",
+        "operationId": "list_team_templates",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamTemplateListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/teams/templates/{template_id}/apply": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Apply Team Template",
+        "description": "Создаёт команду из шаблона: заводит ассистентов-участников по ролям и группирует их в команду.",
+        "operationId": "apply_team_template",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyTeamTemplateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/teams/{team_id}": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Get Team",
+        "description": "Возвращает команду и её состав.",
+        "operationId": "get_team",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Team Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Update Team",
+        "description": "Частично обновляет команду. Передайте только изменяемые поля.",
+        "operationId": "update_team",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Team Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Delete Team",
+        "description": "Удаляет команду. Ассистенты-участники сохраняются — удаляется только сама команда.",
+        "operationId": "delete_team",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Team Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/teams/{team_id}/clone": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "Clone Team",
+        "description": "Дублирует команду с собственными копиями ассистентов-участников.",
+        "operationId": "clone_team",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Team Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/roles": {
       "get": {
         "tags": [
@@ -4099,6 +4527,129 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp/connections": {
+      "get": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "List Mcp Connections",
+        "description": "Возвращает подключённые MCP-серверы рабочего пространства. Токены не возвращаются.",
+        "operationId": "list_mcp_connections",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpConnectionListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "Create Mcp Connection",
+        "description": "Подключает MCP-сервер: проверяет доступность, считывает список инструментов и сохраняет токен в зашифрованном виде.",
+        "operationId": "create_mcp_connection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpConnectionCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpConnectionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/mcp/connections/{connection_id}": {
+      "delete": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "Delete Mcp Connection",
+        "description": "Удаляет подключение MCP-сервера. Ассистенты больше не смогут вызывать его инструменты.",
+        "operationId": "delete_mcp_connection",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -6646,17 +7197,24 @@
         ],
         "title": "AnalyticsSummary"
       },
-      "AnsweredByEnum": {
-        "type": "string",
-        "enum": [
-          "human",
-          "machine_start",
-          "machine_end_beep",
-          "machine_end_silence",
-          "fax",
-          "unknown"
-        ],
-        "title": "AnsweredByEnum"
+      "ApplyTeamTemplateRequest": {
+        "properties": {
+          "team_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Name"
+          }
+        },
+        "type": "object",
+        "title": "ApplyTeamTemplateRequest"
       },
       "AssistantConfig": {
         "properties": {
@@ -6664,6 +7222,30 @@
             "type": "string",
             "format": "uuid",
             "title": "Workspace Id"
+          },
+          "assistant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Id"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
           },
           "name": {
             "type": "string",
@@ -6754,26 +7336,6 @@
             "type": "array",
             "title": "Tools"
           },
-          "voicemail_detection": {
-            "type": "boolean",
-            "title": "Voicemail Detection",
-            "default": false
-          },
-          "voicemail_action": {
-            "$ref": "#/components/schemas/VoicemailActionEnum",
-            "default": "hangup"
-          },
-          "voicemail_message": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voicemail Message"
-          },
           "recording_enabled": {
             "type": "boolean",
             "title": "Recording Enabled",
@@ -6846,6 +7408,28 @@
               }
             ],
             "title": "Enabled Integration Connection Ids"
+          },
+          "enabled_mcp_connection_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled Mcp Connection Ids"
+          },
+          "teammates": {
+            "items": {
+              "$ref": "#/components/schemas/TeammateRef"
+            },
+            "type": "array",
+            "title": "Teammates"
           }
         },
         "type": "object",
@@ -6966,30 +7550,6 @@
             "title": "Enabled Builtin Tools",
             "description": "Built-in tools to enable"
           },
-          "voicemail_detection": {
-            "type": "boolean",
-            "title": "Voicemail Detection",
-            "description": "Enable answering machine detection",
-            "default": false
-          },
-          "voicemail_action": {
-            "$ref": "#/components/schemas/VoicemailActionEnum",
-            "description": "Action when voicemail is detected",
-            "default": "hangup"
-          },
-          "voicemail_message": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voicemail Message",
-            "description": "Message to leave on voicemail"
-          },
           "recording_enabled": {
             "type": "boolean",
             "title": "Recording Enabled",
@@ -7055,7 +7615,7 @@
           "auto_retry_enabled": {
             "type": "boolean",
             "title": "Auto Retry Enabled",
-            "description": "Automatically retry calls that end with no_answer/busy/voicemail",
+            "description": "Automatically retry calls that end with no_answer/busy",
             "default": false
           },
           "auto_retry_max_attempts": {
@@ -7095,6 +7655,22 @@
             ],
             "title": "Enabled Integration Connection Ids",
             "description": "Allowlist of IntegrationConnection ids the assistant may invoke. None = every ACTIVE workspace connection is fair game; [] explicitly denies all integrations."
+          },
+          "enabled_mcp_connection_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled Mcp Connection Ids",
+            "description": "Allowlist of McpConnection ids the assistant may invoke. None = every ACTIVE workspace MCP server is fair game; [] denies all."
           }
         },
         "type": "object",
@@ -7334,24 +7910,6 @@
             "type": "array",
             "title": "Enabled Builtin Tools"
           },
-          "voicemail_detection": {
-            "type": "boolean",
-            "title": "Voicemail Detection"
-          },
-          "voicemail_action": {
-            "$ref": "#/components/schemas/VoicemailActionEnum"
-          },
-          "voicemail_message": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voicemail Message"
-          },
           "recording_enabled": {
             "type": "boolean",
             "title": "Recording Enabled"
@@ -7398,6 +7956,18 @@
               }
             ],
             "title": "Avatar Url"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
           },
           "knowledge_documents": {
             "items": {
@@ -7448,6 +8018,21 @@
             ],
             "title": "Enabled Integration Connection Ids"
           },
+          "enabled_mcp_connection_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled Mcp Connection Ids"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -7476,15 +8061,13 @@
           "first_message_mode",
           "tools",
           "enabled_builtin_tools",
-          "voicemail_detection",
-          "voicemail_action",
-          "voicemail_message",
           "recording_enabled",
           "recording_consent_message",
           "role_type",
           "transcript_email_recipients",
           "forward_phone_number",
           "avatar_url",
+          "team_id",
           "knowledge_documents",
           "self_improve_enabled",
           "enhanced_system_prompt",
@@ -7492,6 +8075,7 @@
           "auto_retry_max_attempts",
           "auto_retry_delay_minutes",
           "enabled_integration_connection_ids",
+          "enabled_mcp_connection_ids",
           "created_at",
           "updated_at"
         ],
@@ -7663,38 +8247,6 @@
             ],
             "title": "Enabled Builtin Tools"
           },
-          "voicemail_detection": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voicemail Detection"
-          },
-          "voicemail_action": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VoicemailActionEnum"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "voicemail_message": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voicemail Message"
-          },
           "recording_enabled": {
             "anyOf": [
               {
@@ -7832,6 +8384,21 @@
               }
             ],
             "title": "Enabled Integration Connection Ids"
+          },
+          "enabled_mcp_connection_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled Mcp Connection Ids"
           }
         },
         "type": "object",
@@ -8081,8 +8648,6 @@
         "type": "string",
         "enum": [
           "transfer",
-          "dtmf",
-          "sms",
           "schedule_callback",
           "send_notification_email"
         ],
@@ -8272,7 +8837,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/CallResponse"
+              "$ref": "#/components/schemas/CallSummaryResponse"
             },
             "type": "array",
             "title": "Items"
@@ -8327,16 +8892,6 @@
           "outgoing_number": {
             "type": "string",
             "title": "Outgoing Number"
-          },
-          "answered_by": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AnsweredByEnum"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "status": {
             "$ref": "#/components/schemas/CallStatusEnum"
@@ -8550,6 +9105,18 @@
             ],
             "title": "Assistant Id"
           },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
           "assistant_config": {
             "anyOf": [
               {
@@ -8559,6 +9126,20 @@
                 "type": "null"
               }
             ]
+          },
+          "assistant_config_history": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ConfigSegmentResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Config History"
           },
           "created_at": {
             "type": "string",
@@ -8588,7 +9169,6 @@
           "direction",
           "called_number",
           "outgoing_number",
-          "answered_by",
           "status",
           "call_sid",
           "scheduled_at",
@@ -8610,7 +9190,9 @@
           "messages",
           "error",
           "assistant_id",
+          "team_id",
           "assistant_config",
+          "assistant_config_history",
           "created_at",
           "updated_at",
           "latency"
@@ -8753,6 +9335,189 @@
           "updated_at"
         ],
         "title": "CallStatusResponse"
+      },
+      "CallSummaryResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/CallDirectionEnum"
+          },
+          "called_number": {
+            "type": "string",
+            "title": "Called Number"
+          },
+          "outgoing_number": {
+            "type": "string",
+            "title": "Outgoing Number"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CallStatusEnum"
+          },
+          "call_sid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Sid"
+          },
+          "sentiment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SentimentEnum"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sentiment_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentiment Score"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallOutcomeEnum"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration": {
+            "type": "integer",
+            "title": "Duration"
+          },
+          "billed_cost": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed Cost"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CurrencyEnum"
+          },
+          "scheduled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "assistant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Id"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "assistant_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Name",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "direction",
+          "called_number",
+          "outgoing_number",
+          "status",
+          "call_sid",
+          "sentiment",
+          "sentiment_score",
+          "outcome",
+          "duration",
+          "billed_cost",
+          "currency",
+          "scheduled_at",
+          "started_at",
+          "ended_at",
+          "assistant_id",
+          "team_id",
+          "created_at",
+          "assistant_name"
+        ],
+        "title": "CallSummaryResponse"
       },
       "CallingHours": {
         "properties": {
@@ -9386,6 +10151,57 @@
         ],
         "title": "CheckoutResponse"
       },
+      "ConfigSegmentResponse": {
+        "properties": {
+          "assistant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistantConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "title": "ConfigSegmentResponse"
+      },
       "ConsentStateResponse": {
         "properties": {
           "marketing_email": {
@@ -9554,7 +10370,8 @@
           "max_duration_reached",
           "silence_timeout",
           "error",
-          "voicemail_detected",
+          "no_answer",
+          "busy",
           "assistant_request",
           "heartbeat_timeout",
           "unknown"
@@ -11193,6 +12010,120 @@
         ],
         "title": "LoginResponse"
       },
+      "McpAuthTypeEnum": {
+        "type": "string",
+        "enum": [
+          "bearer",
+          "oauth2"
+        ],
+        "title": "McpAuthTypeEnum"
+      },
+      "McpConnectionCreateRequest": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Display Name"
+          },
+          "server_url": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Server Url"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/McpTransportEnum",
+            "default": "streamable_http"
+          },
+          "bearer_token": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Bearer Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "display_name",
+          "server_url",
+          "bearer_token"
+        ],
+        "title": "McpConnectionCreateRequest"
+      },
+      "McpConnectionListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/McpConnectionResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "McpConnectionListResponse"
+      },
+      "McpConnectionResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Workspace Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "server_url": {
+            "type": "string",
+            "title": "Server Url"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/McpTransportEnum"
+          },
+          "auth_type": {
+            "$ref": "#/components/schemas/McpAuthTypeEnum"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "workspace_id",
+          "display_name",
+          "server_url",
+          "transport",
+          "auth_type",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "McpConnectionResponse"
+      },
+      "McpTransportEnum": {
+        "type": "string",
+        "enum": [
+          "streamable_http",
+          "sse"
+        ],
+        "title": "McpTransportEnum"
+      },
       "MembershipResponse": {
         "properties": {
           "workspace": {
@@ -12456,13 +13387,6 @@
             "type": "integer",
             "title": "Default Max Duration Seconds"
           },
-          "default_voicemail_detection": {
-            "type": "boolean",
-            "title": "Default Voicemail Detection"
-          },
-          "default_voicemail_action": {
-            "$ref": "#/components/schemas/VoicemailActionEnum"
-          },
           "default_auto_retry_enabled": {
             "type": "boolean",
             "title": "Default Auto Retry Enabled"
@@ -12493,8 +13417,6 @@
           "default_vad_mode",
           "default_silence_timeout_seconds",
           "default_max_duration_seconds",
-          "default_voicemail_detection",
-          "default_voicemail_action",
           "default_auto_retry_enabled",
           "default_max_retry_attempts",
           "default_retry_delay_minutes"
@@ -13064,6 +13986,364 @@
         ],
         "title": "TaxIdKindEnum"
       },
+      "TeamCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "member_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Member Ids"
+          },
+          "entry_assistant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Assistant Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "TeamCreate"
+      },
+      "TeamListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TeamResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "TeamListResponse"
+      },
+      "TeamMemberRef": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "voice": {
+            "type": "string",
+            "title": "Voice"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "voice",
+          "avatar_url"
+        ],
+        "title": "TeamMemberRef"
+      },
+      "TeamResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "entry_assistant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Assistant Id"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TeamMemberRef"
+            },
+            "type": "array",
+            "title": "Members"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "entry_assistant_id",
+          "members",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TeamResponse"
+      },
+      "TeamTemplateListResponse": {
+        "properties": {
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/TeamTemplateResponse"
+            },
+            "type": "array",
+            "title": "Templates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "templates"
+        ],
+        "title": "TeamTemplateListResponse"
+      },
+      "TeamTemplateMemberResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "voice": {
+            "type": "string",
+            "title": "Voice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "role",
+          "voice"
+        ],
+        "title": "TeamTemplateMemberResponse"
+      },
+      "TeamTemplateResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "icon": {
+            "type": "string",
+            "title": "Icon"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TeamTemplateMemberResponse"
+            },
+            "type": "array",
+            "title": "Members"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "icon",
+          "members"
+        ],
+        "title": "TeamTemplateResponse"
+      },
+      "TeamUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "member_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Ids"
+          },
+          "entry_assistant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Assistant Id"
+          }
+        },
+        "type": "object",
+        "title": "TeamUpdate"
+      },
+      "TeammateRef": {
+        "properties": {
+          "assistant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Assistant Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "assistant_id",
+          "name"
+        ],
+        "title": "TeammateRef"
+      },
       "TelephonyProviderEnum": {
         "type": "string",
         "enum": [
@@ -13334,15 +14614,6 @@
           "type"
         ],
         "title": "ValidationError"
-      },
-      "VoicemailActionEnum": {
-        "type": "string",
-        "enum": [
-          "hangup",
-          "leave_message",
-          "continue"
-        ],
-        "title": "VoicemailActionEnum"
       },
       "WorkspaceMemberResponse": {
         "properties": {

@@ -116,6 +116,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
                     DEFAULT_AGENT_MODEL,
                     usage.input_tokens,
                     usage.output_tokens,
+                    cached_tokens=usage.cache_read_tokens,
                 )
 
         new_guidelines = list(reflection.output.guidelines)

@@ -20,7 +20,6 @@ async def test_create_assistant(test_client, auth_headers, assistant_payload):
     data = assistant_payload(
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
-        voicemail_detection=True,
     )
 
     response = await test_client.post("/assistants", json=data, headers=auth_headers)
@@ -35,7 +34,6 @@ async def test_create_assistant(test_client, auth_headers, assistant_payload):
     assert result["voice"] == data["voice"]
     assert result["first_message"] == "Hello!"
     assert result["first_message_mode"] == "assistant-speaks-first"
-    assert result["voicemail_detection"] is True
 
 
 async def test_create_assistant_duplicate_name(test_client, auth_headers, create_assistant):
@@ -210,7 +208,6 @@ async def test_list_assistant_calls_pagination(test_client, auth_headers, create
 async def test_get_assistant(test_client, auth_headers, create_assistant):
     assistant = await create_assistant(
         first_message="Test greeting",
-        voicemail_detection=True,
     )
 
     response = await test_client.get(f"/assistants/{assistant.id}", headers=auth_headers)
@@ -224,7 +221,6 @@ async def test_get_assistant(test_client, auth_headers, create_assistant):
     assert data["language"] == assistant.language.value
     assert data["voice"] == assistant.voice
     assert data["first_message"] == "Test greeting"
-    assert data["voicemail_detection"] is True
 
 
 @pytest.mark.parametrize(

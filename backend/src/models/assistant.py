@@ -6,7 +6,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VadModeEnum, YandexAmpluaEnum
 from src.enums.common import LanguageEnum
-from src.enums.telephony import VoicemailActionEnum
 from src.models._base import AbstractBase, Base
 
 assistant_knowledge_documents = Table(
@@ -47,13 +46,6 @@ class Assistant(AbstractBase):
         nullable=False,
     )
     first_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    voicemail_detection: Mapped[bool] = mapped_column(default=False)
-    voicemail_action: Mapped[VoicemailActionEnum] = mapped_column(
-        Enum(VoicemailActionEnum, native_enum=False, length=64),
-        nullable=False,
-        default=VoicemailActionEnum.HANGUP,
-    )
-    voicemail_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     recording_enabled: Mapped[bool] = mapped_column(nullable=False)
     recording_consent_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     role_type: Mapped[AgentRoleEnum] = mapped_column(
@@ -70,8 +62,14 @@ class Assistant(AbstractBase):
     self_improve_enabled: Mapped[bool] = mapped_column(default=False)
     enhanced_system_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
     enabled_integration_connection_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    enabled_mcp_connection_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     vector_store_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
 
+    team_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         nullable=False,
@@ -106,3 +104,4 @@ class Assistant(AbstractBase):
         order_by="AssistantGuideline.created_at",
         lazy="raise",
     )
+    team: Mapped["Team | None"] = relationship("Team", back_populates="members", foreign_keys=[team_id], lazy="raise")

@@ -43,19 +43,12 @@ def _get_conversation_messages(messages: list[MessageInput]) -> list[MessageInpu
     return [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
 
 
-def _classify_from_metadata(answered_by: str | None, end_reason: str | None) -> tuple[CallOutcomeEnum, str]:
+def _classify_from_metadata(end_reason: str | None) -> tuple[CallOutcomeEnum, str]:
     # Summary is a short Russian phrase for call-list display.
-    if answered_by:
-        answered_by_lower = answered_by.lower()
-        if "machine" in answered_by_lower or "voicemail" in answered_by_lower:
-            return CallOutcomeEnum.NO_CONNECTION, "Автоответчик"
-        if "fax" in answered_by_lower:
-            return CallOutcomeEnum.NO_CONNECTION, "Факс или недействительный номер"
-
     if end_reason:
         end_reason_lower = end_reason.lower()
-        if "voicemail" in end_reason_lower:
-            return CallOutcomeEnum.NO_CONNECTION, "Автоответчик"
+        if "busy" in end_reason_lower:
+            return CallOutcomeEnum.NO_CONNECTION, "Занято"
         if "timeout" in end_reason_lower or "silence" in end_reason_lower:
             return CallOutcomeEnum.ERROR, "Звонок прерван по таймауту"
         if "error" in end_reason_lower:
@@ -66,7 +59,6 @@ def _classify_from_metadata(answered_by: str | None, end_reason: str | None) -> 
 
 async def classify_call_outcome(
     messages: list[MessageInput],
-    answered_by: str | None,
     end_reason: str | None,
     system_prompt: str,
 ) -> ClassificationResult | None:
@@ -78,7 +70,7 @@ async def classify_call_outcome(
         if result:
             return result
 
-    outcome, summary = _classify_from_metadata(answered_by, end_reason)
+    outcome, summary = _classify_from_metadata(end_reason)
     return ClassificationResult(
         outcome=OutcomeResult(
             outcome=outcome,

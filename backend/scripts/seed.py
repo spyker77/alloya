@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
-from src.enums.assistant import AgentRoleEnum, YandexVoiceEnum, default_amplua_for_voice
+from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum, YandexVoiceEnum, default_amplua_for_voice
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
@@ -35,6 +35,7 @@ from src.models.campaign import Campaign
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
 from src.models.phone_number import PhoneNumber
+from src.models.team import Team
 from src.models.user import User
 from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.call import AssistantConfig
@@ -154,12 +155,12 @@ def _build_role_based_assistant(
         "max_duration_seconds": config.default_max_duration_seconds,
         "first_message_mode": config.default_first_message_mode.value,
         "first_message": config.default_first_message,
-        "voicemail_detection": config.default_voicemail_detection,
-        "voicemail_action": config.default_voicemail_action.value,
-        "voicemail_message": None,
         "recording_enabled": False,
         "role_type": role.value,
         "enabled_builtin_tools": [t.value for t in config.default_enabled_builtin_tools],
+        "forward_phone_number": (
+            "+74950000000" if BuiltinToolEnum.TRANSFER in config.default_enabled_builtin_tools else None
+        ),
     }
 
 
@@ -612,12 +613,12 @@ async def seed_assistants(session, workspace_id: str):
                 max_duration_seconds=config.default_max_duration_seconds,
                 first_message_mode=config.default_first_message_mode.value,
                 first_message=config.default_first_message,
-                voicemail_detection=config.default_voicemail_detection,
-                voicemail_action=config.default_voicemail_action.value,
-                voicemail_message=None,
                 recording_enabled=False,
                 role_type=role.value,
                 enabled_builtin_tools=[t.value for t in config.default_enabled_builtin_tools],
+                forward_phone_number=(
+                    "+74950000000" if BuiltinToolEnum.TRANSFER in config.default_enabled_builtin_tools else None
+                ),
             )
             session.add(assistant)
             new_assistants.append(assistant)
@@ -647,9 +648,6 @@ def build_assistant_config(assistant: Assistant) -> dict:
         first_message_mode=assistant.first_message_mode,
         first_message=assistant.first_message,
         tools=assistant.tools,
-        voicemail_detection=assistant.voicemail_detection,
-        voicemail_action=assistant.voicemail_action,
-        voicemail_message=assistant.voicemail_message,
         recording_enabled=assistant.recording_enabled,
         recording_consent_message=assistant.recording_consent_message,
         role_type=assistant.role_type,
@@ -1145,6 +1143,120 @@ async def seed_billing_data(session, workspace_id: str) -> None:
     print(f"  ✓ Created {len(payments)} payment history records")
 
 
+def _pick_team_members(assistants: list[Assistant]) -> list[Assistant]:
+    """Pick up to 3 distinct assistants for a demo team, preferring a support → sales → qualification roster."""
+    preferred = [AgentRoleEnum.SUPPORT_AGENT, AgentRoleEnum.SALES_AGENT, AgentRoleEnum.QUALIFICATION_AGENT]
+    members: list[Assistant] = []
+    used: set = set()
+    for role in preferred:
+        match = next((a for a in assistants if a.role_type == role and a.id not in used), None)
+        if match:
+            members.append(match)
+            used.add(match.id)
+    for a in assistants:  # backfill to 3 from whatever remains
+        if len(members) >= 3:
+            break
+        if a.id not in used:
+            members.append(a)
+            used.add(a.id)
+    return members[:3]
+
+
+async def seed_team(session, workspace_id: str, assistants: list[Assistant]) -> tuple[Team | None, list[Assistant]]:
+    """Create one demo team (1:N membership via Assistant.team_id), idempotent."""
+    existing = (await session.execute(select(Team).where(Team.workspace_id == workspace_id))).scalars().first()
+    if existing:
+        members = [a for a in assistants if a.team_id == existing.id]
+        print(f"\nTeam already exists ('{existing.name}'), skipping creation")
+        return existing, members
+
+    members = _pick_team_members(assistants)
+    if len(members) < 2:
+        print("\nNot enough assistants to form a demo team, skipping")
+        return None, []
+
+    team = Team(
+        workspace_id=workspace_id,
+        name="Отдел продаж и поддержки",
+        description="Демо-команда: первая линия принимает звонок и передаёт профильному специалисту.",
+        entry_assistant_id=members[0].id,
+    )
+    session.add(team)
+    await session.flush()
+    for member in members:
+        member.team_id = team.id
+    await session.commit()
+    print(f"\nCreated team '{team.name}' with {len(members)} members (entry: {members[0].name})")
+    return team, members
+
+
+async def seed_team_call(session, workspace_id: str, team: Team | None, members: list[Assistant]) -> None:
+    """Create one completed team-handoff call so the call-detail config timeline is demoable, idempotent."""
+    if team is None or len(members) < 2:
+        return
+    if (await session.execute(select(Call).where(Call.team_id == team.id))).scalars().first():
+        print("Team handoff call already exists, skipping")
+        return
+
+    # members is an unordered filter when an existing team is reused — anchor `entry` to the real entry.
+    entry = next((m for m in members if m.id == team.entry_assistant_id), members[0])
+    specialist = next((m for m in members if m.id != entry.id), members[1])
+    now = datetime.now(UTC)
+    call_time = now - timedelta(days=1, hours=2)
+    started_at = call_time + timedelta(seconds=2)
+    handoff_at = started_at + timedelta(seconds=38)
+    duration = 132
+    entry_config = build_assistant_config(entry)
+    specialist_config = build_assistant_config(specialist)
+
+    call = Call(
+        workspace_id=workspace_id,
+        assistant_id=entry.id,
+        team_id=team.id,
+        assistant_config=entry_config,
+        assistant_config_history=[
+            {"assistant_id": str(entry.id), "name": entry.name, "config": entry_config, "at": started_at.isoformat()},
+            {
+                "assistant_id": str(specialist.id),
+                "name": specialist.name,
+                "config": specialist_config,
+                "at": handoff_at.isoformat(),
+            },
+        ],
+        direction=CallDirectionEnum.INCOMING,
+        outgoing_number="+74951234567",
+        called_number="+79991234567",
+        status=CallStatusEnum.COMPLETED,
+        call_sid=f"CA{random.randint(10000000000000000000, 99999999999999999999)}",
+        started_at=started_at,
+        ended_at=started_at + timedelta(seconds=duration),
+        end_call_reason=EndCallReasonEnum.USER_HANGUP,
+        duration=duration,
+        billed_cost=calculate_billable_cost(duration, CurrencyEnum.RUB),
+        currency=CurrencyEnum.RUB,
+        summary="Клиент обратился на первую линию и был передан профильному специалисту, вопрос решён.",
+        sentiment=SentimentEnum.POSITIVE,
+        sentiment_score=0.6,
+        created_at=call_time,
+        updated_at=call_time,
+    )
+    session.add(call)
+    await session.flush()
+
+    transcript = [
+        ("caller", "Здравствуйте! Хочу уточнить по тарифам и оформить заявку."),
+        ("assistant", f"Здравствуйте! Это {entry.name}. Секунду, подключу профильного специалиста."),
+        ("system", f"Передано специалисту: {specialist.name}"),
+        ("assistant", "На связи. Подскажу по тарифам — какой объём вас интересует?"),
+        ("caller", "Около десяти лицензий на год."),
+        ("assistant", "Отлично, подготовлю предложение и пришлю детали. Спасибо за обращение!"),
+    ]
+    for seq, (speaker, content) in enumerate(transcript):
+        session.add(Message(call_id=call.id, speaker=SpeakerEnum(speaker), content=content, sequence=seq))
+    await session.commit()
+    print(f"  Created team-handoff call ({entry.name} → {specialist.name}) with config timeline")
+
+
 async def seed_database() -> None:
     """Main seeding orchestration function."""
     try:
@@ -1162,6 +1274,10 @@ async def seed_database() -> None:
 
             # Step 4: Create calls with messages and recordings.
             await seed_calls(session, workspace_id, assistants)
+
+            # Step 4.5: A demo team + one team-handoff call (showcases the call-detail config timeline).
+            team, team_members = await seed_team(session, workspace_id, assistants)
+            await seed_team_call(session, workspace_id, team, team_members)
 
             # Step 5: KB docs + campaigns (cosmetic metadata only).
             await seed_knowledge_documents(session, workspace_id, assistants)

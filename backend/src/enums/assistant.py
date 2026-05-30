@@ -95,8 +95,6 @@ class VadModeEnum(StrEnum):
 
 class BuiltinToolEnum(StrEnum):
     TRANSFER = "transfer"
-    DTMF = "dtmf"
-    SMS = "sms"
     SCHEDULE_CALLBACK = "schedule_callback"
     SEND_NOTIFICATION_EMAIL = "send_notification_email"
 

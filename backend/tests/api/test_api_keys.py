@@ -39,8 +39,8 @@ async def test_create_api_key_unauthenticated(test_client):
 async def test_list_api_keys(test_client, auth_headers, db_session, redis_client, test_user):
     api_key_service = APIKeyService(db_session, redis_client)
     # Create a few API keys.
-    await api_key_service.create_api_key(test_user.workspace_id, "Key 1")
-    await api_key_service.create_api_key(test_user.workspace_id, "Key 2")
+    await api_key_service.create_api_key(test_user.workspace_id, "Key 1", created_by_user_id=test_user.user.id)
+    await api_key_service.create_api_key(test_user.workspace_id, "Key 2", created_by_user_id=test_user.user.id)
 
     response = await test_client.get("/api-keys", headers=auth_headers)
 
@@ -58,7 +58,7 @@ async def test_list_api_keys(test_client, auth_headers, db_session, redis_client
 async def test_list_api_keys_pagination(test_client, auth_headers, db_session, redis_client, test_user):
     api_key_service = APIKeyService(db_session, redis_client)
     for i in range(5):
-        await api_key_service.create_api_key(test_user.workspace_id, f"Key {i}")
+        await api_key_service.create_api_key(test_user.workspace_id, f"Key {i}", created_by_user_id=test_user.user.id)
 
     response = await test_client.get("/api-keys?page=1&page_size=2", headers=auth_headers)
 
@@ -78,7 +78,11 @@ async def test_list_api_keys_unauthenticated(test_client):
 
 async def test_get_api_key(test_client, auth_headers, db_session, redis_client, test_user):
     api_key_service = APIKeyService(db_session, redis_client)
-    api_key, _ = await api_key_service.create_api_key(test_user.workspace_id, "Single Key")
+    api_key, _ = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Single Key",
+        created_by_user_id=test_user.user.id,
+    )
 
     response = await test_client.get(f"/api-keys/{api_key.id}", headers=auth_headers)
 
@@ -99,7 +103,11 @@ async def test_get_api_key_not_found(test_client, auth_headers):
 async def test_get_api_key_wrong_user(test_client, auth_headers, db_session, redis_client, create_test_user):
     api_key_service = APIKeyService(db_session, redis_client)
     other_user = await create_test_user()
-    api_key, _ = await api_key_service.create_api_key(other_user.workspace_id, "Other User Key")
+    api_key, _ = await api_key_service.create_api_key(
+        other_user.workspace_id,
+        "Other User Key",
+        created_by_user_id=other_user.user.id,
+    )
 
     response = await test_client.get(f"/api-keys/{api_key.id}", headers=auth_headers)
 
@@ -108,7 +116,11 @@ async def test_get_api_key_wrong_user(test_client, auth_headers, db_session, red
 
 async def test_rotate_api_key(test_client, auth_headers, db_session, redis_client, test_user):
     api_key_service = APIKeyService(db_session, redis_client)
-    api_key, old_plain_key = await api_key_service.create_api_key(test_user.workspace_id, "Rotate Me")
+    api_key, old_plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Rotate Me",
+        created_by_user_id=test_user.user.id,
+    )
 
     response = await test_client.post(f"/api-keys/{api_key.id}/rotate", headers=auth_headers)
 
@@ -129,7 +141,11 @@ async def test_rotate_api_key_not_found(test_client, auth_headers):
 async def test_rotate_api_key_wrong_user(test_client, auth_headers, db_session, redis_client, create_test_user):
     api_key_service = APIKeyService(db_session, redis_client)
     other_user = await create_test_user()
-    api_key, _ = await api_key_service.create_api_key(other_user.workspace_id, "Other User Key")
+    api_key, _ = await api_key_service.create_api_key(
+        other_user.workspace_id,
+        "Other User Key",
+        created_by_user_id=other_user.user.id,
+    )
 
     response = await test_client.post(f"/api-keys/{api_key.id}/rotate", headers=auth_headers)
 
@@ -138,7 +154,11 @@ async def test_rotate_api_key_wrong_user(test_client, auth_headers, db_session, 
 
 async def test_deactivate_api_key(test_client, auth_headers, db_session, redis_client, test_user):
     api_key_service = APIKeyService(db_session, redis_client)
-    api_key, _ = await api_key_service.create_api_key(test_user.workspace_id, "Delete Me")
+    api_key, _ = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Delete Me",
+        created_by_user_id=test_user.user.id,
+    )
 
     response = await test_client.delete(f"/api-keys/{api_key.id}", headers=auth_headers)
 
@@ -159,7 +179,11 @@ async def test_deactivate_api_key_not_found(test_client, auth_headers):
 async def test_deactivate_api_key_wrong_user(test_client, auth_headers, db_session, redis_client, create_test_user):
     api_key_service = APIKeyService(db_session, redis_client)
     other_user = await create_test_user()
-    api_key, _ = await api_key_service.create_api_key(other_user.workspace_id, "Other User Key")
+    api_key, _ = await api_key_service.create_api_key(
+        other_user.workspace_id,
+        "Other User Key",
+        created_by_user_id=other_user.user.id,
+    )
 
     response = await test_client.delete(f"/api-keys/{api_key.id}", headers=auth_headers)
 
@@ -168,7 +192,11 @@ async def test_deactivate_api_key_wrong_user(test_client, auth_headers, db_sessi
 
 async def test_auth_with_api_key(test_client, db_session, redis_client, test_user):
     api_key_service = APIKeyService(db_session, redis_client)
-    _, plain_key = await api_key_service.create_api_key(test_user.workspace_id, "Auth Key")
+    _, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Auth Key",
+        created_by_user_id=test_user.user.id,
+    )
 
     # Use API key to access a protected endpoint.
     headers = {"X-API-Key": plain_key}

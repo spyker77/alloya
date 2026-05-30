@@ -16,7 +16,6 @@ from src.enums.assistant import (
     YandexVoiceEnum,
 )
 from src.enums.common import LanguageEnum
-from src.enums.telephony import VoicemailActionEnum
 from src.schemas.dial import E164_PATTERN
 from src.schemas.knowledge import KnowledgeDocumentResponse
 
@@ -60,12 +59,6 @@ class AssistantCreate(BaseModel):
     )
     tools: list[dict] = Field(default_factory=list, description="Custom tool definitions")
     enabled_builtin_tools: list[BuiltinToolEnum] = Field(default_factory=list, description="Built-in tools to enable")
-    voicemail_detection: bool = Field(default=False, description="Enable answering machine detection")
-    voicemail_action: VoicemailActionEnum = Field(
-        default=VoicemailActionEnum.HANGUP,
-        description="Action when voicemail is detected",
-    )
-    voicemail_message: str | None = Field(None, max_length=500, description="Message to leave on voicemail")
     recording_enabled: bool = Field(..., description="Enable call recording")
     recording_consent_message: str | None = Field(
         None,
@@ -89,7 +82,7 @@ class AssistantCreate(BaseModel):
     )
     auto_retry_enabled: bool = Field(
         default=False,
-        description="Automatically retry calls that end with no_answer/busy/voicemail",
+        description="Automatically retry calls that end with no_answer/busy",
     )
     auto_retry_max_attempts: int = Field(
         default=3,
@@ -113,6 +106,13 @@ class AssistantCreate(BaseModel):
             "Allowlist of IntegrationConnection ids the assistant may invoke. "
             "None = every ACTIVE workspace connection is fair game; "
             "[] explicitly denies all integrations."
+        ),
+    )
+    enabled_mcp_connection_ids: list[UUID] | None = Field(
+        None,
+        description=(
+            "Allowlist of McpConnection ids the assistant may invoke. "
+            "None = every ACTIVE workspace MCP server is fair game; [] denies all."
         ),
     )
 
@@ -169,9 +169,6 @@ class AssistantUpdate(BaseModel):
     first_message_mode: FirstMessageModeEnum | None = None
     tools: list[dict] | None = None
     enabled_builtin_tools: list[BuiltinToolEnum] | None = None
-    voicemail_detection: bool | None = None
-    voicemail_action: VoicemailActionEnum | None = None
-    voicemail_message: str | None = None
     recording_enabled: bool | None = None
     recording_consent_message: str | None = None
     role_type: AgentRoleEnum | None = None
@@ -183,6 +180,7 @@ class AssistantUpdate(BaseModel):
     auto_retry_delay_minutes: int | None = Field(None, ge=1, le=1440)
     self_improve_enabled: bool | None = None
     enabled_integration_connection_ids: list[UUID] | None = None
+    enabled_mcp_connection_ids: list[UUID] | None = None
 
     @field_validator("llm_model")
     @classmethod
@@ -244,9 +242,6 @@ class AssistantResponse(BaseModel):
     first_message_mode: FirstMessageModeEnum
     tools: list[dict]
     enabled_builtin_tools: list[BuiltinToolEnum]
-    voicemail_detection: bool
-    voicemail_action: VoicemailActionEnum
-    voicemail_message: str | None
     recording_enabled: bool
     recording_consent_message: str | None
     role_type: AgentRoleEnum
@@ -254,6 +249,7 @@ class AssistantResponse(BaseModel):
     transcript_email_recipients: list[str]
     forward_phone_number: str | None
     avatar_url: str | None
+    team_id: UUID | None
     knowledge_documents: list[KnowledgeDocumentResponse]
     self_improve_enabled: bool
     enhanced_system_prompt: str | None
@@ -261,6 +257,7 @@ class AssistantResponse(BaseModel):
     auto_retry_max_attempts: int
     auto_retry_delay_minutes: int
     enabled_integration_connection_ids: list[UUID] | None
+    enabled_mcp_connection_ids: list[UUID] | None
     created_at: datetime
     updated_at: datetime
 

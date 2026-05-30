@@ -12,7 +12,7 @@ from src.models.call import Call
 from src.models.user import User
 from src.models.workspace_membership import WorkspaceMembership
 from src.notifications.base import NotificationPayload
-from src.notifications.dispatcher import dispatch_to_user
+from src.notifications.dispatcher import deliver_to_channels, resolve_active_channels
 from src.taskiq import broker
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,9 @@ async def dispatch_notification_task(
     )
 
     async with db_context() as db:
-        results = await dispatch_to_user(db, target_user, payload)
+        channels = await resolve_active_channels(db, [target_user])
+
+    results = (await deliver_to_channels(channels, payload)).get(target_user, {})
 
     return {
         "status": "sent",
@@ -103,9 +105,9 @@ async def notify_workspace_new_call_task(call_id: str) -> dict[str, Any]:
             link=link,
         )
 
-        delivered: dict[str, dict[str, bool]] = {}
-        for member_id in member_ids:
-            results = await dispatch_to_user(db, member_id, payload)
-            delivered[str(member_id)] = {kind.value: ok for kind, ok in results.items()}
+        channels = await resolve_active_channels(db, member_ids)
+
+    results_map = await deliver_to_channels(channels, payload)
+    delivered = {str(mid): {kind.value: ok for kind, ok in results_map.get(mid, {}).items()} for mid in member_ids}
 
     return {"status": "sent", "results": delivered}

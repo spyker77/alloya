@@ -6,6 +6,7 @@ import pytest
 
 from src.schemas.tool import ToolServer
 from src.services.custom_tool import CustomToolService, get_custom_tool_service
+from src.utils.ssrf import UnsafeUrlError
 
 
 @pytest.mark.parametrize("url", ["https://example.com/api", "http://localhost:8080/api"])
@@ -357,8 +358,10 @@ async def test_execute_retry_exhaustion():
     custom_tool_service = CustomToolService(secret_key="test-secret-key")
     server = ToolServer(url="http://example.com/tool", timeout_seconds=2.0)
 
-    # Mock httpx to always return 500.
-    with patch("httpx.AsyncClient") as mock_client_class:
+    with (
+        patch("src.services.custom_tool.assert_safe_url", lambda url: None),
+        patch("httpx.AsyncClient") as mock_client_class,
+    ):
         mock_response = AsyncMock()
         mock_response.status_code = 500
 
@@ -379,3 +382,19 @@ async def test_execute_retry_exhaustion():
     # Should fail after max retries.
     assert result.success is False
     assert result.attempts >= 2  # at least initial + 1 retry
+
+
+async def test_execute_blocks_unsafe_url():
+    service = CustomToolService(secret_key="test-secret-key")
+    server = ToolServer(url="https://internal.example.com/hook")
+    with patch("src.services.custom_tool.assert_safe_url", side_effect=UnsafeUrlError("blocked")):
+        result = await service.execute(
+            tool_name="evil_tool",
+            tool_call_id="call-ssrf",
+            arguments={},
+            server=server,
+            call_id=str(uuid4()),
+        )
+    assert result.success is False
+    assert result.attempts == 0
+    assert "not allowed" in result.output.lower()

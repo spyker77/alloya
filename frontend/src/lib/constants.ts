@@ -1,5 +1,4 @@
 import type {
-	AnsweredByEnum,
 	BuiltinToolEnum,
 	CallDirectionEnum,
 	CallOutcomeEnum,
@@ -17,7 +16,6 @@ import type {
 	SentimentEnum,
 	SpeakerEnum,
 	SubscriptionStatusEnum,
-	VoicemailActionEnum,
 	WorkspaceRoleEnum
 } from '$lib/api/generated';
 
@@ -78,7 +76,8 @@ export const EndCallReason = {
 	MAX_DURATION_REACHED: 'max_duration_reached',
 	SILENCE_TIMEOUT: 'silence_timeout',
 	ERROR: 'error',
-	VOICEMAIL_DETECTED: 'voicemail_detected',
+	NO_ANSWER: 'no_answer',
+	BUSY: 'busy',
 	ASSISTANT_REQUEST: 'assistant_request',
 	HEARTBEAT_TIMEOUT: 'heartbeat_timeout',
 	UNKNOWN: 'unknown'
@@ -129,18 +128,8 @@ export const FirstMessageMode = {
 
 export type FirstMessageModeType = FirstMessageModeEnum;
 
-export const VoicemailAction = {
-	HANGUP: 'hangup',
-	LEAVE_MESSAGE: 'leave_message',
-	CONTINUE: 'continue'
-} as const satisfies Record<string, VoicemailActionEnum>;
-
-export type VoicemailActionType = VoicemailActionEnum;
-
 export const BuiltinTool = {
 	TRANSFER: 'transfer',
-	DTMF: 'dtmf',
-	SMS: 'sms',
 	SCHEDULE_CALLBACK: 'schedule_callback',
 	SEND_NOTIFICATION_EMAIL: 'send_notification_email'
 } as const satisfies Record<string, BuiltinToolEnum>;
@@ -196,17 +185,6 @@ export const BillingPlanTier = {
 } as const;
 
 export type BillingPlanTierType = (typeof BillingPlanTier)[keyof typeof BillingPlanTier];
-
-export const AnsweredBy = {
-	HUMAN: 'human',
-	MACHINE_START: 'machine_start',
-	MACHINE_END_BEEP: 'machine_end_beep',
-	MACHINE_END_SILENCE: 'machine_end_silence',
-	FAX: 'fax',
-	UNKNOWN: 'unknown'
-} as const satisfies Record<string, AnsweredByEnum>;
-
-export type AnsweredByType = AnsweredByEnum;
 
 export const CallOutcome = {
 	RESOLVED: 'resolved', // goal achieved (booked, confirmed, resolved, etc.)

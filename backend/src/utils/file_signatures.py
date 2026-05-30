@@ -1,18 +1,13 @@
-# Magic-byte check for user uploads — Content-Type is trivially spoofable.
+_ZIP_SIGNATURES = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 
 PREFIX_SIGNATURES: dict[str, tuple[bytes, ...]] = {
     "application/pdf": (b"%PDF-",),
     "image/png": (b"\x89PNG\r\n\x1a\n",),
     "image/jpeg": (b"\xff\xd8\xff",),
-    # Office Open XML (.docx/.xlsx/.pptx) files are ZIP archives.
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": (
-        b"PK\x03\x04",
-        b"PK\x05\x06",
-        b"PK\x07\x08",
-    ),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": _ZIP_SIGNATURES,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": _ZIP_SIGNATURES,
 }
 
-# Plain-text MIME types have no reliable signature → always pass.
 TEXT_MIMES = {"text/plain", "text/markdown"}
 
 

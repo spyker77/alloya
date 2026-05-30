@@ -9,6 +9,9 @@ class TelephonyProviderEnum(StrEnum):
 class TwilioCallStatusEnum(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
+    BUSY = "busy"
+    NO_ANSWER = "no-answer"  # Twilio wire value is hyphenated
+    CANCELED = "canceled"
 
 
 class CallStatusEnum(StrEnum):
@@ -73,34 +76,11 @@ class EndCallReasonEnum(StrEnum):
     MAX_DURATION_REACHED = "max_duration_reached"
     SILENCE_TIMEOUT = "silence_timeout"
     ERROR = "error"
-    VOICEMAIL_DETECTED = "voicemail_detected"
+    NO_ANSWER = "no_answer"  # outbound call rang out unanswered
+    BUSY = "busy"  # outbound call hit a busy signal
     ASSISTANT_REQUEST = "assistant_request"  # assistant used end_call tool
     HEARTBEAT_TIMEOUT = "heartbeat_timeout"  # session became stale (no heartbeat)
     UNKNOWN = "unknown"  # fallback for unexpected cases
-
-
-class AnsweredByEnum(StrEnum):
-    HUMAN = "human"
-    MACHINE_START = "machine_start"
-    MACHINE_END_BEEP = "machine_end_beep"
-    MACHINE_END_SILENCE = "machine_end_silence"
-    FAX = "fax"
-    UNKNOWN = "unknown"
-
-
-class AMDActionEnum(StrEnum):
-    NONE = "none"
-    CONTINUE = "continue"
-    HANGUP = "hangup"
-    HANGUP_FAILED = "hangup_failed"
-    LEFT_MESSAGE = "left_message"
-    LEAVE_MESSAGE_FAILED = "leave_message_failed"
-
-
-class VoicemailActionEnum(StrEnum):
-    HANGUP = "hangup"
-    LEAVE_MESSAGE = "leave_message"
-    CONTINUE = "continue"  # let AI handle it
 
 
 class SpeakerEnum(StrEnum):

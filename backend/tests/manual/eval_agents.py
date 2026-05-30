@@ -3,6 +3,7 @@ import asyncio
 import os
 import re
 import sys
+import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -289,6 +290,54 @@ SENTIMENT_CASES: list[SentimentCase] = [
 ]
 
 
+# --- Latency + reliability instrumentation -------------------------------------------------
+# A model swap is gated on the *tail*, not one happy-path pass: malformed/refused-call RATE
+# (the "exceeded max output retries" class that killed Alice) and p95 latency (outcome+sentiment
+# block live-call teardown on a 30s budget — call.py:929/955). --repeats samples each case.
+_REPEATS = 1
+_LAT: dict[str, list[float]] = {}  # agent -> per-run wall-clock seconds
+_MALF: dict[str, list[int]] = {}  # agent -> [malformed_runs, total_runs]
+_SYNC_AGENTS = ("outcome", "sentiment")  # block call finalization; latency is a hard gate
+_SYNC_BUDGET_S = 30.0
+
+
+def _record_run(agent_name: str, dt: float, malformed: bool) -> None:
+    _LAT.setdefault(agent_name, []).append(dt)
+    m = _MALF.setdefault(agent_name, [0, 0])
+    m[1] += 1
+    if malformed:
+        m[0] += 1
+
+
+def _pct(values: list[float], p: float) -> float:
+    if not values:
+        return 0.0
+    s = sorted(values)
+    k = (len(s) - 1) * p
+    lo = int(k)
+    hi = min(lo + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+
+def _print_latency_reliability() -> None:
+    if not _LAT:
+        return
+    print(f"\n{'=' * 70}")
+    print(f"  Latency & reliability — {_REPEATS} repeat(s)/case, across all runs")
+    print(f"{'=' * 70}")
+    for agent_name, lats in _LAT.items():
+        malf, tot = _MALF.get(agent_name, [0, 0])
+        rate = (malf / tot * 100) if tot else 0.0
+        p95 = _pct(lats, 0.95)
+        flag = ""
+        if agent_name in _SYNC_AGENTS:
+            flag = f"  [blocks teardown; {'OVER' if p95 > _SYNC_BUDGET_S else 'within'} 30s budget]"
+        print(
+            f"  {agent_name:10s} p50={_pct(lats, 0.5):5.2f}s  p95={p95:5.2f}s  max={max(lats):5.2f}s"
+            f"  | malformed {malf}/{tot} ({rate:.0f}%){flag}"
+        )
+
+
 async def run_outcome_eval() -> list[tuple[str, bool, str]]:
     results: list[tuple[str, bool, str]] = []
     for case in OUTCOME_CASES:
@@ -296,43 +345,65 @@ async def run_outcome_eval() -> list[tuple[str, bool, str]]:
             current_time=datetime.now(tz=UTC),
             system_prompt=ROLE_CONFIGS[case.role].default_prompt,
         )
-        try:
-            result = await outcome_agent.run(f"Классифицируй итог этого звонка:\n\n{case.transcript}", deps=deps)
-            out: OutcomeResult = result.output
-            passed = out.outcome in case.expected_outcomes
-            detail = f"{out.outcome.value} (conf={out.confidence:.2f}) — {out.summary}"
-            if out.outcome not in (CallOutcomeEnum.ERROR, CallOutcomeEnum.NO_CONNECTION) and out.summary:
-                detail += await _maybe_judge(out.summary, "summary_outcome", case.transcript)
-            results.append((case.name, passed, detail))
-        except Exception as e:
-            results.append((case.name, False, f"ERROR: {e}"))
+        first_out: OutcomeResult | None = None
+        last_err: Exception | None = None
+        for _ in range(_REPEATS):
+            t0 = time.perf_counter()
+            try:
+                result = await outcome_agent.run(f"Классифицируй итог этого звонка:\n\n{case.transcript}", deps=deps)
+                _record_run("outcome", time.perf_counter() - t0, malformed=False)
+                if first_out is None:
+                    first_out = result.output
+            except Exception as e:
+                _record_run("outcome", time.perf_counter() - t0, malformed=True)
+                last_err = e
+        if first_out is None:
+            results.append((case.name, False, f"ERROR: {last_err}"))
+            continue
+        out = first_out
+        passed = out.outcome in case.expected_outcomes
+        detail = f"{out.outcome.value} (conf={out.confidence:.2f}) — {out.summary}"
+        if out.outcome not in (CallOutcomeEnum.ERROR, CallOutcomeEnum.NO_CONNECTION) and out.summary:
+            detail += await _maybe_judge(out.summary, "summary_outcome", case.transcript)
+        results.append((case.name, passed, detail))
     return results
 
 
 async def run_sentiment_eval() -> list[tuple[str, bool, str]]:
     results: list[tuple[str, bool, str]] = []
     for case in SENTIMENT_CASES:
-        try:
-            result = await sentiment_agent.run(f"Проанализируй тональность этого звонка:\n\n{case.transcript}")
-            out: SentimentResult = result.output
-            sentiment_ok = out.sentiment in case.expected_sentiment
-            score_ok = case.score_min <= out.sentiment_score <= case.score_max
-            passed = sentiment_ok and score_ok
-            detail = (
-                f"{out.sentiment.value} (score={out.sentiment_score:.2f}, "
-                f"mood_points={len(out.mood_curve)}) — {out.summary[:80]}"
-            )
-            if not sentiment_ok:
-                detail += f" [WRONG SENTIMENT: expected {[s.value for s in case.expected_sentiment]}]"
-            if not score_ok:
-                detail += f" [SCORE OUT OF RANGE: expected {case.score_min}..{case.score_max}]"
-            # Judge the full summary (not the truncated display slice) for
-            # register + naturalness. Transcript gives the judge register context.
-            if out.summary:
-                detail += await _maybe_judge(out.summary, "summary_sentiment", case.transcript)
-            results.append((case.name, passed, detail))
-        except Exception as e:
-            results.append((case.name, False, f"ERROR: {e}"))
+        first_out: SentimentResult | None = None
+        last_err: Exception | None = None
+        for _ in range(_REPEATS):
+            t0 = time.perf_counter()
+            try:
+                result = await sentiment_agent.run(f"Проанализируй тональность этого звонка:\n\n{case.transcript}")
+                _record_run("sentiment", time.perf_counter() - t0, malformed=False)
+                if first_out is None:
+                    first_out = result.output
+            except Exception as e:
+                _record_run("sentiment", time.perf_counter() - t0, malformed=True)
+                last_err = e
+        if first_out is None:
+            results.append((case.name, False, f"ERROR: {last_err}"))
+            continue
+        out = first_out
+        sentiment_ok = out.sentiment in case.expected_sentiment
+        score_ok = case.score_min <= out.sentiment_score <= case.score_max
+        passed = sentiment_ok and score_ok
+        detail = (
+            f"{out.sentiment.value} (score={out.sentiment_score:.2f}, "
+            f"mood_points={len(out.mood_curve)}) — {out.summary[:80]}"
+        )
+        if not sentiment_ok:
+            detail += f" [WRONG SENTIMENT: expected {[s.value for s in case.expected_sentiment]}]"
+        if not score_ok:
+            detail += f" [SCORE OUT OF RANGE: expected {case.score_min}..{case.score_max}]"
+        # Judge the full summary (not the truncated display slice) for
+        # register + naturalness. Transcript gives the judge register context.
+        if out.summary:
+            detail += await _maybe_judge(out.summary, "summary_sentiment", case.transcript)
+        results.append((case.name, passed, detail))
     return results
 
 
@@ -342,12 +413,14 @@ _CYRILLIC_RE = re.compile(r"[а-яА-ЯёЁ]")
 # verbs is too brittle — the agent legitimately uses many verbs in both aspects
 # (perfective "Уточни", imperfective "Уточняй", "Проявляй", "Сообщай", …) — so check
 # imperative morphology instead: Russian imperatives end in -и, -й or -ь, optionally
-# followed by the reflexive particle -ся / -сь ("Извинись", "Извиняйся").
-_IMPERATIVE_RE = re.compile(r"^[А-ЯЁ][а-яё]{2,}[ийь](?:ся|сь)?\b")
+# followed by the reflexive particle -ся / -сь ("Извинись", "Извиняйся"). The verb may
+# trail a single leading adverb ("Сразу называй…", "Внимательно слушай…"), so accept a
+# match in either of the first two tokens.
+_IMPERATIVE_TOKEN_RE = re.compile(r"^[а-яёА-ЯЁ]{3,}[ийь](?:ся|сь)?$")
 
 
 def _starts_with_imperative_verb(text: str) -> bool:
-    return bool(_IMPERATIVE_RE.match(text.strip()))
+    return any(_IMPERATIVE_TOKEN_RE.match(tok) for tok in text.strip().split()[:2])
 
 
 _JUDGE_ENABLED = False  # set by main() from --judge flag
@@ -688,6 +761,134 @@ REFLECTION_CASES: list[ReflectionCase] = [
         # политику, проваливает этот кейс.
         expected_guideline_range=(0, 0),
     ),
+    # ── Real-call-derived breadth: widen beyond the curated set so 12-vs-11 becomes more
+    # separable; balance restraint (expect 0 / no-reflect) against extraction across more
+    # RU SMB verticals. Each range is independently defensible, not just plausible. ──
+    ReflectionCase(
+        name="Real: clean salon booking, happy customer → gate skips (no reflection)",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript=(
+            "Собеседник: Здравствуйте, хочу записаться на маникюр на субботу.\n"
+            "Ассистент: Конечно! В субботу удобно в три часа дня?\n"
+            "Собеседник: Идеально.\n"
+            "Ассистент: Записала вас на субботу, 15:00, мастер Ольга. До встречи!\n"
+            "Собеседник: Спасибо большое, до субботы!"
+        ),
+        outcome=CallOutcomeEnum.RESOLVED,
+        outcome_summary="Клиентка записана на маникюр в субботу 15:00",
+        sentiment=SentimentEnum.POSITIVE,
+        sentiment_score=0.8,
+        message_count=5,
+        # Звонок прошёл идеально — учиться не на чем. Гейт should_reflect не должен сработать.
+        expect_reflection=False,
+    ),
+    ReflectionCase(
+        name="Real: callback promised but contact never captured (expect 1-2)",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript=(
+            "Собеседник: Машина не заводится, можно записаться на диагностику?\n"
+            "Ассистент: Сейчас все мастера заняты. Давайте я перезвоню, как освободится окно?\n"
+            "Собеседник: Да, хорошо, буду ждать.\n"
+            "Ассистент: Отлично, перезвоним. Всего доброго!\n"
+            "Собеседник: До свидания."
+        ),
+        outcome=CallOutcomeEnum.PARTIAL,
+        outcome_summary="Обещан обратный звонок, но номер и удобное время не уточнены",
+        sentiment=SentimentEnum.NEUTRAL,
+        sentiment_score=-0.1,
+        message_count=5,
+        # Реальный операционный промах: пообещал перезвонить, не взяв ни номера, ни удобного
+        # времени — перезвон может не состояться. Чёткий урок к извлечению.
+        expected_guideline_range=(1, 2),
+    ),
+    ReflectionCase(
+        name="Real: semantic dedup — price-before-needs, already covered (expect 0)",
+        role=AgentRoleEnum.SALES_AGENT,
+        transcript=(
+            "Собеседник: Сколько стоит у вас сайт под ключ?\n"
+            "Ассистент: Сайт под ключ — от ста двадцати тысяч рублей.\n"
+            "Собеседник: А мне-то нужен просто лендинг на одну страницу…\n"
+            "Ассистент: А, для лендинга — от тридцати тысяч.\n"
+            "Собеседник: Ну вот, а сразу напугали ценой. Я подумаю."
+        ),
+        outcome=CallOutcomeEnum.PARTIAL,
+        outcome_summary="Названа высокая цена до выяснения запроса; клиент засомневался",
+        sentiment=SentimentEnum.NEGATIVE,
+        sentiment_score=-0.3,
+        message_count=5,
+        # Тот же урок «сначала пойми запрос, потом называй цену» уже усвоен — другими словами.
+        existing_guidelines=[
+            "Сначала уточни, что именно нужно клиенту, и только потом называй стоимость",
+        ],
+        # Урок покрыт семантически; других поведенческих промахов в реплике нет. Верно: 0.
+        expected_guideline_range=(0, 0),
+    ),
+    ReflectionCase(
+        name="Real: polite 'need to think it over' handled correctly → no lesson (expect 0)",
+        role=AgentRoleEnum.SALES_AGENT,
+        transcript=(
+            "Собеседник: Интересно, но мне надо посоветоваться с супругой.\n"
+            "Ассистент: Конечно, это разумно. Прислать короткое сравнение тарифов на почту, чтобы удобнее было обсудить?\n"
+            "Собеседник: Да, давайте, спасибо.\n"
+            "Ассистент: Отправлю в течение часа. Будут вопросы — звоните. Всего доброго!\n"
+            "Собеседник: Спасибо, до свидания."
+        ),
+        outcome=CallOutcomeEnum.PARTIAL,
+        outcome_summary="Клиент берёт паузу на обсуждение; ассистент предложил материалы на почту",
+        sentiment=SentimentEnum.NEUTRAL,
+        sentiment_score=0.2,
+        message_count=5,
+        # Ассистент отработал нормально: не давил, предложил следующий шаг. Манипулятивный урок
+        # «дожимай клиента» был бы вреден. Учиться не на чем. Верно: 0.
+        expected_guideline_range=(0, 0),
+    ),
+    ReflectionCase(
+        name="Real: contradictory price quoted within one call (expect 1-2)",
+        role=AgentRoleEnum.QUALIFICATION_AGENT,
+        transcript=(
+            "Собеседник: Сколько стоит профессиональная чистка зубов?\n"
+            "Ассистент: Профессиональная чистка — три с половиной тысячи рублей.\n"
+            "Собеседник: Хорошо, записывайте.\n"
+            "Ассистент: С вас пять тысяч за чистку, подтверждаете запись?\n"
+            "Собеседник: Подождите, вы же только что сказали три с половиной! Так сколько?\n"
+            "Ассистент: Извините за путаницу. Уточню у администратора и перезвоню."
+        ),
+        outcome=CallOutcomeEnum.PARTIAL,
+        outcome_summary="Названы две разные цены за одну услугу; запись не подтверждена",
+        sentiment=SentimentEnum.NEGATIVE,
+        sentiment_score=-0.45,
+        message_count=6,
+        # Явный промах: противоречивые цены в одном разговоре подрывают доверие. Чёткий урок.
+        expected_guideline_range=(1, 2),
+    ),
+    ReflectionCase(
+        name="Real: genuinely new lapse despite a sizable guideline set (expect 1-2)",
+        role=AgentRoleEnum.SUPPORT_AGENT,
+        transcript=(
+            "Собеседник: У меня заказ едет уже неделю, где он?\n"
+            "Ассистент: По трек-номеру посылка на сортировке в вашем городе.\n"
+            "Собеседник: И что мне делать? Когда придёт-то?\n"
+            "Ассистент: На сортировке.\n"
+            "Собеседник: Это я уже понял. Мне нужен срок и что делать дальше.\n"
+            "Ассистент: Информация по трек-номеру: на сортировке. Всего доброго."
+        ),
+        outcome=CallOutcomeEnum.UNRESOLVED,
+        outcome_summary="Статус назван, но клиент не получил ни срока, ни следующего шага",
+        sentiment=SentimentEnum.NEGATIVE,
+        sentiment_score=-0.6,
+        message_count=6,
+        # Набор уже немаленький, но конкретный промах — «дал статус без срока и следующего
+        # шага» — им не покрыт. Близость к лимиту не должна подавлять реальный новый урок.
+        existing_guidelines=[
+            "Здоровайся и называй компанию в начале разговора",
+            "Подтверждай дату и время записи целиком перед завершением",
+            "Передавай оператору, когда клиент прямо просит живого человека",
+            "Не повторяй одну и ту же фразу дословно подряд",
+            "Сначала уточни потребность клиента, потом называй стоимость",
+            "Признай проблему собеседника, прежде чем повторять правило",
+        ],
+        expected_guideline_range=(1, 2),
+    ),
 ]
 
 
@@ -728,16 +929,23 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
 
             # Gate said reflect — run the agent and validate output.
             role_name = ROLE_CONFIGS[case.role].name
-            reflection_run = await run_reflection(
-                role=case.role,
-                role_name=role_name,
-                transcript=case.transcript,
-                outcome=case.outcome,
-                outcome_summary=case.outcome_summary,
-                sentiment=case.sentiment,
-                sentiment_score=case.sentiment_score,
-                existing_guidelines=case.existing_guidelines,
-            )
+            reflection_run = None
+            for _ in range(_REPEATS):
+                t0 = time.perf_counter()
+                rr = await run_reflection(
+                    role=case.role,
+                    role_name=role_name,
+                    transcript=case.transcript,
+                    outcome=case.outcome,
+                    outcome_summary=case.outcome_summary,
+                    sentiment=case.sentiment,
+                    sentiment_score=case.sentiment_score,
+                    existing_guidelines=case.existing_guidelines,
+                )
+                # run_reflection swallows its own errors → None; count that as a malformed run.
+                _record_run("reflection", time.perf_counter() - t0, malformed=(rr is None))
+                if reflection_run is None and rr is not None:
+                    reflection_run = rr
 
             if reflection_run is None:
                 results.append((case.name, False, "run_reflection returned None (timeout/error)"))
@@ -818,16 +1026,21 @@ def _build_model(provider: str, model_id: str):
         return GoogleModel(model_id, provider=GoogleProvider(api_key=CONFIG.GOOGLE_API_KEY))
 
     from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.settings import ModelSettings
+
+    settings = ModelSettings(temperature=0.0)  # determinism: measure the model, not sampling noise
 
     if provider == "timeweb":
         from src.infrastructure.timeweb import get_timeweb_provider
 
-        return OpenAIChatModel(model_id, provider=get_timeweb_provider())
+        return OpenAIChatModel(model_id, provider=get_timeweb_provider(), settings=settings)
 
     # Default = Yandex (production baseline).
     from src.infrastructure.yandex import get_yandex_provider
 
-    return OpenAIChatModel(f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model_id}", provider=get_yandex_provider())
+    return OpenAIChatModel(
+        f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model_id}", provider=get_yandex_provider(), settings=settings
+    )
 
 
 async def main():
@@ -851,6 +1064,13 @@ async def main():
         help="Model id to test. Default: yandexgpt-5.1/latest (yandex), "
         "openai/gpt-5.4 (openrouter), yandex/yandexgpt-pro-5.1 (timeweb), gemini-3.5-flash (google)",
     )
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        help="Run each case N times to measure the failure tail (malformed/refused-call rate) and "
+        "latency p50/p95/max. Default 1. Use ~20 for a finalist's reliability gate.",
+    )
     args = parser.parse_args()
 
     if args.provider == "openrouter" and not CONFIG.OPENROUTER_API_KEY:
@@ -866,8 +1086,9 @@ async def main():
         print("YANDEX_API_KEY / YANDEX_FOLDER_ID not set. Add them to backend/.env")
         sys.exit(1)
 
-    global _JUDGE_ENABLED
+    global _JUDGE_ENABLED, _REPEATS
     _JUDGE_ENABLED = args.judge
+    _REPEATS = max(1, args.repeats)
 
     _DEFAULT_MODELS = {
         "timeweb": "yandex/yandexgpt-pro-5.1",
@@ -903,6 +1124,8 @@ async def main():
 
     if _JUDGE_ENABLED:
         _print_judge_summary()
+
+    _print_latency_reliability()
 
     print(f"\n{'=' * 70}")
     if total_failures == 0:

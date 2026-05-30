@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.integration import IntegrationStatusEnum
+from src.infrastructure.db import db_context
 from src.integrations import registry
 from src.integrations.base import (
     IntegrationAuthError,
@@ -47,7 +48,6 @@ async def resolve_connection_for_tool(
 
 
 async def dispatch_integration_tool(
-    db: AsyncSession,
     workspace_id: UUID,
     tool_name: str,
     arguments: dict[str, Any],
@@ -57,30 +57,28 @@ async def dispatch_integration_tool(
     if spec is None:
         return None
 
-    connection = await resolve_connection_for_tool(
-        db,
-        workspace_id,
-        tool_name,
-        enabled_connection_ids,
-    )
-    if connection is None:
-        return f"Интеграция «{spec.provider.value}» не подключена."
+    async with db_context() as db:
+        connection = await resolve_connection_for_tool(db, workspace_id, tool_name, enabled_connection_ids)
+        if connection is None:
+            return f"Интеграция «{spec.provider.value}» не подключена."
 
-    try:
-        context = await load_integration_context(db, workspace_id, connection.id)
-    except IntegrationAuthError as e:
-        await _flip_status(db, connection, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
-        logger.warning(
-            f"integration_credentials_invalid: provider={spec.provider.value} connection={connection.id}: {e}"
-        )
-        return _stale_credentials_message(spec.provider.value)
-    except LookupError:
-        return f"Интеграция «{spec.provider.value}» больше недоступна."
+        connection_id = connection.id
+
+        try:
+            context = await load_integration_context(db, workspace_id, connection_id)
+        except IntegrationAuthError as e:
+            await _flip_status(db, connection, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
+            logger.warning(
+                f"integration_credentials_invalid: provider={spec.provider.value} connection={connection_id}: {e}"
+            )
+            return _stale_credentials_message(spec.provider.value)
+        except LookupError:
+            return f"Интеграция «{spec.provider.value}» больше недоступна."
 
     try:
         return await spec.executor(context, tool_name, arguments)
     except IntegrationAuthError as e:
-        await _flip_status(db, connection, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
+        await _flip_connection_status(connection_id, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
         return _stale_credentials_message(spec.provider.value)
     except IntegrationRateLimitError as e:
         retry_msg = ""
@@ -95,15 +93,15 @@ async def dispatch_integration_tool(
         logger.warning(f"integration_transient_failure: provider={spec.provider.value} tool={tool_name}: {e}")
         return "Внешний сервис сейчас недоступен. Попробуйте, пожалуйста, ещё раз через минуту."
     except IntegrationError as e:
-        await _flip_status(db, connection, IntegrationStatusEnum.ERROR, str(e))
+        await _flip_connection_status(connection_id, IntegrationStatusEnum.ERROR, str(e))
         logger.exception(
-            f"integration_executor_failed: provider={spec.provider.value} tool={tool_name} connection={connection.id}",
+            f"integration_executor_failed: provider={spec.provider.value} tool={tool_name} connection={connection_id}",
         )
         return "Произошла ошибка при обращении к внешнему сервису."
     except Exception as e:
-        await _flip_status(db, connection, IntegrationStatusEnum.ERROR, repr(e))
+        await _flip_connection_status(connection_id, IntegrationStatusEnum.ERROR, repr(e))
         logger.exception(
-            f"integration_executor_unexpected: provider={spec.provider.value} tool={tool_name} connection={connection.id}",
+            f"integration_executor_unexpected: provider={spec.provider.value} tool={tool_name} connection={connection_id}",
         )
         return "Произошла ошибка при обращении к внешнему сервису."
 
@@ -129,3 +127,11 @@ async def _flip_status(
     except Exception:
         logger.exception(f"integration_status_flip_failed: connection={connection.id}")
         await db.rollback()
+
+
+async def _flip_connection_status(connection_id: UUID, new_status: IntegrationStatusEnum, error: str) -> None:
+    async with db_context() as db:
+        connection = await db.get(IntegrationConnection, connection_id)
+        if connection is None:
+            return
+        await _flip_status(db, connection, new_status, error)

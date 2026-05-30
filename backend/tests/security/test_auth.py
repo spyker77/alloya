@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from src.enums.common import WorkspaceRoleEnum
 from src.security.auth import (
     TOKEN_SUBPROTOCOL_PREFIX,
     _authenticate,
@@ -68,12 +69,46 @@ async def test_get_current_user_inactive(db_session, test_user, redis_client):
 async def test_get_current_user_with_api_key(db_session, test_user, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
     # Create an API key for the workspace.
-    _, plain_key = await api_key_service.create_api_key(test_user.workspace_id, "Test Key")
+    _, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id, "Test Key", created_by_user_id=test_user.user.id
+    )
 
     auth = await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
 
     assert auth.user.id == test_user.user.id
     assert auth.user.email == test_user.user.email
+
+
+async def test_api_key_resolves_creators_live_role(db_session, test_user, member_in_workspace, redis_client):
+    api_key_service = APIKeyService(db_session, redis_client)
+    member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
+    _, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Member Key",
+        created_by_user_id=member.user.id,
+    )
+
+    auth = await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
+
+    assert auth.user.id == member.user.id
+    assert auth.workspace.role == WorkspaceRoleEnum.MEMBER
+
+
+async def test_api_key_with_null_creator_rejected(db_session, test_user, redis_client):
+    api_key_service = APIKeyService(db_session, redis_client)
+    api_key, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Legacy Key",
+        created_by_user_id=test_user.user.id,
+    )
+    api_key.created_by_user_id = None
+    await db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
+
+    assert exc_info.value.status_code == 401
+    assert "Недействительный API-ключ" in exc_info.value.detail
 
 
 async def test_get_current_user_invalid_api_key(db_session, redis_client):

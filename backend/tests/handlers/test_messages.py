@@ -29,10 +29,8 @@ def test_message_input_immutable():
         # Tool calls.
         ("tool_call_message", ("hangup",), SpeakerEnum.TOOL_CALL, ["hangup"]),
         ("tool_call_message", ("hangup", '{"reason": "done"}'), SpeakerEnum.TOOL_CALL, ["hangup", "reason"]),
-        # DTMF
+        # DTMF (inbound reception only).
         ("dtmf_input_message", ("1234",), SpeakerEnum.CALLER, ["DTMF", "1234"]),
-        ("dtmf_send_message", ("*123#",), SpeakerEnum.SYSTEM, ["DTMF", "*123#"]),
-        ("dtmf_send_failed_message", ("Ошибка",), SpeakerEnum.SYSTEM, ["Ошибка отправки", "Ошибка"]),
         # Call lifecycle.
         ("hangup_request_message", (1,), SpeakerEnum.SYSTEM, ["завершение звонка", "попытка 1"]),
         ("transfer_message", ("+1234567890",), SpeakerEnum.SYSTEM, ["Перевод звонка", "+1234567890"]),
@@ -41,9 +39,6 @@ def test_message_input_immutable():
         ("termination_error_message", ("Таймаут",), SpeakerEnum.SYSTEM, ["Ошибка завершения", "Таймаут"]),
         # Whisper.
         ("whisper_message", ("Offer discount",), SpeakerEnum.SYSTEM, ["[WHISPER]", "Offer discount"]),
-        # SMS.
-        ("sms_sent_message", ("+1234567890",), SpeakerEnum.SYSTEM, ["SMS", "+1234567890"]),
-        ("sms_failed_message", ("Ошибка",), SpeakerEnum.SYSTEM, ["SMS", "Ошибка отправки"]),
         # Static messages.
         ("max_length_reached_message", (), SpeakerEnum.SYSTEM, ["максимальная длительность"]),
         ("emergency_failsafe_message", (), SpeakerEnum.SYSTEM, ["АВАРИЯ", "страховка"]),

@@ -3,14 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from src.ai.tool_definitions import (
-    END_CALL,
-    SCHEDULE_CALLBACK,
-    SEND_DTMF,
-    SEND_NOTIFICATION_EMAIL,
-    SEND_SMS,
-    TRANSFER_CALL,
-)
+from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL, TRANSFER_TO_HUMAN
 from src.enums.assistant import BuiltinToolEnum
 from src.enums.common import LanguageEnum
 from src.enums.integration import IntegrationProviderEnum
@@ -50,8 +43,6 @@ async def test_build_tools_twilio_tools(assistant_config_factory, include_twilio
     config = assistant_config_factory(
         enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.DTMF,
-            BuiltinToolEnum.SMS,
             BuiltinToolEnum.SCHEDULE_CALLBACK,
             BuiltinToolEnum.SEND_NOTIFICATION_EMAIL,
         ]
@@ -62,7 +53,7 @@ async def test_build_tools_twilio_tools(assistant_config_factory, include_twilio
         d = ToolDispatcher(ctx=ctx)
     tools = await d.build_tools("realtime", include_twilio_tools=include_twilio)
     tool_names = [t.get("name") for t in tools]
-    for tool_def in (TRANSFER_CALL, SEND_DTMF, SEND_SMS, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
+    for tool_def in (TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
         assert (tool_def.name in tool_names) is expected_present
 
 
@@ -394,8 +385,7 @@ async def test_execute_integration_tool_returns_friendly_message_on_crash(
 ):
     integration_registry.register(fake_integration_spec_factory())
 
-    with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
-        mock_db_ctx.return_value.__aenter__ = AsyncMock(side_effect=Exception("kaboom"))
+    with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=Exception("kaboom"))):
         output = await tool_dispatcher.execute_integration_tool("yclients_book_appointment", {})
 
     assert output is not None

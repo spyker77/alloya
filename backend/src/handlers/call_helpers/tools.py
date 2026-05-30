@@ -2,33 +2,45 @@ import logging
 
 import orjson
 
+from src.ai.prompt_assembler import TRANSFER_LIMIT_MESSAGE
 from src.ai.tool_definitions import (
     END_CALL,
     SCHEDULE_CALLBACK,
-    SEND_DTMF,
     SEND_NOTIFICATION_EMAIL,
-    SEND_SMS,
-    TRANSFER_CALL,
+    TRANSFER_TO_ASSISTANT_NAME,
+    TRANSFER_TO_HUMAN,
 )
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
-from src.handlers.call_helpers.constants import DTMF
+from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import send_tool_response
-from src.handlers.call_helpers.state import HangupMode
-from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.handlers.call_helpers.state import ClosingKind, PendingClosing
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, tool_names_from_realtime_tools
 from src.infrastructure.db import db_context
 from src.models.call import Call
+from src.services.call import CallService
 from src.taskiq.tasks.email import send_notification_email_task
 from src.utils.time_utils import from_iso, utcnow
 
 logger = logging.getLogger(__name__)
 
 
+FAREWELL_INSTRUCTION = (
+    "Скажи короткое тёплое прощание (например: «Спасибо за звонок. Всего доброго!») и больше ничего. "
+    "Не вызывай никаких инструментов."
+)
+TRANSFER_HOLD_INSTRUCTION = (
+    "Скажи коротко, что соединяешь собеседника с оператором, и попроси оставаться на линии. "
+    "Не вызывай никаких инструментов."
+)
+
+
 class CallToolsExecutor:
     def __init__(self, call_handler):
         self.handler = call_handler
         self.dispatcher: ToolDispatcher | None = None
+        self.tool_names: frozenset[str] = frozenset()  # names of the last-built tools (for leak recovery)
 
     def _ensure_dispatcher(self) -> ToolDispatcher:
         # Needs call record which may not exist at __init__.
@@ -36,14 +48,16 @@ class CallToolsExecutor:
             self.dispatcher = ToolDispatcher(
                 ctx=ToolContext(
                     assistant_config=self.handler.assistant_config,
-                    assistant_id=self.handler.call.assistant_id,
+                    assistant_id=self.handler.active_assistant_id,
                     session_id=str(self.handler.call_id),
                 )
             )
         return self.dispatcher
 
     async def build_tools_list(self) -> list:
-        return await self._ensure_dispatcher().build_tools("realtime", include_twilio_tools=True)
+        tools = await self._ensure_dispatcher().build_tools("realtime", include_twilio_tools=True)
+        self.tool_names = tool_names_from_realtime_tools(tools)
+        return tools
 
     async def handle_tool_call(self, item: dict) -> None:
         try:
@@ -66,10 +80,10 @@ class CallToolsExecutor:
 
             if name == END_CALL.name:
                 logger.info(f"Call {self.handler.call_id} - *** END_CALL TOOL CALLED ***")
-                await self.handler.request_hangup(mode=HangupMode.GRACEFUL)
+                await self.handler.arm_closing(FAREWELL_INSTRUCTION, PendingClosing(kind=ClosingKind.HANGUP))
                 return
 
-            if name == TRANSFER_CALL.name:
+            if name == TRANSFER_TO_HUMAN.name:
                 if args.get("phone_number"):
                     logger.warning(
                         f"Call {self.handler.call_id} - Transfer tool called with phone_number override; ignoring."
@@ -77,7 +91,13 @@ class CallToolsExecutor:
                 phone_number = self.handler.assistant_config.forward_phone_number
                 if phone_number:
                     logger.info(f"Call {self.handler.call_id} - *** TRANSFER requested ***")
-                    await self._handle_transfer(phone_number)
+                    await self.handler.arm_closing(
+                        TRANSFER_HOLD_INSTRUCTION,
+                        PendingClosing(
+                            kind=ClosingKind.TRANSFER,
+                            phone=phone_number,
+                        ),
+                    )
                 else:
                     logger.warning(
                         f"Call {self.handler.call_id} - Transfer requested but no forward phone number configured"
@@ -87,18 +107,11 @@ class CallToolsExecutor:
                     )
                 return
 
-            if name == SEND_DTMF.name:
-                digits = args.get("digits")
-                if digits:
-                    logger.info(f"Call {self.handler.call_id} - *** SEND_DTMF ({len(digits)} digits) ***")
-                    await self._handle_send_dtmf(digits)
-                return
-
-            if name == SEND_SMS.name:
-                message = args.get("message")
-                if message:
-                    logger.info(f"Call {self.handler.call_id} - *** SEND_SMS ***")
-                    await self._handle_send_sms(message)
+            if name == TRANSFER_TO_ASSISTANT_NAME:
+                tool_call_id = item.get("call_id") or item.get("id")
+                output = await self._handle_assistant_handoff(args)
+                await self.handler.update_call_messages(MessageBuilder.tool_result_message(name, output))
+                await self._send_tool_response(tool_call_id, name, output)
                 return
 
             if name == SCHEDULE_CALLBACK.name:
@@ -134,12 +147,19 @@ class CallToolsExecutor:
                 await self._send_tool_response(tool_call_id, name, integration_output)
                 return
 
+            mcp_output = await self._ensure_dispatcher().execute_mcp_tool(name or "", args)
+            if mcp_output is not None:
+                logger.info(f"Call {self.handler.call_id} - *** MCP TOOL: {name} ***")
+                await self.handler.update_call_messages(MessageBuilder.tool_result_message(name or "mcp", mcp_output))
+                await self._send_tool_response(tool_call_id, name, mcp_output)
+                return
+
             await self._handle_custom_tool(name, tool_call_id, args)
 
         except Exception:
             logger.exception(f"Error handling tool call for call {self.handler.call_id}")
 
-    async def _handle_transfer(self, phone_number: str):
+    async def execute_transfer(self, phone_number: str):
         try:
             if not phone_number.startswith("+"):
                 logger.warning(f"Call {self.handler.call_id} - Transfer number should be E.164 format")
@@ -164,62 +184,33 @@ class CallToolsExecutor:
             logger.exception(f"Error transferring call {self.handler.call_id}")
             await self.handler.update_call_messages(MessageBuilder.transfer_failed_message(str(e)))
 
-    async def _handle_send_dtmf(self, digits: str):
-        try:
-            if not all(c in DTMF.VALID_CHARS for c in digits):
-                logger.warning(f"Call {self.handler.call_id} - Invalid DTMF digits")
-                return
+    async def _handle_assistant_handoff(self, args: dict) -> str:
+        handler = self.handler
+        target_name = (args.get("target") or "").strip()
+        teammate = next(
+            (
+                t
+                for t in handler.assistant_config.teammates
+                if t.name == target_name and t.assistant_id != handler.active_assistant_id
+            ),
+            None,
+        )
+        if teammate is None:
+            return "Не удалось перевести: такого специалиста нет в команде."
+        if handler.transfer_count >= MAX_TRANSFERS_PER_CALL:
+            return TRANSFER_LIMIT_MESSAGE
 
-            await self.handler.update_call_messages(MessageBuilder.dtmf_send_message(digits))
+        async with db_context() as db:
+            target_config = await CallService(db).load_assistant_config(
+                teammate.assistant_id, handler.assistant_config.workspace_id
+            )
+        if target_config is None:
+            return "Этот специалист сейчас недоступен."
 
-            if self.handler.call.call_sid:
-                success = await self.handler.telephony_control.send_dtmf(self.handler.call.call_sid, digits)
-                if success:
-                    logger.info(f"Call {self.handler.call_id} - Sent DTMF ({len(digits)} digits)")
-            else:
-                logger.error(f"Call {self.handler.call_id} - Cannot send DTMF: no call_sid")
-
-        except Exception as e:
-            logger.exception(f"Error sending DTMF for call {self.handler.call_id}")
-            await self.handler.update_call_messages(MessageBuilder.dtmf_send_failed_message(str(e)))
-
-    async def _handle_send_sms(self, message: str):
-        try:
-            caller_number = self.handler.call.called_number
-            from_number = self.handler.call.outgoing_number
-
-            if not caller_number:
-                logger.warning(f"Call {self.handler.call_id} - Cannot send SMS: no caller number")
-                await self.handler.update_call_messages(
-                    MessageBuilder.sms_failed_message("Нет номера телефона получателя.")
-                )
-                return
-
-            if not from_number:
-                logger.warning(f"Call {self.handler.call_id} - Cannot send SMS: no from number")
-                await self.handler.update_call_messages(
-                    MessageBuilder.sms_failed_message("Номер телефона отправителя не настроен.")
-                )
-                return
-
-            await self.handler.update_call_messages(MessageBuilder.sms_sent_message(caller_number))
-
-            sms_sid = await self.handler.telephony_control.send_sms(from_number, caller_number, message)
-            if sms_sid:
-                logger.info(f"Call {self.handler.call_id} - SMS sent (sid: {sms_sid})")
-
-                # SID tracked for telephony cost reconciliation sweep.
-                call = self.handler.call
-                if call.sms_sids is None:
-                    call.sms_sids = []
-                call.sms_sids = [*call.sms_sids, sms_sid]
-            else:
-                logger.error(f"Call {self.handler.call_id} - SMS send failed")
-                await self.handler.update_call_messages(MessageBuilder.sms_failed_message("Отправка SMS не удалась"))
-
-        except Exception as e:
-            logger.exception(f"Error sending SMS for call {self.handler.call_id}")
-            await self.handler.update_call_messages(MessageBuilder.sms_failed_message(str(e)))
+        await handler.swap_active_assistant(target_config)
+        handler.transfer_count += 1
+        logger.info(f"Call {handler.call_id} - *** TRANSFER_TO_ASSISTANT -> {target_config.name} ***")
+        return f"Разговор передан специалисту: {target_config.name}."
 
     async def _handle_schedule_callback(self, callback_datetime_str: str, notes: str | None) -> str:
         # Mirrors OutcomeRouter._action_schedule_callback, but triggered in-call
@@ -255,6 +246,7 @@ class CallToolsExecutor:
                     outgoing_number=outgoing_number,
                     workspace_id=call.workspace_id,
                     assistant_id=call.assistant_id,
+                    team_id=call.team_id,
                     assistant_config=call.assistant_config,
                     campaign_id=call.campaign_id,
                     call_variables=variables,

@@ -181,14 +181,13 @@ class AssistantService:
             except Exception:
                 logger.exception(f"Failed to enqueue attach task for assistant {assistant.id}")
 
-    async def create_assistant(self, data: AssistantCreate, workspace_id: UUID) -> Assistant:
+    async def stage_assistant(self, data: AssistantCreate, workspace_id: UUID) -> Assistant:
         knowledge_document_ids = data.knowledge_document_ids
         assistant_data = data.model_dump(exclude={"knowledge_document_ids"})
         # Coerce UUIDs to str so the JSONB column can serialize cleanly.
-        if assistant_data.get("enabled_integration_connection_ids") is not None:
-            assistant_data["enabled_integration_connection_ids"] = [
-                str(cid) for cid in assistant_data["enabled_integration_connection_ids"]
-            ]
+        for field_name in ("enabled_integration_connection_ids", "enabled_mcp_connection_ids"):
+            if assistant_data.get(field_name) is not None:
+                assistant_data[field_name] = [str(cid) for cid in assistant_data[field_name]]
 
         assistant = Assistant(workspace_id=workspace_id, **assistant_data)
         self.db.add(assistant)
@@ -197,8 +196,11 @@ class AssistantService:
         if knowledge_document_ids:
             await self._sync_knowledge_documents(assistant, knowledge_document_ids, workspace_id)
 
-        await self.db.commit()
+        return assistant
 
+    async def create_assistant(self, data: AssistantCreate, workspace_id: UUID) -> Assistant:
+        assistant = await self.stage_assistant(data, workspace_id)
+        await self.db.commit()
         return await self.get_assistant_by_id(assistant.id, workspace_id)
 
     async def update_assistant(self, assistant_id: UUID, data: AssistantUpdate, workspace_id: UUID) -> Assistant | None:
@@ -216,10 +218,9 @@ class AssistantService:
             effective_amplua = update_data.get("amplua", assistant.amplua)
             _validate_voice_amplua(effective_voice, effective_amplua)
 
-        if update_data.get("enabled_integration_connection_ids") is not None:
-            update_data["enabled_integration_connection_ids"] = [
-                str(cid) for cid in update_data["enabled_integration_connection_ids"]
-            ]
+        for field_name in ("enabled_integration_connection_ids", "enabled_mcp_connection_ids"):
+            if update_data.get(field_name) is not None:
+                update_data[field_name] = [str(cid) for cid in update_data[field_name]]
 
         has_changes = update_data or knowledge_docs_was_set
         if has_changes:
@@ -395,9 +396,6 @@ class AssistantService:
             enabled_builtin_tools=source.enabled_builtin_tools,
             first_message_mode=source.first_message_mode,
             first_message=source.first_message,
-            voicemail_detection=source.voicemail_detection,
-            voicemail_action=source.voicemail_action,
-            voicemail_message=source.voicemail_message,
             recording_enabled=source.recording_enabled,
             recording_consent_message=source.recording_consent_message,
             role_type=source.role_type,

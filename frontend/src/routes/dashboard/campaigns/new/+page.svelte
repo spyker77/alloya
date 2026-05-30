@@ -91,7 +91,7 @@
 				{#if createAction.isLoading}
 					<Spinner />
 				{/if}
-				{m.campaigns_createcampaign()}
+				{m.common_create()}
 			</Button>
 			<Button variant="outline" href="/dashboard/campaigns" disabled={createAction.isLoading}>
 				{m.common_cancel()}

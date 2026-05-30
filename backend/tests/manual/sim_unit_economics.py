@@ -653,7 +653,7 @@ def print_call_breakdown(
     lines = [
         ("Yandex realtime (audio + text)", b.realtime_usd),
         ("file_search", b.file_search_usd),
-        ("Sentiment + outcome (YandexGPT)", b.analysis_usd),
+        (f"Sentiment + outcome ({MODEL_REGISTRY[DEFAULT_AGENT_MODEL].display_name})", b.analysis_usd),
         ("PSTN / SIP telephony", b.pstn_usd),
     ]
     for label, usd in lines:

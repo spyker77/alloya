@@ -7,6 +7,7 @@ export interface PlaygroundMessage {
 	type: string;
 	speaker?: 'user' | 'assistant';
 	role?: 'user' | 'assistant';
+	assistant?: string;
 	text?: string;
 	content?: string;
 	audio?: string;

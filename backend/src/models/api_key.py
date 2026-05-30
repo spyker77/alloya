@@ -24,5 +24,10 @@ class APIKey(AbstractBase):
         nullable=False,
         index=True,
     )
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="api_keys", lazy="raise")

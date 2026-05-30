@@ -78,47 +78,6 @@ async def test_process_call_task_with_pre_acquired_slot(
     assert int(active_calls) == 1
 
 
-async def test_process_call_task_with_voicemail_detection(db_session, test_user, create_call, clean_global_rate_limit):
-    # Create assistant config with voicemail detection enabled.
-    assistant_config = {
-        "workspace_id": str(test_user.workspace_id),
-        "name": "Test Assistant",
-        "llm_model": "gpt-realtime-2",
-        "system_prompt": "You are helpful.",
-        "raw_system_prompt": "You are helpful.",
-        "language": "en",
-        "tools": [],
-        "voice": "alloy",
-        "enabled_builtin_tools": [],
-        "first_message_mode": "user-speaks-first",
-        "max_duration_seconds": 300,
-        "voicemail_detection": True,
-        "voicemail_action": "hangup",
-        "voicemail_message": None,
-    }
-
-    call = await create_call(status=CallStatusEnum.QUEUED, assistant_config=assistant_config)
-    await db_session.commit()
-
-    mock_twilio_call = MagicMock()
-    mock_twilio_call.sid = "CA_AMD_TEST"
-
-    with patch("src.taskiq.tasks.call.get_twilio_client") as mock_client:
-        mock_create = AsyncMock(return_value=mock_twilio_call)
-        mock_client.return_value.calls.create_async = mock_create
-
-        result = await process_call_task(str(call.id))
-
-    assert result["status"] == CallStatusEnum.PROCESSING
-    assert result["call_sid"] == "CA_AMD_TEST"
-
-    # Verify AMD parameters were passed to Twilio.
-    call_args = mock_create.call_args
-    assert call_args.kwargs["machine_detection"] == "DetectMessageEnd"
-    assert call_args.kwargs["async_amd"] is True
-    assert "async_amd_status_callback" in call_args.kwargs
-
-
 async def test_process_call_task_twilio_error_with_db_failure(db_session, create_call, caplog, clean_global_rate_limit):
     call = await create_call(status=CallStatusEnum.QUEUED)
     await db_session.commit()

@@ -2,6 +2,8 @@ from dataclasses import dataclass
 
 from src.enums.assistant import VadModeEnum
 
+MAX_TRANSFERS_PER_CALL = 3
+
 
 @dataclass(frozen=True)
 class CallTimeouts:

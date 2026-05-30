@@ -139,7 +139,7 @@ async def on_wallet_credited(workspace_id: UUID) -> None:
     await revive_workspace_suspended_phones_task.kiq(str(workspace_id))
 
 
-@dataclass
+@dataclass(frozen=True)
 class BalanceRunway:
     balance_minor: int
     monthly_burn_minor: int  # sum of fees on currently ACTIVE rented numbers

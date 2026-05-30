@@ -10,10 +10,9 @@ from src.enums.assistant import (
     YandexVoiceEnum,
 )
 from src.enums.common import LanguageEnum
-from src.enums.telephony import VoicemailActionEnum
 
 
-@dataclass
+@dataclass(frozen=True)
 class RoleConfig:
     role: AgentRoleEnum
     name: str
@@ -30,8 +29,6 @@ class RoleConfig:
     default_vad_mode: VadModeEnum
     default_silence_timeout_seconds: int
     default_max_duration_seconds: int
-    default_voicemail_detection: bool
-    default_voicemail_action: VoicemailActionEnum
     default_auto_retry_enabled: bool
     default_max_retry_attempts: int
     default_retry_delay_minutes: int
@@ -518,8 +515,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_vad_mode=VadModeEnum.MEDIUM,
         default_silence_timeout_seconds=30,
         default_max_duration_seconds=300,
-        default_voicemail_detection=False,
-        default_voicemail_action=VoicemailActionEnum.HANGUP,
         default_auto_retry_enabled=False,
         default_max_retry_attempts=3,
         default_retry_delay_minutes=60,
@@ -544,8 +539,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_vad_mode=VadModeEnum.MEDIUM,
         default_silence_timeout_seconds=45,  # may be checking calendar
         default_max_duration_seconds=240,  # 4 min — scheduling takes time
-        default_voicemail_detection=True,
-        default_voicemail_action=VoicemailActionEnum.LEAVE_MESSAGE,
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,
         default_retry_delay_minutes=60,
@@ -570,8 +563,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_vad_mode=VadModeEnum.MEDIUM,
         default_silence_timeout_seconds=30,
         default_max_duration_seconds=240,  # 4 min — qualification takes time
-        default_voicemail_detection=True,
-        default_voicemail_action=VoicemailActionEnum.HANGUP,  # can't qualify via voicemail
         default_auto_retry_enabled=True,
         default_max_retry_attempts=2,  # don't over-pursue leads
         default_retry_delay_minutes=30,
@@ -595,8 +586,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_vad_mode=VadModeEnum.HIGH,
         default_silence_timeout_seconds=30,
         default_max_duration_seconds=180,  # 3 min — quick reminder
-        default_voicemail_detection=True,
-        default_voicemail_action=VoicemailActionEnum.LEAVE_MESSAGE,
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,
         default_retry_delay_minutes=120,  # space out reminders (2 hours)
@@ -621,8 +610,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_vad_mode=VadModeEnum.MEDIUM,
         default_silence_timeout_seconds=20,  # silence usually means disinterest
         default_max_duration_seconds=300,  # 5 min — enough for a pitch
-        default_voicemail_detection=True,
-        default_voicemail_action=VoicemailActionEnum.LEAVE_MESSAGE,
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,  # persistence matters
         default_retry_delay_minutes=60,
@@ -646,8 +633,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_vad_mode=VadModeEnum.HIGH,
         default_silence_timeout_seconds=45,  # give time for thoughtful feedback
         default_max_duration_seconds=180,  # 3 min — focused survey
-        default_voicemail_detection=True,
-        default_voicemail_action=VoicemailActionEnum.HANGUP,  # can't survey voicemail
         default_auto_retry_enabled=True,
         default_max_retry_attempts=2,  # moderate persistence
         default_retry_delay_minutes=45,
@@ -672,8 +657,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_vad_mode=VadModeEnum.HIGH,
         default_silence_timeout_seconds=60,  # may need time to find info
         default_max_duration_seconds=600,  # 10 min — complex issues
-        default_voicemail_detection=False,  # inbound — N/A
-        default_voicemail_action=VoicemailActionEnum.HANGUP,
         default_auto_retry_enabled=False,  # inbound only — no retries
         default_max_retry_attempts=3,  # unused; kept for shape consistency
         default_retry_delay_minutes=60,
@@ -698,8 +681,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_vad_mode=VadModeEnum.MEDIUM,
         default_silence_timeout_seconds=30,
         default_max_duration_seconds=300,  # 5 min — win-back needs rapport
-        default_voicemail_detection=True,
-        default_voicemail_action=VoicemailActionEnum.LEAVE_MESSAGE,  # win-back message
         default_auto_retry_enabled=True,
         default_max_retry_attempts=2,  # respect their decision
         default_retry_delay_minutes=120,  # space out win-back attempts
@@ -723,8 +704,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_vad_mode=VadModeEnum.MEDIUM,
         default_silence_timeout_seconds=30,
         default_max_duration_seconds=180,  # 3 min — quick confirmation
-        default_voicemail_detection=True,
-        default_voicemail_action=VoicemailActionEnum.LEAVE_MESSAGE,  # confirmation request
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,
         default_retry_delay_minutes=30,  # timely confirmation matters

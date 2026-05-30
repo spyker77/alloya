@@ -35,7 +35,7 @@ retry_transient = retry(
 )
 
 
-@dataclass
+@dataclass(frozen=True)
 class CheckoutResult:
     success: bool
     checkout_token: str | None = None
@@ -44,14 +44,14 @@ class CheckoutResult:
     error: str | None = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class ChargeResult:
     success: bool
     provider_transaction_id: str | None = None
     error: str | None = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class WebhookEvent:
     event_type: str
     provider_transaction_id: str
@@ -65,7 +65,7 @@ class WebhookEvent:
     token: str | None = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class InvoiceResult:
     success: bool
     invoice_id: str | None = None
@@ -76,7 +76,7 @@ class InvoiceResult:
     error: str | None = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class SbpQrResult:
     success: bool
     qr_id: str | None = None

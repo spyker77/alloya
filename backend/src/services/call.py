@@ -1,17 +1,16 @@
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import Depends
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from twilio.twiml.voice_response import VoiceResponse
 
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
+from src.enums.campaign import ScheduleTypeEnum
 from src.enums.telephony import (
-    AMDActionEnum,
-    AnsweredByEnum,
     CallDirectionEnum,
     CallSessionStatusEnum,
     CallStatusEnum,
@@ -20,7 +19,6 @@ from src.enums.telephony import (
     PhoneNumberStatusEnum,
     SentimentEnum,
     TwilioCallStatusEnum,
-    VoicemailActionEnum,
 )
 from src.infrastructure.db import get_db
 from src.infrastructure.twilio import get_twilio_client
@@ -28,19 +26,13 @@ from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
-from src.schemas.call import AssistantConfig, HangupResponse, QueueStatus
+from src.schemas.call import AssistantConfig, HangupResponse, QueueStatus, TeammateRef
 from src.services.call_session import STALE_THRESHOLD_SECONDS, CallSessionService
 from src.services.phone_number import PhoneNumberService
 from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class AMDResult:
-    is_voicemail: bool
-    action_taken: AMDActionEnum
 
 
 @dataclass(frozen=True)
@@ -127,73 +119,6 @@ class CallService:
         logger.info(f"Call {call.id} cancelled")
         return refreshed or call
 
-    async def handle_amd_callback(self, call: Call, answered_by_raw: str) -> AMDResult:
-        try:
-            answered_by = AnsweredByEnum(answered_by_raw.lower().replace("-", "_"))
-        except ValueError:
-            answered_by = AnsweredByEnum.UNKNOWN
-
-        call.answered_by = answered_by
-
-        is_voicemail = answered_by in (
-            AnsweredByEnum.MACHINE_START,
-            AnsweredByEnum.MACHINE_END_BEEP,
-            AnsweredByEnum.MACHINE_END_SILENCE,
-        )
-
-        if not is_voicemail:
-            await self.db.commit()
-            return AMDResult(is_voicemail=False, action_taken=AMDActionEnum.NONE)
-
-        if not call.assistant_config:
-            await self.db.commit()
-            return AMDResult(is_voicemail=True, action_taken=AMDActionEnum.NONE)
-
-        config = AssistantConfig(**call.assistant_config)
-        action_taken = AMDActionEnum.NONE
-
-        match config.voicemail_action:
-            case VoicemailActionEnum.HANGUP:
-                action_taken = await self._handle_voicemail_hangup(call)
-            case VoicemailActionEnum.LEAVE_MESSAGE:
-                action_taken = await self._handle_voicemail_leave_message(call, config.voicemail_message)
-            case VoicemailActionEnum.CONTINUE:
-                action_taken = AMDActionEnum.CONTINUE
-                logger.info(f"Voicemail detected for call {call.id}, continuing with AI")
-
-        await self.db.commit()
-
-        return AMDResult(is_voicemail=True, action_taken=action_taken)
-
-    async def _handle_voicemail_hangup(self, call: Call) -> AMDActionEnum:
-        logger.info(f"Voicemail detected for call {call.id}, hanging up")
-        try:
-            client = get_twilio_client()
-            await client.calls(call.call_sid).update_async(status=TwilioCallStatusEnum.COMPLETED)
-        except Exception:
-            logger.exception(f"Failed to hang up call {call.id}")
-            return AMDActionEnum.HANGUP_FAILED
-
-        call.status = CallStatusEnum.COMPLETED
-        call.end_call_reason = EndCallReasonEnum.VOICEMAIL_DETECTED
-        call.ended_at = utcnow()
-        return AMDActionEnum.HANGUP
-
-    async def _handle_voicemail_leave_message(self, call: Call, voicemail_message: str | None) -> AMDActionEnum:
-        message = voicemail_message or "Hello, please call us back at your convenience."
-        logger.info(f"Leaving voicemail message for call {call.id}")
-
-        try:
-            client = get_twilio_client()
-            response = VoiceResponse()
-            response.say(message)
-            response.hangup()
-            await client.calls(call.call_sid).update_async(twiml=str(response))
-            return AMDActionEnum.LEFT_MESSAGE
-        except Exception:
-            logger.exception(f"Failed to leave voicemail for call {call.id}")
-            return AMDActionEnum.LEAVE_MESSAGE_FAILED
-
     async def handle_status_callback(self, call: Call, call_status: str, call_duration: str) -> StatusCallbackResult:
         previous_status = call.status
 
@@ -212,13 +137,23 @@ class CallService:
 
         duration = int(call_duration) if call_duration.isdigit() else 0
 
-        if call_status == TwilioCallStatusEnum.FAILED:
-            call.status = CallStatusEnum.ERROR
-            call.error = "Twilio call failed"
-            call.end_call_reason = EndCallReasonEnum.ERROR
-        else:
-            call.status = CallStatusEnum.COMPLETED
-            call.end_call_reason = EndCallReasonEnum.USER_HANGUP
+        match call_status:
+            case TwilioCallStatusEnum.FAILED:
+                call.status = CallStatusEnum.ERROR
+                call.error = "Twilio call failed"
+                call.end_call_reason = EndCallReasonEnum.ERROR
+            case TwilioCallStatusEnum.NO_ANSWER:
+                call.status = CallStatusEnum.COMPLETED
+                call.end_call_reason = EndCallReasonEnum.NO_ANSWER
+            case TwilioCallStatusEnum.BUSY:
+                call.status = CallStatusEnum.COMPLETED
+                call.end_call_reason = EndCallReasonEnum.BUSY
+            case TwilioCallStatusEnum.CANCELED:
+                call.status = CallStatusEnum.CANCELLED
+                call.end_call_reason = EndCallReasonEnum.USER_HANGUP
+            case _:
+                call.status = CallStatusEnum.COMPLETED
+                call.end_call_reason = EndCallReasonEnum.USER_HANGUP
 
         call.ended_at = utcnow()
         call.duration = duration
@@ -232,9 +167,53 @@ class CallService:
             failed=(call.status == CallStatusEnum.ERROR),
         )
 
+        if call.end_call_reason in (EndCallReasonEnum.NO_ANSWER, EndCallReasonEnum.BUSY):
+            await self._maybe_schedule_auto_retry(call)
+
         logger.info(f"Call {call.id} finalized via Twilio callback (status={call_status})")
 
         return StatusCallbackResult(processed=True, previous_status=previous_status, new_status=call.status)
+
+    async def _maybe_schedule_auto_retry(self, call: Call) -> None:
+        if not call.assistant_config:
+            return
+
+        config = AssistantConfig(**call.assistant_config)
+        if not config.auto_retry_enabled or call.retry_count >= config.auto_retry_max_attempts:
+            return
+
+        scheduled_at = utcnow() + timedelta(minutes=config.auto_retry_delay_minutes)
+
+        if call.direction == CallDirectionEnum.INCOMING:
+            called_number, outgoing_number = call.outgoing_number, call.called_number
+        else:
+            called_number, outgoing_number = call.called_number, call.outgoing_number
+
+        retry_call = Call(
+            direction=CallDirectionEnum.OUTGOING,
+            called_number=called_number,
+            outgoing_number=outgoing_number,
+            workspace_id=call.workspace_id,
+            assistant_id=call.assistant_id,
+            team_id=call.team_id,
+            assistant_config=call.assistant_config,
+            campaign_id=call.campaign_id,
+            call_variables=call.call_variables,
+            parent_call_id=call.id,
+            retry_count=call.retry_count + 1,
+            phone_number_id=call.phone_number_id,
+            schedule_type=ScheduleTypeEnum.SCHEDULED,
+            scheduled_at=scheduled_at,
+            status=CallStatusEnum.SCHEDULED,
+            currency=call.currency,
+        )
+        self.db.add(retry_call)
+        await self.db.commit()
+
+        logger.info(
+            f"Call {call.id} - Auto-retry scheduled for {scheduled_at} "
+            f"(attempt {call.retry_count + 1}/{config.auto_retry_max_attempts})"
+        )
 
     async def create_outbound_call(
         self,
@@ -251,6 +230,7 @@ class CallService:
             called_number=called_number,
             outgoing_number=outgoing_number,
             assistant_id=assistant_id,
+            team_id=assistant_config.team_id,
             assistant_config=assistant_config.model_dump(mode="json"),
             workspace_id=assistant_config.workspace_id,
             phone_number_id=phone_number_id,
@@ -287,6 +267,7 @@ class CallService:
             called_number=called_number,
             outgoing_number=calling_number,
             assistant_id=assistant_id,
+            team_id=assistant_config.team_id,
             assistant_config=assistant_config.model_dump(mode="json"),
             workspace_id=assistant_config.workspace_id,
             phone_number_id=phone_number_id,
@@ -403,7 +384,7 @@ class CallService:
         if sentiment:
             conditions.append(Call.sentiment == sentiment)
 
-        query = select(Call).options(selectinload(Call.messages)).where(*conditions).order_by(Call.created_at.desc())
+        query = select(Call).where(*conditions).order_by(Call.created_at.desc())
         return await paginate(self.db, query, page=page, page_size=page_size)
 
     async def list_calls_for_assistant(
@@ -415,7 +396,6 @@ class CallService:
     ) -> tuple[list[Call], int]:
         query = (
             select(Call)
-            .options(selectinload(Call.messages))
             .where(Call.workspace_id == workspace_id, Call.assistant_id == assistant_id)
             .order_by(Call.created_at.desc())
         )
@@ -430,11 +410,26 @@ class CallService:
     ) -> tuple[list[Call], int]:
         query = (
             select(Call)
-            .options(selectinload(Call.messages))
             .where(Call.workspace_id == workspace_id, Call.campaign_id == campaign_id)
             .order_by(Call.created_at.desc())
         )
         return await paginate(self.db, query, page=page, page_size=page_size)
+
+    async def _load_teammates(self, assistant_id: UUID, workspace_id: UUID) -> list[TeammateRef]:
+        # The assistant's own team, minus self — the transfer_to_assistant roster.
+        my_team_id = (
+            await self.db.execute(select(Assistant.team_id).where(Assistant.id == assistant_id))
+        ).scalar_one_or_none()
+        if my_team_id is None:
+            return []
+        result = await self.db.execute(
+            select(Assistant.id, Assistant.name, Assistant.description).where(
+                Assistant.team_id == my_team_id,
+                Assistant.id != assistant_id,
+                Assistant.workspace_id == workspace_id,
+            )
+        )
+        return [TeammateRef(assistant_id=row.id, name=row.name, description=row.description) for row in result.all()]
 
     async def load_assistant_config(self, assistant_id: UUID, workspace_id: UUID) -> AssistantConfig | None:
         query = (
@@ -449,6 +444,8 @@ class CallService:
         if not assistant:
             return None
 
+        teammates = await self._load_teammates(assistant_id, workspace_id)
+
         user_prompt = assistant.enhanced_system_prompt or assistant.system_prompt
 
         final_prompt = assemble_system_prompt(
@@ -458,10 +455,14 @@ class CallService:
             custom_tools=assistant.tools,
             mode=PromptModeEnum.VOICE,
             voice=assistant.voice,
+            team_members=[{"name": t.name, "description": t.description} for t in teammates],
         )
 
         return AssistantConfig(
             workspace_id=assistant.workspace_id,
+            assistant_id=assistant.id,
+            team_id=assistant.team_id,
+            teammates=teammates,
             name=assistant.name,
             system_prompt=final_prompt,
             raw_system_prompt=user_prompt,
@@ -476,9 +477,6 @@ class CallService:
             first_message_mode=assistant.first_message_mode,
             first_message=assistant.first_message,
             max_duration_seconds=assistant.max_duration_seconds,
-            voicemail_detection=assistant.voicemail_detection,
-            voicemail_action=assistant.voicemail_action,
-            voicemail_message=assistant.voicemail_message,
             recording_enabled=assistant.recording_enabled,
             recording_consent_message=assistant.recording_consent_message,
             role_type=assistant.role_type,
@@ -489,6 +487,7 @@ class CallService:
             auto_retry_max_attempts=assistant.auto_retry_max_attempts,
             auto_retry_delay_minutes=assistant.auto_retry_delay_minutes,
             enabled_integration_connection_ids=assistant.enabled_integration_connection_ids,
+            enabled_mcp_connection_ids=assistant.enabled_mcp_connection_ids,
         )
 
 

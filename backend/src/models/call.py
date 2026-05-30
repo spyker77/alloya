@@ -8,7 +8,6 @@ from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
-    AnsweredByEnum,
     CallDirectionEnum,
     CallOutcomeEnum,
     CallStatusEnum,
@@ -28,10 +27,6 @@ class Call(AbstractBase):
     )
     called_number: Mapped[str] = mapped_column(String(20), nullable=False)
     outgoing_number: Mapped[str] = mapped_column(String(20), nullable=False)
-    answered_by: Mapped[AnsweredByEnum | None] = mapped_column(
-        Enum(AnsweredByEnum, native_enum=False, length=64),
-        nullable=True,
-    )
     recording_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
     recording_peaks: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     recording_duration: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -64,8 +59,8 @@ class Call(AbstractBase):
     )
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     call_variables: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    # Immutable snapshot of assistant config at call creation time.
     assistant_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    assistant_config_history: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     # Stored in minor currency units (kopecks for RUB, kapejka for BYN, tiyn for KZT). Integer to avoid IEEE-754 drift on analytics sums.
     billed_cost: Mapped[int | None] = mapped_column(Integer, default=0)
     currency: Mapped[CurrencyEnum] = mapped_column(
@@ -82,7 +77,6 @@ class Call(AbstractBase):
         default=CallStatusEnum.QUEUED,
     )
     call_sid: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
-    sms_sids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),
@@ -101,6 +95,11 @@ class Call(AbstractBase):
     )
     phone_number_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("phone_numbers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    team_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )

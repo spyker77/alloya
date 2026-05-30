@@ -12,7 +12,6 @@ from src.infrastructure.numbers.factory import get_call_manager
 from src.infrastructure.rate_limiter import RateLimitConfig, RateLimiter
 from src.infrastructure.twilio import get_twilio_client
 from src.models.call import Call
-from src.schemas.call import AssistantConfig
 from src.security.jwt import create_stream_token
 from src.taskiq import broker
 
@@ -37,7 +36,6 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
 
         called_number = call.called_number
         outgoing_number = call.outgoing_number
-        assistant_config = call.assistant_config
         provider = call.phone_number.provider if call.phone_number else TelephonyProviderEnum.TWILIO
 
     logger.info(f"Starting call for job {job_id} via {provider} / {CONFIG.DOMAIN}")
@@ -50,7 +48,7 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
             case TelephonyProviderEnum.VOXIMPLANT:
                 call_sid = await _initiate_voximplant_call(job_id, called_number, outgoing_number)
             case TelephonyProviderEnum.TWILIO:
-                call_sid = await _initiate_twilio_call(job_id, called_number, outgoing_number, assistant_config)
+                call_sid = await _initiate_twilio_call(job_id, called_number, outgoing_number)
 
         async with db_context() as db:
             result = await db.execute(select(Call).where(Call.id == job_id))
@@ -84,7 +82,6 @@ async def _initiate_twilio_call(
     job_id: UUID,
     called_number: str,
     outgoing_number: str,
-    assistant_config: dict | None,
 ) -> str:
     call_params: dict[str, Any] = {
         "to": called_number,
@@ -94,15 +91,6 @@ async def _initiate_twilio_call(
         "status_callback_event": ["completed"],
         "status_callback_method": "POST",
     }
-
-    if assistant_config:
-        config = AssistantConfig(**assistant_config)
-        if config.voicemail_detection:
-            logger.info(f"AMD enabled for call {job_id}")
-            call_params["machine_detection"] = "DetectMessageEnd"
-            call_params["async_amd"] = True
-            call_params["async_amd_status_callback"] = f"https://{CONFIG.DOMAIN}/api/webhook/call/{job_id}/amd"
-            call_params["async_amd_status_callback_method"] = "POST"
 
     client = get_twilio_client()
     twilio_call = await client.calls.create_async(**call_params)

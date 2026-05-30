@@ -183,7 +183,7 @@
 		{#snippet actions()}
 			<Button href="/dashboard/campaigns/new">
 				<Plus class="mr-2 h-4 w-4" />
-				{m.campaigns_newcampaign()}
+				{m.campaigns_createcampaign()}
 			</Button>
 		{/snippet}
 	</PageHeader>
@@ -226,7 +226,7 @@
 	{/if}
 
 	{#if totalCampaigns === 0 && !hasActiveFilters}
-		<!-- The header above shows "{m.campaigns_newcampaign()}" unconditionally,
+		<!-- The header above shows "{m.campaigns_createcampaign()}" unconditionally,
 		     so the empty state only adds a CTA for the prerequisite case (no
 		     assistants yet) — otherwise we'd duplicate the header button. -->
 		<EmptyState icon={Megaphone} title={m.campaigns_nocampaigns()} description={m.campaigns_nocampaignsdescription()}>

@@ -626,3 +626,141 @@ async def test_bp_http_charge_token_http_error(monkeypatch):
     )
 
     assert result.success is False
+
+
+async def test_cp_get_status_completed_returns_succeeded(monkeypatch, mock_json_handler):
+    _cp_config(monkeypatch)
+    handler = mock_json_handler(
+        {
+            "Success": True,
+            "Model": {"TransactionId": 4242, "Amount": 150.0, "Currency": "RUB", "Status": "Completed"},
+        }
+    )
+    provider = CloudPaymentsProvider(transport=httpx.MockTransport(handler))
+
+    event = await provider.get_status("order-1")
+
+    assert event is not None
+    assert event.event_type == "payment.succeeded"
+    assert event.amount == 15000  # 150.00 * 100
+    assert handler.last["request"].url.path == "/payments/find"
+    assert handler.last["body"]["InvoiceId"] == "order-1"
+
+
+async def test_cp_get_status_declined_returns_failed(monkeypatch, mock_json_handler):
+    _cp_config(monkeypatch)
+    handler = mock_json_handler(
+        {
+            "Success": True,
+            "Model": {"TransactionId": 9, "Amount": 50.0, "Currency": "RUB", "Status": "Declined"},
+        }
+    )
+    provider = CloudPaymentsProvider(transport=httpx.MockTransport(handler))
+
+    event = await provider.get_status("order-2")
+    assert event is not None
+    assert event.event_type == "payment.failed"
+
+
+async def test_cp_get_status_pending_returns_none(monkeypatch, mock_json_handler):
+    _cp_config(monkeypatch)
+    handler = mock_json_handler({"Success": False, "Model": None})
+    provider = CloudPaymentsProvider(transport=httpx.MockTransport(handler))
+    assert await provider.get_status("order-3") is None
+
+
+async def test_cp_get_status_authorized_returns_none(monkeypatch, mock_json_handler):
+    # Authorized is a 3-DS hold still in flight — must not be replayed as terminal.
+    _cp_config(monkeypatch)
+    handler = mock_json_handler(
+        {
+            "Success": True,
+            "Model": {"TransactionId": 7, "Amount": 10.0, "Currency": "RUB", "Status": "Authorized"},
+        }
+    )
+    provider = CloudPaymentsProvider(transport=httpx.MockTransport(handler))
+    assert await provider.get_status("order-4") is None
+
+
+async def test_cp_get_status_http_error_returns_none(monkeypatch):
+    _cp_config(monkeypatch)
+    provider = CloudPaymentsProvider(transport=httpx.MockTransport(_raising_handler(httpx.ConnectError("down"))))
+    assert await provider.get_status("order-5") is None
+
+
+async def test_bp_get_status_transaction_dict_shape(monkeypatch, mock_json_handler):
+    _bp_config(monkeypatch)
+    handler = mock_json_handler(
+        {
+            "transaction": {
+                "uid": "bp-1",
+                "status": "successful",
+                "type": "payment",
+                "amount": 5000,
+                "currency": "BYN",
+            },
+        }
+    )
+    provider = BePaidProvider(transport=httpx.MockTransport(handler))
+
+    event = await provider.get_status("pay-1")
+
+    assert event is not None
+    assert event.event_type == "payment.succeeded"
+    assert event.provider_transaction_id == "bp-1"
+    assert event.amount == 5000
+    assert "tracking_id/pay-1" in handler.last["url"]
+
+
+async def test_bp_get_status_transactions_list_shape(monkeypatch, mock_json_handler):
+    # bePaid sometimes wraps the record in a `transactions` list — get_status must take [0].
+    _bp_config(monkeypatch)
+    handler = mock_json_handler(
+        {
+            "transactions": [
+                {
+                    "uid": "bp-2",
+                    "status": "failed",
+                    "type": "payment",
+                    "amount": 3000,
+                    "currency": "BYN",
+                }
+            ]
+        }
+    )
+    provider = BePaidProvider(transport=httpx.MockTransport(handler))
+
+    event = await provider.get_status("pay-2")
+    assert event is not None
+    assert event.event_type == "payment.failed"
+    assert event.provider_transaction_id == "bp-2"
+
+
+async def test_bp_get_status_pending_returns_none(monkeypatch, mock_json_handler):
+    _bp_config(monkeypatch)
+    handler = mock_json_handler(
+        {
+            "transaction": {
+                "uid": "bp-3",
+                "status": "incomplete",
+                "type": "payment",
+                "amount": 1000,
+                "currency": "BYN",
+            }
+        }
+    )
+    provider = BePaidProvider(transport=httpx.MockTransport(handler))
+    assert await provider.get_status("pay-3") is None
+
+
+async def test_bp_get_status_no_transaction_returns_none(monkeypatch, mock_json_handler):
+    _bp_config(monkeypatch)
+    handler = mock_json_handler({})
+    provider = BePaidProvider(transport=httpx.MockTransport(handler))
+    assert await provider.get_status("pay-4") is None
+
+
+async def test_bp_get_status_http_error_returns_none(monkeypatch):
+    _bp_config(monkeypatch)
+    provider = BePaidProvider(transport=httpx.MockTransport(_raising_handler(httpx.ConnectError("down"))))
+    assert await provider.get_status("pay-5") is None

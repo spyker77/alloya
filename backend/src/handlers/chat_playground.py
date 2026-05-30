@@ -11,16 +11,31 @@ from fastapi.websockets import WebSocketDisconnect
 from openai import APIConnectionError, APITimeoutError, InternalServerError
 
 from src.ai.models import get_chat_model
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
-from src.ai.tool_definitions import END_CALL
+from src.ai.prompt_assembler import (
+    TRANSFER_LIMIT_MESSAGE,
+    PromptModeEnum,
+    assemble_system_prompt,
+    prepend_handoff_preamble,
+)
+from src.ai.tool_call_parsing import (
+    RecoverableToolError,
+    contains_inline_tool_call,
+    extract_inline_tool_calls,
+    is_unoffered_tool_error,
+    visible_prefix_len,
+)
+from src.ai.tool_definitions import END_CALL, TRANSFER_TO_ASSISTANT_NAME
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import MessageRoleEnum
+from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.infrastructure.db import db_context
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.schemas.call import AssistantConfig
 from src.schemas.playground import ChatMessage
+from src.services.call import CallService
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
 
@@ -44,6 +59,8 @@ class ChatState:
     connected: bool = False
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    total_cached_tokens: int = 0
+    transfer_count: int = 0
 
 
 class ChatPlaygroundHandler:
@@ -72,6 +89,7 @@ class ChatPlaygroundHandler:
         )
         self._system_instructions: str = ""
         self._streamed_this_turn = False
+        self._pending_handoff = False
 
     async def handle_session(self) -> None:
         logger.info(f"Starting chat session {self.session_id}")
@@ -86,6 +104,7 @@ class ChatPlaygroundHandler:
             custom_tools=self.assistant_config.tools,
             mode=PromptModeEnum.TEXT,
             voice=self.assistant_config.voice,
+            team_members=[{"name": t.name, "description": t.description} for t in self.assistant_config.teammates],
         )
         if self._system_instructions:
             self.state.messages.append(ChatMessage(role=MessageRoleEnum.SYSTEM, content=self._system_instructions))
@@ -133,11 +152,19 @@ class ChatPlaygroundHandler:
 
     async def _generate_response(self) -> None:
         try:
-            tools = await self.dispatcher.build_tools("responses")
+            tools = await self.dispatcher.build_tools("responses", include_twilio_tools=True)
             conv_input = self._build_responses_input()
 
             for _round in range(MAX_TOOL_ROUNDS):
-                assistant_text, function_calls = await self._stream_turn_with_retry(conv_input, tools=tools or None)
+                try:
+                    assistant_text, function_calls = await self._stream_turn_with_retry(conv_input, tools=tools or None)
+                except RecoverableToolError:
+                    logger.warning(f"Chat {self.session_id} - model called an unoffered tool; retrying tool-free")
+                    assistant_text, _ = await self._stream_turn_with_retry(conv_input, tools=None, tool_choice="none")
+                    if assistant_text:
+                        self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
+                    await self.send_to_browser({"type": "response.done", "content": assistant_text})
+                    return
 
                 if function_calls:
                     for fc in function_calls:
@@ -154,6 +181,9 @@ class ChatPlaygroundHandler:
                     if stop:
                         await self.send_to_browser({"type": "response.done", "content": ""})
                         return
+                    if self._pending_handoff:
+                        self._pending_handoff = False
+                        tools = await self.dispatcher.build_tools("responses", include_twilio_tools=True)
                     continue
 
                 if assistant_text:
@@ -175,11 +205,16 @@ class ChatPlaygroundHandler:
             logger.exception(f"Error generating response for chat {self.session_id}")
             await self.send_to_browser({"type": "error", "message": "Failed to generate response. Please try again."})
 
-    async def _stream_turn_with_retry(self, conv_input: list[dict], tools: list[dict] | None) -> tuple[str, list[Any]]:
+    async def _stream_turn_with_retry(
+        self,
+        conv_input: list[dict],
+        tools: list[dict] | None,
+        tool_choice: str | None = None,
+    ) -> tuple[str, list[Any]]:
         for attempt in range(MAX_TURN_RETRIES):
             self._streamed_this_turn = False
             try:
-                return await self._stream_one_turn(conv_input, tools=tools)
+                return await self._stream_one_turn(conv_input, tools=tools, tool_choice=tool_choice)
             except RETRYABLE_ERRORS as e:
                 if self._streamed_this_turn:
                     raise
@@ -190,9 +225,14 @@ class ChatPlaygroundHandler:
                 )
                 await asyncio.sleep(delay)
         self._streamed_this_turn = False
-        return await self._stream_one_turn(conv_input, tools=tools)
+        return await self._stream_one_turn(conv_input, tools=tools, tool_choice=tool_choice)
 
-    async def _stream_one_turn(self, conv_input: list[dict], tools: list[dict] | None) -> tuple[str, list[Any]]:
+    async def _stream_one_turn(
+        self,
+        conv_input: list[dict],
+        tools: list[dict] | None,
+        tool_choice: str | None = None,
+    ) -> tuple[str, list[Any]]:
         kwargs: dict[str, Any] = {
             "model": self.model_uri,
             "instructions": self._system_instructions,
@@ -201,8 +241,11 @@ class ChatPlaygroundHandler:
         }
         if tools:
             kwargs["tools"] = tools
+        if tool_choice is not None:
+            kwargs["tool_choice"] = tool_choice
 
         text_buffer = ""
+        sent_len = 0  # chars of the marker-free visible prefix already forwarded to the browser
         function_calls: list[Any] = []
         announced_start = False
 
@@ -211,14 +254,18 @@ class ChatPlaygroundHandler:
             event_type = getattr(event, "type", None)
 
             if event_type == "response.output_text.delta":
-                if not announced_start:
-                    await self.send_to_browser({"type": "response.start"})
-                    announced_start = True
-                    self._streamed_this_turn = True
                 delta = getattr(event, "delta", "") or ""
-                if delta:
-                    text_buffer += delta
-                    await self.send_to_browser({"type": "response.delta", "content": delta})
+                if not delta:
+                    continue
+                text_buffer += delta
+                visible = visible_prefix_len(text_buffer)
+                if visible > sent_len:
+                    if not announced_start:
+                        await self.send_to_browser({"type": "response.start"})
+                        announced_start = True
+                        self._streamed_this_turn = True
+                    await self.send_to_browser({"type": "response.delta", "content": text_buffer[sent_len:visible]})
+                    sent_len = visible
 
             elif event_type == "response.output_item.done":
                 item = getattr(event, "item", None)
@@ -233,7 +280,14 @@ class ChatPlaygroundHandler:
 
             elif event_type in {"response.failed", "response.error", "error"}:
                 err = getattr(event, "error", None) or getattr(event, "message", "unknown")
+                if is_unoffered_tool_error(str(err)):
+                    raise RecoverableToolError(str(err))
                 raise RuntimeError(f"Responses API error: {err}")
+
+        if not function_calls and contains_inline_tool_call(text_buffer):
+            logger.info(f"Chat {self.session_id} - INLINE tool-call format detected (model={self.chat_model})")
+            text_buffer, inline_calls = extract_inline_tool_calls(text_buffer)
+            function_calls.extend(inline_calls)
 
         return text_buffer, function_calls
 
@@ -254,7 +308,6 @@ class ChatPlaygroundHandler:
                     await self.send_to_browser({"type": "citation", "filename": key[0], "file_id": key[1]})
 
     async def _dispatch_function_calls(self, calls: list[Any]) -> tuple[list[dict], bool]:
-        # file_search never reaches here — Responses API resolves it server-side.
         outputs: list[dict] = []
         stop = False
 
@@ -288,6 +341,9 @@ class ChatPlaygroundHandler:
                     {"type": "tool_call", "name": END_CALL.name, "message": "Assistant wants to end the conversation."}
                 )
                 return "Call ended."
+
+            case _ if name == TRANSFER_TO_ASSISTANT_NAME:
+                return await self._handle_assistant_handoff(args)
 
             case _:
                 integration_output = await self.dispatcher.execute_integration_tool(name, args)
@@ -324,6 +380,58 @@ class ChatPlaygroundHandler:
                 )
                 return f"Tool '{name}' is not available in the chat playground."
 
+    async def _handle_assistant_handoff(self, args: dict) -> str:
+        target_name = (args.get("target") or "").strip()
+        teammate = next(
+            (
+                t
+                for t in self.assistant_config.teammates
+                if t.name == target_name and t.assistant_id != self.assistant_id
+            ),
+            None,
+        )
+        if teammate is None:
+            return "Не удалось перевести: такого специалиста нет в команде."
+        if self.state.transfer_count >= MAX_TRANSFERS_PER_CALL:
+            return TRANSFER_LIMIT_MESSAGE
+
+        async with db_context() as db:
+            target_config = await CallService(db).load_assistant_config(
+                teammate.assistant_id, self.assistant_config.workspace_id
+            )
+        if target_config is None:
+            return "Этот специалист сейчас недоступен."
+
+        await self._swap_active_assistant(target_config)
+        self.state.transfer_count += 1
+        self._pending_handoff = True
+        await self.send_to_browser({"type": "handoff", "assistant": target_config.name})
+        return f"Разговор передан специалисту: {target_config.name}."
+
+    async def _swap_active_assistant(self, target_config: AssistantConfig) -> None:
+        self.assistant_config = target_config
+        self.assistant_id = target_config.assistant_id
+        self.chat_model = get_chat_model(target_config.llm_model)
+        self.model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{self.chat_model}/latest"
+        self.dispatcher = ToolDispatcher(
+            ctx=ToolContext(
+                assistant_config=target_config,
+                assistant_id=target_config.assistant_id,
+                session_id=self.session_id,
+            )
+        )
+        await self.dispatcher.check_knowledge()
+        base_instructions = assemble_system_prompt(
+            user_prompt=target_config.raw_system_prompt or "",
+            enabled_builtin_tools=target_config.enabled_builtin_tools,
+            has_knowledge_base=self.dispatcher.has_knowledge,
+            custom_tools=target_config.tools,
+            mode=PromptModeEnum.TEXT,
+            voice=target_config.voice,
+            team_members=[{"name": t.name, "description": t.description} for t in target_config.teammates],
+        )
+        self._system_instructions = prepend_handoff_preamble(base_instructions)
+
     def _build_responses_input(self) -> list[dict]:
         # Historical tool round-trips don't need replay; assistant text reflects them.
         items: list[dict] = []
@@ -345,8 +453,10 @@ class ChatPlaygroundHandler:
         output_tok = getattr(usage, "output_tokens", None)
         if output_tok is None:
             output_tok = getattr(usage, "completion_tokens", 0)
+        details = getattr(usage, "input_tokens_details", None) or getattr(usage, "prompt_tokens_details", None)
         self.state.total_input_tokens += input_tok or 0
         self.state.total_output_tokens += output_tok or 0
+        self.state.total_cached_tokens += getattr(details, "cached_tokens", 0) or 0
 
     async def _send_assistant_message(self, content: str) -> None:
         self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=content))
@@ -368,6 +478,7 @@ class ChatPlaygroundHandler:
             self.chat_model,
             input_tok,
             output_tok,
+            cached_tokens=self.state.total_cached_tokens,
         )
         logger.info(
             f"Chat {self.session_id} - Recorded playground cost: {input_tok}+{output_tok} tokens ({self.chat_model})"

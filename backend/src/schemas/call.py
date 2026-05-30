@@ -6,19 +6,25 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VadModeEnum, VoiceEnum, YandexAmpluaEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
 from src.enums.telephony import (
-    AnsweredByEnum,
     CallDirectionEnum,
     CallOutcomeEnum,
     CallStatusEnum,
     EndCallReasonEnum,
     SentimentEnum,
     SpeakerEnum,
-    VoicemailActionEnum,
 )
+
+
+class TeammateRef(BaseModel):
+    assistant_id: UUID
+    name: str
+    description: str | None = None
 
 
 class AssistantConfig(BaseModel):
     workspace_id: UUID
+    assistant_id: UUID | None = None
+    team_id: UUID | None = None
     name: str
     description: str | None = None
     system_prompt: str
@@ -34,9 +40,6 @@ class AssistantConfig(BaseModel):
     first_message_mode: FirstMessageModeEnum = FirstMessageModeEnum.USER_SPEAKS_FIRST
     first_message: str | None = None
     tools: list[dict] = Field(default_factory=list)
-    voicemail_detection: bool = False
-    voicemail_action: VoicemailActionEnum = VoicemailActionEnum.HANGUP
-    voicemail_message: str | None = None
     recording_enabled: bool = True
     recording_consent_message: str | None = None
     role_type: AgentRoleEnum = AgentRoleEnum.CUSTOM
@@ -46,8 +49,9 @@ class AssistantConfig(BaseModel):
     auto_retry_max_attempts: int = 3
     auto_retry_delay_minutes: int = 60
     self_improve_enabled: bool = False
-    # None = no allowlist (all ACTIVE connections allowed); empty list = deny all.
     enabled_integration_connection_ids: list[UUID] | None = None
+    enabled_mcp_connection_ids: list[UUID] | None = None
+    teammates: list[TeammateRef] = Field(default_factory=list)
 
 
 class CallMessage(BaseModel):
@@ -124,6 +128,13 @@ class LatencyResponse(BaseModel):
     turn_count: int
 
 
+class ConfigSegmentResponse(BaseModel):
+    assistant_id: UUID | None = None
+    name: str | None = None
+    config: AssistantConfig | None = None
+    at: datetime | None = None
+
+
 class CallResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -131,7 +142,6 @@ class CallResponse(BaseModel):
     direction: CallDirectionEnum
     called_number: str
     outgoing_number: str
-    answered_by: AnsweredByEnum | None
     status: CallStatusEnum
     call_sid: str | None
     scheduled_at: datetime | None
@@ -155,7 +165,9 @@ class CallResponse(BaseModel):
     messages: list[MessageResponse]
     error: str | None
     assistant_id: UUID | None
+    team_id: UUID | None
     assistant_config: AssistantConfig | None
+    assistant_config_history: list[ConfigSegmentResponse] | None
     created_at: datetime
     updated_at: datetime
 
@@ -179,8 +191,37 @@ class CallResponse(BaseModel):
         )
 
 
+class CallSummaryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    direction: CallDirectionEnum
+    called_number: str
+    outgoing_number: str
+    status: CallStatusEnum
+    call_sid: str | None
+    sentiment: SentimentEnum | None
+    sentiment_score: float | None
+    outcome: CallOutcomeEnum | None
+    duration: int
+    billed_cost: int | None
+    currency: CurrencyEnum
+    scheduled_at: datetime | None
+    started_at: datetime | None
+    ended_at: datetime | None
+    assistant_id: UUID | None
+    team_id: UUID | None
+    created_at: datetime
+    assistant_config: dict | None = Field(default=None, exclude=True)
+
+    @computed_field
+    @property
+    def assistant_name(self) -> str | None:
+        return (self.assistant_config or {}).get("name")
+
+
 class CallListResponse(BaseModel):
-    items: list[CallResponse]
+    items: list[CallSummaryResponse]
     total: int
     page: int
     page_size: int

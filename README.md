@@ -5,7 +5,7 @@ AI-powered voice assistant platform using **Twilio Media Streams**, **Voximplant
 ## Features
 
 - **Multi-user auth** - Register/login with JWT, workspace invites
-- **AI Assistants** - Configure prompts, voice, language, temperature, voicemail detection
+- **AI Assistants** - Configure prompts, voice, amplua, language, knowledge, teams, and tools
 - **Knowledge Base** - Upload documents (PDF, DOCX, text, markdown); Yandex AI Studio Vector Store + native file_search retrieval during calls
 - **Call management** - Outbound queue, history, transcripts with timestamps, recordings, cost tracking
 - **Campaigns** - Outbound call campaigns with scheduling and batch dialing

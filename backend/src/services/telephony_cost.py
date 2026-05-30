@@ -51,15 +51,6 @@ async def _fetch_voice_price(provider: TelephonyProviderEnum, call_sid: str) -> 
             return await _fetch_voximplant_call_price(call_sid)
 
 
-async def _fetch_sms_price(provider: TelephonyProviderEnum, message_sid: str) -> float | None:
-    match provider:
-        case TelephonyProviderEnum.TWILIO:
-            return await _fetch_twilio_sms_price(message_sid)
-        case TelephonyProviderEnum.VOXIMPLANT:
-            # Voximplant has no per-message SMS pricing endpoint; None marks "skipped" for retry.
-            return None
-
-
 async def _fetch_twilio_call_price(call_sid: str) -> float | None:
     client = get_twilio_client()
     twilio_call = await client.calls(call_sid).fetch_async()
@@ -95,30 +86,16 @@ async def _fetch_voximplant_call_price(call_sid: str) -> float | None:
         return None
 
 
-async def _fetch_twilio_sms_price(message_sid: str) -> float | None:
-    client = get_twilio_client()
-    message = await client.messages(message_sid).fetch_async()
-    if message.price is None:
-        return None
-
-    price = abs(float(message.price))
-    if message.price_unit and message.price_unit.upper() != "USD":
-        logger.warning(f"Twilio message {message_sid} billed in {message.price_unit}, not USD")
-
-    return price
-
-
 class TelephonyCostReconciler:
     BATCH_SIZE = 100  # respect Twilio's ~100 req/min limit
     LOOKBACK_HOURS = 24  # Twilio populates price within minutes
 
     async def reconcile(self) -> dict[str, int]:
-        stats = {"voice_recorded": 0, "voice_skipped": 0, "sms_recorded": 0, "sms_skipped": 0}
+        stats = {"voice_recorded": 0, "voice_skipped": 0}
 
         await self._reconcile_voice(stats)
-        await self._reconcile_sms(stats)
 
-        if stats["voice_recorded"] or stats["sms_recorded"]:
+        if stats["voice_recorded"]:
             logger.info(f"Telephony cost reconciliation: {stats}")
 
         return stats
@@ -169,68 +146,3 @@ class TelephonyCostReconciler:
             except Exception as e:
                 logger.warning(f"Failed to fetch voice price for call {call_id} (sid={call_sid}): {e}")
                 stats["voice_skipped"] += 1
-
-    async def _reconcile_sms(self, stats: dict[str, int]) -> None:
-        cutoff = utcnow() - timedelta(hours=self.LOOKBACK_HOURS)
-
-        async with db_context() as db:
-            query = (
-                select(Call)
-                .options(load_only(Call.id, Call.workspace_id, Call.sms_sids, Call.phone_number_id))
-                .where(
-                    Call.sms_sids.is_not(None),
-                    Call.ended_at >= cutoff,
-                )
-                .limit(self.BATCH_SIZE)
-            )
-            result = await db.execute(query)
-            calls = list(result.scalars().all())
-
-            if not calls:
-                return
-
-            call_ids = [c.id for c in calls]
-            existing_result = await db.execute(
-                select(CostEvent.call_id, CostEvent.detail).where(
-                    CostEvent.category == CostCategoryEnum.TELEPHONY_SMS,
-                    CostEvent.call_id.in_(call_ids),
-                )
-            )
-
-            recorded_sids: set[str] = set()
-            for _, detail in existing_result.all():
-                if detail and isinstance(detail, dict):
-                    sid = detail.get("message_sid")
-                    if sid:
-                        recorded_sids.add(sid)
-
-            providers = await _resolve_providers(db, [c.phone_number_id for c in calls])
-            sms_work = [
-                (call.id, call.workspace_id, sid, providers[call.phone_number_id])
-                for call in calls
-                if call.sms_sids
-                for sid in call.sms_sids
-                if sid not in recorded_sids
-            ]
-
-        for call_id, workspace_id, sid, provider in sms_work:
-            try:
-                price = await _fetch_sms_price(provider, sid)
-
-                if price is None:
-                    stats["sms_skipped"] += 1
-                    continue
-
-                await CostService.record_external_usd(
-                    workspace_id=workspace_id,
-                    call_id=call_id,
-                    category=CostCategoryEnum.TELEPHONY_SMS,
-                    source=provider,
-                    amount_usd=price,
-                    detail={"message_sid": sid},
-                )
-                stats["sms_recorded"] += 1
-
-            except Exception as e:
-                logger.warning(f"Failed to fetch SMS price for call {call_id} (sid={sid}): {e}")
-                stats["sms_skipped"] += 1

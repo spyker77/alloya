@@ -17,7 +17,7 @@ from _helper import (
 API_BASE_URL = "http://localhost:8000"
 
 # NOTE: The system prompt deliberately does NOT mention any tool names.
-# The model must discover transfer_call and end_call from tool definitions alone.
+# The model must discover transfer_to_human and end_call from tool definitions alone.
 ASSISTANT_CONFIG = {
     "llm_model": "gpt-realtime-2",
     "voice": "alloy",
@@ -138,7 +138,7 @@ def main():
 
         print("\n📋 Transfer Verification:")
         if transfer_tool_used:
-            print("  ✅ transfer_call tool was invoked (without tool name in system prompt!)")
+            print("  ✅ transfer_to_human tool was invoked (without tool name in system prompt!)")
         elif transfer_mentioned:
             print("  ⚠️  Transfer was mentioned but tool invocation not detected in messages")
         else:

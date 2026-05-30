@@ -6,6 +6,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from src.ai.models import Unit
+from src.ai.tool_call_parsing import RealtimeLeakGuard
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.messages import MessageInput
 
@@ -13,6 +14,17 @@ from src.handlers.call_helpers.messages import MessageInput
 class HangupMode(StrEnum):
     IMMEDIATE = "immediate"  # hang up immediately (silence timeout, max duration, errors)
     GRACEFUL = "graceful"  # wait for trailing speech (end_call tool)
+
+
+class ClosingKind(StrEnum):
+    HANGUP = "hangup"  # end_call: speak farewell, then hang up
+    TRANSFER = "transfer"  # transfer_to_human: speak hold message, then bridge to operator
+
+
+@dataclass(frozen=True)
+class PendingClosing:
+    kind: ClosingKind
+    phone: str | None = None
 
 
 @dataclass
@@ -136,6 +148,8 @@ class CallState:
     turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
     response_in_progress: bool = False  # true when waiting for response.done
     pending_response_event: asyncio.Event = field(default_factory=asyncio.Event)  # signaled when response.done arrives
+    pending_closing: "PendingClosing | None" = None  # terminal action armed by end_call / transfer_to_human
+    leak_guard: RealtimeLeakGuard = field(default_factory=RealtimeLeakGuard)  # gate audio on leaked tool-call text
 
 
 @dataclass
@@ -168,6 +182,11 @@ class TaskState:
     whisper_listener: asyncio.Task | None = None
 
     def cancel_all(self) -> None:
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None  # called outside a running loop (e.g. sync teardown) — cancel everything
+
         for task in [
             self.master_failsafe,
             self.call_timeout,
@@ -177,7 +196,7 @@ class TaskState:
             self.silence_monitor,
             self.whisper_listener,
         ]:
-            if task and not task.done():
+            if task and task is not current and not task.done():
                 task.cancel()
 
 

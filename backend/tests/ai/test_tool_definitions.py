@@ -1,10 +1,8 @@
 from src.ai.tool_definitions import (
     END_CALL,
     SCHEDULE_CALLBACK,
-    SEND_DTMF,
     SEND_NOTIFICATION_EMAIL,
-    SEND_SMS,
-    TRANSFER_CALL,
+    TRANSFER_TO_HUMAN,
 )
 
 
@@ -21,38 +19,14 @@ def test_end_call_to_realtime_format():
     assert result["parameters"]["additionalProperties"] is False
 
 
-def test_send_dtmf_to_realtime_format():
-    result = SEND_DTMF.to_realtime_format()
+def test_transfer_to_human_to_realtime_format():
+    result = TRANSFER_TO_HUMAN.to_realtime_format()
 
     assert result["type"] == "function"
-    assert result["name"] == "send_dtmf"
-    assert "DTMF" in result["description"]
-    assert result["parameters"]["type"] == "object"
-    assert "digits" in result["parameters"]["properties"]
-    assert result["parameters"]["properties"]["digits"]["type"] == "string"
-    assert result["parameters"]["required"] == ["digits"]
-    assert result["parameters"]["additionalProperties"] is False
-
-
-def test_send_sms_to_realtime_format():
-    result = SEND_SMS.to_realtime_format()
-
-    assert result["type"] == "function"
-    assert result["name"] == "send_sms"
-    assert "текстовое сообщение" in result["description"]
-    assert "message" in result["parameters"]["properties"]
-    assert result["parameters"]["properties"]["message"]["type"] == "string"
-    assert result["parameters"]["required"] == ["message"]
-
-
-def test_transfer_call_to_realtime_format():
-    result = TRANSFER_CALL.to_realtime_format()
-
-    assert result["type"] == "function"
-    assert result["name"] == "transfer_call"
+    assert result["name"] == "transfer_to_human"
     assert "Перевести звонок" in result["description"]
-    assert "сообщите собеседнику" in result["description"].lower()
-    assert "перед вызовом" in result["description"].lower()
+    assert "молча" in result["description"].lower()
+    assert "сообщит собеседнику" in result["description"].lower()  # system announces, not the model
     assert result["parameters"]["type"] == "object"
     assert result["parameters"]["properties"] == {}
 

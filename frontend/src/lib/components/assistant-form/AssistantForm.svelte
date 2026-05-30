@@ -11,11 +11,12 @@
 		DEFAULT_AMPLUA,
 		type YandexAmpluaType
 	} from '$lib/data/voice-amplua';
-	import { listConnections, listDocuments, listProviders } from '$lib/api/generated';
+	import { listConnections, listDocuments, listMcpConnections, listProviders } from '$lib/api/generated';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
 		IntegrationProviderSchema as IntegrationProviderInfo,
-		KnowledgeDocumentResponse as KnowledgeDocument
+		KnowledgeDocumentResponse as KnowledgeDocument,
+		McpConnectionResponse as McpConnection
 	} from '$lib/api/generated';
 	import { integrationStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
@@ -38,12 +39,11 @@
 		DEFAULT_VAD_MODE,
 		DEFAULT_SILENCE_TIMEOUT_SECONDS,
 		DEFAULT_MAX_DURATION_SECONDS,
-		DEFAULT_VOICE,
-		VoicemailAction
+		DEFAULT_VOICE
 	} from '$lib/constants';
 	import { toolsJsonExample, toggleBuiltinTool, validateToolsJson } from './helpers';
-	import { formatDurationLong } from '$lib/utils';
-	import { Plus, FileText, ChevronDown, Check, Plug } from 'lucide-svelte';
+	import { formatDurationLong, isValidE164 } from '$lib/utils';
+	import { Plus, FileText, ChevronDown, Check, Plug, Server } from 'lucide-svelte';
 
 	let {
 		name = $bindable(''),
@@ -59,9 +59,6 @@
 		firstMessage = $bindable(''),
 		toolsJson = $bindable(''),
 		enabledBuiltinTools = $bindable<string[]>([]),
-		voicemailDetection = $bindable(false),
-		voicemailAction = $bindable<'hangup' | 'leave_message' | 'continue'>(VoicemailAction.HANGUP),
-		voicemailMessage = $bindable(''),
 		recordingEnabled = $bindable(true),
 		recordingConsentMessage = $bindable(''),
 		transcriptEmails = $bindable<string[]>([]),
@@ -72,6 +69,7 @@
 		autoRetryMaxAttempts = $bindable(3),
 		autoRetryDelayMinutes = $bindable(60),
 		selectedIntegrationConnectionIds = $bindable<string[] | null>(null),
+		selectedMcpConnectionIds = $bindable<string[] | null>(null),
 		selectedRoleKey = undefined,
 		disabled = false,
 		profileSlot = undefined,
@@ -90,9 +88,6 @@
 		firstMessage: string;
 		toolsJson: string;
 		enabledBuiltinTools: string[];
-		voicemailDetection: boolean;
-		voicemailAction: 'hangup' | 'leave_message' | 'continue';
-		voicemailMessage: string;
 		recordingEnabled: boolean;
 		recordingConsentMessage: string;
 		transcriptEmails: string[];
@@ -103,6 +98,7 @@
 		autoRetryMaxAttempts: number;
 		autoRetryDelayMinutes: number;
 		selectedIntegrationConnectionIds: string[] | null;
+		selectedMcpConnectionIds: string[] | null;
 		selectedRoleKey?: string;
 		disabled?: boolean;
 		profileSlot?: Snippet;
@@ -118,6 +114,9 @@
 	let availableIntegrationConnections = $state<IntegrationConnection[]>([]);
 	let availableIntegrationProviders = $state<IntegrationProviderInfo[]>([]);
 	let useAllIntegrations = $derived(selectedIntegrationConnectionIds === null);
+	let isLoadingMcp = $state(false);
+	let availableMcpConnections = $state<McpConnection[]>([]);
+	let useAllMcp = $derived(selectedMcpConnectionIds === null);
 
 	let recommendedProviders = $derived(
 		ASSISTANT_ROLES.find((r) => r.backendKey === selectedRoleKey)?.recommendedProviders ?? []
@@ -151,36 +150,11 @@
 	let nameError = $state('');
 	let firstMessageError = $state('');
 	let recordingConsentError = $state('');
-
-	const builtinToolOptions = [
-		{
-			id: 'transfer',
-			get name() {
-				return m.assistants_form_transfertool();
-			},
-			get description() {
-				return m.assistants_form_transfertooldesc();
-			}
-		},
-		{
-			id: 'sms',
-			get name() {
-				return m.assistants_form_smstool();
-			},
-			get description() {
-				return m.assistants_form_smstooldesc();
-			}
-		},
-		{
-			id: 'dtmf',
-			get name() {
-				return m.assistants_form_dtmftool();
-			},
-			get description() {
-				return m.assistants_form_dtmftooldesc();
-			}
-		}
-	];
+	let forwardNumberError = $state('');
+	// PhoneInput owns its oninput, so clear the forward-number error reactively once it becomes valid.
+	$effect(() => {
+		if (forwardNumberError && isValidE164(forwardPhoneNumber)) forwardNumberError = '';
+	});
 
 	export async function loadKnowledgeDocuments() {
 		isLoadingKnowledge = true;
@@ -210,9 +184,32 @@
 		}
 	}
 
+	export async function loadMcpConnections() {
+		isLoadingMcp = true;
+		try {
+			const response = await listMcpConnections({ throwOnError: true });
+			availableMcpConnections = response.items;
+		} catch (err) {
+			console.error('Failed to load MCP servers:', err);
+		} finally {
+			isLoadingMcp = false;
+		}
+	}
+
 	function providerLabel(providerKey: string): string {
 		const provider = availableIntegrationProviders.find((p) => p.provider === providerKey);
 		return provider ? translateKey(provider.name_i18n_key) : providerKey;
+	}
+
+	function toggleAllMcp(checked: boolean) {
+		selectedMcpConnectionIds = checked ? null : availableMcpConnections.map((c) => c.id);
+	}
+
+	function toggleMcpConnection(connectionId: string) {
+		const current = selectedMcpConnectionIds ?? [];
+		selectedMcpConnectionIds = current.includes(connectionId)
+			? current.filter((id) => id !== connectionId)
+			: [...current, connectionId];
 	}
 
 	function toggleAllIntegrations(checked: boolean) {
@@ -260,11 +257,21 @@
 		firstMessageError = sendFirstMessage && !firstMessage.trim() ? m.assistants_form_firstmessagerequired() : '';
 		recordingConsentError =
 			recordingEnabled && !recordingConsentMessage.trim() ? m.assistants_form_consentmessagerequired() : '';
+		forwardNumberError =
+			enabledBuiltinTools.includes('transfer') && !isValidE164(forwardPhoneNumber)
+				? m.assistants_form_forwardnumberrequired()
+				: '';
 
 		// Reuse existing tools validation
 		handleValidateToolsJson();
 
-		const hasError = !!(nameError || firstMessageError || recordingConsentError || toolsJsonError);
+		const hasError = !!(
+			nameError ||
+			firstMessageError ||
+			recordingConsentError ||
+			forwardNumberError ||
+			toolsJsonError
+		);
 		if (hasError) {
 			await tick();
 			const el = document.querySelector('[aria-invalid="true"]') as HTMLElement;
@@ -465,6 +472,48 @@
 	</CardContent>
 </Card>
 
+<!-- Transfer to human -->
+<Card>
+	<CardHeader>
+		<CardTitle>{m.assistants_form_transfertool()}</CardTitle>
+		<CardDescription>{m.assistants_form_transfertooldesc()}</CardDescription>
+	</CardHeader>
+	<CardContent>
+		<div class="space-y-4">
+			<div class="flex items-center gap-3">
+				<Switch
+					id="transferEnabled"
+					checked={enabledBuiltinTools.includes('transfer')}
+					onchange={() => handleToggleBuiltinTool('transfer')}
+					{disabled}
+					aria-label={m.assistants_form_transferenable()}
+				/>
+				<Label for="transferEnabled" class="cursor-pointer">{m.assistants_form_transferenable()}</Label>
+			</div>
+
+			{#if enabledBuiltinTools.includes('transfer')}
+				<div class="space-y-2">
+					<Label for="forwardPhoneNumber">{m.assistants_form_forwardnumber()} *</Label>
+					<PhoneInput
+						id="forwardPhoneNumber"
+						placeholder={m.common_phone_placeholder()}
+						bind:value={forwardPhoneNumber}
+						{disabled}
+						class={forwardNumberError ? 'border-destructive' : ''}
+						aria-invalid={forwardNumberError ? 'true' : undefined}
+						aria-describedby={forwardNumberError ? 'forwardPhoneNumber-error' : undefined}
+					/>
+					{#if forwardNumberError}
+						<p id="forwardPhoneNumber-error" class="text-destructive text-xs">{forwardNumberError}</p>
+					{:else}
+						<p class="text-muted-foreground text-xs">{m.assistants_form_forwardnumberhelp()}</p>
+					{/if}
+				</div>
+			{/if}
+		</div>
+	</CardContent>
+</Card>
+
 <!-- Knowledge -->
 <Card>
 	<CardHeader>
@@ -595,23 +644,6 @@
 	</CardContent>
 </Card>
 
-<!-- Transcript Emails -->
-<Card>
-	<CardHeader>
-		<CardTitle>{m.assistants_form_transcriptemails()}</CardTitle>
-		<CardDescription>{m.assistants_form_transcriptemailsdesc()}</CardDescription>
-	</CardHeader>
-	<CardContent>
-		<EmailListInput
-			emails={transcriptEmails}
-			onchange={(emails) => (transcriptEmails = emails)}
-			placeholder={m.assistants_form_transcriptemailplaceholder()}
-			helpText={m.assistants_form_transcriptemailhelp()}
-			{disabled}
-		/>
-	</CardContent>
-</Card>
-
 <!-- Advanced Options Toggle -->
 <Card class={`transition-colors ${showAdvanced ? 'border-primary bg-primary/5 ring-primary/20 ring-2' : ''}`}>
 	<button
@@ -656,6 +688,73 @@
 					{m.assistants_form_selfimproveenabled()}
 				</Label>
 			</div>
+		</CardContent>
+	</Card>
+
+	<!-- Auto-retry on no answer -->
+	<Card>
+		<CardHeader>
+			<CardTitle>{m.assistants_form_autoretry()}</CardTitle>
+			<CardDescription>{m.assistants_form_autoretrydesc()}</CardDescription>
+		</CardHeader>
+		<CardContent>
+			<div class="space-y-4">
+				<div class="flex items-center gap-3">
+					<Switch
+						id="autoRetryEnabled"
+						bind:checked={autoRetryEnabled}
+						{disabled}
+						aria-label={m.assistants_form_enableautoretry()}
+					/>
+					<Label for="autoRetryEnabled" class="cursor-pointer">
+						{m.assistants_form_enableautoretry()}
+					</Label>
+				</div>
+
+				{#if autoRetryEnabled}
+					<div class="grid gap-4 md:grid-cols-2">
+						<div class="space-y-2">
+							<Label for="autoRetryMaxAttempts">{m.assistants_form_retrymaxattempts()}</Label>
+							<Input
+								id="autoRetryMaxAttempts"
+								type="number"
+								min={1}
+								max={10}
+								bind:value={autoRetryMaxAttempts}
+								{disabled}
+							/>
+						</div>
+						<div class="space-y-2">
+							<Label for="autoRetryDelayMinutes">{m.assistants_form_retrydelayminutes()}</Label>
+							<Input
+								id="autoRetryDelayMinutes"
+								type="number"
+								min={1}
+								max={1440}
+								bind:value={autoRetryDelayMinutes}
+								{disabled}
+							/>
+						</div>
+					</div>
+				{/if}
+			</div>
+		</CardContent>
+	</Card>
+
+	<!-- Transcript Emails -->
+	<Card>
+		<CardHeader>
+			<CardTitle>{m.assistants_form_transcriptemails()}</CardTitle>
+			<CardDescription>{m.assistants_form_transcriptemailsdesc()}</CardDescription>
+		</CardHeader>
+		<CardContent>
+			<EmailListInput
+				emails={transcriptEmails}
+				onchange={(emails) => (transcriptEmails = emails)}
+				placeholder={m.assistants_form_transcriptemailplaceholder()}
+				helpText={m.assistants_form_transcriptemailhelp()}
+				{disabled}
+			/>
 		</CardContent>
 	</Card>
 
@@ -708,49 +807,7 @@
 			<CardTitle>{m.assistants_form_tools()}</CardTitle>
 			<CardDescription>{m.assistants_form_toolsdesc()}</CardDescription>
 		</CardHeader>
-		<CardContent class="space-y-6">
-			<div class="space-y-3">
-				<div class="grid gap-3 sm:grid-cols-3">
-					{#each builtinToolOptions as tool (tool.id)}
-						<button
-							type="button"
-							onclick={() => handleToggleBuiltinTool(tool.id)}
-							{disabled}
-							class="border-input hover:bg-secondary card-interactive flex items-center gap-3 rounded-xl border p-3 text-left {enabledBuiltinTools.includes(
-								tool.id
-							)
-								? 'border-primary bg-primary/5'
-								: ''}"
-						>
-							<div
-								class="flex h-5 w-5 items-center justify-center rounded-sm border {enabledBuiltinTools.includes(tool.id)
-									? 'border-primary bg-primary text-primary-foreground'
-									: 'border-input'}"
-							>
-								{#if enabledBuiltinTools.includes(tool.id)}
-									<Check class="h-3 w-3" strokeWidth={3} />
-								{/if}
-							</div>
-							<div>
-								<div class="text-sm font-medium">{tool.name}</div>
-								<div class="text-muted-foreground text-xs">{tool.description}</div>
-							</div>
-						</button>
-					{/each}
-				</div>
-			</div>
-			{#if enabledBuiltinTools.includes('transfer')}
-				<div class="space-y-2">
-					<Label for="forwardPhoneNumber">{m.assistants_form_forwardnumber()}</Label>
-					<PhoneInput
-						id="forwardPhoneNumber"
-						placeholder={m.common_phone_placeholder()}
-						bind:value={forwardPhoneNumber}
-						{disabled}
-					/>
-					<p class="text-muted-foreground text-xs">{m.assistants_form_forwardnumberhelp()}</p>
-				</div>
-			{/if}
+		<CardContent>
 			<div class="space-y-2">
 				<div class="flex items-center justify-between">
 					<Label for="toolsJson">{m.assistants_form_customtools()}</Label>
@@ -797,107 +854,68 @@
 		</CardContent>
 	</Card>
 
-	<!-- Voicemail Detection -->
+	<!-- MCP servers -->
 	<Card>
 		<CardHeader>
-			<CardTitle>{m.assistants_form_voicemaildetection()}</CardTitle>
-			<CardDescription>{m.assistants_form_voicemaildetectiondesc()}</CardDescription>
+			<CardTitle>{m.assistants_form_mcpserverstitle()}</CardTitle>
+			<CardDescription>{m.assistants_form_mcpserversdesc()}</CardDescription>
 		</CardHeader>
 		<CardContent>
-			<div class="space-y-4">
-				<div class="flex items-center gap-3">
-					<Switch
-						id="voicemailDetection"
-						bind:checked={voicemailDetection}
-						{disabled}
-						aria-label={m.assistants_form_enablevoicemaildetection()}
-					/>
-					<Label for="voicemailDetection" class="cursor-pointer">
-						{m.assistants_form_enablevoicemaildetection()}
-					</Label>
+			{#if isLoadingMcp}
+				<div class="flex items-center justify-center py-4">
+					<Spinner size="sm" />
 				</div>
-
-				{#if voicemailDetection}
-					<div class="space-y-4">
-						<div class="space-y-2">
-							<Label for="voicemailAction">{m.assistants_form_voicemailaction()}</Label>
-							<Select
-								id="voicemailAction"
-								bind:value={voicemailAction}
-								options={[
-									{ value: 'hangup', label: m.assistants_form_voicemailhangup() },
-									{ value: 'leave_message', label: m.assistants_form_voicemailleavemessage() },
-									{ value: 'continue', label: m.assistants_form_voicemailcontinue() }
-								]}
-								{disabled}
-							/>
-						</div>
-
-						{#if voicemailAction === 'leave_message'}
-							<div class="space-y-2">
-								<Label for="voicemailMessage">{m.assistants_form_voicemailmessage()}</Label>
-								<Textarea
-									id="voicemailMessage"
-									placeholder={m.assistants_form_voicemailmessageplaceholder()}
-									bind:value={voicemailMessage}
-									{disabled}
-									rows={3}
-								/>
-							</div>
-						{/if}
+			{:else}
+				<div class="space-y-4">
+					<div class="flex items-center gap-3">
+						<Switch
+							id="useAllMcp"
+							checked={useAllMcp}
+							onchange={(checked) => toggleAllMcp(checked)}
+							{disabled}
+							aria-label={m.assistants_form_mcpserversuseall()}
+						/>
+						<Label for="useAllMcp" class="cursor-pointer">
+							{m.assistants_form_mcpserversuseall()}
+						</Label>
 					</div>
-				{/if}
-			</div>
-		</CardContent>
-	</Card>
 
-	<!-- Auto-retry on no answer -->
-	<Card>
-		<CardHeader>
-			<CardTitle>{m.assistants_form_autoretry()}</CardTitle>
-			<CardDescription>{m.assistants_form_autoretrydesc()}</CardDescription>
-		</CardHeader>
-		<CardContent>
-			<div class="space-y-4">
-				<div class="flex items-center gap-3">
-					<Switch
-						id="autoRetryEnabled"
-						bind:checked={autoRetryEnabled}
-						{disabled}
-						aria-label={m.assistants_form_enableautoretry()}
-					/>
-					<Label for="autoRetryEnabled" class="cursor-pointer">
-						{m.assistants_form_enableautoretry()}
-					</Label>
+					{#if availableMcpConnections.length === 0}
+						<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
+							{m.assistants_form_mcpserversnone()}
+						</div>
+					{:else if !useAllMcp}
+						<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
+							{#each availableMcpConnections as connection (connection.id)}
+								{@const switchId = `mcp-toggle-${connection.id}`}
+								<div
+									class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
+								>
+									<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+										<Server class="text-primary h-4 w-4 shrink-0" />
+										<div class="min-w-0">
+											<div class="truncate text-sm">{connection.display_name}</div>
+											<div class="text-muted-foreground truncate text-xs">{connection.server_url}</div>
+										</div>
+									</label>
+									<Switch
+										id={switchId}
+										checked={(selectedMcpConnectionIds ?? []).includes(connection.id)}
+										onchange={() => toggleMcpConnection(connection.id)}
+										{disabled}
+										aria-label={connection.display_name}
+									/>
+								</div>
+							{/each}
+						</div>
+					{/if}
+
+					<Button variant="outline" size="sm" href="/dashboard/settings?tab=mcpServers" class="w-full">
+						<Plus class="mr-2 h-4 w-4" />
+						{m.assistants_form_mcpserversmanage()}
+					</Button>
 				</div>
-
-				{#if autoRetryEnabled}
-					<div class="grid gap-4 md:grid-cols-2">
-						<div class="space-y-2">
-							<Label for="autoRetryMaxAttempts">{m.assistants_form_retrymaxattempts()}</Label>
-							<Input
-								id="autoRetryMaxAttempts"
-								type="number"
-								min={1}
-								max={10}
-								bind:value={autoRetryMaxAttempts}
-								{disabled}
-							/>
-						</div>
-						<div class="space-y-2">
-							<Label for="autoRetryDelayMinutes">{m.assistants_form_retrydelayminutes()}</Label>
-							<Input
-								id="autoRetryDelayMinutes"
-								type="number"
-								min={1}
-								max={1440}
-								bind:value={autoRetryDelayMinutes}
-								{disabled}
-							/>
-						</div>
-					</div>
-				{/if}
-			</div>
+			{/if}
 		</CardContent>
 	</Card>
 {/if}

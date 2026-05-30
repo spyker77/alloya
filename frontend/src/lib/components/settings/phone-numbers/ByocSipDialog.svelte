@@ -39,8 +39,6 @@
 	let sipPassword = $state('');
 	let registerRequired = $state(true);
 	let outboundProxy = $state('');
-	let voiceEnabled = $state(true);
-	let smsEnabled = $state(false);
 	let showAdvanced = $state(false);
 
 	// Track which fields have been blurred so we don't yell at the user
@@ -81,8 +79,6 @@
 		sipPassword = '';
 		registerRequired = true;
 		outboundProxy = '';
-		voiceEnabled = true;
-		smsEnabled = false;
 		showAdvanced = false;
 		touched = { phoneNumber: false, sipUri: false };
 	}
@@ -112,7 +108,7 @@
 				sip_outbound_proxy: outboundProxy.trim() || undefined,
 				friendly_name: friendlyName.trim() || undefined,
 				assistant_id: assistantId || undefined,
-				capabilities: { voice: voiceEnabled, sms: smsEnabled }
+				capabilities: { voice: true, sms: false }
 			};
 
 			const created = await attachByocSip({ body, throwOnError: true });
@@ -320,28 +316,6 @@
 							class="font-mono"
 						/>
 						<p class="text-muted-foreground text-xs">{m.settings_phonebyoc_outboundproxyhint()}</p>
-					</div>
-
-					<!-- Capabilities live in advanced; they default to voice-only and
-						 most BYOC customers don't change this. -->
-					<div class="space-y-3">
-						<Label class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
-							{m.settings_capabilities()}
-						</Label>
-						<SwitchRow
-							bind:checked={voiceEnabled}
-							disabled={isSubmitting}
-							title={m.settings_voicecalls()}
-							description={m.settings_voicecallshint()}
-							variant="compact"
-						/>
-						<SwitchRow
-							bind:checked={smsEnabled}
-							disabled={isSubmitting}
-							title={m.settings_smsmessages()}
-							description={m.settings_smsmessageshint()}
-							variant="compact"
-						/>
 					</div>
 				</div>
 			{/if}

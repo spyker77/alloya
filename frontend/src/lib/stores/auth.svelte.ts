@@ -41,6 +41,10 @@ async function init() {
 		return;
 	}
 
+	// Optimistic: a stored token means almost-certainly logged in. Flip now so the prerendered
+	// logged-out CTA doesn't linger for the getMyProfile round-trip; downgrade below only if it fails.
+	state.isAuthenticated = true;
+
 	try {
 		const user = await getMyProfile({ throwOnError: true });
 		setAuthenticated(user);

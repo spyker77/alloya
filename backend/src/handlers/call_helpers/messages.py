@@ -71,22 +71,6 @@ class MessageBuilder:
         return MessageBuilder.system_message(f"Ошибка перевода: {error}")
 
     @staticmethod
-    def dtmf_send_message(digits: str) -> MessageInput:
-        return MessageBuilder.system_message(f"Отправка DTMF: {digits}")
-
-    @staticmethod
-    def dtmf_send_failed_message(error: str) -> MessageInput:
-        return MessageBuilder.system_message(f"Ошибка отправки DTMF: {error}")
-
-    @staticmethod
-    def sms_sent_message(to_number: str) -> MessageInput:
-        return MessageBuilder.system_message(f"SMS успешно отправлено на {to_number}")
-
-    @staticmethod
-    def sms_failed_message(error: str) -> MessageInput:
-        return MessageBuilder.system_message(f"Ошибка отправки SMS: {error}")
-
-    @staticmethod
     def call_terminated_message(call_sid: str) -> MessageInput:
         return MessageBuilder.system_message(f"Звонок Twilio {call_sid} завершён")
 

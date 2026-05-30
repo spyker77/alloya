@@ -1,7 +1,23 @@
 import pytest
 
 from src.services.knowledge import SUPPORTED_MIMES
-from src.utils.uploads import _resolve_content_type
+from src.utils.uploads import _resolve_content_type, sanitize_filename
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("report.pdf", "report.pdf"),
+        ("../../etc/passwd", "passwd"),
+        ("..\\..\\windows\\system32\\evil.txt", "evil.txt"),
+        ("  ../secret .pdf  ", "secret .pdf"),
+        ("отчёт о звонках.docx", "отчёт о звонках.docx"),
+        ("", "document"),
+        ("///", "document"),
+    ],
+)
+def test_sanitize_filename(raw, expected):
+    assert sanitize_filename(raw) == expected
 
 
 @pytest.mark.parametrize(

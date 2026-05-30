@@ -117,6 +117,7 @@ def _system_prompt(mode: PromptModeEnum) -> str:
         custom_tools=None,
         mode=mode,
         voice="marina",
+        team_members=None,
     )
 
 

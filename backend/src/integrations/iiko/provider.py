@@ -106,7 +106,6 @@ async def _run_find_customer(client: IikoCloudClient, context: IntegrationContex
     if customer is None:
         return f"Гость с номером {canonical} не найден в iiko."
 
-    # Quirk: response uses "surname" (lowercase n) but the create/update request uses "surName".
     name_bits = [str(customer.get("name") or "").strip(), str(customer.get("surname") or "").strip()]
     full_name = " ".join(p for p in name_bits if p) or "(без имени)"
     return f"Найден гость: {full_name} (id={customer.get('id')})."

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from src.dependencies import ApiKeySvc, WorkspaceAdmin
+from src.dependencies import ApiKeySvc, CurrentUser, WorkspaceAdmin
 from src.schemas.api_key import APIKeyCreate, APIKeyCreatedResponse, APIKeyListResponse, APIKeyResponse
 
 logger = logging.getLogger(__name__)
@@ -11,7 +11,12 @@ router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_api_key(data: APIKeyCreate, ws: WorkspaceAdmin, api_key_service: ApiKeySvc) -> APIKeyCreatedResponse:
+async def create_api_key(
+    data: APIKeyCreate,
+    ws: WorkspaceAdmin,
+    user: CurrentUser,
+    api_key_service: ApiKeySvc,
+) -> APIKeyCreatedResponse:
     """
     Создаёт новый API-ключ рабочего пространства. Полный секрет возвращается
     в ответе только один раз — сохраните его сразу. Ключ передаётся в заголовке
@@ -20,6 +25,7 @@ async def create_api_key(data: APIKeyCreate, ws: WorkspaceAdmin, api_key_service
     api_key, plain_key = await api_key_service.create_api_key(
         workspace_id=ws.workspace_id,
         name=data.name,
+        created_by_user_id=user.id,
         expires_in_days=data.expires_in_days,
     )
 

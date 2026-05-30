@@ -60,12 +60,16 @@ async def _authenticate(
         api_key_obj = await api_key_service.validate_api_key(api_key)
         if not api_key_obj:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный API-ключ")
-        # JOIN proves membership in the api_key's workspace; SELECT also returns the role.
+        if api_key_obj.created_by_user_id is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный API-ключ")
         result = await db.execute(
             select(User, WorkspaceMembership.role)
             .join(WorkspaceMembership, WorkspaceMembership.user_id == User.id)
-            .where(WorkspaceMembership.workspace_id == api_key_obj.workspace_id, User.is_active)
-            .limit(1)
+            .where(
+                User.id == api_key_obj.created_by_user_id,
+                WorkspaceMembership.workspace_id == api_key_obj.workspace_id,
+                User.is_active,
+            )
         )
         row = result.one_or_none()
         if row is None:

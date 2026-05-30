@@ -68,8 +68,6 @@ async def test_create_assistant(db_session, assistant_create_factory, test_user)
         voice=OpenAIVoiceEnum.CORAL,
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
-        voicemail_detection=True,
-        voicemail_action="hangup",
     )
 
     assistant = await assistant_service.create_assistant(data, test_user.workspace_id)
@@ -83,8 +81,6 @@ async def test_create_assistant(db_session, assistant_create_factory, test_user)
     assert assistant.voice == data.voice
     assert assistant.first_message == "Hello!"
     assert assistant.first_message_mode == "assistant-speaks-first"
-    assert assistant.voicemail_detection is True
-    assert assistant.voicemail_action == "hangup"
 
 
 async def test_update_assistant(db_session, create_assistant, test_user):

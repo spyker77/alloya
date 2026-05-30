@@ -245,6 +245,84 @@ async def test_webhook_payment_succeeded_activates_subscription(
     assert methods[0].card_last_four == "4242"
 
 
+async def test_webhook_succeeded_creates_subscription_when_none_exists(
+    db_session,
+    create_payment,
+    test_user,
+    test_billing_plan,
+):
+    service = PaymentService(db_session)
+    existing = await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    for sub in existing.scalars().all():
+        await db_session.delete(sub)
+    await db_session.flush()
+
+    payment = await create_payment(
+        provider_transaction_id="txn-newsub-1",
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+    )
+    event = WebhookEvent(
+        event_type="payment.succeeded",
+        provider_transaction_id="txn-newsub-1",
+        amount=990_000,
+        currency="RUB",
+        metadata={"payment_id": str(payment.id)},
+    )
+
+    await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    sub = await service.get_subscription(test_user.workspace_id)
+    assert sub is not None
+    assert sub.status == SubscriptionStatusEnum.ACTIVE
+    assert sub.plan_id == test_billing_plan.id
+    assert sub.billing_anchor_day == sub.current_period_start.day
+    assert sub.current_period_end > sub.current_period_start
+    assert payment.status == PaymentStatusEnum.SUCCEEDED
+    assert payment.subscription_id == sub.id
+
+
+async def test_webhook_wire_succeeded_but_bank_reports_failed_is_not_credited(
+    db_session,
+    create_payment,
+    create_subscription,
+    test_user,
+    monkeypatch,
+):
+    await create_subscription(credit_balance=0)
+    payment = await create_payment(
+        provider_transaction_id="wire-txn-mismatch",
+        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
+        amount=500_000,
+    )
+
+    class _BankReportsFailed:
+        async def get_status(self, provider_transaction_id):
+            return WebhookEvent(
+                event_type="payment.failed",
+                provider_transaction_id=provider_transaction_id,
+                amount=500_000,
+                currency="RUB",
+            )
+
+    monkeypatch.setattr("src.services.payment.create_payment_provider", lambda provider: _BankReportsFailed())
+
+    service = PaymentService(db_session)
+    event = WebhookEvent(
+        event_type="payment.succeeded",
+        provider_transaction_id="wire-txn-mismatch",
+        amount=500_000,
+        currency="RUB",
+        metadata={"payment_id": str(payment.id)},
+    )
+    await service.process_payment_webhook(event, PaymentProviderEnum.TOCHKA_BUSINESS)
+
+    assert payment.status == PaymentStatusEnum.FAILED
+    assert (payment.provider_data or {}).get("error") == "wire_status_mismatch"
+    refreshed = await service.get_subscription(test_user.workspace_id)
+    assert refreshed.credit_balance == 0
+
+
 async def test_webhook_payment_failed_marks_past_due(db_session, create_payment, create_subscription):
     service = PaymentService(db_session)
     sub = await create_subscription()

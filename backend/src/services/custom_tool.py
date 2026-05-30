@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -10,6 +11,7 @@ from tenacity import AsyncRetrying, RetryError, retry_if_exception_type, stop_af
 
 from src.config import CONFIG
 from src.schemas.tool import CustomToolDefinition, ToolExecutionRequest, ToolServer
+from src.utils.ssrf import UnsafeUrlError, assert_safe_url
 from src.utils.time_utils import utcnow, utcnow_iso
 
 logger = logging.getLogger(__name__)
@@ -67,6 +69,18 @@ class CustomToolService:
         server: ToolServer,
         call_id: str,
     ) -> ToolExecutionResult:
+        # SSRF guard: a user-supplied webhook URL must be public https (no internal/metadata targets).
+        try:
+            await asyncio.to_thread(assert_safe_url, server.url)
+        except UnsafeUrlError as e:
+            logger.warning(f"Tool {tool_name} blocked — unsafe URL for call {call_id}: {e}")
+            return ToolExecutionResult(
+                success=False,
+                output=orjson.dumps({"error": "Tool URL is not allowed"}).decode(),
+                attempts=0,
+                error=str(e),
+            )
+
         request_payload = ToolExecutionRequest(
             call_id=call_id,
             tool_call_id=tool_call_id,

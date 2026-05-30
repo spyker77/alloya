@@ -187,30 +187,6 @@ async def test_outgoing_webhook_returns_twiml_when_token_unset(test_client, monk
     assert response.headers["content-type"].startswith("application/xml")
 
 
-async def test_amd_webhook_rejects_unsigned_when_token_configured(test_client, monkeypatch, create_call):
-    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "secret-token")
-    call = await create_call()
-
-    response = await test_client.post(
-        f"/webhook/call/{call.id}/amd",
-        data={"AnsweredBy": "human", "MachineDetectionDuration": "1500"},
-    )
-
-    assert response.status_code == 401
-
-
-async def test_amd_webhook_accepts_when_token_unset(test_client, monkeypatch, create_call):
-    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "")
-    call = await create_call()
-
-    response = await test_client.post(
-        f"/webhook/call/{call.id}/amd",
-        data={"AnsweredBy": "human", "MachineDetectionDuration": "1500"},
-    )
-
-    assert response.status_code == 204
-
-
 def _stream_ws(token: str | None) -> AsyncMock:
     ws = AsyncMock()
     ws.query_params = {"token": token} if token is not None else {}

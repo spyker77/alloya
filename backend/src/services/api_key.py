@@ -44,6 +44,7 @@ class APIKeyService:
         self,
         workspace_id: UUID,
         name: str,
+        created_by_user_id: UUID,
         expires_in_days: int | None = None,
     ) -> tuple[APIKey, str]:
         plain_key = self.generate_api_key()
@@ -56,6 +57,7 @@ class APIKeyService:
             key_prefix=key_prefix,
             name=name,
             workspace_id=workspace_id,
+            created_by_user_id=created_by_user_id,
             expires_at=expires_at,
         )
         self.db.add(api_key)

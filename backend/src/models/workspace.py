@@ -40,6 +40,13 @@ class Workspace(AbstractBase):
         passive_deletes="all",
         lazy="raise",
     )
+    teams: Mapped[list["Team"]] = relationship(
+        "Team",
+        back_populates="workspace",
+        cascade="save-update, merge",
+        passive_deletes="all",
+        lazy="raise",
+    )
     calls: Mapped[list["Call"]] = relationship(
         "Call",
         back_populates="workspace",
@@ -121,6 +128,13 @@ class Workspace(AbstractBase):
     )
     integration_connections: Mapped[list["IntegrationConnection"]] = relationship(
         "IntegrationConnection",
+        back_populates="workspace",
+        cascade="save-update, merge",
+        passive_deletes="all",
+        lazy="raise",
+    )
+    mcp_connections: Mapped[list["McpConnection"]] = relationship(
+        "McpConnection",
         back_populates="workspace",
         cascade="save-update, merge",
         passive_deletes="all",

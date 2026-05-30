@@ -8,7 +8,12 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { cancelCall, hangupCall, listCalls, queueDialRequest } from '$lib/api/generated';
-	import type { CallResponse as Call, CallStatusEnum, CallDirectionEnum, SentimentEnum } from '$lib/api/generated';
+	import type {
+		CallSummaryResponse as Call,
+		CallStatusEnum,
+		CallDirectionEnum,
+		SentimentEnum
+	} from '$lib/api/generated';
 	import { collectPaged } from '$lib/utils/paginate';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
@@ -641,7 +646,7 @@
 			<div class="grid gap-3">
 				{#each sortedCalls as call (call.id)}
 					{@const assistant = call.assistant_id ? assistantById.get(call.assistant_id) : undefined}
-					{@const assistantName = assistant?.name ?? call.assistant_config?.name ?? null}
+					{@const assistantName = assistant?.name ?? call.assistant_name ?? null}
 					<a href="/dashboard/calls/{call.id}" class="block">
 						<Card class="hover:bg-muted/50 transition-colors">
 							<CardContent class="p-4">
@@ -762,7 +767,7 @@
 					<TableBody>
 						{#each sortedCalls as call (call.id)}
 							{@const assistant = call.assistant_id ? assistantById.get(call.assistant_id) : undefined}
-							{@const assistantName = assistant?.name ?? call.assistant_config?.name ?? null}
+							{@const assistantName = assistant?.name ?? call.assistant_name ?? null}
 							<TableRow
 								class="table-row-interactive cursor-pointer"
 								onclick={() => goto(`/dashboard/calls/${call.id}`)}

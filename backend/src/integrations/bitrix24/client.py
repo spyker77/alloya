@@ -1,5 +1,6 @@
 # https://apidocs.bitrix24.com/
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -14,6 +15,7 @@ from src.integrations.base import (
     IntegrationRateLimitError,
     IntegrationTransientError,
 )
+from src.utils.ssrf import UnsafeUrlError, assert_safe_url
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +40,8 @@ class Bitrix24WebhookCredentials:
             raise IntegrationConfigError("Bitrix24 webhook URL is required")
         cleaned = url.strip()
         parsed = urlparse(cleaned)
-        if parsed.scheme not in ("https", "http"):
-            raise IntegrationConfigError("Bitrix24 webhook URL must include https://")
+        if parsed.scheme != "https":
+            raise IntegrationConfigError("Bitrix24 webhook URL must use https://")
         if not parsed.netloc:
             raise IntegrationConfigError("Bitrix24 webhook URL is missing a portal hostname")
         match = WEBHOOK_PATH_RE.search(parsed.path)
@@ -75,6 +77,13 @@ class Bitrix24Client:
 
     async def call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
         url = f"{self._creds.base_url}/{method}.json"
+
+        # SSRF guard: the admin-supplied portal must resolve to a public https address (no internal/metadata).
+        try:
+            await asyncio.to_thread(assert_safe_url, self._creds.base_url)
+        except UnsafeUrlError as e:
+            raise IntegrationConfigError(f"Bitrix24 URL is not allowed: {e}") from e
+
         last_exc: Exception | None = None
         attempts = DEFAULT_RETRIES if payload is None else 1
         for attempt in range(attempts):

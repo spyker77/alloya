@@ -80,12 +80,27 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         display_name="YandexGPT Pro 5.1",
         provider=ModelProviderEnum.YANDEX,
         rpm=200,
-        rates={Unit.INPUT_TEXT_TOKEN: 6.557 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 6.557 / PER_M},
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 6.557 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 6.557 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 6.557 / PER_M,
+        },
+    ),
+    "aliceai-llm-flash": ModelSpec(
+        id="aliceai-llm-flash",
+        display_name="Alice AI LLM Flash",
+        provider=ModelProviderEnum.YANDEX,
+        rpm=200,
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 0.819672 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 0.204918 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 1.639344 / PER_M,
+        },
     ),
 }
 
 DEFAULT_CHAT_MODEL = "gpt-5.4"
-DEFAULT_AGENT_MODEL = "yandexgpt-5.1"
+DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
 DEFAULT_REALTIME_MODEL = "speech-realtime-260528"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 
@@ -100,8 +115,6 @@ def get_chat_model(realtime_model: str) -> str:
 
 
 def price_usage(model_id: str, units: dict[Unit, float]) -> float:
-    # The single pricing primitive (USD): cost = Σ(quantity × unit rate). Units a model
-    # doesn't price contribute nothing, so callers may pass every fact they collected.
     spec = MODEL_REGISTRY.get(model_id)
     if spec is None:
         raise KeyError(f"Unknown model '{model_id}'. Available: {list(MODEL_REGISTRY)}")

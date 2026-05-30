@@ -1,5 +1,5 @@
 import { getCampaign, getCampaignStats, listAssistants, listCampaignCalls } from '$lib/api/generated';
-import type { CallResponse } from '$lib/api/generated';
+import type { CallSummaryResponse } from '$lib/api/generated';
 import { collectPaged } from '$lib/utils/paginate';
 import type { PageLoad } from './$types';
 
@@ -11,7 +11,7 @@ export const load: PageLoad = async ({ params }) => {
 	]);
 
 	// Campaign calls loaded separately — can fail gracefully for new campaigns.
-	let calls: CallResponse[] = [];
+	let calls: CallSummaryResponse[] = [];
 	let totalCalls = 0;
 	try {
 		const callsRes = await listCampaignCalls({ path: { campaign_id: params.id }, throwOnError: true });

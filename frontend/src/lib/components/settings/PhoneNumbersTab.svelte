@@ -28,7 +28,6 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
-	import { SwitchRow } from '$lib/components/ui/switch-row';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import {
 		TriangleAlert,
@@ -66,8 +65,6 @@
 	let editingPhoneNumber = $state<PhoneNumber | null>(null);
 	let newPhoneFriendlyName = $state('');
 	let newPhoneAssistantId = $state<string>('');
-	let newPhoneVoiceEnabled = $state(true);
-	let newPhoneSmsEnabled = $state(false);
 	// Per-row state — keyed by phone id, can't fit createResource's single boolean.
 	let isDeletingPhoneNumber = $state<string | null>(null);
 	let showDeletePhoneConfirm = $state<string | null>(null);
@@ -105,8 +102,6 @@
 	function resetPhoneNumberForm() {
 		newPhoneFriendlyName = '';
 		newPhoneAssistantId = '';
-		newPhoneVoiceEnabled = true;
-		newPhoneSmsEnabled = false;
 	}
 
 	function handleRentalAttached(phone: PhoneNumber) {
@@ -134,8 +129,6 @@
 		editingPhoneNumber = phone;
 		newPhoneFriendlyName = phone.friendly_name || '';
 		newPhoneAssistantId = phone.assistant_id || '';
-		newPhoneVoiceEnabled = phone.capabilities?.voice ?? true;
-		newPhoneSmsEnabled = phone.capabilities?.sms ?? true;
 		showEditPhoneNumber = true;
 	}
 
@@ -145,7 +138,7 @@
 			const data: PhoneNumberUpdate = {
 				friendly_name: newPhoneFriendlyName || undefined,
 				assistant_id: newPhoneAssistantId || null,
-				capabilities: { voice: newPhoneVoiceEnabled, sms: newPhoneSmsEnabled }
+				capabilities: { voice: true, sms: false }
 			};
 			const updated = await updatePhoneNumber({
 				path: { phone_number_id: editingPhoneNumber.id },
@@ -717,28 +710,6 @@
 						]}
 					/>
 					<p class="text-muted-foreground text-xs">{m.settings_inboundassistanthint()}</p>
-				</div>
-			</div>
-
-			<div class="border-t pt-4">
-				<Label class="text-muted-foreground mb-3 block text-xs tracking-wide uppercase">
-					{m.settings_capabilities()}
-				</Label>
-				<div class="space-y-3">
-					<SwitchRow
-						bind:checked={newPhoneVoiceEnabled}
-						disabled={updateAction.isLoading}
-						title={m.settings_voicecalls()}
-						description={m.settings_voicecallshint()}
-						variant="compact"
-					/>
-					<SwitchRow
-						bind:checked={newPhoneSmsEnabled}
-						disabled={updateAction.isLoading}
-						title={m.settings_smsmessages()}
-						description={m.settings_smsmessageshint()}
-						variant="compact"
-					/>
 				</div>
 			</div>
 

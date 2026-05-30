@@ -13,7 +13,19 @@
 	const m = { ...mShared, ...mDashboard };
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
-	import { House, BookOpen, Megaphone, Users, Phone, Activity, Settings, Search, LogOut, Plug } from 'lucide-svelte';
+	import {
+		House,
+		BookOpen,
+		Megaphone,
+		Users,
+		Network,
+		Phone,
+		Activity,
+		Settings,
+		Search,
+		LogOut,
+		Plug
+	} from 'lucide-svelte';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { Logo } from '$lib/components/ui/logo';
 	import { CommandPalette } from '$lib/components/ui/command-palette';
@@ -31,8 +43,9 @@
 		{ href: '/dashboard/knowledge', label: () => m.nav_knowledge(), icon: BookOpen },
 		{ href: '/dashboard/integrations', label: () => m.nav_integrations(), icon: Plug },
 		{ href: '/dashboard/assistants', label: () => m.nav_assistants(), icon: Users },
-		{ href: '/dashboard/campaigns', label: () => m.nav_campaigns(), icon: Megaphone },
+		{ href: '/dashboard/teams', label: () => m.nav_teams(), icon: Network },
 		{ href: '/dashboard/calls', label: () => m.nav_calls(), icon: Phone },
+		{ href: '/dashboard/campaigns', label: () => m.nav_campaigns(), icon: Megaphone },
 		{ href: '/dashboard/live', label: () => m.nav_live(), icon: Activity },
 		{ href: '/dashboard/settings', label: () => m.nav_settings(), icon: Settings }
 	];

@@ -28,7 +28,7 @@
 	}: Props = $props();
 </script>
 
-<div class={cn('flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between', className)}>
+<div class={cn('mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between', className)}>
 	<div class="flex items-center gap-4">
 		{#if backHref}
 			<Button variant="ghost" size="icon" href={backHref} aria-label={m.common_goback()}>

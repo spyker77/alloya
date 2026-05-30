@@ -7,10 +7,9 @@ from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import TelephonyProviderEnum
 from src.infrastructure.db import db_context
 from src.models.cost_event import CostEvent
-from src.services.cost_tracking import USD_TO_RUB, CostService
+from src.services.cost_tracking import USD_TO_RUB
 from src.services.telephony_cost import (
     TelephonyCostReconciler,
-    _fetch_sms_price,
     _fetch_voice_price,
     _resolve_providers,
 )
@@ -138,47 +137,6 @@ async def test_fetch_voice_price_voximplant_api_error_returns_none(caplog):
     assert "GetCallHistory failed" in caplog.text
 
 
-async def test_fetch_sms_price_voximplant_returns_none():
-    price = await _fetch_sms_price(TelephonyProviderEnum.VOXIMPLANT, "vox-sms-1")
-    assert price is None
-
-
-async def test_fetch_sms_price_twilio():
-    mock_message = MagicMock(price="-0.0075", price_unit="USD")
-    mock_client = MagicMock()
-    mock_client.messages.return_value.fetch_async = AsyncMock(return_value=mock_message)
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
-        price = await _fetch_sms_price("twilio", "SM123")
-    assert price == 0.0075
-
-
-async def test_fetch_sms_price_none_when_not_available():
-    mock_message = MagicMock(price=None, price_unit="USD")
-    mock_client = MagicMock()
-    mock_client.messages.return_value.fetch_async = AsyncMock(return_value=mock_message)
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
-        price = await _fetch_sms_price("twilio", "SM123")
-    assert price is None
-
-
-async def test_fetch_sms_price_unknown_provider():
-    price = await _fetch_sms_price("vonage", "msg-123")
-    assert price is None
-
-
-async def test_fetch_sms_price_non_usd_logs_warning(caplog):
-    mock_message = MagicMock(price="-0.008", price_unit="EUR")
-    mock_client = MagicMock()
-    mock_client.messages.return_value.fetch_async = AsyncMock(return_value=mock_message)
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
-        price = await _fetch_sms_price("twilio", "SM123")
-    assert price == 0.008
-    assert "not USD" in caplog.text
-
-
 async def test_reconcile_voice_costs(create_call):
     mock_call = MagicMock(price="-0.042", price_unit="USD")
     mock_client = MagicMock()
@@ -223,57 +181,11 @@ async def test_reconcile_skips_when_price_none(create_call):
         assert result.scalar_one() == 0
 
 
-async def test_reconcile_sms_costs(create_call):
-    mock_message = MagicMock(price="-0.0075", price_unit="USD")
-    mock_client = MagicMock()
-    mock_client.messages.return_value.fetch_async = AsyncMock(return_value=mock_message)
-
-    await create_call(ended_at=utcnow(), sms_sids=["SM_a", "SM_b"])
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
-        reconciler = TelephonyCostReconciler()
-        stats = await reconciler.reconcile()
-
-    assert stats["sms_recorded"] == 2
-    assert stats["sms_skipped"] == 0
-
-
-async def test_reconcile_sms_skips_already_recorded(create_call):
-    mock_message = MagicMock(price="-0.0075", price_unit="USD")
-    mock_client = MagicMock()
-    mock_client.messages.return_value.fetch_async = AsyncMock(return_value=mock_message)
-
-    call = await create_call(ended_at=utcnow(), sms_sids=["SM_a", "SM_b"])
-
-    # Pre-record SM_a so reconciler should skip it.
-    await CostService.record_external_usd(
-        workspace_id=call.workspace_id,
-        call_id=call.id,
-        category=CostCategoryEnum.TELEPHONY_SMS,
-        source="twilio",
-        amount_usd=0.0075,
-        detail={"message_sid": "SM_a"},
-    )
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
-        reconciler = TelephonyCostReconciler()
-        stats = await reconciler.reconcile()
-
-    # Only SM_b should be newly recorded.
-    assert stats["sms_recorded"] == 1
-
-    async with db_context() as db:
-        result = await db.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_SMS))
-        events = list(result.scalars().all())
-
-    assert len(events) == 2  # SM_a (pre-existing) + SM_b (new)
-
-
 async def test_reconcile_empty_returns_zeros(db_session):
     reconciler = TelephonyCostReconciler()
     stats = await reconciler.reconcile()
 
-    assert stats == {"voice_recorded": 0, "voice_skipped": 0, "sms_recorded": 0, "sms_skipped": 0}
+    assert stats == {"voice_recorded": 0, "voice_skipped": 0}
 
 
 async def test_reconcile_voice_swallows_twilio_exception(create_call, caplog):
@@ -291,34 +203,3 @@ async def test_reconcile_voice_swallows_twilio_exception(create_call, caplog):
     assert stats["voice_skipped"] == 1
     assert stats["voice_recorded"] == 0
     assert "Failed to fetch voice price" in caplog.text
-
-
-async def test_reconcile_sms_swallows_twilio_exception(create_call, caplog):
-    mock_client = MagicMock()
-    mock_client.messages.return_value.fetch_async = AsyncMock(side_effect=RuntimeError("twilio 500"))
-
-    await create_call(ended_at=utcnow(), sms_sids=["SM_boom"])
-
-    with (
-        patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client),
-        caplog.at_level("WARNING"),
-    ):
-        stats = await TelephonyCostReconciler().reconcile()
-
-    assert stats["sms_skipped"] == 1
-    assert stats["sms_recorded"] == 0
-    assert "Failed to fetch SMS price" in caplog.text
-
-
-async def test_reconcile_sms_skips_when_price_none(create_call):
-    mock_message = MagicMock(price=None, price_unit="USD")
-    mock_client = MagicMock()
-    mock_client.messages.return_value.fetch_async = AsyncMock(return_value=mock_message)
-
-    await create_call(ended_at=utcnow(), sms_sids=["SM_no_price"])
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
-        stats = await TelephonyCostReconciler().reconcile()
-
-    assert stats["sms_skipped"] == 1
-    assert stats["sms_recorded"] == 0

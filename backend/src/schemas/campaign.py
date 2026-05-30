@@ -16,7 +16,6 @@ from src.enums.assistant import (
 )
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
-from src.enums.telephony import VoicemailActionEnum
 from src.schemas.dial import E164_PATTERN
 from src.utils.cron_utils import CronExpression
 
@@ -135,8 +134,6 @@ class RoleDefinitionResponse(BaseModel):
     default_vad_mode: VadModeEnum
     default_silence_timeout_seconds: int
     default_max_duration_seconds: int
-    default_voicemail_detection: bool
-    default_voicemail_action: VoicemailActionEnum
     default_auto_retry_enabled: bool
     default_max_retry_attempts: int
     default_retry_delay_minutes: int

@@ -869,33 +869,52 @@ class PaymentService:
             )
             self.db.add(payment)
             await self.db.flush()
-
-            provider = create_payment_provider(subscription.payment_provider)
-            owner_email = await get_workspace_owner_email(self.db, workspace_id)
-
+            payment_id = payment.id
+            provider_kind = subscription.payment_provider
+            charge_currency = new_plan.currency.value
+            charge_description = f"Alloya — Upgrade to {new_plan.name}"
             provider_token = self.crypto.decrypt_string(
                 payment_method.provider_token_encrypted,
                 payment_method.encryption_key_version,
             )
+            owner_email = await get_workspace_owner_email(self.db, workspace_id)
+            await self.db.commit()
+
+            provider = create_payment_provider(provider_kind)
             charge_result = await provider.charge_token(
                 token=provider_token,
                 amount=net_charge,
-                currency=new_plan.currency.value,
-                order_id=str(payment.id),
-                description=f"Alloya — Upgrade to {new_plan.name}",
+                currency=charge_currency,
+                order_id=str(payment_id),
+                description=charge_description,
                 customer_email=owner_email,
             )
 
-            if charge_result.success:
-                payment.status = PaymentStatusEnum.SUCCEEDED
-                payment.provider_transaction_id = charge_result.provider_transaction_id
-                payment.paid_at = now
-                payment_id = payment.id
-            else:
+            payment = (
+                await self.db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())
+            ).scalar_one()
+            if not charge_result.success:
                 payment.status = PaymentStatusEnum.FAILED
                 payment.provider_data = {"error": charge_result.error}
                 await self.db.commit()
                 raise ValueError(f"Ошибка оплаты: {charge_result.error}")
+            payment.status = PaymentStatusEnum.SUCCEEDED
+            payment.provider_transaction_id = charge_result.provider_transaction_id
+            payment.paid_at = now
+
+            subscription = (
+                await self.db.execute(
+                    select(Subscription)
+                    .options(selectinload(Subscription.plan))
+                    .where(
+                        Subscription.workspace_id == workspace_id,
+                        Subscription.status == SubscriptionStatusEnum.ACTIVE,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one()
+            old_plan = subscription.plan
+            new_plan = (await self.db.execute(select(BillingPlan).where(BillingPlan.id == new_plan_id))).scalar_one()
 
         elif net_credit > 0:
             subscription.credit_balance += net_credit

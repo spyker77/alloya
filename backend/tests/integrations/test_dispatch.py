@@ -52,10 +52,12 @@ async def _make_connection(
 
 
 async def test_dispatch_returns_none_for_unknown_tool(
-    db_session, test_user, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     result = await dispatch_integration_tool(
-        db_session,
         test_user.workspace_id,
         "end_call",
         {},
@@ -64,14 +66,17 @@ async def test_dispatch_returns_none_for_unknown_tool(
 
 
 async def test_dispatch_happy_path(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     spec = fake_integration_spec_factory(executor_result="Бронь подтверждена.")
     registry.register(spec)
     await _make_connection(db_session, test_user.workspace_id)
 
     result = await dispatch_integration_tool(
-        db_session,
         test_user.workspace_id,
         "yclients_book_appointment",
         {"service_id": 42},
@@ -80,11 +85,14 @@ async def test_dispatch_happy_path(
 
 
 async def test_dispatch_with_no_active_connection_returns_apology(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     registry.register(fake_integration_spec_factory())
     result = await dispatch_integration_tool(
-        db_session,
         test_user.workspace_id,
         "yclients_book_appointment",
         {},
@@ -156,7 +164,6 @@ async def test_dispatch_error_paths(
     connection = await _make_connection(db_session, test_user.workspace_id)
 
     result = await dispatch_integration_tool(
-        db_session,
         test_user.workspace_id,
         "yclients_book_appointment",
         {},
@@ -172,7 +179,11 @@ async def test_dispatch_error_paths(
 
 
 async def test_resolve_respects_enabled_connection_ids_allowlist(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     registry.register(fake_integration_spec_factory())
     other_account = await _make_connection(db_session, test_user.workspace_id, external_account_id="acct-A")
@@ -190,7 +201,11 @@ async def test_resolve_respects_enabled_connection_ids_allowlist(
 
 
 async def test_resolve_ignores_inactive_connections(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     registry.register(fake_integration_spec_factory())
     await _make_connection(
@@ -230,7 +245,6 @@ async def test_dispatch_load_context_errors(
         new=AsyncMock(side_effect=load_error),
     ):
         result = await dispatch_integration_tool(
-            db_session,
             test_user.workspace_id,
             "yclients_book_appointment",
             {},
@@ -241,7 +255,11 @@ async def test_dispatch_load_context_errors(
 
 
 async def test_resolve_empty_allowlist_returns_none(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     registry.register(fake_integration_spec_factory())
     await _make_connection(db_session, test_user.workspace_id)

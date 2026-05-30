@@ -44,6 +44,8 @@ def _system_prompt(mode: PromptModeEnum = PromptModeEnum.VOICE) -> str:
         has_knowledge_base=True,
         custom_tools=None,
         mode=mode,
+        voice="marina",
+        team_members=None,
     )
 
 

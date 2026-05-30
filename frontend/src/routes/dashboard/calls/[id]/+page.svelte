@@ -102,6 +102,29 @@
 	const displayCostLabel = $derived(m.calls_details_cost());
 	let copiedNumber = $state<string | null>(null);
 	let showConfigModal = $state(false);
+	let selectedConfig = $state<Call['assistant_config'] | null>(null);
+	let selectedConfigName = $state('');
+
+	const configTimeline = $derived.by(() => {
+		if (!call?.assistant_config) return [];
+		const history = call.assistant_config_history;
+		if (history?.length) return history;
+		return [
+			{
+				assistant_id: call.assistant_id,
+				name: call.assistant_config.name,
+				config: call.assistant_config,
+				at: call.started_at
+			}
+		];
+	});
+	const isTeamCall = $derived(configTimeline.length > 1);
+
+	function openConfig(name: string | null | undefined, config: Call['assistant_config'] | null | undefined) {
+		selectedConfigName = name || '—';
+		selectedConfig = config ?? null;
+		showConfigModal = true;
+	}
 
 	// Live audio listening
 	let audioListen: AudioListenStore | null = $state(null);
@@ -915,15 +938,17 @@
 							</div>
 						</div>
 
-						<!-- Assistant Config (snapshot at call time) -->
+						<!-- Assistant Config (snapshot at call time; full timeline for team handoffs) -->
 						{#if call.assistant_config}
 							<div class="bg-muted/50 rounded-xl p-4">
 								<div class="mb-3 flex items-center justify-between">
 									<div class="flex items-center gap-2">
 										<User class="text-muted-foreground h-4 w-4" />
-										<span class="text-muted-foreground text-sm font-medium">{m.calls_details_assistantconfig()}</span>
+										<span class="text-muted-foreground text-sm font-medium">
+											{isTeamCall ? m.calls_details_participants() : m.calls_details_assistantconfig()}
+										</span>
 									</div>
-									{#if call.assistant_id}
+									{#if call.assistant_id && !isTeamCall}
 										<a
 											href="/dashboard/assistants/{call.assistant_id}"
 											class="text-muted-foreground hover:text-primary inline-flex items-center gap-1 text-xs transition-colors"
@@ -933,24 +958,49 @@
 										</a>
 									{/if}
 								</div>
-								<button
-									type="button"
-									class="hover:bg-muted -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md p-2 text-left transition-colors"
-									onclick={() => (showConfigModal = true)}
-								>
-									{#if assistant}
-										<Avatar id={assistant.id} name={assistant.name} avatarUrl={assistant.avatar_url} size="md" />
-									{:else if call.assistant_id}
-										<Avatar id={call.assistant_id} name={call.assistant_config.name} size="md" />
-									{/if}
-									<div class="min-w-0 flex-1">
-										<div class="font-medium">{call.assistant_config.name}</div>
-										<div class="text-muted-foreground text-xs">
-											{m.calls_details_atcalltime()}
-										</div>
+								{#if isTeamCall}
+									<div class="space-y-1">
+										{#each configTimeline as segment, i (segment.assistant_id ?? segment.at ?? i)}
+											<button
+												type="button"
+												class="hover:bg-muted -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md p-2 text-left transition-colors"
+												onclick={() => openConfig(segment.name, segment.config)}
+											>
+												<Avatar id={segment.assistant_id || String(i)} name={segment.name || '?'} size="md" />
+												<div class="min-w-0 flex-1">
+													<div class="truncate font-medium">{segment.name || '—'}</div>
+													<div class="text-muted-foreground text-xs">
+														{i === 0 ? m.calls_details_entry() : m.calls_details_handoff()}
+														{#if segment.at}
+															· {formatMessageTime(segment.at)}
+														{/if}
+													</div>
+												</div>
+												<ChevronRight class="text-muted-foreground h-4 w-4 shrink-0" />
+											</button>
+										{/each}
 									</div>
-									<ChevronRight class="text-muted-foreground h-4 w-4 shrink-0" />
-								</button>
+								{:else}
+									{@const entryConfig = call.assistant_config}
+									<button
+										type="button"
+										class="hover:bg-muted -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md p-2 text-left transition-colors"
+										onclick={() => openConfig(entryConfig.name, entryConfig)}
+									>
+										{#if assistant}
+											<Avatar id={assistant.id} name={assistant.name} avatarUrl={assistant.avatar_url} size="md" />
+										{:else if call.assistant_id}
+											<Avatar id={call.assistant_id} name={call.assistant_config.name} size="md" />
+										{/if}
+										<div class="min-w-0 flex-1">
+											<div class="font-medium">{call.assistant_config.name}</div>
+											<div class="text-muted-foreground text-xs">
+												{m.calls_details_atcalltime()}
+											</div>
+										</div>
+										<ChevronRight class="text-muted-foreground h-4 w-4 shrink-0" />
+									</button>
+								{/if}
 							</div>
 						{/if}
 
@@ -1200,17 +1250,17 @@
 	{/if}
 </div>
 
-<!-- Assistant Config Modal -->
-{#if call?.assistant_config}
+<!-- Assistant Config Modal (entry snapshot, or the chosen handoff segment for team calls) -->
+{#if selectedConfig}
 	<Dialog
 		bind:open={showConfigModal}
-		title={call.assistant_config.name}
+		title={selectedConfigName}
 		description={m.calls_details_assistantconfig()}
 		class="max-w-2xl"
 	>
 		<div class="max-h-[60vh] overflow-auto">
 			<pre class="bg-muted text-foreground overflow-x-auto rounded-lg p-4 text-sm">{JSON.stringify(
-					call.assistant_config,
+					selectedConfig,
 					null,
 					2
 				)}</pre>

@@ -71,7 +71,6 @@ async def test_executor_find_customer_returns_full_name(patch_integration_client
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith("/loyalty/iiko/customer/info"):
-            # Quirk: response uses "surname" (lowercase n).
             return httpx.Response(200, json={"id": "c-42", "name": "Анна", "surname": "Karenina"})
         return httpx.Response(404)
 

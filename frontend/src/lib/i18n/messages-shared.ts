@@ -115,6 +115,7 @@ export const errors_assistantnotfound = (): string => 'Ассистент не �
 export const errors_failedtocancelcall = (): string => 'Не удалось отменить звонок';
 export const errors_failedtoclone = (): string => 'Не удалось дублировать ассистента';
 export const errors_failedtoclonecampaign = (): string => 'Не удалось дублировать кампанию';
+export const errors_failedtocloneteam = (): string => 'Не удалось клонировать команду';
 export const errors_failedtocreate = (): string => 'Не удалось создать';
 export const errors_failedtoattachsip = (): string => 'Не удалось подключить SIP-транк';
 export const errors_failedtocreatephonenumber = (): string => 'Не удалось добавить номер телефона';
@@ -168,6 +169,7 @@ export const nav_search = (): string => 'Поиск';
 export const nav_settings = (): string => 'Настройки';
 export const nav_sidebar = (): string => 'Боковое меню';
 export const nav_skiptocontent = (): string => 'Перейти к содержимому';
+export const nav_teams = (): string => 'Команды';
 export const pagination_firstpage = (): string => 'Первая страница';
 export const pagination_lastpage = (): string => 'Последняя страница';
 export const pagination_nextpage = (): string => 'Следующая страница';

@@ -9,8 +9,10 @@ from .consent import Consent
 from .cost_event import CostEvent
 from .integration import IntegrationConnection
 from .knowledge_document import KnowledgeDocument
+from .mcp import McpConnection
 from .message import Message
 from .phone_number import PhoneNumber
+from .team import Team
 from .user import User
 from .user_notification_channel import UserNotificationChannel
 from .workspace import Workspace, WorkspaceInvite
@@ -30,11 +32,13 @@ __all__ = [
     "Invoice",
     "KnowledgeDocument",
     "LegalEntityProfile",
+    "McpConnection",
     "Message",
     "Payment",
     "PaymentMethod",
     "PhoneNumber",
     "Subscription",
+    "Team",
     "User",
     "UserNotificationChannel",
     "Workspace",

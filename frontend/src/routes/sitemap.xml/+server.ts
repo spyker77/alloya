@@ -23,7 +23,7 @@ const pages = [
 	{ path: '/partner-agreement', priority: '0.5', changefreq: 'yearly' },
 	{ path: '/terms', priority: '0.5', changefreq: 'yearly' },
 	{ path: '/about', priority: '0.7', changefreq: 'monthly' },
-	{ path: '/about-company', priority: '0.3', changefreq: 'yearly' },
+	{ path: '/contacts', priority: '0.5', changefreq: 'yearly' },
 	{ path: '/privacy', priority: '0.3', changefreq: 'yearly' }
 ];
 

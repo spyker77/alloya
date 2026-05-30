@@ -182,31 +182,6 @@ async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
     await handler.handle_call()
 
 
-@router.post("/call/{call_id}/amd", status_code=status.HTTP_204_NO_CONTENT)
-async def handle_amd_callback(
-    call_id: UUID,
-    request: Request,
-    call_service: CallSvc,
-    AnsweredBy: str = Form(...),
-    MachineDetectionDuration: str = Form(default="0"),
-) -> None:
-    # PascalCase params match Twilio form field names.
-    twilio_adapter = create_telephony_webhook_adapter(TelephonyProviderEnum.TWILIO)
-    if not await twilio_adapter.verify_signature(request):
-        logger.warning(f"AMD webhook signature mismatch (call_id={call_id})")
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_webhook_signature")
-
-    logger.info(f"AMD callback: call_id={call_id}, AnsweredBy={AnsweredBy}, Duration={MachineDetectionDuration}ms")
-
-    call = await call_service.get_call_by_id(call_id)
-    if not call:
-        logger.warning(f"AMD callback for unknown call: {call_id}")
-        return
-
-    result = await call_service.handle_amd_callback(call, AnsweredBy)
-    logger.info(f"AMD handled for call {call_id}: voicemail={result.is_voicemail}, action={result.action_taken}")
-
-
 @router.post("/call/status", status_code=status.HTTP_204_NO_CONTENT)
 async def handle_call_status(
     call_service: CallSvc,

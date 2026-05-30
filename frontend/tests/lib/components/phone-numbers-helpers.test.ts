@@ -5,6 +5,7 @@ import {
 	canSubmitByocForm,
 	diagnosticReason,
 	isTransitioning,
+	minorToMajor,
 	sourceLabel,
 	statusPresentation,
 	validateE164,
@@ -210,5 +211,20 @@ describe('canSubmitByocForm', () => {
 
 	it('rejects when SIP URI is malformed', () => {
 		expect(canSubmitByocForm({ ...valid, sipUri: 'http://wrong' })).toBe(false);
+	});
+});
+
+// -- minorToMajor -------------------------------------------------------- //
+
+describe('minorToMajor', () => {
+	it.each([
+		[50000, '500'],
+		[0, '0'],
+		[100, '1'],
+		[49999, '499.99'],
+		[50050, '500.50'],
+		[99, '0.99']
+	])('formats %i kopecks → %s', (kopecks, expected) => {
+		expect(minorToMajor(kopecks)).toBe(expected);
 	});
 });

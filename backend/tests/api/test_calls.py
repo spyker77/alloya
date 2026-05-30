@@ -263,8 +263,8 @@ async def test_get_call_latency_zero_turns(test_client, auth_headers, create_cal
     assert response.json()["latency"] is None
 
 
-async def test_list_calls_includes_latency(test_client, auth_headers, create_call, db_session):
-    await create_call(
+async def test_get_call_includes_latency(test_client, auth_headers, create_call, db_session):
+    call = await create_call(
         cost_details={
             "turn_latency": {
                 "turn_count": 2,
@@ -276,14 +276,22 @@ async def test_list_calls_includes_latency(test_client, auth_headers, create_cal
     )
     await db_session.commit()
 
-    response = await test_client.get("/calls", headers=auth_headers)
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
 
     assert response.status_code == 200
-    items = response.json()["items"]
+    assert response.json()["latency"]["median_ms"] == 400.0
+
+
+async def test_list_calls_is_lean(test_client, auth_headers, create_call, db_session):
+    await create_call()
+    await db_session.commit()
+
+    items = (await test_client.get("/calls", headers=auth_headers)).json()["items"]
     assert len(items) >= 1
-    call_with_latency = next((c for c in items if c["latency"] is not None), None)
-    assert call_with_latency is not None
-    assert call_with_latency["latency"]["median_ms"] == 400.0
+    item = items[0]
+    assert "assistant_name" in item  # lightweight display name is present
+    for heavy in ("messages", "assistant_config", "assistant_config_history", "latency"):
+        assert heavy not in item
 
 
 async def test_get_call_status(test_client, auth_headers, test_call, db_session):
@@ -616,7 +624,11 @@ async def test_test_call_assistant_not_found(test_client, auth_headers):
 async def test_test_call_rejected_for_api_key(test_client, db_session, redis_client, test_user, create_assistant):
     api_key_service = APIKeyService(db_session, redis_client)
     assistant = await create_assistant()
-    _, plain_key = await api_key_service.create_api_key(test_user.workspace_id, "Test Key")
+    _, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Test Key",
+        created_by_user_id=test_user.user.id,
+    )
     await db_session.commit()
 
     headers = {"X-API-Key": plain_key}

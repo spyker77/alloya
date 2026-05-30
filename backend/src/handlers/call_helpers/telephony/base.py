@@ -24,10 +24,6 @@ class TelephonyControlClient(Protocol):
 
     async def transfer_call(self, call_sid: str, to_number: str) -> bool: ...
 
-    async def send_dtmf(self, call_sid: str, digits: str) -> bool: ...
-
-    async def send_sms(self, from_number: str, to_number: str, body: str) -> str | None: ...
-
 
 @dataclass(frozen=True)
 class InboundCallWebhook:

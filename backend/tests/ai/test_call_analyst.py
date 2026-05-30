@@ -43,21 +43,18 @@ def test_format_transcript(messages, expected_in_output, expected_not_in_output)
 
 
 @pytest.mark.parametrize(
-    "answered_by,end_reason,expected_outcome,expected_summary_fragment",
+    "end_reason,expected_outcome,expected_summary_fragment",
     [
-        ("machine_start", None, CallOutcomeEnum.NO_CONNECTION, "Автоответчик"),
-        ("voicemail", None, CallOutcomeEnum.NO_CONNECTION, "Автоответчик"),
-        ("fax", None, CallOutcomeEnum.NO_CONNECTION, "Факс"),
-        (None, "voicemail_detected", CallOutcomeEnum.NO_CONNECTION, "Автоответчик"),
-        (None, "timeout", CallOutcomeEnum.ERROR, "таймауту"),
-        (None, "silence_timeout", CallOutcomeEnum.ERROR, "таймауту"),
-        (None, "error_occurred", CallOutcomeEnum.ERROR, "Техническая"),
-        (None, None, CallOutcomeEnum.NO_CONNECTION, "не ответил"),
-        ("human", None, CallOutcomeEnum.NO_CONNECTION, "не ответил"),
+        ("busy", CallOutcomeEnum.NO_CONNECTION, "Занято"),
+        ("timeout", CallOutcomeEnum.ERROR, "таймауту"),
+        ("silence_timeout", CallOutcomeEnum.ERROR, "таймауту"),
+        ("error_occurred", CallOutcomeEnum.ERROR, "Техническая"),
+        (None, CallOutcomeEnum.NO_CONNECTION, "не ответил"),
+        ("user_hangup", CallOutcomeEnum.NO_CONNECTION, "не ответил"),
     ],
 )
-def test_classify_from_metadata(answered_by, end_reason, expected_outcome, expected_summary_fragment):
-    outcome, summary = _classify_from_metadata(answered_by, end_reason)
+def test_classify_from_metadata(end_reason, expected_outcome, expected_summary_fragment):
+    outcome, summary = _classify_from_metadata(end_reason)
     assert outcome == expected_outcome
     assert expected_summary_fragment in summary
 
@@ -65,17 +62,12 @@ def test_classify_from_metadata(answered_by, end_reason, expected_outcome, expec
 async def test_classify_call_outcome_no_conversation_uses_metadata():
     messages = [MessageInput(SpeakerEnum.SYSTEM, "Call started")]
 
-    result = await classify_call_outcome(
-        messages,
-        answered_by="voicemail",
-        end_reason=None,
-        system_prompt="",
-    )
+    result = await classify_call_outcome(messages, end_reason="busy", system_prompt="")
 
     assert result is not None
     assert result.outcome.outcome == CallOutcomeEnum.NO_CONNECTION
     assert result.outcome.confidence == 1.0
-    assert "Автоответчик" in result.outcome.summary
+    assert "Занято" in result.outcome.summary
     assert result.usage is None  # rule-based path, no LLM call
 
 
@@ -97,7 +89,6 @@ async def test_classify_call_outcome_with_conversation_uses_llm(monkeypatch):
 
     result = await classify_call_outcome(
         messages,
-        answered_by="human",
         end_reason=None,
         system_prompt="",
     )
@@ -121,7 +112,6 @@ async def test_classify_call_outcome_llm_fails_falls_back_to_metadata(monkeypatc
 
     result = await classify_call_outcome(
         messages,
-        answered_by=None,
         end_reason="user_hangup",
         system_prompt="",
     )
@@ -139,7 +129,6 @@ async def test_classify_call_outcome_short_conversation_uses_metadata():
 
     result = await classify_call_outcome(
         messages,
-        answered_by=None,
         end_reason="timeout",
         system_prompt="",
     )

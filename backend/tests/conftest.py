@@ -74,6 +74,7 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.notifications.registry import CHANNELS as NOTIFICATION_CHANNELS
 from src.schemas.assistant import AssistantCreate
 from src.schemas.call import AssistantConfig
+from src.schemas.team import TeamCreate
 from src.security.auth import ActiveWorkspace, AuthContext
 from src.security.jwt import create_access_token
 from src.services.assistant import AssistantService
@@ -82,6 +83,7 @@ from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.services.live import LiveConnectionManager
 from src.services.numbers import AttachedRental, AttachedSipTrunk, RentalCatalog, RentalRegion, SipTestResult
 from src.services.plan_catalog import reconcile_plan_catalog
+from src.services.team import TeamService
 from src.services.user import UserService
 from src.services.workspace import WorkspaceService
 from src.utils.billing_dates import next_billing_date
@@ -219,6 +221,7 @@ async def patch_httpx_for_testing(monkeypatch, test_client):
         original_init(self, *args, **kwargs)
 
     monkeypatch.setattr(httpx.AsyncClient, "__init__", patched_init)
+    monkeypatch.setattr("src.services.custom_tool.assert_safe_url", lambda url: None)
 
 
 SEND_EMAIL_CONSUMERS = (
@@ -446,6 +449,17 @@ async def test_assistant(create_assistant):
 
 
 @pytest.fixture
+async def create_team(db_session, test_user):
+    async def _create(owner=None, member_ids=None, **overrides):
+        target_user = owner or test_user
+        data = {"name": "Test Team", "member_ids": member_ids or []}
+        data.update(overrides)
+        return await TeamService(db_session).create_team(TeamCreate(**data), target_user.workspace_id)
+
+    return _create
+
+
+@pytest.fixture
 async def create_call(db_session, test_user):
     async def _create(owner=None, with_recording=False, **overrides):
         target_user = owner or test_user
@@ -646,6 +660,7 @@ def call_tools_executor():
         handler.call_id = "test-call-id"
         handler.update_call_messages = AsyncMock()
         handler.request_hangup = AsyncMock()
+        handler.arm_closing = AsyncMock()
         handler.provider_ws = AsyncMock()
 
         handler.call = MagicMock()
@@ -655,14 +670,11 @@ def call_tools_executor():
         handler.call.direction = MagicMock(value="outgoing")
         handler.call.called_number = call_overrides.get("called_number", "+791111111111")
         handler.call.outgoing_number = call_overrides.get("outgoing_number", "+792222222222")
-        handler.call.sms_sids = None
 
         handler.state = MagicMock()
 
         handler.telephony_control = AsyncMock()
         handler.telephony_control.transfer_call = AsyncMock(return_value=True)
-        handler.telephony_control.send_dtmf = AsyncMock(return_value=True)
-        handler.telephony_control.send_sms = AsyncMock(return_value=None)
         handler.telephony_control.terminate_call = AsyncMock(return_value=True)
 
         handler.assistant_config = MagicMock()

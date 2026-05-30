@@ -71,6 +71,7 @@ class CostService:
         model: str,
         input_tokens: int,
         output_tokens: int = 0,
+        cached_tokens: int = 0,
         extra_detail: dict | None = None,
     ) -> None:
         await CostService.record_cost(
@@ -78,7 +79,11 @@ class CostService:
             call_id,
             category,
             model,
-            {Unit.INPUT_TEXT_TOKEN: input_tokens, Unit.OUTPUT_TEXT_TOKEN: output_tokens},
+            {
+                Unit.INPUT_TEXT_TOKEN: max(0, input_tokens - cached_tokens),
+                Unit.CACHED_INPUT_TEXT_TOKEN: cached_tokens,
+                Unit.OUTPUT_TEXT_TOKEN: output_tokens,
+            },
             extra_detail,
         )
 

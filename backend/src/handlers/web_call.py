@@ -13,10 +13,12 @@ from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
 from src.ai.models import ModelProviderEnum
-from src.ai.tool_definitions import END_CALL
+from src.ai.prompt_assembler import TRANSFER_LIMIT_MESSAGE, prepend_handoff_preamble
+from src.ai.tool_call_parsing import RealtimeLeakGuard, extract_realtime_tool_leak
+from src.ai.tool_definitions import END_CALL, TRANSFER_TO_ASSISTANT_NAME
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
-from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
+from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL, TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import build_ws_connection_params, get_provider, send_tool_response
 from src.handlers.call_helpers.session import (
@@ -25,8 +27,10 @@ from src.handlers.call_helpers.session import (
     build_yandex_session_update,
 )
 from src.handlers.call_helpers.state import TokenUsage
-from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, tool_names_from_realtime_tools
+from src.infrastructure.db import db_context
 from src.schemas.call import AssistantConfig
+from src.services.call import CallService
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
 
@@ -44,6 +48,7 @@ class WebCallState:
     waiting_for_initial_greeting: bool = False
     finalized: bool = False
     tokens: TokenUsage = field(default_factory=TokenUsage)
+    leak_guard: RealtimeLeakGuard = field(default_factory=RealtimeLeakGuard)  # gate audio on leaked tool-call text
 
 
 class WebCallHandler:
@@ -64,6 +69,8 @@ class WebCallHandler:
         self.provider_ws: Any | None = None
         self.provider = get_provider(self.assistant_config.llm_model)
         self.vad_enable_task: asyncio.Task | None = None
+        self.transfer_count = 0
+        self.tool_names: frozenset[str] = frozenset()  # names of the last-built tools (for leak recovery)
         self.dispatcher = ToolDispatcher(
             ctx=ToolContext(
                 assistant_config=assistant_config,
@@ -136,7 +143,8 @@ class WebCallHandler:
             await self._send_greeting(ws, config.first_message)
 
     async def _build_openai_session_update(self, config, voice: str, turn_detection) -> dict:
-        tools = await self.dispatcher.build_tools("realtime")
+        tools = await self.dispatcher.build_tools("realtime", include_twilio_tools=True)
+        self.tool_names = tool_names_from_realtime_tools(tools)
         return build_openai_session_update(
             model=config.llm_model,
             voice=voice,
@@ -147,7 +155,8 @@ class WebCallHandler:
         )
 
     async def _build_yandex_session_update(self, config, voice: str, turn_detection) -> dict:
-        tools = await self.dispatcher.build_tools("realtime")
+        tools = await self.dispatcher.build_tools("realtime", include_twilio_tools=True)
+        self.tool_names = tool_names_from_realtime_tools(tools)
         return build_yandex_session_update(
             voice=voice,
             amplua=config.amplua,
@@ -216,9 +225,13 @@ class WebCallHandler:
         match event_type:
             case "error":
                 logger.error(f"Web call {self.session_id} - OpenAI error: {response}")
+            case "response.output_text.delta" if "delta" in response:
+                self.state.leak_guard.feed_text_delta(response["delta"], self.tool_names)
             case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:
                 if self.provider == ModelProviderEnum.YANDEX:  # per-second billing
                     self.state.tokens.add_output_audio(len(base64.b64decode(response["delta"])), 24000)
+                if self.state.leak_guard.suppress_audio:
+                    return  # leaked tool-call JSON — never play it to the user
                 await self.send_to_browser({"type": "audio", "audio": response["delta"]})
             case "conversation.item.input_audio_transcription.completed":
                 transcript = response.get("transcript", "")
@@ -241,9 +254,11 @@ class WebCallHandler:
 
         output_items = response.get("response", {}).get("output", [])
         transcripts = []
+        had_structured_call = False
 
         for item in output_items:
             if item.get("type") in ("function_call", "tool_call"):
+                had_structured_call = True
                 await self._handle_tool_call(item)
 
             for content in item.get("content", []):
@@ -253,9 +268,22 @@ class WebCallHandler:
                     transcripts.append(content["text"])
 
         full_text = " ".join(t.strip() for t in transcripts if t and t.strip())
+
+        if not had_structured_call:
+            # Recover a tool call the model leaked as text (its audio was already gated).
+            visible, leaked = extract_realtime_tool_leak(full_text, self.tool_names)
+            if leaked is not None:
+                full_text = visible
+                logger.info(f"Web call {self.session_id} - Recovered leaked tool call: {leaked.name}")
+                await self._handle_tool_call(
+                    {"name": leaked.name, "arguments": leaked.arguments, "call_id": leaked.call_id}
+                )
+
         if full_text:
             self.state.messages.append(MessageBuilder.assistant_message(full_text))
             await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": full_text})
+
+        self.state.leak_guard.reset()
 
         # Enable VAD in background after greeting to avoid blocking the event loop.
         if self.state.waiting_for_initial_greeting:
@@ -283,6 +311,12 @@ class WebCallHandler:
                 await self.send_to_browser({"type": "call_ended", "reason": "assistant_request"})
                 self.state.finalized = True
                 await self._send_tool_response(call_id, tool_name, '{"status": "call_ended"}')
+
+            case _ if tool_name == TRANSFER_TO_ASSISTANT_NAME:
+                # Swap (incl. session.update) before _send_tool_response emits response.create.
+                output = await self._handle_assistant_handoff(args)
+                await self.send_to_browser({"type": "tool_call", "name": tool_name, "message": output})
+                await self._send_tool_response(call_id, tool_name, output)
 
             case _:
                 # Integration Hub tools first — workspace-scoped providers.
@@ -320,6 +354,50 @@ class WebCallHandler:
             output=output,
             call_id=self.session_id,
         )
+
+    async def _handle_assistant_handoff(self, args: dict) -> str:
+        target_name = (args.get("target") or "").strip()
+        teammate = next(
+            (
+                t
+                for t in self.assistant_config.teammates
+                if t.name == target_name and t.assistant_id != self.assistant_id
+            ),
+            None,
+        )
+        if teammate is None:
+            return "Не удалось перевести: такого специалиста нет в команде."
+        if self.transfer_count >= MAX_TRANSFERS_PER_CALL:
+            return TRANSFER_LIMIT_MESSAGE
+
+        async with db_context() as db:
+            target_config = await CallService(db).load_assistant_config(
+                teammate.assistant_id, self.assistant_config.workspace_id
+            )
+        if target_config is None:
+            return "Этот специалист сейчас недоступен."
+
+        await self._swap_active_assistant(target_config)
+        self.transfer_count += 1
+        await self.send_to_browser({"type": "handoff", "assistant": target_config.name})
+        logger.info(f"Web call {self.session_id} - *** TRANSFER_TO_ASSISTANT -> {target_config.name} ***")
+        return f"Разговор передан специалисту: {target_config.name}."
+
+    async def _swap_active_assistant(self, target_config: AssistantConfig) -> None:
+        # Re-point per-assistant surfaces and push a fresh session.update on the same WebSocket.
+        self.assistant_config = target_config
+        self.assistant_id = target_config.assistant_id
+        self.system_message = prepend_handoff_preamble(target_config.system_prompt)
+        self.provider = get_provider(target_config.llm_model)
+        self.dispatcher = ToolDispatcher(
+            ctx=ToolContext(
+                assistant_config=target_config,
+                assistant_id=target_config.assistant_id,
+                session_id=self.session_id,
+            )
+        )
+        if self.provider_ws:
+            await self._enable_turn_detection()
 
     async def _delayed_enable_turn_detection(self) -> None:
         try:
