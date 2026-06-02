@@ -14,6 +14,7 @@ from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.ai.tool_definitions import END_CALL, TRANSFER_TO_HUMAN, build_transfer_to_assistant_tool
 from src.config import CONFIG
 from src.enums.assistant import BuiltinToolEnum
+from src.utils.time_utils import current_business_time
 
 MODEL_URI = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
 URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model={MODEL_URI}"
@@ -34,6 +35,7 @@ SYSTEM = assemble_system_prompt(
     mode=PromptModeEnum.VOICE,
     voice="marina",
     team_members=TEAM,
+    now=current_business_time(),
 )
 TOOLS = [
     build_transfer_to_assistant_tool([m["name"] for m in TEAM]),

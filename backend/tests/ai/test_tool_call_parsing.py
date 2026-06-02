@@ -1,13 +1,15 @@
+import logging
+
 import orjson
 
 from src.ai.tool_call_parsing import (
-    INLINE_TOOL_CALL_MARKER,
     RealtimeLeakGuard,
     contains_inline_tool_call,
     contains_realtime_tool_leak,
     extract_inline_tool_calls,
     extract_realtime_tool_leak,
     is_unoffered_tool_error,
+    strip_code_fences,
     visible_prefix_len,
 )
 
@@ -74,10 +76,9 @@ def test_visible_prefix_passes_through_clean_text():
     assert visible_prefix_len(text) == len(text)
 
 
-def test_lone_bracket_not_held_back_when_not_marker_prefix():
-    text = "цена [важно] высокая"
-    assert visible_prefix_len(text) == len(text)
-    assert INLINE_TOOL_CALL_MARKER not in text
+def test_visible_prefix_holds_back_lone_bracket_or_brace():
+    assert visible_prefix_len("цена [важно] высокая") == len("цена ")
+    assert visible_prefix_len('итог {"x":1} конец') == len("итог ")
 
 
 def test_realtime_leak_bare_target_infers_transfer():
@@ -173,3 +174,65 @@ def test_leak_guard_suppress_is_sticky_after_more_clean_deltas():
     assert guard.suppress_audio is True
     guard.feed_text_delta(" ещё немного текста", _NAMES)  # must stay suppressed for the rest of the turn
     assert guard.suppress_audio is True
+
+
+def test_visible_prefix_holds_back_code_fence():
+    text = "Сейчас посмотрю. ```file_search```"
+    assert visible_prefix_len(text) == len("Сейчас посмотрю. ")
+
+
+def test_visible_prefix_holds_back_partial_fence_across_deltas():
+    # A trailing 1-2 backtick fragment could be the start of a fence still arriving.
+    assert visible_prefix_len("Готово ``") == len("Готово ")
+    assert visible_prefix_len("Готово `") == len("Готово ")
+
+
+def test_strip_code_fences_removes_fenced_block():
+    assert strip_code_fences("```file_search```") == ""
+    assert strip_code_fences('```file_search\n{"query":"услуги"}```') == ""
+
+
+def test_strip_code_fences_keeps_surrounding_text():
+    out = strip_code_fences("Вот что нашёл: ```file_search``` готово")
+    assert "file_search" not in out and "`" not in out
+    assert out.startswith("Вот что нашёл:") and out.endswith("готово")
+
+
+def test_strip_code_fences_unterminated_drops_to_end():
+    assert strip_code_fences("Минуту ```file_search") == "Минуту"
+
+
+def test_strip_code_fences_noop_without_fence():
+    text = "Обычный ответ без разметки."
+    assert strip_code_fences(text) == text
+
+
+def test_realtime_guard_suppresses_audio_on_code_fence():
+    guard = RealtimeLeakGuard()
+    guard.feed_text_delta("Секунду ```file_search```", _NAMES)
+    assert guard.suppress_audio is True
+
+
+def test_records_inline_marker_leak(caplog):
+    with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
+        extract_inline_tool_calls("[TOOL_CALL_START]end_call\n{}")
+    assert any("realtime_tool_leak" in m and "inline_marker" in m for m in caplog.messages)
+
+
+def test_records_narrated_json_leak_with_subtype(caplog):
+    with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
+        extract_realtime_tool_leak('Соединяю.\n{"name":"end_call","arguments":{}}', _NAMES)
+    assert any("narrated_json" in m and "envelope" in m for m in caplog.messages)
+
+
+def test_records_code_fence_leak(caplog):
+    with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
+        strip_code_fences("Вот: ```file_search``` готово")
+    assert any("realtime_tool_leak" in m and "code_fence" in m for m in caplog.messages)
+
+
+def test_contains_realtime_leak_stays_silent(caplog):
+    # The per-delta guard polls contains_* on every chunk; it MUST NOT log or it would spam per-delta.
+    with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
+        assert contains_realtime_tool_leak('{"name":"end_call","arguments":{}}', _NAMES)
+    assert not any("realtime_tool_leak" in m for m in caplog.messages)

@@ -74,6 +74,11 @@ class ToolDispatcher:
     def __post_init__(self) -> None:
         self.custom_tool_service = get_custom_tool_service()
 
+    @property
+    def file_search_available(self) -> bool:
+        # Mirror build_tools' gate so the prompt hint never tells the model to call an unattached file_search.
+        return self.has_knowledge and self.vector_store_id is not None
+
     async def build_tools(self, fmt: ToolFormat, include_twilio_tools: bool = False) -> list[dict]:
         config = self.ctx.assistant_config
         tools: list[dict] = [_to_realtime(END_CALL)]

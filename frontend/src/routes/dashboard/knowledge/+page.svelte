@@ -41,7 +41,7 @@
 
 	// Mirror the backend upload limits — enforced inline so we fail before the round-trip.
 	const MAX_UPLOAD_FILES = 20;
-	const MAX_FILE_SIZE = 128 * 1024 * 1024; // Yandex Vector Store per-file max.
+	const MAX_FILE_SIZE = 20 * 1024 * 1024; // Per-file cap well under Yandex's max — bounds vector-store cost/abuse.
 
 	let knowledgeDocs = $derived<KnowledgeDocument[]>(data.documents);
 	let error = $state('');
@@ -231,7 +231,7 @@
 				maxFiles={MAX_UPLOAD_FILES}
 				maxFilesText={m.common_max_files_exceeded({ max: MAX_UPLOAD_FILES })}
 				maxSize={MAX_FILE_SIZE}
-				maxSizeText={m.common_file_too_large({ maxMb: 128 })}
+				maxSizeText={m.common_file_too_large({ maxMb: 20 })}
 				loading={uploadAction.isLoading}
 				loadingText={m.knowledge_uploading()}
 				onupload={handleFileUpload}

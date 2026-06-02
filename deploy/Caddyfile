@@ -90,6 +90,20 @@
 		reverse_proxy backend:8000
 	}
 
+	# Public demo call - unauthenticated + triggers a paid outbound call
+	route /api/calls/demo {
+		rate_limit {
+			zone calls_demo {
+				key {remote_host}
+				events 5
+				window 1m
+			}
+		}
+		header X-RateLimit-Limit "5"
+		header X-RateLimit-Window "60"
+		reverse_proxy backend:8000
+	}
+
 	# Knowledge sync - prevent embedding cost abuse
 	route /api/knowledge/sync {
 		rate_limit {

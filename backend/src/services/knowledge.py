@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 from uuid import UUID, uuid4
 
@@ -22,7 +23,7 @@ from src.utils.uploads import sanitize_filename
 
 logger = logging.getLogger(__name__)
 
-MAX_FILE_SIZE = 128 * 1024 * 1024  # Yandex Vector Store per-file max
+MAX_FILE_SIZE = 20 * 1024 * 1024  # Per-file cap well under Yandex's max — bounds vector-store cost/abuse
 
 SUPPORTED_MIMES = {
     ".pdf": "application/pdf",
@@ -90,9 +91,25 @@ class KnowledgeService:
         # Lazy: avoid binding assistant CRUD to Yandex API uptime.
         if assistant.vector_store_id:
             return assistant.vector_store_id
+
+        current = (
+            await self.db.execute(
+                select(Assistant.vector_store_id).where(Assistant.id == assistant.id).with_for_update()
+            )
+        ).scalar_one()
+        if current:
+            assistant.vector_store_id = current
+            await self.db.commit()  # release the lock; the loser reuses the store the winner created
+            return current
+
         store_id = await self.backend.create_store(label=f"assistant_{assistant.id}")
-        assistant.vector_store_id = store_id
-        await self.db.commit()
+        try:
+            assistant.vector_store_id = store_id
+            await self.db.commit()
+        except Exception:
+            with contextlib.suppress(Exception):
+                await self.backend.delete_store(store_id)  # don't leak a paid store if the commit fails
+            raise
         logger.info(f"Created Yandex Vector Store {store_id} for assistant {assistant.id}")
         return store_id
 

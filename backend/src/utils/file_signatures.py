@@ -1,11 +1,11 @@
-_ZIP_SIGNATURES = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+ZIP_SIGNATURES = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 
 PREFIX_SIGNATURES: dict[str, tuple[bytes, ...]] = {
     "application/pdf": (b"%PDF-",),
     "image/png": (b"\x89PNG\r\n\x1a\n",),
     "image/jpeg": (b"\xff\xd8\xff",),
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": _ZIP_SIGNATURES,
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": _ZIP_SIGNATURES,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ZIP_SIGNATURES,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ZIP_SIGNATURES,
 }
 
 TEXT_MIMES = {"text/plain", "text/markdown"}

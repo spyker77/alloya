@@ -26,9 +26,10 @@
 	interface Props {
 		assistantId: string;
 		onclose: () => void;
+		subject?: 'assistant' | 'team';
 	}
 
-	let { assistantId, onclose }: Props = $props();
+	let { assistantId, onclose, subject = 'assistant' }: Props = $props();
 
 	type TestMode = 'phone' | 'chat' | 'voice';
 	let testMode: TestMode = $state('phone');
@@ -355,8 +356,10 @@
 
 <Card>
 	<CardHeader>
-		<CardTitle>{m.assistants_testpanel_title()}</CardTitle>
-		<CardDescription>{m.assistants_testpanel_description()}</CardDescription>
+		<CardTitle>{subject === 'team' ? m.teams_testpanel_title() : m.assistants_testpanel_title()}</CardTitle>
+		<CardDescription
+			>{subject === 'team' ? m.teams_testpanel_description() : m.assistants_testpanel_description()}</CardDescription
+		>
 	</CardHeader>
 
 	<CardContent class="space-y-4">

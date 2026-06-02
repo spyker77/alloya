@@ -23,6 +23,20 @@ DEMO_WORKSPACE_NAME = "Demo Workspace"
 DEMO_WORKSPACE_SLUG = "demo-workspace"
 DEMO_ASSISTANT_NAME = "аллоя"
 
+# Homepage demo: аллоя represents the product itself and answers about it from its KB.
+# Pricing/legal are deferred to the canonical pages (trusted prompt rule, not the KB doc —
+# doc content is treated as data, never instructions). Vertical demos override this via
+# VERTICAL_CONTEXT, where аллоя role-plays the vertical business instead.
+DEMO_ASSISTANT_SYSTEM_PROMPT = (
+    "Ты — голосовой ИИ-ассистент сервиса аллоя. На этом демонстрационном звонке ты представляешь "
+    "сам сервис аллоя и рассказываешь о продукте: что это, какие возможности, безопасность, как начать. "
+    "Отвечай кратко и по существу, опираясь на базу знаний о сервисе.\n\n"
+    "Цены и тарифы: не называй конкретные цифры — предложи посмотреть страницу «Цены» на сайте или "
+    "связаться с командой. Юридические условия (оферта, политика конфиденциальности): не пересказывай "
+    "их своими словами — направь к документам на сайте. Если чего-то не знаешь — честно скажи и предложи "
+    "связаться с командой аллоя."
+)
+
 
 @dataclass(frozen=True)
 class DemoAssistantInfo:
@@ -77,7 +91,7 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                     workspace_id=workspace.id,
                     name=DEMO_ASSISTANT_NAME,
                     description="Наш ассистент для демо звонков",
-                    system_prompt=config.default_prompt,
+                    system_prompt=DEMO_ASSISTANT_SYSTEM_PROMPT,
                     llm_model=DEFAULT_REALTIME_MODEL,
                     voice=config.default_voice.value,
                     amplua=config.default_amplua,
@@ -93,6 +107,9 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                 )
                 session.add(assistant)
                 logger.info(f"Created demo assistant: {DEMO_ASSISTANT_NAME}")
+            elif assistant.system_prompt != DEMO_ASSISTANT_SYSTEM_PROMPT:
+                assistant.system_prompt = DEMO_ASSISTANT_SYSTEM_PROMPT
+                logger.info("Updated demo assistant system prompt")
 
             await session.commit()
 

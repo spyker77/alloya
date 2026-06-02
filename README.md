@@ -107,7 +107,7 @@ make all        # Lint + test everything CI runs
 ## Tech Stack
 
 - **Backend:** FastAPI + SQLAlchemy 2.x (async) + PostgreSQL
-- **Frontend:** SvelteKit 5 + Svelte 5 (runes) + TypeScript + Tailwind CSS v4
+- **Frontend:** SvelteKit 2 + Svelte 5 (runes) + TypeScript + Tailwind CSS v4
 - **UI:** bits-ui v2, lucide-svelte, svelte-sonner
 - **AI Analysis:** Yandex AI Studio + PydanticAI agents for sentiment, mood curve, and outcome classification
 - **Voice:** Voximplant + Yandex AI Studio Realtime API
@@ -197,7 +197,7 @@ Every workspace has one `Subscription` row with two independent buckets:
   Plan bundle (included_minutes)        Wallet (credit_balance, kopecks)
   Resets each period                    Doesn't reset
   Pays for: call minutes only           Pays for: rentals, overflow minutes,
-  Source: subscription renewal                    SMS, anything variable
+  Source: subscription renewal                    anything variable
                                         Source: card top-up, wire transfer,
                                                 SBP B2B QR
 ```
@@ -219,7 +219,7 @@ receiver fee on top).
 - `cost_category=...` adds a `CostEvent` ledger row when set
 - Every debit increments `Subscription.period_debit_kopecks` so spend-cap
   enforcement is automatic for any new debit reason — no separate plumbing
-  needed when SMS / future cost categories are added
+  needed when a new cost category is added
 
 **One hook** runs after every wallet credit — `services/billing.on_wallet_credited`:
 

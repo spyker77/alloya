@@ -14,7 +14,6 @@ from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum, YandexVoiceEnum,
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
-from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallStatusEnum,
@@ -32,7 +31,6 @@ from src.models.assistant import Assistant
 from src.models.billing import BillingPlan, Payment, PaymentMethod, Subscription
 from src.models.call import Call
 from src.models.campaign import Campaign
-from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
 from src.models.phone_number import PhoneNumber
 from src.models.team import Team
@@ -903,43 +901,6 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
     return [phone]
 
 
-async def seed_knowledge_documents(session, workspace_id: str, assistants: list[Assistant]):
-    # Metadata-only rows (no files in S3 or VS) — enough for the KB tab to render.
-    result = await session.execute(select(KnowledgeDocument).where(KnowledgeDocument.workspace_id == workspace_id))
-    if list(result.scalars().all()):
-        print("\nKnowledge documents already exist, skipping creation")
-        return
-
-    print("\nCreating demo knowledge documents...")
-    docs = [
-        ("Меню — Золотой олень.pdf", "application/pdf", 412_788),
-        (
-            "Политика возвратов.docx",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            84_211,
-        ),
-        ("Частые вопросы клиентов.md", "text/markdown", 18_734),
-        ("Регламент бронирования столиков.txt", "text/plain", 9_452),
-    ]
-    for filename, content_type, size in docs:
-        doc = KnowledgeDocument(
-            filename=filename,
-            original_filename=filename,
-            content_type=content_type,
-            file_size=size,
-            storage_key=f"knowledge/{workspace_id}/{filename}",
-            status=KnowledgeDocumentStatusEnum.READY,
-            workspace_id=workspace_id,
-        )
-        # Link each doc to the first assistant so the assistant detail page
-        # also shows knowledge attachments without further setup.
-        if assistants:
-            doc.assistants = [assistants[0]]
-        session.add(doc)
-    await session.commit()
-    print(f"  ✓ Created {len(docs)} demo knowledge documents")
-
-
 async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]):
     """Create demo campaigns spanning RUNNING, COMPLETED, SCHEDULED, DRAFT.
 
@@ -1279,8 +1240,7 @@ async def seed_database() -> None:
             team, team_members = await seed_team(session, workspace_id, assistants)
             await seed_team_call(session, workspace_id, team, team_members)
 
-            # Step 5: KB docs + campaigns (cosmetic metadata only).
-            await seed_knowledge_documents(session, workspace_id, assistants)
+            # Step 5: campaigns (cosmetic metadata only).
             await seed_campaigns(session, workspace_id, assistants)
 
             # Step 6: Billing data (BillingPlan catalog itself comes from alembic).

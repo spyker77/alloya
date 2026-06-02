@@ -12,16 +12,20 @@ from openai import APIConnectionError, APITimeoutError, InternalServerError
 
 from src.ai.models import get_chat_model
 from src.ai.prompt_assembler import (
+    EMPTY_TURN_FALLBACK,
     TRANSFER_LIMIT_MESSAGE,
     PromptModeEnum,
     assemble_system_prompt,
+    fence_tool_result,
     prepend_handoff_preamble,
 )
 from src.ai.tool_call_parsing import (
     RecoverableToolError,
     contains_inline_tool_call,
     extract_inline_tool_calls,
+    extract_realtime_tool_leak,
     is_unoffered_tool_error,
+    strip_code_fences,
     visible_prefix_len,
 )
 from src.ai.tool_definitions import END_CALL, TRANSFER_TO_ASSISTANT_NAME
@@ -37,7 +41,7 @@ from src.schemas.call import AssistantConfig
 from src.schemas.playground import ChatMessage
 from src.services.call import CallService
 from src.services.cost_tracking import CostService
-from src.utils.time_utils import utcnow
+from src.utils.time_utils import current_business_time, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -100,11 +104,12 @@ class ChatPlaygroundHandler:
         self._system_instructions = assemble_system_prompt(
             user_prompt=self.assistant_config.raw_system_prompt or "",
             enabled_builtin_tools=self.assistant_config.enabled_builtin_tools,
-            has_knowledge_base=self.dispatcher.has_knowledge,
+            has_knowledge_base=self.dispatcher.file_search_available,
             custom_tools=self.assistant_config.tools,
             mode=PromptModeEnum.TEXT,
             voice=self.assistant_config.voice,
             team_members=[{"name": t.name, "description": t.description} for t in self.assistant_config.teammates],
+            now=current_business_time(),
         )
         if self._system_instructions:
             self.state.messages.append(ChatMessage(role=MessageRoleEnum.SYSTEM, content=self._system_instructions))
@@ -161,8 +166,8 @@ class ChatPlaygroundHandler:
                 except RecoverableToolError:
                     logger.warning(f"Chat {self.session_id} - model called an unoffered tool; retrying tool-free")
                     assistant_text, _ = await self._stream_turn_with_retry(conv_input, tools=None, tool_choice="none")
-                    if assistant_text:
-                        self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
+                    assistant_text = assistant_text or EMPTY_TURN_FALLBACK
+                    self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
                     await self.send_to_browser({"type": "response.done", "content": assistant_text})
                     return
 
@@ -186,8 +191,10 @@ class ChatPlaygroundHandler:
                         tools = await self.dispatcher.build_tools("responses", include_twilio_tools=True)
                     continue
 
-                if assistant_text:
-                    self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
+                if not assistant_text:
+                    assistant_text, _ = await self._stream_turn_with_retry(conv_input, tools=None, tool_choice="none")
+                assistant_text = assistant_text or EMPTY_TURN_FALLBACK
+                self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
                 await self.send_to_browser({"type": "response.done", "content": assistant_text})
                 return
 
@@ -197,8 +204,8 @@ class ChatPlaygroundHandler:
                 "generating final response without tools"
             )
             assistant_text, _ = await self._stream_turn_with_retry(conv_input, tools=None)
-            if assistant_text:
-                self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
+            assistant_text = assistant_text or EMPTY_TURN_FALLBACK
+            self.state.messages.append(ChatMessage(role=MessageRoleEnum.ASSISTANT, content=assistant_text))
             await self.send_to_browser({"type": "response.done", "content": assistant_text})
 
         except Exception:
@@ -289,6 +296,15 @@ class ChatPlaygroundHandler:
             text_buffer, inline_calls = extract_inline_tool_calls(text_buffer)
             function_calls.extend(inline_calls)
 
+        if not function_calls:
+            known = frozenset(t["name"] for t in (tools or []) if t.get("name"))
+            text_buffer, leaked = extract_realtime_tool_leak(text_buffer, known)
+            if leaked is not None:
+                logger.info(f"Chat {self.session_id} - recovered narrated tool call: {leaked.name}")
+                function_calls.append(leaked)
+
+        # Drop any leaked ```...``` tool-call narration (e.g. ```file_search```) before it's shown/stored.
+        text_buffer = strip_code_fences(text_buffer)
         return text_buffer, function_calls
 
     async def _forward_citations(self, resp: Any) -> None:
@@ -330,7 +346,13 @@ class ChatPlaygroundHandler:
             self.state.messages.append(
                 ChatMessage(role=MessageRoleEnum.TOOL, content=output_text, tool_call_id=call_id)
             )
-            outputs.append({"type": "function_call_output", "call_id": call_id, "output": output_text})
+            outputs.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": fence_tool_result(output_text),
+                }
+            )
 
         return outputs, stop
 
@@ -424,11 +446,12 @@ class ChatPlaygroundHandler:
         base_instructions = assemble_system_prompt(
             user_prompt=target_config.raw_system_prompt or "",
             enabled_builtin_tools=target_config.enabled_builtin_tools,
-            has_knowledge_base=self.dispatcher.has_knowledge,
+            has_knowledge_base=self.dispatcher.file_search_available,
             custom_tools=target_config.tools,
             mode=PromptModeEnum.TEXT,
             voice=target_config.voice,
             team_members=[{"name": t.name, "description": t.description} for t in target_config.teammates],
+            now=current_business_time(),
         )
         self._system_instructions = prepend_handoff_preamble(base_instructions)
 

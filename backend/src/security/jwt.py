@@ -11,8 +11,11 @@ from src.config import CONFIG
 from src.enums.common import EnvironmentEnum, TokenTypeEnum
 from src.utils.time_utils import utcnow
 
+ACCESS_TOKEN_TTL = timedelta(minutes=15)
+REFRESH_TOKEN_TTL = timedelta(days=7)
+
 REFRESH_COOKIE_NAME = "refresh_token"
-REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60  # 7 days
+REFRESH_COOKIE_MAX_AGE = int(REFRESH_TOKEN_TTL.total_seconds())
 
 # auto_error=False allows API key fallback when no Bearer token is provided.
 security = HTTPBearer(auto_error=False)
@@ -29,7 +32,7 @@ def create_access_token(
     active_workspace_id: UUID,
     expires_delta: timedelta | None = None,
 ) -> str:
-    expire = utcnow() + (expires_delta or timedelta(minutes=15))
+    expire = utcnow() + (expires_delta or ACCESS_TOKEN_TTL)
     to_encode = {
         "sub": str(user_id),
         "type": TokenTypeEnum.ACCESS,
@@ -41,7 +44,7 @@ def create_access_token(
 
 
 def create_refresh_token(user_id: UUID, token_version: int) -> str:
-    expire = utcnow() + timedelta(days=7)
+    expire = utcnow() + REFRESH_TOKEN_TTL
     to_encode = {
         "sub": str(user_id),
         "type": TokenTypeEnum.REFRESH,

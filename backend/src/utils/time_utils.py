@@ -1,4 +1,7 @@
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
+
+from src.config import CONFIG
 
 
 def utcnow() -> datetime:
@@ -7,6 +10,10 @@ def utcnow() -> datetime:
 
 def utcnow_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def current_business_time() -> datetime:
+    return utcnow().astimezone(ZoneInfo(CONFIG.TIMEZONE))
 
 
 def iso_date(d: date) -> str:
@@ -22,7 +29,6 @@ def from_iso(value: str) -> datetime:
 
 
 def is_within_calling_hours(calling_hours: dict) -> bool:
-    # calling_hours validated upstream by CallingHours schema (start/end as HH:MM, days 1-7).
     now = utcnow()
 
     if now.isoweekday() not in calling_hours["days"]:

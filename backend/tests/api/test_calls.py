@@ -729,7 +729,7 @@ async def test_demo_call_success(test_client, test_assistant):
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+791701234567"},
+            json={"phone_number": "+79170000001"},  # unique per test: per-number rate-limit bucket isolation
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -771,7 +771,7 @@ async def test_demo_call_misconfigured(test_client, twilio_phone, demo_info, exp
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+791701234567"},
+            json={"phone_number": "+79170000002"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -786,7 +786,7 @@ async def test_demo_call_assistant_not_found(test_client):
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+791701234567"},
+            json={"phone_number": "+79170000003"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -821,7 +821,7 @@ async def test_demo_call_with_context_appends_addendum(test_client, test_assista
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+791701234567", "context": "salons"},
+            json={"phone_number": "+79170000004", "context": "salons"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -846,7 +846,7 @@ async def test_demo_call_with_unknown_context_succeeds(test_client, test_assista
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+791701234567", "context": "unknown-vertical"},
+            json={"phone_number": "+79170000005", "context": "unknown-vertical"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -868,7 +868,7 @@ async def test_demo_call_with_locale_overrides_language(test_client, test_assist
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+791701234567", "locale": "en"},
+            json={"phone_number": "+79170000006", "locale": "en"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -889,7 +889,7 @@ async def test_demo_call_with_invalid_locale_succeeds(test_client, test_assistan
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+791701234567", "locale": "xx"},
+            json={"phone_number": "+79170000007", "locale": "xx"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -912,7 +912,7 @@ async def test_demo_call_with_context_and_locale(test_client, test_assistant):
         response = await test_client.post(
             "/calls/demo",
             json={
-                "phone_number": "+791701234567",
+                "phone_number": "+79170000008",
                 "context": "hotels",
                 "locale": "en",
             },

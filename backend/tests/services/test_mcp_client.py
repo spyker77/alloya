@@ -14,10 +14,19 @@ from src.services.mcp_client import McpClientService
 
 
 @dataclass
+class _FakeAnnotations:
+    readOnlyHint: bool | None = None
+    destructiveHint: bool | None = None
+    idempotentHint: bool | None = None
+    openWorldHint: bool | None = None
+
+
+@dataclass
 class _FakeTool:
     name: str
     description: str | None
     inputSchema: dict
+    annotations: _FakeAnnotations | None = None
 
 
 @dataclass
@@ -75,6 +84,23 @@ async def test_discover_tools_shape_and_caps(monkeypatch):
     assert [t["name"] for t in out] == ["a", "b"]  # capped at 2
     assert len(out[0]["description"]) <= mc.MCP_MAX_DESC_LEN
     assert out[1]["parameters"] == {"type": "object", "properties": {}}  # empty schema backfilled
+
+
+async def test_discover_tools_captures_annotations(monkeypatch):
+    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)
+    tools = [
+        _FakeTool(name="reader", description="", inputSchema={}, annotations=_FakeAnnotations(readOnlyHint=True)),
+        _FakeTool(name="deleter", description="", inputSchema={}, annotations=_FakeAnnotations(destructiveHint=True)),
+        _FakeTool(name="plain", description="", inputSchema={}),
+    ]
+    svc = McpClientService()
+    _patch_session(svc, _FakeSession(list_result=_FakeListResult(tools=tools)))
+
+    out = await svc.discover_tools("https://mcp.example.com/mcp", McpTransportEnum.STREAMABLE_HTTP, "tok")
+
+    assert out[0]["annotations"] == {"read_only": True}
+    assert out[1]["annotations"] == {"destructive": True}
+    assert out[2]["annotations"] is None  # no hints → omitted, available for later gating
 
 
 async def test_discover_tools_sanitizes_control_chars(monkeypatch):

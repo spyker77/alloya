@@ -209,9 +209,12 @@ export const assistants_tabs_analytics = (): string => 'Эффективност
 export const assistants_tabs_configuration = (): string => 'Профиль';
 export const assistants_test = (): string => 'Тестировать';
 export const assistants_testcallstarted = (): string => 'Тестовый звонок запущен! Ваш телефон скоро зазвонит.';
-export const assistants_testpanel_description = (): string => 'Попробуйте ассистента через звонок, чат или голос.';
+export const assistants_testpanel_description = (): string => 'Позвоните, напишите или поговорите голосом.';
 export const assistants_testpanel_phone = (): string => 'Телефон';
 export const assistants_testpanel_title = (): string => 'Протестируйте ассистента';
+export const teams_testpanel_title = (): string => 'Протестируйте команду';
+export const teams_testpanel_description = (): string =>
+	'Позвоните, напишите или поговорите голосом — и проверьте, как специалисты передают разговор.';
 export const assistants_title = (): string => 'Ассистенты';
 export const audioplayer_clicktoload = (): string => 'Нажмите для воспроизведения';
 export const audioplayer_loadaudio = (): string => 'Загрузить аудиозапись';
@@ -708,7 +711,7 @@ export const knowledge_nodocumentshint = (): string => 'Дайте вашей И
 export const knowledge_statusfailed = (): string => 'Ошибка';
 export const knowledge_statusprocessing = (): string => 'Обработка';
 export const knowledge_statusready = (): string => 'Готов';
-export const knowledge_supportedformats = (): string => 'PDF, DOCX, XLSX, TXT и Markdown файлы до 128 МБ';
+export const knowledge_supportedformats = (): string => 'PDF, DOCX, XLSX, TXT и Markdown файлы до 20 МБ';
 export const knowledge_title = (): string => 'База знаний';
 export const knowledge_uploading = (): string => 'Загрузка...';
 export const live_callcompleted = (p: { duration: string | number }): string => `Звонок завершён (${p.duration})`;

@@ -187,15 +187,15 @@ export const website_cta_primary = (): string => 'Узнать цены';
 export const website_cta_subtitle = (): string => 'Через пять минут — он уже на телефоне.';
 export const website_cta_title = (): string => 'Наймите первого ИИ-сотрудника.';
 export const website_differentiators_listening_description = (): string =>
-	'Один клик — и вы в эфире любого звонка. Не запись, не транскрипция — реальный разговор в реальном времени.';
-export const website_differentiators_listening_stat = (): string => 'Живой';
-export const website_differentiators_listening_statlabel = (): string => 'звук';
-export const website_differentiators_listening_title = (): string => 'Слушайте то, что слышит ИИ.';
-export const website_differentiators_monitoring_description = (): string =>
-	'Звонки в прямом эфире. Транскрипции на лету. Подсказки ассистенту прямо в разговоре — как наставник новичку.';
-export const website_differentiators_monitoring_stat = (): string => 'Подсказки';
-export const website_differentiators_monitoring_statlabel = (): string => 'шёпотом';
-export const website_differentiators_monitoring_title = (): string => 'Вмешивайтесь, когда это важно.';
+	'Не запись, не транскрипция — живой разговор. Шепните подсказку ассистенту — как наставник новичку.';
+export const website_differentiators_listening_stat = (): string => 'Прямой';
+export const website_differentiators_listening_statlabel = (): string => 'эфир';
+export const website_differentiators_listening_title = (): string => 'Слушайте и вмешивайтесь.';
+export const website_differentiators_teams_description = (): string =>
+	'Для каждой задачи — свой. Один берёт трубку, передаёт профильному прямо в разговоре — с полным контекстом.';
+export const website_differentiators_teams_stat = (): string => 'Командная';
+export const website_differentiators_teams_statlabel = (): string => 'работа';
+export const website_differentiators_teams_title = (): string => 'Объединяйте специалистов.';
 export const website_differentiators_selfimprove_description = (): string =>
 	'ИИ-ассистент сам разбирает ошибки. Сам исправляется. Без заявок, инженеров и долгих консультаций.';
 export const website_differentiators_selfimprove_stat = (): string => 'Автономное';
@@ -813,14 +813,6 @@ export const website_platform_faq_title = (): string => 'Вопросы о пл�
 export const website_platform_hero_subtitle = (): string =>
 	'Нанимайте ИИ. Обучайте под свой бизнес. Направляйте вживую. Каждый звонок — лучше предыдущего.';
 export const website_platform_hero_title = (): string => 'Одна платформа. Полноценная телефонная команда.';
-export const website_platform_integrations_description = (): string =>
-	'Ваш ИИ общается с вашей CRM, обновляет календарь и подтягивает данные клиентов прямо во время звонка. Готовые интеграции, действия в реальном времени и полный REST API — подключайте что угодно.';
-export const website_platform_integrations_feature1 = (): string => 'Получайте уведомление в момент окончания звонка';
-export const website_platform_integrations_feature2 = (): string => 'Подтягивайте данные клиентов во время звонка';
-export const website_platform_integrations_feature3 = (): string => 'Подключайте свою систему через API';
-export const website_platform_integrations_imagealt = (): string => 'Готовые интеграции и доступ к REST API';
-export const website_platform_integrations_label = (): string => 'Интеграции';
-export const website_platform_integrations_title = (): string => 'Легко работает с вашими инструментами.';
 export const website_platform_knowledge_description = (): string =>
 	'Загрузите ответы на частые вопросы, документацию и цены — ИИ читает всё и отвечает по ним прямо во время звонка. Точные ответы клиентам. Меньше повторных обращений вам.';
 export const website_platform_knowledge_feature1 = (): string => 'Загрузка документов';
@@ -964,7 +956,7 @@ export const website_pricing_faq_cancel_a = (): string =>
 	'Да, в любой момент. Без штрафов, без скрытых условий. Неиспользованные минуты сохраняются до конца периода.';
 export const website_pricing_faq_cancel_q = (): string => 'Можно ли отменить подписку?';
 export const website_pricing_faq_integrations_a = (): string =>
-	'Да — готовые интеграции с популярными CRM, действия в реальном времени для задач во время разговора и полный REST API. Подключайте свою CRM, календарь, систему обработки заявок или что угодно ещё.';
+	'Да — через наш REST API можно подключить ваши системы уже сейчас. Готовые интеграции с популярными CRM — на подходе.';
 export const website_pricing_faq_integrations_q = (): string => 'Можно ли интегрировать с моими инструментами?';
 export const website_pricing_faq_legalentity_a = (): string =>
 	'Да. Для безналичного расчёта поддерживаются ООО, ИП, АО и НКО. Вы указываете реквизиты в личном кабинете и запрашиваете счёт — мы выставляем его в Точка Банк на ваш ИНН. После оплаты подписка активируется автоматически; акт и счёт-фактура приходят на электронную почту бухгалтерии.';
@@ -1020,12 +1012,12 @@ export const website_pricing_howitworks_step3_description = (): string =>
 export const website_pricing_howitworks_step3_title = (): string => 'Укажите роль';
 export const website_pricing_howitworks_title = (): string => 'Просто как раз-два-три.';
 export const website_pricing_included_analytics_description = (): string =>
-	'Мониторинг в реальном времени, транскрипции, анализ настроения, резюме — всё на одном экране.';
+	'Мониторинг в реальном времени, транскрипции, анализ настроения и резюме.';
 export const website_pricing_included_analytics_stat = (): string => '24/7';
 export const website_pricing_included_analytics_statlabel = (): string => 'мониторинг';
 export const website_pricing_included_analytics_title = (): string => 'Аналитика';
 export const website_pricing_included_api_description = (): string =>
-	'Записывайте клиентов и обновляйте сделки прямо во время звонка.';
+	'Записывайте клиентов и обновляйте сделки — прямо во время звонка.';
 export const website_pricing_included_api_stat = (): string => 'API';
 export const website_pricing_included_api_statlabel = (): string => 'доступ';
 export const website_pricing_included_api_title = (): string => 'Интеграция через REST API';
@@ -1049,7 +1041,7 @@ export const website_pricing_included_security_description = (): string =>
 export const website_pricing_included_security_stat = (): string => 'RU';
 export const website_pricing_included_security_statlabel = (): string => 'хостинг';
 export const website_pricing_included_security_title = (): string => '152-ФЗ и безопасность';
-export const website_pricing_included_subtitle = (): string => 'Без скрытых доплат.';
+export const website_pricing_included_subtitle = (): string => 'На любом тарифе.';
 export const website_pricing_included_title = (): string => 'Все возможности. Всегда.';
 export const website_pricing_meta_description = (): string =>
 	'Голосовые ИИ-ассистенты — три тарифа с включёнными минутами. Неограниченное число ассистентов. Соответствует 152-ФЗ, хостинг в России.';

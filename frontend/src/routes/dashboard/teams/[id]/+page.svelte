@@ -127,7 +127,7 @@
 	</PageHeader>
 
 	{#if showTestPanel && testAssistantId}
-		<AssistantTestCard assistantId={testAssistantId} onclose={() => (showTestPanel = false)} />
+		<AssistantTestCard assistantId={testAssistantId} subject="team" onclose={() => (showTestPanel = false)} />
 	{/if}
 
 	<form onsubmit={handleSubmit} novalidate class="space-y-6">

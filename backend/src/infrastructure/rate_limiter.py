@@ -9,6 +9,9 @@ from src.infrastructure.redis import redis_context
 
 logger = logging.getLogger(__name__)
 
+# Redis expiry for idle token-bucket state — only needs to outlive any plausible refill gap.
+BUCKET_TTL_SECONDS = 300
+
 # Atomic token-bucket in a single Redis round trip — no race conditions.
 TOKEN_BUCKET_SCRIPT = """
 local tokens_key = KEYS[1]
@@ -16,7 +19,7 @@ local timestamp_key = KEYS[2]
 local rate = tonumber(ARGV[1])
 local capacity = tonumber(ARGV[2])
 local now = tonumber(ARGV[3])
-local ttl = 300
+local ttl = tonumber(ARGV[4])
 
 local last_tokens = tonumber(redis.call("get", tokens_key))
 if last_tokens == nil then
@@ -65,6 +68,7 @@ class RateLimiter:
                 rate,
                 capacity,
                 now,
+                BUCKET_TTL_SECONDS,
             )
             return (bool(result[0]), float(result[1]))
 
@@ -108,10 +112,8 @@ class RateLimiter:
 
 
 class RateLimitConfig:
-    # Twilio default is 1 call/sec per account (upgradeable).
     TWILIO_CALLS_PER_SECOND = 0.9
     TWILIO_BURST_CAPACITY = 1
-    # Voximplant: conservative default; tune per contract.
     VOXIMPLANT_CALLS_PER_SECOND = 5.0
     VOXIMPLANT_BURST_CAPACITY = 10
     LLM_BURST_CAPACITY = 10

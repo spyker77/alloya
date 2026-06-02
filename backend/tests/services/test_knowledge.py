@@ -1,11 +1,51 @@
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import select, update
 
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum
 from src.infrastructure.storage import get_file, save_file
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.services.knowledge import KnowledgeService
+
+
+async def test_ensure_store_reuses_winner_when_instance_is_stale(db_session, create_assistant, monkeypatch):
+    service = KnowledgeService(db_session)
+    assistant = await create_assistant()
+    assert assistant.vector_store_id is None
+
+    await db_session.execute(
+        update(Assistant)
+        .where(Assistant.id == assistant.id)
+        .values(vector_store_id="vs-winner")
+        .execution_options(synchronize_session=False)  # keep the in-memory instance stale (None)
+    )
+    await db_session.commit()
+    assert assistant.vector_store_id is None  # still stale in memory
+
+    create_spy = AsyncMock()
+    monkeypatch.setattr(service.backend, "create_store", create_spy)
+
+    store_id = await service._ensure_assistant_store(assistant)
+
+    assert store_id == "vs-winner"
+    create_spy.assert_not_awaited()  # reused the winner's store, no duplicate create
+
+
+async def test_ensure_store_deletes_store_if_commit_fails(db_session, create_assistant, monkeypatch):
+    service = KnowledgeService(db_session)
+    assistant = await create_assistant()
+
+    monkeypatch.setattr(service.backend, "create_store", AsyncMock(return_value="vs-orphan"))
+    delete_spy = AsyncMock()
+    monkeypatch.setattr(service.backend, "delete_store", delete_spy)
+    monkeypatch.setattr(service.db, "commit", AsyncMock(side_effect=RuntimeError("commit boom")))
+
+    with pytest.raises(RuntimeError):
+        await service._ensure_assistant_store(assistant)
+
+    delete_spy.assert_awaited_once_with("vs-orphan")
 
 
 async def test_upload_document_creates_record(db_session, test_user):

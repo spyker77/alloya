@@ -1,15 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import {
-		AudioLines,
-		BookOpen,
-		ChartColumn,
-		LayoutDashboard,
-		Radio,
-		Megaphone,
-		Plug,
-		ShieldCheck
-	} from 'lucide-svelte';
+	import { AudioLines, BookOpen, ChartColumn, LayoutDashboard, Radio, Megaphone, ShieldCheck } from 'lucide-svelte';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { PLATFORM_FAQ_KEYS, faqItems, faqEntryMessages } from '$lib/i18n/lookups-website';
 	import { buildFaqJsonLd } from '$lib/seo';
@@ -150,22 +141,7 @@
 			image="/images/platform/security"
 			imageAlt={m.website_platform_security_imagealt()}
 		/>
-
-		<!-- Integrations (last — light-themed Swagger UI screenshot) -->
-		<PlatformFeature
-			icon={Plug}
-			label={m.website_platform_integrations_label()}
-			title={m.website_platform_integrations_title()}
-			description={m.website_platform_integrations_description()}
-			features={[
-				m.website_platform_integrations_feature1(),
-				m.website_platform_integrations_feature2(),
-				m.website_platform_integrations_feature3()
-			]}
-			reverse
-			image="/images/platform/integrations"
-			imageAlt={m.website_platform_integrations_imagealt()}
-		/>
+		<!-- Integrations section hidden until a connector ships (READY_PROVIDERS is empty). -->
 	</div>
 </Section>
 

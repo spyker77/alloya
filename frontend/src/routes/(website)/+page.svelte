@@ -4,7 +4,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import {
 		Brain,
-		MessageCircle,
+		UsersRound,
 		Shield,
 		Headphones,
 		AudioLines,
@@ -100,7 +100,7 @@
 			{#snippet subtitle()}{m.website_differentiators_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<!-- 2×2 narrative grid: learn → listen → coach → feel -->
+		<!-- 2×2 narrative grid: learns → team → control → feel -->
 		<div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
 			<FeatureCard
 				icon={Sparkles}
@@ -110,18 +110,18 @@
 				statLabel={m.website_differentiators_selfimprove_statlabel()}
 			/>
 			<FeatureCard
+				icon={UsersRound}
+				title={m.website_differentiators_teams_title()}
+				description={m.website_differentiators_teams_description()}
+				stat={m.website_differentiators_teams_stat()}
+				statLabel={m.website_differentiators_teams_statlabel()}
+			/>
+			<FeatureCard
 				icon={Headphones}
 				title={m.website_differentiators_listening_title()}
 				description={m.website_differentiators_listening_description()}
 				stat={m.website_differentiators_listening_stat()}
 				statLabel={m.website_differentiators_listening_statlabel()}
-			/>
-			<FeatureCard
-				icon={MessageCircle}
-				title={m.website_differentiators_monitoring_title()}
-				description={m.website_differentiators_monitoring_description()}
-				stat={m.website_differentiators_monitoring_stat()}
-				statLabel={m.website_differentiators_monitoring_statlabel()}
 			/>
 			<FeatureCard
 				icon={Brain}

@@ -4,6 +4,7 @@ from typing import Any
 import orjson
 
 from src.ai.models import MODEL_REGISTRY, ModelProviderEnum
+from src.ai.prompt_assembler import fence_tool_result
 from src.config import CONFIG
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,11 @@ async def send_tool_response(
             orjson.dumps(
                 {
                     "type": "conversation.item.create",
-                    "item": {"type": "function_call_output", "call_id": tool_call_id, "output": output},
+                    "item": {
+                        "type": "function_call_output",
+                        "call_id": tool_call_id,
+                        "output": fence_tool_result(output),
+                    },
                 }
             ).decode()
         )

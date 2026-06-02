@@ -1,7 +1,7 @@
 import asyncio
 import time
 
-from src.infrastructure.rate_limiter import RateLimitConfig, RateLimiter
+from src.infrastructure.rate_limiter import BUCKET_TTL_SECONDS, RateLimitConfig, RateLimiter
 
 
 async def test_acquire_allows_first_request(clean_rate_limit_key):
@@ -151,6 +151,15 @@ async def test_reset_bucket(clean_rate_limit_key):
     # Should be allowed again.
     allowed, _ = await RateLimiter.acquire(key, rate=1.0, capacity=1)
     assert allowed is True
+
+
+async def test_acquire_sets_fixed_bucket_ttl(clean_rate_limit_key, redis_client):
+    key = clean_rate_limit_key("test:rate_limit:ttl")
+
+    await RateLimiter.acquire(key, rate=1.0, capacity=1)
+
+    # Idle bucket state expires on the fixed bucket TTL — it neither leaks nor persists forever.
+    assert 0 < await redis_client.ttl(f"{key}:tokens") <= BUCKET_TTL_SECONDS
 
 
 def test_get_global_twilio_rate_limit_key():

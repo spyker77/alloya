@@ -30,7 +30,7 @@ from src.schemas.call import AssistantConfig, HangupResponse, QueueStatus, Teamm
 from src.services.call_session import STALE_THRESHOLD_SECONDS, CallSessionService
 from src.services.phone_number import PhoneNumberService
 from src.utils.db_utils import paginate
-from src.utils.time_utils import utcnow
+from src.utils.time_utils import current_business_time, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -451,11 +451,12 @@ class CallService:
         final_prompt = assemble_system_prompt(
             user_prompt,
             assistant.enabled_builtin_tools,
-            has_knowledge_base=len(assistant.knowledge_documents) > 0,
+            has_knowledge_base=len(assistant.knowledge_documents) > 0 and assistant.vector_store_id is not None,
             custom_tools=assistant.tools,
             mode=PromptModeEnum.VOICE,
             voice=assistant.voice,
             team_members=[{"name": t.name, "description": t.description} for t in teammates],
+            now=current_business_time(),
         )
 
         return AssistantConfig(

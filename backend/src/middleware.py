@@ -77,10 +77,15 @@ def setup_exception_handlers(app: FastAPI) -> None:
             error=ErrorDetail(code=code, message=message, request_id=request_id, details=details)
         )
 
+        # Preserve any headers the raiser set (e.g. Retry-After on 429) alongside the request id.
+        response_headers = dict(exc.headers or {})
+        if request_id:
+            response_headers["X-Request-ID"] = request_id
+
         return JSONResponse(
             status_code=exc.status_code,
             content=error_response.model_dump(exclude_none=True),
-            headers={"X-Request-ID": request_id} if request_id else None,
+            headers=response_headers or None,
         )
 
     @app.exception_handler(RequestValidationError)

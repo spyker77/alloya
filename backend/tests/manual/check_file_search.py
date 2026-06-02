@@ -16,6 +16,7 @@ from openai import AsyncOpenAI
 from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.config import CONFIG
+from src.utils.time_utils import current_business_time
 
 BASE = "https://ai.api.cloud.yandex.net/v1"
 RESPONSES_MODEL = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_AGENT_MODEL}/latest"
@@ -46,6 +47,7 @@ def _system_prompt(mode: PromptModeEnum = PromptModeEnum.VOICE) -> str:
         mode=mode,
         voice="marina",
         team_members=None,
+        now=current_business_time(),
     )
 
 

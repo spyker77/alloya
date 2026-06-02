@@ -50,6 +50,20 @@ def _sanitize_description(text: str) -> str:
     return cleaned[:MCP_MAX_DESC_LEN].strip()
 
 
+def _tool_annotations(tool: Any) -> dict | None:
+    ann = getattr(tool, "annotations", None)
+    if ann is None:
+        return None
+    hints = {
+        "read_only": getattr(ann, "readOnlyHint", None),
+        "destructive": getattr(ann, "destructiveHint", None),
+        "idempotent": getattr(ann, "idempotentHint", None),
+        "open_world": getattr(ann, "openWorldHint", None),
+    }
+    present = {k: v for k, v in hints.items() if v is not None}
+    return present or None
+
+
 async def _assert_url_allowed(url: str) -> None:
     try:
         await asyncio.to_thread(assert_safe_url, url)
@@ -116,6 +130,7 @@ class McpClientService:
                 "name": tool.name,
                 "description": _sanitize_description(tool.description or ""),
                 "parameters": tool.inputSchema or {"type": "object", "properties": {}},
+                "annotations": _tool_annotations(tool),
             }
             for tool in result.tools[:MCP_MAX_TOOLS]
         ]

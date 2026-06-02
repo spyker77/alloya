@@ -4,7 +4,7 @@ SvelteKit frontend for the Alloya platform.
 
 ## Tech stack
 
-- **SvelteKit 5** + **Svelte 5** (runes: `$state`, `$derived`, `$props`, `$effect`)
+- **SvelteKit 2** + **Svelte 5** (runes: `$state`, `$derived`, `$props`, `$effect`)
 - **Tailwind CSS v4**
 - **TypeScript**
 - **bits-ui v2** for headless UI primitives
