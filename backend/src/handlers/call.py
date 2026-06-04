@@ -22,7 +22,7 @@ from src.enums.telephony import (
     MessageRoleEnum,
 )
 from src.handlers.call_helpers.audio import CallRecorder
-from src.handlers.call_helpers.constants import TIMEOUTS
+from src.handlers.call_helpers.constants import REALTIME_WS, TIMEOUTS
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.latency import CallLatencyObserver
@@ -158,6 +158,7 @@ class CallWebSocketHandler:
         self.openai_dispatcher.register("input_audio_buffer.speech_stopped", self._handle_speech_stopped_event)
         self.openai_dispatcher.register("session.updated", self._handle_session_debug_event)
         self.openai_dispatcher.register("session.created", self._handle_session_debug_event)
+        self.openai_dispatcher.register("error", self._handle_provider_error_event)
 
     @asynccontextmanager
     async def _call_resources(self):
@@ -176,7 +177,14 @@ class CallWebSocketHandler:
 
         try:
             ws_url, ws_headers = build_ws_connection_params(self.assistant_config.llm_model)
-            async with websockets.connect(ws_url, additional_headers=ws_headers) as provider_ws:
+            async with websockets.connect(
+                ws_url,
+                additional_headers=ws_headers,
+                open_timeout=REALTIME_WS.OPEN_TIMEOUT,
+                ping_interval=REALTIME_WS.PING_INTERVAL,
+                ping_timeout=REALTIME_WS.PING_TIMEOUT,
+                close_timeout=REALTIME_WS.CLOSE_TIMEOUT,
+            ) as provider_ws:
                 self.provider_ws = provider_ws
                 await self.initialize_session(provider_ws)
 
@@ -588,6 +596,16 @@ class CallWebSocketHandler:
         elif event_type == "session.created":
             logger.info(f"Call {self.call_id} - Session created. Turn detection config: {turn_detection}")
 
+    async def _handle_provider_error_event(self, response: dict[str, Any]) -> None:
+        if self.state.finalized or self.hangup_state.requested:
+            return
+
+        error = response.get("error", response)
+        logger.error(f"Call {self.call_id} - realtime provider error: {error}")
+        await self.update_call_messages(MessageBuilder.system_message("Realtime provider error - ending call"))
+        self.hangup_state.provider_error = True
+        await self.request_hangup(mode=HangupMode.IMMEDIATE)
+
     async def handle_response_done(self, response: dict[str, Any]) -> None:
         closing_to_run = self.state.pending_closing
         try:
@@ -872,6 +890,8 @@ class CallWebSocketHandler:
         end_ts = self.state.call_end_time
         duration = max(0.0, (end_ts - start_ts).total_seconds()) if start_ts and end_ts else 0.0
 
+        if self.hangup_state.provider_error:
+            return EndCallReasonEnum.ERROR
         if self.hangup_state.silence_timeout:
             return EndCallReasonEnum.SILENCE_TIMEOUT
         if self.hangup_state.requested:

@@ -156,12 +156,6 @@
 		reverse_proxy backend:8000
 	}
 
-	# Storage (MinIO) - public access for presigned URLs
-	route /storage/* {
-		uri strip_prefix /storage
-		reverse_proxy minio:9000
-	}
-
 	# Frontend - default handler
 	rate_limit {
 		zone frontend {

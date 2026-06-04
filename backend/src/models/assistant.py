@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import Column, Enum, ForeignKey, Integer, String, Table, Text
+from sqlalchemy import Column, Enum, ForeignKey, Index, Integer, String, Table, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -18,6 +18,7 @@ assistant_knowledge_documents = Table(
 
 class Assistant(AbstractBase):
     __tablename__ = "assistants"
+    __table_args__ = (Index("uq_team_entry_assistant", "team_id", unique=True, postgresql_where="is_team_entry"),)
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -70,6 +71,7 @@ class Assistant(AbstractBase):
         nullable=True,
         index=True,
     )
+    is_team_entry: Mapped[bool] = mapped_column(default=False)
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         nullable=False,

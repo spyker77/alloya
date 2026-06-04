@@ -18,7 +18,7 @@ from src.ai.tool_call_parsing import RealtimeLeakGuard, extract_realtime_tool_le
 from src.ai.tool_definitions import END_CALL, TRANSFER_TO_ASSISTANT_NAME
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
-from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL, TIMEOUTS, build_vad_config
+from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL, REALTIME_WS, TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import build_ws_connection_params, get_provider, send_tool_response
 from src.handlers.call_helpers.session import (
@@ -85,7 +85,14 @@ class WebCallHandler:
 
         try:
             ws_url, ws_headers = build_ws_connection_params(self.assistant_config.llm_model)
-            async with websockets.connect(ws_url, additional_headers=ws_headers) as provider_ws:
+            async with websockets.connect(
+                ws_url,
+                additional_headers=ws_headers,
+                open_timeout=REALTIME_WS.OPEN_TIMEOUT,
+                ping_interval=REALTIME_WS.PING_INTERVAL,
+                ping_timeout=REALTIME_WS.PING_TIMEOUT,
+                close_timeout=REALTIME_WS.CLOSE_TIMEOUT,
+            ) as provider_ws:
                 self.provider_ws = provider_ws
                 self.state.connected = True
 
@@ -224,7 +231,9 @@ class WebCallHandler:
         event_type = response.get("type")
         match event_type:
             case "error":
-                logger.error(f"Web call {self.session_id} - OpenAI error: {response}")
+                logger.error(f"Web call {self.session_id} - provider error: {response}")
+                await self.send_to_browser({"type": "error", "message": "Realtime provider error"})
+                self.state.finalized = True
             case "response.output_text.delta" if "delta" in response:
                 self.state.leak_guard.feed_text_delta(response["delta"], self.tool_names)
             case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:

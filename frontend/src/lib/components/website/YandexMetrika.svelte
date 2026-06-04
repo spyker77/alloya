@@ -22,7 +22,7 @@
 		script.async = true;
 		script.src = 'https://mc.yandex.ru/metrika/tag.js';
 		document.head.appendChild(script);
-		w.ym(id, 'init', { clickmap: true, trackLinks: true, accurateTrackBounce: true, webvisor: false });
+		w.ym(id, 'init', { ssr: true, clickmap: true, trackLinks: true, accurateTrackBounce: true, webvisor: false });
 	});
 
 	afterNavigate((nav) => {

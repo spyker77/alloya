@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-frontend-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+data:
+  PUBLIC_BASE_URL: {{ .Values.config.publicBaseUrl | quote }}
+  PUBLIC_EMAIL_DOMAIN: {{ .Values.config.emailDomain | quote }}
+  PUBLIC_REGION: {{ .Values.config.region | quote }}
+  PUBLIC_DEFAULT_CURRENCY: {{ .Values.config.defaultCurrency | quote }}
+  PUBLIC_BRAND_NAME_RU: {{ .Values.config.brandNameRu | quote }}
+  PUBLIC_BRAND_NAME_LATIN: {{ .Values.config.brandNameLatin | quote }}
+  PUBLIC_LEGAL_ENTITY_NAME: {{ .Values.config.legalEntityName | quote }}
+  PUBLIC_LEGAL_ENTITY_INN: {{ .Values.config.legalEntityInn | quote }}
+  PUBLIC_LEGAL_ENTITY_OGRNIP: {{ .Values.config.legalEntityOgrnip | quote }}
+  PUBLIC_YANDEX_METRIKA_ID: {{ .Values.config.yandexMetrikaId | quote }}

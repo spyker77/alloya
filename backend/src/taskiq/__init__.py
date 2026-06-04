@@ -3,10 +3,11 @@ from taskiq.middlewares.simple_retry_middleware import SimpleRetryMiddleware
 from taskiq_redis import ListQueueBroker, RedisAsyncResultBackend
 
 from src.config import CONFIG
+from src.taskiq.middleware import SentryMiddleware
 
 result_backend = RedisAsyncResultBackend(redis_url=CONFIG.REDIS_URL)
 broker = ListQueueBroker(url=CONFIG.REDIS_URL).with_result_backend(result_backend)
-broker.add_middlewares(SimpleRetryMiddleware(default_retry_count=3))
+broker.add_middlewares(SimpleRetryMiddleware(default_retry_count=3), SentryMiddleware())
 
 taskiq_fastapi.init(broker, "src.main:app")
 

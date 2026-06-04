@@ -1,6 +1,8 @@
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
+
 from src.config import CONFIG
 from src.infrastructure.storage import (
     delete_file,
@@ -8,7 +10,6 @@ from src.infrastructure.storage import (
     get_file_url,
     get_storage,
     init_storage,
-    make_absolute_url,
     save_file,
 )
 
@@ -114,25 +115,34 @@ async def test_get_file_url_with_custom_expiry():
     assert key in url
 
 
-async def test_get_file_url_returns_relative_path():
+async def test_get_file_url_is_direct_and_fetchable():
     key = f"{uuid4()}.mp3"
-    test_audio_path = Path(__file__).parent.parent / "test-audio.mp3"
-    audio_data = test_audio_path.read_bytes()
+    audio_data = (Path(__file__).parent.parent / "test-audio.mp3").read_bytes()
     await save_file(key, audio_data, content_type="audio/mpeg")
 
     url = await get_file_url(key, expires_in=3600)
 
     assert url is not None
-    assert url.startswith("/storage/"), f"Expected relative /storage/ path, got: {url}"
-    assert not url.startswith("http"), f"URL must be relative, not absolute: {url}"
+    assert url.startswith(CONFIG.STORAGE_ENDPOINT), f"Expected a direct URL on the storage host: {url}"
+    assert not url.startswith("/storage/"), f"No same-origin proxy path expected: {url}"
+
+    # The presigned signature must validate against the real endpoint (proves the host is intact).
+    async with httpx.AsyncClient() as client:
+        response = await client.get(url)
+    assert response.status_code == 200, response.text
+    assert response.content == audio_data
 
 
-def test_make_absolute_url():
-    relative = "/storage/alloya/test.mp3?X-Amz-Signature=abc123"
-    absolute = make_absolute_url(relative)
+async def test_get_file_url_signs_against_public_endpoint(monkeypatch):
+    public = "https://storage.example.com"
+    monkeypatch.setattr(CONFIG, "STORAGE_PUBLIC_ENDPOINT", public)
+    key = f"{uuid4()}.mp3"
+    audio_data = (Path(__file__).parent.parent / "test-audio.mp3").read_bytes()
+    await save_file(key, audio_data, content_type="audio/mpeg")  # write goes to the internal endpoint
 
-    assert absolute.startswith(
-        f"http://{CONFIG.DOMAIN}" if CONFIG.DOMAIN == "localhost" else f"https://{CONFIG.DOMAIN}"
-    )
-    assert absolute.endswith(relative)
-    assert "X-Amz-Signature=abc123" in absolute
+    url = await get_file_url(key, expires_in=3600)
+
+    assert url is not None
+    assert url.startswith(public), f"Presigned URL must use STORAGE_PUBLIC_ENDPOINT: {url}"
+    assert CONFIG.STORAGE_ENDPOINT not in url, f"Internal endpoint must not leak into the URL: {url}"
+    assert key in url and ("X-Amz-Signature" in url or "Signature" in url)

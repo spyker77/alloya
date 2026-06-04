@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.config import CONFIG
 from src.main import app
 from src.services.health import HealthService
 
@@ -10,7 +11,7 @@ from src.services.health import HealthService
 async def test_liveness_returns_ok(root_test_client):
     response = await root_test_client.get("/health/live")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "version": CONFIG.APP_VERSION}
 
 
 async def test_health_all_deps_healthy(root_test_client, health_check_state):

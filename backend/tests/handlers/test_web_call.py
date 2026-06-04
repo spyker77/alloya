@@ -1,9 +1,21 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import orjson
+from sqlalchemy import select
 
+from src.ai.models import price_usage
 from src.enums.assistant import ModelProviderEnum
+from src.enums.billing import CostCategoryEnum
 from src.handlers.web_call import WebCallHandler, WebCallState
+from src.models.cost_event import CostEvent
+from src.services.cost_tracking import USD_TO_RUB
+
+_YANDEX_MODEL = "speech-realtime-260528"
+_YANDEX_FIRST_TURN = {
+    "input_token_details": {"cached_tokens_details": {"text_tokens": 0}, "text_tokens": 1185},
+    "output_token_details": {"audio_tokens": 3, "text_tokens": 7},
+}
 
 
 def _make_handler() -> WebCallHandler:
@@ -59,3 +71,27 @@ async def test_response_done_recovers_leaked_transfer_and_strips_transcript():
     assert transcripts and transcripts[-1]["text"] == "Соединяю вас."  # leaked JSON stripped
     assert handler.state.leak_guard.suppress_audio is False  # per-turn state reset
     assert handler.state.leak_guard.buffer == ""
+
+
+async def test_web_call_records_session_cost(test_user, db_session):
+    # Voice playground path: workspace-scoped (no call_id), booked under PLAYGROUND like chat playground.
+    handler = object.__new__(WebCallHandler)
+    handler.assistant_config = SimpleNamespace(workspace_id=test_user.workspace_id, llm_model=_YANDEX_MODEL)
+    handler.state = WebCallState(session_id="sess-test")
+    handler.state.tokens.update_from_openai(_YANDEX_FIRST_TURN, cached_inclusive=False)
+    handler.state.tokens.add_output_audio(44100 * 2 * 5, 44100)  # 5s out
+
+    expected_usd = price_usage(_YANDEX_MODEL, handler.state.tokens.to_units())
+    await handler._record_session_cost()
+
+    result = await db_session.execute(
+        select(CostEvent).where(
+            CostEvent.workspace_id == test_user.workspace_id,
+            CostEvent.category == CostCategoryEnum.PLAYGROUND,
+        )
+    )
+    event = result.scalar_one()
+    assert event.call_id is None  # playground sessions aren't tied to a call record
+    assert event.detail["session_type"] == "web_call_playground"
+    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    assert event.detail["usage"]["input_text_token"] == 1185

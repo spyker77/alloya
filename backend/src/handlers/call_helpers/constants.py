@@ -25,6 +25,14 @@ class CallTimeouts:
 
 
 @dataclass(frozen=True)
+class RealtimeWsConstants:
+    OPEN_TIMEOUT: float = 10.0  # cap TLS+handshake so an unreachable provider fails fast
+    PING_INTERVAL: float = 20.0  # keepalive ping cadence
+    PING_TIMEOUT: float = 20.0  # drop a wedged socket if no pong (≈40s worst-case detection)
+    CLOSE_TIMEOUT: float = 5.0  # cap graceful-close wait
+
+
+@dataclass(frozen=True)
 class AudioConstants:
     SAMPLE_RATE: int = 8000  # 8kHz for telephony
     FRAME_BYTES: int = 320  # 20ms @ 8kHz, 16-bit mono
@@ -60,6 +68,7 @@ class ShutdownConstants:
 
 
 TIMEOUTS = CallTimeouts()
+REALTIME_WS = RealtimeWsConstants()
 AUDIO = AudioConstants()
 ANALYSIS = AnalysisTimeouts()
 LIMITS = CallLimits()

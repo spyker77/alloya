@@ -1,0 +1,40 @@
+# Traefik install values — chart traefik/traefik v40.2.0. Installed ONCE as a
+# cluster prerequisite, NOT part of the alloya release (see README "Cluster
+# prerequisites"):
+#   helm upgrade --install traefik traefik/traefik \
+#     --version 40.2.0 -n traefik --create-namespace -f helm/values-traefik.yaml
+#
+# No secrets here. TLS is terminated by Traefik using the cert-manager-issued
+# Secret, so the Timeweb LoadBalancer must do plain L4 passthrough (proto-tcp) —
+# never let the balancer terminate TLS, or it bypasses cert-manager.
+
+deployment:
+  replicas: 2
+
+service:
+  enabled: true
+  spec:
+    type: LoadBalancer
+  annotations:
+    k8s.timeweb.cloud/attached-loadbalancer-algo: leastconn
+    k8s.timeweb.cloud/attached-loadbalancer-preset-id: "393"
+
+ports:
+  web:
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    appProtocol: k8s.timeweb.cloud/proto-tcp
+    transport:
+      respondingTimeouts:
+        idleTimeout: "3600s"
+
+providers:
+  kubernetesCRD:
+    enabled: true # serves the alloya IngressRoute + Middlewares
+  kubernetesIngress:
+    enabled: true # serves cert-manager's HTTP-01 solver Ingress

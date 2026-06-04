@@ -30,18 +30,14 @@ htmlcov/
 # Caches
 .cache/
 
-# Secrets — .env.example / .env.prod.example are the committed templates.
+# Secrets — .env.example / .env.prod.example are the committed templates
 .env
 .env.prod
 .env.local
 .env.*.local
 
-# Age private keys (SOPS) — never committed; store in password manager.
-*.age
-*.agekey
-age.key
-age-key.txt
-sops-age-*.txt
+# Prod secrets live in GitHub Actions Secrets (CI) or a local gitignored file
+helm/secrets-prod.yaml
 
 # Logs & Databases
 *.log

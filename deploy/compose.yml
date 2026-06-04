@@ -51,7 +51,7 @@ services:
         condition: service_healthy
     env_file: .env.prod
     command: [ "taskiq", "worker", "src.taskiq:broker", "--workers", "1" ]
-    mem_limit: 2g
+    mem_limit: 1g
 
   taskiq-scheduler:
     container_name: taskiq-scheduler

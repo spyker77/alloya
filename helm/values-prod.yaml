@@ -1,49 +1,46 @@
 # Prod environment. Defaults below assume MANAGED infra (Yandex Cloud
 # Postgres / managed Redis / S3-compatible object storage / Yandex AI Studio Vector Store).
-# Endpoints + credentials live in secrets-prod.yaml (SOPS-encrypted).
+# Endpoints + credentials come from GitHub Actions Secrets (CI) or a gitignored
+# secrets-prod.yaml (manual) — never committed. See secrets-prod.example.yaml.
 #
 # If you're running your own infra in-cluster instead, flip the relevant
 # `.enabled: true` flags and make sure the persistence sizes fit your data.
 
+# Private GHCR → create the `ghcr` docker-registry secret in the namespace once
+# (see values.yaml). Omit/empty if you make the packages public instead.
+imagePullSecrets:
+  - name: ghcr
+
 backend:
-  replicaCount: 3
+  replicaCount: 1
   image:
-    # CI sets `tag` via --set to ${{ github.sha }} on every deploy.
+    # CI sets `tag` via --set to the release version on every deploy.
     # The `v0.1.0` default here is a fallback for ad-hoc `helm install`.
     repository: ghcr.io/spyker77/alloya/backend
     tag: "v0.1.0"
-  resources:
-    requests:
-      cpu: "1000m"
-      memory: "2Gi"
-    limits:
-      # No CPU limit — CFS throttling causes audio stutter on realtime.
-      memory: "4Gi"
-  terminationGracePeriodSeconds: 600
 
 frontend:
-  replicaCount: 2
+  replicaCount: 1
   image:
     repository: ghcr.io/spyker77/alloya/frontend
     tag: "v0.1.0"
   resources:
     requests:
-      cpu: "200m"
-      memory: "256Mi"
+      cpu: "100m"
+      memory: "128Mi"
     limits:
-      memory: "512Mi"
+      memory: "256Mi"
 
 taskiq:
   worker:
-    replicaCount: 2
+    replicaCount: 1
     resources:
       requests:
-        cpu: "500m"
-        memory: "1Gi"
+        cpu: "300m"
+        memory: "512Mi"
       limits:
-        memory: "2Gi"
+        memory: "1Gi"
   scheduler:
-    # Exactly one scheduler or crons fire twice.
     enabled: true
     replicaCount: 1
 
@@ -53,38 +50,45 @@ config:
   emailEnabled: true
   domain: "alloya.ru"
   allowedOrigins: '["https://alloya.ru","https://www.alloya.ru"]'
+  databaseSsl: "require"
+  legalEntityName: "ИП Бачило Владимир Вячеславович"
+  legalEntityInn: "772312472422"
+  legalEntityOgrnip: "324200000079075"
+  yandexMetrikaId: "109681721"
 
-# Realtime voice under load — scale up fast, scale down slowly to avoid
-# evicting pods mid-call.
 autoscaling:
   backend:
     enabled: true
-    minReplicas: 3
-    maxReplicas: 10
+    minReplicas: 2
+    maxReplicas: 3
     targetCPUUtilizationPercentage: 60
   frontend:
     enabled: true
     minReplicas: 2
-    maxReplicas: 5
+    maxReplicas: 3
     targetCPUUtilizationPercentage: 70
   worker:
     enabled: true
     minReplicas: 2
-    maxReplicas: 8
+    maxReplicas: 3
     targetCPUUtilizationPercentage: 70
+
+disruptionBudget:
+  enabled: true
+topologySpread:
+  enabled: true
 
 traefik:
   ingressRoute:
     enabled: true
     host: "alloya.ru"
+    wwwRedirect: true
     tls:
       enabled: true
-      certResolver: letsencrypt
 
-# -------------------------------------------------------------------------
-# Managed infra by default — endpoints come from secrets-prod.yaml.
-# Flip any ``.enabled: true`` to run the service in-cluster instead.
-# -------------------------------------------------------------------------
+certManager:
+  enabled: true
+  clusterIssuer: letsencrypt-prod
 
 postgres:
   enabled: false
@@ -95,6 +99,4 @@ valkey:
 minio:
   enabled: false
   bucketInit:
-    # No bootstrap Job against managed object storage; create the bucket
-    # out-of-band with Terraform or the cloud console.
     enabled: false

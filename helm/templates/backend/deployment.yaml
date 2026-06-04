@@ -7,9 +7,9 @@ metadata:
     {{- include "alloya.labels" . | nindent 4 }}
     app.kubernetes.io/component: backend
 spec:
+  {{- if not .Values.autoscaling.backend.enabled }}
   replicas: {{ .Values.backend.replicaCount }}
-  # Never shrink capacity mid-rollout — realtime WebSockets can't migrate,
-  # so new pods stack on top while old ones drain.
+  {{- end }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -25,7 +25,6 @@ spec:
         {{- include "alloya.labels" . | nindent 8 }}
         app.kubernetes.io/component: backend
       annotations:
-        # Roll pods whenever Secret or ConfigMap changes.
         checksum/secret: {{ include (print $.Template.BasePath "/backend/secret.yaml") . | sha256sum }}
         checksum/configmap: {{ include (print $.Template.BasePath "/backend/configmap.yaml") . | sha256sum }}
     spec:
@@ -34,12 +33,16 @@ spec:
         {{- include "alloya.podSecurityContext" . | nindent 8 }}
       serviceAccountName: {{ include "alloya.serviceAccountName" (dict "Release" .Release "Component" "backend") }}
       automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.topologySpread.enabled }}
+      {{- include "alloya.topologySpread" (dict "Release" .Release "Component" "backend") | nindent 6 }}
+      {{- end }}
       initContainers:
         {{- if .Values.postgres.enabled }}
         - name: wait-for-postgres
-          # nc instead of pg_isready — the postgres:alpine image's pg_isready
-          # exits with ``no attempt`` when run as UID 1000 under PodSecurity
-          # ``restricted`` because libpq can't resolve the default user.
           image: {{ .Values.images.initHelper }}
           command: ["sh", "-c", "until nc -z {{ .Release.Name }}-postgres {{ .Values.postgres.port }}; do echo waiting for postgres; sleep 2; done"]
           securityContext:
@@ -62,14 +65,11 @@ spec:
             {{- include "alloya.containerSecurityContext" . | nindent 12 }}
           {{- include "alloya.initContainerResources" . | nindent 10 }}
         {{- end }}
-        # Alembic migrations run as a pre-upgrade / post-install Helm hook
-        # Job (see ``backend/migrate-job.yaml``) — exactly once per deploy
-        # rather than once per pod. Removing the init container cuts ~5-15s
-        # off every pod rollout and eliminates the N-way advisory-lock race.
       containers:
         - name: backend
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          command: ["uvicorn", "src.main:app", "--proxy-headers", "--host", "0.0.0.0", "--port", "{{ .Values.backend.appPort }}"]
           ports:
             - name: http
               containerPort: {{ .Values.backend.appPort }}
@@ -78,7 +78,6 @@ spec:
                 name: {{ .Release.Name }}-backend
             - configMapRef:
                 name: {{ .Release.Name }}-backend-config
-          # Liveness: process-alive only — DB blips must not restart pods.
           livenessProbe:
             httpGet:
               path: /health/live
@@ -87,7 +86,6 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 3
             failureThreshold: 3
-          # Readiness: full DB check + shutdown state.
           readinessProbe:
             httpGet:
               path: /health

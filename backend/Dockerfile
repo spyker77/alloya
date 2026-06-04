@@ -22,9 +22,11 @@ RUN uv export --frozen --all-groups --format requirements-txt | \
 
 FROM python:3.14-slim AS runner
 
+ARG APP_VERSION=0.0.0-dev
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    APP_VERSION=${APP_VERSION}
 
 WORKDIR /app
 

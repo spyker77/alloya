@@ -1,0 +1,19 @@
+{{- if and .Values.certManager.enabled .Values.traefik.ingressRoute.tls.enabled }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Release.Name }}-tls
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "alloya.tlsSecretName" . }}
+  issuerRef:
+    name: {{ required "certManager.clusterIssuer required" .Values.certManager.clusterIssuer }}
+    kind: ClusterIssuer
+  dnsNames:
+    - {{ required "traefik.ingressRoute.host required" .Values.traefik.ingressRoute.host | quote }}
+    {{- if .Values.traefik.ingressRoute.wwwRedirect }}
+    - {{ printf "www.%s" .Values.traefik.ingressRoute.host | quote }}
+    {{- end }}
+{{- end }}

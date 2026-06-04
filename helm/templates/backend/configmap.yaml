@@ -14,10 +14,18 @@ data:
   ALLOWED_ORIGINS: {{ .Values.config.allowedOrigins | quote }}
   INTEGRATION_ENCRYPTION_CURRENT_VERSION: {{ .Values.config.integrationEncryptionCurrentVersion | quote }}
   USD_TO_RUB: {{ .Values.config.usdToRub | quote }}
-
-  # Endpoints default to in-cluster service names when the chart owns the
-  # infra; otherwise they're overridden by secrets-{env}.yaml.
+  PRIMARY_WIRE_PROVIDER: {{ .Values.config.primaryWireProvider | quote }}
+  REGION: {{ .Values.config.region | quote }}
+  PUBLIC_BASE_URL: {{ .Values.config.publicBaseUrl | quote }}
+  DEFAULT_CURRENCY: {{ .Values.config.defaultCurrency | quote }}
+  EMAIL_DOMAIN: {{ .Values.config.emailDomain | quote }}
+  PUBLIC_LEGAL_ENTITY_NAME: {{ .Values.config.legalEntityName | quote }}
+  PUBLIC_LEGAL_ENTITY_NAME_LATIN: {{ .Values.config.legalEntityNameLatin | quote }}
   DATABASE_HOST: {{ ternary (printf "%s-postgres" .Release.Name) (.Values.secrets.databaseHost | default "") .Values.postgres.enabled | quote }}
   DATABASE_PORT: {{ ternary (.Values.postgres.port | toString) (.Values.secrets.databasePort | default "5432" | toString) .Values.postgres.enabled | quote }}
+  DATABASE_SSL: {{ ternary "" .Values.config.databaseSsl .Values.postgres.enabled | quote }}
   STORAGE_ENDPOINT: {{ ternary (printf "http://%s-minio:%v" .Release.Name .Values.minio.apiPort) (.Values.secrets.storageEndpoint | default "") .Values.minio.enabled | quote }}
   STORAGE_BUCKET: {{ required "secrets.storageBucket required" .Values.secrets.storageBucket | quote }}
+  {{- if and .Values.minio.enabled .Values.minio.publicHost }}
+  STORAGE_PUBLIC_ENDPOINT: {{ printf "http://%s" .Values.minio.publicHost | quote }}
+  {{- end }}

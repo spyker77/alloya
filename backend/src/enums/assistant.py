@@ -124,5 +124,4 @@ class AgentRoleEnum(StrEnum):
 
 class ModelProviderEnum(StrEnum):
     OPENAI = "openai"
-    AMAZON = "amazon"
     YANDEX = "yandex"

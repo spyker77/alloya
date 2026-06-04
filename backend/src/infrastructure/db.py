@@ -7,6 +7,10 @@ from sqlalchemy.pool import NullPool
 from src.config import CONFIG
 from src.enums.common import EnvironmentEnum
 
+# Per-statement deadline so a *slow* (not dead) PG fails the query instead of
+# pinning a pooled connection indefinitely and cascading into pool exhaustion.
+DB_COMMAND_TIMEOUT_SECONDS = 30
+
 # Pool tuned for voice-call workloads: pool_timeout=5s fails fast for latency-sensitive calls.
 engine_kwargs = {
     "echo": False,
@@ -21,7 +25,15 @@ if CONFIG.ENVIRONMENT == EnvironmentEnum.TEST:
     for key in ["pool_size", "max_overflow", "pool_timeout"]:
         engine_kwargs.pop(key, None)
 
-engine = create_async_engine(CONFIG.DATABASE_URL, **engine_kwargs)
+
+def _connect_args() -> dict:
+    args: dict = {"command_timeout": DB_COMMAND_TIMEOUT_SECONDS}
+    if CONFIG.DATABASE_SSL:
+        args["ssl"] = CONFIG.DATABASE_SSL
+    return {"connect_args": args}
+
+
+engine = create_async_engine(CONFIG.DATABASE_URL, **engine_kwargs, **_connect_args())
 async_session_maker = async_sessionmaker(engine, autoflush=False, expire_on_commit=False)
 
 

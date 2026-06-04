@@ -73,17 +73,14 @@ async def test_send_transcript_email_task_with_recording(db_session, test_user, 
         patch("src.taskiq.tasks.email.get_file_url") as mock_url,
     ):
         mock_send.return_value = True
-        mock_url.return_value = "/storage/alloya/recording.mp3?X-Amz-Signature=abc123"
+        mock_url.return_value = "https://s3.example.com/alloya/recording.mp3?X-Amz-Signature=abc123"
 
         result = await send_transcript_email_task(str(call.id), ["user@example.com"])
 
     assert result["status"] == "sent"
-    # Verify recording_url was converted to an absolute URL for the email.
+    # The presigned URL is already absolute — it's passed straight through to the email.
     call_kwargs = mock_send.call_args.kwargs
-    recording_url = call_kwargs["recording_url"]
-    assert recording_url.startswith("http"), f"Email recording URL must be absolute, got: {recording_url}"
-    assert "/storage/alloya/recording.mp3" in recording_url
-    assert "X-Amz-Signature=abc123" in recording_url
+    assert call_kwargs["recording_url"] == "https://s3.example.com/alloya/recording.mp3?X-Amz-Signature=abc123"
 
 
 async def test_send_transcript_email_task_exception(db_session, test_user, create_call):
@@ -130,37 +127,36 @@ async def test_send_invitation_email_task_success():
 
 
 @pytest.mark.parametrize(
-    "mock_return, mock_side_effect, expected_status, expected_message_fragment",
+    "mock_return, mock_side_effect, raises",
     [
-        (True, None, "sent", None),
-        (False, None, "failed", "Не удалось отправить email"),
-        (None, Exception("SMTP connection error"), "error", "SMTP connection error"),
+        (True, None, False),
+        (False, None, True),  # send returning False must raise so the retry middleware re-attempts
+        (None, RuntimeError("SMTP connection error"), True),
     ],
     ids=["success_minimal", "send_failure", "exception"],
 )
-async def test_send_invitation_email_task_outcomes(
-    mock_return, mock_side_effect, expected_status, expected_message_fragment
-):
+async def test_send_invitation_email_task_outcomes(mock_return, mock_side_effect, raises):
     with patch("src.taskiq.tasks.email.send_invitation_email") as mock_send:
         if mock_side_effect is not None:
             mock_send.side_effect = mock_side_effect
         else:
             mock_send.return_value = mock_return
 
-        result = await send_invitation_email_task(
-            to_email="user@example.com",
-            workspace_name="Test",
-            inviter_name="Admin",
-            role="member",
-            invite_code="ABC123",
-        )
-
-    assert result["status"] == expected_status
-    if expected_status == "sent":
-        # Verify the without-expiry branch still propagates expires_at=None.
-        assert mock_send.call_args.kwargs["expires_at"] is None
-    if expected_message_fragment is not None:
-        assert expected_message_fragment in result["message"]
+        kwargs = {
+            "to_email": "user@example.com",
+            "workspace_name": "Test",
+            "inviter_name": "Admin",
+            "role": "member",
+            "invite_code": "ABC123",
+        }
+        if raises:
+            with pytest.raises(RuntimeError):
+                await send_invitation_email_task(**kwargs)
+        else:
+            result = await send_invitation_email_task(**kwargs)
+            assert result["status"] == "sent"
+            # Verify the without-expiry branch still propagates expires_at=None.
+            assert mock_send.call_args.kwargs["expires_at"] is None
 
 
 async def test_send_daily_digest_task_no_calls(db_session, test_user):
@@ -229,65 +225,65 @@ async def test_send_daily_digest_task_exception(db_session, test_user, create_ca
 
 
 @pytest.mark.parametrize(
-    "return_value,side_effect,expected_status,expected_message",
+    "return_value,side_effect,raises",
     [
-        (True, None, "sent", None),
-        (False, None, "failed", None),
-        (None, Exception("SMTP error"), "error", "SMTP error"),
+        (True, None, False),
+        (False, None, True),  # send failure must raise → retry middleware re-attempts
+        (None, RuntimeError("SMTP error"), True),
     ],
     ids=["success", "send_failure", "exception"],
 )
-async def test_send_password_reset_email_task(return_value, side_effect, expected_status, expected_message):
+async def test_send_password_reset_email_task(return_value, side_effect, raises):
     with patch("src.taskiq.tasks.email.send_password_reset_email", new_callable=AsyncMock) as mock_send:
         if side_effect:
             mock_send.side_effect = side_effect
         else:
             mock_send.return_value = return_value
 
-        result = await send_password_reset_email_task("user@example.com", "reset-token-123")
-
-    assert result["status"] == expected_status
-    if expected_message:
-        assert expected_message in result["message"]
+        if raises:
+            with pytest.raises(RuntimeError):
+                await send_password_reset_email_task("user@example.com", "reset-token-123")
+        else:
+            result = await send_password_reset_email_task("user@example.com", "reset-token-123")
+            assert result["status"] == "sent"
 
 
 @pytest.mark.parametrize(
-    "return_value,side_effect,expected_status,expected_message",
+    "return_value,side_effect,raises",
     [
-        (True, None, "sent", None),
-        (False, None, "failed", None),
-        (None, Exception("SMTP down"), "error", "SMTP down"),
+        (True, None, False),
+        (False, None, True),  # 152-ФЗ legal obligation: send failure must raise → retry
+        (None, RuntimeError("SMTP down"), True),
     ],
     ids=["success", "send_failure", "exception"],
 )
-async def test_send_erasure_confirmation_email_task(return_value, side_effect, expected_status, expected_message):
+async def test_send_erasure_confirmation_email_task(return_value, side_effect, raises):
     with patch("src.taskiq.tasks.email.send_erasure_confirmation_email", new_callable=AsyncMock) as mock_send:
         if side_effect:
             mock_send.side_effect = side_effect
         else:
             mock_send.return_value = return_value
 
-        result = await send_erasure_confirmation_email_task(
-            to_email="admin@example.com",
-            workspace_name="Ромашка",
-            phone_number="+79991234567",
-            requested_by="admin@example.com",
-            calls_deleted=12,
-            recordings_deleted=10,
-            campaigns_scrubbed=1,
-        )
-
-    assert result["status"] == expected_status
-    if expected_message:
-        assert expected_message in result["message"]
-
-    # Happy path + failed path both call the delivery function with full payload.
-    if side_effect is None:
-        mock_send.assert_awaited_once()
-        kwargs = mock_send.call_args.kwargs
-        assert kwargs["to_email"] == "admin@example.com"
-        assert kwargs["workspace_name"] == "Ромашка"
-        assert kwargs["phone_number"] == "+79991234567"
+        kwargs = {
+            "to_email": "admin@example.com",
+            "workspace_name": "Ромашка",
+            "phone_number": "+79991234567",
+            "requested_by": "admin@example.com",
+            "calls_deleted": 12,
+            "recordings_deleted": 10,
+            "campaigns_scrubbed": 1,
+        }
+        if raises:
+            with pytest.raises(RuntimeError):
+                await send_erasure_confirmation_email_task(**kwargs)
+        else:
+            result = await send_erasure_confirmation_email_task(**kwargs)
+            assert result["status"] == "sent"
+            mock_send.assert_awaited_once()
+            sent_kwargs = mock_send.call_args.kwargs
+            assert sent_kwargs["to_email"] == "admin@example.com"
+            assert sent_kwargs["workspace_name"] == "Ромашка"
+            assert sent_kwargs["phone_number"] == "+79991234567"
         assert kwargs["calls_deleted"] == 12
         assert kwargs["recordings_deleted"] == 10
         assert kwargs["campaigns_scrubbed"] == 1

@@ -11,7 +11,7 @@ from src.config import CONFIG
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.email import send_email
-from src.infrastructure.storage import get_file_url, make_absolute_url
+from src.infrastructure.storage import get_file_url
 from src.models.call import Call
 from src.models.workspace import Workspace
 from src.services.email import (
@@ -64,9 +64,7 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
     try:
         recording_url = None
         if recording_key:
-            relative_url = await get_file_url(recording_key, expires_in=int(timedelta(days=7).total_seconds()))
-            if relative_url:
-                recording_url = make_absolute_url(relative_url)
+            recording_url = await get_file_url(recording_key, expires_in=int(timedelta(days=7).total_seconds()))
 
         success = await send_transcript_email(
             to_emails=recipients,
@@ -94,7 +92,7 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
         return {"status": "error", "message": str(e)}
 
 
-@broker.task
+@broker.task(retry_on_error=True, max_retries=3)
 async def send_invitation_email_task(
     to_email: str,
     workspace_name: str,
@@ -104,35 +102,26 @@ async def send_invitation_email_task(
     expires_at_iso: str | None = None,
     max_uses: int | None = None,
 ) -> dict[str, Any]:
+    # Onboarding-critical: raise on failure so a transient outage retries (idempotent resend).
     logger.info(f"Sending invitation email for workspace {workspace_name}")
+    base_url = CONFIG.PUBLIC_BASE_URL
+    invite_url = f"{base_url}/join?invite={invite_code}"
+    expires_at = from_iso(expires_at_iso) if expires_at_iso else None
 
-    try:
-        base_url = CONFIG.PUBLIC_BASE_URL
-        invite_url = f"{base_url}/join?invite={invite_code}"
-
-        expires_at = from_iso(expires_at_iso) if expires_at_iso else None
-
-        success = await send_invitation_email(
-            to_email=to_email,
-            workspace_name=workspace_name,
-            inviter_name=inviter_name,
-            role=role,
-            invite_code=invite_code,
-            invite_url=invite_url,
-            expires_at=expires_at,
-            max_uses=max_uses,
-        )
-
-        if success:
-            logger.info(f"Invitation email sent for workspace {workspace_name}")
-            return {"status": "sent"}
-        else:
-            logger.warning(f"Failed to send invitation email for workspace {workspace_name}")
-            return {"status": "failed", "message": "Не удалось отправить email"}
-
-    except Exception as e:
-        logger.exception(f"Error sending invitation email for workspace {workspace_name}")
-        return {"status": "error", "message": str(e)}
+    success = await send_invitation_email(
+        to_email=to_email,
+        workspace_name=workspace_name,
+        inviter_name=inviter_name,
+        role=role,
+        invite_code=invite_code,
+        invite_url=invite_url,
+        expires_at=expires_at,
+        max_uses=max_uses,
+    )
+    if not success:
+        raise RuntimeError(f"Invitation email for workspace {workspace_name} failed — retrying")
+    logger.info(f"Invitation email sent for workspace {workspace_name}")
+    return {"status": "sent"}
 
 
 @broker.task
@@ -183,7 +172,7 @@ async def send_contact_form_notification_task(sender_name: str, sender_email: st
         return {"status": "error", "message": str(e)}
 
 
-@broker.task
+@broker.task(retry_on_error=True, max_retries=3)
 async def send_erasure_confirmation_email_task(
     to_email: str,
     workspace_name: str,
@@ -193,48 +182,35 @@ async def send_erasure_confirmation_email_task(
     recordings_deleted: int,
     campaigns_scrubbed: int = 0,
 ) -> dict[str, Any]:
-    # 152-ФЗ ст. 21 erasure confirmation — legal obligation, retry on SMTP failure.
-    try:
-        success = await send_erasure_confirmation_email(
-            to_email=to_email,
-            workspace_name=workspace_name,
-            phone_number=phone_number,
-            requested_by=requested_by,
-            calls_deleted=calls_deleted,
-            recordings_deleted=recordings_deleted,
-            campaigns_scrubbed=campaigns_scrubbed,
-        )
-        if success:
-            logger.info(f"Erasure confirmation email sent to {to_email}")
-            return {"status": "sent"}
-        logger.warning(f"Failed to send erasure confirmation email to {to_email}")
-        return {"status": "failed", "message": "Не удалось отправить email"}
-
-    except Exception as e:
-        logger.exception(f"Error sending erasure confirmation email to {to_email}")
-        return {"status": "error", "message": str(e)}
+    # 152-ФЗ ст. 21 erasure confirmation is a legal obligation — raise on failure so the
+    # retry middleware re-attempts a transient SMTP/provider outage (idempotent resend).
+    success = await send_erasure_confirmation_email(
+        to_email=to_email,
+        workspace_name=workspace_name,
+        phone_number=phone_number,
+        requested_by=requested_by,
+        calls_deleted=calls_deleted,
+        recordings_deleted=recordings_deleted,
+        campaigns_scrubbed=campaigns_scrubbed,
+    )
+    if not success:
+        raise RuntimeError(f"Erasure confirmation email to {to_email} failed — retrying")
+    logger.info(f"Erasure confirmation email sent to {to_email}")
+    return {"status": "sent"}
 
 
-@broker.task
+@broker.task(retry_on_error=True, max_retries=3)
 async def send_password_reset_email_task(to_email: str, reset_token: str) -> dict[str, Any]:
+    # Security-critical: raise on failure so a transient outage retries (the token TTL still bounds it).
     logger.info("Sending password reset email")
+    base_url = CONFIG.PUBLIC_BASE_URL
+    reset_url = f"{base_url}/password/reset?token={reset_token}"
 
-    try:
-        base_url = CONFIG.PUBLIC_BASE_URL
-        reset_url = f"{base_url}/password/reset?token={reset_token}"
-
-        success = await send_password_reset_email(to_email=to_email, reset_url=reset_url, expires_in_minutes=30)
-
-        if success:
-            logger.info("Password reset email sent")
-            return {"status": "sent"}
-        else:
-            logger.warning("Failed to send password reset email")
-            return {"status": "failed", "message": "Не удалось отправить email"}
-
-    except Exception as e:
-        logger.exception("Error sending password reset email")
-        return {"status": "error", "message": str(e)}
+    success = await send_password_reset_email(to_email=to_email, reset_url=reset_url, expires_in_minutes=30)
+    if not success:
+        raise RuntimeError("Password reset email failed — retrying")
+    logger.info("Password reset email sent")
+    return {"status": "sent"}
 
 
 @broker.task

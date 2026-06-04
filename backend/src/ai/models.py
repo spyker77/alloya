@@ -29,14 +29,6 @@ class ModelSpec:
         False  # frontend shows warning badge (new assistants reject it, existing keep working until migration)
     )
 
-    @property
-    def input_per_m(self) -> float:
-        return self.rates.get(Unit.INPUT_TEXT_TOKEN, 0.0) * PER_M
-
-    @property
-    def output_per_m(self) -> float:
-        return self.rates.get(Unit.OUTPUT_TEXT_TOKEN, 0.0) * PER_M
-
 
 MODEL_REGISTRY: dict[str, ModelSpec] = {
     "gpt-realtime-2": ModelSpec(

@@ -35,15 +35,8 @@ metadata:
     "helm.sh/hook-weight": "-5"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
-  # No retries — if alembic fails, surface the error loud. Manual
-  # intervention is the right response to a migration failure.
   backoffLimit: 0
-  # Kill the Job after 20 min even if still running — way longer than any
-  # sane migration, short enough that a stuck Job doesn't block a rollback.
   activeDeadlineSeconds: 1200
-  # Clean up the Job object 5 minutes after it succeeds. Failed Jobs are
-  # preserved by the ``hook-succeeded`` delete policy above (not by the TTL)
-  # so ``kubectl logs job/...`` still works for post-mortem.
   ttlSecondsAfterFinished: 300
   template:
     metadata:
@@ -56,6 +49,10 @@ spec:
         {{- include "alloya.podSecurityContext" . | nindent 8 }}
       serviceAccountName: {{ include "alloya.serviceAccountName" (dict "Release" .Release "Component" "backend") }}
       automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       initContainers:
         {{- if .Values.postgres.enabled }}
         - name: wait-for-postgres

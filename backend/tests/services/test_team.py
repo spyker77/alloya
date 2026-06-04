@@ -8,7 +8,12 @@ from src.models.assistant import Assistant
 from src.models.team import Team
 from src.schemas.team import TeamCreate, TeamUpdate
 from src.services.assistant import AssistantService
-from src.services.team import TeamService
+from src.services.team import TeamService, current_entry_id
+
+
+async def _is_entry(db_session, assistant_id) -> bool:
+    result = await db_session.execute(select(Assistant.is_team_entry).where(Assistant.id == assistant_id))
+    return result.scalar_one()
 
 
 async def test_create_team_with_members(db_session, test_user, create_assistant):
@@ -110,7 +115,7 @@ async def test_create_team_defaults_entry_to_a_member(db_session, test_user, cre
     team = await TeamService(db_session).create_team(
         TeamCreate(name="Studio", member_ids=[a1.id, a2.id]), test_user.workspace_id
     )
-    assert team.entry_assistant_id in {a1.id, a2.id}
+    assert current_entry_id(team.members) in {a1.id, a2.id}
 
 
 async def test_create_team_honors_explicit_entry(db_session, test_user, create_assistant):
@@ -119,7 +124,7 @@ async def test_create_team_honors_explicit_entry(db_session, test_user, create_a
     team = await TeamService(db_session).create_team(
         TeamCreate(name="Studio", member_ids=[a1.id, a2.id], entry_assistant_id=a2.id), test_user.workspace_id
     )
-    assert team.entry_assistant_id == a2.id
+    assert current_entry_id(team.members) == a2.id
 
 
 async def test_create_team_rejects_entry_outside_roster(db_session, test_user, create_assistant):
@@ -141,7 +146,37 @@ async def test_update_team_reassigns_entry_when_removed(db_session, test_user, c
     await service.update_team(team.id, TeamUpdate(entry_assistant_id=a1.id), test_user.workspace_id)
     # Drop the pinned entry from the roster → entry must move to the remaining member.
     updated = await service.update_team(team.id, TeamUpdate(member_ids=[a2.id]), test_user.workspace_id)
-    assert updated.entry_assistant_id == a2.id
+    assert current_entry_id(updated.members) == a2.id
+
+
+async def test_update_team_clears_flag_on_dropped_entry(db_session, test_user, create_assistant, create_team):
+    a1 = await create_assistant(name="A1")
+    a2 = await create_assistant(name="A2")
+    team = await create_team(member_ids=[a1.id, a2.id])
+    service = TeamService(db_session)
+    await service.update_team(team.id, TeamUpdate(entry_assistant_id=a1.id), test_user.workspace_id)
+
+    await service.update_team(team.id, TeamUpdate(member_ids=[a2.id]), test_user.workspace_id)
+    # The dropped entry is now teamless — its flag must be cleared, not left dangling.
+    assert await _is_entry(db_session, a1.id) is False
+    assert await _is_entry(db_session, a2.id) is True
+
+
+async def test_dropped_entry_can_join_team_with_existing_entry(db_session, test_user, create_assistant, create_team):
+    a1 = await create_assistant(name="A1")
+    b1 = await create_assistant(name="B1")
+    service = TeamService(db_session)
+    team_a = await create_team(member_ids=[a1.id])
+    team_b = await create_team(member_ids=[b1.id])
+    await service.update_team(team_a.id, TeamUpdate(entry_assistant_id=a1.id), test_user.workspace_id)
+    await service.update_team(team_b.id, TeamUpdate(entry_assistant_id=b1.id), test_user.workspace_id)
+
+    await service.update_team(team_a.id, TeamUpdate(member_ids=[]), test_user.workspace_id)
+    updated_b = await service.update_team(team_b.id, TeamUpdate(member_ids=[b1.id, a1.id]), test_user.workspace_id)
+
+    assert {m.id for m in updated_b.members} == {a1.id, b1.id}
+    assert current_entry_id(updated_b.members) == b1.id  # exactly one entry, unchanged
+    assert await _is_entry(db_session, a1.id) is False
 
 
 async def test_delete_team_keeps_member_assistants(db_session, test_user, create_assistant, create_team):
@@ -157,6 +192,17 @@ async def test_delete_team_keeps_member_assistants(db_session, test_user, create
 
 async def test_delete_team_not_found(db_session, test_user):
     assert await TeamService(db_session).delete_team(uuid4(), test_user.workspace_id) is False
+
+
+async def test_delete_team_clears_entry_flag(db_session, test_user, create_assistant, create_team):
+    member = await create_assistant(name="Survivor")
+    team = await create_team(member_ids=[member.id])
+    service = TeamService(db_session)
+    await service.update_team(team.id, TeamUpdate(entry_assistant_id=member.id), test_user.workspace_id)
+
+    await service.delete_team(team.id, test_user.workspace_id)
+    # The surviving assistant is now teamless and must not retain the entry flag.
+    assert await _is_entry(db_session, member.id) is False
 
 
 async def test_clone_team_deep_clones_members_and_remaps_entry(db_session, test_user, create_assistant):
@@ -183,14 +229,15 @@ async def test_clone_team_deep_clones_members_and_remaps_entry(db_session, test_
     assert len(clone_member_ids) == 2
     assert clone_member_ids.isdisjoint({a1.id, a2.id})
     # Entry maps to the *cloned* counterpart of the source entry, not the original.
-    assert clone.entry_assistant_id in clone_member_ids
-    entry_clone = next(m for m in clone.members if m.id == clone.entry_assistant_id)
+    clone_entry_id = current_entry_id(clone.members)
+    assert clone_entry_id in clone_member_ids
+    entry_clone = next(m for m in clone.members if m.id == clone_entry_id)
     assert entry_clone.name.startswith("Designer")
 
     # Source team and its members are untouched.
     source_reloaded = await service.get_team_by_id(source.id, test_user.workspace_id)
     assert {m.id for m in source_reloaded.members} == {a1.id, a2.id}
-    assert source_reloaded.entry_assistant_id == a2.id
+    assert current_entry_id(source_reloaded.members) == a2.id
 
 
 async def test_clone_team_not_found_returns_none(db_session, test_user):
@@ -201,7 +248,7 @@ async def test_clone_empty_team(db_session, test_user, create_team):
     source = await create_team(name="Empty")
     clone = await TeamService(db_session).clone_team(source.id, test_user.workspace_id)
     assert clone.members == []
-    assert clone.entry_assistant_id is None
+    assert current_entry_id(clone.members) is None
 
 
 async def test_check_name_exists(db_session, test_user, create_team):

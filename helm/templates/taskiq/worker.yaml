@@ -7,7 +7,9 @@ metadata:
     {{- include "alloya.labels" . | nindent 4 }}
     app.kubernetes.io/component: worker
 spec:
+  {{- if not .Values.autoscaling.worker.enabled }}
   replicas: {{ .Values.taskiq.worker.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ .Chart.Name }}
@@ -27,6 +29,13 @@ spec:
         {{- include "alloya.podSecurityContext" . | nindent 8 }}
       serviceAccountName: {{ include "alloya.serviceAccountName" (dict "Release" .Release "Component" "taskiq-worker") }}
       automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.topologySpread.enabled }}
+      {{- include "alloya.topologySpread" (dict "Release" .Release "Component" "worker") | nindent 6 }}
+      {{- end }}
       initContainers:
         {{- if .Values.postgres.enabled }}
         - name: wait-for-postgres

@@ -630,6 +630,27 @@ async def test_process_inbound_call_success(create_assistant, create_phone_numbe
     assert result.call.phone_number_id == phone.id
 
 
+async def test_process_inbound_call_is_idempotent_on_webhook_replay(
+    create_assistant,
+    create_phone_number,
+    test_user,
+    db_session,
+):
+    call_service = CallService(db_session)
+    assistant = await create_assistant()
+    await create_phone_number(phone_number="+14155550210", assistant_id=assistant.id)
+    await db_session.commit()
+
+    args = {"called_number": "+14155550210", "calling_number": "+19998887777", "call_sid": "CA_REPLAY_TEST"}
+    first = await call_service.process_inbound_call(**args)
+    second = await call_service.process_inbound_call(**args)
+
+    assert first.success and second.success
+    assert first.call.id == second.call.id
+    rows = (await db_session.execute(select(Call).where(Call.call_sid == "CA_REPLAY_TEST"))).scalars().all()
+    assert len(rows) == 1
+
+
 async def test_process_inbound_call_unknown_number(db_session):
     call_service = CallService(db_session)
     result = await call_service.process_inbound_call(

@@ -351,7 +351,10 @@ async def test_schedule_callback_creates_scheduled_call(call_tools_executor, db_
 
 
 async def test_schedule_callback_swaps_numbers_for_inbound_parent(
-    call_tools_executor, db_session, create_call, test_user
+    call_tools_executor,
+    db_session,
+    create_call,
+    test_user,
 ):
     # For inbound calls, the callback should dial back the original caller.
     parent_call = await create_call(

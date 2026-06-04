@@ -3,16 +3,24 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import update as sa_update
 
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
-from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.enums.telephony import (
+    CallSessionStatusEnum,
+    CallStatusEnum,
+    PhoneNumberSourceEnum,
+    PhoneNumberStatusEnum,
+)
 from src.models.assistant import assistant_knowledge_documents
+from src.models.call import Call
 from src.services.knowledge import KnowledgeService
 from src.services.numbers import SipTestResult, UnsupportedCountryError
 from src.taskiq.tasks.maintenance import (
     cleanup_stale_call_sessions_task,
     cleanup_stale_knowledge_documents_task,
     healthcheck_byoc_sip_trunks_task,
+    reap_stuck_processing_calls_task,
     reconcile_assistant_vector_stores_task,
     reconcile_telephony_costs_task,
 )
@@ -245,6 +253,71 @@ async def test_cleanup_stale_skips_processing_with_file_id(db_session, create_kn
     assert result["stale_docs_reaped"] == 0
     await db_session.refresh(doc)
     assert doc.status == KnowledgeDocumentStatusEnum.PROCESSING
+
+
+async def _age_call(db_session, call_id, minutes):
+    await db_session.execute(
+        sa_update(Call).where(Call.id == call_id).values(updated_at=utcnow() - timedelta(minutes=minutes))
+    )
+    await db_session.commit()
+
+
+async def test_reap_marks_abandoned_processing_call_as_error(db_session, create_call):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    await _age_call(db_session, call.id, 31)
+
+    result = await reap_stuck_processing_calls_task()
+
+    assert result["stuck_calls_reaped"] == 1
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.ERROR
+    assert call.error and "PROCESSING" in call.error
+    assert call.ended_at is not None
+
+
+async def test_reap_skips_recent_processing_call(db_session, create_call):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+
+    result = await reap_stuck_processing_calls_task()
+
+    assert result["stuck_calls_reaped"] == 0
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.PROCESSING
+
+
+async def test_reap_never_touches_a_live_call_with_active_session(
+    db_session,
+    create_call,
+    create_phone_number,
+    create_call_session,
+):
+    phone = await create_phone_number(phone_number="+74950000001")
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    await create_call_session(
+        call_id=call.id,
+        phone_number_id=phone.id,
+        workspace_id=call.workspace_id,
+        status=CallSessionStatusEnum.ACTIVE,
+    )
+    await db_session.commit()
+    await _age_call(db_session, call.id, 120)
+
+    result = await reap_stuck_processing_calls_task()
+
+    assert result["stuck_calls_reaped"] == 0
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.PROCESSING
+
+
+async def test_reap_ignores_terminal_calls(db_session, create_call):
+    call = await create_call(status=CallStatusEnum.COMPLETED)
+    await _age_call(db_session, call.id, 120)
+
+    result = await reap_stuck_processing_calls_task()
+
+    assert result["stuck_calls_reaped"] == 0
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
 
 
 async def test_reconcile_attaches_missing_files_when_link_errored_earlier(

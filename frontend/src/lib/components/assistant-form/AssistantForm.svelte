@@ -243,15 +243,6 @@
 		toolsJsonError = result.error;
 	}
 
-	export function isToolsJsonValid(): boolean {
-		const result = validateToolsJson(toolsJson, {
-			mustBeArray: m.assistants_form_toolsjsonmustbearray(),
-			invalid: m.assistants_form_toolsjsoninvalid()
-		});
-		toolsJsonError = result.error;
-		return result.valid;
-	}
-
 	export async function validate(): Promise<boolean> {
 		nameError = name.trim() ? '' : m.assistants_form_namerequired();
 		firstMessageError = sendFirstMessage && !firstMessage.trim() ? m.assistants_form_firstmessagerequired() : '';

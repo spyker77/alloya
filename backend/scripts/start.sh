@@ -2,7 +2,7 @@
 set -e
 
 echo "Waiting for database to be ready..."
-./scripts/wait-for-it.sh ${DATABASE_HOST:-db}:${DATABASE_PORT:-3306} -s -t 60 --strict -- echo "Database is ready"
+./scripts/wait-for-it.sh ${DATABASE_HOST:-db}:${DATABASE_PORT:-5432} -s -t 60 --strict -- echo "Database is ready"
 
 echo "Running database migrations..."
 alembic upgrade head

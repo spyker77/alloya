@@ -39,10 +39,11 @@ from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
 from src.infrastructure.numbers.factory import close_voximplant_http_client
 from src.infrastructure.redis import close_redis_pool
+from src.infrastructure.sentry import init_sentry
 from src.infrastructure.storage import init_storage
 from src.infrastructure.twilio import close_twilio_client
 from src.logging_config import setup_logging
-from src.middleware import RequestIDMiddleware, setup_exception_handlers
+from src.middleware import setup_exception_handlers
 from src.services.demo import ensure_demo_assistant
 from src.services.live import LiveConnectionManager
 from src.services.plan_catalog import reconcile_plan_catalog
@@ -57,6 +58,8 @@ shutdown_event = asyncio.Event()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    init_sentry()
+
     if not broker.is_worker_process:
         await broker.startup()
 
@@ -108,7 +111,7 @@ app = FastAPI(
         "Аутентификация — по API-ключу в заголовке `X-API-Key` или по JWT в "
         "`Authorization: Bearer <token>`."
     ),
-    version="1.0.0",
+    version=CONFIG.APP_VERSION,
     swagger_ui_parameters={"defaultModelsExpandDepth": -1},
     debug=CONFIG.DEBUG,
     lifespan=lifespan,
@@ -120,11 +123,8 @@ app.add_middleware(
     allow_origins=CONFIG.ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-    expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Window"],
+    allow_headers=["Authorization", "Content-Type"],
 )
-
-app.add_middleware(RequestIDMiddleware)
 
 setup_exception_handlers(app)
 

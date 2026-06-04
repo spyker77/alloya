@@ -19,6 +19,7 @@ from src.schemas.team import (
     TeamUpdate,
 )
 from src.schemas.team_template import TEAM_TEMPLATES, TeamTemplate
+from src.services.team import current_entry_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/teams", tags=["teams"])
@@ -32,12 +33,18 @@ async def _sign_avatar(member) -> str | None:
 async def _build_response(team: Team) -> TeamResponse:
     members = list(team.members)
     urls = await asyncio.gather(*(_sign_avatar(m) for m in members))
-    response = TeamResponse.model_validate(team)
-    response.members = [
-        TeamMemberRef(id=m.id, name=m.name, description=m.description, voice=m.voice, avatar_url=url)
-        for m, url in zip(members, urls, strict=True)
-    ]
-    return response
+    return TeamResponse(
+        id=team.id,
+        name=team.name,
+        description=team.description,
+        entry_assistant_id=current_entry_id(members),
+        members=[
+            TeamMemberRef(id=m.id, name=m.name, description=m.description, voice=m.voice, avatar_url=url)
+            for m, url in zip(members, urls, strict=True)
+        ],
+        created_at=team.created_at,
+        updated_at=team.updated_at,
+    )
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

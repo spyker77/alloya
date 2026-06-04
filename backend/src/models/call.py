@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
@@ -19,6 +19,7 @@ from src.models._base import AbstractBase
 
 class Call(AbstractBase):
     __tablename__ = "calls"
+    __table_args__ = (Index("uq_calls_call_sid", "call_sid", unique=True, postgresql_where="call_sid IS NOT NULL"),)
 
     direction: Mapped[CallDirectionEnum] = mapped_column(
         Enum(CallDirectionEnum, native_enum=False, length=64),
