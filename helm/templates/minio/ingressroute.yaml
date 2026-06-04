@@ -1,0 +1,20 @@
+{{- if and .Values.minio.enabled .Values.minio.publicHost }}
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ .Release.Name }}-minio
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: storage
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`{{ .Values.minio.publicHost }}`)
+      kind: Rule
+      services:
+        - name: {{ .Release.Name }}-minio
+          port: {{ .Values.minio.apiPort }}
+          passHostHeader: true
+{{- end }}

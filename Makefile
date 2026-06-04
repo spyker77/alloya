@@ -151,7 +151,7 @@ helm_args_local = \
 	--set backend.image.tag=$(local_sha) \
 	--set frontend.image.repository=alloya-frontend \
 	--set frontend.image.tag=$(local_sha) \
-	--set config.environment=local \
+	--set config.environment=dev \
 	--set config.debug=true \
 	--set config.emailEnabled=false \
 	--set config.domain=alloya.local \
@@ -162,6 +162,7 @@ helm_args_local = \
 	--set postgres.enabled=true \
 	--set valkey.enabled=true \
 	--set minio.enabled=true \
+	--set minio.publicHost=storage.alloya.local \
 	--set secrets.postgresUser=alloya \
 	--set secrets.postgresPassword=alloya-local-password \
 	--set secrets.postgresDb=alloya \
@@ -183,7 +184,7 @@ k8s-prereqs:  ## Install Traefik (one-time per dev machine)
 		-n traefik-system --create-namespace --wait --timeout 2m
 	@echo ""
 	@echo "Add to /etc/hosts (one time):"
-	@echo "    127.0.0.1 alloya.local"
+	@echo "    127.0.0.1 alloya.local storage.alloya.local"
 
 k8s-build:  ## Build local backend + frontend images for k8s
 	docker build -t alloya-backend:$(local_sha) ./backend

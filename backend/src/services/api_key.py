@@ -7,6 +7,7 @@ from uuid import UUID
 import orjson
 from fastapi import Depends
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,7 +81,12 @@ class APIKeyService:
         key_hash = self.hash_key(plain_key)
         cache_key = f"{API_KEY_CACHE_PREFIX}{key_hash}"
 
-        cached_data = await self.redis.get(cache_key)
+        try:
+            cached_data = await self.redis.get(cache_key)
+        except RedisError:
+            logger.warning("API-key cache read failed — falling back to DB")
+            cached_data = None
+
         if cached_data:
             data = orjson.loads(cached_data)
             result = await self.db.execute(select(APIKey).where(APIKey.id == UUID(data["id"]), APIKey.is_active))
@@ -101,11 +107,15 @@ class APIKeyService:
             logger.info(f"API key {api_key.id} expired and deactivated")
             return None
 
-        await self.redis.setex(
-            cache_key,
-            API_KEY_CACHE_TTL,
-            orjson.dumps({"id": str(api_key.id), "workspace_id": str(api_key.workspace_id)}),
-        )
+        try:
+            await self.redis.setex(
+                cache_key,
+                API_KEY_CACHE_TTL,
+                orjson.dumps({"id": str(api_key.id), "workspace_id": str(api_key.workspace_id)}),
+            )
+        except RedisError:
+            logger.warning("API-key cache write failed — best-effort, skipping")
+
         await self._update_last_used(api_key.id)
 
         return api_key

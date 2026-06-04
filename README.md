@@ -88,10 +88,30 @@ This endpoint handles incoming calls. The phone number must be registered in the
 
 ## Production Deployment
 
-- **Single-server (current)** — Docker Compose + Caddy on a VPS. See `deploy/README.md`.
-- **Kubernetes (planned)** — Helm chart in `helm/`, secrets via SOPS + age.
-  See `helm/README.md` for the first-time setup, daily workflow, and
-  GitHub Actions / SourceCraft deploy notes.
+One image, built once from `main`, serves two targets:
+
+- **Single-server (current prod)** — Docker Compose + Caddy on a VPS, via `deploy/deploy.sh`. See [`deploy/README.md`](./deploy/README.md).
+- **Kubernetes (target)** — Helm chart in `helm/`; secrets via GitHub Actions Secrets (CI) or a gitignored local file (manual). See [`helm/README.md`](./helm/README.md) for setup, the deploy workflow, and CI notes.
+
+**Versioning** — releases are semantic-version git tags (`vX.Y.Z`); the tag is both the release identity and the deployed image tag, and CI's build+deploy jobs are gated on it (`refs/tags/v*`). The single-server path deploys `:latest` from `main` today, so still tag releases for traceability.
+
+**Cut a release**
+
+1. Land the changes on `main` — CI runs lint + tests on every push/PR (see [`CONTRIBUTING.md`](./CONTRIBUTING.md)).
+2. Tag and push (this is the release trigger):
+
+   ```bash
+   git checkout main && git pull
+   git tag v1.2.3 && git push origin v1.2.3
+   ```
+
+3. Ship: **single-server** → run `deploy/deploy.sh` (build → push → pull on the VPS → health-check); **Kubernetes** → the tag drives the CI build+deploy (active, gated on `refs/tags/v*`) once the cluster + `prod` Environment secrets are set up (see `helm/README.md`).
+
+**Roll back**
+
+- **Single-server** → redeploy the previous image/commit (`deploy/README.md`).
+- **Kubernetes** → `helm rollback` — `helm/README.md` has the commands and how to find the last-good version.
+- **Across a DB migration**, roll *forward* with a fix instead: an image that predates an `alembic upgrade` runs old code against the new schema. Only roll back past a migration if you also revert it.
 
 ## Development
 
@@ -379,7 +399,7 @@ Anywhere else, push the literal behind a CONFIG/identity read.
 - **Same Docker image** built once from `main`, deployed to N regional clusters
 - **Per-region Helm values** (`values-prod.yaml` today is RU; future
   `values-by.yaml` / `values-kz.yaml` swap the env + secrets + ingress host
-  + image tag — no chart-template changes)
+  - image tag — no chart-template changes)
 - **Per-region Postgres** (separate instance per cluster, satisfies data
   residency; Alembic migrations apply uniformly)
 - **Per-region observability** — logs/traces stay in-country (operational,

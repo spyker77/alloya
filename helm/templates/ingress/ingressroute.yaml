@@ -1,11 +1,24 @@
 {{- if .Values.traefik.ingressRoute.enabled }}
-# Traefik IngressRoute (CRD). Requires Traefik installed in the cluster
-# with certResolver ``{{ .Values.traefik.ingressRoute.tls.certResolver }}``
-# configured for Let's Encrypt.
-#
-# Split entry points: API/WebSocket traffic → backend; everything else →
-# frontend. WebSocket upgrades are handled natively by Traefik; we only need
-# extended idle timeouts on the router for long voice calls.
+{{- $host := required "traefik.ingressRoute.host required" .Values.traefik.ingressRoute.host }}
+{{- $backend := printf "%s-backend" .Release.Name }}
+{{- $frontend := printf "%s-frontend" .Release.Name }}
+{{- $bport := .Values.backend.servicePort }}
+{{- $fport := .Values.frontend.servicePort }}
+{{- $sec := printf "%s-security-headers" .Release.Name }}
+{{/* Single source of truth — add a zone here and both its route and middleware appear. average=events, period=window (Caddy parity). */}}
+{{- $zones := list
+    (dict "name" "auth-login"     "path" "/api/auth/login"     "match" "Path"       "average" 60   "period" "1m"  "burst" 30)
+    (dict "name" "auth-register"  "path" "/api/auth/register"  "match" "Path"       "average" 30   "period" "1h"  "burst" 10)
+    (dict "name" "auth-password"  "path" "/api/auth/password"  "match" "PathPrefix" "average" 10   "period" "15m" "burst" 5)
+    (dict "name" "calls-dial"     "path" "/api/calls/dial"     "match" "Path"       "average" 300  "period" "1m"  "burst" 100)
+    (dict "name" "calls-demo"     "path" "/api/calls/demo"     "match" "Path"       "average" 5    "period" "1m"  "burst" 5)
+    (dict "name" "knowledge-sync" "path" "/api/knowledge/sync" "match" "Path"       "average" 1    "period" "1m"  "burst" 1)
+    (dict "name" "contact"        "path" "/api/contact"        "match" "Path"       "average" 10   "period" "1h"  "burst" 5)
+}}
+{{- $extra := list
+    (dict "name" "api"      "average" 3000 "period" "1m" "burst" 1000)
+    (dict "name" "frontend" "average" 3000 "period" "1m" "burst" 1000)
+}}
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -17,34 +30,136 @@ spec:
   entryPoints:
     - websecure
   routes:
-    - match: Host(`{{ required "traefik.ingressRoute.host required" .Values.traefik.ingressRoute.host }}`) && (PathPrefix(`/api`) || PathPrefix(`/ws`) || PathPrefix(`/health`))
+    # Unmetered: health probes, provider webhooks, realtime voice WebSocket.
+    - match: Host(`{{ $host }}`) && (PathPrefix(`/health`) || PathPrefix(`/api/webhook`) || PathPrefix(`/ws`))
       kind: Rule
+      priority: 100
       middlewares:
-        - name: {{ .Release.Name }}-ratelimit
+        - name: {{ $sec }}
       services:
-        - name: {{ .Release.Name }}-backend
-          port: {{ .Values.backend.servicePort }}
-    - match: Host(`{{ .Values.traefik.ingressRoute.host }}`)
+        - name: {{ $backend }}
+          port: {{ $bport }}
+    - match: Host(`{{ $host }}`) && (PathPrefix(`/docs`) || PathPrefix(`/redoc`) || Path(`/openapi.json`))
       kind: Rule
+      priority: 100
+      middlewares:
+        - name: {{ .Release.Name }}-security-headers-docs
       services:
-        - name: {{ .Release.Name }}-frontend
-          port: {{ .Values.frontend.servicePort }}
+        - name: {{ $backend }}
+          port: {{ $bport }}
+    {{- range $zones }}
+    - match: Host(`{{ $host }}`) && {{ .match }}(`{{ .path }}`)
+      kind: Rule
+      priority: 100
+      middlewares:
+        - name: {{ $sec }}
+        - name: {{ $.Release.Name }}-rl-{{ .name }}
+      services:
+        - name: {{ $backend }}
+          port: {{ $bport }}
+    {{- end }}
+    - match: Host(`{{ $host }}`) && PathPrefix(`/api`)
+      kind: Rule
+      priority: 50
+      middlewares:
+        - name: {{ $sec }}
+        - name: {{ .Release.Name }}-rl-api
+      services:
+        - name: {{ $backend }}
+          port: {{ $bport }}
+    - match: Host(`{{ $host }}`)
+      kind: Rule
+      priority: 10
+      middlewares:
+        - name: {{ $sec }}
+        - name: {{ .Release.Name }}-rl-frontend
+      services:
+        - name: {{ $frontend }}
+          port: {{ $fport }}
+    {{- if .Values.traefik.ingressRoute.wwwRedirect }}
+    - match: Host(`www.{{ $host }}`)
+      kind: Rule
+      priority: 100
+      middlewares:
+        - name: {{ $sec }}
+        - name: {{ .Release.Name }}-www-redirect
+      services:
+        - name: {{ $frontend }}
+          port: {{ $fport }}
+    {{- end }}
   {{- if .Values.traefik.ingressRoute.tls.enabled }}
   tls:
-    certResolver: {{ .Values.traefik.ingressRoute.tls.certResolver }}
+    secretName: {{ include "alloya.tlsSecretName" . }}
   {{- end }}
 ---
-# Rate-limit middleware — same budget Caddy enforces in compose.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
-  name: {{ .Release.Name }}-ratelimit
+  name: {{ $sec }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "alloya.labels" . | nindent 4 }}
 spec:
+  headers:
+    frameDeny: true
+    contentTypeNosniff: true
+    referrerPolicy: strict-origin-when-cross-origin
+    permissionsPolicy: camera=(), microphone=(self), geolocation=(), payment=()
+    contentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline' https://mc.yandex.ru; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self' wss: https:; media-src 'self' https: blob:; worker-src 'self' blob:; frame-ancestors 'none'"
+    {{- if .Values.traefik.ingressRoute.tls.enabled }}
+    stsSeconds: 63072000
+    stsIncludeSubdomains: true
+    stsPreload: true
+    {{- end }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ .Release.Name }}-security-headers-docs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+spec:
+  headers:
+    frameDeny: true
+    contentTypeNosniff: true
+    referrerPolicy: strict-origin-when-cross-origin
+    permissionsPolicy: camera=(), microphone=(), geolocation=(), payment=()
+    contentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline' cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' cdn.jsdelivr.net; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self' wss: https:; worker-src 'self' blob:; frame-ancestors 'none'"
+    {{- if .Values.traefik.ingressRoute.tls.enabled }}
+    stsSeconds: 63072000
+    stsIncludeSubdomains: true
+    stsPreload: true
+    {{- end }}
+{{- range concat $zones $extra }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $.Release.Name }}-rl-{{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" $ | nindent 4 }}
+spec:
   rateLimit:
-    average: 100
-    burst: 200
-    period: 1m
+    average: {{ .average }}
+    period: {{ .period | quote }}
+    burst: {{ .burst }}
+{{- end }}
+{{- if .Values.traefik.ingressRoute.wwwRedirect }}
+---
+# Canonical-host redirect: www.<host> → <host> (cert covers both SANs).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ .Release.Name }}-www-redirect
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+spec:
+  redirectRegex:
+    regex: "^https://www\\.(.+)"
+    replacement: "https://${1}"
+    permanent: true
+{{- end }}
 {{- end }}

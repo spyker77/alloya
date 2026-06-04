@@ -48,8 +48,3 @@ class ToolExecutionRequest(BaseModel):
     tool_name: str = Field(..., description="Name of the tool being executed")
     arguments: dict[str, Any] = Field(default_factory=dict, description="Arguments passed to the tool")
     timestamp: str = Field(..., description="ISO 8601 timestamp of the tool call")
-
-
-class ToolExecutionResponse(BaseModel):
-    result: str | dict[str, Any] = Field(..., description="The result to return to the AI")
-    error: str | None = Field(None, description="Error message if execution failed")

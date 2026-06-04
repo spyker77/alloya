@@ -3,6 +3,8 @@ import logging
 import random
 import time
 
+from redis.exceptions import RedisError
+
 from src.ai.models import MODEL_REGISTRY
 from src.enums.telephony import TelephonyProviderEnum
 from src.infrastructure.redis import redis_context
@@ -58,19 +60,23 @@ class RateLimiter:
         tokens_key = f"{key}:tokens"
         last_update_key = f"{key}:last_update"
 
-        async with redis_context() as redis:
-            now = time.time()
-            result = await redis.eval(
-                TOKEN_BUCKET_SCRIPT,
-                number_of_keys,
-                tokens_key,
-                last_update_key,
-                rate,
-                capacity,
-                now,
-                BUCKET_TTL_SECONDS,
-            )
-            return (bool(result[0]), float(result[1]))
+        try:
+            async with redis_context() as redis:
+                now = time.time()
+                result = await redis.eval(
+                    TOKEN_BUCKET_SCRIPT,
+                    number_of_keys,
+                    tokens_key,
+                    last_update_key,
+                    rate,
+                    capacity,
+                    now,
+                    BUCKET_TTL_SECONDS,
+                )
+                return (bool(result[0]), float(result[1]))
+        except RedisError:
+            logger.warning(f"Rate limiter Redis error on '{key}' — failing open (allowing)")
+            return (True, 0.0)
 
     @staticmethod
     async def wait_for_token(key: str, rate: float, capacity: int, timeout: float = 30.0) -> None:

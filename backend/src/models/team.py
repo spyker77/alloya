@@ -12,9 +12,6 @@ class Team(AbstractBase):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    entry_assistant_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("assistants.id", ondelete="SET NULL"), nullable=True
-    )
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         nullable=False,
@@ -25,7 +22,6 @@ class Team(AbstractBase):
     members: Mapped[list["Assistant"]] = relationship(
         "Assistant",
         back_populates="team",
-        foreign_keys="Assistant.team_id",
         lazy="raise",
         passive_deletes=True,
     )

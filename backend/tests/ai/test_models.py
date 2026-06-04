@@ -36,13 +36,7 @@ def test_registry_chat_models_have_positive_input_price():
     chat = {mid: s for mid, s in MODEL_REGISTRY.items() if not s.voices}
     assert len(chat) >= 1, "No chat/embedding models found"
     for mid, spec in chat.items():
-        assert spec.input_per_m > 0, f"{mid} has zero input_per_m"
-
-
-def test_input_output_per_m_props_derive_from_rates():
-    spec = MODEL_REGISTRY["gpt-5.4"]
-    assert spec.input_per_m == pytest.approx(2.50)
-    assert spec.output_per_m == pytest.approx(15.0)
+        assert spec.rates.get(Unit.INPUT_TEXT_TOKEN, 0) > 0, f"{mid} has zero input price"
 
 
 def test_price_usage_sums_line_items():

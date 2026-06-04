@@ -61,12 +61,46 @@ seccompProfile:
 {{- end -}}
 
 {{/*
+TLS Secret name for the IngressRoute — the cert-manager ``Certificate`` writes
+the issued cert here and the IngressRoute reads it. Both must agree, so derive
+it in one place. Overridable via ``traefik.ingressRoute.tls.secretName``.
+*/}}
+{{- define "alloya.tlsSecretName" -}}
+{{- .Values.traefik.ingressRoute.tls.secretName | default (printf "%s-tls" .Release.Name) -}}
+{{- end -}}
+
+{{/*
 Service-account name for a workload — ``{release}-{component}``. Used by
 the Deployment/StatefulSet spec and by the matching ServiceAccount object.
 Keeps names consistent across both.
 */}}
 {{- define "alloya.serviceAccountName" -}}
 {{- printf "%s-%s" .Release.Name .Component -}}
+{{- end -}}
+
+{{/*
+Soft topology spread for a component — across nodes, then zones. ScheduleAnyway
+so it never blocks scheduling on a small or single-zone cluster (Timeweb today).
+Usage: {{ include "alloya.topologySpread" (dict "Release" .Release "Component" "backend") | nindent 6 }}
+*/}}
+{{- define "alloya.topologySpread" -}}
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: alloya
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: {{ .Component }}
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: alloya
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: {{ .Component }}
 {{- end -}}
 
 {{/*

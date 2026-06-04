@@ -203,29 +203,6 @@ export function faqItems(keys: readonly FaqKey[]) {
 	});
 }
 
-const LIFECYCLE_STEP = {
-	configure: {
-		title: m.website_lifecycle_configure_title,
-		description: m.website_lifecycle_configure_description
-	},
-	deploy: {
-		title: m.website_lifecycle_deploy_title,
-		description: m.website_lifecycle_deploy_description
-	},
-	monitor: {
-		title: m.website_lifecycle_monitor_title,
-		description: m.website_lifecycle_monitor_description
-	},
-	optimize: {
-		title: m.website_lifecycle_optimize_title,
-		description: m.website_lifecycle_optimize_description
-	}
-} as const;
-
-export function lifecycleStepMessages(key: string) {
-	return LIFECYCLE_STEP[key as keyof typeof LIFECYCLE_STEP];
-}
-
 const PRIVACY_SECTION = {
 	aitransparency: {
 		title: m.website_legal_privacy_aitransparency_title,

@@ -1,22 +1,16 @@
-# Chart-wide defaults. All secrets live in secrets-{env}.yaml (plain for
-# local, SOPS-encrypted for dev/prod). Infra services toggle via
-# ``{service}.enabled`` — set true to run them in-cluster (local, small
-# self-hosted) or false to point at managed services (cloud providers).
-
-# -------------------------------------------------------------------------
-# Shared images — tiny tools used by init containers across workloads.
-# -------------------------------------------------------------------------
+# Chart-wide defaults (non-secret). Real secrets are never committed — they come
+# from GitHub Actions Secrets (CI) or a gitignored secrets-prod.yaml (manual);
+# see secrets-prod.example.yaml. Infra services toggle via ``{service}.enabled``
+# — true to run in-cluster (local/self-hosted) or false to point at managed.
 
 images:
-  # Wait-for-deps init containers use ``sh`` + ``nc`` from busybox. Pinned
-  # to an exact patch (not ``:latest``, not a floating minor) so every
-  # deploy lands on a byte-identical image. Bump deliberately; known CVEs
-  # in the busybox AWK applet don't apply to our ``nc``-only usage.
-  initHelper: busybox:1.37.0
+  initHelper: busybox:1.38.0
 
-# -------------------------------------------------------------------------
-# App workloads
-# -------------------------------------------------------------------------
+# Pull secrets for private app images (e.g. private GHCR). Empty for local
+# (images are side-loaded). Set in values-prod.yaml + create the secret:
+#   kubectl -n <ns> create secret docker-registry ghcr --docker-server=ghcr.io \
+#     --docker-username=<gh-user> --docker-password=<PAT with read:packages>
+imagePullSecrets: []
 
 backend:
   replicaCount: 1
@@ -70,14 +64,8 @@ taskiq:
       requests:
         cpu: "100m"
         memory: "256Mi"
-      # Taskiq scheduler imports the full backend (all task modules) at
-      # startup — 256Mi is too tight on cold start, bumping to 512Mi.
       limits:
         memory: "512Mi"
-
-# -------------------------------------------------------------------------
-# Autoscaling + disruption budgets
-# -------------------------------------------------------------------------
 
 autoscaling:
   backend:
@@ -96,24 +84,34 @@ autoscaling:
     maxReplicas: 5
     targetCPUUtilizationPercentage: 70
 
-# -------------------------------------------------------------------------
-# Ingress (Traefik) — single routing layer for both cloud and local. Local
-# uses the same Traefik install (via ``make k8s-prereqs``) with TLS disabled
-# and a hosts-file entry for ``alloya.local`` — same templates, no NodePort
-# branching.
-# -------------------------------------------------------------------------
+disruptionBudget:
+  enabled: false
+  backend:
+    minAvailable: 50%
+  worker:
+    minAvailable: 1
+  frontend:
+    minAvailable: 1
+
+topologySpread:
+  enabled: false
 
 traefik:
   ingressRoute:
     enabled: false
     host: ""
+    # Redirect www.<host> → <host> (cert covers both). Off for local/bare hosts.
+    wwwRedirect: false
     tls:
       enabled: false
-      certResolver: letsencrypt
+      # cert-manager-issued Secret. Empty → "<release>-tls" (see _helpers.tpl).
+      secretName: ""
 
-# -------------------------------------------------------------------------
-# Non-secret backend config
-# -------------------------------------------------------------------------
+# TLS via cert-manager (must be installed cluster-wide — see helm/README.md "Cluster prerequisites").
+# When enabled, a Certificate is created and the IngressRoute reads its Secret.
+certManager:
+  enabled: false
+  clusterIssuer: letsencrypt-prod
 
 config:
   environment: ""
@@ -121,17 +119,24 @@ config:
   emailEnabled: true
   domain: ""
   allowedOrigins: '[]'
+  # asyncpg TLS mode for MANAGED Postgres ("require"/"verify-full"). Ignored when
+  # postgres.enabled=true (in-cluster has no TLS). Set "require" in values-prod.yaml.
+  databaseSsl: ""
   # Bump when rotating Fernet keys in secrets.
   integrationEncryptionCurrentVersion: 1
-  # Provider COGS is priced in USD then stored as canonical RUB. Volatile —
-  # override per cluster and refresh periodically; stored per cost_event so
-  # historicals stay exact.
   usdToRub: "77.0"
-
-# -------------------------------------------------------------------------
-# Infra — each toggles via ``.enabled``. On for self-contained clusters,
-# off when pointing at managed services.
-# -------------------------------------------------------------------------
+  primaryWireProvider: "tochka_business"
+  region: "RU"
+  publicBaseUrl: "https://alloya.ru"
+  defaultCurrency: "RUB"
+  emailDomain: "alloya.ru"
+  brandNameRu: "аллоя"
+  brandNameLatin: "alloya"
+  legalEntityName: "аллоя"
+  legalEntityNameLatin: "Alloya"
+  legalEntityInn: ""
+  legalEntityOgrnip: ""
+  yandexMetrikaId: ""
 
 postgres:
   enabled: false
@@ -166,6 +171,7 @@ minio:
   replicaCount: 1
   apiPort: 9000
   consolePort: 9001
+  publicHost: ""
   persistence:
     enabled: true
     size: 5Gi
@@ -179,13 +185,16 @@ minio:
     limits:
       memory: "512Mi"
 
-# -------------------------------------------------------------------------
-# Secrets placeholders — real values come from secrets-{env}.yaml.
-# -------------------------------------------------------------------------
-
 secrets:
   yandexApiKey: ""
   yandexFolderId: ""
+
+  twilioAccountSid: ""
+  twilioAuthSid: ""
+  twilioAuthToken: ""
+  twilioTestCallPhoneNumber: ""
+  voximplantRegulationAddressId: ""
+  voximplantWebhookSecret: ""
   voximplantAccountId: ""
   voximplantApiKeyId: ""
   voximplantRuleId: ""
@@ -193,8 +202,6 @@ secrets:
   databaseUrl: ""
   databaseHost: ""
   databasePort: "5432"
-  # Postgres container credentials — kept here so the in-cluster
-  # StatefulSet and DATABASE_URL stay in sync.
   postgresUser: ""
   postgresPassword: ""
   postgresDb: ""
@@ -216,8 +223,12 @@ secrets:
   bepaidShopId: ""
   bepaidSecretKey: ""
 
+  sentryDsn: ""
   unioneApiKey: ""
   yclientsPartnerToken: ""
+  yclientsApiKey: ""
+  yclientsUserToken: ""
+  dadataApiKey: ""
 
   telegramBotToken: ""
   telegramBotUsername: ""
@@ -225,3 +236,13 @@ secrets:
   maxBotToken: ""
   maxBotUsername: ""
   maxWebhookSecret: ""
+
+  tochkaBusinessApiToken: ""
+  tochkaBusinessAccountNumber: ""
+  tochkaBusinessBic: ""
+  tochkaBusinessCustomerCode: ""
+  tochkaBusinessMerchantId: ""
+  tbankBusinessApiToken: ""
+  tbankBusinessAccountNumber: ""
+  tbankBusinessWebhookUser: ""
+  tbankBusinessWebhookPassword: ""

@@ -1,0 +1,21 @@
+{{- if .Values.disruptionBudget.enabled }}
+{{- range $c := list "backend" "worker" "frontend" }}
+{{- $cfg := index $.Values.disruptionBudget $c }}
+{{- /* worker's component label is "worker"; its pods carry component=worker (see taskiq/worker.yaml) */ -}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $.Release.Name }}-{{ $c }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $c }}
+spec:
+  minAvailable: {{ $cfg.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "alloya.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $c }}
+{{- end }}
+{{- end }}

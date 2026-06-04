@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Request, Response, status
 
+from src.config import CONFIG
 from src.dependencies import HealthSvc
 from src.enums.common import HealthStatusEnum
 from src.schemas.health import HealthResponse
@@ -9,7 +10,7 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health/live")
 async def liveness_check() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "version": CONFIG.APP_VERSION}
 
 
 @router.get("/health")

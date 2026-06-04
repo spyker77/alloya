@@ -602,9 +602,9 @@
 	// --- Audio ↔ Mood curve sync ---
 
 	const effectiveDuration = $derived.by(() => {
-		if (audioActualDuration > 0) return audioActualDuration;
-		const c = call;
-		return c?.recording_duration ?? 0;
+		const serverDuration = call?.recording_duration ?? 0;
+		if (serverDuration > 0) return serverDuration;
+		return Number.isFinite(audioActualDuration) && audioActualDuration > 0 ? audioActualDuration : 0;
 	});
 
 	const moodProgress = $derived.by(() => {

@@ -28,7 +28,7 @@ class WebhookEventType(StrEnum):
 
 
 retry_transient = retry(
-    retry=retry_if_exception_type(httpx.RequestError),
+    retry=retry_if_exception_type((httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)),
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
     reraise=True,

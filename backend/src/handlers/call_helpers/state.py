@@ -160,6 +160,7 @@ class HangupState:
     max_attempts: int = LIMITS.MAX_HANGUP_ATTEMPTS
     last_audio_out_monotonic: float = 0.0
     silence_timeout: bool = False  # True if hangup was triggered by silence timeout
+    provider_error: bool = False  # True if hangup was triggered by a realtime provider error frame
 
     def increment_attempts(self) -> None:
         self.attempts += 1

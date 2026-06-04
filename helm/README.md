@@ -2,7 +2,7 @@
 
 Single chart deploying `backend` + `frontend` + `taskiq-worker` + `taskiq-scheduler`.
 Infra (Postgres / Valkey / MinIO) runs in-cluster for local smoke tests
-and points at managed services (Yandex Cloud) in prod. Knowledge-base
+and points at managed services (Timeweb now, Yandex later) in prod. Knowledge-base
 retrieval uses Yandex AI Studio Vector Store directly.
 
 ## Layout
@@ -12,7 +12,7 @@ helm/
 ├── Chart.yaml
 ├── values.yaml          # chart defaults, non-secret
 ├── values-prod.yaml     # prod overrides (managed infra, ingress, HPA)
-├── secrets-prod.yaml    # SOPS-encrypted prod credentials
+├── secrets-prod.example.yaml  # template; real secrets-prod.yaml is gitignored
 └── templates/
     ├── backend/         # Deployment + Service + Secret + HPA + migrate Job
     ├── frontend/        # Deployment + Service + HPA
@@ -27,72 +27,89 @@ Local k8s reuses `values.yaml` plus `--set` overrides from the Makefile —
 all local knobs (shape, infra toggles, placeholder credentials) live in
 one variable (`helm_args_local`) so there's a single place to grep.
 
-## Prerequisites
+## Provisioning managed infra (console)
 
-```bash
-brew install sops age helm        # macOS
-helm plugin install https://github.com/jkroepke/helm-secrets
-```
+In prod the chart points at **managed** services. These are a handful of
+set-once resources, so create them in the cloud console (Timeweb now, Yandex
+later) — no IaC needed — and feed their endpoints into `secrets-prod.yaml`.
 
-## First-time setup (TL;DR)
+Create: managed **Kubernetes** cluster + node pool, managed **PostgreSQL**,
+managed **Redis/Valkey**, an **S3 bucket** + access keys.
 
-1. **Generate the prod age keypair** — store the private key in your
-   password manager:
+### Node pool sizing
 
-   ```bash
-   mkdir -p ~/.config/sops/age
-   age-keygen -o ~/.config/sops/age/alloya-prod.key
-   grep '# public key:' ~/.config/sops/age/alloya-prod.key
-   ```
+`values-prod.yaml` ships the **HA profile**: every user-facing service runs 2
+replicas (HPA floor 2) with PDBs + topology spread, so a single pod/node loss is
+never an outage. That HA posture sets the cluster floor:
 
-2. **Paste the public key** into `.sops.yaml` (replace the placeholder
-   `age1prodplaceholder…`).
+- **2 nodes** minimum (so the two replicas land on different nodes, and a node
+  upgrade can drain one while the other serves).
+- **8 GB RAM / node** is the practical floor. CPU is comfortable at 2 vCPU/node
+  (the backend is a single uvicorn worker ≈ 1 core/pod — see load notes below),
+  but **RAM is the binding constraint**: 2× backend (1Gi) + 2× worker (512Mi) +
+  2× frontend (128Mi) + scheduler, *plus* the `maxSurge: 1` rolling deploy needs
+  ~1Gi of free headroom to land the surge pod. On 4 GB nodes that surge often
+  can't schedule and the rollout stalls. 8 GB removes the tightness.
+- A 2×(2 vCPU / 4 GB) pool only fits the **single-replica** launch profile
+  (HPA floor 1, PDB/spread off) — not the HA profile above.
 
-3. **Encrypt the prod secrets file**:
+Wire into `secrets-prod.yaml`:
 
-   ```bash
-   sops -e -i helm/secrets-prod.yaml
-   head -1 helm/secrets-prod.yaml    # should show "sops:" or "ENC[..."
-   ```
+| secret | value |
+|---|---|
+| `databaseUrl` | `postgresql+asyncpg://USER:PASS@HOST:PORT/DB` |
+| `redisUrl` | `redis://:PASS@HOST:6379/0` |
+| `storageEndpoint` | Timeweb `https://s3.twcstorage.ru` · Yandex `https://storage.yandexcloud.net` |
+| `storageBucket` / `storageAccessKey` / `storageSecretKey` | from the bucket |
 
-   The pre-commit hook (`sops-encrypted`) blocks committing the plaintext
-   placeholder by mistake.
+> Recordings/avatars are served to the browser as short-lived **presigned URLs straight from object
+> storage** (no proxy). Managed S3 (`minio.enabled=false`) needs nothing extra — the bucket host is
+> browser-reachable. For in-cluster MinIO (local), set `minio.publicHost` to a browser-reachable ingress
+> host so the backend signs URLs for it (the chart adds a MinIO `IngressRoute`); the `make k8s-up` target
+> uses `storage.alloya.local` — add it to `/etc/hosts` next to `alloya.local`.
 
-4. **Distribute the private key** to whichever CI runs the deploy
-   (GitHub Actions today, Yandex SourceCraft when it goes primary). One
-   masked variable: `SOPS_AGE_KEY_PROD`. The encrypted file in git is
-   host-agnostic — only the key needs to travel.
+Per-cloud notes:
 
-## Daily workflow
+- **TLS** (`config.databaseSsl`): Yandex mandates it → `"require"` (→ `verify-full`
+  once the Yandex CA is mounted); Timeweb over the private VPC → `""`.
+- **Connection budget** (each backend/worker *process* opens up to `pool_size 10
+  - max_overflow 20 = 30`): HA floor`(2 backend + 2 worker) × 30 = 120`; full HPA
+  scale`(3+3) × 30 = 180`, plus replication/admin/migrate-job connections.
+  - **Timeweb**: default `max_connections` is **200** (editable 1–262143 on any
+    tier above the 1 CPU/1 GB minimum; the minimum tier locks it). 120 fits with
+    headroom; raise it toward 300 before relying on full HPA scale. **No built-in
+    pooler** — add an in-cluster PgBouncer (transaction mode) only if you grow
+    past a raised `max_connections`, not as a launch prerequisite.
+  - **Yandex**: has a built-in pooler — point `databaseUrl` at its `:6432` endpoint.
+  - App-side alternative: lower `pool_size`/`max_overflow` in `infrastructure/db.py`
+    (hardcoded today) if you want to cap per-pod connections instead.
+- **CNI**: choose **calico** (enforces NetworkPolicy; flannel doesn't).
 
-```bash
-sops helm/secrets-prod.yaml       # opens $EDITOR with decrypted content
-# edit, save, exit
-git commit -am "rotate Yandex prod API key"
-```
+## Secrets
 
-The file stays encrypted on disk; the diff in git is encrypted ciphertext.
+Secrets are **never committed** — not even encrypted. Two sources:
+
+- **CI deploy:** the whole `secrets:` block lives in one GitHub Actions Secret
+  (`SECRETS_PROD_YAML`, in the `prod` Environment); the deploy job writes it to a
+  temp file and `-f`s it into helm.
+- **Manual deploy:** `cp secrets-prod.example.yaml secrets-prod.yaml`
+  (gitignored), fill real values, pass `-f helm/secrets-prod.yaml`.
+
+Values come from the managed infra you provision (above) plus your provider API
+keys; local smoke tests use the placeholders in the Makefile's `helm_args_local`.
+The GitHub `prod` Environment is the source of truth — keep a break-glass backup
+in a password manager (MFA), and on a leak rotate at the provider and update both
+the GitHub Secret and your local `secrets-prod.yaml`.
 
 ### Adding a new secret field
 
-1. `sops helm/secrets-prod.yaml` — add the new key, save.
-2. Add a placeholder `--set secrets.<key>=...` line to `helm_args_local`
-   in the Makefile so local smoke tests render.
-3. Add a matching `required(...)` line to `templates/backend/secret.yaml`
-   so deploys fail loud if a value is missing.
+1. Add the key to `secrets-prod.example.yaml` (and your real `secrets-prod.yaml`).
+2. Add a placeholder `--set secrets.<key>=...` to `helm_args_local` in the
+   Makefile so local smoke tests render.
+3. Add a matching `required(...)` line to `templates/backend/secret.yaml` so
+   deploys fail loud if a value is missing.
 4. Add the key to `values.yaml`'s `secrets:` block with an empty default.
-
-### Rotating recipients
-
-Adding/removing an age public key in `.sops.yaml`:
-
-```bash
-sops updatekeys helm/secrets-prod.yaml
-git commit -am "grant <name> access to prod secrets"
-```
-
-Removed recipients still decrypt git history — rotate the affected
-secrets after the recipient change.
+5. For CI, add the key to the `SECRETS_PROD_YAML` GitHub Secret (the whole `secrets:` block).
 
 ### Secret-shape convention
 
@@ -126,39 +143,116 @@ make k8s-down      # uninstall + delete namespace
    need them stay off until you `make k8s-up` with real values from your
    shell environment.
 
+## Cluster prerequisites (prod, one-time)
+
+Installed **once per cluster**, separate from the app release — different
+lifecycle, so they don't belong in the chart. No secrets except the `ghcr`
+token, which is passed inline (never committed). metrics-server (for HPA) ships
+with Timeweb clusters, so it's not listed here.
+
+**1. Traefik** — ingress + TLS termination. The `LoadBalancer` Service makes
+Timeweb auto-provision a balancer (shows as "K8S" in the console, ~10 min); its
+external IP is the single DNS target.
+
+```bash
+helm repo add traefik https://traefik.github.io/charts && helm repo update
+helm upgrade --install traefik traefik/traefik \
+  --version 40.2.0 --namespace traefik --create-namespace \
+  -f helm/values-traefik.yaml
+kubectl -n traefik get svc traefik -w   # wait for EXTERNAL-IP
+```
+
+**2. DNS + firewall** — point `alloya.ru` and `www.alloya.ru` A records at that
+EXTERNAL-IP, and open inbound 80/443 to the cluster in Timeweb Cloud Firewall.
+
+**3. cert-manager** — issues/auto-renews the TLS cert into the Secret the
+IngressRoute reads (the `Certificate` itself is part of the chart).
+
+```bash
+helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+  --version v1.20.2 --namespace cert-manager --create-namespace \
+  --set crds.enabled=true
+```
+
+**4. ClusterIssuers** — Let's Encrypt via HTTP-01 through Traefik. Use
+`letsencrypt-staging` for the first run (LE prod has tight rate limits), then
+switch to prod.
+
+```bash
+kubectl apply -f - <<'EOF'
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: evgeni@tmt-labs.de
+    privateKeySecretRef:
+      name: letsencrypt-staging-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: evgeni@tmt-labs.de
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik
+EOF
+```
+
+`values-prod.yaml` defaults to `letsencrypt-prod`; for the dry-run add
+`--set certManager.clusterIssuer=letsencrypt-staging` to the deploy, confirm a
+cert issues (it'll be untrusted — that's expected for staging), then redeploy
+without the override for a real cert.
+
+**5. Image-pull secret** — private GHCR. The PAT (`read:packages`, from
+github.com/settings/tokens) is typed inline, never committed.
+
+```bash
+kubectl create namespace alloya-prod
+kubectl -n alloya-prod create secret docker-registry ghcr \
+  --docker-server=ghcr.io --docker-username=spyker77 \
+  --docker-password='<PAT>'
+```
+
 ## Deploying
 
 ### Manual (laptop, prod)
 
 ```bash
-helm secrets upgrade --install alloya ./helm \
+helm upgrade --install alloya ./helm \
   -n alloya-prod --create-namespace \
   -f helm/values.yaml \
   -f helm/values-prod.yaml \
   -f helm/secrets-prod.yaml
 ```
 
-The `helm secrets` plugin decrypts the SOPS file in-memory before passing
-it to Helm. Plaintext never touches disk.
-
 ### CI (GitHub Actions)
 
-`.github/workflows/ci.yml` runs lint and test on every push; the deploy
-job (currently commented out — see `# deploy-prod:` block) follows the
-same `helm secrets upgrade` invocation, with `SOPS_AGE_KEY_PROD` and
-`KUBECONFIG_FILE` injected from repo secrets. Un-comment the block to
-enable auto-deploy from `main`.
+`.github/workflows/ci.yml` runs lint + test on every push. The build + deploy
+jobs run on a release tag (`refs/tags/v*`): they build/push images and
+`helm upgrade` to prod, with the `secrets:` block `-f`ed from the `prod`
+Environment (`SECRETS_PROD_YAML`) — no secrets file in the repo. They require
+the cluster + GitHub `prod` Environment secrets to exist.
 
-### CI variables
+### CI secrets (GitHub `prod` Environment)
 
-| Variable | Purpose |
+| Secret | Purpose |
 |---|---|
-| `SOPS_AGE_KEY_PROD` | Contents of `~/.config/sops/age/alloya-prod.key`. The single secret needed regardless of which CI host runs the deploy. |
-| `KUBECONFIG_FILE` | kubeconfig for the prod cluster. |
-
-When the primary git host moves from GitHub to SourceCraft, only these
-two variables need re-vaulting on the new CI side. The encrypted
-`secrets-prod.yaml` travels with the repo.
+| `KUBECONFIG_FILE` | **base64-encoded** kubeconfig for the prod cluster (`base64 < kubeconfig \| pbcopy`). The deploy job `base64 -d`s it. |
+| `SECRETS_PROD_YAML` | The whole `secrets:` block (from secrets-prod.example.yaml), written to a temp file and `-f`-ed into helm at deploy. |
 
 ## Rolling back
 
@@ -169,14 +263,16 @@ helm history alloya -n alloya-prod                # list revisions
 helm rollback alloya 12 -n alloya-prod --wait     # roll to revision 12
 ```
 
+> ⚠️ Past a database migration this is unsafe — rolling back to a pre-`alembic upgrade` image runs old code against the new schema. Roll *forward* with a fix instead.
+
 Identifying what to roll back to — every deploy stamps the Deployment
-with the commit SHA:
+with the release version (the `vX.Y.Z` tag that triggered it):
 
 ```bash
 kubectl -n alloya-prod describe deployment alloya-backend \
-  | grep alloya.dev/commit
-# → alloya.dev/commit: a3f9c2d1...
-git show a3f9c2d1
+  | grep alloya.dev/version
+# → alloya.dev/version: v1.4.2
+git show v1.4.2
 ```
 
 kubectl-level rollback (just the Deployment, no chart values):
@@ -190,7 +286,7 @@ kubectl -n alloya-prod rollout undo deployment/alloya-backend \
 
 ```bash
 # What will actually be applied:
-helm secrets template alloya ./helm \
+helm template alloya ./helm \
   -f helm/values.yaml -f helm/values-prod.yaml -f helm/secrets-prod.yaml \
   | less
 
@@ -206,26 +302,13 @@ Deployments carry a `checksum/secret` annotation so pods auto-roll when
 the Secret changes — no manual `kubectl rollout restart` needed after a
 rotation.
 
-## Disaster recovery
-
-If the prod age private key is lost: the encrypted `secrets-prod.yaml`
-is unrecoverable. Recovery requires re-issuing every external API key
-(Yandex, Voximplant, Twilio, payment provider, …), regenerating internal
-secrets, generating a new age keypair, and re-encrypting from scratch.
-
-Keep the age private key in **two places**: a hardware-backed keychain
-(Secure Enclave / YubiKey) and a break-glass copy in a password manager
-behind MFA. CI gets a copy in its secret vault. That's three independent
-copies — enough that any single loss is recoverable.
-
 ## Future graduations
 
-- **External Secrets Operator + Yandex Lockbox** when compliance audits
-  ask about programmatic rotation, least-privilege access, or audit
-  trails of who decrypted when. The chart's `Secret` template stays;
-  only the source changes.
+- **External Secrets Operator + Yandex Lockbox** when compliance audits ask
+  about programmatic rotation, least-privilege access, or audit trails. The
+  chart's `Secret` template stays; only the source moves from GH Secrets to
+  Lockbox.
 - **Persistent staging environment** when paid customers need a
-  maintenance-windowed release channel, or a second engineer joins and
-  needs a shared non-local environment. Add `values-dev.yaml` +
-  `secrets-dev.yaml` (re-introduce the `.sops.yaml` rule), a `deploy:dev`
-  CI job, and a promotion flow.
+  maintenance-windowed release channel, or a second engineer joins. Add
+  `values-dev.yaml` + a `secrets-dev` GitHub Environment + a `deploy:dev` CI
+  job and a promotion flow.

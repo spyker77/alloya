@@ -2,7 +2,7 @@ import logging
 from uuid import UUID
 
 from fastapi import Depends, HTTPException
-from sqlalchemy import delete, exists, or_, select
+from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,6 +19,10 @@ from src.utils.db_utils import paginate
 from src.utils.naming import generate_clone_name
 
 logger = logging.getLogger(__name__)
+
+
+def current_entry_id(members: list[Assistant]) -> UUID | None:
+    return next((m.id for m in members if m.is_team_entry), None)
 
 
 class TeamService:
@@ -72,16 +76,18 @@ class TeamService:
             return requested
         return members[0].id if members else None
 
+    async def _flag_entry(self, team_id: UUID, entry_id: UUID | None) -> None:
+        await self.db.execute(update(Assistant).where(Assistant.team_id == team_id).values(is_team_entry=False))
+        if entry_id is not None:
+            await self.db.execute(update(Assistant).where(Assistant.id == entry_id).values(is_team_entry=True))
+
     async def create_team(self, data: TeamCreate, workspace_id: UUID) -> Team:
         members = await self._resolve_members(data.member_ids, workspace_id)
-        team = Team(
-            workspace_id=workspace_id,
-            name=data.name,
-            description=data.description,
-            members=members,
-            entry_assistant_id=self._resolve_entry(data.entry_assistant_id, members),
-        )
+        entry_id = self._resolve_entry(data.entry_assistant_id, members)
+        team = Team(workspace_id=workspace_id, name=data.name, description=data.description, members=members)
         self.db.add(team)
+        await self.db.flush()
+        await self._flag_entry(team.id, entry_id)
         await self.db.commit()
         return await self.get_team_by_id(team.id, workspace_id)
 
@@ -90,6 +96,7 @@ class TeamService:
         if not team:
             return None
 
+        old_entry_id = current_entry_id(team.members)  # captured before membership changes
         update_data = data.model_dump(exclude_unset=True)
         if "name" in update_data:
             team.name = update_data["name"]
@@ -97,10 +104,18 @@ class TeamService:
             team.description = update_data["description"]
         if "member_ids" in update_data:
             team.members = await self._resolve_members(update_data["member_ids"] or [], workspace_id)
+        await self.db.flush()  # settle team_id on added/removed members before flagging
+
+        # A dropped entry is now teamless, so _flag_entry's team_id filter can't reach it.
+        if old_entry_id and old_entry_id not in {m.id for m in team.members}:
+            await self.db.execute(update(Assistant).where(Assistant.id == old_entry_id).values(is_team_entry=False))
+
         if "entry_assistant_id" in update_data:
-            team.entry_assistant_id = self._resolve_entry(update_data["entry_assistant_id"], team.members)
-        elif "member_ids" in update_data and team.entry_assistant_id not in {m.id for m in team.members}:
-            team.entry_assistant_id = team.members[0].id if team.members else None
+            await self._flag_entry(team_id, self._resolve_entry(update_data["entry_assistant_id"], team.members))
+        elif "member_ids" in update_data:
+            member_ids = {m.id for m in team.members}
+            entry_id = old_entry_id if old_entry_id in member_ids else (team.members[0].id if team.members else None)
+            await self._flag_entry(team_id, entry_id)
 
         await self.db.commit()
         logger.info(f"Updated team {team_id}")
@@ -146,14 +161,10 @@ class TeamService:
             for member in template.members
         ]
         resolved_name = await self._unique_team_name(team_name or template.name, workspace_id)
-        team = Team(
-            workspace_id=workspace_id,
-            name=resolved_name,
-            description=template.description,
-            members=members,
-            entry_assistant_id=(members[0].id if members else None),
-        )
+        team = Team(workspace_id=workspace_id, name=resolved_name, description=template.description, members=members)
         self.db.add(team)
+        await self.db.flush()
+        await self._flag_entry(team.id, members[0].id if members else None)
         await self.db.commit()
         return await self.get_team_by_id(team.id, workspace_id)
 
@@ -170,7 +181,8 @@ class TeamService:
                 member_clones[member.id] = clone
 
         members = list(member_clones.values())
-        cloned_entry = member_clones.get(source.entry_assistant_id) if source.entry_assistant_id else None
+        source_entry_id = current_entry_id(source.members)
+        cloned_entry = member_clones.get(source_entry_id) if source_entry_id else None
         entry_id = cloned_entry.id if cloned_entry else (members[0].id if members else None)
 
         clone_name = await generate_clone_name(
@@ -178,14 +190,10 @@ class TeamService:
             lambda name: self.check_name_exists(name, workspace_id, exclude_team_id=None),
             max_length=255,
         )
-        team = Team(
-            workspace_id=workspace_id,
-            name=clone_name,
-            description=source.description,
-            members=members,
-            entry_assistant_id=entry_id,
-        )
+        team = Team(workspace_id=workspace_id, name=clone_name, description=source.description, members=members)
         self.db.add(team)
+        await self.db.flush()
+        await self._flag_entry(team.id, entry_id)
         await self.db.commit()
         logger.info(f"Cloned team {team_id} -> {team.id}")
         return await self.get_team_by_id(team.id, workspace_id)
@@ -194,6 +202,7 @@ class TeamService:
         team = await self.get_team_by_id(team_id, workspace_id)
         if not team:
             return False
+        await self.db.execute(update(Assistant).where(Assistant.team_id == team_id).values(is_team_entry=False))
         await self.db.execute(delete(Team).where(Team.id == team_id))
         await self.db.commit()
         logger.info(f"Deleted team {team_id}")

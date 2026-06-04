@@ -625,10 +625,9 @@ async def test_upload_avatar_success(test_client, auth_headers, create_assistant
     assert response.status_code == 200
     body = response.json()
     assert body["id"] == str(assistant.id)
-    # The stored value is an S3 key, but the response surfaces a signed URL
-    # that the frontend can drop straight into <img src>.
     assert body["avatar_url"] is not None
-    assert body["avatar_url"].startswith("/storage/")
+    assert body["avatar_url"].startswith("http"), body["avatar_url"]
+    assert "Signature" in body["avatar_url"]  # presigned
 
 
 async def test_upload_avatar_rejects_unsupported_mime(test_client, auth_headers, create_assistant):

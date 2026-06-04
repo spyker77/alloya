@@ -72,9 +72,6 @@ async def hangup_demo_call(call_id: UUID) -> None:
 
 
 class LiveConnectionManager:
-    # Tracks per-process WebSocket connections; relays Pub/Sub events.
-    # For outbound workspace-event broadcast use module-level publish_workspace_event.
-
     CHANNEL_PREFIX = "alloya:live:"
     AUDIO_CHANNEL_PREFIX = "alloya:audio:"
     WHISPER_CHANNEL_PREFIX = "alloya:whisper:"
@@ -90,7 +87,12 @@ class LiveConnectionManager:
     async def start(self) -> None:
         # Eagerly create the subscriber connection before traffic; reconnection is lazy.
         self._sub_redis = Redis.from_url(CONFIG.REDIS_URL, decode_responses=True)
-        await self._sub_redis.ping()
+
+        try:
+            await self._sub_redis.ping()
+        except Exception as e:
+            logger.warning(f"Initial Valkey ping failed ({e}); subscriber will reconnect lazily")
+
         self._subscriber_task = asyncio.create_task(self._subscriber_loop())
         logger.info("Started Valkey Pub/Sub subscriber for live updates")
 

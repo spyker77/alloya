@@ -49,8 +49,7 @@ Internet → Caddy:443
               ├─ / → frontend:3000
               ├─ /api/* → backend:8000
               ├─ /docs → backend:8000
-              ├─ /openapi.json → backend:8000
-              └─ /storage/* → minio:9000
+              └─ /openapi.json → backend:8000
 
 backend:8000 ← db:5432, valkey:6379, minio:9000
               │

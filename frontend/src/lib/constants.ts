@@ -241,10 +241,6 @@ export const VOICES = [
 ] as const;
 export type VoiceType = (typeof VOICES)[number];
 
-// OpenAI lives in backend MODEL_REGISTRY for eval only; UI offers Yandex.
-export const MODELS = [{ id: 'speech-realtime-260528', deprecated: false }] as const;
-export type ModelType = (typeof MODELS)[number]['id'];
-
 export const STATUS_PRIORITY: Record<string, number> = {
 	[CallStatus.COMPLETED]: 1,
 	[CallStatus.PROCESSING]: 2,
@@ -263,9 +259,7 @@ export function validateCron(expression: string): boolean {
 
 export const COMPLETED_CALL_REMOVAL_DELAY_MS = 60000;
 
-import type { VadModeEnum, OpenAiVoiceEnum, YandexVoiceEnum, LanguageEnum } from '$lib/api/generated';
-
-export type VoiceEnum = OpenAiVoiceEnum | YandexVoiceEnum;
+import type { VadModeEnum, LanguageEnum } from '$lib/api/generated';
 
 export const DEFAULT_VAD_MODE: VadModeEnum = 'medium';
 
@@ -295,7 +289,6 @@ export const WS_HEARTBEAT_INTERVAL_MS = 15000;
 // Browser ↔ Yandex realtime: symmetric 24kHz in/out (matches backend session config).
 // 24kHz chosen empirically — same perceptual quality as 44.1kHz for speech, half the bandwidth,
 // ~170ms faster TTF, matches Yandex TTS native ~22kHz output range.
-export const AUDIO_INPUT_SAMPLE_RATE = 24000;
 export const AUDIO_OUTPUT_SAMPLE_RATE = 24000;
 
 export const LIVE_CALL_SAMPLE_RATE = 8000;
@@ -343,5 +336,3 @@ export const MOOD_CURVE_TAIL_THRESHOLD = 0.99;
 export const LIVE_TIMER_INTERVAL_MS = 1000;
 
 export const PUBLIC_API_TIMEOUT_MS = 15_000;
-
-export const TEST_CALL_SUCCESS_RESET_MS = 30_000;

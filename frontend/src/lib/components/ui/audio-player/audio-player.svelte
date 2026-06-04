@@ -28,7 +28,6 @@
 
 	let containerRef: HTMLDivElement | null = $state(null);
 	let wavesurfer: import('wavesurfer.js').default | null = $state(null);
-	let audioBlobUrl: string | null = $state(null);
 	let isLoading = $state(false);
 	let isPlaying = $state(false);
 	let duration = $derived(audioDuration > 0 ? audioDuration : recordingDuration || 0);
@@ -125,30 +124,24 @@
 			await tick();
 			if (!containerRef) throw new Error('No container');
 
-			let resolvedUrl: string | undefined;
+			let resolvedUrl: string;
 			if (audioUrl) {
 				resolvedUrl = audioUrl;
 			} else {
 				if (!callId) throw new Error('Either audioUrl or callId must be provided');
-				const { url: presignedUrl } = await getCallRecording({
-					path: { call_id: callId },
-					throwOnError: true
-				});
-
-				const response = await fetch(presignedUrl);
-				if (!response.ok) throw new Error('Failed to fetch audio');
-
-				const blob = await response.blob();
-				audioBlobUrl = URL.createObjectURL(blob);
-				resolvedUrl = audioBlobUrl;
+				const { url } = await getCallRecording({ path: { call_id: callId }, throwOnError: true });
+				resolvedUrl = url;
 			}
 
 			const WaveSurfer = (await import('wavesurfer.js')).default;
 			const { primary, muted } = getThemeColors();
+			const media = new Audio();
+			media.preload = 'auto';
+			media.src = resolvedUrl;
 
 			const options: Parameters<typeof WaveSurfer.create>[0] = {
 				container: containerRef,
-				url: resolvedUrl,
+				media,
 				waveColor: muted,
 				progressColor: primary,
 				cursorColor: primary,
@@ -216,7 +209,6 @@
 	onMount(() => {
 		return () => {
 			wavesurfer?.destroy();
-			if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
 		};
 	});
 </script>

@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import Depends
 from sqlalchemy import case, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -260,6 +261,11 @@ class CallService:
         assistant_config: AssistantConfig,
         phone_number_id: UUID,
     ) -> Call:
+        existing = (await self.db.execute(select(Call).where(Call.call_sid == call_sid))).scalar_one_or_none()
+        if existing is not None:
+            logger.info(f"Inbound webhook replay for call_sid {call_sid}; reusing call {existing.id}")
+            return existing
+
         billing_currency = (await self.db.get_one(Workspace, assistant_config.workspace_id)).billing_currency
 
         call = Call(
@@ -276,7 +282,13 @@ class CallService:
             currency=billing_currency,
         )
         self.db.add(call)
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            existing = (await self.db.execute(select(Call).where(Call.call_sid == call_sid))).scalar_one()
+            logger.info(f"Inbound webhook race for call_sid {call_sid}; reusing call {existing.id}")
+            return existing
 
         await self.session_service.acquire_slot(
             call_id=call.id,

@@ -14,11 +14,11 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def get_storage() -> AsyncIterator[Any]:
+async def get_storage(endpoint_url: str | None = None) -> AsyncIterator[Any]:
     session = get_session()
     async with session.create_client(
         service_name="s3",
-        endpoint_url=CONFIG.STORAGE_ENDPOINT,
+        endpoint_url=endpoint_url or CONFIG.STORAGE_ENDPOINT,
         aws_access_key_id=CONFIG.STORAGE_ACCESS_KEY,
         aws_secret_access_key=CONFIG.STORAGE_SECRET_KEY,
     ) as client:
@@ -88,25 +88,22 @@ PRESIGNED_URL_TTL_SECONDS = 600
 
 
 async def get_file_url(key: str, expires_in: int = PRESIGNED_URL_TTL_SECONDS) -> str | None:
-    async with get_storage() as storage:
-        try:
+    try:
+        async with get_storage() as storage:
             await storage.head_object(Bucket=CONFIG.STORAGE_BUCKET, Key=key)
-        except ClientError as e:
-            if e.response["Error"]["Code"] == "404":
-                return None
-            raise
-
-        url = await storage.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": CONFIG.STORAGE_BUCKET, "Key": key},
-            ExpiresIn=expires_in,
-        )
-
-        # Rewrite internal MinIO URL to a relative /storage/ path.
-        if url:
-            url = url.replace(CONFIG.STORAGE_ENDPOINT, "/storage", 1)
-
-        return url
+        async with get_storage(endpoint_url=CONFIG.STORAGE_PUBLIC_ENDPOINT or CONFIG.STORAGE_ENDPOINT) as signer:
+            return await signer.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": CONFIG.STORAGE_BUCKET, "Key": key},
+                ExpiresIn=expires_in,
+            )
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "404":
+            logger.warning(f"Could not generate presigned URL for {key}: {e}")
+        return None
+    except Exception as e:
+        logger.warning(f"Storage unavailable generating presigned URL for {key}: {e}")
+        return None
 
 
 async def delete_file(key: str) -> bool:
@@ -119,8 +116,3 @@ async def delete_file(key: str) -> bool:
             if e.response["Error"]["Code"] == "NoSuchKey":
                 return False
             raise
-
-
-def make_absolute_url(relative_path: str) -> str:
-    scheme = "http" if CONFIG.DOMAIN in ("localhost", "localhost:80") else "https"
-    return f"{scheme}://{CONFIG.DOMAIN}{relative_path}"

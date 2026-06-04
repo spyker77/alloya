@@ -1140,12 +1140,12 @@ async def seed_team(session, workspace_id: str, assistants: list[Assistant]) -> 
         workspace_id=workspace_id,
         name="Отдел продаж и поддержки",
         description="Демо-команда: первая линия принимает звонок и передаёт профильному специалисту.",
-        entry_assistant_id=members[0].id,
     )
     session.add(team)
     await session.flush()
-    for member in members:
+    for index, member in enumerate(members):
         member.team_id = team.id
+        member.is_team_entry = index == 0
     await session.commit()
     print(f"\nCreated team '{team.name}' with {len(members)} members (entry: {members[0].name})")
     return team, members
@@ -1160,7 +1160,7 @@ async def seed_team_call(session, workspace_id: str, team: Team | None, members:
         return
 
     # members is an unordered filter when an existing team is reused — anchor `entry` to the real entry.
-    entry = next((m for m in members if m.id == team.entry_assistant_id), members[0])
+    entry = next((m for m in members if m.is_team_entry), members[0])
     specialist = next((m for m in members if m.id != entry.id), members[1])
     now = datetime.now(UTC)
     call_time = now - timedelta(days=1, hours=2)

@@ -7,7 +7,9 @@ metadata:
     {{- include "alloya.labels" . | nindent 4 }}
     app.kubernetes.io/component: frontend
 spec:
+  {{- if not .Values.autoscaling.frontend.enabled }}
   replicas: {{ .Values.frontend.replicaCount }}
+  {{- end }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -23,11 +25,17 @@ spec:
       labels:
         {{- include "alloya.labels" . | nindent 8 }}
         app.kubernetes.io/component: frontend
+      annotations:
+        checksum/configmap: {{ include (print $.Template.BasePath "/frontend/configmap.yaml") . | sha256sum }}
     spec:
       securityContext:
         {{- include "alloya.podSecurityContext" . | nindent 8 }}
       serviceAccountName: {{ include "alloya.serviceAccountName" (dict "Release" .Release "Component" "frontend") }}
       automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: frontend
           image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
@@ -35,6 +43,9 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.frontend.appPort }}
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-frontend-config
           env:
             - name: NODE_ENV
               value: "production"

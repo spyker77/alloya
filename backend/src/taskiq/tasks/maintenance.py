@@ -6,10 +6,18 @@ from sqlalchemy import select, update
 
 from src.config import CONFIG
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum
-from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.enums.telephony import (
+    CallSessionStatusEnum,
+    CallStatusEnum,
+    EndCallReasonEnum,
+    PhoneNumberSourceEnum,
+    PhoneNumberStatusEnum,
+)
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.factory import get_number_manager
 from src.models.assistant import Assistant, assistant_knowledge_documents
+from src.models.call import Call
+from src.models.call_session import CallSession
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.phone_number import PhoneNumber
 from src.services.call_session import CallSessionService
@@ -22,8 +30,8 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-# Real ingest is <90s; doc stuck past this means the worker crashed mid-ingest.
 STALE_KNOWLEDGE_DOC_THRESHOLD = timedelta(minutes=15)
+STUCK_PROCESSING_CALL_THRESHOLD = timedelta(minutes=30)
 
 
 @broker.task(schedule=[{"cron": "*/30 * * * *"}])  # every 30 minutes
@@ -73,6 +81,42 @@ async def cleanup_stale_call_sessions_task() -> dict[str, Any]:
 
         except Exception as e:
             logger.exception("Error cleaning up stale call sessions")
+            return {"status": "error", "message": str(e)}
+
+
+@broker.task(schedule=[{"cron": "*/5 * * * *"}])  # every 5 minutes
+async def reap_stuck_processing_calls_task() -> dict[str, Any]:
+    cutoff = utcnow() - STUCK_PROCESSING_CALL_THRESHOLD
+    has_live_session = (
+        select(CallSession.id)
+        .where(
+            CallSession.call_id == Call.id,
+            CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
+        )
+        .exists()
+    )
+    async with db_context() as db:
+        try:
+            result = await db.execute(
+                update(Call)
+                .where(
+                    Call.status == CallStatusEnum.PROCESSING,
+                    Call.updated_at < cutoff,
+                    ~has_live_session,
+                )
+                .values(
+                    status=CallStatusEnum.ERROR,
+                    error="Reaped: stuck in PROCESSING with no active session (worker crash or telephony never connected)",
+                    ended_at=utcnow(),
+                    end_call_reason=EndCallReasonEnum.UNKNOWN,
+                )
+            )
+            await db.commit()
+            if result.rowcount:
+                logger.warning(f"Reaped {result.rowcount} stuck PROCESSING call(s)")
+            return {"stuck_calls_reaped": result.rowcount}
+        except Exception as e:
+            logger.exception("Error reaping stuck PROCESSING calls")
             return {"status": "error", "message": str(e)}
 
 

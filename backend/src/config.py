@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.enums.billing import PaymentProviderEnum
@@ -18,6 +18,7 @@ class Config(BaseSettings):
     YANDEX_FOLDER_ID: str = Field(default="")
     TIMEWEB_AI_API_KEY: str = Field(default="")
     OPENROUTER_API_KEY: str = Field(default="")
+    GOOGLE_API_KEY: str = Field(default="")
 
     TWILIO_ACCOUNT_SID: str = Field(default="")
     TWILIO_AUTH_SID: str = Field(default="")
@@ -32,7 +33,6 @@ class Config(BaseSettings):
 
     ALLOWED_ORIGINS: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
     DOMAIN: str = Field(default="")
-    PORT: int = Field(default=8000)
     PUBLIC_BASE_URL: str = Field(default="http://localhost:3000")
 
     REGION: CountryCodeEnum = Field(default=CountryCodeEnum.RU)
@@ -44,6 +44,7 @@ class Config(BaseSettings):
     EMAIL_DOMAIN: str = Field(default="alloya.ru")
 
     DATABASE_URL: str = Field(default="postgresql+asyncpg://postgres:postgres@db:5432/alloya")
+    DATABASE_SSL: str = Field(default="")
 
     REDIS_URL: str = Field(default="redis://redis:6379/0")
 
@@ -51,6 +52,7 @@ class Config(BaseSettings):
     STORAGE_ACCESS_KEY: str = Field(default="minioadmin")
     STORAGE_SECRET_KEY: str = Field(default="minioadmin")
     STORAGE_BUCKET: str = Field(default="alloya")
+    STORAGE_PUBLIC_ENDPOINT: str = Field(default="")
     RETENTION_CALL_DAYS: int = Field(default=365)
     KNOWLEDGE_BACKEND: KnowledgeBackendEnum = Field(default=KnowledgeBackendEnum.VECTOR_STORE)
 
@@ -87,6 +89,7 @@ class Config(BaseSettings):
 
     PRIMARY_WIRE_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.TOCHKA_BUSINESS)
 
+    SENTRY_DSN: str = Field(default="")
     DADATA_API_KEY: str = Field(default="")
 
     SECRET_KEY: str = Field(default="dev-secret-key-change-in-production")
@@ -100,8 +103,18 @@ class Config(BaseSettings):
     YCLIENTS_APPLICATION_ID: int | None = Field(default=None)
     YCLIENTS_API_KEY: str = Field(default="")
     YCLIENTS_USER_TOKEN: str = Field(default="")
+
     ENVIRONMENT: EnvironmentEnum = Field(default=EnvironmentEnum.DEV)
     DEBUG: bool = Field(default=False)
+    APP_VERSION: str = Field(default="0.0.0-dev")
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def _force_async_driver(cls, v: str) -> str:
+        for prefix in ("postgresql://", "postgres://"):
+            if v.startswith(prefix):
+                return "postgresql+asyncpg://" + v[len(prefix) :]
+        return v
 
     @computed_field
     @property
