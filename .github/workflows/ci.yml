@@ -19,7 +19,7 @@ env:
   RUFF_VERSION: "0.15.12"
   NODE_VERSION: "24"
   HELM_VERSION: "v4.1.4"
-  REGISTRY: ghcr.io
+  REGISTRY: 432ee26e-alloya.registry.twcstorage.ru
 
 jobs:
   lint-backend:
@@ -105,11 +105,12 @@ jobs:
   # build + deploy run on a SEMVER RELEASE TAG (push `vX.Y.Z`), not every main
   # commit — the tag is the release gate, and the image tag == the git tag.
   # Prerequisites (see helm/README.md "Cluster prerequisites" + "CI secrets"):
-  #   1. GitHub `prod` Environment with secrets KUBECONFIG_FILE (base64-encoded
+  #   1. Repo secret TWC_REGISTRY_TOKEN — Timeweb registry push token (used by build).
+  #   2. GitHub `prod` Environment with secrets KUBECONFIG_FILE (base64-encoded
   #      kubeconfig) and SECRETS_PROD_YAML (the whole `secrets:` block).
-  #   2. Cluster bootstrapped: Traefik + cert-manager + ClusterIssuer, the `ghcr`
-  #      pull secret in alloya-prod, DNS → the Traefik LB IP. metrics-server ships
-  #      with Timeweb.
+  #   3. Cluster bootstrapped: Traefik + cert-manager + ClusterIssuer, the Timeweb
+  #      registry connected to alloya-prod (auto pull secret), DNS → Traefik LB IP.
+  #      metrics-server ships with Timeweb.
   # ---------------------------------------------------------------------------
 
   build:
@@ -117,9 +118,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: [test-backend, test-frontend]
     if: startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: read
-      packages: write
     strategy:
       matrix:
         service: [backend, frontend]
@@ -129,12 +127,12 @@ jobs:
       - uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: alloya
+          password: ${{ secrets.TWC_REGISTRY_TOKEN }}
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.service }}
+          images: ${{ env.REGISTRY }}/alloya/${{ matrix.service }}
           tags: |
             type=semver,pattern={{raw}}
             type=sha,format=short
@@ -149,7 +147,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           sbom: true
-          provenance: mode=max
+          provenance: false
 
   deploy-prod:
     name: deploy / prod

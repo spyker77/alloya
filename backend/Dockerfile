@@ -1,23 +1,16 @@
 FROM python:3.14-slim AS builder
 
-ENV DEBIAN_FRONTEND=noninteractive \
-    PYTHONDONTWRITEBYTECODE=1 \
+ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-    build-essential \
-    ca-certificates && \
-    rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 
 COPY pyproject.toml uv.lock ./
 
 RUN uv export --frozen --all-groups --format requirements-txt | \
-    uv pip install --system --no-cache -r - && \
+    uv pip install --system --no-cache --only-binary=:all: -r - && \
     rm -rf /root/.cache/uv
 
 FROM python:3.14-slim AS runner
