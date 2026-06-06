@@ -13,9 +13,9 @@ AI-powered voice assistant platform using **Twilio Media Streams**, **Voximplant
 - **AI Analysis** - Automatic call summaries, sentiment analysis, mood curve (per-turn caller mood), and outcome classification
 - **Integration Hub** - Per-workspace connectors (e.g. Bitrix24) the assistant can invoke as tools during a call
 - **Live monitoring** - WebSocket stream of real-time call events (Valkey pub/sub for multi-instance)
-- **Object Storage** - Recordings stored in S3-compatible storage (MinIO locally)
+- **Object Storage** - Recordings stored in managed S3-compatible object storage (MinIO locally)
 - **Dashboard UI** - SvelteKit frontend (single Russian locale today; i18n scaffolding lives in `frontend/src/lib/i18n/` for future locales) and WCAG 2.2 AA accessibility
-- **K8s Ready** - Graceful shutdown with connection draining
+- **Kubernetes-native** - Graceful shutdown with connection draining (runs on Timeweb Managed Kubernetes in prod)
 
 ## Workspace Roles
 
@@ -90,10 +90,10 @@ This endpoint handles incoming calls. The phone number must be registered in the
 
 One image, built once from `main`, serves two targets:
 
-- **Single-server (current prod)** — Docker Compose + Caddy on a VPS, via `deploy/deploy.sh`. See [`deploy/README.md`](./deploy/README.md).
-- **Kubernetes (target)** — Helm chart in `helm/`; secrets via GitHub Actions Secrets (CI) or a gitignored local file (manual). See [`helm/README.md`](./helm/README.md) for setup, the deploy workflow, and CI notes.
+- **Kubernetes (current prod)** — Timeweb Managed Kubernetes via the Helm chart in `helm/` (Traefik ingress + cert-manager TLS); images in the Timeweb Container Registry; secrets via GitHub Actions Secrets (CI) or a gitignored local file (manual). See [`helm/README.md`](./helm/README.md) for setup, the deploy workflow, and CI notes.
+- **Single-server (deprecated, legacy)** — Docker Compose + Caddy on a VPS, via `deploy/deploy.sh`. The `deploy/` folder is legacy and slated for deletion; kept only for reference. See [`deploy/README.md`](./deploy/README.md).
 
-**Versioning** — releases are semantic-version git tags (`vX.Y.Z`); the tag is both the release identity and the deployed image tag, and CI's build+deploy jobs are gated on it (`refs/tags/v*`). The single-server path deploys `:latest` from `main` today, so still tag releases for traceability.
+**Versioning** — releases are semantic-version git tags (`vX.Y.Z`); the tag is both the release identity and the deployed image tag, and CI's build+deploy jobs are gated on it (`refs/tags/v*`).
 
 **Cut a release**
 
@@ -105,12 +105,12 @@ One image, built once from `main`, serves two targets:
    git tag v1.2.3 && git push origin v1.2.3
    ```
 
-3. Ship: **single-server** → run `deploy/deploy.sh` (build → push → pull on the VPS → health-check); **Kubernetes** → the tag drives the CI build+deploy (active, gated on `refs/tags/v*`) once the cluster + `prod` Environment secrets are set up (see `helm/README.md`).
+3. Ship: the tag drives the CI build+deploy to **Kubernetes** (active, gated on `refs/tags/v*`), with the cluster + `prod` Environment secrets set up (see `helm/README.md`). The deprecated single-server path runs `deploy/deploy.sh` (build → push → pull on the VPS → health-check).
 
 **Roll back**
 
-- **Single-server** → redeploy the previous image/commit (`deploy/README.md`).
 - **Kubernetes** → `helm rollback` — `helm/README.md` has the commands and how to find the last-good version.
+- **Single-server (legacy)** → redeploy the previous image/commit (`deploy/README.md`).
 - **Across a DB migration**, roll *forward* with a fix instead: an image that predates an `alembic upgrade` runs old code against the new schema. Only roll back past a migration if you also revert it.
 
 ## Development
@@ -131,19 +131,19 @@ make all        # Lint + test everything CI runs
 - **UI:** bits-ui v2, lucide-svelte, svelte-sonner
 - **AI Analysis:** Yandex AI Studio + PydanticAI agents for sentiment, mood curve, and outcome classification
 - **Voice:** Voximplant + Yandex AI Studio Realtime API
-- **Storage:** MinIO (S3-compatible) for recordings + uploaded knowledge files
+- **Storage:** managed S3-compatible object storage for recordings + uploaded knowledge files (MinIO locally)
 - **Knowledge:** Yandex AI Studio Vector Store + native file_search tool
 - **Messaging:** Valkey pub/sub for live updates
 - **Auth:** JWT + Argon2
-- **Deployment:** Docker + Caddy (reverse proxy), K8s-ready
+- **Deployment:** Timeweb Managed Kubernetes (Helm + Traefik ingress + cert-manager TLS); local dev via Docker Compose + Caddy
 
 ## Structure
 
 ```bash
 backend/     FastAPI + SQLAlchemy + Yandex AI Studio
 frontend/    SvelteKit + Tailwind
-deploy/      Active prod deploy (single-server Docker Compose + Caddy)
-helm/        Kubernetes chart (ready for cloud; see helm/README.md)
+helm/        Kubernetes chart — current prod deploy (see helm/README.md)
+deploy/      Legacy single-server Docker Compose + Caddy (deprecated, slated for deletion)
 ```
 
 ## API

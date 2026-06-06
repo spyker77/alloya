@@ -8,7 +8,7 @@ FastAPI backend for voice AI calls via Twilio / Voximplant + Yandex AI Studio Re
 - PostgreSQL (asyncpg)
 - Valkey (Redis-compatible) for caching, pub/sub, and the taskiq broker
 - taskiq for background jobs and scheduled crons (renewals, reconcilers)
-- MinIO (S3-compatible) for recordings
+- Managed S3-compatible object storage for recordings (MinIO locally)
 - Yandex AI Studio Vector Store for knowledge-base retrieval (native `file_search`)
 - Voximplant scenarios (WebSocket bridge)
 - Yandex AI Studio realtime + Responses API

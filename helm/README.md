@@ -146,9 +146,8 @@ make k8s-down      # uninstall + delete namespace
 ## Cluster prerequisites (prod, one-time)
 
 Installed **once per cluster**, separate from the app release — different
-lifecycle, so they don't belong in the chart. No secrets except the `ghcr`
-token, which is passed inline (never committed). metrics-server (for HPA) ships
-with Timeweb clusters, so it's not listed here.
+lifecycle, so they don't belong in the chart. No secrets here — the image-pull
+secret is auto-provisioned by Timeweb (see step 5). metrics-server (for HPA) ships with Timeweb clusters, so it's not listed here.
 
 **1. Traefik** — ingress + TLS termination. The `LoadBalancer` Service makes
 Timeweb auto-provision a balancer (shows as "K8S" in the console, ~10 min); its
@@ -217,14 +216,13 @@ EOF
 cert issues (it'll be untrusted — that's expected for staging), then redeploy
 without the override for a real cert.
 
-**5. Image-pull secret** — private GHCR. The PAT (`read:packages`, from
-github.com/settings/tokens) is typed inline, never committed.
+**5. Image-pull secret** — the private **Timeweb Container Registry**
+(`432ee26e-alloya.registry.twcstorage.ru`). Connect the registry to the
+`alloya-prod` namespace in the Timeweb panel; this **auto-provisions** the pull
+secret (`craas-432ee26e-alloya`) — no manual `kubectl create secret` needed.
 
 ```bash
 kubectl create namespace alloya-prod
-kubectl -n alloya-prod create secret docker-registry ghcr \
-  --docker-server=ghcr.io --docker-username=spyker77 \
-  --docker-password='<PAT>'
 ```
 
 ## Deploying

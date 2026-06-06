@@ -38,6 +38,7 @@ from src.enums.common import EnvironmentEnum
 from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
 from src.infrastructure.numbers.factory import close_voximplant_http_client
+from src.infrastructure.otel import instrument_fastapi, setup_otel, shutdown_otel
 from src.infrastructure.redis import close_redis_pool
 from src.infrastructure.sentry import init_sentry
 from src.infrastructure.storage import init_storage
@@ -59,8 +60,10 @@ shutdown_event = asyncio.Event()
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     init_sentry()
+    setup_otel("alloya-worker" if broker.is_worker_process else "alloya-backend")
 
     if not broker.is_worker_process:
+        instrument_fastapi(app)
         await broker.startup()
 
     await init_storage()
@@ -94,6 +97,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if not broker.is_worker_process:
         await broker.shutdown()
 
+    shutdown_otel()
     logger.info("Application shutdown complete")
 
 

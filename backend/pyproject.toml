@@ -20,8 +20,7 @@ dependencies = [
     "alembic==1.18.4",
     "pydantic[email]==2.13.4",
     "pydantic-settings==2.14.1",
-    "pydantic-ai==1.92.0",
-    "pydantic-evals==1.92.0",
+    "pydantic-ai-slim[openai]==1.92.0",
     "argon2-cffi==25.1.0",
     "pyjwt==2.12.1",
     "redis[hiredis]==7.4.0",
@@ -30,7 +29,6 @@ dependencies = [
     "taskiq-fastapi==0.5.0",
     "aiobotocore==3.6.0",
     "types-aiobotocore[essential]==3.6.0",
-    "pymupdf==1.27.2.3",
     "orjson==3.11.9",
     "jinja2==3.1.6",
     "croniter==6.2.2",
@@ -38,6 +36,13 @@ dependencies = [
     "pillow==12.2.0",
     "mcp==1.27.2",
     "sentry-sdk==2.61.1",
+    "opentelemetry-sdk==1.42.1",
+    "opentelemetry-exporter-otlp-proto-http==1.42.1",
+    "opentelemetry-instrumentation-fastapi==0.63b1",
+    "opentelemetry-instrumentation-httpx==0.63b1",
+    "opentelemetry-instrumentation-redis==0.63b1",
+    "opentelemetry-instrumentation-logging==0.63b1",
+    "opentelemetry-instrumentation-sqlalchemy==0.63b1",
 ]
 
 [dependency-groups]
@@ -69,9 +74,6 @@ known-first-party = ["src", "alembic"]
 [tool.pytest.ini_options]
 pythonpath = "."
 testpaths = ["tests"]
-# Default pytest invocation — keeps local ``pytest`` behaviour identical to
-# the CI run (``./scripts/start_tests.sh`` only handles wait-for-db + alembic
-# upgrade, then delegates to ``pytest`` with these options).
 addopts = [
     "-n=auto",
     "--cov=src",

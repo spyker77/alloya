@@ -79,7 +79,7 @@ Legitimate English literals (logger messages, exception class names, tool/AI-pro
 
 The frontend talks to the backend via a configured API base URL.
 
-- Both local Docker and production use Caddy as a reverse proxy, so `VITE_API_URL=` (empty string) uses **same-origin** by default.
+- Local dev (Docker Compose) puts the frontend behind a Caddy reverse proxy and production (Kubernetes) behind Traefik ingress — both serve the API same-origin, so `VITE_API_URL=` (empty string) uses **same-origin** by default.
 - For other environments, set `VITE_API_URL` to your backend URL before building.
 
 ## App structure (high level)

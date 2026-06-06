@@ -264,7 +264,7 @@
 						...chatMessages,
 						{
 							role: 'assistant',
-							content: streamingContent || data.content || '',
+							content: data.content || streamingContent || '',
 							citations: streamingCitations.length ? streamingCitations : undefined
 						}
 					];

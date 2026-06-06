@@ -90,6 +90,7 @@ class Config(BaseSettings):
     PRIMARY_WIRE_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.TOCHKA_BUSINESS)
 
     SENTRY_DSN: str = Field(default="")
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = Field(default="")
     DADATA_API_KEY: str = Field(default="")
 
     SECRET_KEY: str = Field(default="dev-secret-key-change-in-production")

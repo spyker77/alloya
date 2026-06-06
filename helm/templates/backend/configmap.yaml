@@ -24,6 +24,7 @@ data:
   DATABASE_HOST: {{ ternary (printf "%s-postgres" .Release.Name) (.Values.secrets.databaseHost | default "") .Values.postgres.enabled | quote }}
   DATABASE_PORT: {{ ternary (.Values.postgres.port | toString) (.Values.secrets.databasePort | default "5432" | toString) .Values.postgres.enabled | quote }}
   DATABASE_SSL: {{ ternary "" .Values.config.databaseSsl .Values.postgres.enabled | quote }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otelExporterOtlpEndpoint | quote }}
   STORAGE_ENDPOINT: {{ ternary (printf "http://%s-minio:%v" .Release.Name .Values.minio.apiPort) (.Values.secrets.storageEndpoint | default "") .Values.minio.enabled | quote }}
   STORAGE_BUCKET: {{ required "secrets.storageBucket required" .Values.secrets.storageBucket | quote }}
   {{- if and .Values.minio.enabled .Values.minio.publicHost }}

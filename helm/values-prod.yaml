@@ -14,8 +14,6 @@ imagePullSecrets:
 backend:
   replicaCount: 1
   image:
-    # CI sets `tag` via --set to the release version on every deploy.
-    # The `v0.1.0` default here is a fallback for ad-hoc `helm install`.
     repository: 432ee26e-alloya.registry.twcstorage.ru/alloya/backend
     tag: "v0.1.0"
 

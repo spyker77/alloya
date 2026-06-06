@@ -285,6 +285,14 @@ class ChatPlaygroundHandler:
                 self._record_usage(resp)
                 await self._forward_citations(resp)
 
+            elif event_type == "response.incomplete":
+                # Truncated (max_output_tokens / content_filter) — log why; partial is still forwarded.
+                resp = getattr(event, "response", None)
+                reason = getattr(getattr(resp, "incomplete_details", None), "reason", "unknown")
+                logger.warning(f"Chat {self.session_id} - response incomplete (reason={reason})")
+                self._record_usage(resp)
+                await self._forward_citations(resp)
+
             elif event_type in {"response.failed", "response.error", "error"}:
                 err = getattr(event, "error", None) or getattr(event, "message", "unknown")
                 if is_unoffered_tool_error(str(err)):
