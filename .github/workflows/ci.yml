@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  RUFF_VERSION: "0.15.12"
+  RUFF_VERSION: "0.15.16"
   NODE_VERSION: "24"
   HELM_VERSION: "v4.1.4"
   REGISTRY: 432ee26e-alloya.registry.twcstorage.ru
