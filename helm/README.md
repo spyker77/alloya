@@ -186,7 +186,7 @@ metadata:
 spec:
   acme:
     server: https://acme-staging-v02.api.letsencrypt.org/directory
-    email: evgeni@tmt-labs.de
+    email: evgeni.sautin@gmail.com
     privateKeySecretRef:
       name: letsencrypt-staging-account-key
     solvers:
@@ -201,7 +201,7 @@ metadata:
 spec:
   acme:
     server: https://acme-v02.api.letsencrypt.org/directory
-    email: evgeni@tmt-labs.de
+    email: evgeni.sautin@gmail.com
     privateKeySecretRef:
       name: letsencrypt-prod-account-key
     solvers:

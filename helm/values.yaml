@@ -122,8 +122,6 @@ config:
   # asyncpg TLS mode for MANAGED Postgres ("require"/"verify-full"). Ignored when
   # postgres.enabled=true (in-cluster has no TLS). Set "require" in values-prod.yaml.
   databaseSsl: ""
-  # In-cluster OTel collector OTLP/HTTP endpoint; empty → telemetry off (dormant).
-  # Set to http://otel-collector.observability:4318 once the collector (OTel Stage B) ships.
   otelExporterOtlpEndpoint: ""
   # Bump when rotating Fernet keys in secrets.
   integrationEncryptionCurrentVersion: 1

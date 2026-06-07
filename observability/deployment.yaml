@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openobserve
+  labels:
+    app.kubernetes.io/name: openobserve
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openobserve
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openobserve
+    spec:
+      nodeSelector:
+        pool: observability
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: observability
+          effect: NoSchedule
+      imagePullSecrets:
+        - name: craas-432ee26e-alloya
+      initContainers:
+        - name: fix-perms
+          image: busybox:1.38.0
+          command: ["sh", "-c", "chmod 0777 /data"]
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: openobserve
+          image: 432ee26e-alloya.registry.twcstorage.ru/alloya/openobserve:v0.90.3
+          envFrom:
+            - configMapRef:
+                name: openobserve-config
+            - secretRef:
+                name: openobserve-secrets
+          ports:
+            - name: http
+              containerPort: 5080
+            - name: grpc
+              containerPort: 5081
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+      volumes:
+        - name: data
+          hostPath:
+            path: /var/lib/openobserve
+            type: DirectoryOrCreate

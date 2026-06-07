@@ -46,6 +46,7 @@ config:
   domain: "alloya.ru"
   allowedOrigins: '["https://alloya.ru","https://www.alloya.ru"]'
   databaseSsl: "require"
+  otelExporterOtlpEndpoint: "http://openobserve.observability.svc.cluster.local:5080/api/default"
   legalEntityName: "ИП Бачило Владимир Вячеславович"
   legalEntityInn: "772312472422"
   legalEntityOgrnip: "324200000079075"

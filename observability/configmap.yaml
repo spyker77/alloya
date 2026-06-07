@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openobserve-config
+data:
+  ZO_LOCAL_MODE: "true"                          # single-node deployment
+  ZO_LOCAL_MODE_STORAGE: "s3"                    # ...but persist to S3, not local disk
+  ZO_S3_PROVIDER: "s3"
+  ZO_S3_SERVER_URL: "https://s3.twcstorage.ru"   # Timeweb S3-compatible endpoint
+  ZO_S3_REGION_NAME: "ru-1"                       # confirm against your Timeweb bucket's region
+  ZO_S3_BUCKET_NAME: "d78e558d-c1d4-4186-8e10-b28737ef6ae1"    # the dedicated telemetry bucket
+  ZO_S3_FEATURE_FORCE_HOSTED_STYLE: "false"      # path-style — required for S3-compatible (non-AWS)
+  ZO_COMPACT_DATA_RETENTION_DAYS: "90"           # 152-ФЗ control: overrides the 3650 (10y) default
+  ZO_DATA_DIR: "/data"
+  ZO_HTTP_PORT: "5080"
+  ZO_GRPC_PORT: "5081"
+  ZO_TELEMETRY: "false"                          # don't phone home usage stats

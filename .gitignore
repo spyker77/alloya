@@ -38,6 +38,7 @@ htmlcov/
 
 # Prod secrets live in GitHub Actions Secrets (CI) or a local gitignored file
 helm/secrets-prod.yaml
+observability/secret.env
 
 # Logs & Databases
 *.log
