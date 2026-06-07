@@ -18,10 +18,17 @@ service:
   annotations:
     k8s.timeweb.cloud/attached-loadbalancer-algo: leastconn
     k8s.timeweb.cloud/attached-loadbalancer-preset-id: "393"
+    k8s.timeweb.cloud/attached-loadbalancer-proxy-enable: "true"
 
 ports:
   web:
     appProtocol: k8s.timeweb.cloud/proto-tcp
+    proxyProtocol:
+      trustedIPs:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
     http:
       redirections:
         entryPoint:
@@ -30,6 +37,12 @@ ports:
           permanent: true
   websecure:
     appProtocol: k8s.timeweb.cloud/proto-tcp
+    proxyProtocol:
+      trustedIPs:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
     transport:
       respondingTimeouts:
         idleTimeout: "3600s"
@@ -39,3 +52,7 @@ providers:
     enabled: true # serves the alloya IngressRoute + Middlewares
   kubernetesIngress:
     enabled: true # serves cert-manager's HTTP-01 solver Ingress
+
+logs:
+  access:
+    enabled: true
