@@ -1,15 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
-	import { env } from '$env/dynamic/public';
 
-	const counterId = env.PUBLIC_YANDEX_METRIKA_ID;
-	const id = Number(counterId);
-	const enabled = Boolean(counterId) && Number.isFinite(id);
+	const id = 109681721;
+	const enabled = () => location.hostname === 'alloya.ru'; // prod domain only — keep dev/staging out of prod stats
 
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	onMount(() => {
-		if (!enabled) return;
+		if (!enabled()) return;
 
 		const w = window as any;
 		w.ym =
@@ -26,7 +24,7 @@
 	});
 
 	afterNavigate((nav) => {
-		if (!enabled || nav.type === 'enter') return;
+		if (!enabled() || nav.type === 'enter') return;
 		const ym = (window as any).ym;
 		if (typeof ym === 'function') ym(id, 'hit', location.href);
 	});

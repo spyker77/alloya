@@ -139,7 +139,6 @@ config:
   legalEntityNameLatin: "Alloya"
   legalEntityInn: ""
   legalEntityOgrnip: ""
-  yandexMetrikaId: ""
 
 postgres:
   enabled: false

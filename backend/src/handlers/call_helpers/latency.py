@@ -1,5 +1,6 @@
 import logging
 
+from src.handlers.call_helpers.metrics import record_turn
 from src.handlers.call_helpers.state import TurnLatencyTracker
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,7 @@ class CallLatencyObserver:
                 self._last_seen_item_id = item_id
                 turn = self._tracker.mark_first_audio_delta(mono_now)
                 if turn:
+                    record_turn(turn)
                     logger.info(
                         f"Call {self._call_id} - Turn {turn.turn_index}: "
                         f"pipeline={turn.pipeline_ms}ms "

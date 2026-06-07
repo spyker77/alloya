@@ -24,3 +24,16 @@ async def health_check(request: Request, response: Response, health: HealthSvc) 
     if not snapshot.accepting_requests:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return snapshot
+
+
+@router.get("/health/drain", include_in_schema=False)
+async def drain(request: Request, response: Response) -> dict[str, str]:
+    client = request.client
+    if not client or client.host not in ("127.0.0.1", "::1"):
+        response.status_code = status.HTTP_404_NOT_FOUND
+        return {"status": "not_found"}
+
+    manager = getattr(request.app.state, "shutdown_manager", None)
+    if manager is not None:
+        await manager.graceful_shutdown()
+    return {"status": "drained"}

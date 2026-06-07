@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 from unittest.mock import AsyncMock
@@ -57,7 +58,11 @@ async def test_voximplant_inbound_unsigned_returns_401_when_secret_configured(te
 
     response = await test_client.post(
         "/webhook/call/scenario",
-        json={"caller": "+79991234567", "called": "+74951234567", "session_id": "vox-sess-1"},
+        json={
+            "caller": "+79991234567",
+            "called": "+74951234567",
+            "session_id": "vox-sess-1",
+        },
     )
 
     assert response.status_code == 401
@@ -68,7 +73,13 @@ async def test_voximplant_inbound_wrong_signature_returns_401(test_client, monke
         "src.handlers.call_helpers.telephony.voximplant_webhook.CONFIG.VOXIMPLANT_WEBHOOK_SECRET",
         "vox-secret",
     )
-    body = orjson.dumps({"caller": "+79991234567", "called": "+74951234567", "session_id": "vox-sess-2"})
+    body = orjson.dumps(
+        {
+            "caller": "+79991234567",
+            "called": "+74951234567",
+            "session_id": "vox-sess-2",
+        }
+    )
 
     response = await test_client.post(
         "/webhook/call/scenario",
@@ -88,7 +99,13 @@ async def test_voximplant_inbound_valid_signature_unknown_number_returns_problem
         "src.handlers.call_helpers.telephony.voximplant_webhook.CONFIG.VOXIMPLANT_WEBHOOK_SECRET",
         secret,
     )
-    body = orjson.dumps({"caller": "+79991234567", "called": "+79999999999", "session_id": "vox-sess-3"})
+    body = orjson.dumps(
+        {
+            "caller": "+79991234567",
+            "called": "+79999999999",
+            "session_id": "vox-sess-3",
+        }
+    )
 
     response = await test_client.post(
         "/webhook/call/scenario",
@@ -131,7 +148,11 @@ async def test_voximplant_inbound_skips_signature_when_secret_unset(test_client,
 
     response = await test_client.post(
         "/webhook/call/scenario",
-        json={"caller": "+79991234567", "called": "+79999999999", "session_id": "vox-sess-5"},
+        json={
+            "caller": "+79991234567",
+            "called": "+79999999999",
+            "session_id": "vox-sess-5",
+        },
     )
 
     assert response.status_code == 422
@@ -187,9 +208,13 @@ async def test_outgoing_webhook_returns_twiml_when_token_unset(test_client, monk
     assert response.headers["content-type"].startswith("application/xml")
 
 
-def _stream_ws(token: str | None) -> AsyncMock:
+def _stream_ws(token: str | None, *, draining: bool = False) -> AsyncMock:
     ws = AsyncMock()
     ws.query_params = {"token": token} if token is not None else {}
+    event = asyncio.Event()
+    if draining:
+        event.set()
+    ws.app.state.shutdown_event = event
     return ws
 
 
@@ -217,12 +242,18 @@ async def test_media_stream_rejects_token_for_different_call():
 
 
 async def test_media_stream_passes_auth_gate_with_valid_token():
-    # Valid token but call doesn't exist → handler reaches the DB lookup and closes 4004.
-    # The signal we want: accept() WAS called (auth passed), close code is 4004 (not found),
-    # not 1008 (policy violation).
     call_id = uuid4()
     ws = _stream_ws(create_stream_token(call_id))
     await handle_media_stream(call_id, ws)
     ws.accept.assert_called_once()
     ws.close.assert_called_once()
     assert ws.close.call_args.kwargs["code"] == 4004
+
+
+async def test_media_stream_rejects_while_draining():
+    call_id = uuid4()
+    ws = _stream_ws(create_stream_token(call_id), draining=True)
+    await handle_media_stream(call_id, ws)
+    ws.accept.assert_not_called()
+    ws.close.assert_called_once()
+    assert ws.close.call_args.kwargs["code"] == 1013  # WS_1013_TRY_AGAIN_LATER

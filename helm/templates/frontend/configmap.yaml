@@ -16,4 +16,3 @@ data:
   PUBLIC_LEGAL_ENTITY_NAME: {{ .Values.config.legalEntityName | quote }}
   PUBLIC_LEGAL_ENTITY_INN: {{ .Values.config.legalEntityInn | quote }}
   PUBLIC_LEGAL_ENTITY_OGRNIP: {{ .Values.config.legalEntityOgrnip | quote }}
-  PUBLIC_YANDEX_METRIKA_ID: {{ .Values.config.yandexMetrikaId | quote }}

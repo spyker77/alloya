@@ -136,6 +136,12 @@ async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid stream token")
         return
 
+    shutdown_event = getattr(websocket.app.state, "shutdown_event", None)
+    if shutdown_event is not None and shutdown_event.is_set():
+        logger.info(f"Media-stream rejected: pod draining, call {call_id}")
+        await websocket.close(code=status.WS_1013_TRY_AGAIN_LATER, reason="Server draining")
+        return
+
     await websocket.accept()
 
     live_manager = getattr(websocket.app.state, "live_manager", None)

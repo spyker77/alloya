@@ -49,7 +49,6 @@ config:
   legalEntityName: "ИП Бачило Владимир Вячеславович"
   legalEntityInn: "772312472422"
   legalEntityOgrnip: "324200000079075"
-  yandexMetrikaId: "109681721"
 
 autoscaling:
   backend:
