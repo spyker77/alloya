@@ -16,9 +16,8 @@ permissions:
   contents: read
 
 env:
-  RUFF_VERSION: "0.15.16"
   NODE_VERSION: "24"
-  HELM_VERSION: "v4.1.4"
+  HELM_VERSION: "v4.2.0"
   REGISTRY: 432ee26e-alloya.registry.twcstorage.ru
 
 jobs:
@@ -27,10 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: astral-sh/ruff-action@v4.0.0
+      - uses: astral-sh/setup-uv@v8.2.0
         with:
-          version: ${{ env.RUFF_VERSION }}
-          args: --version
+          enable-cache: true
       - run: make backend-lint
 
   lint-frontend:
@@ -130,7 +128,7 @@ jobs:
           username: alloya
           password: ${{ secrets.TWC_REGISTRY_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/alloya/${{ matrix.service }}
           tags: |
@@ -139,6 +137,7 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: ./${{ matrix.service }}
+          platforms: linux/amd64
           push: true
           build-args: |
             APP_VERSION=${{ github.ref_name }}

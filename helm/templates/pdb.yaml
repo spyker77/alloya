@@ -1,7 +1,7 @@
 {{- if .Values.disruptionBudget.enabled }}
 {{- range $c := list "backend" "worker" "frontend" }}
 {{- $cfg := index $.Values.disruptionBudget $c }}
-{{- /* worker's component label is "worker"; its pods carry component=worker (see taskiq/worker.yaml) */ -}}
+{{- /* worker's component label is "worker"; its pods carry component=worker (see taskiq/worker.yaml) */}}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

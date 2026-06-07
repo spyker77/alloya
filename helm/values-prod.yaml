@@ -12,13 +12,11 @@ imagePullSecrets:
   - name: craas-432ee26e-alloya
 
 backend:
-  replicaCount: 1
   image:
     repository: 432ee26e-alloya.registry.twcstorage.ru/alloya/backend
     tag: "v0.1.0"
 
 frontend:
-  replicaCount: 1
   image:
     repository: 432ee26e-alloya.registry.twcstorage.ru/alloya/frontend
     tag: "v0.1.0"
@@ -31,7 +29,6 @@ frontend:
 
 taskiq:
   worker:
-    replicaCount: 1
     resources:
       requests:
         cpu: "300m"

@@ -32,6 +32,10 @@ spec:
         {{- include "alloya.podSecurityContext" . | nindent 8 }}
       serviceAccountName: {{ include "alloya.serviceAccountName" (dict "Release" .Release "Component" "frontend") }}
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      {{- if .Values.topologySpread.enabled }}
+      {{- include "alloya.topologySpread" (dict "Release" .Release "Component" "frontend") | nindent 6 }}
+      {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -75,6 +79,10 @@ spec:
               port: http
             initialDelaySeconds: 20
             periodSeconds: 30
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "10"]
       volumes:
         - name: tmp
           emptyDir: {}

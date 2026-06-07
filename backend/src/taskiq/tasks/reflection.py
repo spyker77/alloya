@@ -78,6 +78,9 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
         config = ROLE_CONFIGS[role]
         transcript = _format_transcript(messages)
         outcome = call.outcome
+        if outcome is None:
+            return {"status": "skipped", "reason": "no_outcome"}
+
         outcome_summary = call.outcome_summary
         sentiment = call.sentiment
         sentiment_score = call.sentiment_score

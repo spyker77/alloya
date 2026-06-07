@@ -1,5 +1,5 @@
-fmt_cmd  = ruff format backend --config backend/pyproject.toml
-lint_cmd = ruff check backend --config backend/pyproject.toml
+fmt_cmd  = uv run --project backend ruff format backend --config backend/pyproject.toml
+lint_cmd = uv run --project backend ruff check backend --config backend/pyproject.toml
 dc       = docker compose
 
 .DEFAULT_GOAL := help
@@ -63,7 +63,7 @@ frontend-generate:  ## Generate openapi-ts SDK from frontend/openapi.json
 	cd frontend && npm run generate:api
 
 frontend-relock:  ## Regenerate package-lock.json inside a clean Node container
-	cd frontend && docker run --rm -v "$$PWD":/app -w /app node:24-alpine npm install --package-lock-only
+	cd frontend && docker run --rm -v "$$PWD":/app -w /app node:24.14.1-alpine npm install --package-lock-only
 
 frontend-dev:  ## Vite dev server
 	cd frontend && npm run dev
