@@ -1,0 +1,33 @@
+# Local-dev reverse proxy. Prod runs on Kubernetes behind Traefik (rate limits + TLS live there).
+{$DOMAIN} {
+	# Security headers — CSP is set by the app (SvelteKit kit.csp), single source.
+	header {
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=()"
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+	}
+	# Backend: health probe, API (incl. webhooks), OpenAPI.
+	route /health {
+		reverse_proxy backend:8000
+	}
+	route /api/* {
+		reverse_proxy backend:8000
+	}
+	route /openapi.json {
+		reverse_proxy backend:8000
+	}
+	# Swagger UI — its CSP is a prod hardening (Traefik's security-headers-docs); local dev doesn't need it.
+	route /docs* {
+		reverse_proxy backend:8000
+	}
+	# MinIO storage (recordings) — same-origin so strict CSP media-src 'self' covers presigned URLs (Host preserved for SigV4).
+	route /alloya/* {
+		reverse_proxy minio:9000 {
+			header_up Host {host}
+		}
+	}
+	# Frontend SPA (default).
+	reverse_proxy frontend:3000
+}

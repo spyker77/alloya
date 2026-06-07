@@ -127,9 +127,7 @@ services:
 
   caddy:
     container_name: caddy
-    build:
-      context: ./deploy
-      dockerfile: Dockerfile
+    image: caddy:2
     restart: unless-stopped
     depends_on:
       backend:
@@ -139,7 +137,7 @@ services:
     ports:
       - "80:80"
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile
+      - ./Caddyfile:/etc/caddy/Caddyfile
     environment:
       DOMAIN: ":80"
 

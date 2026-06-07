@@ -105,7 +105,6 @@ spec:
     contentTypeNosniff: true
     referrerPolicy: strict-origin-when-cross-origin
     permissionsPolicy: camera=(), microphone=(self), geolocation=(), payment=()
-    contentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline' https://mc.yandex.ru; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self' wss: https:; media-src 'self' https: blob:; worker-src 'self' blob:; frame-ancestors 'none'"
     {{- if .Values.traefik.ingressRoute.tls.enabled }}
     stsSeconds: 63072000
     stsIncludeSubdomains: true

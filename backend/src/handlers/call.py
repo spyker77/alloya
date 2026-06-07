@@ -1010,7 +1010,7 @@ class CallWebSocketHandler:
             recipients = self.assistant_config.transcript_email_recipients
             if recipients:
                 await send_transcript_email_task.kiq(str(self.call.id), recipients)
-                logger.info(f"Call {self.call_id} - Post-call email queued for {recipients}")
+                logger.info(f"Call {self.call_id} - Post-call email queued for {len(recipients)} recipient(s)")
         except Exception:
             logger.warning(f"Failed to dispatch post-call emails for call {self.call_id}")
 

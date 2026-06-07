@@ -1,111 +1,87 @@
-# Production Deployment
+# Brand-protection placeholders
 
-Single-server deployment with Docker Compose + Caddy for **alloya.ru**.
+Static `Скоро` pages for domains we own but haven't launched. Currently:
 
-## Setup (One-Time)
+- `alloya.kz` — served from a 1 GB Almaty VPS to satisfy KazNIC's local-hosting requirement for `.kz` domains.
 
-1. **Stage the prod secrets file on the server** — never over the wire from a laptop:
+Two files: [`Caddyfile`](./Caddyfile) (auto-HTTPS via Let's Encrypt, security headers) and [`index.html`](./index.html) (single static page, inline CSS, inline aloe SVG, no external requests).
 
-   ```bash
-   ssh root@31.130.148.84 "mkdir -p /apps/alloya"
-   scp deploy/.env.prod.example root@31.130.148.84:/apps/alloya/.env.prod
-   ssh root@31.130.148.84 "chmod 600 /apps/alloya/.env.prod && $EDITOR /apps/alloya/.env.prod"
-   ```
+## Prerequisites
 
-   Fill real values (`YANDEX_API_KEY`, `YANDEX_FOLDER_ID`, `SECRET_KEY`, `POSTGRES_PASSWORD`,
-   `STORAGE_*`, etc.) directly on the server. `deploy.sh` preflights the file's
-   presence and refuses to deploy without it.
+- Clean Ubuntu 22.04 VPS, ports 80 + 443 reachable from the public internet.
+- DNS records pointed at the VPS IP (apex + `www`):
 
-2. **Login to GitHub Container Registry (GHCR)** on both ends.
-   GHCR auth uses a GitHub Personal Access Token (classic) with
-   `write:packages` (laptop) / `read:packages` (server) scope — your
-   GitHub password does NOT work for `docker login`:
+  ```bash
+  alloya.kz       A   <VPS IP>
+  www.alloya.kz   A   <VPS IP>
+  ```
 
-   ```bash
-   # Generate at https://github.com/settings/tokens. Stored in $GHCR_PAT.
-   echo "$GHCR_PAT" | docker login ghcr.io -u spyker77 --password-stdin
-   ssh root@31.130.148.84 "echo \"$GHCR_PAT\" | docker login ghcr.io -u spyker77 --password-stdin"
-   ```
+  Add `AAAA` records too if the box has IPv6.
 
-## Deploy
+## Initial setup on a clean server
 
 ```bash
-./deploy/deploy.sh           # Everything (default)
-./deploy/deploy.sh backend   # Backend only
-./deploy/deploy.sh frontend  # Frontend only
+# 1. Install Caddy from the official APT repo
+sudo apt update
+sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+  | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+  | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update
+sudo apt install -y caddy
+
+# 2. Open the firewall
+sudo ufw allow 80,443/tcp
+
+# 3. Upload the files (from your laptop, in this directory)
+scp Caddyfile     root@<VPS IP>:/etc/caddy/Caddyfile
+scp index.html    root@<VPS IP>:/tmp/index.html
+
+# 4. On the server, place index.html in the document root
+ssh root@<VPS IP>
+sudo mkdir -p /var/www/alloya-kz
+sudo mv /tmp/index.html /var/www/alloya-kz/index.html
+
+# 5. Reload Caddy — it auto-provisions the Let's Encrypt cert on first request
+sudo systemctl reload caddy
 ```
 
-**What happens:**
-
-1. Build requested image(s) locally (linux/amd64)
-2. Push to GitHub Container Registry (GHCR)
-3. Copy configs to server (compose.yml, Caddyfile, Dockerfile)
-4. Pull all images and restart changed services
-
-## Architecture
+## Verify
 
 ```bash
-Internet → Caddy:443
-              ├─ / → frontend:3000
-              ├─ /api/* → backend:8000
-              ├─ /docs → backend:8000
-              └─ /openapi.json → backend:8000
-
-backend:8000 ← db:5432, valkey:6379, minio:9000
-              │
-              ├─ PostgreSQL: Relational data (users, assistants, calls)
-              ├─ Valkey: Caching + pub/sub for live events
-              ├─ MinIO: S3-compatible storage for call recordings
-              └─ Yandex AI Studio Vector Store: knowledge-base RAG (managed)
+sudo systemctl status caddy --no-pager
+curl -I https://alloya.kz             # → HTTP/2 200, Strict-Transport-Security present
+curl -I https://www.alloya.kz         # → HTTP/2 301 → https://alloya.kz
 ```
 
-Only Caddy is exposed publicly (ports 80/443).
+Browser check: visit `https://alloya.kz`. Padlock present (cert valid), the brand mark + "Скоро в Казахстане." renders centered on a dark background.
 
-## Rate Limiting
+## Updating the page
 
-Caddy enforces rate limits (per IP) using the `caddy-ratelimit` plugin:
-
-| Endpoint | Limit | Protection |
-|----------|-------|------------|
-| `/api/auth/login` | 60/minute | Brute force |
-| `/api/auth/register` | 30/hour | Spam accounts |
-| `/api/calls/dial` | 300/minute | Toll fraud |
-| `/api/*` (general) | 3000/minute | DDoS |
-| Frontend | 3000/minute | DDoS |
-
-**Adjust limits:** Edit `Caddyfile`, then `docker compose restart caddy`.
-
-## Configuration
-
-Edit `/apps/alloya/.env.prod` **on the server** (the file `compose.yml` reads via
-`env_file:`). Keys worth paying attention to:
-
-- **Yandex AI Studio**: `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` — see *Yandex folder isolation* below
-- **Security**: `SECRET_KEY` (generate: `python3 -c "import secrets; print(secrets.token_urlsafe(64))"`)
-- **Database**: `POSTGRES_PASSWORD`
-- **Storage**: `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`
-
-## Yandex folder isolation — REQUIRED for prod safety
-
-Yandex Cloud's **folder** is the security and billing boundary. Each environment
-(prod, staging, dev) MUST use its own folder + its own service account + its own
-API key. Without isolation, a developer running `sweep_vector_store_orphans.py
---apply` against the prod folder by accident would delete real customer KB data.
-
-See `deploy/.env.prod.example` for the full template + defaults.
-
-## Troubleshooting
+Edit `index.html` locally, then:
 
 ```bash
-# View logs
-ssh root@31.130.148.84 "cd /apps/alloya && docker compose logs -f backend"
-
-# Check status
-ssh root@31.130.148.84 "cd /apps/alloya && docker compose ps"
-
-# Restart service
-ssh root@31.130.148.84 "cd /apps/alloya && docker compose restart backend"
-
-# Backup database
-ssh root@31.130.148.84 "docker exec db pg_dump -U postgres alloya > backup.sql"
+scp index.html root@<VPS IP>:/var/www/alloya-kz/index.html
 ```
+
+No Caddy reload needed — `file_server` serves the new file on next request.
+
+If you change `Caddyfile`:
+
+```bash
+scp Caddyfile root@<VPS IP>:/etc/caddy/Caddyfile
+ssh root@<VPS IP> 'sudo systemctl reload caddy'
+```
+
+## Adding a second domain later (e.g. `alloya.by`)
+
+1. Provision a VPS in the target jurisdiction (or reuse an existing one if local-hosting rules permit).
+2. Copy this directory's pattern: duplicate `Caddyfile` and `index.html`, swap `alloya.kz` → `alloya.by` and the locale strings.
+3. Run the same initial-setup steps above against the new VPS.
+
+## Notes
+
+- The Caddy ACME registration email in `Caddyfile` is the contact Let's Encrypt uses for renewal failure notices. Keep it monitored.
+- Access logs land at `/var/log/caddy/alloya-kz.log` with 10 MiB rotation × 5 files. Rarely useful — placeholders get minimal traffic.
+- The VPS only needs to run Caddy. ~30 MB RAM on the 1 GB box; the other ~970 MB sits idle.

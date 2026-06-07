@@ -88,10 +88,7 @@ This endpoint handles incoming calls. The phone number must be registered in the
 
 ## Production Deployment
 
-One image, built once from `main`, serves two targets:
-
-- **Kubernetes (current prod)** — Timeweb Managed Kubernetes via the Helm chart in `helm/` (Traefik ingress + cert-manager TLS); images in the Timeweb Container Registry; secrets via GitHub Actions Secrets (CI) or a gitignored local file (manual). See [`helm/README.md`](./helm/README.md) for setup, the deploy workflow, and CI notes.
-- **Single-server (deprecated, legacy)** — Docker Compose + Caddy on a VPS, via `deploy/deploy.sh`. The `deploy/` folder is legacy and slated for deletion; kept only for reference. See [`deploy/README.md`](./deploy/README.md).
+Built from `main` and deployed to **Kubernetes** — Timeweb Managed Kubernetes via the Helm chart in `helm/` (Traefik ingress + cert-manager TLS); images in the Timeweb Container Registry; secrets via GitHub Actions Secrets (CI) or a gitignored local file (manual). See [`helm/README.md`](./helm/README.md) for setup, the deploy workflow, and CI notes.
 
 **Versioning** — releases are semantic-version git tags (`vX.Y.Z`); the tag is both the release identity and the deployed image tag, and CI's build+deploy jobs are gated on it (`refs/tags/v*`).
 
@@ -105,12 +102,11 @@ One image, built once from `main`, serves two targets:
    git tag v1.2.3 && git push origin v1.2.3
    ```
 
-3. Ship: the tag drives the CI build+deploy to **Kubernetes** (active, gated on `refs/tags/v*`), with the cluster + `prod` Environment secrets set up (see `helm/README.md`). The deprecated single-server path runs `deploy/deploy.sh` (build → push → pull on the VPS → health-check).
+3. Ship: the tag drives the CI build+deploy to **Kubernetes** (gated on `refs/tags/v*`), with the cluster + `prod` Environment secrets set up (see `helm/README.md`).
 
 **Roll back**
 
 - **Kubernetes** → `helm rollback` — `helm/README.md` has the commands and how to find the last-good version.
-- **Single-server (legacy)** → redeploy the previous image/commit (`deploy/README.md`).
 - **Across a DB migration**, roll *forward* with a fix instead: an image that predates an `alembic upgrade` runs old code against the new schema. Only roll back past a migration if you also revert it.
 
 ## Development
@@ -142,8 +138,9 @@ make all        # Lint + test everything CI runs
 ```bash
 backend/     FastAPI + SQLAlchemy + Yandex AI Studio
 frontend/    SvelteKit + Tailwind
-helm/        Kubernetes chart — current prod deploy (see helm/README.md)
-deploy/      Legacy single-server Docker Compose + Caddy (deprecated, slated for deletion)
+helm/        Kubernetes chart — prod deploy (see helm/README.md)
+Caddyfile    Local-dev reverse proxy (Caddy)
+deploy/      Static placeholder site (KZ/BY)
 ```
 
 ## API

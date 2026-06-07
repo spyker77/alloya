@@ -1,168 +1,29 @@
-{$DOMAIN} {
-	# Security Headers (global — microphone disabled by default, enabled for dashboard)
+{
+	email evgeni.sautin@gmail.com
+}
+
+alloya.kz, www.alloya.kz {
+	@www host www.alloya.kz
+	redir @www https://alloya.kz{uri} permanent
+
+	root * /var/www/alloya-kz
+	file_server
+
 	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
 		X-Frame-Options "DENY"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
-		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self' wss: https:; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
+		-Server
 	}
 
-	# Dashboard routes need microphone access for test calls / playground
-	header /dashboard/* Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=()"
-
-	# Public health probe for uptime monitors. No rate limit — pingers hit it often.
-	route /health {
-		reverse_proxy backend:8000
-	}
-
-	# Twilio webhooks - no auth, no rate limit
-	route /api/webhook/* {
-		reverse_proxy backend:8000
-	}
-
-	# Auth endpoints - strict rate limiting
-	route /api/auth/login {
-		rate_limit {
-			zone auth_login {
-				key {remote_host}
-				events 60
-				window 1m
-			}
-		}
-		header X-RateLimit-Limit "60"
-		header X-RateLimit-Window "60"
-		reverse_proxy backend:8000
-	}
-
-	route /api/auth/register {
-		rate_limit {
-			zone auth_register {
-				key {remote_host}
-				events 30
-				window 1h
-			}
-		}
-		header X-RateLimit-Limit "30"
-		header X-RateLimit-Window "3600"
-		reverse_proxy backend:8000
-	}
-
-	# Password reset - prevent abuse
-	route /api/auth/password/forgot {
-		rate_limit {
-			zone auth_password_forgot {
-				key {remote_host}
-				events 10
-				window 15m
-			}
-		}
-		header X-RateLimit-Limit "10"
-		header X-RateLimit-Window "900"
-		reverse_proxy backend:8000
-	}
-
-	route /api/auth/password/reset {
-		rate_limit {
-			zone auth_password_reset {
-				key {remote_host}
-				events 10
-				window 15m
-			}
-		}
-		header X-RateLimit-Limit "10"
-		header X-RateLimit-Window "900"
-		reverse_proxy backend:8000
-	}
-
-	# Call dialing - prevent toll fraud
-	route /api/calls/dial {
-		rate_limit {
-			zone calls_dial {
-				key {remote_host}
-				events 300
-				window 1m
-			}
-		}
-		header X-RateLimit-Limit "300"
-		header X-RateLimit-Window "60"
-		reverse_proxy backend:8000
-	}
-
-	# Public demo call - unauthenticated + triggers a paid outbound call
-	route /api/calls/demo {
-		rate_limit {
-			zone calls_demo {
-				key {remote_host}
-				events 5
-				window 1m
-			}
-		}
-		header X-RateLimit-Limit "5"
-		header X-RateLimit-Window "60"
-		reverse_proxy backend:8000
-	}
-
-	# Knowledge sync - prevent embedding cost abuse
-	route /api/knowledge/sync {
-		rate_limit {
-			zone knowledge_sync {
-				key {remote_host}
-				events 1
-				window 1m
-			}
-		}
-		header X-RateLimit-Limit "1"
-		header X-RateLimit-Window "60"
-		reverse_proxy backend:8000
-	}
-
-	# Public contact form - aggressive cap to blunt spam bursts.
-	# Backend also has a honeypot + submit-timing guard as a second layer.
-	route /api/contact {
-		rate_limit {
-			zone contact_form {
-				key {remote_host}
-				events 10
-				window 1h
-			}
-		}
-		header X-RateLimit-Limit "10"
-		header X-RateLimit-Window "3600"
-		reverse_proxy backend:8000
-	}
-
-	# General API
-	route /api/* {
-		rate_limit {
-			zone api_general {
-				key {remote_host}
-				events 3000
-				window 1m
-			}
-		}
-		header X-RateLimit-Limit "3000"
-		header X-RateLimit-Window "60"
-		reverse_proxy backend:8000
-	}
-
-	# OpenAPI docs and schemas
-	route /openapi.json {
-		reverse_proxy backend:8000
-	}
-	route /docs* {
-		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' cdn.jsdelivr.net; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self' wss: https:; frame-ancestors 'none'"
-		reverse_proxy backend:8000
-	}
-
-	# Frontend - default handler
-	rate_limit {
-		zone frontend {
-			key {remote_host}
-			events 3000
-			window 1m
+	# Lightweight access log (rotate via logrotate; default config is fine)
+	log {
+		output file /var/log/caddy/alloya-kz.log {
+			roll_size 10MiB
+			roll_keep 5
 		}
 	}
-	reverse_proxy frontend:3000
 }
