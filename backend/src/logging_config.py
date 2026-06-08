@@ -1,6 +1,12 @@
 import logging
+import os
 import sys
 from urllib.parse import parse_qsl
+
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.resources import Resource
 
 from src.config import CONFIG
 
@@ -64,6 +70,8 @@ def setup_logging(log_level: str | None = None) -> None:
     root_logger.addHandler(handler)
     root_logger.setLevel(level)
 
+    _add_otlp_log_export()
+
     access_logger = logging.getLogger("uvicorn.access")
     access_logger.setLevel(logging.INFO)
     access_logger.addFilter(RedactSensitiveQueryParamsFilter())
@@ -72,3 +80,18 @@ def setup_logging(log_level: str | None = None) -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
     _logging_configured = True
+
+
+def _add_otlp_log_export() -> None:
+    if not os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        return
+    provider = LoggerProvider(resource=Resource.create())
+    provider.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter()))
+    logging.getLogger().addHandler(LoggingHandler(level=logging.NOTSET, logger_provider=provider))
+
+
+def route_uvicorn_to_root() -> None:
+    for name in ("uvicorn", "uvicorn.access", "uvicorn.error"):
+        lg = logging.getLogger(name)
+        lg.handlers.clear()
+        lg.propagate = True

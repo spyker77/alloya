@@ -126,8 +126,8 @@ config:
   otelExporterOtlpProtocol: "http/protobuf"
   otelTracesExporter: "none"
   otelMetricsExporter: "otlp"
-  otelLogsExporter: "otlp"
-  otelPythonLoggingAutoInstrumentationEnabled: "true"
+  otelLogsExporter: "none"
+  otelPythonLoggingAutoInstrumentationEnabled: "false"
   otelPythonFastapiExcludedUrls: "media-stream,web-call,playground/chat,live/ws"
   # Bump when rotating Fernet keys in secrets.
   integrationEncryptionCurrentVersion: 1

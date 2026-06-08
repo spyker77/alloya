@@ -42,7 +42,7 @@ from src.infrastructure.redis import close_redis_pool
 from src.infrastructure.sentry import init_sentry
 from src.infrastructure.storage import init_storage
 from src.infrastructure.twilio import close_twilio_client
-from src.logging_config import setup_logging
+from src.logging_config import route_uvicorn_to_root, setup_logging
 from src.middleware import setup_exception_handlers
 from src.services.demo import ensure_demo_assistant
 from src.services.live import LiveConnectionManager
@@ -61,6 +61,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     init_sentry()
 
     if not broker.is_worker_process:
+        route_uvicorn_to_root()
         await broker.startup()
 
     await init_storage()
