@@ -1,7 +1,18 @@
 import { browser } from '$app/environment';
 import * as m from '$lib/i18n/messages-shared';
-import { storage } from '$lib/utils/storage';
 import { client } from './generated/client.gen';
+import { getValidToken, refresh } from './session';
+import {
+	backoffMs,
+	sleep,
+	RETRYABLE_STATUS,
+	IDEMPOTENT_METHODS,
+	DEFAULT_MAX_RETRIES,
+	DEFAULT_RETRY_BASE_MS
+} from './retry';
+
+export { getToken, setToken, tryRefresh, getValidToken } from './session';
+export { backoffMs } from './retry';
 
 // Default is same-origin — Caddy proxies /api/* to the backend.
 // Override via VITE_API_URL for cross-host dev.
@@ -18,6 +29,13 @@ export class ApiValidationError extends Error {
 		super(message);
 		this.name = 'ApiValidationError';
 		this.fieldErrors = fieldErrors;
+	}
+}
+
+export class SessionExpiredError extends Error {
+	constructor(message = 'Session expired') {
+		super(message);
+		this.name = 'SessionExpiredError';
 	}
 }
 
@@ -108,59 +126,6 @@ export function toApiError(error: unknown, statusCode: number): Error {
 	return new Error(extractErrorMessage(error, statusCode));
 }
 
-export function getToken(): string | null {
-	return storage.get('token');
-}
-
-export function setToken(token: string | null): void {
-	if (token) storage.set('token', token);
-	else storage.remove('token');
-}
-
-// Transient failures worth retrying: gateway/unavailable from a deploy, pod cycle, or dropped connection.
-const RETRYABLE_STATUS = new Set([502, 503, 504]);
-const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-const DEFAULT_MAX_RETRIES = 3;
-const DEFAULT_RETRY_BASE_MS = 300;
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-export function backoffMs(attempt: number, baseMs: number): number {
-	return Math.random() * baseMs * 2 ** attempt;
-}
-
-let refreshPromise: Promise<boolean> | null = null;
-
-async function refreshToken(): Promise<boolean> {
-	for (let attempt = 0; ; attempt++) {
-		try {
-			const response = await fetch(`${API_URL}${API_PREFIX}/auth/refresh`, {
-				method: 'POST',
-				credentials: 'include'
-			});
-			if (!response.ok) return false;
-			const data = await response.json();
-			setToken(data.access_token);
-			return true;
-		} catch {
-			if (attempt < DEFAULT_MAX_RETRIES) {
-				await sleep(backoffMs(attempt, DEFAULT_RETRY_BASE_MS));
-				continue;
-			}
-			return false;
-		}
-	}
-}
-
-export function tryRefresh(): Promise<boolean> {
-	if (!refreshPromise) {
-		refreshPromise = refreshToken().finally(() => {
-			refreshPromise = null;
-		});
-	}
-	return refreshPromise;
-}
-
 function withBearer(source: Request, token: string | null): Request {
 	if (!token) return source;
 	const headers = new Headers(source.headers);
@@ -169,9 +134,8 @@ function withBearer(source: Request, token: string | null): Request {
 }
 
 export interface AuthFetchDeps {
-	getToken: () => string | null;
-	setToken: (token: string | null) => void;
-	tryRefresh: () => Promise<boolean>;
+	getValidToken: () => Promise<string | null>;
+	refresh: () => Promise<boolean>;
 	fetch?: typeof fetch;
 	maxRetries?: number;
 	retryBaseMs?: number;
@@ -205,31 +169,22 @@ export function createAuthFetch(deps: AuthFetchDeps): typeof fetch {
 	return async (input, init) => {
 		const baseRequest = input instanceof Request ? input : new Request(input, init);
 		const { pathname } = new URL(baseRequest.url);
-
 		const retryable = baseRequest.clone();
-		const response = await fetchResilient(withBearer(baseRequest, deps.getToken()));
+		const response = await fetchResilient(withBearer(baseRequest, await deps.getValidToken()));
 
 		if (response.status !== 401) return response;
 
 		// Auth endpoints must never trigger another refresh — that loops.
-		if (pathname.startsWith('/api/auth/')) {
-			deps.setToken(null);
-			return response;
-		}
+		if (pathname.startsWith('/api/auth/')) return response;
 
-		const refreshed = await deps.tryRefresh();
-		if (!refreshed) {
-			deps.setToken(null);
-			return response;
-		}
+		const refreshed = await deps.refresh();
+		if (!refreshed) return response;
 
-		const retryResponse = await fetchResilient(withBearer(retryable, deps.getToken()));
-		if (retryResponse.status === 401) deps.setToken(null);
-		return retryResponse;
+		return fetchResilient(withBearer(retryable, await deps.getValidToken()));
 	};
 }
 
-const authFetch = createAuthFetch({ getToken, setToken, tryRefresh });
+const authFetch = createAuthFetch({ getValidToken, refresh });
 
 client.setConfig({
 	baseUrl: API_URL,
@@ -241,7 +196,7 @@ client.setConfig({
 client.interceptors.error.use((error, response) => {
 	if (!response) return error instanceof Error ? error : new Error(String(error));
 
-	if (response.status === 401) return new Error('Session expired');
+	if (response.status === 401) return new SessionExpiredError();
 
 	return toApiError(error, response.status);
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockUser } from '../../setup';
+import { SessionExpiredError } from '$lib/api/client';
 
 const { mockGetToken, mockSetToken, mockLogin, mockRegister, mockLogout, mockGetMyProfile } = vi.hoisted(() => ({
 	mockGetToken: vi.fn(),
@@ -77,7 +78,7 @@ describe('auth store', () => {
 
 		it('sets sessionExpired when token exists but getMyProfile fails with "Session expired"', async () => {
 			mockGetToken.mockReturnValue('invalid-token');
-			mockGetMyProfile.mockRejectedValue(new Error('Session expired'));
+			mockGetMyProfile.mockRejectedValue(new SessionExpiredError());
 
 			await auth.init();
 
@@ -135,7 +136,7 @@ describe('auth store', () => {
 
 		it('resets sessionExpired on successful login', async () => {
 			mockGetToken.mockReturnValue('old-token');
-			mockGetMyProfile.mockRejectedValue(new Error('Session expired'));
+			mockGetMyProfile.mockRejectedValue(new SessionExpiredError());
 			await auth.init();
 			expect(auth.state.sessionExpired).toBe(true);
 
@@ -214,7 +215,7 @@ describe('auth store', () => {
 
 		it('resets sessionExpired on logout', async () => {
 			mockGetToken.mockReturnValue('old-token');
-			mockGetMyProfile.mockRejectedValue(new Error('Session expired'));
+			mockGetMyProfile.mockRejectedValue(new SessionExpiredError());
 			await auth.init();
 			expect(auth.state.sessionExpired).toBe(true);
 

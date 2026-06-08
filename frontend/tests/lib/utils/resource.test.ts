@@ -131,4 +131,76 @@ describe('createResource', () => {
 		expect(r.error).toBe('manual');
 		expect(r.data).toBe('x');
 	});
+
+	describe('concurrency', () => {
+		function deferred<T>() {
+			const resolvers: Array<(v: T) => void> = [];
+			const fetcher = () => new Promise<T>((res) => resolvers.push(res));
+			return { fetcher, resolvers };
+		}
+
+		it('drops a stale out-of-order response — the latest run wins', async () => {
+			const { fetcher, resolvers } = deferred<string>();
+			const r = createResource(fetcher);
+
+			const pA = r.run();
+			const pB = r.run();
+
+			resolvers[1]('B'); // newer settles first
+			await pB;
+			expect(r.data).toBe('B');
+
+			resolvers[0]('A'); // older settles later — must not overwrite
+			await pA;
+			expect(r.data).toBe('B');
+		});
+
+		it('keeps isLoading until the latest run settles', async () => {
+			const { fetcher, resolvers } = deferred<string>();
+			const r = createResource(fetcher);
+
+			const pA = r.run();
+			const pB = r.run();
+			expect(r.isLoading).toBe(true);
+
+			resolvers[0]('A'); // superseded run settles
+			await pA;
+			expect(r.isLoading).toBe(true); // latest still in flight
+
+			resolvers[1]('B');
+			await pB;
+			expect(r.isLoading).toBe(false);
+		});
+
+		it('a silent poll superseding a non-silent run does not strand the spinner', async () => {
+			const { fetcher, resolvers } = deferred<string>();
+			const r = createResource(fetcher);
+
+			const pA = r.run();
+			const pB = r.run({ silent: true });
+			expect(r.isLoading).toBe(true);
+
+			resolvers[1]('poll'); // silent + newer commits data
+			await pB;
+			expect(r.data).toBe('poll');
+
+			resolvers[0]('A'); // non-silent + older settles — clears spinner, keeps newer data
+			await pA;
+			expect(r.isLoading).toBe(false);
+			expect(r.data).toBe('poll');
+		});
+
+		it('reset() discards an in-flight run result', async () => {
+			const { fetcher, resolvers } = deferred<string>();
+			const r = createResource(fetcher);
+
+			const p = r.run();
+			r.reset();
+			resolvers[0]('late');
+			await p;
+
+			expect(r.data).toBe(null);
+			expect(r.isLoading).toBe(false);
+		});
+	});
 });

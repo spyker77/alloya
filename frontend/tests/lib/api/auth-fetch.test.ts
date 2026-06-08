@@ -3,9 +3,8 @@ import type { Mock } from 'vitest';
 import { backoffMs, createAuthFetch } from '$lib/api/client';
 
 interface AuthFetchDeps {
-	getToken: Mock;
-	setToken: Mock;
-	tryRefresh: Mock;
+	getValidToken: Mock;
+	refresh: Mock;
 	fetch: Mock;
 	retryBaseMs: number;
 }
@@ -18,14 +17,13 @@ interface AuthFetchFixtures {
 const test = base.extend<AuthFetchFixtures>({
 	deps: async ({ task: _task }, use: (value: AuthFetchDeps) => Promise<void>) => {
 		const deps: AuthFetchDeps = {
-			getToken: vi.fn(),
-			setToken: vi.fn(),
-			tryRefresh: vi.fn(),
+			getValidToken: vi.fn(),
+			refresh: vi.fn(),
 			fetch: vi.fn(),
 			retryBaseMs: 0 // instant retries in tests
 		};
-		deps.getToken.mockReturnValue(null);
-		deps.tryRefresh.mockResolvedValue(false);
+		deps.getValidToken.mockResolvedValue(null);
+		deps.refresh.mockResolvedValue(false);
 		await use(deps);
 	},
 	authFetch: async ({ deps }, use: (value: typeof fetch) => Promise<void>) => {
@@ -48,7 +46,7 @@ async function readAuthHeader(fetchMock: Mock): Promise<string | null> {
 describe('createAuthFetch', () => {
 	describe('Authorization header injection', () => {
 		test('adds Bearer header when a token is present', async ({ deps, authFetch }) => {
-			deps.getToken.mockReturnValue('access-abc');
+			deps.getValidToken.mockResolvedValue('access-abc');
 			deps.fetch.mockResolvedValue(mockResponse(200));
 
 			await authFetch(new Request('https://api.example.com/api/users/me'));
@@ -72,7 +70,7 @@ describe('createAuthFetch', () => {
 			const result = await authFetch(new Request('https://api.example.com/api/users/me'));
 
 			expect(result.status).toBe(200);
-			expect(deps.tryRefresh).not.toHaveBeenCalled();
+			expect(deps.refresh).not.toHaveBeenCalled();
 			expect(deps.fetch).toHaveBeenCalledTimes(1);
 		});
 
@@ -82,67 +80,82 @@ describe('createAuthFetch', () => {
 				await authFetch(new Request('https://api.example.com/api/users/me'));
 			}
 
-			expect(deps.tryRefresh).not.toHaveBeenCalled();
+			expect(deps.refresh).not.toHaveBeenCalled();
 		});
 	});
 
 	describe('401 on non-auth endpoint', () => {
 		test('refreshes, retries with the new token, returns the retry response', async ({ deps, authFetch }) => {
-			deps.getToken.mockReturnValueOnce('stale').mockReturnValueOnce('fresh');
+			deps.getValidToken.mockResolvedValueOnce('stale').mockResolvedValueOnce('fresh');
 			deps.fetch.mockResolvedValueOnce(mockResponse(401)).mockResolvedValueOnce(mockResponse(200, { retried: true }));
-			deps.tryRefresh.mockResolvedValue(true);
+			deps.refresh.mockResolvedValue(true);
 
 			const result = await authFetch(new Request('https://api.example.com/api/campaigns'));
 
 			expect(result.status).toBe(200);
-			expect(deps.tryRefresh).toHaveBeenCalledTimes(1);
+			expect(deps.refresh).toHaveBeenCalledTimes(1);
 			expect(deps.fetch).toHaveBeenCalledTimes(2);
 			expect(await readAuthHeader(deps.fetch)).toBe('Bearer fresh');
 		});
 
-		test('clears the token and returns the 401 when refresh fails', async ({ deps, authFetch }) => {
-			deps.getToken.mockReturnValue('stale');
+		test('returns the 401 when refresh fails (teardown is the refresh’s job, not the wrapper’s)', async ({
+			deps,
+			authFetch
+		}) => {
+			deps.getValidToken.mockResolvedValue('stale');
 			deps.fetch.mockResolvedValue(mockResponse(401));
+			deps.refresh.mockResolvedValue(false);
 
 			const result = await authFetch(new Request('https://api.example.com/api/campaigns'));
 
 			expect(result.status).toBe(401);
-			expect(deps.setToken).toHaveBeenCalledWith(null);
-			expect(deps.fetch).toHaveBeenCalledTimes(1);
+			expect(deps.refresh).toHaveBeenCalledTimes(1);
+			expect(deps.fetch).toHaveBeenCalledTimes(1); // initial 401, no retry (refresh failed)
 		});
 
-		test('clears the token if the retry itself returns 401', async ({ deps, authFetch }) => {
-			deps.getToken.mockReturnValue('token');
+		test('a retry that still 401s fails ONLY that request — no session teardown', async ({ deps, authFetch }) => {
+			deps.getValidToken.mockResolvedValue('token');
 			deps.fetch.mockResolvedValueOnce(mockResponse(401)).mockResolvedValueOnce(mockResponse(401));
-			deps.tryRefresh.mockResolvedValue(true);
+			deps.refresh.mockResolvedValue(true);
 
 			const result = await authFetch(new Request('https://api.example.com/api/campaigns'));
 
-			expect(result.status).toBe(401);
-			expect(deps.setToken).toHaveBeenCalledWith(null);
-			expect(deps.fetch).toHaveBeenCalledTimes(2);
+			expect(result.status).toBe(401); // this request fails…
+			expect(deps.fetch).toHaveBeenCalledTimes(2); // …after exactly one retry, no cascade
+		});
+
+		test('concurrent 401s never cascade into a logout', async ({ deps, authFetch }) => {
+			deps.getValidToken.mockResolvedValue('token');
+			deps.refresh.mockResolvedValue(true);
+			deps.fetch.mockResolvedValue(mockResponse(401));
+
+			const results = await Promise.all(
+				Array.from({ length: 4 }, () => authFetch(new Request('https://api.example.com/api/x')))
+			);
+
+			expect(results.map((r) => r.status)).toEqual([401, 401, 401, 401]);
+			expect(deps.fetch).toHaveBeenCalledTimes(8); // 4 × (initial + one retry); no extra rounds
 		});
 	});
 
 	describe('401 on /api/auth/* endpoints', () => {
-		test('does not trigger refresh and clears the token', async ({ deps, authFetch }) => {
-			deps.getToken.mockReturnValue('token');
+		test('does not trigger a refresh on auth endpoints', async ({ deps, authFetch }) => {
+			deps.getValidToken.mockResolvedValue('token');
 			deps.fetch.mockResolvedValue(mockResponse(401));
 
 			const result = await authFetch(new Request('https://api.example.com/api/auth/login'));
 
 			expect(result.status).toBe(401);
-			expect(deps.tryRefresh).not.toHaveBeenCalled();
-			expect(deps.setToken).toHaveBeenCalledWith(null);
+			expect(deps.refresh).not.toHaveBeenCalled();
 			expect(deps.fetch).toHaveBeenCalledTimes(1);
 		});
 	});
 
 	describe('body-bearing requests', () => {
 		test('replays a POST with JSON body after refresh', async ({ deps, authFetch }) => {
-			deps.getToken.mockReturnValueOnce('stale').mockReturnValueOnce('fresh');
+			deps.getValidToken.mockResolvedValueOnce('stale').mockResolvedValueOnce('fresh');
 			deps.fetch.mockResolvedValueOnce(mockResponse(401)).mockResolvedValueOnce(mockResponse(201, { ok: true }));
-			deps.tryRefresh.mockResolvedValue(true);
+			deps.refresh.mockResolvedValue(true);
 
 			const originalRequest = new Request('https://api.example.com/api/campaigns', {
 				method: 'POST',
@@ -260,17 +273,17 @@ describe('createAuthFetch', () => {
 			deps,
 			authFetch
 		}) => {
-			deps.getToken.mockReturnValueOnce('stale').mockReturnValue('fresh');
+			deps.getValidToken.mockResolvedValueOnce('stale').mockResolvedValue('fresh');
 			deps.fetch
 				.mockResolvedValueOnce(mockResponse(503)) // transient → retried with same token
 				.mockResolvedValueOnce(mockResponse(401)) // now 401 → triggers refresh
 				.mockResolvedValueOnce(mockResponse(200, { ok: true })); // post-refresh attempt
-			deps.tryRefresh.mockResolvedValue(true);
+			deps.refresh.mockResolvedValue(true);
 
 			const result = await authFetch(new Request('https://api.example.com/api/campaigns'));
 
 			expect(result.status).toBe(200);
-			expect(deps.tryRefresh).toHaveBeenCalledTimes(1);
+			expect(deps.refresh).toHaveBeenCalledTimes(1);
 			expect(deps.fetch).toHaveBeenCalledTimes(3);
 		});
 	});

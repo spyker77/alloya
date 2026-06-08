@@ -28,26 +28,33 @@ export function createResource<T>(fetcher: () => Promise<T>, options: ResourceOp
 	let data = $state<T | null>(null);
 	let error = $state('');
 	let isLoading = $state(false);
+	let runToken = 0; // bump per run; only the latest commits data — drops stale out-of-order responses
+	let loadToken = 0; // bump per non-silent run; gates isLoading/error so a silent poll can't strand the spinner
 
 	async function run(opts?: RunOptions): Promise<T | undefined> {
 		const silent = opts?.silent === true;
+		const rt = ++runToken;
+		let lt = loadToken;
 		if (!silent) {
+			lt = ++loadToken;
 			error = '';
 			isLoading = true;
 		}
 		try {
 			const result = await fetcher();
-			data = result;
+			if (rt === runToken) data = result;
 			return result;
 		} catch (err) {
-			if (!silent) error = onError(err);
+			if (!silent && lt === loadToken) error = onError(err);
 			return undefined;
 		} finally {
-			if (!silent) isLoading = false;
+			if (!silent && lt === loadToken) isLoading = false;
 		}
 	}
 
 	function reset() {
+		runToken++;
+		loadToken++;
 		data = null;
 		error = '';
 		isLoading = false;

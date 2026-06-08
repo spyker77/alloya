@@ -1,5 +1,5 @@
 import { browser } from '$app/environment';
-import { getToken, setToken } from '$lib/api/client';
+import { getToken, setToken, SessionExpiredError } from '$lib/api/client';
 import { getMyProfile, login as apiLogin, logout as apiLogout, register as apiRegister } from '$lib/api/generated';
 import type { UserResponse } from '$lib/api/generated';
 
@@ -46,7 +46,7 @@ async function init() {
 	try {
 		setAuthenticated(await getMyProfile({ throwOnError: true }));
 	} catch (err) {
-		if (err instanceof Error && err.message === 'Session expired') {
+		if (err instanceof SessionExpiredError) {
 			setToken(null);
 			setAnonymous(true);
 		} else {
