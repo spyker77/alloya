@@ -8,7 +8,7 @@ echo "Running database migrations..."
 alembic upgrade head
 
 echo "Starting application..."
-exec uvicorn \
+exec opentelemetry-instrument uvicorn \
     src.main:app \
     --proxy-headers \
     --host 0.0.0.0 \

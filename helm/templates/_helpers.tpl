@@ -119,3 +119,20 @@ resources:
   limits:
     memory: "32Mi"
 {{- end -}}
+
+{{/*
+OTel resource attributes from the k8s downward API (per-pod/node correlation).
+$(VAR) is expanded by kubelet at runtime, so K8S_* must precede OTEL_RESOURCE_ATTRIBUTES.
+*/}}
+{{- define "alloya.otelResourceEnv" -}}
+- name: K8S_POD_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.name
+- name: K8S_NODE_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: spec.nodeName
+- name: OTEL_RESOURCE_ATTRIBUTES
+  value: "k8s.pod.name=$(K8S_POD_NAME),k8s.node.name=$(K8S_NODE_NAME)"
+{{- end -}}

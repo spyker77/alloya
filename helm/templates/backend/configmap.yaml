@@ -25,6 +25,12 @@ data:
   DATABASE_PORT: {{ ternary (.Values.postgres.port | toString) (.Values.secrets.databasePort | default "5432" | toString) .Values.postgres.enabled | quote }}
   DATABASE_SSL: {{ ternary "" .Values.config.databaseSsl .Values.postgres.enabled | quote }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otelExporterOtlpEndpoint | quote }}
+  OTEL_EXPORTER_OTLP_PROTOCOL: {{ .Values.config.otelExporterOtlpProtocol | quote }}
+  OTEL_TRACES_EXPORTER: {{ .Values.config.otelTracesExporter | quote }}
+  OTEL_METRICS_EXPORTER: {{ .Values.config.otelMetricsExporter | quote }}
+  OTEL_LOGS_EXPORTER: {{ .Values.config.otelLogsExporter | quote }}
+  OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: {{ .Values.config.otelPythonLoggingAutoInstrumentationEnabled | quote }}
+  OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: {{ .Values.config.otelPythonFastapiExcludedUrls | quote }}
   STORAGE_ENDPOINT: {{ ternary (printf "http://%s-minio:%v" .Release.Name .Values.minio.apiPort) (.Values.secrets.storageEndpoint | default "") .Values.minio.enabled | quote }}
   STORAGE_BUCKET: {{ required "secrets.storageBucket required" .Values.secrets.storageBucket | quote }}
   {{- if and .Values.minio.enabled .Values.minio.publicHost }}

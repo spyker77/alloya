@@ -48,12 +48,16 @@ spec:
         - name: scheduler
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
-          command: ["taskiq", "scheduler", "src.taskiq.scheduler:scheduler"]
+          command: ["opentelemetry-instrument", "taskiq", "scheduler", "src.taskiq.scheduler:scheduler"]
           envFrom:
             - configMapRef:
                 name: {{ .Release.Name }}-backend-config
             - secretRef:
                 name: {{ .Release.Name }}-backend
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "{{ .Release.Name }}-scheduler"
+            {{- include "alloya.otelResourceEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.taskiq.scheduler.resources | nindent 12 }}
           securityContext:

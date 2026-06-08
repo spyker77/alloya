@@ -39,15 +39,18 @@ kubectl -n observability port-forward svc/openobserve 5080:5080
 
 Ingest stays internal (ClusterIP) — nothing is published to Traefik/the LB.
 
-## Wire the app — the keystone (lights up the dormant OTel)
+## Wire the app
 
-OpenObserve requires Basic auth on OTLP. Compute it once:
+The app is auto-instrumented (`opentelemetry-instrument`) and exports **metrics + logs**
+over OTLP/HTTP (traces are off — `OTEL_TRACES_EXPORTER=none`). OpenObserve requires Basic
+auth on OTLP — compute it once:
 
 ```bash
-echo -n '<root-email>:<root-password>' | base64   # → <B64>
+echo -n '<svc-account-email>:<token>' | base64   # → <B64>
 ```
 
-Then in the app's Helm config:
+Only two values to set (the rest of the `OTEL_*` config and the Secret plumbing are
+already in the chart):
 
 - `helm/values-prod.yaml`:
 
@@ -63,11 +66,32 @@ Then in the app's Helm config:
     otelExporterOtlpHeaders: "Authorization=Basic <B64>"
   ```
 
-The backend's OTLP/HTTP exporter reads `OTEL_EXPORTER_OTLP_HEADERS` from the env
-automatically (no code change). This needs `OTEL_EXPORTER_OTLP_HEADERS` plumbed into the
-backend Secret template — ask to apply that small Helm change.
+Redeploy → `http_server_*`, `db_client_*`, and `voice.turn.*` metrics + logs flow into
+OpenObserve.
 
-Redeploy the app → traces + the `voice.turn.*` metrics flow into OpenObserve.
+## Dashboard as code
+
+Validated against OpenObserve **v0.90.3** (org `default`). Queries: [`dashboards.md`](./dashboards.md).
+
+- `dashboards/voice-pipeline.json` — dashboard **v5** schema, 8 panels, PromQL/metrics.
+
+Apply (only host + auth header differ in prod — a service-account `Bearer <token>`
+instead of `Basic <b64>`):
+
+```sh
+OO=http://localhost:5080; ORG=default; AUTH='Authorization: Basic <b64(user:pass)>'
+curl -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+  "$OO/api/$ORG/dashboards?folder=default" --data-binary @dashboards/voice-pipeline.json
+```
+
+Re-POSTing with empty `dashboardId` creates a new copy; use PUT to update in place.
+`voice_turn_*` stream names are unconfirmed until calls populate them — OpenObserve may
+append a `_milliseconds` unit suffix; verify in **Streams** and adjust if so.
+
+**Alerts deferred** to reduce surface area. Sentry covers error alerting; voice-latency
+alerts need the `voice_turn_*` streams (after first calls). Queries/thresholds live in
+[`dashboards.md`](./dashboards.md) §2 — when ready, note the **v2** alert API
+(`POST /api/v2/{org}/alerts`) needs a destination + template.
 
 ## Notes
 

@@ -69,7 +69,7 @@ spec:
         - name: backend
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
-          command: ["uvicorn", "src.main:app", "--proxy-headers", "--host", "0.0.0.0", "--port", "{{ .Values.backend.appPort }}"]
+          command: ["opentelemetry-instrument", "uvicorn", "src.main:app", "--proxy-headers", "--host", "0.0.0.0", "--port", "{{ .Values.backend.appPort }}"]
           ports:
             - name: http
               containerPort: {{ .Values.backend.appPort }}
@@ -78,6 +78,10 @@ spec:
                 name: {{ .Release.Name }}-backend
             - configMapRef:
                 name: {{ .Release.Name }}-backend-config
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "{{ .Release.Name }}-backend"
+            {{- include "alloya.otelResourceEnv" . | nindent 12 }}
           livenessProbe:
             httpGet:
               path: /health/live

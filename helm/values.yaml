@@ -123,6 +123,12 @@ config:
   # postgres.enabled=true (in-cluster has no TLS). Set "require" in values-prod.yaml.
   databaseSsl: ""
   otelExporterOtlpEndpoint: ""
+  otelExporterOtlpProtocol: "http/protobuf"
+  otelTracesExporter: "none"
+  otelMetricsExporter: "otlp"
+  otelLogsExporter: "otlp"
+  otelPythonLoggingAutoInstrumentationEnabled: "true"
+  otelPythonFastapiExcludedUrls: "media-stream,web-call,playground/chat,live/ws"
   # Bump when rotating Fernet keys in secrets.
   integrationEncryptionCurrentVersion: 1
   usdToRub: "77.0"
