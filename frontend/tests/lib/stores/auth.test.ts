@@ -88,7 +88,7 @@ describe('auth store', () => {
 			expect(mockSetToken).toHaveBeenCalledWith(null);
 		});
 
-		it('does not set sessionExpired on network or server errors', async () => {
+		it('keeps the token (no logout) on a network or server error so a reload can recover', async () => {
 			mockGetToken.mockReturnValue('valid-token');
 			mockGetMyProfile.mockRejectedValue(new Error('Failed to fetch'));
 
@@ -97,7 +97,7 @@ describe('auth store', () => {
 			expect(auth.state.user).toBe(null);
 			expect(auth.state.isAuthenticated).toBe(false);
 			expect(auth.state.sessionExpired).toBe(false);
-			expect(mockSetToken).toHaveBeenCalledWith(null);
+			expect(mockSetToken).not.toHaveBeenCalledWith(null);
 		});
 
 		it('does not set sessionExpired when no token exists (anonymous visitor)', async () => {

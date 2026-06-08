@@ -2,7 +2,7 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { tick, type Snippet } from 'svelte';
+	import { onMount, tick, type Snippet } from 'svelte';
 	import { ampluaLabel, translateKey, voiceLabel } from '$lib/i18n/lookups-dashboard';
 	import {
 		compatibleAmpluaFor,
@@ -195,6 +195,12 @@
 			isLoadingMcp = false;
 		}
 	}
+
+	onMount(() => {
+		loadKnowledgeDocuments();
+		loadIntegrations();
+		loadMcpConnections();
+	});
 
 	function providerLabel(providerKey: string): string {
 		const provider = availableIntegrationProviders.find((p) => p.provider === providerKey);

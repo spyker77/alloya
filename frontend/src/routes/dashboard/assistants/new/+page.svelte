@@ -111,15 +111,11 @@
 		autoRetryDelayMinutes = role.default_retry_delay_minutes ?? 60;
 	}
 
-	onMount(async () => {
+	onMount(() => {
 		const defaultRole = roles.find((r) => r.role === 'custom');
 		if (defaultRole) {
 			applyRole(defaultRole);
 		}
-
-		await assistantFormRef.loadKnowledgeDocuments();
-		await assistantFormRef.loadIntegrations();
-		await assistantFormRef.loadMcpConnections();
 	});
 
 	const createAction = createResource(

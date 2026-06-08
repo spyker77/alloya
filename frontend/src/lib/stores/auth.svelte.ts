@@ -41,17 +41,17 @@ async function init() {
 		return;
 	}
 
-	// Optimistic: a stored token means almost-certainly logged in. Flip now so the prerendered
-	// logged-out CTA doesn't linger for the getMyProfile round-trip; downgrade below only if it fails.
 	state.isAuthenticated = true;
 
 	try {
-		const user = await getMyProfile({ throwOnError: true });
-		setAuthenticated(user);
+		setAuthenticated(await getMyProfile({ throwOnError: true }));
 	} catch (err) {
-		setToken(null);
-		const expired = err instanceof Error && err.message === 'Session expired';
-		setAnonymous(expired);
+		if (err instanceof Error && err.message === 'Session expired') {
+			setToken(null);
+			setAnonymous(true);
+		} else {
+			setAnonymous(false); // keep the token so a reload can recover
+		}
 	}
 }
 

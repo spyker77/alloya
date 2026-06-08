@@ -3,7 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { beforeNavigate, goto } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { type WorkspaceResponse as WorkspaceType } from '$lib/api/generated';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -81,24 +81,6 @@
 
 	let showUnsavedDialog = $state(false);
 	let pendingTab: Tab | null = null;
-	let pendingNavigation: (() => void) | null = null;
-
-	beforeNavigate((navigation) => {
-		if (unsavedChanges.hasAny && !showUnsavedDialog) {
-			navigation.cancel();
-			pendingNavigation = () => {
-				if (navigation.to?.url) goto(navigation.to.url.pathname + navigation.to.url.search);
-			};
-			showUnsavedDialog = true;
-		}
-	});
-
-	$effect(() => {
-		if (!unsavedChanges.hasAny) return;
-		const handler = (e: BeforeUnloadEvent) => e.preventDefault();
-		window.addEventListener('beforeunload', handler);
-		return () => window.removeEventListener('beforeunload', handler);
-	});
 
 	function discardAndContinue() {
 		unsavedChanges.clearAll();
@@ -106,16 +88,12 @@
 		if (pendingTab) {
 			commitTabSwitch(pendingTab);
 			pendingTab = null;
-		} else if (pendingNavigation) {
-			pendingNavigation();
-			pendingNavigation = null;
 		}
 	}
 
 	function cancelNavigation() {
 		showUnsavedDialog = false;
 		pendingTab = null;
-		pendingNavigation = null;
 	}
 
 	// User state

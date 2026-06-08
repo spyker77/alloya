@@ -117,20 +117,38 @@ export function setToken(token: string | null): void {
 	else storage.remove('token');
 }
 
+// Transient failures worth retrying: gateway/unavailable from a deploy, pod cycle, or dropped connection.
+const RETRYABLE_STATUS = new Set([502, 503, 504]);
+const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_RETRY_BASE_MS = 300;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function backoffMs(attempt: number, baseMs: number): number {
+	return Math.random() * baseMs * 2 ** attempt;
+}
+
 let refreshPromise: Promise<boolean> | null = null;
 
 async function refreshToken(): Promise<boolean> {
-	try {
-		const response = await fetch(`${API_URL}${API_PREFIX}/auth/refresh`, {
-			method: 'POST',
-			credentials: 'include'
-		});
-		if (!response.ok) return false;
-		const data = await response.json();
-		setToken(data.access_token);
-		return true;
-	} catch {
-		return false;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			const response = await fetch(`${API_URL}${API_PREFIX}/auth/refresh`, {
+				method: 'POST',
+				credentials: 'include'
+			});
+			if (!response.ok) return false;
+			const data = await response.json();
+			setToken(data.access_token);
+			return true;
+		} catch {
+			if (attempt < DEFAULT_MAX_RETRIES) {
+				await sleep(backoffMs(attempt, DEFAULT_RETRY_BASE_MS));
+				continue;
+			}
+			return false;
+		}
 	}
 }
 
@@ -155,17 +173,41 @@ export interface AuthFetchDeps {
 	setToken: (token: string | null) => void;
 	tryRefresh: () => Promise<boolean>;
 	fetch?: typeof fetch;
+	maxRetries?: number;
+	retryBaseMs?: number;
 }
 
 export function createAuthFetch(deps: AuthFetchDeps): typeof fetch {
 	const networkFetch = deps.fetch ?? globalThis.fetch;
+	const maxRetries = deps.maxRetries ?? DEFAULT_MAX_RETRIES;
+	const retryBaseMs = deps.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
+
+	async function fetchResilient(request: Request): Promise<Response> {
+		const canRetry = IDEMPOTENT_METHODS.has(request.method.toUpperCase());
+		for (let attempt = 0; ; attempt++) {
+			try {
+				const response = await networkFetch(request.clone());
+				if (canRetry && attempt < maxRetries && RETRYABLE_STATUS.has(response.status)) {
+					await sleep(backoffMs(attempt, retryBaseMs));
+					continue;
+				}
+				return response;
+			} catch (err) {
+				if (canRetry && attempt < maxRetries) {
+					await sleep(backoffMs(attempt, retryBaseMs));
+					continue;
+				}
+				throw err;
+			}
+		}
+	}
+
 	return async (input, init) => {
 		const baseRequest = input instanceof Request ? input : new Request(input, init);
 		const { pathname } = new URL(baseRequest.url);
 
 		const retryable = baseRequest.clone();
-		const firstAttempt = withBearer(baseRequest, deps.getToken());
-		const response = await networkFetch(firstAttempt);
+		const response = await fetchResilient(withBearer(baseRequest, deps.getToken()));
 
 		if (response.status !== 401) return response;
 
@@ -181,8 +223,7 @@ export function createAuthFetch(deps: AuthFetchDeps): typeof fetch {
 			return response;
 		}
 
-		const retryRequest = withBearer(retryable, deps.getToken());
-		const retryResponse = await networkFetch(retryRequest);
+		const retryResponse = await fetchResilient(withBearer(retryable, deps.getToken()));
 		if (retryResponse.status === 401) deps.setToken(null);
 		return retryResponse;
 	};

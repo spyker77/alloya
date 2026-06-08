@@ -8,7 +8,9 @@ echo "Running database migrations..."
 alembic upgrade head
 
 echo "Starting application..."
-exec opentelemetry-instrument uvicorn \
+otel=""
+[ -n "${OTEL_EXPORTER_OTLP_ENDPOINT}" ] && otel="opentelemetry-instrument"
+exec $otel uvicorn \
     src.main:app \
     --proxy-headers \
     --host 0.0.0.0 \

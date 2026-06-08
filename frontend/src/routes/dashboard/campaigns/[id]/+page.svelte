@@ -62,6 +62,7 @@
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { getStatusBadgeVariant, CampaignStatus, ScheduleType, type ScheduleTypeType } from '$lib/constants';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
 
 	type Tab = 'config' | 'calls';
 
@@ -172,6 +173,16 @@
 	let cronExpression = $state('');
 	let callList = $state<Array<{ phone: string; name?: string | null }>>([]);
 
+	const unsavedTracker = trackUnsaved('campaign', () => ({
+		name,
+		description,
+		assistantId,
+		scheduleType,
+		scheduledAt,
+		cronExpression,
+		callList
+	}));
+
 	// Check if campaign can be edited (draft and paused campaigns)
 	const canEdit = $derived.by(
 		() =>
@@ -217,6 +228,7 @@
 				callList = campaign_data.call_list;
 			}
 		});
+		queueMicrotask(() => unsavedTracker.capture());
 	});
 
 	const onApiError = (err: unknown) => getErrorMessage(err, m.errors_failedtoupdate());
@@ -239,6 +251,7 @@
 				},
 				throwOnError: true
 			});
+			unsavedTracker.release();
 			toast.success(m.toasts_campaignupdated());
 			goto('/dashboard/campaigns');
 		},
@@ -279,6 +292,7 @@
 		async () => {
 			if (!campaign) return;
 			await apiDeleteCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
+			unsavedTracker.release();
 			toast.success(m.toasts_campaigndeleted());
 			goto('/dashboard/campaigns');
 		},
@@ -289,6 +303,7 @@
 		async () => {
 			if (!campaign) return;
 			const cloned = await cloneCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
+			unsavedTracker.release();
 			toast.success(m.toasts_campaigncloned());
 			goto(`/dashboard/campaigns/${cloned.id}`);
 		},

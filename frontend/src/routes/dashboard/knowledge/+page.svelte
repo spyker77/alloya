@@ -43,7 +43,7 @@
 	const MAX_UPLOAD_FILES = 20;
 	const MAX_FILE_SIZE = 20 * 1024 * 1024; // Per-file cap well under Yandex's max — bounds vector-store cost/abuse.
 
-	let knowledgeDocs = $derived<KnowledgeDocument[]>(data.documents);
+	let knowledgeDocs = $state<KnowledgeDocument[]>(data.documents);
 	let error = $state('');
 	let isDeletingDocument = $state<string | null>(null);
 	let showDeleteDocConfirm = $state<string | null>(null);

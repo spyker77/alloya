@@ -13,3 +13,20 @@ export const unsavedChanges = {
 		for (const id in flags) delete flags[id];
 	}
 };
+
+export function trackUnsaved(id: string, snapshot: () => unknown) {
+	let baseline = $state<string | null>(null);
+	const dirty = $derived(baseline !== null && JSON.stringify(snapshot()) !== baseline);
+	$effect(() => {
+		unsavedChanges.set(id, dirty);
+		return () => unsavedChanges.set(id, false);
+	});
+	return {
+		capture() {
+			baseline = JSON.stringify(snapshot());
+		},
+		release() {
+			baseline = null;
+		}
+	};
+}

@@ -4,7 +4,7 @@
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { callStatusLabel } from '$lib/i18n/lookups-dashboard';
-	import { beforeNavigate, goto } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import {
@@ -34,7 +34,6 @@
 	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
 	import { AssistantForm } from '$lib/components/assistant-form';
 	import { AssistantTestCard } from '$lib/components/assistant-test-card';
-	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Alert } from '$lib/components/ui/alert';
 	import { PageHeader } from '$lib/components/ui/page-header';
@@ -75,7 +74,7 @@
 		type SortDirection
 	} from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
-	import { dequal } from 'dequal';
+	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
 
 	let { data } = $props();
 
@@ -234,16 +233,6 @@
 	let showTestPanel = $state(false);
 
 	let assistantFormRef = $state<AssistantForm>();
-	let needsKnowledgeLoad = $state(false);
-
-	$effect(() => {
-		if (needsKnowledgeLoad && assistantFormRef) {
-			needsKnowledgeLoad = false;
-			assistantFormRef.loadKnowledgeDocuments();
-			assistantFormRef.loadIntegrations();
-			assistantFormRef.loadMcpConnections();
-		}
-	});
 
 	// --- Unsaved changes tracking ---
 	interface FormSnapshot {
@@ -273,8 +262,6 @@
 		selectedIntegrationConnectionIds: string[] | null;
 		selectedMcpConnectionIds: string[] | null;
 	}
-
-	let savedSnapshot: FormSnapshot | null = $state(null);
 
 	function takeSnapshot(): FormSnapshot {
 		return {
@@ -307,51 +294,10 @@
 		};
 	}
 
-	let hasUnsavedChanges = $derived.by(() => {
-		if (!savedSnapshot || isActioning) return false;
-		return !dequal(savedSnapshot, takeSnapshot());
-	});
-
-	// Navigation guard dialog state
-	let showUnsavedDialog = $state(false);
-	let pendingNavigation: (() => void) | null = $state(null);
+	const unsavedTracker = trackUnsaved('assistant', takeSnapshot);
 
 	// Delete confirmation dialog state
 	let showDeleteDialog = $state(false);
-
-	beforeNavigate((navigation) => {
-		if (hasUnsavedChanges && !showUnsavedDialog) {
-			navigation.cancel();
-			pendingNavigation = () => {
-				savedSnapshot = null; // Clear snapshot to allow navigation
-				if (navigation.to?.url) {
-					goto(navigation.to.url.pathname);
-				}
-			};
-			showUnsavedDialog = true;
-		}
-	});
-
-	// Browser close/refresh guard
-	$effect(() => {
-		if (!hasUnsavedChanges) return;
-		const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-			e.preventDefault();
-		};
-		window.addEventListener('beforeunload', handleBeforeUnload);
-		return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-	});
-
-	function discardChangesAndNavigate() {
-		showUnsavedDialog = false;
-		pendingNavigation?.();
-		pendingNavigation = null;
-	}
-
-	function cancelNavigation() {
-		showUnsavedDialog = false;
-		pendingNavigation = null;
-	}
 
 	function populateForm(assistantData: Assistant) {
 		assistant = assistantData;
@@ -383,12 +329,10 @@
 		selectedIntegrationConnectionIds = assistantData.enabled_integration_connection_ids ?? null;
 		selectedMcpConnectionIds = assistantData.enabled_mcp_connection_ids ?? null;
 
-		needsKnowledgeLoad = true;
-
 		// Take a snapshot of the initial form state for unsaved changes detection.
 		// Use queueMicrotask to ensure all $state bindings have settled.
 		queueMicrotask(() => {
-			savedSnapshot = takeSnapshot();
+			unsavedTracker.capture();
 		});
 	}
 
@@ -432,7 +376,7 @@
 
 			await updateAssistant({ path: { assistant_id: id }, body: payload, throwOnError: true });
 
-			savedSnapshot = takeSnapshot();
+			unsavedTracker.capture();
 			toast.success(m.toasts_assistantupdated());
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdate()) }
@@ -446,7 +390,7 @@
 				return;
 			}
 			await deleteAssistant({ path: { assistant_id: id }, throwOnError: true });
-			savedSnapshot = null; // Prevent unsaved changes guard on navigation
+			unsavedTracker.release();
 			showDeleteDialog = false;
 			toast.success(m.toasts_assistantdeleted());
 			goto('/dashboard/assistants');
@@ -462,7 +406,7 @@
 				return;
 			}
 			const cloned = await cloneAssistant({ path: { assistant_id: id }, throwOnError: true });
-			savedSnapshot = null;
+			unsavedTracker.release();
 			toast.success(m.toasts_assistantcloned());
 			goto(`/dashboard/assistants/${cloned.id}`);
 		},
@@ -571,8 +515,8 @@
 
 	<!-- Configuration Tab -->
 	{#if activeTab === 'config'}
-		{#if isActioning}
-			<!-- Skeleton Loading State -->
+		<!-- Skeleton only while navigating away (delete/clone); an in-place save keeps the form mounted so its loaded pickers survive. -->
+		{#if deleteAction.isLoading || cloneAction.isLoading}
 			<div class="space-y-6">
 				{#each Array.from({ length: 4 }) as _, i (i)}
 					<Card>
@@ -983,25 +927,6 @@
 		{/if}
 	{/if}
 </div>
-
-<!-- Unsaved Changes Dialog -->
-<Dialog
-	open={showUnsavedDialog}
-	title={m.common_unsavedchanges_title()}
-	onOpenChange={(open) => {
-		if (!open) cancelNavigation();
-	}}
->
-	<p class="text-muted-foreground mb-6">{m.common_unsavedchanges_description()}</p>
-	<div class="flex justify-end gap-2">
-		<Button variant="outline" onclick={cancelNavigation}>
-			{m.common_unsavedchanges_keep()}
-		</Button>
-		<Button variant="destructive" onclick={discardChangesAndNavigate}>
-			{m.common_unsavedchanges_discard()}
-		</Button>
-	</div>
-</Dialog>
 
 <!-- Delete Confirmation Dialog -->
 <ConfirmDialog

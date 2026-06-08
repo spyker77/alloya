@@ -1,17 +1,20 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { theme } from '$lib/stores/theme.svelte';
 	import { trial } from '$lib/stores/trial.svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
+	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
 	import { storage } from '$lib/utils/storage';
 	import { cn, isMac } from '$lib/utils';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { Spinner } from '$lib/components/ui/spinner';
+	import { Dialog } from '$lib/components/ui/dialog';
+	import { Button } from '$lib/components/ui/button';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
 	import {
 		House,
@@ -34,6 +37,36 @@
 	import type { IconComponent } from '$lib/types';
 
 	let { children } = $props();
+	let showUnsavedDialog = $state(false);
+	let pendingNavigation: (() => void) | null = null;
+
+	beforeNavigate((navigation) => {
+		if (unsavedChanges.hasAny && !showUnsavedDialog && navigation.to?.url) {
+			navigation.cancel();
+			const url = navigation.to.url;
+			pendingNavigation = () => goto(url.pathname + url.search);
+			showUnsavedDialog = true;
+		}
+	});
+
+	$effect(() => {
+		if (!unsavedChanges.hasAny) return;
+		const handler = (e: BeforeUnloadEvent) => e.preventDefault();
+		window.addEventListener('beforeunload', handler);
+		return () => window.removeEventListener('beforeunload', handler);
+	});
+
+	function discardAndContinue() {
+		unsavedChanges.clearAll();
+		showUnsavedDialog = false;
+		pendingNavigation?.();
+		pendingNavigation = null;
+	}
+
+	function cancelUnsavedNavigation() {
+		showUnsavedDialog = false;
+		pendingNavigation = null;
+	}
 
 	// Use storage abstraction for sidebar state (SSR-safe)
 	let isSidebarCollapsed = $state(storage.get('sidebar-collapsed') === 'true');
@@ -351,4 +384,22 @@
 			</div>
 		</main>
 	</div>
+
+	<Dialog
+		open={showUnsavedDialog}
+		title={m.common_unsavedchanges_title()}
+		onOpenChange={(open) => {
+			if (!open) cancelUnsavedNavigation();
+		}}
+	>
+		<p class="text-muted-foreground mb-6">{m.common_unsavedchanges_description()}</p>
+		<div class="flex justify-end gap-2">
+			<Button variant="outline" onclick={cancelUnsavedNavigation}>
+				{m.common_unsavedchanges_keep()}
+			</Button>
+			<Button variant="destructive" onclick={discardAndContinue}>
+				{m.common_unsavedchanges_discard()}
+			</Button>
+		</div>
+	</Dialog>
 {/if}

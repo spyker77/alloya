@@ -18,6 +18,7 @@
 	import { Copy, FlaskConical } from 'lucide-svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
 
 	let { data } = $props();
 	// svelte-ignore state_referenced_locally
@@ -31,6 +32,8 @@
 	let confirmDeleteOpen = $state(false);
 	let showTestPanel = $state(false);
 
+	const unsavedTracker = trackUnsaved('team', () => ({ name, description, memberIds, entryAssistantId }));
+
 	const testAssistantId = $derived(data.team.entry_assistant_id ?? data.team.members[0]?.id ?? null);
 
 	const saveAction = createResource(
@@ -42,6 +45,7 @@
 				entry_assistant_id: entryAssistantId
 			};
 			await updateTeam({ path: { team_id: data.team.id }, body: payload, throwOnError: true });
+			unsavedTracker.release();
 			toast.success(m.toasts_teamupdated());
 			goto('/dashboard/teams');
 		},
@@ -51,6 +55,7 @@
 	const deleteAction = createResource(
 		async () => {
 			await deleteTeam({ path: { team_id: data.team.id }, throwOnError: true });
+			unsavedTracker.release();
 			toast.success(m.toasts_teamdeleted());
 			goto('/dashboard/teams');
 		},
@@ -60,6 +65,7 @@
 	const cloneAction = createResource(
 		async () => {
 			const cloned = await cloneTeam({ path: { team_id: data.team.id }, throwOnError: true });
+			unsavedTracker.release();
 			toast.success(m.toasts_teamcloned());
 			goto(`/dashboard/teams/${cloned.id}`);
 		},
@@ -86,6 +92,7 @@
 		description = data.team.description ?? '';
 		memberIds = data.team.members.map((member) => member.id);
 		entryAssistantId = data.team.entry_assistant_id ?? null;
+		queueMicrotask(() => unsavedTracker.capture());
 	});
 
 	const busy = $derived(saveAction.isLoading || deleteAction.isLoading || cloneAction.isLoading);
