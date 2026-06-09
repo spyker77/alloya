@@ -13,6 +13,8 @@ RUN uv export --frozen --all-groups --format requirements-txt | \
     uv pip install --system --no-cache --only-binary=:all: -r - && \
     rm -rf /root/.cache/uv
 
+FROM mwader/static-ffmpeg:8.1 AS ffmpeg
+
 FROM python:3.14-slim AS runner
 
 ARG APP_VERSION=0.0.0-dev
@@ -26,13 +28,13 @@ WORKDIR /app
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     curl \
-    ffmpeg \
     ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --system --gid 1000 app && \
     useradd --system --uid 1000 --gid 1000 --home-dir /app --shell /bin/bash app
 
 COPY --from=builder /usr/local /usr/local
+COPY --from=ffmpeg /ffmpeg /usr/local/bin/ffmpeg
 
 COPY --chown=app:app . ./
 

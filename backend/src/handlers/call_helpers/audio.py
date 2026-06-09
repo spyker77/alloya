@@ -11,6 +11,44 @@ from src.handlers.call_helpers.pcm_audio import compute_peaks, pcm16_mix
 logger = logging.getLogger(__name__)
 
 
+def encode_pcm_to_mp3(pcm_bytes: bytes) -> bytes | None:
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "s16le",
+            "-ar",
+            str(AUDIO.SAMPLE_RATE),
+            "-ac",
+            "1",
+            "-i",
+            "pipe:0",
+            "-ar",
+            str(AUDIO.MP3_OUTPUT_SAMPLE_RATE),
+            "-b:a",
+            AUDIO.MP3_BITRATE,
+            "-metadata",
+            f"comment=AI-generated voice call recorded by {CONFIG.PUBLIC_LEGAL_ENTITY_NAME_LATIN}. This audio contains synthetic speech produced by an AI system.",
+            "-metadata",
+            "artist=аллоя AI Assistant",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ],
+        input=pcm_bytes,
+        capture_output=True,
+        timeout=60,
+    )
+    if result.returncode != 0:
+        logger.error(f"ffmpeg failed (rc={result.returncode}): {result.stderr.decode(errors='replace')}")
+        return None
+    return result.stdout
+
+
 class CallRecorder:
     @staticmethod
     def compute_peaks(pcm_data: bytes | bytearray, num_peaks: int) -> list[float]:
@@ -129,39 +167,8 @@ class CallRecorder:
 
         duration = len(pcm_bytes) / (AUDIO.SAMPLE_RATE * 2)
 
-        mp3_result = subprocess.run(
-            [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "s16le",
-                "-ar",
-                str(AUDIO.SAMPLE_RATE),
-                "-ac",
-                "1",
-                "-i",
-                "pipe:0",
-                "-ar",
-                str(AUDIO.MP3_OUTPUT_SAMPLE_RATE),
-                "-b:a",
-                AUDIO.MP3_BITRATE,
-                "-metadata",
-                f"comment=AI-generated voice call recorded by {CONFIG.PUBLIC_LEGAL_ENTITY_NAME_LATIN}. This audio contains synthetic speech produced by an AI system.",
-                "-metadata",
-                "artist=аллоя AI Assistant",
-                "-f",
-                "mp3",
-                "pipe:1",
-            ],
-            input=pcm_bytes,
-            capture_output=True,
-            timeout=60,
-        )
-        if mp3_result.returncode != 0:
-            logger.error(f"ffmpeg failed (rc={mp3_result.returncode}): {mp3_result.stderr.decode(errors='replace')}")
+        mp3 = encode_pcm_to_mp3(pcm_bytes)
+        if mp3 is None:
             return None, peaks, duration
 
-        return mp3_result.stdout, peaks, duration
+        return mp3, peaks, duration
