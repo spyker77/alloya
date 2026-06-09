@@ -42,10 +42,22 @@ async def list_my_bindings(
     return NotificationBindingListResponse(items=bindings)
 
 
-@router.post(
-    "/channels/{kind}/enroll",
-    status_code=status.HTTP_201_CREATED,
-)
+@router.delete("/channels/{kind}", status_code=status.HTTP_204_NO_CONTENT)
+async def disable_channel(
+    kind: NotificationChannelKindEnum,
+    user: CurrentUser,
+    notification_service: NotificationSvc,
+) -> None:
+    """Отключает канал уведомлений текущего пользователя. Email отключить нельзя — он привязан к аккаунту автоматически."""
+    deleted = await notification_service.disable_channel(user.id, kind)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Канал уведомлений не найден",
+        )
+
+
+@router.post("/channels/{kind}/enroll", status_code=status.HTTP_201_CREATED)
 async def start_enrollment(
     kind: NotificationChannelKindEnum,
     user: CurrentUser,
@@ -62,21 +74,3 @@ async def start_enrollment(
         bot_username=result.bot_username,
         expires_in_seconds=result.expires_in_seconds,
     )
-
-
-@router.delete(
-    "/channels/{kind}",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-async def disable_channel(
-    kind: NotificationChannelKindEnum,
-    user: CurrentUser,
-    notification_service: NotificationSvc,
-) -> None:
-    """Отключает канал уведомлений текущего пользователя. Email отключить нельзя — он привязан к аккаунту автоматически."""
-    deleted = await notification_service.disable_channel(user.id, kind)
-    if not deleted:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Канал уведомлений не найден",
-        )

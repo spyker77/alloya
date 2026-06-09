@@ -23,10 +23,10 @@ backend:
   resources:
     requests:
       cpu: "500m"
-      memory: "1Gi"
+      memory: "512Mi"
     limits:
       # No CPU limit on the realtime backend — CFS throttling causes audio
-      # stutter. Memory limit matches request to avoid OOM drift.
+      # stutter. Limit stays above the request for call-load burst headroom.
       memory: "2Gi"
   # Long grace period — voice calls take 2-10 min; preStop drains the pod
   # before the SIGTERM countdown begins.

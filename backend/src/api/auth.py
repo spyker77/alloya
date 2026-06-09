@@ -157,6 +157,22 @@ async def switch_workspace(
     return LoginResponse(access_token=access_token, user=login_result.user)
 
 
+@router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(data: ChangePasswordRequest, current_user: CurrentUser, user_service: UserSvc) -> None:
+    """
+    Меняет пароль текущего пользователя. Требует ввода текущего пароля и
+    инвалидирует все ранее выданные refresh-токены.
+    """
+    success = await user_service.verify_and_update_password(
+        current_user.id,
+        current_password=data.current_password,
+        new_password=data.new_password,
+    )
+
+    if not success:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Текущий пароль неверный")
+
+
 @router.post("/password/forgot")
 async def forgot_password(data: ForgotPasswordRequest, user_service: UserSvc) -> ForgotPasswordResponse:
     """
@@ -186,19 +202,3 @@ async def reset_password(data: ResetPasswordRequest, user_service: UserSvc) -> R
         )
 
     return ResetPasswordResponse(message="Пароль успешно сброшен.")
-
-
-@router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)
-async def change_password(data: ChangePasswordRequest, current_user: CurrentUser, user_service: UserSvc) -> None:
-    """
-    Меняет пароль текущего пользователя. Требует ввода текущего пароля и
-    инвалидирует все ранее выданные refresh-токены.
-    """
-    success = await user_service.verify_and_update_password(
-        current_user.id,
-        current_password=data.current_password,
-        new_password=data.new_password,
-    )
-
-    if not success:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Текущий пароль неверный")

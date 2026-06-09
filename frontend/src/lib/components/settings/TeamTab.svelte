@@ -3,6 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { workspaceRoleLabel } from '$lib/i18n/lookups-dashboard';
+	import { optimisticPatchItem } from '$lib/utils/optimistic';
 	import {
 		createInvite,
 		deleteInvite,
@@ -123,12 +124,13 @@
 	async function handleUpdateMemberRole(memberId: string, newRole: WorkspaceRole) {
 		memberActionInProgress = memberId;
 		try {
-			await updateMemberRole({
-				path: { user_id: memberId },
-				body: { role: newRole },
-				throwOnError: true
-			});
-			await membersLoad.refresh();
+			await optimisticPatchItem(
+				() => members,
+				(next) => (members = next),
+				(mem) => mem.id === memberId,
+				{ workspace_role: newRole },
+				() => updateMemberRole({ path: { user_id: memberId }, body: { role: newRole }, throwOnError: true })
+			);
 			toast.success(m.settings_memberroleupdated());
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_generic()));

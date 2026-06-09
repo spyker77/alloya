@@ -261,9 +261,16 @@
 	const startAction = createResource(
 		async () => {
 			if (!campaign) return;
-			await apiStartCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
-			toast.success(m.toasts_campaignstarted());
-			await reloadData();
+			const prev = campaign.status;
+			campaign.status = 'running'; // optimistic
+			try {
+				await apiStartCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
+				toast.success(m.toasts_campaignstarted());
+				await reloadData();
+			} catch (err) {
+				if (campaign) campaign.status = prev; // rollback
+				throw err;
+			}
 		},
 		{ onError: onApiError }
 	);
@@ -271,9 +278,16 @@
 	const pauseAction = createResource(
 		async () => {
 			if (!campaign) return;
-			await apiPauseCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
-			toast.success(m.toasts_campaignpaused());
-			await reloadData();
+			const prev = campaign.status;
+			campaign.status = 'paused'; // optimistic
+			try {
+				await apiPauseCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
+				toast.success(m.toasts_campaignpaused());
+				await reloadData();
+			} catch (err) {
+				if (campaign) campaign.status = prev; // rollback
+				throw err;
+			}
 		},
 		{ onError: onApiError }
 	);

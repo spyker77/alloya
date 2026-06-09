@@ -4,6 +4,7 @@
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { onMount } from 'svelte';
+	import { optimisticRemove } from '$lib/utils/optimistic';
 	import {
 		deleteDocument,
 		downloadDocument as apiDownloadDocument,
@@ -140,11 +141,15 @@
 	}
 
 	async function handleDeleteDocument(docId: string) {
+		showDeleteDocConfirm = null;
 		isDeletingDocument = docId;
 		try {
-			await deleteDocument({ path: { document_id: docId }, throwOnError: true });
-			knowledgeDocs = knowledgeDocs.filter((d) => d.id !== docId);
-			showDeleteDocConfirm = null;
+			await optimisticRemove(
+				() => knowledgeDocs,
+				(next) => (knowledgeDocs = next),
+				(d) => d.id === docId,
+				() => deleteDocument({ path: { document_id: docId }, throwOnError: true })
+			);
 			toast.success(m.toasts_documentdeleted());
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_failedtodeletedocument()));

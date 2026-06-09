@@ -177,6 +177,49 @@
         ]
       }
     },
+    "/api/auth/password/change": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change Password",
+        "description": "Меняет пароль текущего пользователя. Требует ввода текущего пароля и\nинвалидирует все ранее выданные refresh-токены.",
+        "operationId": "change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/auth/password/forgot": {
       "post": {
         "tags": [
@@ -259,49 +302,6 @@
             }
           }
         }
-      }
-    },
-    "/api/auth/password/change": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Change Password",
-        "description": "Меняет пароль текущего пользователя. Требует ввода текущего пароля и\nинвалидирует все ранее выданные refresh-токены.",
-        "operationId": "change_password",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChangePasswordRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ]
       }
     },
     "/api/api-keys": {
@@ -1190,6 +1190,56 @@
         ]
       }
     },
+    "/api/workspace/transfer": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Transfer Ownership",
+        "description": "Передаёт права владения рабочим пространством другому участнику. Текущий\nвладелец становится администратором; новый владелец возвращается в ответе.",
+        "operationId": "transfer_ownership",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferOwnershipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceMemberResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/workspace/legal-entity-profile": {
       "get": {
         "tags": [
@@ -1251,6 +1301,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LegalEntityProfileResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/workspace/legal-entity-lookup": {
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Legal Entity Lookup",
+        "description": "Поиск юр. лица по ИНН через DaData для автозаполнения формы. Только для RU; BY/KZ возвращают `{\"found\": false}`.",
+        "operationId": "legal_entity_lookup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalEntityLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalEntityLookupResponse"
                 }
               }
             }
@@ -1358,106 +1458,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SbpPaymentResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/workspace/legal-entity-lookup": {
-      "post": {
-        "tags": [
-          "workspace"
-        ],
-        "summary": "Legal Entity Lookup",
-        "description": "Поиск юр. лица по ИНН через DaData для автозаполнения формы. Только для RU; BY/KZ возвращают `{\"found\": false}`.",
-        "operationId": "legal_entity_lookup",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LegalEntityLookupRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LegalEntityLookupResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/workspace/transfer": {
-      "post": {
-        "tags": [
-          "workspace"
-        ],
-        "summary": "Transfer Ownership",
-        "description": "Передаёт права владения рабочим пространством другому участнику. Текущий\nвладелец становится администратором; новый владелец возвращается в ответе.",
-        "operationId": "transfer_ownership",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TransferOwnershipRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkspaceMemberResponse"
                 }
               }
             }
@@ -6391,6 +6391,49 @@
         ]
       }
     },
+    "/api/notifications/channels/{kind}": {
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Disable Channel",
+        "description": "Отключает канал уведомлений текущего пользователя. Email отключить нельзя — он привязан к аккаунту автоматически.",
+        "operationId": "disable_channel",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NotificationChannelKindEnum"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/notifications/channels/{kind}/enroll": {
       "post": {
         "tags": [
@@ -6427,49 +6470,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/notifications/channels/{kind}": {
-      "delete": {
-        "tags": [
-          "notifications"
-        ],
-        "summary": "Disable Channel",
-        "description": "Отключает канал уведомлений текущего пользователя. Email отключить нельзя — он привязан к аккаунту автоматически.",
-        "operationId": "disable_channel",
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "kind",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/NotificationChannelKindEnum"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",

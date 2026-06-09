@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { beforeNavigate, goto } from '$app/navigation';
+	import { beforeNavigate, goto, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -49,6 +49,16 @@
 		}
 	});
 
+	onNavigate((navigation) => {
+		if (!document.startViewTransition) return;
+		return new Promise((resolve) => {
+			document.startViewTransition(async () => {
+				resolve();
+				await navigation.complete;
+			});
+		});
+	});
+
 	$effect(() => {
 		if (!unsavedChanges.hasAny) return;
 		const handler = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -73,13 +83,13 @@
 	const modifierKey = $derived(isMac() ? '⌘' : 'Ctrl');
 	const navItems: { href: string; label: () => string; icon: IconComponent }[] = [
 		{ href: '/dashboard', label: () => m.nav_dashboard(), icon: House },
-		{ href: '/dashboard/knowledge', label: () => m.nav_knowledge(), icon: BookOpen },
-		{ href: '/dashboard/integrations', label: () => m.nav_integrations(), icon: Plug },
 		{ href: '/dashboard/assistants', label: () => m.nav_assistants(), icon: Users },
-		{ href: '/dashboard/teams', label: () => m.nav_teams(), icon: Network },
 		{ href: '/dashboard/calls', label: () => m.nav_calls(), icon: Phone },
 		{ href: '/dashboard/campaigns', label: () => m.nav_campaigns(), icon: Megaphone },
+		{ href: '/dashboard/teams', label: () => m.nav_teams(), icon: Network },
 		{ href: '/dashboard/live', label: () => m.nav_live(), icon: Activity },
+		{ href: '/dashboard/knowledge', label: () => m.nav_knowledge(), icon: BookOpen },
+		{ href: '/dashboard/integrations', label: () => m.nav_integrations(), icon: Plug },
 		{ href: '/dashboard/settings', label: () => m.nav_settings(), icon: Settings }
 	];
 

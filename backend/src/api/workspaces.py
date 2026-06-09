@@ -203,6 +203,31 @@ async def leave_workspace(user: CurrentUser, ws: WorkspaceMember, workspace_serv
     await workspace_service.remove_user_from_workspace(ws.workspace_id, user.id)
 
 
+@router.post("/transfer")
+async def transfer_ownership(
+    data: TransferOwnershipRequest,
+    user: CurrentUser,
+    ws: WorkspaceOwner,
+    workspace_service: WorkspaceSvc,
+) -> WorkspaceMemberResponse:
+    """
+    Передаёт права владения рабочим пространством другому участнику. Текущий
+    владелец становится администратором; новый владелец возвращается в ответе.
+    """
+    if data.user_id == user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя передать права владения самому себе"
+        )
+
+    new_owner = await workspace_service.transfer_ownership(ws.workspace_id, user.id, data.user_id)
+    if not new_owner:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден в этом рабочем пространстве"
+        )
+
+    return _member_response(new_owner)
+
+
 @router.get("/legal-entity-profile")
 async def get_legal_entity_profile(
     ws: WorkspaceOwner,
@@ -232,6 +257,19 @@ async def upsert_legal_entity_profile(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     return await payment_service.build_legal_entity_profile_response(profile)
+
+
+@router.post("/legal-entity-lookup")
+async def legal_entity_lookup(
+    data: LegalEntityLookupRequest,
+    ws: WorkspaceOwner,
+    workspace_service: WorkspaceSvc,
+) -> LegalEntityLookupResponse:
+    """Поиск юр. лица по ИНН через DaData для автозаполнения формы. Только для RU; BY/KZ возвращают `{"found": false}`."""
+    workspace = await workspace_service.get_workspace_by_id(ws.workspace_id)
+    if workspace is None or workspace.country_code != CountryCodeEnum.RU:
+        return LegalEntityLookupResponse(found=False)
+    return await lookup_by_inn(data.inn) or LegalEntityLookupResponse(found=False)
 
 
 @router.post("/request-invoice")
@@ -319,41 +357,3 @@ async def request_sbp_payment(
         deeplink=deeplink,
         amount=payment.amount,
     )
-
-
-@router.post("/legal-entity-lookup")
-async def legal_entity_lookup(
-    data: LegalEntityLookupRequest,
-    ws: WorkspaceOwner,
-    workspace_service: WorkspaceSvc,
-) -> LegalEntityLookupResponse:
-    """Поиск юр. лица по ИНН через DaData для автозаполнения формы. Только для RU; BY/KZ возвращают `{"found": false}`."""
-    workspace = await workspace_service.get_workspace_by_id(ws.workspace_id)
-    if workspace is None or workspace.country_code != CountryCodeEnum.RU:
-        return LegalEntityLookupResponse(found=False)
-    return await lookup_by_inn(data.inn) or LegalEntityLookupResponse(found=False)
-
-
-@router.post("/transfer")
-async def transfer_ownership(
-    data: TransferOwnershipRequest,
-    user: CurrentUser,
-    ws: WorkspaceOwner,
-    workspace_service: WorkspaceSvc,
-) -> WorkspaceMemberResponse:
-    """
-    Передаёт права владения рабочим пространством другому участнику. Текущий
-    владелец становится администратором; новый владелец возвращается в ответе.
-    """
-    if data.user_id == user.id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя передать права владения самому себе"
-        )
-
-    new_owner = await workspace_service.transfer_ownership(ws.workspace_id, user.id, data.user_id)
-    if not new_owner:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден в этом рабочем пространстве"
-        )
-
-    return _member_response(new_owner)

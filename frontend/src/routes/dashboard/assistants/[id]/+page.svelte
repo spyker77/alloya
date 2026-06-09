@@ -7,6 +7,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
+	import { removedAssistantIds } from '$lib/stores/optimistic.svelte';
 	import {
 		cloneAssistant,
 		deleteAssistant,
@@ -389,11 +390,19 @@
 				toast.error(m.errors_assistantnotfound());
 				return;
 			}
-			await deleteAssistant({ path: { assistant_id: id }, throwOnError: true });
+			// Optimistic: hide from the list and leave immediately; reconcile on the list's next fetch.
+			removedAssistantIds.add(id);
 			unsavedTracker.release();
 			showDeleteDialog = false;
-			toast.success(m.toasts_assistantdeleted());
 			goto('/dashboard/assistants');
+			try {
+				await deleteAssistant({ path: { assistant_id: id }, throwOnError: true });
+				toast.success(m.toasts_assistantdeleted());
+			} catch (err) {
+				// Toast directly: the detail page unmounted on nav, so the deleteAction.error $effect won't fire.
+				removedAssistantIds.delete(id);
+				toast.error(getErrorMessage(err, m.errors_failedtodelete()));
+			}
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_failedtodelete()) }
 	);

@@ -39,6 +39,7 @@
 	} from '$lib/utils';
 	import { VOICES, SEARCH_DEBOUNCE_MS } from '$lib/constants';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { removedAssistantIds } from '$lib/stores/optimistic.svelte';
 	import {
 		Plus,
 		Trophy,
@@ -56,7 +57,21 @@
 
 	let assistants: Assistant[] = $state([]);
 	let error = $state('');
-	let leaderboard = $derived(data.leaderboard);
+	// Hide optimistically-removed assistants from the leaderboard highlights too, not just the list.
+	let leaderboard = $derived.by(() => {
+		const lb = data.leaderboard;
+		if (!lb) return lb;
+		const keep = (e: AssistantLeaderboardEntry | null | undefined): AssistantLeaderboardEntry | null =>
+			e && removedAssistantIds.has(e.assistant_id) ? null : (e ?? null);
+		return {
+			...lb,
+			top_performer: keep(lb.top_performer),
+			fastest_resolver: keep(lb.fastest_resolver),
+			most_cost_effective: keep(lb.most_cost_effective),
+			busiest: keep(lb.busiest),
+			needs_attention: keep(lb.needs_attention)
+		};
+	});
 	let leaderboardLoading = $state(false);
 	let assistantsAnalytics = $state<AnalyticsAssistantsResponse | null>(null);
 	$effect.pre(() => {
@@ -105,7 +120,7 @@
 
 	// Sorted assistants (client-side sort on server-filtered page)
 	const sortedAssistants = $derived.by(() => {
-		const assistantsArr = assistants ?? [];
+		const assistantsArr = (assistants ?? []).filter((a) => !removedAssistantIds.has(a.id));
 		if (!sortColumn) return assistantsArr;
 
 		return [...assistantsArr].sort((a, b) => {
@@ -181,6 +196,17 @@
 			totalAssistants = response.total;
 			currentPage = response.page;
 			assistantsAnalytics = analytics;
+			// Drop optimistic removals only once both the list and the leaderboard no longer reference them.
+			for (const rid of removedAssistantIds) {
+				const inLeaderboard = [
+					data.leaderboard?.top_performer,
+					data.leaderboard?.fastest_resolver,
+					data.leaderboard?.most_cost_effective,
+					data.leaderboard?.busiest,
+					data.leaderboard?.needs_attention
+				].some((e) => e?.assistant_id === rid);
+				if (!response.items.some((i) => i.id === rid) && !inLeaderboard) removedAssistantIds.delete(rid);
+			}
 		},
 		{
 			onError: (err) => {
