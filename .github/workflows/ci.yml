@@ -24,6 +24,7 @@ jobs:
   lint-backend:
     name: lint / backend
     runs-on: ubuntu-latest
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v8.2.0
@@ -34,6 +35,7 @@ jobs:
   lint-frontend:
     name: lint / frontend
     runs-on: ubuntu-latest
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -48,6 +50,7 @@ jobs:
   lint-helm:
     name: lint / helm
     runs-on: ubuntu-latest
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v6
       - uses: azure/setup-helm@v5
@@ -59,6 +62,7 @@ jobs:
     name: test / backend
     runs-on: ubuntu-latest
     needs: lint-backend
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v6
       - name: Run backend test suite (compose)
@@ -80,6 +84,7 @@ jobs:
     name: test / frontend
     runs-on: ubuntu-latest
     needs: lint-frontend
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -114,7 +119,6 @@ jobs:
   build:
     name: build / ${{ matrix.service }}
     runs-on: ubuntu-latest
-    needs: [test-backend, test-frontend]
     if: startsWith(github.ref, 'refs/tags/v')
     strategy:
       matrix:

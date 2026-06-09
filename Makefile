@@ -23,7 +23,7 @@ help:  ## Show this help
 
 # === Top-level (runs both backend + frontend) ===
 
-all: lint test  ## Everything CI runs (lint + test, both sides)
+all: lint test frontend-build  ## Everything CI runs (lint + test + frontend build, both sides)
 
 lint: backend-lint frontend-lint frontend-check  ## Lint backend + frontend
 

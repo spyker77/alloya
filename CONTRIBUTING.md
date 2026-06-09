@@ -17,7 +17,7 @@ Top-level commands run **both** sides; prefixed commands target one side.
 make lint    # backend + frontend lint (ruff + eslint + prettier + svelte-check)
 make fix     # auto-fix backend + frontend
 make test    # backend + frontend test suites
-make all     # everything CI runs (lint + test, both sides)
+make all     # everything CI runs (lint + test + frontend build, both sides)
 ```
 
 Single side:

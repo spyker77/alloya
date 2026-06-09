@@ -239,11 +239,8 @@ helm upgrade --install alloya ./helm \
 
 ### CI (GitHub Actions)
 
-`.github/workflows/ci.yml` runs lint + test on every push. The build + deploy
-jobs run on a release tag (`refs/tags/v*`): they build/push images and
-`helm upgrade` to prod, with the `secrets:` block `-f`ed from the `prod`
-Environment (`SECRETS_PROD_YAML`) — no secrets file in the repo. They require
-the cluster + GitHub `prod` Environment secrets to exist.
+`.github/workflows/ci.yml` runs **lint + test on pushes to `main` and on PRs**.
+A release tag (`refs/tags/v*`) **skips lint + test** and runs build + deploy only so **tag a green `main`** — that commit was already validated there, and the tag's build job still compiles both images, so build breaks are still caught. The build + deploy jobs build/push images and `helm upgrade` to prod, with the `secrets:` block `-f`ed from the `prod` Environment (`SECRETS_PROD_YAML`) — no secrets file in the repo. They require the cluster + GitHub `prod` Environment secrets to exist.
 
 ### CI secrets (GitHub `prod` Environment)
 
@@ -260,6 +257,10 @@ Helm-level rollback (rolls chart values too):
 helm history alloya -n alloya-prod                # list revisions
 helm rollback alloya 12 -n alloya-prod --wait     # roll to revision 12
 ```
+
+> Rollback restores chart + image, **not the DB schema** — the pre-upgrade migrate
+> Job only runs `alembic upgrade head` forward. Keep migrations backward-compatible
+> (expand/contract) so a code rollback is always safe.
 
 > ⚠️ Past a database migration this is unsafe — rolling back to a pre-`alembic upgrade` image runs old code against the new schema. Roll *forward* with a fix instead.
 
