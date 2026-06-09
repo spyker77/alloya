@@ -40,7 +40,7 @@ from src.infrastructure.db import async_session_maker
 from src.infrastructure.numbers.factory import close_voximplant_http_client
 from src.infrastructure.redis import close_redis_pool
 from src.infrastructure.sentry import init_sentry
-from src.infrastructure.storage import init_storage
+from src.infrastructure.storage import close_storage, init_storage
 from src.infrastructure.twilio import close_twilio_client
 from src.logging_config import route_uvicorn_to_root, setup_logging
 from src.middleware import setup_exception_handlers
@@ -91,6 +91,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await close_redis_pool()
     await close_twilio_client()
     await close_voximplant_http_client()
+    await close_storage()
 
     if not broker.is_worker_process:
         await broker.shutdown()

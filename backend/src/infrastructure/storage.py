@@ -1,7 +1,7 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from typing import Any
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from aiobotocore.session import get_session
 from botocore.exceptions import ClientError
@@ -12,17 +12,38 @@ from src.config import CONFIG
 
 logger = logging.getLogger(__name__)
 
+_clients: dict[str, S3Client] = {}
+_client_stack = AsyncExitStack()
+_client_lock = asyncio.Lock()
+
+
+async def _get_client(endpoint_url: str) -> S3Client:
+    client = _clients.get(endpoint_url)
+    if client is not None:
+        return client
+    async with _client_lock:
+        if endpoint_url not in _clients:
+            _clients[endpoint_url] = await _client_stack.enter_async_context(
+                get_session().create_client(
+                    service_name="s3",
+                    endpoint_url=endpoint_url,
+                    aws_access_key_id=CONFIG.STORAGE_ACCESS_KEY,
+                    aws_secret_access_key=CONFIG.STORAGE_SECRET_KEY,
+                )
+            )
+        return _clients[endpoint_url]
+
 
 @asynccontextmanager
-async def get_storage(endpoint_url: str | None = None) -> AsyncIterator[Any]:
-    session = get_session()
-    async with session.create_client(
-        service_name="s3",
-        endpoint_url=endpoint_url or CONFIG.STORAGE_ENDPOINT,
-        aws_access_key_id=CONFIG.STORAGE_ACCESS_KEY,
-        aws_secret_access_key=CONFIG.STORAGE_SECRET_KEY,
-    ) as client:
-        yield client
+async def get_storage(endpoint_url: str | None = None) -> AsyncIterator[S3Client]:
+    yield await _get_client(endpoint_url or CONFIG.STORAGE_ENDPOINT)
+
+
+async def close_storage() -> None:
+    global _client_stack
+    await _client_stack.aclose()
+    _clients.clear()
+    _client_stack = AsyncExitStack()
 
 
 async def init_storage() -> None:

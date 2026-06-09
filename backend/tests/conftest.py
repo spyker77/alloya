@@ -56,7 +56,7 @@ from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
 from src.infrastructure.rate_limiter import RateLimitConfig
 from src.infrastructure.redis import get_redis, redis_context
-from src.infrastructure.storage import init_storage, save_file
+from src.infrastructure.storage import close_storage, init_storage, save_file
 from src.integrations import registry as integration_registry
 from src.integrations.base import AuthField, AuthMethod, ConnectResult, IntegrationContext, ProviderSpec
 from src.integrations.crypto import get_default_crypto
@@ -143,6 +143,8 @@ def fast_password_hashing():
 @pytest.fixture(scope="session", autouse=True)
 async def setup_storage():
     await init_storage()
+    yield
+    await close_storage()
 
 
 @pytest.fixture(scope="session", autouse=True)
