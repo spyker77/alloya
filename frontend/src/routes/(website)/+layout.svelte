@@ -22,8 +22,14 @@
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import CookieNotice from '$lib/components/website/CookieNotice.svelte';
 	import YandexMetrika from '$lib/components/website/YandexMetrika.svelte';
+	import { captureFirstTouch } from '$lib/utils/attribution';
 
 	let { children } = $props();
+
+	// First-touch ad attribution (yclid/UTM) — re-checks on navigation, no-ops once captured.
+	$effect(() => {
+		captureFirstTouch(page.url);
+	});
 
 	const canonicalUrl = $derived(`${page.url.origin}${page.url.pathname}`);
 	const orgJsonLd = $derived({

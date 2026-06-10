@@ -12,6 +12,7 @@ from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
+    BILLABLE_RENTED_SOURCES,
     PhoneNumberSourceEnum,
     PhoneNumberStatusEnum,
     PhoneUnavailableReasonEnum,
@@ -267,15 +268,15 @@ class PhoneNumberService:
         phone.sip_password_version = version
         await self.db.commit()
         logger.info(f"BYOC SIP password rotated for phone {phone.id}; re-attaching")
-
-        # Reuse the retry path so the new credential is exercised end-to-end.
-        # Returns the phone in its post-attach state (ACTIVE or FAILED).
         return await self.retry_attach_byoc_sip(phone_number_id, workspace_id)
 
     async def delete_phone_number(self, phone_number_id: UUID, workspace_id: UUID) -> bool:
         phone = await self.get_phone_number_by_id(phone_number_id, workspace_id)
         if not phone:
             return False
+
+        if phone.status == PhoneNumberStatusEnum.PROVISIONING and phone.source in BILLABLE_RENTED_SOURCES:
+            raise ValueError("provisioning_in_progress")
 
         if phone.source == PhoneNumberSourceEnum.BYOC_SIP and phone.sip_provider_resource_id:
             try:
@@ -285,7 +286,7 @@ class PhoneNumberService:
                 logger.warning(
                     f"BYOC SIP detach failed for phone {phone.id} (resource_id={phone.sip_provider_resource_id}): {e}",
                 )
-        elif phone.source == PhoneNumberSourceEnum.PROVIDER_RENTED and phone.sip_provider_resource_id:
+        elif phone.source in BILLABLE_RENTED_SOURCES and phone.sip_provider_resource_id:
             try:
                 rental_mgr = self._resolve_rental_manager(phone.country_code or "RU")
                 await rental_mgr.deactivate(

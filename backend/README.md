@@ -50,9 +50,24 @@ uv lock                       # Update uv.lock after changes
 - `src/api/` — REST and WebSocket endpoints (auth, assistants, calls, campaigns, knowledge, analytics, integrations, billing, phone numbers, webhooks)
 - `src/ai/` — PydanticAI agents (sentiment, mood, outcome) + tool definitions
 - `src/handlers/` — Call handlers (Twilio / Voximplant ↔ Yandex Realtime bridge)
-- `src/services/` — Business logic, one file per domain (assistants, billing, calls, campaigns, integrations, invoices, knowledge, live, notifications, numbers, payment, phone_number, subscription_renewal, telephony_cost, trial, user, workspace, …)
+- `src/services/` — Business logic, one file per domain (assistants, billing, calls, campaigns, fx, integrations, invoices, knowledge, live, notifications, numbers, partner, payment, phone_number, subscription_renewal, telephony_cost, trial, user, workspace, …)
 - `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, MinIO storage, Yandex AI Studio, Voximplant managers under `numbers/`, payment providers under `payments/`)
 - `src/taskiq/` — Background tasks and crons (renewals, reconcilers, webhooks, email)
-- `src/security/` — JWT, password hashing, request auth dependencies
+- `src/security/` — JWT, password hashing, request auth dependencies, destination allowlist, disposable-email screening
 
 API docs: `http://localhost/docs`
+
+## Back-office scripts (founder runbooks)
+
+Run via `docker compose exec backend python -m scripts.<name>` (or `kubectl exec` in prod):
+
+- `activate_wire_payment.py` — record a wire-transfer payment and activate the subscription
+- `mark_invoice_issued.py` — mark a legal-entity invoice as issued
+- `partner_payout_review.py` — self-referral signals (same ИНН / owner email / card) before paying a partner statement (§7.9)
+- `purge_assistant_knowledge.py` — remove an assistant's knowledge documents + vector store
+- `sweep_vector_store_orphans.py` — clean up orphaned vector stores
+- `seed.py` — demo data for local development
+
+USD→RUB for cost tracking comes from the daily `refresh_usd_rate_task` (ЦБ РФ
+with two fallback sources), stored in Redis under `fx:usd_rub`; partner
+statements freeze monthly via `close_partner_statements_task`.

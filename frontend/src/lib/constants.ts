@@ -336,3 +336,5 @@ export const MOOD_CURVE_TAIL_THRESHOLD = 0.99;
 export const LIVE_TIMER_INTERVAL_MS = 1000;
 
 export const PUBLIC_API_TIMEOUT_MS = 15_000;
+
+export const MAX_CAMPAIGN_CONTACTS = 10_000;

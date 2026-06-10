@@ -24,8 +24,8 @@
 	let pdConsent = $state(false);
 	let marketingConsent = $state(false);
 
-	// Get invite code from URL query parameter.
 	const inviteCode = $derived(page.url.searchParams.get('invite'));
+	const referralCode = $derived(page.url.searchParams.get('ref'));
 
 	// Live confirm-password feedback — only meaningful once the user has typed in both.
 	const passwordsMatch = $derived(password.length > 0 && confirmPassword.length > 0 && password === confirmPassword);
@@ -34,7 +34,15 @@
 	const register = createResource(
 		async () => {
 			// Register with invite code if present - backend handles workspace join atomically.
-			await auth.register(email, password, name || undefined, inviteCode || undefined, pdConsent, marketingConsent);
+			await auth.register(
+				email,
+				password,
+				name || undefined,
+				inviteCode || undefined,
+				referralCode || undefined,
+				pdConsent,
+				marketingConsent
+			);
 			goto('/dashboard');
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }

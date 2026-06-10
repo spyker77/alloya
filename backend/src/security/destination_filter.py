@@ -8,6 +8,7 @@ class AllowedCountry:
 
 
 # +7 covers RU + KZ + a few satellite/disputed zones (similar outbound rates).
+# Mirrored in frontend src/lib/utils/destination.ts — keep in sync.
 ALLOWED_COUNTRIES: tuple[AllowedCountry, ...] = (
     AllowedCountry(prefix="+7", premium_prefixes=("+7803", "+7804", "+7809")),
     AllowedCountry(prefix="+375"),

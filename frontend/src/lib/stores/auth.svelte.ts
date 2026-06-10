@@ -2,6 +2,7 @@ import { browser } from '$app/environment';
 import { getToken, setToken, SessionExpiredError } from '$lib/api/client';
 import { getMyProfile, login as apiLogin, logout as apiLogout, register as apiRegister } from '$lib/api/generated';
 import type { UserResponse } from '$lib/api/generated';
+import { clearAttribution, getRegistrationAttribution } from '$lib/utils/attribution';
 
 interface AuthState {
 	user: UserResponse | null;
@@ -66,6 +67,7 @@ async function register(
 	password: string,
 	name: string | undefined,
 	inviteCode: string | undefined,
+	referralCode: string | undefined,
 	pdConsent: boolean,
 	marketingConsent: boolean
 ) {
@@ -75,11 +77,15 @@ async function register(
 			password,
 			name,
 			invite_code: inviteCode,
+			referral_code: referralCode,
+			// First-touch ad attribution (yclid/UTM/ClientID) — read here so callers never thread it through.
+			attribution: getRegistrationAttribution() ?? undefined,
 			pd_consent: pdConsent,
 			marketing_consent: marketingConsent
 		},
 		throwOnError: true
 	});
+	clearAttribution(); // consumed — a future second workspace shouldn't inherit this ad click
 	setToken(response.access_token);
 	setAuthenticated(response.user);
 }

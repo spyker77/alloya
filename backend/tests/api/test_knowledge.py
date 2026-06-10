@@ -202,3 +202,23 @@ async def test_download_document_not_found(test_client, auth_headers):
 
     assert response.status_code == 404
     assert "не найден" in response.json()["error"]["message"].lower()
+
+
+async def test_download_document_missing_storage_object_is_404(test_client, auth_headers, db_session, test_user):
+    doc = KnowledgeDocument(
+        filename="ghost.pdf",
+        original_filename="ghost.pdf",
+        content_type="application/pdf",
+        file_size=512,
+        storage_key=f"knowledge/{test_user.workspace_id}/ghost-{uuid4().hex}.pdf",
+        status=KnowledgeDocumentStatusEnum.READY,
+        workspace_id=test_user.workspace_id,
+    )
+    db_session.add(doc)
+    await db_session.commit()
+    await db_session.refresh(doc)
+
+    response = await test_client.get(f"/knowledge/{doc.id}/download", headers=auth_headers)
+
+    assert response.status_code == 404
+    assert "недоступен" in response.json()["error"]["message"].lower()

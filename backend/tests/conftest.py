@@ -15,6 +15,7 @@ import pytest
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
+from redis.asyncio import Redis
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,6 +79,7 @@ from src.schemas.team import TeamCreate
 from src.security.auth import ActiveWorkspace, AuthContext
 from src.security.jwt import create_access_token
 from src.services.assistant import AssistantService
+from src.services.fx import FX_REDIS_KEY
 from src.services.health import HealthService
 from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.services.live import LiveConnectionManager
@@ -86,6 +88,7 @@ from src.services.plan_catalog import reconcile_plan_catalog
 from src.services.team import TeamService
 from src.services.user import UserService
 from src.services.workspace import WorkspaceService
+from src.taskiq import broker
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 
@@ -113,6 +116,14 @@ def _redis_per_worker_db():
 
 
 @pytest.fixture(autouse=True)
+async def _seed_fx_rate():
+    payload = orjson.dumps({"rate": 77.0, "source": "test", "fetched_at": utcnow().isoformat()})
+    async with redis_context() as redis:
+        await redis.set(FX_REDIS_KEY, payload)
+    yield
+
+
+@pytest.fixture(autouse=True)
 async def _clear_rental_catalog_cache():
     async with redis_context() as redis:
         async for key in redis.scan_iter(match="phone:rental:*"):
@@ -132,6 +143,18 @@ async def _clear_integration_token_cache():
 def _reset_fake_knowledge_backend():
     FakeKnowledgeBackend.reset()
     yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+async def _isolate_taskiq_queue():
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(broker, "queue_name", "taskiq:tests")
+        yield
+    client = Redis.from_url(CONFIG.REDIS_URL)
+    try:
+        await client.delete("taskiq:tests")
+    finally:
+        await client.aclose()
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -6,18 +6,15 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from src.ai.models import Unit, price_usage, serialize_units
-from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
 from src.models.cost_event import CostEvent
+from src.services.fx import get_usd_to_rub
 
 logger = logging.getLogger(__name__)
 
 COST_PRECISION = 6
-
-# Stored per cost_event so the FX rate that priced each row is recoverable.
-USD_TO_RUB: float = CONFIG.USD_TO_RUB
 
 
 class CostService:
@@ -39,10 +36,11 @@ class CostService:
                     )
                 return
 
+            usd_to_rub = await get_usd_to_rub()
             detail: dict = {
                 "usage": serialize_units(units),
                 "provider_cost_usd": round(cost, COST_PRECISION),
-                "usd_to_rub": USD_TO_RUB,
+                "usd_to_rub": usd_to_rub,
             }
             if extra_detail:
                 detail.update(extra_detail)
@@ -51,7 +49,7 @@ class CostService:
                 workspace_id=workspace_id,
                 call_id=call_id,
                 category=category,
-                amount_minor=round(cost * USD_TO_RUB * 100),
+                amount_minor=round(cost * usd_to_rub * 100),
                 currency=CurrencyEnum.RUB,
                 source=model,
                 detail=detail,
@@ -96,12 +94,12 @@ class CostService:
         call_id: UUID | None = None,
         detail: dict | None = None,
     ) -> None:
-        # Partial-unique indexes (migration 77a8e4e7f756) reject double-inserts → IntegrityError = no-op.
         try:
             if amount_usd <= 0:
                 return
 
-            merged_detail = {"provider_cost_usd": round(amount_usd, COST_PRECISION), "usd_to_rub": USD_TO_RUB}
+            usd_to_rub = await get_usd_to_rub()
+            merged_detail = {"provider_cost_usd": round(amount_usd, COST_PRECISION), "usd_to_rub": usd_to_rub}
             if detail:
                 merged_detail.update(detail)
 
@@ -109,7 +107,7 @@ class CostService:
                 workspace_id=workspace_id,
                 call_id=call_id,
                 category=category,
-                amount_minor=round(amount_usd * USD_TO_RUB * 100),
+                amount_minor=round(amount_usd * usd_to_rub * 100),
                 currency=CurrencyEnum.RUB,
                 source=source,
                 detail=merged_detail,

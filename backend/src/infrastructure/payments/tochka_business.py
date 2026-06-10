@@ -103,6 +103,8 @@ class TochkaBusinessProvider:
             resp.raise_for_status()
             return resp.json()
 
+    # NOTE on units: Tochka's invoice API expects RUBLES (decimal, hence the /100 below), while the SBP B2B
+    # QR API expects KOPECKS (raw) — verified against developers.tochka.com. The asymmetry is deliberate.
     async def create_invoice(
         self,
         invoice_number: str,

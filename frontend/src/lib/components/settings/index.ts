@@ -6,3 +6,4 @@ export { default as ApiKeysTab } from './ApiKeysTab.svelte';
 export { default as McpServersTab } from './McpServersTab.svelte';
 export { default as ComplianceTab } from './ComplianceTab.svelte';
 export { default as NotificationsTab } from './NotificationsTab.svelte';
+export { default as PartnerTab } from './PartnerTab.svelte';

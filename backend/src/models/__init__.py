@@ -11,6 +11,7 @@ from .integration import IntegrationConnection
 from .knowledge_document import KnowledgeDocument
 from .mcp import McpConnection
 from .message import Message
+from .partner import PartnerStatement
 from .phone_number import PhoneNumber
 from .team import Team
 from .user import User
@@ -34,6 +35,7 @@ __all__ = [
     "LegalEntityProfile",
     "McpConnection",
     "Message",
+    "PartnerStatement",
     "Payment",
     "PaymentMethod",
     "PhoneNumber",

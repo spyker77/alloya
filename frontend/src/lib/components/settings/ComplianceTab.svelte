@@ -7,7 +7,7 @@
 		ExportResponse as ComplianceExportResponse,
 		ErasureResponse as ComplianceErasureResponse
 	} from '$lib/api/generated';
-	import { cn, downloadBlob, formatDateISO, getErrorMessage, isValidE164 } from '$lib/utils';
+	import { cn, downloadJson, formatDateISO, getErrorMessage, isValidE164 } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
@@ -44,8 +44,7 @@
 			if (result.total_calls === 0) {
 				toast.info(m.settings_compliance_nodatafound());
 			} else {
-				const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
-				downloadBlob(blob, `data-export-${phoneNumber.trim().replace(/\+/g, '')}-${formatDateISO(new Date())}.json`);
+				downloadJson(`data-export-${phoneNumber.trim().replace(/\+/g, '')}-${formatDateISO(new Date())}.json`, result);
 				toast.success(m.settings_compliance_exportcomplete({ count: result.total_calls }));
 			}
 		},

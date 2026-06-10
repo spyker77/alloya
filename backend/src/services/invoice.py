@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.billing import InvoiceStatusEnum
+from src.enums.billing import BillingIntervalEnum, InvoiceStatusEnum
 from src.infrastructure.db import get_db
 from src.models.billing import BillingPlan, Invoice, Subscription
 from src.utils.time_utils import utcnow
@@ -93,7 +93,9 @@ class InvoiceService:
         credit_balance: int,
     ) -> Invoice:
         # Base plan charge only — overages were paid pay-as-you-go from prepaid balance.
-        plan_price = plan.yearly_price if subscription.billing_interval.value == "yearly" else plan.monthly_price
+        plan_price = (
+            plan.yearly_price if subscription.billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
+        )
         subtotal = plan_price
         credit_applied = min(credit_balance, subtotal)
         total = max(subtotal - credit_applied, 0)

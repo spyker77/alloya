@@ -12,6 +12,7 @@
 	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { getErrorMessage } from '$lib/utils';
+	import { Alert } from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
@@ -159,7 +160,7 @@
 		if (!v) handleClose();
 	}}
 >
-	<form onsubmit={handleSubmit} class="space-y-5">
+	<form onsubmit={handleSubmit} class="space-y-6">
 		<div class="bg-muted/40 rounded-lg p-3">
 			<p class="text-muted-foreground text-sm">{m.settings_phonerental_intro()}</p>
 		</div>
@@ -168,6 +169,13 @@
 			<div class="flex items-center justify-center py-8">
 				<Spinner size="sm" class="mr-2" />
 				<span class="text-muted-foreground text-sm">{m.settings_phonerental_loading()}</span>
+			</div>
+		{:else if categories.length === 0}
+			<div class="space-y-3">
+				<Alert variant="error">{m.settings_phonerental_catalog_unavailable()}</Alert>
+				<Button variant="outline" size="sm" type="button" onclick={() => void loadCatalog()}>
+					{m.common_retry()}
+				</Button>
 			</div>
 		{:else}
 			<div class="space-y-2">
@@ -249,14 +257,16 @@
 			<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
 				{m.common_cancel()}
 			</Button>
-			<Button type="submit" disabled={isSubmitting || isLoadingCatalog || !categoryName || !regionId}>
-				{#if isSubmitting}
-					<Spinner size="sm" class="mr-2" />
-					{m.settings_phonerental_renting()}
-				{:else}
-					{m.settings_phonerental_confirm({ amount: minorToMajor(totalDue) })}
-				{/if}
-			</Button>
+			{#if isLoadingCatalog || categories.length > 0}
+				<Button type="submit" disabled={isSubmitting || isLoadingCatalog || !categoryName || !regionId}>
+					{#if isSubmitting}
+						<Spinner size="sm" class="mr-2" />
+						{m.settings_phonerental_renting()}
+					{:else}
+						{m.settings_phonerental_confirm({ amount: minorToMajor(totalDue) })}
+					{/if}
+				</Button>
+			{/if}
 		</div>
 	</form>
 </Dialog>

@@ -383,7 +383,7 @@ class WebCallHandler:
             target_config = await CallService(db).load_assistant_config(
                 teammate.assistant_id, self.assistant_config.workspace_id
             )
-        if target_config is None:
+        if target_config is None or target_config.team_id != self.assistant_config.team_id:
             return "Этот специалист сейчас недоступен."
 
         await self._swap_active_assistant(target_config)

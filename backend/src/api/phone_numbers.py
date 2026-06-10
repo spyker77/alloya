@@ -304,6 +304,12 @@ async def delete_phone_number(
 ) -> None:
     """Освобождает номер (для BYOC SIP — отключает транк у провайдера) и удаляет локальную запись.
     Приём входящих звонков прекращается немедленно; исторические звонки сохраняются."""
-    deleted = await phone_service.delete_phone_number(phone_number_id, ws.workspace_id)
+    try:
+        deleted = await phone_service.delete_phone_number(phone_number_id, ws.workspace_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Номер ещё подключается — подождите минуту и попробуйте снова",
+        ) from None
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Номер телефона не найден")

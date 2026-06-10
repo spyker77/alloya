@@ -2,7 +2,7 @@ import logging
 from typing import Any
 
 import httpx
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_random_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_random_exponential
 
 from src.config import CONFIG
 
@@ -14,6 +14,14 @@ FROM_NAME = "аллоя"
 EMAIL_MAX_RETRIES = 3
 EMAIL_MIN_WAIT = 1  # seconds
 EMAIL_MAX_WAIT = 10  # seconds
+
+
+def _is_retryable(exc: BaseException) -> bool:
+    # 429/5xx are transient; other 4xx are deterministic (bad key, bad payload) — retrying burns time.
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return code == 429 or code >= 500
+    return isinstance(exc, httpx.TransportError | OSError)
 
 
 async def send_email(to: str | list[str], subject: str, html: str, reply_to: str | None = None) -> bool:
@@ -46,7 +54,7 @@ async def send_email(to: str | list[str], subject: str, html: str, reply_to: str
         @retry(
             stop=stop_after_attempt(EMAIL_MAX_RETRIES),
             wait=wait_random_exponential(min=EMAIL_MIN_WAIT, max=EMAIL_MAX_WAIT),
-            retry=retry_if_exception_type((httpx.HTTPStatusError, OSError)),
+            retry=retry_if_exception(_is_retryable),
             reraise=True,
         )
         async def _send_with_retry() -> dict:
@@ -65,7 +73,7 @@ async def send_email(to: str | list[str], subject: str, html: str, reply_to: str
         logger.info(f"Email sent: {subject} (job_id: {job_id}, recipients: {len(recipients)})")
         return True
 
-    except httpx.HTTPStatusError, OSError:
+    except httpx.HTTPStatusError, httpx.TransportError, OSError:
         logger.exception(f"Failed to send email after {EMAIL_MAX_RETRIES} attempts ({subject})")
         return False
     except Exception:

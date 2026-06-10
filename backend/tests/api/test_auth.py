@@ -40,6 +40,16 @@ async def test_register_existing_user(test_client, test_user):
     assert "не удалось завершить" in response.json()["error"]["message"].lower()
 
 
+async def test_register_blocks_disposable_email(test_client):
+    user_data = {"email": "abuse@mailinator.com", "password": "newpassword123", "pd_consent": True}
+
+    response = await test_client.post("/auth/register", json=user_data)
+
+    assert response.status_code == 400
+    # Indistinguishable from the duplicate-email rejection — no blocklist oracle.
+    assert "не удалось завершить" in response.json()["error"]["message"].lower()
+
+
 async def test_register_with_valid_invite_code(test_client, create_test_user, db_session):
     owner = await create_test_user()
     workspace_service = WorkspaceService(db_session)

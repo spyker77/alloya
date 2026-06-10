@@ -13,7 +13,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { Alert } from '$lib/components/ui/alert';
-	import { User, Users, CreditCard, Phone, KeyRound, ShieldCheck, Bell, Server } from 'lucide-svelte';
+	import { User, Users, CreditCard, Phone, KeyRound, ShieldCheck, Bell, Server, Handshake } from 'lucide-svelte';
 	import {
 		AccountTab,
 		TeamTab,
@@ -22,7 +22,8 @@
 		ApiKeysTab,
 		McpServersTab,
 		ComplianceTab,
-		NotificationsTab
+		NotificationsTab,
+		PartnerTab
 	} from '$lib/components/settings';
 
 	let { data } = $props();
@@ -36,16 +37,18 @@
 		| 'apikeys'
 		| 'mcpServers'
 		| 'compliance'
-		| 'notifications';
+		| 'notifications'
+		| 'partner';
 	const VALID_TABS: Tab[] = [
 		'account',
+		'notifications',
 		'team',
 		'billing',
 		'phoneNumbers',
+		'partner',
 		'apikeys',
 		'mcpServers',
-		'compliance',
-		'notifications'
+		'compliance'
 	];
 
 	function getInitialTab(): Tab {
@@ -134,16 +137,18 @@
 <div class="space-y-6">
 	<PageHeader title={m.settings_title()} description={m.settings_subtitle()} />
 
-	<!-- Tabs: ordered by user journey (identity → team → infrastructure → integrations → operations → compliance) -->
+	<!-- Tabs: personal first (member-visible), then admin tabs by revisit frequency; compliance last.
+	     The mobile tab bar scrolls horizontally — frequent tabs must sit before the fold. -->
 	<TabNavigation
 		tabs={[
 			{ id: 'account', label: m.settings_account(), icon: User },
 			{ id: 'notifications', label: m.settings_notifications(), icon: Bell },
 			{ id: 'team', label: m.settings_team(), icon: Users },
+			{ id: 'billing', label: m.settings_billing(), icon: CreditCard, hidden: !isAdmin },
 			{ id: 'phoneNumbers', label: m.settings_phonenumbers(), icon: Phone, hidden: !isAdmin },
+			{ id: 'partner', label: m.settings_partner(), icon: Handshake, hidden: !isAdmin },
 			{ id: 'apikeys', label: m.settings_apikeys(), icon: KeyRound, hidden: !isAdmin },
 			{ id: 'mcpServers', label: m.settings_mcpservers(), icon: Server, hidden: !isAdmin },
-			{ id: 'billing', label: m.settings_billing(), icon: CreditCard, hidden: !isAdmin },
 			{ id: 'compliance', label: m.settings_compliance(), icon: ShieldCheck, hidden: !isAdmin }
 		]}
 		{activeTab}
@@ -180,6 +185,10 @@
 
 	{#if activeTab === 'billing' && isAdmin}
 		<BillingTab />
+	{/if}
+
+	{#if activeTab === 'partner' && isAdmin}
+		<PartnerTab />
 	{/if}
 
 	{#if activeTab === 'compliance' && isAdmin}

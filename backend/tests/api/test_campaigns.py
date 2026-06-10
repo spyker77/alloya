@@ -6,6 +6,7 @@ import pytest
 
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import WorkspaceRoleEnum
+from src.schemas.campaign import MAX_CALL_LIST_CONTACTS
 from src.utils.time_utils import utcnow
 
 
@@ -109,6 +110,96 @@ async def test_create_campaign(test_client, auth_headers, create_assistant):
     assert data["status"] == CampaignStatusEnum.DRAFT.value
 
 
+async def test_create_campaign_dedupes_duplicate_phones(test_client, auth_headers, create_assistant):
+    assistant = await create_assistant()
+
+    response = await test_client.post(
+        "/campaigns",
+        json={
+            "name": "Dedup Campaign",
+            "assistant_id": str(assistant.id),
+            "schedule_type": ScheduleTypeEnum.IMMEDIATE.value,
+            "call_list": [
+                {"phone": "+79991234567", "name": "Иван (первый)"},
+                {"phone": "+79991234567", "name": "Иван (дубль)"},
+                {"phone": "+79991234568", "name": "Анна"},
+            ],
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 201
+    assert response.json()["total_contacts"] == 2  # first occurrence kept, duplicate dropped
+
+
+async def test_create_campaign_rejects_oversized_call_list(test_client, auth_headers, create_assistant):
+    assistant = await create_assistant()
+
+    response = await test_client.post(
+        "/campaigns",
+        json={
+            "name": "Oversized Campaign",
+            "assistant_id": str(assistant.id),
+            "schedule_type": ScheduleTypeEnum.IMMEDIATE.value,
+            "call_list": [{"phone": f"+7999{i:07d}"} for i in range(MAX_CALL_LIST_CONTACTS + 1)],
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
+async def test_update_campaign_rejects_oversized_call_list(test_client, auth_headers, create_campaign):
+    campaign = await create_campaign(status=CampaignStatusEnum.DRAFT)
+
+    response = await test_client.patch(
+        f"/campaigns/{campaign.id}",
+        json={"call_list": [{"phone": f"+7999{i:07d}"} for i in range(MAX_CALL_LIST_CONTACTS + 1)]},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
+async def test_create_campaign_accepts_call_list_at_limit(test_client, auth_headers, create_assistant):
+    assistant = await create_assistant()
+
+    response = await test_client.post(
+        "/campaigns",
+        json={
+            "name": "At-Limit Campaign",
+            "assistant_id": str(assistant.id),
+            "schedule_type": ScheduleTypeEnum.IMMEDIATE.value,
+            "call_list": [{"phone": f"+7999{i:07d}"} for i in range(MAX_CALL_LIST_CONTACTS)],
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 201
+    assert response.json()["total_contacts"] == MAX_CALL_LIST_CONTACTS
+
+
+async def test_create_campaign_blocks_foreign_destination(test_client, auth_headers, create_assistant):
+    assistant = await create_assistant()
+
+    response = await test_client.post(
+        "/campaigns",
+        json={
+            "name": "Foreign Campaign",
+            "assistant_id": str(assistant.id),
+            "schedule_type": ScheduleTypeEnum.IMMEDIATE.value,
+            "call_list": [
+                {"phone": "+79991234567", "name": "Иван"},
+                {"phone": "+12025550123", "name": "John"},
+            ],
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 400
+    assert "+12025550123" in response.json()["error"]["message"]
+
+
 async def test_create_campaign_invalid_assistant(test_client, auth_headers):
     response = await test_client.post(
         "/campaigns",
@@ -164,6 +255,20 @@ async def test_update_campaign(test_client, auth_headers, create_campaign):
     data = response.json()
     assert data["name"] == "Updated Name"
     assert data["description"] == "Updated description"
+
+
+async def test_update_campaign_blocks_foreign_destination(test_client, auth_headers, create_campaign):
+    # The update path must not become a bypass: create clean, then patch in a bad number.
+    campaign = await create_campaign(status=CampaignStatusEnum.DRAFT)
+
+    response = await test_client.patch(
+        f"/campaigns/{campaign.id}",
+        json={"call_list": [{"phone": "+12025550123", "name": "John"}]},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 400
+    assert "+12025550123" in response.json()["error"]["message"]
 
 
 async def test_update_campaign_partial(test_client, auth_headers, create_campaign):

@@ -39,11 +39,11 @@ async def test_process_campaign_calls_task_no_call_list(db_session, create_campa
 
 
 async def test_process_campaign_calls_task_success(db_session, test_user, create_campaign, create_phone_number):
-    await create_phone_number(phone_number="+14155552222")
+    await create_phone_number(phone_number="+74155552222")
 
     campaign = await create_campaign(
         status=CampaignStatusEnum.RUNNING,
-        call_list=[{"phone": "+15551111111"}, {"phone": "+15552222222"}],
+        call_list=[{"phone": "+75551111111"}, {"phone": "+75552222222"}],
     )
     await db_session.commit()
 
@@ -60,14 +60,17 @@ async def test_process_campaign_calls_task_success(db_session, test_user, create
 
 
 async def test_process_campaign_calls_task_outside_calling_hours(
-    db_session, test_user, create_campaign, create_phone_number
+    db_session,
+    test_user,
+    create_campaign,
+    create_phone_number,
 ):
-    await create_phone_number(phone_number="+14155553333")
+    await create_phone_number(phone_number="+74155553333")
 
     # Campaign with calling hours that exclude current time.
     campaign = await create_campaign(
         status=CampaignStatusEnum.RUNNING,
-        call_list=[{"phone": "+15551111111"}],
+        call_list=[{"phone": "+75551111111"}],
         calling_hours={"start": "09:00", "end": "10:00", "days": [1, 2, 3, 4, 5]},
     )
     await db_session.commit()
@@ -84,15 +87,14 @@ async def test_process_campaign_calls_task_outside_calling_hours(
     assert result.get("reason") == TaskSkipReasonEnum.OUTSIDE_CALLING_HOURS
 
 
-async def test_check_campaign_completion_task_no_running_campaigns(db_session, create_campaign):
-    # Create a draft campaign (not running).
-    await create_campaign(status=CampaignStatusEnum.DRAFT)
+async def test_check_campaign_completion_task_ignores_non_running_campaigns(db_session, create_campaign):
+    campaign = await create_campaign(status=CampaignStatusEnum.DRAFT)
     await db_session.commit()
 
-    result = await check_campaign_completion_task()
+    await check_campaign_completion_task()
 
-    assert result["checked"] == 0
-    assert result["completed"] == 0
+    await db_session.refresh(campaign)
+    assert campaign.status == CampaignStatusEnum.DRAFT
 
 
 async def test_check_campaign_completion_task_completes_finished_campaign(db_session, create_campaign, create_call):
@@ -279,7 +281,7 @@ async def test_process_campaign_pending_calls_task_respects_calling_hours(db_ses
 
 async def test_process_campaign_calls_task_no_available_phone(db_session, test_user, create_campaign):
     phone_number_service = PhoneNumberService(db_session)
-    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING, call_list=[{"phone": "+15551111111"}])
+    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING, call_list=[{"phone": "+75551111111"}])
     await db_session.commit()
 
     # Mock phone service to return no available phones.
@@ -301,16 +303,19 @@ async def test_process_campaign_calls_task_no_available_phone(db_session, test_u
 
 
 async def test_process_campaign_calls_task_skip_missing_phone_field(
-    db_session, test_user, create_campaign, create_phone_number
+    db_session,
+    test_user,
+    create_campaign,
+    create_phone_number,
 ):
-    await create_phone_number(phone_number="+14155554444")
+    await create_phone_number(phone_number="+74155554444")
 
     campaign = await create_campaign(
         status=CampaignStatusEnum.RUNNING,
         call_list=[
-            {"phone": "+15551111111"},
+            {"phone": "+75551111111"},
             {"name": "Иван Петров"},  # missing phone field
-            {"phone": "+15552222222"},
+            {"phone": "+75552222222"},
         ],
     )
     await db_session.commit()
@@ -328,21 +333,89 @@ async def test_process_campaign_calls_task_skip_missing_phone_field(
     assert mock_call_task.kiq.call_count == 2
 
 
-async def test_process_campaign_calls_task_skip_duplicate_calls(
-    db_session, test_user, create_campaign, create_call, create_phone_number
+async def test_process_campaign_calls_task_dedupes_in_list_duplicates(
+    db_session,
+    test_user,
+    create_campaign,
+    create_phone_number,
 ):
-    await create_phone_number(phone_number="+14155555555")
+    # Backstop for campaigns stored before schema-level dedup: a duplicate row dials nobody twice.
+    await create_phone_number(phone_number="+74155554446")
 
     campaign = await create_campaign(
         status=CampaignStatusEnum.RUNNING,
-        call_list=[{"phone": "+15551111111"}, {"phone": "+15552222222"}],
+        call_list=[
+            {"phone": "+75551111111"},
+            {"phone": "+75551111111"},  # duplicate — skipped
+            {"phone": "+75552222222"},
+        ],
+    )
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+    ):
+        mock_call_task.kiq = AsyncMock()
+
+        result = await process_campaign_calls_task(str(campaign.id))
+
+    assert result["status"] == "success"
+    assert result["calls_created"] == 2
+    assert mock_call_task.kiq.call_count == 2
+
+
+async def test_process_campaign_calls_task_skip_blocked_destination(
+    db_session,
+    test_user,
+    create_campaign,
+    create_phone_number,
+):
+    # Run-time backstop: campaigns created before the API-level filter may hold bad numbers.
+    await create_phone_number(phone_number="+74155554445")
+
+    campaign = await create_campaign(
+        status=CampaignStatusEnum.RUNNING,
+        call_list=[
+            {"phone": "+75551111111"},
+            {"phone": "+12025550123"},  # foreign — skipped
+            {"phone": "+78091234567"},  # premium — skipped
+        ],
+    )
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+    ):
+        mock_call_task.kiq = AsyncMock()
+
+        result = await process_campaign_calls_task(str(campaign.id))
+
+    assert result["status"] == "success"
+    assert result["calls_created"] == 1
+    assert mock_call_task.kiq.call_count == 1
+
+
+async def test_process_campaign_calls_task_skip_duplicate_calls(
+    db_session,
+    test_user,
+    create_campaign,
+    create_call,
+    create_phone_number,
+):
+    await create_phone_number(phone_number="+74155555555")
+
+    campaign = await create_campaign(
+        status=CampaignStatusEnum.RUNNING,
+        call_list=[{"phone": "+75551111111"}, {"phone": "+75552222222"}],
     )
     await db_session.commit()
 
     # Create a call for the first contact (duplicate).
     await create_call(
         campaign_id=campaign.id,
-        called_number="+15551111111",
+        called_number="+75551111111",
         retry_count=0,
     )
     await db_session.commit()
@@ -358,13 +431,16 @@ async def test_process_campaign_calls_task_skip_duplicate_calls(
 
 
 async def test_process_campaign_calls_task_outside_calling_hours_scheduled(
-    db_session, test_user, create_campaign, create_phone_number
+    db_session,
+    test_user,
+    create_campaign,
+    create_phone_number,
 ):
-    await create_phone_number(phone_number="+14155556666")
+    await create_phone_number(phone_number="+74155556666")
 
     campaign = await create_campaign(
         status=CampaignStatusEnum.RUNNING,
-        call_list=[{"phone": "+15551111111"}],
+        call_list=[{"phone": "+75551111111"}],
         calling_hours={"start": "09:00", "end": "17:00", "days": [1, 2, 3, 4, 5]},
     )
     await db_session.commit()
@@ -392,15 +468,18 @@ async def test_process_recurring_campaigns_task_no_campaigns(db_session):
 
 
 async def test_process_recurring_campaigns_task_cron_not_matching(
-    db_session, create_campaign, test_user, create_phone_number
+    db_session,
+    create_campaign,
+    test_user,
+    create_phone_number,
 ):
-    await create_phone_number(phone_number="+14155559901")
+    await create_phone_number(phone_number="+74155559901")
 
     await create_campaign(
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="0 3 * * *",  # 3 AM - unlikely to match during test
-        call_list=[{"phone": "+15551111111"}],
+        call_list=[{"phone": "+75551111111"}],
     )
     await db_session.commit()
 
@@ -413,15 +492,18 @@ async def test_process_recurring_campaigns_task_cron_not_matching(
 
 
 async def test_process_recurring_campaigns_task_creates_calls_when_cron_matches(
-    db_session, create_campaign, test_user, create_phone_number
+    db_session,
+    create_campaign,
+    test_user,
+    create_phone_number,
 ):
-    await create_phone_number(phone_number="+14155559902")
+    await create_phone_number(phone_number="+74155559902")
 
     await create_campaign(
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="* * * * *",
-        call_list=[{"phone": "+15551111111"}, {"phone": "+15552222222"}],
+        call_list=[{"phone": "+75551111111"}, {"phone": "+75552222222"}],
     )
     await db_session.commit()
 
@@ -439,16 +521,47 @@ async def test_process_recurring_campaigns_task_creates_calls_when_cron_matches(
     assert mock_call_task.kiq.call_count == 2
 
 
-async def test_process_recurring_campaigns_task_creates_new_calls_each_trigger(
-    db_session, create_campaign, test_user, create_phone_number
+async def test_process_recurring_campaigns_task_dedupes_in_list_duplicates(
+    db_session,
+    create_campaign,
+    test_user,
+    create_phone_number,
 ):
-    await create_phone_number(phone_number="+14155559903")
+    await create_phone_number(phone_number="+74155559907")
+
+    await create_campaign(
+        status=CampaignStatusEnum.RUNNING,
+        schedule_type=ScheduleTypeEnum.RECURRING,
+        cron_expression="* * * * *",
+        call_list=[{"phone": "+75551111111"}, {"phone": "+75551111111"}, {"phone": "+75552222222"}],
+    )
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
+        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+    ):
+        mock_call_task.kiq = AsyncMock()
+
+        result = await process_recurring_campaigns_task()
+
+    assert result["queued"] == 2
+    assert mock_call_task.kiq.call_count == 2
+
+
+async def test_process_recurring_campaigns_task_creates_new_calls_each_trigger(
+    db_session,
+    create_campaign,
+    test_user,
+    create_phone_number,
+):
+    await create_phone_number(phone_number="+74155559903")
 
     campaign = await create_campaign(
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="* * * * *",
-        call_list=[{"phone": "+15551111111"}],
+        call_list=[{"phone": "+75551111111"}],
     )
     await db_session.commit()
 
@@ -482,13 +595,13 @@ async def test_process_recurring_campaigns_task_creates_new_calls_each_trigger(
 async def test_process_recurring_campaigns_task_respects_calling_hours(
     db_session, create_campaign, test_user, create_phone_number
 ):
-    await create_phone_number(phone_number="+14155559904")
+    await create_phone_number(phone_number="+74155559904")
 
     await create_campaign(
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="* * * * *",
-        call_list=[{"phone": "+15551111111"}],
+        call_list=[{"phone": "+75551111111"}],
         calling_hours={"start": "09:00", "end": "10:00", "days": [1, 2, 3, 4, 5]},
     )
     await db_session.commit()
@@ -512,7 +625,7 @@ async def test_process_recurring_campaigns_task_no_phone_available(db_session, c
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="* * * * *",
-        call_list=[{"phone": "+15551111111"}],
+        call_list=[{"phone": "+75551111111"}],
     )
     await db_session.commit()
 
@@ -566,9 +679,12 @@ async def test_process_recurring_campaigns_task_no_call_list(db_session, create_
 
 
 async def test_process_recurring_campaigns_task_contact_missing_phone(
-    db_session, create_campaign, test_user, create_phone_number
+    db_session,
+    create_campaign,
+    test_user,
+    create_phone_number,
 ):
-    await create_phone_number(phone_number="+14155559905")
+    await create_phone_number(phone_number="+74155559905")
 
     await create_campaign(
         status=CampaignStatusEnum.RUNNING,
@@ -592,15 +708,19 @@ async def test_process_recurring_campaigns_task_contact_missing_phone(
 
 
 async def test_process_recurring_campaigns_task_queue_failure(
-    db_session, create_campaign, test_user, caplog, create_phone_number
+    db_session,
+    create_campaign,
+    test_user,
+    caplog,
+    create_phone_number,
 ):
-    await create_phone_number(phone_number="+14155559906")
+    await create_phone_number(phone_number="+74155559906")
 
     await create_campaign(
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="* * * * *",
-        call_list=[{"phone": "+15551111111"}],
+        call_list=[{"phone": "+75551111111"}],
     )
     await db_session.commit()
 
@@ -636,14 +756,14 @@ async def test_process_scheduled_calls_task_queue_failure(db_session, create_cal
 
 
 async def test_process_campaign_calls_task_scheduled_type(db_session, test_user, create_campaign, create_phone_number):
-    await create_phone_number(phone_number="+14155557777")
+    await create_phone_number(phone_number="+74155557777")
 
     scheduled_at = utcnow() + timedelta(hours=2)
     campaign = await create_campaign(
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.SCHEDULED,
         scheduled_at=scheduled_at,
-        call_list=[{"phone": "+15551111111"}, {"phone": "+15552222222"}],
+        call_list=[{"phone": "+75551111111"}, {"phone": "+75552222222"}],
     )
     await db_session.commit()
 

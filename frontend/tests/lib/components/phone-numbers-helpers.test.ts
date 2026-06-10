@@ -28,9 +28,10 @@ describe('statusPresentation', () => {
 		expect(statusPresentation('pending').animated).toBe(false);
 	});
 
-	it('uses destructive variant only for FAILED', () => {
-		expect(statusPresentation('failed').variant).toBe('destructive');
-		expect(statusPresentation('active').variant).toBe('default');
+	it('maps statuses to semantic variants', () => {
+		expect(statusPresentation('active').variant).toBe('success');
+		expect(statusPresentation('suspended').variant).toBe('warning');
+		expect(statusPresentation('failed').variant).toBe('error');
 		expect(statusPresentation('released').variant).toBe('outline');
 	});
 });

@@ -17,8 +17,11 @@ from src.services.billing import (
     calculate_billable_cost,
     calculate_call_billing,
 )
-from src.services.cost_tracking import USD_TO_RUB, CostService
+from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
+
+# Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
+USD_TO_RUB = 77.0
 
 
 async def _count_cost_events() -> int:
@@ -268,13 +271,14 @@ async def test_call_billing_no_subscription_falls_back_to_flat_rate(test_user, d
     assert cost == calculate_billable_cost(60, CurrencyEnum.RUB)
 
 
-async def test_call_billing_db_error_falls_back_to_full_rate(monkeypatch, test_user):
+async def test_call_billing_db_error_fails_customer_favorable(monkeypatch, test_user):
+    # A transient error must never bill an in-bundle call at the full rate — charge 0 and alert.
     monkeypatch.setattr(
         "src.services.billing.db_context",
         MagicMock(side_effect=RuntimeError("db connection failed")),
     )
     cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
-    assert cost == calculate_billable_cost(60, CurrencyEnum.RUB)
+    assert cost == 0
 
 
 @pytest.mark.parametrize(

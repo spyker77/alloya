@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
@@ -24,8 +25,16 @@ class Workspace(AbstractBase):
         nullable=False,
         default=CurrencyEnum.RUB,
     )
+    attribution: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    referral_code: Mapped[str | None] = mapped_column(String(32), unique=True, nullable=True, index=True)
+    partner_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    # lazy="raise" prevents accidental implicit loads in async sessions.
+    partner_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     memberships: Mapped[list["WorkspaceMembership"]] = relationship(
         "WorkspaceMembership",
         back_populates="workspace",

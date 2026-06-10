@@ -33,10 +33,25 @@ class CallingHours(BaseModel):
         return sorted(set(v))
 
 
+# One upload must not become a memory/DoS vector. Mirrored in frontend src/lib/constants.ts — keep in sync.
+MAX_CALL_LIST_CONTACTS = 10_000
+
+
 class CampaignContact(BaseModel):
     phone: str = Field(..., min_length=8, max_length=16, pattern=E164_PATTERN)
     name: str | None = Field(None, description="Contact name")
     variables: dict[str, Any] | None = Field(None, description="Template variables for this contact")
+
+
+# A duplicate number in one upload would dial the same person twice — keep the first occurrence.
+def _dedupe_by_phone(contacts: list[CampaignContact]) -> list[CampaignContact]:
+    seen: set[str] = set()
+    unique = []
+    for contact in contacts:
+        if contact.phone not in seen:
+            seen.add(contact.phone)
+            unique.append(contact)
+    return unique
 
 
 class CampaignCreate(BaseModel):
@@ -55,9 +70,15 @@ class CampaignCreate(BaseModel):
 
     call_list: list[CampaignContact] = Field(
         default_factory=list,
+        max_length=MAX_CALL_LIST_CONTACTS,
         description="List of contacts to call",
     )
     calling_hours: CallingHours | None = Field(None, description="When calls can be made")
+
+    @field_validator("call_list")
+    @classmethod
+    def _dedupe_call_list(cls, v: list[CampaignContact]) -> list[CampaignContact]:
+        return _dedupe_by_phone(v)
 
 
 class CampaignUpdate(BaseModel):
@@ -67,9 +88,14 @@ class CampaignUpdate(BaseModel):
     scheduled_at: datetime | None = None
     cron_expression: CronExpression = None
 
-    call_list: list[CampaignContact] | None = None
+    call_list: list[CampaignContact] | None = Field(None, max_length=MAX_CALL_LIST_CONTACTS)
     calling_hours: CallingHours | None = None
     status: CampaignStatusEnum | None = None
+
+    @field_validator("call_list")
+    @classmethod
+    def _dedupe_call_list(cls, v: list[CampaignContact] | None) -> list[CampaignContact] | None:
+        return _dedupe_by_phone(v) if v is not None else None
 
 
 class CampaignResponse(BaseModel):

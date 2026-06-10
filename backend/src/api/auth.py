@@ -15,6 +15,7 @@ from src.schemas.auth import (
     ResetPasswordResponse,
     SwitchWorkspaceRequest,
 )
+from src.security.disposable_email import is_disposable_email
 from src.security.jwt import (
     REFRESH_COOKIE_NAME,
     clear_refresh_cookie,
@@ -42,6 +43,11 @@ async def register(
     `invite_code` пользователь сразу присоединяется к приглашающему рабочему
     пространству, иначе создаётся новое.
     """
+    if is_disposable_email(data.email):
+        # Same generic message as the duplicate-email path — don't teach abusers the blocklist.
+        logger.warning(f"Registration blocked: disposable email domain {data.email.rsplit('@', 1)[-1]}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Регистрацию не удалось завершить")
+
     existing = await user_service.get_user_by_email(data.email)
     if existing:
         # Generic message to prevent user enumeration (don't reveal that the email is taken).
@@ -53,6 +59,8 @@ async def register(
         name=data.name,
         invite_code=data.invite_code,
         marketing_consent=data.marketing_consent,
+        referral_code=data.referral_code,
+        attribution=data.attribution,
     )
     logger.info(f"Registered new user {user.id}")
 

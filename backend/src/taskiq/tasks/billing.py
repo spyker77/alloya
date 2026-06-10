@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
-from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.factory import get_rental_manager
 from src.models.billing import Subscription
@@ -24,19 +24,44 @@ logger = logging.getLogger(__name__)
 # and release the row. Mirrors Voximplant's 30-day grace on unpaid numbers.
 PHONE_SUSPEND_GRACE_DAYS = 30
 
-# Sources that incur a monthly Voximplant fee. BYOC SIP excluded — the
-# customer's own carrier owns that number.
-BILLABLE_RENTED_SOURCES = (
-    PhoneNumberSourceEnum.PROVIDER_RENTED,
-    PhoneNumberSourceEnum.BYOC_FORWARDING,
-)
-
 
 @broker.task(retry_on_error=True, max_retries=2)
 async def process_subscription_renewal_task(subscription_id: str) -> dict[str, Any]:
     from src.services.subscription_renewal import process_subscription_renewal
 
     return await process_subscription_renewal(subscription_id)
+
+
+@broker.task(schedule=[{"cron": "30 1 * * *"}], retry_on_error=True, max_retries=3)
+async def refresh_usd_rate_task() -> dict[str, Any]:
+    from src.services.fx import refresh_usd_rate
+
+    rate = await refresh_usd_rate()
+    return {"status": "ok", "usd_to_rub": rate}
+
+
+@broker.task(schedule=[{"cron": "30 0 1 * *"}], retry_on_error=True, max_retries=3)
+async def close_partner_statements_task() -> dict[str, Any]:
+    from src.models.workspace import Workspace
+    from src.services.partner import PartnerService
+
+    async with db_context() as db:
+        partner_ids = list(
+            (
+                await db.execute(select(Workspace.partner_id).where(Workspace.partner_id.is_not(None)).distinct())
+            ).scalars()
+        )
+
+    created = 0
+    failed = 0
+    for partner_id in partner_ids:
+        try:
+            async with db_context() as db:
+                created += await PartnerService(db).close_prior_month(partner_id)
+        except Exception:
+            failed += 1
+            logger.exception(f"Partner monthly close failed for {partner_id}")
+    return {"status": "ok", "partners": len(partner_ids), "statements_created": created, "failed": failed}
 
 
 @broker.task(schedule=[{"cron": "0 3 * * *"}])  # daily at 03:00 UTC
@@ -297,6 +322,7 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
             result = await db.execute(
                 select(PhoneNumber).where(
                     PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
+                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
                     PhoneNumber.sip_provider_resource_id.is_(None),
                     PhoneNumber.created_at <= cutoff,
                 )
@@ -317,9 +343,25 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                 await service._compensate_provisional_attach(phone.id, phone.workspace_id, refund_minor)
                 compensated += 1
 
-        if compensated > 0:
-            logger.warning(f"Compensated {compensated} stuck PROVISIONING phones")
-        return {"status": "success", "compensated": compensated}
+            sip_failed = 0
+            sip_stuck = (
+                await db.execute(
+                    select(PhoneNumber).where(
+                        PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
+                        PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
+                        PhoneNumber.updated_at <= cutoff,
+                    )
+                )
+            ).scalars()
+            for phone in sip_stuck:
+                phone.status = PhoneNumberStatusEnum.FAILED
+                sip_failed += 1
+            if sip_failed:
+                await db.commit()
+
+        if compensated > 0 or sip_failed > 0:
+            logger.warning(f"Compensated {compensated} stuck PROVISIONING phones; failed {sip_failed} stuck SIP rows")
+        return {"status": "success", "compensated": compensated, "sip_failed": sip_failed}
     except Exception as e:
         logger.exception("Error in reconcile_provisioning_phones_task")
         return {"status": "error", "message": str(e)}

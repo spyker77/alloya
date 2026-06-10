@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest';
+
+import * as m from '$lib/i18n/messages-dashboard';
+import { MAX_CAMPAIGN_CONTACTS } from '$lib/constants';
+import { parseContactsCsv } from '$lib/utils/contacts-csv';
+
+const ok = (text: string) => {
+	const result = parseContactsCsv(text);
+	if (!result.valid) throw new Error(`expected valid, got: ${result.error}`);
+	return result.data;
+};
+
+describe('parseContactsCsv', () => {
+	it('parses phone with optional name', () => {
+		const data = ok('+79991234567,Иван Петров\n+79991234568');
+		expect(data).toEqual([
+			{ phone: '+79991234567', name: 'Иван Петров' },
+			{ phone: '+79991234568', name: undefined }
+		]);
+	});
+
+	it('rejects empty input', () => {
+		const result = parseContactsCsv('  \n \n');
+		expect(result).toEqual({ valid: false, error: m.campaigns_form_csvempty() });
+	});
+
+	it('rejects files over the contact limit before parsing rows', () => {
+		const text = Array.from({ length: MAX_CAMPAIGN_CONTACTS + 1 }, () => 'not-even-a-phone').join('\n');
+		const result = parseContactsCsv(text);
+		expect(result.valid).toBe(false);
+		if (!result.valid) expect(result.error).toContain('10');
+	});
+
+	it('accepts exactly the contact limit', () => {
+		const text = Array.from({ length: MAX_CAMPAIGN_CONTACTS }, (_, i) => `+7999${String(i).padStart(7, '0')}`).join(
+			'\n'
+		);
+		expect(ok(text)).toHaveLength(MAX_CAMPAIGN_CONTACTS);
+	});
+
+	it('reports the 1-based line number for an invalid phone', () => {
+		const result = parseContactsCsv('+79991234567\nnot-a-phone,Имя');
+		expect(result).toEqual({
+			valid: false,
+			error: m.campaigns_form_csvinvalidphone({ line: 2, phone: 'not-a-phone' })
+		});
+	});
+
+	it('reports blocked destinations (foreign and premium)', () => {
+		const foreign = parseContactsCsv('+12025550123');
+		expect(foreign).toEqual({
+			valid: false,
+			error: m.campaigns_form_csvblockeddestination({ line: 1, phone: '+12025550123' })
+		});
+		const premium = parseContactsCsv('+79991234567\n+78091234567');
+		expect(premium).toEqual({
+			valid: false,
+			error: m.campaigns_form_csvblockeddestination({ line: 2, phone: '+78091234567' })
+		});
+	});
+
+	it('dedupes duplicate phones keeping the first occurrence', () => {
+		const data = ok('+79991234567,Первый\n+79991234567,Дубль\n+79991234568,Анна');
+		expect(data).toEqual([
+			{ phone: '+79991234567', name: 'Первый' },
+			{ phone: '+79991234568', name: 'Анна' }
+		]);
+	});
+
+	it('validates before deduping — a malformed duplicate row still errors', () => {
+		const result = parseContactsCsv('+79991234567\nbroken\n+79991234567');
+		expect(result.valid).toBe(false);
+	});
+
+	it('skips blank lines (error line numbers count non-blank lines)', () => {
+		const result = parseContactsCsv('+79991234567\n\n\nbad-phone');
+		expect(result).toEqual({
+			valid: false,
+			error: m.campaigns_form_csvinvalidphone({ line: 2, phone: 'bad-phone' })
+		});
+	});
+});

@@ -17,3 +17,7 @@ export function downloadBlob(blob: Blob, filename: string): void {
 	document.body.removeChild(link);
 	URL.revokeObjectURL(url);
 }
+
+export function downloadJson(filename: string, data: unknown): void {
+	downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), filename);
+}

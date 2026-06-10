@@ -422,3 +422,49 @@ async def test_tbank_webhook_duplicate_event_idempotent(
     await db_session.refresh(payment)
     # paid_at should be unchanged — proof we didn't double-process.
     assert payment.paid_at == first_paid_at
+
+
+async def test_replayed_webhook_cannot_credit_a_different_payment(
+    test_client,
+    monkeypatch,
+    db_session,
+    create_billing_plan,
+    create_payment,
+):
+    monkeypatch.setattr("src.infrastructure.payments.cloudpayments.CONFIG.CLOUDPAYMENTS_API_SECRET", "test-secret")
+    monkeypatch.setattr("src.infrastructure.payments.cloudpayments.CONFIG.CLOUDPAYMENTS_PUBLIC_ID", "pk_test")
+
+    plan = await create_billing_plan(name="Replay Plan", slug=f"replay-{uuid4().hex[:8]}", monthly_price=990_000)
+    paid = await create_payment(
+        amount=990_000,
+        status=PaymentStatusEnum.SUCCEEDED,
+        provider_transaction_id="cp-replay-txn-1",
+        description="Original, already succeeded",
+    )
+    victim = await create_payment(
+        amount=990_000,
+        status=PaymentStatusEnum.PENDING,
+        provider_transaction_id=None,
+        description="Unrelated pending payment",
+    )
+
+    body = orjson.dumps(
+        {
+            "TransactionId": "cp-replay-txn-1",
+            "Amount": 9900.00,
+            "Currency": "RUB",
+            "Status": "Completed",
+            "InvoiceId": str(victim.id),  # metadata redirected at the victim
+            "JsonData": orjson.dumps({"plan_id": str(plan.id), "payment_id": str(victim.id)}).decode(),
+        }
+    )
+    digest = hmac.new(b"test-secret", body, hashlib.sha256).digest()
+    headers = {"Content-HMAC": b64encode(digest).decode(), "Content-Type": "application/json"}
+
+    response = await test_client.post("/webhook/payment/cloudpayments", content=body, headers=headers)
+    assert response.status_code == 200
+
+    await db_session.refresh(victim)
+    await db_session.refresh(paid)
+    assert victim.status == PaymentStatusEnum.PENDING  # never credited by someone else's transaction
+    assert paid.status == PaymentStatusEnum.SUCCEEDED

@@ -817,8 +817,12 @@ class PaymentService:
         if not new_plan or not new_plan.is_active:
             raise ValueError("План не найден или недоступен")
 
-        old_price = old_plan.yearly_price if subscription.billing_interval.value == "yearly" else old_plan.monthly_price
-        new_price = new_plan.yearly_price if billing_interval.value == "yearly" else new_plan.monthly_price
+        old_price = (
+            old_plan.yearly_price
+            if subscription.billing_interval == BillingIntervalEnum.YEARLY
+            else old_plan.monthly_price
+        )
+        new_price = new_plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else new_plan.monthly_price
 
         credit_for_remaining = prorate_amount(
             old_price,

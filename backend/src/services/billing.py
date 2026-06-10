@@ -88,9 +88,10 @@ async def calculate_call_billing(workspace_id: UUID, duration_seconds: int, curr
         logger.warning(f"calculate_call_billing: workspace {workspace_id} has no active-like sub, flat-rate fallback")
         return calculate_billable_cost(duration_seconds, currency)
 
-    except Exception as e:
-        logger.warning(f"Billing calculation failed for workspace {workspace_id}: {e}")
-        return calculate_billable_cost(duration_seconds, currency)
+    except Exception:
+        # Fail customer-favorable: a transient error must never bill an in-bundle call at the full rate.
+        logger.exception(f"Billing calculation failed for workspace {workspace_id}; charging 0 — needs review")
+        return 0
 
 
 async def debit_balance(

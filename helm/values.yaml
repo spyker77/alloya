@@ -131,7 +131,6 @@ config:
   otelPythonFastapiExcludedUrls: "media-stream,web-call,playground/chat,live/ws"
   # Bump when rotating Fernet keys in secrets.
   integrationEncryptionCurrentVersion: 1
-  usdToRub: "77.0"
   primaryWireProvider: "tochka_business"
   region: "RU"
   publicBaseUrl: "https://alloya.ru"

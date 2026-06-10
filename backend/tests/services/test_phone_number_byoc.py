@@ -2,7 +2,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from tests.conftest import FakeCrypto, FakeNumberManager
+from tests.conftest import FakeCrypto, FakeNumberManager, FakeRentalManager
 
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum
 from src.schemas.phone_number import ByocSipCreate
@@ -194,6 +194,54 @@ async def test_test_returns_failure_for_unattached_byoc(db_session, create_phone
     assert result is not None
     assert result.succeeded is False
     assert "not been attached" in (result.reason or "")
+
+
+async def test_delete_forwarding_releases_rented_receiver(db_session, create_phone_number, test_user):
+    phone = await create_phone_number(
+        phone_number="+74951230006",
+        source=PhoneNumberSourceEnum.BYOC_FORWARDING,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_provider_resource_id="vox-receiver-6",
+        country_code="RU",
+    )
+    rental_manager = FakeRentalManager()
+    service = PhoneNumberService(
+        db_session,
+        number_manager_factory=lambda _e164: FakeNumberManager(),
+        rental_manager_factory=lambda _cc: rental_manager,
+        crypto=FakeCrypto(),
+    )
+
+    deleted = await service.delete_phone_number(phone.id, test_user.workspace_id)
+
+    assert deleted is True
+    assert len(rental_manager.deactivate_calls) == 1
+    assert rental_manager.deactivate_calls[0].provider_resource_id == "vox-receiver-6"
+
+
+async def test_delete_blocked_while_rented_provisioning(db_session, create_phone_number, test_user):
+    phone = await create_phone_number(
+        phone_number="P-prov0000000000007",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.PROVISIONING,
+        sip_provider_resource_id=None,
+    )
+    service = _make_service(db_session, FakeNumberManager())
+
+    with pytest.raises(ValueError):
+        await service.delete_phone_number(phone.id, test_user.workspace_id)
+
+
+async def test_delete_byoc_sip_allowed_during_provisioning(db_session, create_phone_number, test_user):
+    phone = await create_phone_number(
+        phone_number="+74951230008",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.PROVISIONING,
+        sip_provider_resource_id=None,
+    )
+    service = _make_service(db_session, FakeNumberManager())
+
+    assert await service.delete_phone_number(phone.id, test_user.workspace_id) is True
 
 
 async def test_delete_byoc_calls_detach(db_session, create_phone_number, test_user):

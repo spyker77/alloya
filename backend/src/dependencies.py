@@ -28,6 +28,7 @@ from src.services.invoice import InvoiceService, get_invoice_service
 from src.services.knowledge import KnowledgeService, get_knowledge_service
 from src.services.mcp import McpService, get_mcp_service
 from src.services.notification import NotificationService, get_notification_service
+from src.services.partner import PartnerService, get_partner_service
 from src.services.payment import PaymentService, get_payment_service
 from src.services.phone_number import PhoneNumberService, get_phone_number_service
 from src.services.team import TeamService, get_team_service
@@ -55,6 +56,7 @@ InvoiceSvc = Annotated[InvoiceService, Depends(get_invoice_service)]
 KnowledgeSvc = Annotated[KnowledgeService, Depends(get_knowledge_service)]
 McpSvc = Annotated[McpService, Depends(get_mcp_service)]
 NotificationSvc = Annotated[NotificationService, Depends(get_notification_service)]
+PartnerSvc = Annotated[PartnerService, Depends(get_partner_service)]
 PaymentSvc = Annotated[PaymentService, Depends(get_payment_service)]
 PhoneNumberSvc = Annotated[PhoneNumberService, Depends(get_phone_number_service)]
 TeamSvc = Annotated[TeamService, Depends(get_team_service)]

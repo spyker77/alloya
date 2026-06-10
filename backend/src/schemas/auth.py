@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
+from src.schemas.attribution import WorkspaceAttribution
 from src.schemas.user import UserResponse
 
 
@@ -11,6 +12,8 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=100)
     name: str | None = None
     invite_code: str | None = None
+    referral_code: str | None = Field(None, max_length=64)
+    attribution: WorkspaceAttribution | None = None
     pd_consent: bool
     marketing_consent: bool = False
 

@@ -1,0 +1,283 @@
+<script lang="ts">
+	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	const m = { ...mShared, ...mDashboard };
+	import { page } from '$app/state';
+	import { getPartnerStats } from '$lib/api/generated';
+	import type { PartnerStatsResponse, PartnerAccrued, PartnerStatementOut } from '$lib/api/generated';
+	import { toast } from 'svelte-sonner';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
+	import { Button } from '$lib/components/ui/button';
+	import { Badge } from '$lib/components/ui/badge';
+	import { Input } from '$lib/components/ui/input';
+	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import { formatCostMinor, parseUTCDate } from '$lib/utils/format';
+	import { downloadCsv } from '$lib/utils/csv';
+	import { getLocale } from '$lib/i18n/runtime';
+	import { plural } from '$lib/i18n/plural';
+	import { createResource } from '$lib/utils/resource.svelte';
+	import { Copy, Download, Gift, Receipt, TrendingUp, Users } from 'lucide-svelte';
+
+	let stats = $state<PartnerStatsResponse | null>(null);
+
+	const load = createResource(
+		async () => {
+			stats = await getPartnerStats({ throwOnError: true });
+		},
+		{ immediate: true, onError: () => m.errors_loadingdata() }
+	);
+
+	$effect(() => {
+		if (load.error) toast.error(load.error);
+	});
+
+	const tierLabel = (key: string): string =>
+		key === 'strategist'
+			? m.partner_tier_strategist()
+			: key === 'integrator'
+				? m.partner_tier_integrator()
+				: m.partner_tier_consultant();
+
+	const referralLink = $derived(stats ? `${page.url.origin}/referral?code=${stats.referral_code}` : '');
+
+	const progressPct = (acc: PartnerAccrued): number =>
+		acc.next_threshold && acc.next_threshold > 0
+			? Math.min(100, Math.round((acc.active_mrr / acc.next_threshold) * 100))
+			: 100;
+
+	const periodLabel = (iso: string): string =>
+		parseUTCDate(iso).toLocaleDateString(getLocale(), { month: 'long', year: 'numeric' });
+
+	function bonusLabel(expiresAt: string): string {
+		const days = Math.max(0, Math.ceil((parseUTCDate(expiresAt).getTime() - Date.now()) / 86_400_000));
+		return `${m.partner_starterbonus()} +10 п.п. · ещё ${days} ${plural(days, { one: 'день', few: 'дня', many: 'дней', other: 'дней' })}`;
+	}
+
+	const moneyCsv = (minor: number): string => (minor / 100).toFixed(2);
+
+	async function copyLink() {
+		if (!referralLink) return;
+		try {
+			await navigator.clipboard.writeText(referralLink);
+			toast.success(m.partner_copied());
+		} catch {
+			toast.error(m.errors_generic());
+		}
+	}
+
+	function downloadStatements() {
+		if (!stats || stats.statements.length === 0) return;
+		const headers = [
+			m.partner_col_period(),
+			m.partner_col_currency(),
+			m.partner_col_amount(),
+			m.partner_col_status(),
+			m.partner_col_paiddate()
+		];
+		const rows = stats.statements.map((s) => [
+			s.period_start.slice(0, 7),
+			s.currency,
+			moneyCsv(s.gross_commission),
+			s.status === 'paid' ? m.partner_status_paid() : m.partner_status_confirmed(),
+			s.paid_at ? s.paid_at.slice(0, 10) : ''
+		]);
+		downloadCsv('alloya-partner-statements.csv', headers, rows);
+	}
+
+	function downloadStatementItems(s: PartnerStatementOut) {
+		const headers = [
+			m.partner_col_customer(),
+			m.partner_col_share(),
+			m.partner_col_spend(),
+			m.partner_col_commission()
+		];
+		const rows = s.customers.map((c) => [
+			c.label,
+			`${Math.round(c.share * 100)}%`,
+			moneyCsv(c.month_spend),
+			moneyCsv(c.commission)
+		]);
+		downloadCsv(`alloya-partner-statement-${s.period_start.slice(0, 7)}-${s.currency}.csv`, headers, rows);
+	}
+</script>
+
+{#if stats}
+	<div class="space-y-6">
+		<Card>
+			<CardHeader>
+				<CardTitle>{m.partner_referrallink()}</CardTitle>
+				<CardDescription>{m.partner_referralhint()}</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<div class="flex flex-col gap-2 sm:flex-row">
+					<Input value={referralLink} readonly class="font-mono text-sm" />
+					<Button onclick={copyLink} class="shrink-0">
+						<Copy class="mr-2 size-4" />{m.partner_copy()}
+					</Button>
+				</div>
+			</CardContent>
+		</Card>
+
+		{#each stats.accrued as acc (acc.currency)}
+			<div class="space-y-4">
+				{#if stats.accrued.length > 1}
+					<h3 class="text-muted-foreground text-sm font-medium">{acc.currency}</h3>
+				{/if}
+				<div class="grid gap-4 sm:grid-cols-2">
+					<StatCard title={m.partner_tier()} icon={Gift}>
+						{#snippet value()}{tierLabel(acc.tier)}{/snippet}
+						{#snippet subtitle()}
+							<p class="text-muted-foreground text-sm">{Math.round(acc.base_share * 100)}% — {m.partner_share()}</p>
+							{#if acc.bonus_expires_at}
+								<p class="mt-1"><Badge variant="secondary">{bonusLabel(acc.bonus_expires_at)}</Badge></p>
+							{/if}
+							{#if acc.next_threshold !== null}
+								<div class="mt-2 space-y-1">
+									<div class="bg-muted h-2 overflow-hidden rounded-full">
+										<div class="bg-primary h-full rounded-full" style="width: {progressPct(acc)}%"></div>
+									</div>
+									<p class="text-muted-foreground text-xs">
+										{formatCostMinor(Math.max(acc.next_threshold - acc.active_mrr, 0), acc.currency, 0)}
+										{m.partner_tonexttier()}
+									</p>
+								</div>
+							{:else}
+								<p class="text-muted-foreground mt-2 text-xs">{m.partner_toptier()}</p>
+							{/if}
+						{/snippet}
+					</StatCard>
+					<StatCard title={m.partner_accrued()} icon={TrendingUp}>
+						{#snippet value()}{formatCostMinor(acc.gross_commission, acc.currency, 0)}{/snippet}
+						{#snippet subtitle()}<p class="text-muted-foreground mt-1 text-xs">
+								{m.partner_accrued_estimate()}
+							</p>{/snippet}
+					</StatCard>
+				</div>
+
+				<Card>
+					<CardHeader><CardTitle>{m.partner_customers()}</CardTitle></CardHeader>
+					<CardContent>
+						{#if acc.customers.length === 0}
+							<div class="text-muted-foreground py-12 text-center">
+								<Users class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
+								<p>{m.partner_nocustomers()}</p>
+							</div>
+						{:else}
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead>{m.partner_col_customer()}</TableHead>
+										<TableHead class="text-right">{m.partner_col_share()}</TableHead>
+										<TableHead class="text-right">{m.partner_col_spend()}</TableHead>
+										<TableHead class="text-right">{m.partner_col_commission()}</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									<!-- label is uuid-derived, so unlike workspace names it's collision-safe as a key. -->
+									{#each acc.customers as c (c.label)}
+										<TableRow>
+											<TableCell>{c.label}</TableCell>
+											<TableCell class="text-right">{Math.round(c.share * 100)}%</TableCell>
+											<TableCell class="text-right">{formatCostMinor(c.month_spend, acc.currency, 0)}</TableCell>
+											<TableCell class="text-right font-medium"
+												>{formatCostMinor(c.commission, acc.currency, 0)}</TableCell
+											>
+										</TableRow>
+									{/each}
+								</TableBody>
+							</Table>
+						{/if}
+					</CardContent>
+				</Card>
+			</div>
+		{/each}
+
+		<Card>
+			<CardHeader class="flex flex-row items-center justify-between space-y-0">
+				<CardTitle>{m.partner_statements()}</CardTitle>
+				{#if stats.statements.length > 0}
+					<Button variant="outline" size="sm" onclick={downloadStatements}>
+						<Download class="mr-2 size-4" />{m.partner_downloadcsv()}
+					</Button>
+				{/if}
+			</CardHeader>
+			<CardContent>
+				{#if stats.statements.length === 0}
+					<div class="text-muted-foreground py-12 text-center">
+						<Receipt class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
+						<p>{m.partner_nostatements()}</p>
+					</div>
+				{:else}
+					<Table>
+						<TableHeader>
+							<TableRow>
+								<TableHead>{m.partner_col_period()}</TableHead>
+								<TableHead class="text-right">{m.partner_col_amount()}</TableHead>
+								<TableHead class="text-right">{m.partner_col_status()}</TableHead>
+								<TableHead></TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{#each stats.statements as s (s.period_start + s.currency)}
+								<TableRow>
+									<TableCell class="capitalize">{periodLabel(s.period_start)}</TableCell>
+									<TableCell class="text-right font-medium">
+										{formatCostMinor(s.gross_commission, s.currency, 0)}
+									</TableCell>
+									<TableCell class="text-right">
+										<Badge variant={s.status === 'paid' ? 'success' : 'secondary'}>
+											{s.status === 'paid' ? m.partner_status_paid() : m.partner_status_confirmed()}
+										</Badge>
+									</TableCell>
+									<TableCell class="text-right">
+										{#if s.customers.length > 0}
+											<Button
+												variant="ghost"
+												size="icon"
+												title={m.partner_downloadcsv()}
+												onclick={() => downloadStatementItems(s)}
+											>
+												<Download class="size-4" />
+											</Button>
+										{/if}
+									</TableCell>
+								</TableRow>
+							{/each}
+						</TableBody>
+					</Table>
+				{/if}
+			</CardContent>
+		</Card>
+	</div>
+{:else if !load.error}
+	<div class="space-y-6">
+		<Card>
+			<CardHeader>
+				<div class="skeleton-shimmer h-5 w-56 rounded-sm"></div>
+				<div class="skeleton-shimmer mt-2 h-4 w-80 max-w-full rounded-sm"></div>
+			</CardHeader>
+			<CardContent>
+				<div class="skeleton-shimmer h-11 w-full rounded-md"></div>
+			</CardContent>
+		</Card>
+
+		<div class="grid gap-4 sm:grid-cols-2">
+			<StatCardSkeleton />
+			<StatCardSkeleton />
+		</div>
+
+		<Card>
+			<CardHeader>
+				<div class="skeleton-shimmer h-5 w-40 rounded-sm"></div>
+			</CardHeader>
+			<CardContent>
+				<div class="space-y-3 py-2">
+					<div class="skeleton-shimmer h-4 w-full rounded-sm"></div>
+					<div class="skeleton-shimmer h-4 w-full rounded-sm"></div>
+					<div class="skeleton-shimmer h-4 w-2/3 rounded-sm"></div>
+				</div>
+			</CardContent>
+		</Card>
+	</div>
+{/if}

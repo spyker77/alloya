@@ -1,8 +1,11 @@
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from src.schemas.team_template import TEAM_TEMPLATES
+from src.services.team import TeamService
 
 
 async def test_create_team(test_client, auth_headers, create_assistant):
@@ -181,3 +184,14 @@ async def test_apply_every_template_creates_full_team(test_client, auth_headers,
     body = resp.json()
     assert len(body["members"]) == len(template.members)
     assert {m["name"] for m in body["members"]} == {tm.name for tm in template.members}
+
+
+async def test_update_team_parallel_entry_conflict_returns_409(test_client, auth_headers, monkeypatch):
+    monkeypatch.setattr(
+        TeamService, "update_team", AsyncMock(side_effect=IntegrityError("stmt", {}, Exception("duplicate")))
+    )
+
+    response = await test_client.patch(f"/teams/{uuid4()}", json={"member_ids": []}, headers=auth_headers)
+
+    assert response.status_code == 409
+    assert "параллельно" in response.json()["error"]["message"]

@@ -7,16 +7,34 @@ from src.dependencies import CallSvc, CampaignSvc, CurrentUser, WorkspaceAdmin, 
 from src.enums.campaign import CampaignStatusEnum
 from src.schemas.call import CallListResponse
 from src.schemas.campaign import (
+    CampaignContact,
     CampaignCreate,
     CampaignListResponse,
     CampaignResponse,
     CampaignStatsResponse,
     CampaignUpdate,
 )
+from src.security.destination_filter import allowed_country_codes_phrase, looks_like_bad_destination
 from src.taskiq.tasks.campaign import process_campaign_calls_task
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+
+
+# Toll-fraud guard: a campaign multiplies one bad destination by the whole contact list.
+def _reject_blocked_destinations(call_list: list[CampaignContact]) -> None:
+    blocked = [c.phone for c in call_list if looks_like_bad_destination(c.phone)]
+    if not blocked:
+        return
+    logger.warning(f"campaign_destinations_blocked count={len(blocked)}")
+    shown = ", ".join(blocked[:3]) + ("…" if len(blocked) > 3 else "")
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=(
+            f"Номера недоступны для обзвона: {shown}. "
+            f"Разрешены номера с {allowed_country_codes_phrase()}; премиум-номера исключены."
+        ),
+    )
 
 
 @router.get("")
@@ -44,6 +62,7 @@ async def create_campaign(
     Создаёт кампанию исходящего обзвона как черновик. Обязательные поля:
     ассистент, список контактов и расписание. Запуск — отдельным действием.
     """
+    _reject_blocked_destinations(data.call_list)
     if not await campaign_service.check_assistant_exists(data.assistant_id, ws.workspace_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await campaign_service.create_campaign(data, ws.workspace_id, created_by_id=user.id)
@@ -75,6 +94,9 @@ async def update_campaign(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Нельзя изменить кампанию в статусе {campaign.status}",
         )
+
+    if data.call_list is not None:
+        _reject_blocked_destinations(data.call_list)
 
     if (
         data.name

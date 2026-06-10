@@ -7,13 +7,15 @@ from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import TelephonyProviderEnum
 from src.infrastructure.db import db_context
 from src.models.cost_event import CostEvent
-from src.services.cost_tracking import USD_TO_RUB
 from src.services.telephony_cost import (
     TelephonyCostReconciler,
     _fetch_voice_price,
     _resolve_providers,
 )
 from src.utils.time_utils import utcnow
+
+# Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
+USD_TO_RUB = 77.0
 
 
 async def test_resolve_providers_none_returns_twilio(db_session):

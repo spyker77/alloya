@@ -22,6 +22,7 @@ from src.models.user import User
 from src.models.user_notification_channel import UserNotificationChannel
 from src.models.workspace import Workspace, WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
+from src.schemas.attribution import WorkspaceAttribution
 from src.schemas.user import UserUpdate
 from src.security.password import get_password_hash, verify_password
 from src.services.compliance import (
@@ -119,6 +120,10 @@ class UserService:
 
         return invite
 
+    async def _resolve_referral(self, code: str) -> UUID | None:
+        result = await self.db.execute(select(Workspace.id).where(Workspace.referral_code == code))
+        return result.scalar_one_or_none()
+
     async def create_user(
         self,
         email: str,
@@ -126,6 +131,8 @@ class UserService:
         name: str | None = None,
         invite_code: str | None = None,
         marketing_consent: bool | None = None,
+        referral_code: str | None = None,
+        attribution: WorkspaceAttribution | None = None,
     ) -> User:
         password_hash = get_password_hash(password)
 
@@ -137,7 +144,13 @@ class UserService:
             invite.uses += 1
             logger.info(f"User registering with invite {invite_code} for workspace {workspace_id}")
         else:
-            workspace = Workspace(name=f"{email.split('@')[0]}'s Workspace", slug=self._generate_workspace_slug(email))
+            partner_id = await self._resolve_referral(referral_code) if referral_code else None
+            workspace = Workspace(
+                name=f"{email.split('@')[0]}'s Workspace",
+                slug=self._generate_workspace_slug(email),
+                partner_id=partner_id,
+                attribution=attribution.model_dump(mode="json", exclude_none=True) if attribution else None,
+            )
             self.db.add(workspace)
             await self.db.flush()
 

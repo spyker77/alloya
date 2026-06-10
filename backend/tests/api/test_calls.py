@@ -357,7 +357,7 @@ async def test_dial_success_with_slot_acquisition(
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -388,7 +388,7 @@ async def test_dial_no_phone_numbers(test_client, auth_headers, create_assistant
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -405,7 +405,7 @@ async def test_dial_assistant_not_found(test_client, auth_headers, create_phone_
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+1234567890", "assistant_id": str(uuid4())},
+            json={"called_number": "+79991234567", "assistant_id": str(uuid4())},
             headers=auth_headers,
         )
 
@@ -431,7 +431,7 @@ async def test_dial_queue_failure_returns_error(
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -577,7 +577,7 @@ async def test_test_call_success(test_client, auth_headers, create_assistant, db
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -613,7 +613,7 @@ async def test_test_call_assistant_not_found(test_client, auth_headers):
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+1234567890", "assistant_id": str(uuid4())},
+            json={"called_number": "+79991234567", "assistant_id": str(uuid4())},
             headers=auth_headers,
         )
 
@@ -659,7 +659,7 @@ async def test_test_call_no_phone_number_id_on_call(test_client, auth_headers, c
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -685,7 +685,7 @@ async def test_test_call_no_slot_acquired(test_client, auth_headers, create_assi
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -706,13 +706,55 @@ async def test_regular_dial_unchanged_requires_phone(test_client, auth_headers, 
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
         # Should fail because no workspace phone numbers configured.
         assert response.status_code == 400
         assert "нет подключённых номеров" in response.json()["error"]["message"].lower()
+
+
+async def test_dial_blocks_foreign_destination(
+    test_client,
+    auth_headers,
+    create_assistant,
+    create_phone_number,
+    db_session,
+):
+    assistant = await create_assistant()
+    await create_phone_number()
+    await db_session.commit()
+
+    response = await test_client.post(
+        "/calls/dial",
+        json={"called_number": "+12025550123", "assistant_id": str(assistant.id)},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 400
+    assert "+7" in response.json()["error"]["message"]
+
+
+async def test_dial_blocks_premium_destination(
+    test_client,
+    auth_headers,
+    create_assistant,
+    create_phone_number,
+    db_session,
+):
+    assistant = await create_assistant()
+    await create_phone_number()
+    await db_session.commit()
+
+    response = await test_client.post(
+        "/calls/dial",
+        json={"called_number": "+78091234567", "assistant_id": str(assistant.id)},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 400
+    assert "не поддерживаются" in response.json()["error"]["message"].lower()
 
 
 async def test_demo_call_success(test_client, test_assistant):
@@ -1078,7 +1120,7 @@ async def test_test_call_queue_failure_returns_error(test_client, auth_headers, 
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 

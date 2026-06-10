@@ -13,7 +13,6 @@ data:
   DOMAIN: {{ required "config.domain required" .Values.config.domain | quote }}
   ALLOWED_ORIGINS: {{ .Values.config.allowedOrigins | quote }}
   INTEGRATION_ENCRYPTION_CURRENT_VERSION: {{ .Values.config.integrationEncryptionCurrentVersion | quote }}
-  USD_TO_RUB: {{ .Values.config.usdToRub | quote }}
   PRIMARY_WIRE_PROVIDER: {{ .Values.config.primaryWireProvider | quote }}
   REGION: {{ .Values.config.region | quote }}
   PUBLIC_BASE_URL: {{ .Values.config.publicBaseUrl | quote }}

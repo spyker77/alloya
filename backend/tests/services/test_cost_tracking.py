@@ -8,8 +8,11 @@ from src.ai.models import Unit, price_usage
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.models.cost_event import CostEvent
-from src.services.cost_tracking import USD_TO_RUB, CostService
+from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
+
+# Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
+USD_TO_RUB = 77.0
 
 _CHAT_MODEL = "gpt-5.4"  # input=2.50 USD/M, output=15.00 USD/M
 _REALTIME_MODEL = "gpt-realtime-2"  # OpenAI realtime (audio billed per token)

@@ -9,7 +9,9 @@ from src.enums.assistant import ModelProviderEnum
 from src.enums.billing import CostCategoryEnum
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.cost_event import CostEvent
-from src.services.cost_tracking import USD_TO_RUB
+
+# Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
+USD_TO_RUB = 77.0
 
 _YANDEX_MODEL = "speech-realtime-260528"
 _YANDEX_FIRST_TURN = {

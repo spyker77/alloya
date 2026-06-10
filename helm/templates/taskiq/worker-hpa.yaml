@@ -21,4 +21,9 @@ spec:
         target:
           type: Utilization
           averageUtilization: {{ .Values.autoscaling.worker.targetCPUUtilizationPercentage }}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 600
 {{- end }}

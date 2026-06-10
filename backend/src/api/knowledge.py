@@ -99,4 +99,6 @@ async def download_document(
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Документ не найден")
     url = await get_file_url(doc.storage_key)
+    if url is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл недоступен в хранилище")
     return KnowledgeDocumentDownloadResponse(url=url)

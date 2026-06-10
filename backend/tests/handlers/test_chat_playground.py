@@ -579,6 +579,30 @@ async def test_handoff_target_unavailable_no_swap(mock_websocket, assistant_conf
     assert handler.state.transfer_count == 0
 
 
+async def test_handoff_target_left_team_no_swap(mock_websocket, assistant_config_factory, monkeypatch):
+    designer_id = uuid4()
+    self_id = uuid4()
+    config = assistant_config_factory(
+        name="Reception",
+        assistant_id=self_id,
+        team_id=uuid4(),
+        teammates=[TeammateRef(assistant_id=designer_id, name="Designer", description="x")],
+    )
+    handler = ChatPlaygroundHandler(
+        websocket=mock_websocket, assistant_config=config, user_id=uuid4(), assistant_id=self_id
+    )
+    left_team = assistant_config_factory(name="Designer", assistant_id=designer_id, team_id=None, teammates=[])
+    monkeypatch.setattr(CallService, "load_assistant_config", AsyncMock(return_value=left_team))
+    handler.state.messages.append(ChatMessage(role="user", content="x"))
+    _mock_client_streams(handler, [_stream(_transfer_call("Designer")), _stream(_text_delta("ok"))])
+
+    await handler._generate_response()
+
+    assert handler.assistant_config.name == "Reception"  # left-team target → no swap
+    assert handler.state.transfer_count == 0
+    assert any("недоступен" in m.content for m in _messages_by_role(handler, "tool"))
+
+
 async def test_handoff_via_inline_tool_call_marker(mock_websocket, assistant_config_factory, monkeypatch):
     designer_id = uuid4()
     handler = _team_handler(

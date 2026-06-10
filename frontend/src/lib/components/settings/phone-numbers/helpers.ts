@@ -16,22 +16,20 @@ export interface StatusPresentation {
 export function statusPresentation(status: PhoneNumberStatusEnum): StatusPresentation {
 	switch (status) {
 		case 'active':
-			return { variant: 'default', icon: CircleCheck, animated: false };
+			return { variant: 'success', icon: CircleCheck, animated: false };
 		case 'pending':
 			return { variant: 'secondary', icon: Clock, animated: false };
 		case 'provisioning':
 			return { variant: 'secondary', icon: LoaderCircle, animated: true };
 		case 'suspended':
-			return { variant: 'destructive', icon: TriangleAlert, animated: false };
+			return { variant: 'warning', icon: TriangleAlert, animated: false };
 		case 'releasing':
 			return { variant: 'secondary', icon: LoaderCircle, animated: true };
 		case 'released':
 			return { variant: 'outline', icon: CircleX, animated: false };
 		case 'failed':
-			return { variant: 'destructive', icon: TriangleAlert, animated: false };
+			return { variant: 'error', icon: TriangleAlert, animated: false };
 		default: {
-			// Exhaustiveness guard: TypeScript fails the build if a new status
-			// is added without a branch here.
 			const _exhaustive: never = status;
 			void _exhaustive;
 			return { variant: 'secondary', icon: Activity, animated: false };

@@ -1800,3 +1800,36 @@ async def test_invoice_status_cannot_be_omitted_on_direct_construction():
     )
     # No default → attribute is unset (None) until the caller assigns.
     assert invoice.status is None
+
+
+async def test_non_rub_renewal_end_to_end_credit_covered(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+):
+    plan = await create_billing_plan(
+        name="KZT Plan",
+        slug=f"kzt-{uuid4().hex[:8]}",
+        currency=CurrencyEnum.KZT,
+        monthly_price=4_500_000,
+    )
+    sub = await create_subscription(plan=plan, credit_balance=4_500_000)
+    old_period_end = sub.current_period_end
+
+    result = await process_subscription_renewal(str(sub.id))
+
+    assert result["status"] == "renewed"
+    assert result["payment_id"] is None  # credit-covered, no charge
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    assert refreshed.status == SubscriptionStatusEnum.ACTIVE
+    assert refreshed.credit_balance == 0
+    assert refreshed.current_period_start == old_period_end  # seamless rollover, no gap
+    assert refreshed.current_period_end > old_period_end
+
+    invoice = (await db_session.execute(select(Invoice).where(Invoice.number == result["invoice_number"]))).scalar_one()
+    assert invoice.currency == CurrencyEnum.KZT
+    assert invoice.subtotal == 4_500_000
+    assert invoice.credit_applied == 4_500_000
+    assert invoice.total == 0

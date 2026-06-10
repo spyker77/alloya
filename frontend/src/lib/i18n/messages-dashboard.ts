@@ -363,6 +363,8 @@ export const calls_form_phonenumber = (): string => 'Номер телефона
 export const calls_form_phonenumberhelp = (): string => 'Введите номер телефона для звонка.';
 export const calls_form_phonenumberinvalid = (): string =>
 	'Введите корректный номер телефона в формате E.164 (например, +7 999 123-45-67)';
+export const calls_form_destinationcountry = (): string => 'Звонки доступны только на номера с кодами +7 и +375';
+export const calls_form_destinationpremium = (): string => 'Звонки на премиум-номера не поддерживаются';
 export const calls_form_selectassistant = (): string => 'Выберите ассистента';
 export const calls_newcall = (): string => 'Позвонить';
 export const calls_nocalls = (): string => 'Звонков пока нет';
@@ -422,11 +424,14 @@ export const campaigns_form_csvempty = (): string => 'CSV-файл пуст';
 export const campaigns_form_csvformatexample = (): string =>
 	'Формат: +7 999 123-45-67,Иван Иванов (по одному на строку)';
 export const campaigns_form_csvformathelp = (): string => 'Загрузите CSV-файл с номерами телефонов и именами.';
-export const campaigns_form_csvinvalid = (): string => 'Некорректный формат CSV';
 export const campaigns_form_csvinvalidformat = (): string => 'Некорректный формат файла. Загрузите файл .csv или .txt';
 export const campaigns_form_csvinvalidphone = (p: { line: string | number; phone: string | number }): string =>
 	`Некорректный номер телефона в строке ${p.line}: ${p.phone}`;
+export const campaigns_form_csvblockeddestination = (p: { line: string | number; phone: string | number }): string =>
+	`Строка ${p.line}: номер ${p.phone} недоступен для обзвона (только +7 и +375, без премиум-номеров)`;
 export const campaigns_form_csvnocontacts = (): string => 'В CSV не найдено корректных контактов';
+export const campaigns_form_csvtoomanycontacts = (p: { max: string | number }): string =>
+	`В файле больше ${p.max} контактов — разделите обзвон на несколько кампаний`;
 export const campaigns_form_csvreaderror = (): string => 'Не удалось прочитать CSV-файл';
 export const campaigns_form_csvuploadsuccess = (p: { count: string | number }): string =>
 	`Успешно загружено контактов: ${p.count}`;
@@ -1123,6 +1128,8 @@ export const settings_phonerental_descshort = (): string =>
 export const settings_phonerental_intro = (): string =>
 	'Подключим новый номер у Voximplant — он будет отвечать на звонки сразу же. Подходит, если у вас ещё нет номера или вам нужен дополнительный.';
 export const settings_phonerental_loading = (): string => 'Загружаем доступные категории…';
+export const settings_phonerental_catalog_unavailable = (): string =>
+	'Каталог номеров временно недоступен. Попробуйте ещё раз через минуту — или напишите в поддержку, поможем подключить номер вручную.';
 export const settings_phonerental_loading_regions = (): string => 'Загружаем регионы…';
 export const settings_phonerental_region = (): string => 'Регион';
 export const settings_phonerental_region_placeholder = (): string => 'Выберите регион';
@@ -1177,10 +1184,10 @@ export const settings_phonenumber_status_provisioning = (): string => 'Подк�
 export const settings_phonenumber_status_released = (): string => 'Отключён';
 export const settings_phonenumber_status_releasing = (): string => 'Отключение';
 export const settings_phonenumber_status_suspended = (): string => 'Приостановлен';
-export const settings_phonenumbers = (): string => 'Номера телефонов';
+export const settings_phonenumbers = (): string => 'Номера';
 export const settings_phonenumbersdesc = (): string =>
 	'Управление номерами телефонов для входящих и исходящих звонков.';
-export const settings_phonenumberstitle = (): string => 'Номера телефонов';
+export const settings_phonenumberstitle = (): string => 'Номера';
 export const settings_remove = (): string => 'Удалить';
 export const settings_renews_on = (p: { date: string | number }): string => `Продление ${p.date}`;
 export const settings_role_admin = (): string => 'Администратор';
@@ -1321,3 +1328,36 @@ export const whisper_presets_transferinstruction = (): string => 'Перевед
 export const whisper_presets_wrapup = (): string => 'Завершить';
 export const whisper_presets_wrapupinstruction = (): string => 'Вежливо завершите разговор и закончите звонок';
 export const whisper_send = (): string => 'Отправить';
+export const settings_partner = (): string => 'Партнёрство';
+export const partner_referrallink = (): string => 'Реферальная ссылка';
+export const partner_referralhint = (): string =>
+	'Клиенты, зарегистрировавшиеся по этой ссылке, автоматически закрепляются за вами.';
+export const partner_copy = (): string => 'Скопировать';
+export const partner_copied = (): string => 'Ссылка скопирована';
+export const partner_tier = (): string => 'Уровень';
+export const partner_tier_consultant = (): string => 'Консультант';
+export const partner_tier_integrator = (): string => 'Интегратор';
+export const partner_tier_strategist = (): string => 'Стратег';
+export const partner_share = (): string => 'ваша доля';
+export const partner_tonexttier = (): string => 'до следующего уровня';
+export const partner_toptier = (): string => 'Максимальный уровень';
+export const partner_customers = (): string => 'Приведённые клиенты';
+export const partner_col_customer = (): string => 'Клиент';
+export const partner_col_spend = (): string => 'Оплатил за месяц';
+export const partner_col_commission = (): string => 'Ваша комиссия';
+export const partner_starterbonus = (): string => 'Стартовый бонус';
+export const partner_nocustomers = (): string => 'Пока нет приведённых клиентов — поделитесь ссылкой выше.';
+export const partner_accrued = (): string => 'Начислено за месяц';
+export const partner_accrued_estimate = (): string => 'Оценка — обновляется до закрытия периода';
+export const partner_col_share = (): string => 'Доля';
+export const partner_statements = (): string => 'Отчёты и выплаты';
+export const partner_col_period = (): string => 'Период';
+export const partner_col_amount = (): string => 'Сумма';
+export const partner_col_status = (): string => 'Статус';
+export const partner_status_confirmed = (): string => 'Подтверждён';
+export const partner_status_paid = (): string => 'Выплачено';
+export const partner_nostatements = (): string =>
+	'Закрытых периодов пока нет — первый отчёт появится после закрытия месяца.';
+export const partner_col_currency = (): string => 'Валюта';
+export const partner_col_paiddate = (): string => 'Дата выплаты';
+export const partner_downloadcsv = (): string => 'Скачать CSV';

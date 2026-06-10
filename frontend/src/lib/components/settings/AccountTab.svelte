@@ -25,7 +25,7 @@
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Alert } from '$lib/components/ui/alert';
 	import { Download } from 'lucide-svelte';
-	import { downloadBlob, formatDateISO, getErrorMessage } from '$lib/utils';
+	import { downloadJson, formatDateISO, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 
 	// Props
@@ -105,8 +105,7 @@
 	const exportData = createResource(
 		async () => {
 			const data = await exportMyData({ throwOnError: true });
-			const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-			downloadBlob(blob, `my-data-${formatDateISO(new Date())}.json`);
+			downloadJson(`my-data-${formatDateISO(new Date())}.json`, data);
 			toast.success(m.settings_dataexport_success());
 		},
 		{ onError: onApiError }

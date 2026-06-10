@@ -204,7 +204,7 @@ class CallToolsExecutor:
             target_config = await CallService(db).load_assistant_config(
                 teammate.assistant_id, handler.assistant_config.workspace_id
             )
-        if target_config is None:
+        if target_config is None or target_config.team_id != handler.assistant_config.team_id:
             return "Этот специалист сейчас недоступен."
 
         await handler.swap_active_assistant(target_config)

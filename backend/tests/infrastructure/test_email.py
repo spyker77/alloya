@@ -141,6 +141,29 @@ async def test_send_email_retries_on_transient_error(side_effects):
     assert mock_post.call_count == 3
 
 
+async def test_send_email_does_not_retry_deterministic_client_errors():
+    # 403 (bad key) won't heal — exactly one attempt, no backoff burn.
+    mock_post = AsyncMock(return_value=_error_response(403))
+    with (
+        patch("src.infrastructure.email.CONFIG") as mock_config,
+        patch("src.infrastructure.email.httpx.AsyncClient") as mock_client_cls,
+        patch("src.infrastructure.email.EMAIL_MIN_WAIT", 0),
+        patch("src.infrastructure.email.EMAIL_MAX_WAIT", 0),
+    ):
+        mock_config.EMAIL_ENABLED = True
+        mock_config.UNIONE_API_KEY = "test_key"
+        mock_client = AsyncMock()
+        mock_client.post = mock_post
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client_cls.return_value = mock_client
+
+        result = await send_email(to="user@example.com", subject="Test", html="<p>Test</p>")
+
+    assert result is False
+    assert mock_post.call_count == 1
+
+
 async def test_send_email_exhausts_retries_on_persistent_error():
     mock_post = AsyncMock(return_value=_error_response(429))
     with (

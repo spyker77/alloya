@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from tests.conftest import FakeRentalManager
 
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
@@ -383,6 +383,43 @@ async def test_reconcile_provisioning_phones_compensates_stuck_rows(
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     ).scalar_one()
     assert refreshed_sub.credit_balance == starting_balance
+
+
+async def test_reconcile_provisioning_never_deletes_byoc_sip(db_session, test_user, create_phone_number):
+    stuck_sip = await create_phone_number(
+        phone_number="+74951230099",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.PROVISIONING,
+        sip_provider_resource_id=None,
+    )
+    await db_session.execute(
+        update(PhoneNumber).where(PhoneNumber.id == stuck_sip.id).values(updated_at=utcnow() - timedelta(minutes=10))
+    )
+    await db_session.commit()
+
+    result = await reconcile_provisioning_phones_task()
+
+    assert result["status"] == "success"
+    assert result["compensated"] == 0
+    assert result["sip_failed"] == 1
+    await db_session.refresh(stuck_sip)
+    assert stuck_sip.status == PhoneNumberStatusEnum.FAILED  # surfaced for retry, row intact
+
+
+async def test_reconcile_provisioning_leaves_fresh_byoc_sip_alone(db_session, test_user, create_phone_number):
+    fresh_sip = await create_phone_number(
+        phone_number="+74951230098",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.PROVISIONING,
+        sip_provider_resource_id=None,
+    )
+    await db_session.commit()
+
+    result = await reconcile_provisioning_phones_task()
+
+    assert result["sip_failed"] == 0
+    await db_session.refresh(fresh_sip)
+    assert fresh_sip.status == PhoneNumberStatusEnum.PROVISIONING
 
 
 async def test_reconcile_voximplant_orphans_deactivates_unknown_numbers(

@@ -153,16 +153,23 @@ All routes are under `/api/*`. Full docs at `http://localhost/docs`.
 - Users: `/api/users/me`
 - Workspace: `/api/workspace` (current workspace; members, invites, transfer, leave, legal-entity profile)
 - Assistants: `/api/assistants`
-- Calls: `/api/calls`, `/api/calls/dial`
+- Calls: `/api/calls`, `/api/calls/dial`, `/api/calls/test` (test call via platform number)
 - Campaigns: `/api/campaigns`
 - Knowledge: `/api/knowledge` (upload/search documents)
 - Playground: `/api/playground`
 - Phone Numbers: `/api/phone-numbers`
 - API Keys: `/api/api-keys`
 - Analytics: `/api/analytics`
+- Partner: `/api/partner/stats` (referral program: tier, accrued commission, statements)
+- Compliance: `/api/compliance/{export,erase}` (152-ФЗ data-subject requests)
 - Integrations: `/api/integrations` (Integration Hub connections)
 - Live: `WS /api/live/ws`
 - Webhooks: `/api/webhook/*` (Twilio voice, Voximplant VoxEngine scenario, payment provider, notification channel callbacks)
+
+Outbound destinations (dial, test calls, campaigns) are allowlisted to +7/+375
+with premium ranges blocked (`src/security/destination_filter.py`); registration
+screens disposable email domains (`src/security/disposable_email.py`). Referral
+links land on `/referral?code=...` and attribute the new workspace to the partner.
 
 ## Architecture & business logic
 

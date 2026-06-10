@@ -12,6 +12,7 @@ from src.infrastructure.db import db_context
 from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.workspace import Workspace
+from src.security.destination_filter import looks_like_bad_destination
 from src.services.call import CallService
 from src.services.campaign import CampaignService
 from src.services.phone_number import PhoneNumberService
@@ -158,6 +159,9 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                     phone_number = contact.get("phone")
                     if not phone_number or phone_number in already_created:
                         continue
+                    if looks_like_bad_destination(phone_number):
+                        logger.warning(f"Campaign {campaign.id}: skipping blocked destination {phone_number}")
+                        continue
 
                     call = Call(
                         direction=CallDirectionEnum.OUTGOING,
@@ -175,6 +179,8 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                     )
                     db.add(call)
                     new_call_ids.append(call.id)
+                    # Backstop for campaigns stored before schema-level dedup: never dial one person twice.
+                    already_created.add(phone_number)
 
                 await db.flush()
                 all_new_call_ids.extend(new_call_ids)
@@ -307,21 +313,23 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
 
             billing_currency = (await db.get_one(Workspace, campaign.workspace_id)).billing_currency
 
+            dedup_query = select(Call.called_number).where(
+                Call.campaign_id == campaign.id,
+                Call.retry_count == 0,
+            )
+            if campaign.started_at:
+                dedup_query = dedup_query.where(Call.created_at >= campaign.started_at)
+            already_called = set((await db.execute(dedup_query)).scalars())
+
             calls_created = 0
             for contact in campaign.call_list:
                 phone_number = contact.get("phone")
                 if not phone_number:
                     continue
-
-                dedup_query = select(Call).where(
-                    Call.campaign_id == campaign.id,
-                    Call.called_number == phone_number,
-                    Call.retry_count == 0,
-                )
-                if campaign.started_at:
-                    dedup_query = dedup_query.where(Call.created_at >= campaign.started_at)
-                existing = await db.execute(dedup_query)
-                if existing.scalar_one_or_none():
+                if looks_like_bad_destination(phone_number):
+                    logger.warning(f"Campaign {campaign.id}: skipping blocked destination {phone_number}")
+                    continue
+                if phone_number in already_called:
                     continue
 
                 # Scheduled campaigns use SCHEDULED so process_scheduled_calls_task picks them up.
@@ -347,6 +355,8 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
                 )
                 db.add(call)
                 calls_created += 1
+                # Backstop for campaigns stored before schema-level dedup: never dial one person twice.
+                already_called.add(phone_number)
 
             await db.commit()
 

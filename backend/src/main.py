@@ -24,6 +24,7 @@ from src.api.live import router as live_router
 from src.api.mcp import router as mcp_router
 from src.api.notification_webhooks import router as notification_webhooks_router
 from src.api.notifications import router as notifications_router
+from src.api.partner import router as partner_router
 from src.api.payment_webhook import router as payment_webhook_router
 from src.api.phone_numbers import router as phone_numbers_router
 from src.api.playground import router as playground_router
@@ -151,6 +152,7 @@ api_router.include_router(analytics_router)
 api_router.include_router(billing_router)
 api_router.include_router(payment_webhook_router, include_in_schema=False)
 api_router.include_router(notifications_router)
+api_router.include_router(partner_router)
 api_router.include_router(compliance_router)
 api_router.include_router(contact_router)
 api_router.include_router(notification_webhooks_router, include_in_schema=False)

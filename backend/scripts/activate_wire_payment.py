@@ -76,7 +76,7 @@ async def _run(args: argparse.Namespace) -> int:
             return 2
 
         default_price = plan.yearly_price if interval == BillingIntervalEnum.YEARLY else plan.monthly_price
-        amount = args.amount_minor if args.amount_minor is not None else default_price
+        amount = args.amount_kopecks if args.amount_kopecks is not None else default_price
         if amount <= 0:
             logger.error(f"Amount must be positive (got {amount})")
             return 2

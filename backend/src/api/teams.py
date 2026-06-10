@@ -3,6 +3,7 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 
 from src.dependencies import TeamSvc, WorkspaceAdmin, WorkspaceMember
 from src.infrastructure.storage import get_file_url
@@ -55,7 +56,13 @@ async def create_team(data: TeamCreate, ws: WorkspaceMember, team_service: TeamS
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Команда с именем «{data.name}» уже существует",
         )
-    team = await team_service.create_team(data, ws.workspace_id)
+    try:
+        team = await team_service.create_team(data, ws.workspace_id)
+    except IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Команда была изменена параллельно — обновите страницу и повторите",
+        ) from None
     return await _build_response(team)
 
 
@@ -129,7 +136,13 @@ async def update_team(team_id: UUID, data: TeamUpdate, ws: WorkspaceMember, team
                 status_code=status.HTTP_409_CONFLICT, detail=f"Команда с именем «{data.name}» уже существует"
             )
 
-    team = await team_service.update_team(team_id, data, ws.workspace_id)
+    try:
+        team = await team_service.update_team(team_id, data, ws.workspace_id)
+    except IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Команда была изменена параллельно — обновите страницу и повторите",
+        ) from None
     if not team:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Команда не найдена")
     return await _build_response(team)

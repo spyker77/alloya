@@ -55,8 +55,8 @@
 		Meh
 	} from 'lucide-svelte';
 	import {
-		buildCsv,
-		downloadBlob,
+		blockedDestinationReason,
+		downloadCsv,
 		formatCostMinor,
 		formatDate,
 		formatDateISO,
@@ -291,9 +291,7 @@
 				parseUTCDate(call.created_at).toISOString()
 			]);
 
-			const csvContent = buildCsv(headers, rows);
-			const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-			downloadBlob(blob, `calls-export-${formatDateISO(new Date())}.csv`);
+			downloadCsv(`calls-export-${formatDateISO(new Date())}.csv`, headers, rows);
 			toast.success(m.toasts_callsexported());
 		},
 		{
@@ -347,6 +345,11 @@
 		phoneError = '';
 		if (!isValidE164(toNumber)) {
 			phoneError = m.calls_form_phonenumberinvalid();
+			return;
+		}
+		const blocked = blockedDestinationReason(toNumber);
+		if (blocked) {
+			phoneError = blocked === 'country' ? m.calls_form_destinationcountry() : m.calls_form_destinationpremium();
 			return;
 		}
 		if (!selectedAssistantId) return;

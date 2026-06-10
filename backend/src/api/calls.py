@@ -46,6 +46,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/calls", tags=["calls"])
 
 
+# Toll-fraud guard: enforce the destination allowlist before touching any resources.
+def _reject_blocked_destination(number: str, *, country_detail: str, premium_detail: str, log_event: str) -> None:
+    reason = looks_like_bad_destination(number)
+    if not reason:
+        return
+    logger.warning(f"{log_event} reason={reason}")
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=country_detail if reason == "country" else premium_detail,
+    )
+
+
 @router.get("")
 async def list_calls(
     ws: WorkspaceMember,
@@ -105,6 +117,13 @@ async def queue_dial_request(
     приходит асинхронно — опрашивайте статус звонка или подпишитесь на
     live-поток.
     """
+    _reject_blocked_destination(
+        dial_request.called_number,
+        country_detail=f"Звонки доступны только на номера с {allowed_country_codes_phrase()}.",
+        premium_detail="Звонки на этот номер не поддерживаются.",
+        log_event="dial_destination_blocked",
+    )
+
     assistant_config = await call_service.load_assistant_config(dial_request.assistant_id, ws.workspace_id)
 
     if not assistant_config:
@@ -169,6 +188,14 @@ async def queue_test_call(request: DialRequest, ws: JwtWorkspaceMember, call_ser
     if not CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Тестовые звонки не настроены")
 
+    # Test calls hit the PSTN and bypass billing — same toll-fraud guard as production dial.
+    _reject_blocked_destination(
+        request.called_number,
+        country_detail=f"Звонки доступны только на номера с {allowed_country_codes_phrase()}.",
+        premium_detail="Звонки на этот номер не поддерживаются.",
+        log_event="test_call_destination_blocked",
+    )
+
     assistant_config = await call_service.load_assistant_config(request.assistant_id, ws.workspace_id)
     if not assistant_config:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Ассистент {request.assistant_id} не найден")
@@ -215,14 +242,12 @@ async def queue_demo_call(
         logger.warning(f"demo_call_dropped reason={reason}")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-звонки временно недоступны")
 
-    if reason := looks_like_bad_destination(request_body.phone_number):
-        logger.warning(f"demo_call_destination_blocked reason={reason}")
-        detail = (
-            f"Демо доступно только для номеров с {allowed_country_codes_phrase()}."
-            if reason == "country"
-            else "Этот номер не поддерживается для демо."
-        )
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+    _reject_blocked_destination(
+        request_body.phone_number,
+        country_detail=f"Демо доступно только для номеров с {allowed_country_codes_phrase()}.",
+        premium_detail="Этот номер не поддерживается для демо.",
+        log_event="demo_call_destination_blocked",
+    )
 
     if not CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-звонки не настроены")

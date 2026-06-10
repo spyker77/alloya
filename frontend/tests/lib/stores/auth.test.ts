@@ -155,7 +155,7 @@ describe('auth store', () => {
 
 	describe('register', () => {
 		it('sets authenticated state on successful registration', async () => {
-			await auth.register('test@example.com', 'password123', 'Test User', undefined, true, false);
+			await auth.register('test@example.com', 'password123', 'Test User', undefined, undefined, true, false);
 
 			expect(auth.state.user).toEqual(mockUser);
 			expect(auth.state.isAuthenticated).toBe(true);
@@ -167,6 +167,7 @@ describe('auth store', () => {
 					password: 'password123',
 					name: 'Test User',
 					invite_code: undefined,
+					referral_code: undefined,
 					pd_consent: true,
 					marketing_consent: false
 				},
@@ -176,7 +177,7 @@ describe('auth store', () => {
 		});
 
 		it('passes invite code when provided', async () => {
-			await auth.register('test@example.com', 'password123', 'Test User', 'INVITE123', true, true);
+			await auth.register('test@example.com', 'password123', 'Test User', 'INVITE123', undefined, true, true);
 
 			expect(mockRegister).toHaveBeenCalledWith({
 				body: {
@@ -184,8 +185,26 @@ describe('auth store', () => {
 					password: 'password123',
 					name: 'Test User',
 					invite_code: 'INVITE123',
+					referral_code: undefined,
 					pd_consent: true,
 					marketing_consent: true
+				},
+				throwOnError: true
+			});
+		});
+
+		it('passes referral code (ref) when provided', async () => {
+			await auth.register('test@example.com', 'password123', 'Test User', undefined, 'PARTNER42', true, false);
+
+			expect(mockRegister).toHaveBeenCalledWith({
+				body: {
+					email: 'test@example.com',
+					password: 'password123',
+					name: 'Test User',
+					invite_code: undefined,
+					referral_code: 'PARTNER42',
+					pd_consent: true,
+					marketing_consent: false
 				},
 				throwOnError: true
 			});
@@ -194,9 +213,9 @@ describe('auth store', () => {
 		it('propagates error on failed registration', async () => {
 			mockRegister.mockRejectedValue(new Error('Email already exists'));
 
-			await expect(auth.register('test@example.com', 'password123', undefined, undefined, true, false)).rejects.toThrow(
-				'Email already exists'
-			);
+			await expect(
+				auth.register('test@example.com', 'password123', undefined, undefined, undefined, true, false)
+			).rejects.toThrow('Email already exists');
 		});
 	});
 

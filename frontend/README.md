@@ -97,7 +97,7 @@ The frontend talks to the backend via a configured API base URL.
   - `integrations/` — Integration Hub (CRM/PMS connectors)
   - `knowledge/` — knowledge base documents (linked into assistants from the assistant detail page)
   - `live/` — real-time call monitoring
-  - `settings/` — workspace, billing, phone numbers, team, API keys, compliance
+  - `settings/` — workspace, billing, phone numbers, team, API keys, compliance, partner program (referral link, tiers, statements)
 
 ## Live monitoring
 

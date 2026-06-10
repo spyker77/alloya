@@ -27,6 +27,8 @@ Local k8s reuses `values.yaml` plus `--set` overrides from the Makefile —
 all local knobs (shape, infra toggles, placeholder credentials) live in
 one variable (`helm_args_local`) so there's a single place to grep.
 
+Edge rate limiting lives in the Traefik IngressRoute (`ingress/ingressroute.yaml`) as per-zone middlewares (auth login/register/password, dial, demo, knowledge sync, contact form, global). Backend and worker HPAs use a 60s scale-up window (ride out restart spikes) and 600s scale-down (graceful drain).
+
 ## Provisioning managed infra (console)
 
 In prod the chart points at **managed** services. These are a handful of

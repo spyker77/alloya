@@ -54,6 +54,12 @@ class PhoneNumberSourceEnum(StrEnum):
     BYOC_FORWARDING = "byoc_forwarding"  # customer keeps their carrier; calls forward to a number we own
 
 
+BILLABLE_RENTED_SOURCES = (
+    PhoneNumberSourceEnum.PROVIDER_RENTED,
+    PhoneNumberSourceEnum.BYOC_FORWARDING,
+)
+
+
 class PhoneNumberStatusEnum(StrEnum):
     PENDING = "pending"  # awaiting customer info or test
     PROVISIONING = "provisioning"  # we're calling the provider's API
@@ -104,8 +110,6 @@ class SentimentEnum(StrEnum):
 
 
 class CallOutcomeEnum(StrEnum):
-    # Role-agnostic bucket for analytics. Free-text detail in Call.outcome_summary,
-    # structured fields in Call.outcome_extracted_data.
     RESOLVED = "resolved"  # goal achieved (booked, confirmed, resolved, etc.)
     PARTIAL = "partial"  # progress, follow-up pending (callback requested, needs consult, etc.)
     UNRESOLVED = "unresolved"  # couldn't complete (not interested, unable to help, etc.)

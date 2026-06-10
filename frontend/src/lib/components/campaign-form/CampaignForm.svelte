@@ -2,7 +2,7 @@
 	import * as m from '$lib/i18n/messages-dashboard';
 	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { isValidE164 } from '$lib/utils';
+	import { parseContactsCsv } from '$lib/utils';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
@@ -70,47 +70,6 @@
 		}
 	});
 
-	function validateAndParseCSV(text: string): {
-		valid: boolean;
-		data?: Array<{ phone: string; name?: string | null }>;
-		error?: string;
-	} {
-		const lines = text
-			.trim()
-			.split('\n')
-			.filter((line) => line.trim());
-
-		if (lines.length === 0) {
-			return { valid: false, error: m.campaigns_form_csvempty() };
-		}
-
-		const contacts: Array<{ phone: string; name?: string | null }> = [];
-
-		for (let i = 0; i < lines.length; i++) {
-			const line = lines[i].trim();
-			if (!line) continue;
-
-			const parts = line.split(',').map((p) => p.trim());
-			const phone = parts[0];
-			const contactName = parts[1] || undefined;
-
-			if (!isValidE164(phone)) {
-				return {
-					valid: false,
-					error: m.campaigns_form_csvinvalidphone({ line: i + 1, phone })
-				};
-			}
-
-			contacts.push({ phone, name: contactName });
-		}
-
-		if (contacts.length === 0) {
-			return { valid: false, error: m.campaigns_form_csvnocontacts() };
-		}
-
-		return { valid: true, data: contacts };
-	}
-
 	function handleDragOver(e: DragEvent) {
 		e.preventDefault();
 		e.stopPropagation();
@@ -156,14 +115,14 @@
 		reader.onload = (event) => {
 			const text = event.target?.result as string;
 			if (text) {
-				const result = validateAndParseCSV(text);
-				if (result.valid && result.data) {
+				const result = parseContactsCsv(text);
+				if (result.valid) {
 					callList = result.data;
 					uploadedFileName = file.name;
 					csvError = '';
 					toast.success(m.campaigns_form_csvuploadsuccess({ count: result.data.length }));
 				} else {
-					csvError = result.error || m.campaigns_form_csvinvalid();
+					csvError = result.error;
 					callList = [];
 					uploadedFileName = '';
 				}

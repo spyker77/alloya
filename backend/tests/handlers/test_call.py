@@ -21,8 +21,10 @@ from src.handlers.call_helpers.state import (
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.models.call import Call
 from src.models.cost_event import CostEvent
-from src.services.cost_tracking import USD_TO_RUB
 from src.utils.time_utils import utcnow
+
+# Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
+USD_TO_RUB = 77.0
 
 _YANDEX_MODEL = "speech-realtime-260528"
 _YANDEX_FIRST_TURN = {

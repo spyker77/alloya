@@ -38,7 +38,6 @@ class Config(BaseSettings):
     REGION: CountryCodeEnum = Field(default=CountryCodeEnum.RU)
     TIMEZONE: str = Field(default="Europe/Moscow")
     DEFAULT_CURRENCY: CurrencyEnum = Field(default=CurrencyEnum.RUB)
-    USD_TO_RUB: float = Field(default=77.0)
     PUBLIC_LEGAL_ENTITY_NAME: str = Field(default="аллоя")
     PUBLIC_LEGAL_ENTITY_NAME_LATIN: str = Field(default="Alloya")
     EMAIL_DOMAIN: str = Field(default="alloya.ru")
