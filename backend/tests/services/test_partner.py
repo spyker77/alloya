@@ -7,11 +7,20 @@ from sqlalchemy import select
 
 from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum
 from src.enums.common import CurrencyEnum
+from src.enums.partner import PartnerStatementStatusEnum
 from src.models.billing import Payment
+from src.models.partner import PartnerStatement
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.services import partner as partner_module
-from src.services.partner import PartnerService, _commission, _month_floor, _prev_month_start, _qualified_tier
+from src.services.partner import (
+    PartnerService,
+    _commission,
+    _month_floor,
+    _prev_month_start,
+    _qualified_tier,
+)
+from src.services.payment import PaymentService
 from src.services.user import UserService
 from src.taskiq.tasks.billing import close_partner_statements_task
 from src.utils.time_utils import utcnow
@@ -370,3 +379,84 @@ async def test_create_user_unknown_ref_is_null(db_session):
     )
     new_ws = await db_session.get(Workspace, await _new_workspace_id(db_session, user.id))
     assert new_ws.partner_id is None
+
+
+async def test_close_catches_up_missed_months(db_session):
+    partner = await _make_workspace(db_session, "PartnerCatchup", enrolled_days_ago=200)
+    co = await _make_workspace(
+        db_session,
+        "CatchupCo",
+        partner_id=partner.id,
+        created_at=utcnow() - timedelta(days=200),
+    )
+    cur = _month_floor(utcnow())
+    m1 = _prev_month_start(cur)  # prior month
+    m2 = _prev_month_start(m1)  # two months ago — its close was "missed"
+    await _add_payment(db_session, co.id, 100_000, paid_at=m2 + timedelta(days=2))
+    await _add_payment(db_session, co.id, 200_000, paid_at=m1 + timedelta(days=2))
+
+    svc = PartnerService(db_session)
+    assert await svc.close_prior_month(partner.id) == 2  # both unclosed months frozen in one run
+    by_period = {s.period_start: s.gross_commission for s in (await svc.get_stats(partner.id)).statements}
+    assert by_period == {m2: 20_000, m1: 40_000}
+    assert await svc.close_prior_month(partner.id) == 0
+
+
+async def test_mark_statement_paid_rejects_out_of_range(db_session):
+    partner = await _make_workspace(db_session, "PartnerPay", enrolled_days_ago=200)
+    co = await _make_workspace(db_session, "PayCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
+    await _add_payment(
+        db_session,
+        co.id,
+        100_000,
+        paid_at=_prev_month_start(_month_floor(utcnow())) + timedelta(days=3),
+    )
+    svc = PartnerService(db_session)
+    await svc.close_prior_month(partner.id)
+    stmt = (
+        await db_session.execute(select(PartnerStatement).where(PartnerStatement.partner_workspace_id == partner.id))
+    ).scalar_one()
+    assert stmt.gross_commission == 20_000
+
+    with pytest.raises(ValueError, match="paid_amount_out_of_range"):
+        await svc.mark_statement_paid(stmt.id, 20_001)  # over owed (typo)
+    with pytest.raises(ValueError, match="paid_amount_out_of_range"):
+        await svc.mark_statement_paid(stmt.id, -1)  # negative
+    paid = await svc.mark_statement_paid(stmt.id, 15_000)
+    assert paid.status == PartnerStatementStatusEnum.PAID
+    assert paid.paid_amount == 15_000
+
+
+async def test_refund_nets_out_of_commission(db_session):
+    partner = await _make_workspace(db_session, "PartnerRefund", enrolled_days_ago=200)
+    co = await _make_workspace(db_session, "RefundCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
+    await _add_payment(db_session, co.id, 100_000)  # current month
+    payment = (await db_session.execute(select(Payment).where(Payment.workspace_id == co.id))).scalar_one()
+    payment.refunded_amount = 40_000  # partial refund
+    await db_session.flush()
+    acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
+    assert acc.gross_commission == 12_000  # 20% of net 60_000, not gross 100_000
+
+
+async def test_record_refund_caps_at_amount(db_session):
+    co = await _make_workspace(db_session, "RecordRefundCo")
+    db_session.add(
+        Payment(
+            amount=100_000,
+            currency=CurrencyEnum.RUB,
+            status=PaymentStatusEnum.SUCCEEDED,
+            payment_provider=PaymentProviderEnum.BANK_TRANSFER,
+            provider_transaction_id="txn-refund-1",
+            paid_at=utcnow(),
+            workspace_id=co.id,
+        )
+    )
+    await db_session.flush()
+    svc = PaymentService(db_session)
+    p = await svc.record_refund("txn-refund-1", 30_000)
+    assert p.refunded_amount == 30_000 and p.refunded_at is not None
+    p = await svc.record_refund("txn-refund-1", 999_999)  # cumulative caps at the original amount
+    assert p.refunded_amount == 100_000
+    assert await svc.record_refund("txn-missing", 1_000) is None  # unknown txn
+    with pytest.raises(ValueError, match="refunded_amount_must_be_positive"):
+        await svc.record_refund("txn-refund-1", 0)

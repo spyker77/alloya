@@ -6,6 +6,7 @@ from .call import Call
 from .call_session import CallSession
 from .campaign import Campaign
 from .consent import Consent
+from .conversion_event import ConversionEvent
 from .cost_event import CostEvent
 from .integration import IntegrationConnection
 from .knowledge_document import KnowledgeDocument
@@ -28,6 +29,7 @@ __all__ = [
     "CallSession",
     "Campaign",
     "Consent",
+    "ConversionEvent",
     "CostEvent",
     "IntegrationConnection",
     "Invoice",

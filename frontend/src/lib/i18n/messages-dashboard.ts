@@ -264,7 +264,7 @@ export const billing_spend_cap_description = (): string =>
 export const billing_spend_cap_invalid = (): string => 'Укажите лимит целым числом больше нуля.';
 export const billing_spend_cap_save = (): string => 'Сохранить';
 export const billing_spend_cap_title = (): string => 'Лимит расходов';
-export const billing_status_active = (): string => 'Активный';
+export const billing_status_active = (): string => 'Активен';
 export const billing_status_cancelled = (): string => 'Отменён';
 export const billing_status_failed = (): string => 'Не удалось';
 export const billing_status_past_due = (): string => 'Просрочен';
@@ -421,6 +421,7 @@ export const campaigns_form_cronexpression = (): string => 'Cron';
 export const campaigns_form_cronhelp = (): string => 'Например, 0 9 * * 1-5 — запуск в 9:00 по будням.';
 export const campaigns_form_croninvalid = (): string => 'Некорректное cron-выражение';
 export const campaigns_form_csvempty = (): string => 'CSV-файл пуст';
+export const campaigns_form_csvmalformed = (): string => 'Не удалось разобрать CSV — проверьте формат файла';
 export const campaigns_form_csvformatexample = (): string =>
 	'Формат: +7 999 123-45-67,Иван Иванов (по одному на строку)';
 export const campaigns_form_csvformathelp = (): string => 'Загрузите CSV-файл с номерами телефонов и именами.';
@@ -1231,7 +1232,7 @@ export const settings_workspaceupdated = (): string => 'Рабочее прос�
 export const settings_year = (): string => 'год';
 export const settings_you = (): string => 'Вы';
 export const teams_createsubtitle = (): string => 'Объедините ассистентов, которые работают вместе.';
-export const teams_createteam = (): string => 'Создать команду';
+export const teams_createteam = (): string => 'Собрать команду';
 export const teams_clone = (): string => 'Клонировать';
 export const teams_test = (): string => 'Тестировать';
 export const teams_delete = (): string => 'Удалить команду';
@@ -1351,6 +1352,7 @@ export const partner_accrued = (): string => 'Начислено за месяц
 export const partner_accrued_estimate = (): string => 'Оценка — обновляется до закрытия периода';
 export const partner_col_share = (): string => 'Доля';
 export const partner_statements = (): string => 'Отчёты и выплаты';
+export const partner_statementshint = (): string => 'Подтверждённые комиссии по завершённым месяцам.';
 export const partner_col_period = (): string => 'Период';
 export const partner_col_amount = (): string => 'Сумма';
 export const partner_col_status = (): string => 'Статус';

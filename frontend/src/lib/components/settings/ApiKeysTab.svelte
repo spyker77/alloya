@@ -15,8 +15,10 @@
 	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { formatDate, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { Plus, KeyRound, CircleCheck, X } from 'lucide-svelte';
 
 	let apiKeys = $state<ApiKey[]>([]);
@@ -166,12 +168,10 @@
 			<div class="flex items-center justify-center py-12">
 				<Spinner size="lg" />
 			</div>
+		{:else if apiKeysLoad.error}
+			<LoadError onRetry={() => apiKeysLoad.run()} />
 		{:else if apiKeys.length === 0}
-			<div class="text-muted-foreground py-12 text-center">
-				<KeyRound class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-				<p>{m.settings_noapikeys()}</p>
-				<p class="mt-1 text-sm">{m.settings_noapikeysdesc()}</p>
-			</div>
+			<SectionEmpty icon={KeyRound} title={m.settings_noapikeys()} description={m.settings_noapikeysdesc()} />
 		{:else}
 			<div class="overflow-x-auto">
 				<Table>

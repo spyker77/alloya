@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum, TelephonyProviderEnum
-from src.schemas.dial import E164_PATTERN
+from src.security.phone import E164_PATTERN
 
 SIP_URI_PATTERN = r"^sips?:[A-Za-z0-9._\-]+(:\d{1,5})?$"
 

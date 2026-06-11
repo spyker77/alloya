@@ -10,6 +10,7 @@ import {
 	Building2,
 	ShoppingCart
 } from 'lucide-svelte';
+import type { VerticalLossConfig } from './loss-calculator';
 
 export interface SourceLink {
 	name: string;
@@ -26,6 +27,7 @@ export interface IndustryVertical {
 	useCaseCount: number;
 	comparisonCount: 3;
 	sourceLinks: SourceLink[];
+	lossCalc: VerticalLossConfig;
 }
 
 export const INDUSTRY_VERTICALS: IndustryVertical[] = [
@@ -51,7 +53,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 				name: 'Контур.Фокус — Аналитика бизнеса 2024',
 				url: 'https://focus.kontur.ru/site/stats'
 			}
-		]
+		],
+		lossCalc: {
+			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
+			avgCheck: { min: 1000, max: 10000, step: 250, default: 2500 },
+			bookingShare: 0.55
+		}
 	},
 	{
 		slug: 'clinics',
@@ -75,7 +82,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 				name: 'Минздрав РФ — Кадровый дефицит 2025',
 				url: 'https://minzdrav.gov.ru/'
 			}
-		]
+		],
+		lossCalc: {
+			missedPerWeek: { min: 5, max: 100, step: 5, default: 20 },
+			avgCheck: { min: 1500, max: 15000, step: 500, default: 3500 },
+			bookingShare: 0.6
+		}
 	},
 	{
 		slug: 'auto-dealers',
@@ -99,7 +111,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 				name: 'Автостат — Рынок автомобилей с пробегом 2025',
 				url: 'https://www.autostat.ru/tags/19/'
 			}
-		]
+		],
+		lossCalc: {
+			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
+			avgCheck: { min: 5000, max: 150000, step: 2500, default: 30000 },
+			bookingShare: 0.4
+		}
 	},
 	{
 		slug: 'auto-repair',
@@ -123,7 +140,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 				name: 'Avito Работа / Autonews — Спрос на механиков 2025',
 				url: 'https://www.autonews.ru/news/'
 			}
-		]
+		],
+		lossCalc: {
+			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
+			avgCheck: { min: 1500, max: 30000, step: 500, default: 6000 },
+			bookingShare: 0.55
+		}
 	},
 	{
 		slug: 'hotels',
@@ -147,7 +169,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 				name: 'Коммерсантъ — Прогноз гостиничного рынка 2026',
 				url: 'https://www.kommersant.ru/doc/8379325'
 			}
-		]
+		],
+		lossCalc: {
+			missedPerWeek: { min: 5, max: 100, step: 5, default: 20 },
+			avgCheck: { min: 2000, max: 40000, step: 1000, default: 8000 },
+			bookingShare: 0.5
+		}
 	},
 	{
 		slug: 'restaurants',
@@ -171,7 +198,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 				name: 'BusinesStat / TAdviser — Рынок общепита 2025',
 				url: 'https://www.tadviser.ru/index.php/Статья:Общественное_питание_(рынок_России)'
 			}
-		]
+		],
+		lossCalc: {
+			missedPerWeek: { min: 5, max: 100, step: 5, default: 25 },
+			avgCheck: { min: 1000, max: 15000, step: 250, default: 3000 },
+			bookingShare: 0.45
+		}
 	},
 	{
 		slug: 'education',
@@ -195,7 +227,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 				name: 'Forbes / EdTech Club — Онлайн-образование 2024',
 				url: 'https://www.forbes.ru/education'
 			}
-		]
+		],
+		lossCalc: {
+			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
+			avgCheck: { min: 3000, max: 100000, step: 1000, default: 25000 },
+			bookingShare: 0.5
+		}
 	},
 	{
 		slug: 'real-estate',
@@ -219,7 +256,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 				name: 'MACON / ЕРЗ.РФ — Нераспроданные новостройки 2025',
 				url: 'https://erz.ru/news'
 			}
-		]
+		],
+		lossCalc: {
+			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
+			avgCheck: { min: 10000, max: 300000, step: 5000, default: 50000 },
+			bookingShare: 0.35
+		}
 	},
 	{
 		slug: 'ecommerce',
@@ -243,7 +285,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 				name: 'E-Promo / Sostav — Стоимость привлечения 2024',
 				url: 'https://www.sostav.ru/publication/'
 			}
-		]
+		],
+		lossCalc: {
+			missedPerWeek: { min: 5, max: 100, step: 5, default: 20 },
+			avgCheck: { min: 1000, max: 20000, step: 250, default: 4000 },
+			bookingShare: 0.5
+		}
 	}
 ];
 

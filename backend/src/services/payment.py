@@ -47,6 +47,21 @@ class PaymentService:
         # Tests inject alternate crypto for key-rotation drills.
         self.crypto = crypto if crypto is not None else get_default_crypto()
 
+    async def record_refund(self, provider_transaction_id: str, refunded_amount: int) -> Payment | None:
+        if refunded_amount <= 0:
+            raise ValueError("refunded_amount_must_be_positive")
+        payment = (
+            await self.db.execute(
+                select(Payment).where(Payment.provider_transaction_id == provider_transaction_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if payment is None:
+            return None
+        payment.refunded_amount = min(payment.amount, payment.refunded_amount + refunded_amount)
+        payment.refunded_at = utcnow()
+        await self.db.commit()
+        return payment
+
     async def list_active_plans(self) -> list[BillingPlan]:
         result = await self.db.execute(
             select(BillingPlan).where(BillingPlan.is_active).order_by(BillingPlan.sort_order)

@@ -1,4 +1,7 @@
+import re
 from dataclasses import dataclass
+
+from src.security.phone import E164_PATTERN
 
 
 @dataclass(frozen=True)
@@ -7,15 +10,20 @@ class AllowedCountry:
     premium_prefixes: tuple[str, ...] = ()
 
 
-# +7 covers RU + KZ + a few satellite/disputed zones (similar outbound rates).
+# +7 covers RU + KZ (shared numbering, similar rates); +375 Belarus. RU/KZ mobiles are intentionally
+# allowed — premium_prefixes targets the shared paid-info range (8-803/804/809 → +7 80x), not mobiles.
 # Mirrored in frontend src/lib/utils/destination.ts — keep in sync.
 ALLOWED_COUNTRIES: tuple[AllowedCountry, ...] = (
     AllowedCountry(prefix="+7", premium_prefixes=("+7803", "+7804", "+7809")),
     AllowedCountry(prefix="+375"),
 )
 
+_E164 = re.compile(E164_PATTERN)
+
 
 def looks_like_bad_destination(phone: str) -> str | None:
+    if not _E164.match(phone):
+        return "country"  # not a valid E164 number → not an allowed destination (fail closed)
     matched = next((c for c in ALLOWED_COUNTRIES if phone.startswith(c.prefix)), None)
     if matched is None:
         return "country"

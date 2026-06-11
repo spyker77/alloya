@@ -53,7 +53,6 @@
 	</PageHeader>
 
 	{#if data.total === 0 && !data.search}
-		<!-- Header always shows "Создать команду" — the empty state intentionally omits a duplicate CTA. -->
 		<EmptyState icon={UsersRound} title={m.teams_empty_title()} description={m.teams_empty_description()} />
 	{:else}
 		<FilterBar

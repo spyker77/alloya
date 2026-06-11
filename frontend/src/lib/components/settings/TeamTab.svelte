@@ -30,8 +30,10 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { formatDate, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { Users, UserPlus, Plus, Check, Copy } from 'lucide-svelte';
 
 	// Props
@@ -105,11 +107,17 @@
 		{ onError: () => m.errors_loadingdata() }
 	);
 
-	// Lazy-load each section's data the first time it's selected.
+	// Lazy-load each section's data the first time it's selected. The `!error` guard stops the
+	// effect from auto-retrying a failed load forever — recovery goes through the LoadError button.
 	$effect(() => {
-		if (activeTeamSection === 'members' && membersLoad.data === null && !membersLoad.isLoading) {
+		if (activeTeamSection === 'members' && membersLoad.data === null && !membersLoad.isLoading && !membersLoad.error) {
 			void membersLoad.run();
-		} else if (activeTeamSection === 'invites' && invitesLoad.data === null && !invitesLoad.isLoading) {
+		} else if (
+			activeTeamSection === 'invites' &&
+			invitesLoad.data === null &&
+			!invitesLoad.isLoading &&
+			!invitesLoad.error
+		) {
 			void invitesLoad.run();
 		}
 	});
@@ -256,11 +264,10 @@
 					<div class="flex items-center justify-center py-12">
 						<Spinner size="lg" />
 					</div>
+				{:else if membersLoad.error}
+					<LoadError onRetry={() => membersLoad.run()} />
 				{:else if members.length === 0}
-					<div class="text-muted-foreground py-12 text-center">
-						<Users class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-						<p>{m.settings_nomembers()}</p>
-					</div>
+					<SectionEmpty icon={Users} title={m.settings_nomembers()} />
 				{:else}
 					{#snippet memberActionControls(member: WorkspaceMember, selectClass: string)}
 						<Select
@@ -383,12 +390,10 @@
 					<div class="flex items-center justify-center py-12">
 						<Spinner size="lg" />
 					</div>
+				{:else if invitesLoad.error}
+					<LoadError onRetry={() => invitesLoad.run()} />
 				{:else if invites.length === 0}
-					<div class="text-muted-foreground py-12 text-center">
-						<UserPlus class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-						<p>{m.settings_noinvites()}</p>
-						<p class="mt-1 text-sm">{m.settings_noinvitesdesc()}</p>
-					</div>
+					<SectionEmpty icon={UserPlus} title={m.settings_noinvites()} description={m.settings_noinvitesdesc()} />
 				{:else}
 					<div class="overflow-x-auto">
 						<Table>

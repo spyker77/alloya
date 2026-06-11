@@ -8,26 +8,19 @@ from sqlalchemy.orm import joinedload
 
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
+from src.enums.conversion import ConversionGoalEnum
 from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.models.billing import Subscription
 from src.models.call import Call
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
+from src.models.workspace import Workspace
+from src.services.conversion import emit_conversion
 from src.services.numbers import InsufficientBalanceError
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
-
-# Fallback flat rate in kopecks (990 = 9.90 RUB/min). Only hit on
-# data-integrity failure — every workspace normally has a Subscription.
-RATES_PER_MINUTE_MINOR: dict[CurrencyEnum, int] = {CurrencyEnum.RUB: 990}
-
-
-def calculate_billable_cost(duration_seconds: int | float, currency: CurrencyEnum) -> int:
-    # Flat per-second billing; returns kopecks, floor-rounded.
-    if duration_seconds <= 0:
-        return 0
-    return int(duration_seconds * RATES_PER_MINUTE_MINOR[currency] // 60)
 
 
 def _calculate_plan_cost(billable_seconds: int, price_per_extra_minute_minor: int) -> int:
@@ -54,7 +47,7 @@ async def get_period_billed_minor(subscription: Subscription) -> int:
     return subscription.period_debit_minor
 
 
-async def calculate_call_billing(workspace_id: UUID, duration_seconds: int, currency: CurrencyEnum) -> int:
+async def calculate_call_billing(workspace_id: UUID, duration_seconds: int) -> int:
     # Cost of a single call in kopecks, scoped to the current period's bundle.
     if duration_seconds <= 0:
         return 0
@@ -85,8 +78,10 @@ async def calculate_call_billing(workspace_id: UUID, duration_seconds: int, curr
             billable_seconds = max(0, duration_seconds - included_remaining)
             return _calculate_plan_cost(billable_seconds, plan.price_per_extra_minute)
 
-        logger.warning(f"calculate_call_billing: workspace {workspace_id} has no active-like sub, flat-rate fallback")
-        return calculate_billable_cost(duration_seconds, currency)
+        logger.warning(
+            f"calculate_call_billing: workspace {workspace_id} has no active-like sub, charging 0 — needs review"
+        )
+        return 0
 
     except Exception:
         # Fail customer-favorable: a transient error must never bill an in-bundle call at the full rate.
@@ -134,10 +129,22 @@ async def debit_balance(
 
 
 async def on_wallet_credited(workspace_id: UUID) -> None:
-    """Post-commit hook: revives any phones SUSPENDED by prior debit failure."""
     from src.taskiq.tasks.billing import revive_workspace_suspended_phones_task  # avoid import cycle
 
     await revive_workspace_suspended_phones_task.kiq(str(workspace_id))
+    await _emit_paid_conversion(workspace_id)
+
+
+async def _emit_paid_conversion(workspace_id: UUID) -> None:
+    try:
+        async with db_context() as db:
+            workspace = await db.get(Workspace, workspace_id)
+            if workspace is None or not workspace.attribution:
+                return  # no attribution = organic, nothing to attribute
+            await emit_conversion(db, workspace_id, ConversionGoalEnum.PAID_SUBSCRIPTION, utcnow())
+            await db.commit()
+    except Exception:
+        logger.exception(f"Failed to emit paid conversion for workspace {workspace_id}")
 
 
 @dataclass(frozen=True)

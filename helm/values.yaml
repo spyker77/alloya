@@ -228,6 +228,10 @@ secrets:
   bepaidShopId: ""
   bepaidSecretKey: ""
 
+  metricaEnabled: "false"
+  metricaOauthToken: ""
+  metricaCounterId: ""
+
   sentryDsn: ""
   unioneApiKey: ""
   yclientsPartnerToken: ""

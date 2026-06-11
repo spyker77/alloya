@@ -29,6 +29,7 @@
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
 	import { Dialog } from '$lib/components/ui/dialog';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import {
 		TriangleAlert,
 		ArrowRight,
@@ -43,6 +44,7 @@
 	} from 'lucide-svelte';
 	import { formatDate, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import ByocSipDialog from './phone-numbers/ByocSipDialog.svelte';
 	import ByocForwardingDialog from './phone-numbers/ByocForwardingDialog.svelte';
 	import ForwardingInstructionsDialog from './phone-numbers/ForwardingInstructionsDialog.svelte';
@@ -296,12 +298,14 @@
 			<div class="flex items-center justify-center py-12">
 				<Spinner size="lg" />
 			</div>
+		{:else if phonesLoad.error}
+			<LoadError onRetry={() => phonesLoad.run()} />
 		{:else if phoneNumbers.length === 0}
-			<div class="text-muted-foreground py-12 text-center">
-				<Phone class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-				<p>{m.settings_nophonenumbers()}</p>
-				<p class="mt-1 text-sm">{m.settings_nophonenumbersdescempty()}</p>
-			</div>
+			<SectionEmpty
+				icon={Phone}
+				title={m.settings_nophonenumbers()}
+				description={m.settings_nophonenumbersdescempty()}
+			/>
 		{:else}
 			<!-- Card view (mobile + standard-density desktop). The table view
 				 only kicks in at ``2xl`` because at narrower widths the 5

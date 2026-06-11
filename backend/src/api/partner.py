@@ -29,7 +29,12 @@ async def pay_statement(
     # Internal (founder back-office): record a payout against a confirmed statement. Server-to-server only.
     try:
         statement = await partner_service.mark_statement_paid(statement_id, data.paid_amount, data.payout_reference)
-    except ValueError:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="statement_already_paid") from None
+    except ValueError as e:
+        detail = str(e)
+        if detail == "statement_already_paid":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from None
+        if detail == "paid_amount_out_of_range":
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from None
+        raise
     if statement is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="statement_not_found")

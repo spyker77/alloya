@@ -4,7 +4,7 @@
 	const m = { ...mShared, ...mDashboard };
 	import { page } from '$app/state';
 	import { getPartnerStats } from '$lib/api/generated';
-	import type { PartnerStatsResponse, PartnerAccrued, PartnerStatementOut } from '$lib/api/generated';
+	import type { PartnerAccrued, PartnerStatementOut } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
@@ -17,16 +17,16 @@
 	import { getLocale } from '$lib/i18n/runtime';
 	import { plural } from '$lib/i18n/plural';
 	import { createResource } from '$lib/utils/resource.svelte';
-	import { Copy, Download, Gift, Receipt, TrendingUp, Users } from 'lucide-svelte';
+	import { LoadError } from '$lib/components/ui/load-error';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
+	import { STARTER_BONUS_PCT } from '$lib/data/partner-tiers';
+	import { Award, Copy, Download, Receipt, TrendingUp, Users } from 'lucide-svelte';
 
-	let stats = $state<PartnerStatsResponse | null>(null);
-
-	const load = createResource(
-		async () => {
-			stats = await getPartnerStats({ throwOnError: true });
-		},
-		{ immediate: true, onError: () => m.errors_loadingdata() }
-	);
+	const load = createResource(() => getPartnerStats({ throwOnError: true }), {
+		immediate: true,
+		onError: () => m.errors_loadingdata()
+	});
+	const stats = $derived(load.data);
 
 	$effect(() => {
 		if (load.error) toast.error(load.error);
@@ -51,7 +51,7 @@
 
 	function bonusLabel(expiresAt: string): string {
 		const days = Math.max(0, Math.ceil((parseUTCDate(expiresAt).getTime() - Date.now()) / 86_400_000));
-		return `${m.partner_starterbonus()} +10 п.п. · ещё ${days} ${plural(days, { one: 'день', few: 'дня', many: 'дней', other: 'дней' })}`;
+		return `${m.partner_starterbonus()} +${STARTER_BONUS_PCT * 100} п.п. · ещё ${days} ${plural(days, { one: 'день', few: 'дня', many: 'дней', other: 'дней' })}`;
 	}
 
 	const moneyCsv = (minor: number): string => (minor / 100).toFixed(2);
@@ -113,7 +113,7 @@
 				<div class="flex flex-col gap-2 sm:flex-row">
 					<Input value={referralLink} readonly class="font-mono text-sm" />
 					<Button onclick={copyLink} class="shrink-0">
-						<Copy class="mr-2 size-4" />{m.partner_copy()}
+						<Copy class="mr-2 h-4 w-4" />{m.partner_copy()}
 					</Button>
 				</div>
 			</CardContent>
@@ -125,7 +125,7 @@
 					<h3 class="text-muted-foreground text-sm font-medium">{acc.currency}</h3>
 				{/if}
 				<div class="grid gap-4 sm:grid-cols-2">
-					<StatCard title={m.partner_tier()} icon={Gift}>
+					<StatCard title={m.partner_tier()} icon={Award}>
 						{#snippet value()}{tierLabel(acc.tier)}{/snippet}
 						{#snippet subtitle()}
 							<p class="text-muted-foreground text-sm">{Math.round(acc.base_share * 100)}% — {m.partner_share()}</p>
@@ -134,7 +134,14 @@
 							{/if}
 							{#if acc.next_threshold !== null}
 								<div class="mt-2 space-y-1">
-									<div class="bg-muted h-2 overflow-hidden rounded-full">
+									<div
+										class="bg-muted h-2 overflow-hidden rounded-full"
+										role="progressbar"
+										aria-valuenow={progressPct(acc)}
+										aria-valuemin={0}
+										aria-valuemax={100}
+										aria-label={m.partner_tonexttier()}
+									>
 										<div class="bg-primary h-full rounded-full" style="width: {progressPct(acc)}%"></div>
 									</div>
 									<p class="text-muted-foreground text-xs">
@@ -159,10 +166,7 @@
 					<CardHeader><CardTitle>{m.partner_customers()}</CardTitle></CardHeader>
 					<CardContent>
 						{#if acc.customers.length === 0}
-							<div class="text-muted-foreground py-12 text-center">
-								<Users class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-								<p>{m.partner_nocustomers()}</p>
-							</div>
+							<SectionEmpty icon={Users} title={m.partner_nocustomers()} />
 						{:else}
 							<Table>
 								<TableHeader>
@@ -194,20 +198,20 @@
 		{/each}
 
 		<Card>
-			<CardHeader class="flex flex-row items-center justify-between space-y-0">
-				<CardTitle>{m.partner_statements()}</CardTitle>
+			<CardHeader class="flex-col items-stretch gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between">
+				<div class="space-y-1.5">
+					<CardTitle>{m.partner_statements()}</CardTitle>
+					<CardDescription>{m.partner_statementshint()}</CardDescription>
+				</div>
 				{#if stats.statements.length > 0}
 					<Button variant="outline" size="sm" onclick={downloadStatements}>
-						<Download class="mr-2 size-4" />{m.partner_downloadcsv()}
+						<Download class="mr-2 h-4 w-4" />{m.partner_downloadcsv()}
 					</Button>
 				{/if}
 			</CardHeader>
 			<CardContent>
 				{#if stats.statements.length === 0}
-					<div class="text-muted-foreground py-12 text-center">
-						<Receipt class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-						<p>{m.partner_nostatements()}</p>
-					</div>
+					<SectionEmpty icon={Receipt} title={m.partner_nostatements()} />
 				{:else}
 					<Table>
 						<TableHeader>
@@ -238,7 +242,7 @@
 												title={m.partner_downloadcsv()}
 												onclick={() => downloadStatementItems(s)}
 											>
-												<Download class="size-4" />
+												<Download class="h-4 w-4" />
 											</Button>
 										{/if}
 									</TableCell>
@@ -250,7 +254,13 @@
 			</CardContent>
 		</Card>
 	</div>
-{:else if !load.error}
+{:else if load.error}
+	<Card>
+		<CardContent class="pt-6">
+			<LoadError onRetry={() => load.run()} retrying={load.isLoading} />
+		</CardContent>
+	</Card>
+{:else}
 	<div class="space-y-6">
 		<Card>
 			<CardHeader>

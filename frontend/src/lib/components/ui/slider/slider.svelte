@@ -10,6 +10,8 @@
 		disabled?: boolean;
 		id?: string;
 		class?: string;
+		ariaLabel?: string;
+		formatValue?: (value: number) => string;
 		onchange?: (value: number) => void;
 	}
 
@@ -21,6 +23,8 @@
 		disabled = false,
 		id,
 		class: className,
+		ariaLabel,
+		formatValue,
 		onchange
 	}: Props = $props();
 
@@ -48,6 +52,8 @@
 		{#each thumbs as index (index)}
 			<Slider.Thumb
 				{index}
+				aria-label={ariaLabel}
+				aria-valuetext={formatValue?.(value)}
 				class="ring-offset-background focus-visible:ring-ring block h-5.5 w-5.5 rounded-full bg-white shadow-lg transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:pointer-events-none"
 			/>
 		{/each}

@@ -58,6 +58,10 @@ class Config(BaseSettings):
     UNIONE_API_KEY: str = Field(default="")
     EMAIL_ENABLED: bool = Field(default=True)
 
+    METRICA_ENABLED: bool = Field(default=False)
+    METRICA_OAUTH_TOKEN: str = Field(default="")
+    METRICA_COUNTER_ID: str = Field(default="")
+
     TELEGRAM_BOT_TOKEN: str = Field(default="")
     TELEGRAM_BOT_USERNAME: str = Field(default="")
     TELEGRAM_WEBHOOK_SECRET: str = Field(default="")

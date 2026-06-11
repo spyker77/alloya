@@ -31,6 +31,7 @@ STARTER_BONUS_DAYS = 90
 STARTER_BONUS_TIERS = frozenset({"consultant", "integrator"})
 ACTIVE_MRR_WINDOW_DAYS = 90  # §4.1.1
 STATEMENTS_LIMIT = 36
+_MAX_CATCHUP_MONTHS = 36  # close-loop backstop; longer gaps are an ops escalation, not a runaway
 
 # Human-readable shareable code (alloya.ru/referral?code=…), unlike token_urlsafe used for invite codes.
 # No confusable glyphs (0/O, 1/I/L) — partners dictate these over the phone.
@@ -91,18 +92,20 @@ class PartnerService:
             if bonus_window
             else false()
         )
+        # Commission is on cash actually retained: subtract ops-recorded refunds (full or partial).
+        net = Payment.amount - Payment.refunded_amount
         rows = (
             await self.db.execute(
                 select(
                     Workspace.id,
                     Workspace.created_at,
                     Workspace.billing_currency,
-                    func.coalesce(func.sum(case((in_period, Payment.amount), else_=0)), 0).label("spend"),
-                    func.coalesce(func.sum(case((in_bonus, Payment.amount), else_=0)), 0).label("bonus_spend"),
+                    func.coalesce(func.sum(case((in_period, net), else_=0)), 0).label("spend"),
+                    func.coalesce(func.sum(case((in_bonus, net), else_=0)), 0).label("bonus_spend"),
                     func.coalesce(
                         func.sum(
                             case(
-                                (and_(ok, Payment.paid_at >= since_90d, Payment.paid_at < as_of), Payment.amount),
+                                (and_(ok, Payment.paid_at >= since_90d, Payment.paid_at < as_of), net),
                                 else_=0,
                             )
                         ),
@@ -166,35 +169,63 @@ class PartnerService:
         return (workspace.partner_enrolled_at, workspace.partner_enrolled_at + timedelta(days=STARTER_BONUS_DAYS))
 
     async def close_prior_month(self, partner_workspace_id: UUID, now: datetime | None = None) -> int:
-        """Freeze the just-ended month into immutable statements (one per currency). Idempotent + race-safe.
-        Called by the monthly close_partner_statements_task; returns the number of statements created."""
         now = now or utcnow()
         workspace = await self.db.get(Workspace, partner_workspace_id)
         if workspace is None:
             return 0
-        prior_start = _prev_month_start(_month_floor(now))
-        prior_end = _month_floor(now)
+        target = _month_floor(now)  # close everything strictly before the current month
+        latest_end = (
+            await self.db.execute(
+                select(func.max(PartnerStatement.period_end)).where(
+                    PartnerStatement.partner_workspace_id == partner_workspace_id
+                )
+            )
+        ).scalar_one_or_none()
+        if latest_end is not None:
+            cursor = _month_floor(latest_end)
+        else:
+            earliest_paid = (
+                await self.db.execute(
+                    select(func.min(Payment.paid_at))
+                    .select_from(Payment)
+                    .join(Workspace, Payment.workspace_id == Workspace.id)
+                    .where(Workspace.partner_id == partner_workspace_id, Payment.paid_at.is_not(None))
+                )
+            ).scalar_one_or_none()
+            if earliest_paid is None:
+                return 0  # no referred-customer payments ever — nothing to close
+            cursor = _month_floor(earliest_paid)
+
+        created = 0
+        for _ in range(_MAX_CATCHUP_MONTHS):  # backstop; a partner unclosed longer is an ops escalation
+            if cursor >= target:
+                break
+            created += await self._close_one_month(workspace, cursor, _next_month_start(cursor), now)
+            cursor = _next_month_start(cursor)
+        return created
+
+    async def _close_one_month(
+        self,
+        workspace: Workspace,
+        period_start: datetime,
+        period_end: datetime,
+        now: datetime,
+    ) -> int:
         already_frozen = (
             await self.db.execute(
                 select(func.count())
                 .select_from(PartnerStatement)
                 .where(
-                    PartnerStatement.partner_workspace_id == partner_workspace_id,
-                    PartnerStatement.period_start == prior_start,
+                    PartnerStatement.partner_workspace_id == workspace.id,
+                    PartnerStatement.period_start == period_start,
                 )
             )
         ).scalar_one()
-
-        # Any statement for the period means it was closed atomically (all currencies in one commit) — skip the aggregate.
         if already_frozen:
             return 0
 
         period = await self._compute_period(
-            partner_workspace_id,
-            prior_start,
-            prior_end,
-            as_of=prior_end,
-            bonus_window=self._bonus_window(workspace),
+            workspace.id, period_start, period_end, as_of=period_end, bonus_window=self._bonus_window(workspace)
         )
         new = [a for a in period if a.gross_commission > 0]
         if not new:
@@ -203,9 +234,9 @@ class PartnerService:
         for acc in new:
             self.db.add(
                 PartnerStatement(
-                    partner_workspace_id=partner_workspace_id,
-                    period_start=prior_start,
-                    period_end=prior_end,
+                    partner_workspace_id=workspace.id,
+                    period_start=period_start,
+                    period_end=period_end,
                     currency=CurrencyEnum(acc.currency),
                     tier=acc.tier,
                     gross_commission=acc.gross_commission,
@@ -218,6 +249,9 @@ class PartnerService:
             await self.db.commit()
         except IntegrityError:
             await self.db.rollback()  # a concurrent close won the race; the statements already exist
+            logger.info(
+                f"Skipping duplicate close for partner {workspace.id} period {period_start:%Y-%m} — concurrent win"
+            )
             return 0
         return len(new)
 
@@ -314,7 +348,9 @@ class PartnerService:
             return None
 
         if statement.status == PartnerStatementStatusEnum.PAID:
-            raise ValueError("statement already paid")  # never overwrite a recorded payout
+            raise ValueError("statement_already_paid")  # never overwrite a recorded payout
+        if not 0 <= paid_amount <= statement.gross_commission:
+            raise ValueError("paid_amount_out_of_range")
         statement.status = PartnerStatementStatusEnum.PAID
         statement.paid_at = utcnow()
         statement.paid_amount = paid_amount

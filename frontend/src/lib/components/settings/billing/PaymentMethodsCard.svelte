@@ -8,6 +8,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { CreditCard, Plus, Trash2 } from 'lucide-svelte';
 	import { cn, getErrorMessage } from '$lib/utils';
@@ -147,10 +148,7 @@
 				{/each}
 			</div>
 		{:else}
-			<div class="text-muted-foreground py-12 text-center">
-				<CreditCard class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-				<p>{m.settings_nopaymentmethod()}</p>
-			</div>
+			<SectionEmpty icon={CreditCard} title={m.settings_nopaymentmethod()} />
 		{/if}
 	</CardContent>
 </Card>

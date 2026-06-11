@@ -2,6 +2,7 @@
 	import * as m from '$lib/i18n/messages-website';
 	import { cn, formatCost } from '$lib/utils';
 	import Slider from '$lib/components/ui/slider/slider.svelte';
+	import { countUp } from './count-up.svelte';
 	import {
 		PARTNER_TIERS,
 		PARTNER_PROJECTOR_RANGE as RANGE,
@@ -21,7 +22,8 @@
 
 	const monthlyInflow = $derived(clients * arpu);
 	const qualifiedKey = $derived(qualifiedTierKey(monthlyInflow));
-
+	const inflowAnim = countUp(() => monthlyInflow);
+	const tierAnim = PARTNER_TIERS.map((tier) => countUp(() => monthlyInflow * tier.share));
 	const fmtRub = $derived((v: number) => formatCost(v, 'RUB', 0));
 </script>
 
@@ -38,7 +40,13 @@
 					{m.website_partners_projector_clients_label()}
 				</p>
 			</div>
-			<Slider min={RANGE.CLIENTS_MIN} max={RANGE.CLIENTS_MAX} step={RANGE.CLIENTS_STEP} bind:value={clients} />
+			<Slider
+				min={RANGE.CLIENTS_MIN}
+				max={RANGE.CLIENTS_MAX}
+				step={RANGE.CLIENTS_STEP}
+				ariaLabel={m.website_partners_projector_clients_label()}
+				bind:value={clients}
+			/>
 			<div class="text-muted-foreground mt-2 flex justify-between text-xs tabular-nums">
 				<span>{RANGE.CLIENTS_MIN}</span>
 				<span>{RANGE.CLIENTS_MAX}</span>
@@ -56,7 +64,14 @@
 					{m.website_partners_projector_arpu_label()}
 				</p>
 			</div>
-			<Slider min={RANGE.ARPU_MIN} max={RANGE.ARPU_MAX} step={RANGE.ARPU_STEP} bind:value={arpu} />
+			<Slider
+				min={RANGE.ARPU_MIN}
+				max={RANGE.ARPU_MAX}
+				step={RANGE.ARPU_STEP}
+				ariaLabel={m.website_partners_projector_arpu_label()}
+				formatValue={fmtRub}
+				bind:value={arpu}
+			/>
 			<div class="text-muted-foreground mt-2 flex justify-between text-xs tabular-nums">
 				<span>{fmtRub(RANGE.ARPU_MIN)}</span>
 				<span>{fmtRub(RANGE.ARPU_MAX)}</span>
@@ -68,14 +83,14 @@
 		<div class="my-8 flex items-center gap-3">
 			<div class="border-border flex-1 border-t"></div>
 			<span class="text-muted-foreground text-sm font-medium tabular-nums">
-				{m.website_partners_projector_monthly_inflow()}: {fmtRub(monthlyInflow)}
+				{m.website_partners_projector_monthly_inflow()}: {fmtRub(inflowAnim.value)}
 			</span>
 			<div class="border-border flex-1 border-t"></div>
 		</div>
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-			{#each PARTNER_TIERS as tier (tier.key)}
-				{@const monthly = monthlyInflow * tier.share}
+			{#each PARTNER_TIERS as tier, i (tier.key)}
+				{@const monthly = tierAnim[i].value}
 				{@const yearly = monthly * 12}
 				{@const qualified = monthlyInflow >= tier.threshold}
 				{@const featured = tier.key === qualifiedKey}

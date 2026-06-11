@@ -4,8 +4,7 @@ from pydantic import BaseModel, Field
 
 from src.enums.telephony import CallStatusEnum
 from src.security.bot_traps import BotTrapFields
-
-E164_PATTERN = r"^\+[1-9]\d{6,14}$"
+from src.security.phone import E164_PATTERN
 
 
 class DialRequest(BaseModel):

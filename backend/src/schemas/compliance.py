@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 
-from src.schemas.dial import E164_PATTERN
+from src.security.phone import E164_PATTERN
 
 
 class ErasureRequest(BaseModel):

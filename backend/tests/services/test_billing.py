@@ -12,9 +12,7 @@ from src.infrastructure.numbers.voximplant_rental_manager import MINOR_UNITS_PER
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.services.billing import (
-    RATES_PER_MINUTE_MINOR,
     _calculate_plan_cost,
-    calculate_billable_cost,
     calculate_call_billing,
 )
 from src.services.cost_tracking import CostService
@@ -34,28 +32,6 @@ async def _get_single_cost_event() -> CostEvent:
     async with db_context() as db:
         result = await db.execute(select(CostEvent))
         return result.scalar_one()
-
-
-@pytest.mark.parametrize(
-    "duration,currency,expected",
-    [
-        (0, CurrencyEnum.RUB, 0),
-        (-5, CurrencyEnum.RUB, 0),
-        (1, CurrencyEnum.RUB, 16),  # 1s * 990 // 60 = 16 (floor of 16.5)
-        (60, CurrencyEnum.RUB, 990),  # exactly 1 minute
-        (90, CurrencyEnum.RUB, 1485),  # 1.5 minutes
-        (3600, CurrencyEnum.RUB, 59_400),  # 1 hour
-        (0.5, CurrencyEnum.RUB, 8),  # 0.5s * 990 // 60 = 8 kopecks (floor of 8.25)
-    ],
-)
-def test_calculate_billable_cost(duration, currency, expected):
-    result = calculate_billable_cost(duration, currency)
-    assert result == expected
-
-
-def test_calculate_billable_cost_returns_int():
-    result = calculate_billable_cost(60, CurrencyEnum.RUB)
-    assert isinstance(result, int)
 
 
 async def test_record_cost_realtime(test_user):
@@ -234,14 +210,14 @@ async def test_record_external_usd_error_logged_not_raised(monkeypatch, test_use
 
 
 async def test_call_billing_trial_no_usage_is_free(test_user):
-    cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 60)
     assert cost == 0
 
 
 async def test_call_billing_trial_overage_is_zero_kopecks(create_call, test_user):
     # Consume ~45 minutes of the 50-minute trial cap.
     await create_call(duration=2700)
-    cost = await calculate_call_billing(test_user.workspace_id, 600, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 600)
     assert cost == 0
 
 
@@ -249,26 +225,27 @@ async def test_call_billing_paid_plan_partial_overage(create_subscription, creat
     # Default ``test_billing_plan``: 1000 included minutes, 1200 kopecks/min.
     await create_subscription()
     await create_call(duration=59_000)  # 1000 min = 60_000s; 1000s of included remain.
-    cost = await calculate_call_billing(test_user.workspace_id, 1_500, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 1_500)
     # billable = 1500 - 1000 = 500s; cost = 500 * 1200 // 60 = 10_000 kopecks.
     assert cost == 10_000
 
 
 async def test_call_billing_zero_duration(test_user):
-    cost = await calculate_call_billing(test_user.workspace_id, 0, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 0)
     assert cost == 0
 
 
 async def test_call_billing_negative_duration(test_user):
-    cost = await calculate_call_billing(test_user.workspace_id, -10, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, -10)
     assert cost == 0
 
 
-async def test_call_billing_no_subscription_falls_back_to_flat_rate(test_user, db_session):
+async def test_call_billing_no_subscription_charges_zero(test_user, db_session):
     await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     await db_session.commit()
-    cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
-    assert cost == calculate_billable_cost(60, CurrencyEnum.RUB)
+    # No subscription is a data-integrity anomaly — bill 0 (customer-favorable), not a flat rate.
+    cost = await calculate_call_billing(test_user.workspace_id, 60)
+    assert cost == 0
 
 
 async def test_call_billing_db_error_fails_customer_favorable(monkeypatch, test_user):
@@ -277,7 +254,7 @@ async def test_call_billing_db_error_fails_customer_favorable(monkeypatch, test_
         "src.services.billing.db_context",
         MagicMock(side_effect=RuntimeError("db connection failed")),
     )
-    cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 60)
     assert cost == 0
 
 
@@ -307,14 +284,14 @@ def test_calculate_plan_cost(billable_seconds, price_per_extra_minute_minor, exp
 
 async def test_plan_billing_all_included(create_subscription, test_user):
     await create_subscription()
-    cost = await calculate_call_billing(test_user.workspace_id, 300, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 300)
     assert cost == 0
 
 
 async def test_plan_billing_all_included_max(create_subscription, test_user):
     await create_subscription()
     # 1,000 included minutes = 60,000 seconds.
-    cost = await calculate_call_billing(test_user.workspace_id, 60_000, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 60_000)
     assert cost == 0
 
 
@@ -324,7 +301,7 @@ async def test_plan_billing_partial_overage(create_subscription, create_call, te
     await create_call(duration=59_000)
 
     # New call: 1,500s → 1,000s free + 500s billed at 1,200 kopecks/min.
-    cost = await calculate_call_billing(test_user.workspace_id, 1_500, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 1_500)
     # billable = 1500 - 1000 = 500s; cost = 500 * 1200 // 60 = 10_000 kopecks (= 100 RUB).
     assert cost == 10_000
 
@@ -335,7 +312,7 @@ async def test_plan_billing_full_overage(create_subscription, create_call, test_
     await create_call(duration=60_000)
 
     # New call: 120s, all billed at 1,200 kopecks/min.
-    cost = await calculate_call_billing(test_user.workspace_id, 120, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 120)
     # billable = 120s; cost = 120 * 1200 // 60 = 2400 kopecks (= 24 RUB).
     assert cost == 2400
 
@@ -352,7 +329,7 @@ async def test_plan_billing_period_scoping(create_subscription, create_call, tes
     await create_call(duration=59_000, created_at=now - timedelta(days=2))
 
     # New call within period: should have full included minutes available.
-    cost = await calculate_call_billing(test_user.workspace_id, 300, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 300)
     assert cost == 0
 
 
@@ -381,7 +358,7 @@ async def test_plan_billing_different_rate(create_billing_plan, create_subscript
     await create_call(duration=6_000)
 
     # New call: 60s at 800 kopecks/min → 60 * 800 // 60 = 800 kopecks (= 8 RUB).
-    cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 60)
     assert cost == 800
 
 
@@ -394,11 +371,11 @@ async def test_plan_billing_past_due_subscription(create_subscription, test_user
     )
 
     # Within included minutes → cost = 0.
-    cost = await calculate_call_billing(test_user.workspace_id, 300, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 300)
     assert cost == 0
 
 
-async def test_plan_billing_cancelled_subscription_falls_to_flat_rate(create_subscription, test_user):
+async def test_plan_billing_cancelled_subscription_charges_zero(create_subscription, test_user):
     now = utcnow()
     await create_subscription(
         status=SubscriptionStatusEnum.CANCELLED,
@@ -407,11 +384,11 @@ async def test_plan_billing_cancelled_subscription_falls_to_flat_rate(create_sub
         cancelled_at=now - timedelta(days=1),
     )
 
-    cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
-    assert cost == calculate_billable_cost(60, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 60)
+    assert cost == 0  # no active-like sub → customer-favorable 0
 
 
-async def test_plan_billing_long_expired_cancelled_subscription_falls_to_flat_rate(create_subscription, test_user):
+async def test_plan_billing_long_expired_cancelled_subscription_charges_zero(create_subscription, test_user):
     now = utcnow()
     await create_subscription(
         status=SubscriptionStatusEnum.CANCELLED,
@@ -419,8 +396,8 @@ async def test_plan_billing_long_expired_cancelled_subscription_falls_to_flat_ra
         current_period_end=now - timedelta(days=30),
     )
 
-    cost = await calculate_call_billing(test_user.workspace_id, 60, CurrencyEnum.RUB)
-    assert cost == calculate_billable_cost(60, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 60)
+    assert cost == 0
 
 
 @pytest.mark.parametrize(
@@ -460,9 +437,3 @@ def test_calculate_plan_cost_is_currency_agnostic(
     billable_seconds: int, price_per_minute_minor: int, expected_minor: int
 ):
     assert _calculate_plan_cost(billable_seconds, price_per_minute_minor) == expected_minor
-
-
-def test_calculate_billable_cost_requires_currency_to_be_in_rate_table():
-    assert CurrencyEnum.RUB in RATES_PER_MINUTE_MINOR
-    assert CurrencyEnum.BYN not in RATES_PER_MINUTE_MINOR
-    assert CurrencyEnum.KZT not in RATES_PER_MINUTE_MINOR

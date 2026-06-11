@@ -4,14 +4,20 @@ import sys
 from collections import defaultdict
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.partner import PartnerStatementStatusEnum
 from src.infrastructure.db import db_context
-from src.models.billing import LegalEntityProfile, PaymentMethod
+from src.models.billing import LegalEntityProfile, Payment, PaymentMethod
+from src.models.partner import PartnerStatement
 from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
+from src.services.partner import PARTNER_TIERS
+
+# Tier → commission percent, for estimating the overstatement a post-close refund leaves in a frozen statement.
+_TIER_PCT = {key: pct for key, pct, _ in PARTNER_TIERS}
 
 # Free mailbox providers: a partner and a client sharing one of these domains is coincidence,
 # not a self-referral signal — only shared corporate domains count.
@@ -100,6 +106,40 @@ def _signals(partner_id: UUID, referred_id: UUID, owners, tax_ids, cards) -> lis
     return flags
 
 
+async def _post_close_refunds(db, partner_id: UUID) -> list[tuple]:
+    stmts = list(
+        (
+            await db.execute(
+                select(PartnerStatement).where(
+                    PartnerStatement.partner_workspace_id == partner_id,
+                    PartnerStatement.status == PartnerStatementStatusEnum.CONFIRMED,
+                )
+            )
+        ).scalars()
+    )
+    flags = []
+    for s in stmts:
+        refunded = (
+            await db.execute(
+                select(func.coalesce(func.sum(Payment.refunded_amount), 0))
+                .select_from(Payment)
+                .join(Workspace, Payment.workspace_id == Workspace.id)
+                .where(
+                    Workspace.partner_id == partner_id,
+                    Payment.currency == s.currency,
+                    Payment.paid_at >= s.period_start,
+                    Payment.paid_at < s.period_end,
+                    Payment.refunded_at.is_not(None),
+                    Payment.refunded_at > s.confirmed_at,
+                )
+            )
+        ).scalar_one()
+        if refunded > 0:
+            impact = refunded * _TIER_PCT.get(s.tier, 0) // 100  # est. commission overstatement
+            flags.append((s, refunded, impact))
+    return flags
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Review partner referrals for self-referral signals (§7.9).")
     parser.add_argument("--partner-workspace-id", type=UUID, default=None, help="Review a single partner only")
@@ -139,6 +179,12 @@ async def _run(args: argparse.Namespace) -> int:
                 else:
                     clean += 1
             print(f"  clean: {clean}")
+            for s, refunded, impact in await _post_close_refunds(db, partner_id):
+                period = s.period_start.strftime("%Y-%m")
+                print(
+                    f"  REFUND {period} {s.currency.value}: {refunded / 100:.2f} refunded after freeze "
+                    f"→ statement overstated ≈{impact / 100:.2f} — reduce payout"
+                )
 
         if flagged:
             print(f"\n{flagged} flagged pair(s). §7.9: self-referral commissions are voidable — review before paying.")

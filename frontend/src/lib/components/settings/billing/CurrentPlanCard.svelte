@@ -4,6 +4,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { ArrowLeftRight, ExternalLink, Sparkles } from 'lucide-svelte';
 	import { formatCost, formatDateShort, formatNumber, minorToMajor } from '$lib/utils';
@@ -130,15 +131,12 @@
 			</div>
 		{:else}
 			<!-- No subscription -->
-			<div class="text-muted-foreground py-12 text-center">
-				<Sparkles class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-				<p class="font-medium">{m.settings_nosubscription()}</p>
-				<p class="mt-1 text-sm">{m.settings_nosubscriptiondesc()}</p>
+			<SectionEmpty icon={Sparkles} title={m.settings_nosubscription()} description={m.settings_nosubscriptiondesc()}>
 				<Button variant="default" class="mt-4" href="/pricing" target="_blank" rel="noopener noreferrer">
 					<ExternalLink class="mr-2 h-4 w-4" />
 					{m.settings_viewpricing()}
 				</Button>
-			</div>
+			</SectionEmpty>
 		{/if}
 	</CardContent>
 </Card>

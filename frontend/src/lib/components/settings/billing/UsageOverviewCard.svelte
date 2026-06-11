@@ -2,6 +2,7 @@
 	import * as m from '$lib/i18n/messages-dashboard';
 	import type { AnalyticsSummary } from '$lib/api/generated';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { StatCard } from '$lib/components/ui/stat-card';
 	import { CircleCheck, Clock, CreditCard, Phone } from 'lucide-svelte';
@@ -75,11 +76,7 @@
 			<CardTitle>{m.settings_usageoverview()}</CardTitle>
 		</CardHeader>
 		<CardContent>
-			<div class="text-muted-foreground py-12 text-center">
-				<CreditCard class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-				<p>{m.settings_nousagedata()}</p>
-				<p class="mt-1 text-sm">{m.settings_nousagedatadesc()}</p>
-			</div>
+			<SectionEmpty icon={CreditCard} title={m.settings_nousagedata()} description={m.settings_nousagedatadesc()} />
 		</CardContent>
 	</Card>
 {/if}

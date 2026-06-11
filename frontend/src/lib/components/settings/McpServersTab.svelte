@@ -15,8 +15,10 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Alert } from '$lib/components/ui/alert';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { Plus, Server, Trash2 } from 'lucide-svelte';
 
 	let connections = $state<McpConnection[]>([]);
@@ -131,12 +133,10 @@
 			<div class="flex items-center justify-center py-12">
 				<Spinner size="lg" />
 			</div>
+		{:else if connectionsLoad.error}
+			<LoadError onRetry={() => connectionsLoad.run()} />
 		{:else if connections.length === 0}
-			<div class="text-muted-foreground py-12 text-center">
-				<Server class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-				<p>{m.mcpservers_empty()}</p>
-				<p class="mt-1 text-sm">{m.mcpservers_emptydesc()}</p>
-			</div>
+			<SectionEmpty icon={Server} title={m.mcpservers_empty()} description={m.mcpservers_emptydesc()} />
 		{:else}
 			<div class="overflow-x-auto">
 				<Table>

@@ -29,6 +29,7 @@
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Avatar } from '$lib/components/ui/avatar';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import {
 		downloadBlob,
 		getErrorMessage,
@@ -1229,19 +1230,15 @@
 								</div>
 							{/if}
 						{:else}
-							<div class="text-muted-foreground py-12 text-center">
-								<MessageSquare class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-								<p>{m.calls_details_nomessages()}</p>
-								<p class="mt-1 text-sm">
-									{#if call.status === CallStatus.ERROR}
-										{m.calls_details_callfaileddescription()}
-									{:else if call.status === CallStatus.PROCESSING}
-										{m.calls_details_callinprogressdescription()}
-									{:else}
-										{m.calls_details_nomessagesdescription()}
-									{/if}
-								</p>
-							</div>
+							<SectionEmpty
+								icon={MessageSquare}
+								title={m.calls_details_nomessages()}
+								description={call.status === CallStatus.ERROR
+									? m.calls_details_callfaileddescription()
+									: call.status === CallStatus.PROCESSING
+										? m.calls_details_callinprogressdescription()
+										: m.calls_details_nomessagesdescription()}
+							/>
 						{/if}
 					</CardContent>
 				</Card>

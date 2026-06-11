@@ -3,6 +3,7 @@
 	import type { PaymentResponse } from '$lib/api/generated';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { SortableTableHead, Table, TableBody, TableCell, TableHeader, TableRow } from '$lib/components/ui/table';
 	import { CreditCard } from 'lucide-svelte';
@@ -157,10 +158,7 @@
 				</Table>
 			</div>
 		{:else}
-			<div class="text-muted-foreground py-12 text-center">
-				<CreditCard class="mx-auto mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-				<p>{m.settings_nopayments()}</p>
-			</div>
+			<SectionEmpty icon={CreditCard} title={m.settings_nopayments()} />
 		{/if}
 	</CardContent>
 </Card>

@@ -40,6 +40,14 @@ async def refresh_usd_rate_task() -> dict[str, Any]:
     return {"status": "ok", "usd_to_rub": rate}
 
 
+@broker.task(schedule=[{"cron": "0 */6 * * *"}], retry_on_error=True, max_retries=3)
+async def upload_conversions_task() -> dict[str, Any]:
+    from src.services.conversion import upload_pending_conversions
+
+    async with db_context() as db:
+        return await upload_pending_conversions(db)
+
+
 @broker.task(schedule=[{"cron": "30 0 1 * *"}], retry_on_error=True, max_retries=3)
 async def close_partner_statements_task() -> dict[str, Any]:
     from src.models.workspace import Workspace

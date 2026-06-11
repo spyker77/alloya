@@ -38,7 +38,18 @@ from src.models.user import User
 from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.call import AssistantConfig
 from src.schemas.role_config import ROLE_CONFIGS
-from src.services.billing import calculate_billable_cost
+
+
+async def _demo_minute_rate(session) -> int:
+    rate = (
+        await session.execute(select(BillingPlan.price_per_extra_minute).where(BillingPlan.slug == "tree"))
+    ).scalar_one_or_none()
+    return rate or 0
+
+
+def _demo_billed_cost(duration_seconds: int, minute_rate_minor: int) -> int:
+    return duration_seconds * minute_rate_minor // 60
+
 
 NUM_CALLS = 55  # creates ~3 pages at 20 per page
 NUM_ASSISTANTS = 20  # 10 predefined + 10 additional (balanced across EN/RU)
@@ -689,6 +700,7 @@ async def seed_calls(
     assistant_pool = list(assistants) if assistants else [None]
     random.shuffle(assistant_pool)
 
+    minute_rate = await _demo_minute_rate(session)
     for i in range(calls_to_create):
         assistant = assistant_pool[i % len(assistant_pool)]
         status = random.choice(CALL_STATUSES)
@@ -701,7 +713,7 @@ async def seed_calls(
         call_time = now - timedelta(days=days_ago, hours=hours_ago, minutes=minutes_ago)
 
         duration = random.randint(15, 600) if status == CallStatusEnum.COMPLETED else 0
-        cost = calculate_billable_cost(duration, CurrencyEnum.RUB) if duration else 0
+        cost = _demo_billed_cost(duration, minute_rate)
 
         cost_details = None
         if status == CallStatusEnum.COMPLETED:
@@ -1162,6 +1174,7 @@ async def seed_team_call(session, workspace_id: str, team: Team | None, members:
     # members is an unordered filter when an existing team is reused — anchor `entry` to the real entry.
     entry = next((m for m in members if m.is_team_entry), members[0])
     specialist = next((m for m in members if m.id != entry.id), members[1])
+    minute_rate = await _demo_minute_rate(session)
     now = datetime.now(UTC)
     call_time = now - timedelta(days=1, hours=2)
     started_at = call_time + timedelta(seconds=2)
@@ -1193,7 +1206,7 @@ async def seed_team_call(session, workspace_id: str, team: Team | None, members:
         ended_at=started_at + timedelta(seconds=duration),
         end_call_reason=EndCallReasonEnum.USER_HANGUP,
         duration=duration,
-        billed_cost=calculate_billable_cost(duration, CurrencyEnum.RUB),
+        billed_cost=_demo_billed_cost(duration, minute_rate),
         currency=CurrencyEnum.RUB,
         summary="Клиент обратился на первую линию и был передан профильному специалисту, вопрос решён.",
         sentiment=SentimentEnum.POSITIVE,

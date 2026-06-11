@@ -138,6 +138,8 @@ class Payment(AbstractBase):
     )
 
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    refunded_amount: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+    refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     currency: Mapped[CurrencyEnum] = mapped_column(Enum(CurrencyEnum, native_enum=False, length=64), nullable=False)
     status: Mapped[PaymentStatusEnum] = mapped_column(
         Enum(PaymentStatusEnum, native_enum=False, length=64),

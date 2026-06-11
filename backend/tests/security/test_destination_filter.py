@@ -94,6 +94,19 @@ def test_no_plus_prefix_blocked_as_country():
     assert looks_like_bad_destination("79991234567") == "country"
 
 
+@pytest.mark.parametrize(
+    "phone",
+    [
+        "+7 803 123 4567",  # spaced premium — slipped past the prefix check (fail-open) before the E164 guard
+        "+7803abc4567",  # letters
+        "+7-803-1234567",  # punctuation
+        "+700123",  # too short for E164
+    ],
+)
+def test_malformed_non_e164_fails_closed(phone: str):
+    assert looks_like_bad_destination(phone) == "country"
+
+
 def test_phrase_matches_current_allowlist():
     assert allowed_country_codes_phrase() == "кодами +7, +375"
 

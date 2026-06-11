@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, PaymentProviderEnum, SubscriptionStatusEnum
-from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
+from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.payments.base import WebhookEvent
 from src.models.billing import BillingPlan, Subscription
 from src.models.workspace import WorkspaceInvite
@@ -32,7 +32,6 @@ async def test_signup_creates_trial_subscription(db_session):
     assert sub.payment_provider is None, "TRIALING rows are card-less per CHECK constraint"
     assert sub.billing_interval == BillingIntervalEnum.MONTHLY
 
-    # Plan wiring.
     plan_result = await db_session.execute(select(BillingPlan).where(BillingPlan.id == sub.plan_id))
     plan = plan_result.scalar_one()
     assert plan.slug == TRIAL_PLAN_SLUG
@@ -162,9 +161,9 @@ async def test_billing_trial_plan_overage_is_zero(create_subscription, create_bi
         status=SubscriptionStatusEnum.TRIALING,
         payment_provider=None,
     )
-    await create_call(duration=600)  # exhaust
+    await create_call(duration=600)
 
-    cost = await calculate_call_billing(test_user.workspace_id, 120, CurrencyEnum.RUB)
+    cost = await calculate_call_billing(test_user.workspace_id, 120)
     assert cost == 0
 
 
@@ -212,7 +211,10 @@ async def test_checkout_rejects_already_active_subscription(
 
 
 async def test_successful_payment_upgrades_trial_sub_to_active_in_place(
-    db_session, test_user, test_billing_plan, create_payment
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_payment,
 ):
     service = PaymentService(db_session)
 

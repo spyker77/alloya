@@ -18,6 +18,7 @@
 	import { MessageList } from '$lib/components/ui/message-list';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
 	import { Input } from '$lib/components/ui/input';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import {
 		getErrorMessage,
 		formatDuration,
@@ -525,11 +526,7 @@
 			</CardHeader>
 			<CardContent>
 				{#if !selectedCall}
-					<div class="text-muted-foreground flex flex-col items-center justify-center py-12 text-center">
-						<MessageSquare class="mx-auto mb-4 h-12 w-12 opacity-50" />
-						<p>{m.live_nocallselected()}</p>
-						<p class="mt-1 text-sm">{m.live_selectcallhint()}</p>
-					</div>
+					<SectionEmpty icon={MessageSquare} title={m.live_nocallselected()} description={m.live_selectcallhint()} />
 				{:else if selectedCall.messages.length === 0}
 					<div class="text-muted-foreground flex flex-col items-center justify-center py-12 text-center">
 						<Spinner size="lg" class="mb-4" />

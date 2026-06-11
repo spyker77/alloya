@@ -76,6 +76,31 @@ async def test_pay_statement_twice_conflicts(test_client, db_session, test_user)
     assert stmt.paid_amount == 50_000
 
 
+async def test_pay_statement_over_gross_rejected(test_client, db_session, test_user):
+    now = utcnow()
+    stmt = PartnerStatement(
+        partner_workspace_id=test_user.workspace_id,
+        period_start=now - timedelta(days=40),
+        period_end=now - timedelta(days=10),
+        currency=CurrencyEnum.RUB,
+        tier="consultant",
+        gross_commission=20_000,
+        line_items=[],
+        status=PartnerStatementStatusEnum.CONFIRMED,
+        confirmed_at=now,
+    )
+    db_session.add(stmt)
+    await db_session.flush()
+    resp = await test_client.post(
+        f"/partner/statements/{stmt.id}/pay",
+        json={"paid_amount": 20_001},
+        headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+    )
+    assert resp.status_code == 422
+    await db_session.refresh(stmt)
+    assert stmt.status == PartnerStatementStatusEnum.CONFIRMED  # rejected payout never mutates the statement
+
+
 async def test_pay_statement_rejects_non_positive_amount(test_client):
     resp = await test_client.post(
         f"/partner/statements/{uuid.uuid4()}/pay",

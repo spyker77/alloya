@@ -79,4 +79,31 @@ describe('parseContactsCsv', () => {
 			error: m.campaigns_form_csvinvalidphone({ line: 2, phone: 'bad-phone' })
 		});
 	});
+
+	it('parses a quoted field containing a comma (the case a naive split corrupted)', () => {
+		expect(ok('+79991234567,"Петров, Иван"')).toEqual([{ phone: '+79991234567', name: 'Петров, Иван' }]);
+	});
+
+	it('handles RFC-4180 quoting: embedded newline and escaped quotes', () => {
+		expect(ok('+79991234567,"строка1\nстрока2"\n+79991234568,"Иван ""Грозный"""')).toEqual([
+			{ phone: '+79991234567', name: 'строка1\nстрока2' },
+			{ phone: '+79991234568', name: 'Иван "Грозный"' }
+		]);
+	});
+
+	it('handles CRLF line endings (Excel export)', () => {
+		expect(ok('+79991234567,Иван\r\n+79991234568,Анна')).toEqual([
+			{ phone: '+79991234567', name: 'Иван' },
+			{ phone: '+79991234568', name: 'Анна' }
+		]);
+	});
+
+	it('strips a UTF-8 BOM from the first field', () => {
+		expect(ok('﻿+79991234567,Иван')).toEqual([{ phone: '+79991234567', name: 'Иван' }]);
+	});
+
+	it('surfaces a malformed CSV (unclosed quote) as a clear error, not a mis-parse', () => {
+		const result = parseContactsCsv('+79991234567,"unclosed');
+		expect(result).toEqual({ valid: false, error: m.campaigns_form_csvmalformed() });
+	});
 });

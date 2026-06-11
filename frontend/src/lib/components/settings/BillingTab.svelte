@@ -5,8 +5,10 @@
 	import { cancelSubscription, getBillingOverview } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
+	import { Card, CardContent } from '$lib/components/ui/card';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Spinner } from '$lib/components/ui/spinner';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { SubscriptionStatus } from '$lib/constants';
 	import { formatDateShort, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
@@ -57,35 +59,43 @@
 </script>
 
 <div class="space-y-6">
-	<BillingStatusBanner overview={billing.data} onTopupClick={() => (showTopupDialog = true)} />
+	{#if billing.error && !billing.data}
+		<Card>
+			<CardContent class="pt-6">
+				<LoadError onRetry={() => billing.run()} />
+			</CardContent>
+		</Card>
+	{:else}
+		<BillingStatusBanner overview={billing.data} onTopupClick={() => (showTopupDialog = true)} />
 
-	<CurrentPlanCard
-		{subscription}
-		{plan}
-		{trialSummary}
-		isLoading={billing.isLoading}
-		onCancelClick={openCancelDialog}
-		onChangePlanClick={() => (showChangePlanDialog = true)}
-	/>
+		<CurrentPlanCard
+			{subscription}
+			{plan}
+			{trialSummary}
+			isLoading={billing.isLoading}
+			onCancelClick={openCancelDialog}
+			onChangePlanClick={() => (showChangePlanDialog = true)}
+		/>
 
-	<BalanceCard
-		{subscription}
-		{hasPaymentMethod}
-		onReload={billing.refresh}
-		onTopupClick={() => (showTopupDialog = true)}
-	/>
+		<BalanceCard
+			{subscription}
+			{hasPaymentMethod}
+			onReload={billing.refresh}
+			onTopupClick={() => (showTopupDialog = true)}
+		/>
 
-	<PaymentMethodsCard
-		{paymentMethods}
-		isLoading={billing.isLoading}
-		onDeleted={billing.refresh}
-		onPromoted={billing.refresh}
-		onAddClick={() => (showTopupDialog = true)}
-	/>
+		<PaymentMethodsCard
+			{paymentMethods}
+			isLoading={billing.isLoading}
+			onDeleted={billing.refresh}
+			onPromoted={billing.refresh}
+			onAddClick={() => (showTopupDialog = true)}
+		/>
 
-	<LegalEntityProfileCard />
+		<LegalEntityProfileCard />
 
-	<PaymentHistoryCard {recentPayments} isLoading={billing.isLoading} />
+		<PaymentHistoryCard {recentPayments} isLoading={billing.isLoading} />
+	{/if}
 </div>
 
 <TopupDialog bind:open={showTopupDialog} onReload={billing.refresh} />

@@ -7,6 +7,7 @@
 	import Slider from '$lib/components/ui/slider/slider.svelte';
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
+	import { countUp } from './count-up.svelte';
 
 	interface Props {
 		isAnnual: boolean;
@@ -24,6 +25,9 @@
 	const savings = $derived(employeeCost - best.cost);
 	const savingsPercent = $derived(employeeCost > 0 ? Math.round((savings / employeeCost) * 100) : 0);
 	const bestTierName = $derived(pricingTierMessages(PRICING_TIERS[best.index].key)?.name() ?? '');
+	const aiCost = countUp(() => best.cost);
+	const empCost = countUp(() => employeeCost);
+	const sav = countUp(() => savings);
 
 	const fmtRub = $derived((v: number) => formatCost(v, 'RUB', 0));
 </script>
@@ -48,7 +52,13 @@
 							{m.website_pricing_calc_calls_per_day()}
 						</p>
 					</div>
-					<Slider min={SLIDER.CALLS_MIN} max={SLIDER.CALLS_MAX} step={SLIDER.CALLS_STEP} bind:value={callsPerDay} />
+					<Slider
+						min={SLIDER.CALLS_MIN}
+						max={SLIDER.CALLS_MAX}
+						step={SLIDER.CALLS_STEP}
+						ariaLabel={m.website_pricing_calc_calls_per_day()}
+						bind:value={callsPerDay}
+					/>
 					<div class="text-muted-foreground mt-2 flex justify-between text-xs">
 						<span>{SLIDER.CALLS_MIN}</span>
 						<span>{SLIDER.CALLS_MAX}</span>
@@ -72,6 +82,7 @@
 						min={SLIDER.DURATION_MIN}
 						max={SLIDER.DURATION_MAX}
 						step={SLIDER.DURATION_STEP}
+						ariaLabel={m.website_pricing_calc_avg_duration()}
 						bind:value={avgDuration}
 					/>
 					<div class="text-muted-foreground mt-2 flex justify-between text-xs">
@@ -99,7 +110,7 @@
 						{m.website_pricing_calc_ai_cost()}
 					</p>
 					<p class="text-primary mt-1 text-2xl font-bold tracking-tight sm:text-3xl">
-						{fmtRub(best.cost)}
+						{fmtRub(aiCost.value)}
 					</p>
 					<p class="text-muted-foreground mt-1 text-xs">
 						{bestTierName}
@@ -113,7 +124,7 @@
 						{m.website_pricing_calc_employee_cost()}
 					</p>
 					<p class="text-foreground mt-1 text-2xl font-bold tracking-tight sm:text-3xl">
-						{fmtRub(employeeCost)}
+						{fmtRub(empCost.value)}
 					</p>
 					<p class="text-muted-foreground mt-1 text-xs">
 						{m.website_pricing_calc_per_month()}
@@ -126,7 +137,7 @@
 						{m.website_pricing_calc_savings()}
 					</p>
 					<p class="text-primary mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
-						{fmtRub(savings)}
+						{fmtRub(sav.value)}
 					</p>
 					{#if savingsPercent > 0}
 						<p class="text-success-700 mt-1 text-sm font-semibold">

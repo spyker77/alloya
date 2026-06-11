@@ -16,8 +16,8 @@ from src.enums.assistant import (
     YandexVoiceEnum,
 )
 from src.enums.common import LanguageEnum
-from src.schemas.dial import E164_PATTERN
 from src.schemas.knowledge import KnowledgeDocumentResponse
+from src.security.phone import E164_PATTERN
 
 
 def _validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str) -> None:

@@ -11,6 +11,7 @@
 	import Section from '$lib/components/website/Section.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import IndustryStatBar from '$lib/components/website/IndustryStatBar.svelte';
+	import VerticalLossCalculator from '$lib/components/website/VerticalLossCalculator.svelte';
 	import VoiceOrb from '$lib/components/website/VoiceOrb.svelte';
 
 	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
@@ -154,6 +155,11 @@
 		</div>
 	</Section>
 {/if}
+
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     2b. MISSED-CALL LOSS CALCULATOR — quantifies the pain right after the stats
+     ═══════════════════════════════════════════════════════════════════════════ -->
+<VerticalLossCalculator {vertical} />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      3. USE CASES — Alternating layout

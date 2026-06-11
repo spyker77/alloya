@@ -67,7 +67,7 @@ from src.schemas.live_events import (
     LiveTranscriptUpdateEvent,
     LiveWhisperSentEvent,
 )
-from src.services.billing import calculate_billable_cost, calculate_call_billing, debit_balance
+from src.services.billing import calculate_call_billing, debit_balance
 from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, CallSessionService
 from src.services.cost_tracking import CostService
 from src.services.live import LiveConnectionManager, publish_workspace_event
@@ -658,7 +658,7 @@ class CallWebSocketHandler:
                     elapsed = (
                         (utcnow() - self.state.call_start_time).total_seconds() if self.state.call_start_time else 0
                     )
-                    running_cost = calculate_billable_cost(elapsed, self.call.currency)
+                    running_cost = await calculate_call_billing(self.call.workspace_id, int(elapsed))
                     await publish_workspace_event(
                         self.call.workspace_id,
                         LiveCallStatusUpdateEvent(
@@ -859,11 +859,7 @@ class CallWebSocketHandler:
         await self._save_recording()
 
         # Customer cost — computed ONCE, after final duration is known (recording or wallclock).
-        self.call.billed_cost = await calculate_call_billing(
-            self.call.workspace_id,
-            self.call.duration,
-            self.call.currency,
-        )
+        self.call.billed_cost = await calculate_call_billing(self.call.workspace_id, self.call.duration)
 
         await self._record_realtime_cost()
         async with db_context() as db:
@@ -1086,11 +1082,7 @@ class CallWebSocketHandler:
             self.call.duration = duration
 
         # Bill for actual duration even on error — resources were consumed.
-        self.call.billed_cost = await calculate_call_billing(
-            self.call.workspace_id,
-            self.call.duration,
-            self.call.currency,
-        )
+        self.call.billed_cost = await calculate_call_billing(self.call.workspace_id, self.call.duration)
 
         self.call.cost_details = {"usage": serialize_units(self.tokens.to_units())}
 

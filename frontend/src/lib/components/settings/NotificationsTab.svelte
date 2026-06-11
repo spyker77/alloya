@@ -13,6 +13,7 @@
 	} from '$lib/api/generated';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { isChannelComingSoon } from '$lib/data/notification-channel-status';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
@@ -170,6 +171,8 @@
 			<div class="flex items-center justify-center py-8">
 				<Spinner size="md" />
 			</div>
+		{:else if initialLoad.error}
+			<LoadError onRetry={() => initialLoad.run()} />
 		{:else if catalog.length === 0}
 			<div class="text-muted-foreground bg-muted/30 rounded-xl p-6 text-center text-sm">
 				{m.settings_notifications_load_failed()}

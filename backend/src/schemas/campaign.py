@@ -16,7 +16,7 @@ from src.enums.assistant import (
 )
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
-from src.schemas.dial import E164_PATTERN
+from src.security.phone import E164_PATTERN
 from src.utils.cron_utils import CronExpression
 
 
