@@ -3,6 +3,7 @@ import { getToken, setToken, SessionExpiredError } from '$lib/api/client';
 import { getMyProfile, login as apiLogin, logout as apiLogout, register as apiRegister } from '$lib/api/generated';
 import type { UserResponse } from '$lib/api/generated';
 import { clearAttribution, getRegistrationAttribution } from '$lib/utils/attribution';
+import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 
 interface AuthState {
 	user: UserResponse | null;
@@ -86,6 +87,7 @@ async function register(
 		throwOnError: true
 	});
 	clearAttribution(); // consumed — a future second workspace shouldn't inherit this ad click
+	reachGoal(MetrikaGoal.Registration);
 	setToken(response.access_token);
 	setAuthenticated(response.user);
 }

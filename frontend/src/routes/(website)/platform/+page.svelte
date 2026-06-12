@@ -1,6 +1,15 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { AudioLines, BookOpen, ChartColumn, LayoutDashboard, Radio, Megaphone, ShieldCheck } from 'lucide-svelte';
+	import {
+		AudioLines,
+		BookOpen,
+		ChartColumn,
+		LayoutDashboard,
+		Radio,
+		Megaphone,
+		ShieldCheck,
+		Users
+	} from 'lucide-svelte';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { PLATFORM_FAQ_KEYS, faqItems, faqEntryMessages } from '$lib/i18n/lookups-website';
 	import { buildFaqJsonLd } from '$lib/seo';
@@ -125,6 +134,21 @@
 			reverse
 			image="/images/platform/campaigns"
 			imageAlt={m.website_platform_campaigns_imagealt()}
+		/>
+
+		<!-- Teams -->
+		<PlatformFeature
+			icon={Users}
+			label={m.website_platform_teams_label()}
+			title={m.website_platform_teams_title()}
+			description={m.website_platform_teams_description()}
+			features={[
+				m.website_platform_teams_feature1(),
+				m.website_platform_teams_feature2(),
+				m.website_platform_teams_feature3()
+			]}
+			image="/images/platform/teams"
+			imageAlt={m.website_platform_teams_imagealt()}
 		/>
 
 		<!-- Security -->

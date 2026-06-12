@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
+	import { METRIKA_ID as id } from '$lib/utils/metrika';
 
-	const id = 109681721;
 	const enabled = () => location.hostname === 'alloya.ru'; // prod domain only — keep dev/staging out of prod stats
 
 	/* eslint-disable @typescript-eslint/no-explicit-any */

@@ -83,7 +83,6 @@ export const common_edit = (): string => 'Редактировать';
 export const common_file = (): string => 'файл';
 export const common_file_too_large = (p: { maxMb: number }): string => `Файл слишком большой. Максимум ${p.maxMb} МБ.`;
 export const common_files = (): string => 'файлы';
-export const common_filter = (): string => 'Фильтр';
 export const common_from = (): string => 'От';
 export const common_goback = (): string => 'Назад';
 export const common_home = (): string => 'Главная';

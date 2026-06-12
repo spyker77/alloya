@@ -4,7 +4,7 @@ import {
 	formatDuration,
 	formatDurationLong,
 	formatLatency,
-	formatCost,
+	formatCostMajor,
 	formatCostMinor,
 	formatDateShort,
 	formatDateISO,
@@ -136,47 +136,47 @@ describe('formatLatency', () => {
 	});
 });
 
-describe('formatCost', () => {
+describe('formatCostMajor', () => {
 	it('formats zero amount', () => {
-		const result = formatCost(0, 'RUB');
+		const result = formatCostMajor(0, 'RUB');
 		expect(result).toContain('0');
 	});
 
 	it('formats null as zero', () => {
-		const result = formatCost(null, 'RUB');
+		const result = formatCostMajor(null, 'RUB');
 		expect(result).toContain('0');
 	});
 
 	it('formats undefined as zero', () => {
-		const result = formatCost(undefined, 'RUB');
+		const result = formatCostMajor(undefined, 'RUB');
 		expect(result).toContain('0');
 	});
 
 	it('formats RUB amounts with correct symbol', () => {
-		const result = formatCost(9900, 'RUB');
+		const result = formatCostMajor(9900, 'RUB');
 		expect(result).toMatch(/₽|руб|RUB/);
 		expect(result).toContain('9');
 	});
 
 	it('formats EUR amounts with correct symbol', () => {
-		const result = formatCost(9.0, 'EUR');
+		const result = formatCostMajor(9.0, 'EUR');
 		expect(result).toContain('€');
 		expect(result).toContain('9');
 	});
 
 	it('formats USD amounts with correct symbol', () => {
-		const result = formatCost(12.5, 'USD');
+		const result = formatCostMajor(12.5, 'USD');
 		expect(result).toContain('$');
 		expect(result).toContain('12');
 	});
 
 	it('defaults to RUB when no currency specified', () => {
-		const result = formatCost(5);
+		const result = formatCostMajor(5);
 		expect(result).toMatch(/₽|руб|RUB/);
 	});
 
 	it('handles small fractional amounts', () => {
-		const result = formatCost(0.0025, 'RUB');
+		const result = formatCostMajor(0.0025, 'RUB');
 		expect(result).toMatch(/₽|руб|RUB/);
 		// Intl.NumberFormat rounds to 2 decimal places by default
 		expect(result).toContain('0');
@@ -184,12 +184,12 @@ describe('formatCost', () => {
 
 	it('uses the app locale for decimal separator', () => {
 		// Single-locale app → Russian formatting: comma as decimal separator.
-		const result = formatCost(1234.56, 'RUB');
+		const result = formatCostMajor(1234.56, 'RUB');
 		expect(result).toContain(',');
 	});
 
 	it('respects fractionDigits parameter', () => {
-		const result = formatCost(9.123456, 'RUB', 0);
+		const result = formatCostMajor(9.123456, 'RUB', 0);
 		// With 0 fraction digits, should not contain decimal portion
 		expect(result).not.toMatch(/[.,]\d+/);
 	});
@@ -864,7 +864,7 @@ describe('formatCostMinor', () => {
 		expect(formatCostMinor(input, 'RUB')).toContain('0');
 	});
 
-	it('forwards fractionDigits through to formatCost', () => {
+	it('forwards fractionDigits through to formatCostMajor', () => {
 		expect(formatCostMinor(12345, 'RUB', 0)).not.toMatch(/[.,]\d+/);
 	});
 });

@@ -11,7 +11,7 @@ export function getErrorMessage(err: unknown, fallback: string): string {
 
 export {
 	minorToMajor,
-	formatCost,
+	formatCostMajor,
 	formatCostMinor,
 	formatNumber,
 	formatLatency,
@@ -25,6 +25,7 @@ export {
 	formatDuration,
 	formatDurationLong,
 	formatRelativeTime,
+	formatFileSize,
 	type DateFormatStyle
 } from './format';
 

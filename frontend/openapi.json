@@ -3296,7 +3296,7 @@
           "calls"
         ],
         "summary": "List Calls",
-        "description": "Возвращает постраничный список звонков рабочего пространства. Поддерживает\nпоиск по номеру и фильтры по статусу, направлению, ассистенту и настроению.\nСортировка — от новых к старым.",
+        "description": "Возвращает постраничный список звонков рабочего пространства. Поиск (search) —\nпо номеру, имени ассистента, резюме и тексту разговора; фильтры по статусу,\nнаправлению, ассистенту, настроению. При поиске результаты ранжируются по\nрелевантности, иначе — от новых к старым.",
         "operationId": "list_calls",
         "security": [
           {
@@ -8894,6 +8894,40 @@
         ],
         "title": "CallListResponse"
       },
+      "CallMatch": {
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/CallSearchFieldEnum"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "audio_offset_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Offset Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "title": "CallMatch"
+      },
       "CallOutcomeEnum": {
         "type": "string",
         "enum": [
@@ -9229,6 +9263,16 @@
         ],
         "title": "CallResponse"
       },
+      "CallSearchFieldEnum": {
+        "type": "string",
+        "enum": [
+          "phone",
+          "assistant",
+          "summary",
+          "transcript"
+        ],
+        "title": "CallSearchFieldEnum"
+      },
       "CallStatusEnum": {
         "type": "string",
         "enum": [
@@ -9511,6 +9555,16 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallMatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "assistant_name": {
             "anyOf": [

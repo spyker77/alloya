@@ -6,7 +6,7 @@ export function minorToMajor(amount: number): number {
 	return amount / 100;
 }
 
-export function formatCost(
+export function formatCostMajor(
 	amount: number | null | undefined,
 	currency: string = 'RUB',
 	fractionDigits?: number
@@ -25,7 +25,7 @@ export function formatCostMinor(
 	fractionDigits?: number
 ): string {
 	const major = minorAmount === null || minorAmount === undefined ? undefined : minorToMajor(minorAmount);
-	return formatCost(major, currency, fractionDigits);
+	return formatCostMajor(major, currency, fractionDigits);
 }
 
 export function formatNumber(value: number | null | undefined, fractionDigits?: number): string {
@@ -232,4 +232,11 @@ export function formatRelativeTime(dateString: string): string {
 		day: 'numeric',
 		year: 'numeric'
 	});
+}
+
+export function formatFileSize(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+	if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }

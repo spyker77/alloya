@@ -11,7 +11,7 @@
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Gift } from 'lucide-svelte';
-	import { cn, formatCost, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { cn, formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 	import TierCard from '$lib/components/website/TierCard.svelte';
@@ -69,7 +69,7 @@
 	}
 
 	function formatPriceWithInterval(plan: BillingPlanResponse): string {
-		const priceLabel = formatCost(minorToMajor(priceForInterval(plan)), plan.currency, 0);
+		const priceLabel = formatCostMajor(minorToMajor(priceForInterval(plan)), plan.currency, 0);
 		// Always /мес — yearly prices are pre-divided by 12 in priceForInterval.
 		return `${priceLabel}${m.settings_permonth()}`;
 	}

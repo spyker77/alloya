@@ -11,8 +11,8 @@ from src.enums.conversion import ConversionGoalEnum, ConversionStatusEnum
 from src.models.conversion_event import ConversionEvent
 from src.models.workspace import Workspace
 from src.services import conversion as conversion_module
-from src.services.billing import on_wallet_credited
-from src.services.conversion import emit_conversion, upload_pending_conversions
+from src.services.billing import on_payment_credited
+from src.services.conversion import emit_attributed_conversion, emit_conversion, upload_pending_conversions
 from src.utils.time_utils import utcnow
 
 OCCURRED = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
@@ -110,6 +110,56 @@ async def test_emit_records_price_and_currency(db_session):
     assert ev.price_minor == 99000
     assert ev.currency == "RUB"
     assert ev.status == ConversionStatusEnum.PENDING
+
+
+async def test_attributed_emit_skips_organic_workspace(db_session):
+    ws = await _make_workspace(db_session, attribution=None)
+    emitted = await emit_attributed_conversion(db_session, ws.id, ConversionGoalEnum.ACTIVATION)
+    assert emitted is False
+    assert await _count_events(db_session, ws.id) == 0  # organic — no unmatchable event queued
+
+
+async def test_attributed_emit_records_event_with_price(db_session):
+    ws = await _make_workspace(db_session, {"ym_client_id": "111"})
+    emitted = await emit_attributed_conversion(
+        db_session,
+        ws.id,
+        ConversionGoalEnum.PAID_SUBSCRIPTION,
+        price_minor=990000,
+        currency="RUB",
+    )
+    assert emitted is True
+    ev = (await db_session.execute(select(ConversionEvent).where(ConversionEvent.workspace_id == ws.id))).scalar_one()
+    assert ev.price_minor == 990000
+    assert ev.currency == "RUB"
+
+
+async def test_attributed_emit_derives_currency_from_workspace(db_session):
+    ws = Workspace(
+        name="WS",
+        slug=f"ws-{uuid4().hex[:8]}",
+        billing_currency=CurrencyEnum.BYN,
+        attribution={"ym_client_id": "111"},
+    )
+    db_session.add(ws)
+    await db_session.flush()
+    await emit_attributed_conversion(db_session, ws.id, ConversionGoalEnum.PAID_SUBSCRIPTION, price_minor=50000)
+    ev = (await db_session.execute(select(ConversionEvent).where(ConversionEvent.workspace_id == ws.id))).scalar_one()
+    assert ev.currency == "BYN"  # derived from the workspace, not a hardcoded RUB
+
+
+async def test_attributed_emit_dedupes_activation_per_workspace(db_session):
+    ws = await _make_workspace(db_session, {"yclid": "abc"})
+    await emit_attributed_conversion(db_session, ws.id, ConversionGoalEnum.ACTIVATION)
+    await emit_attributed_conversion(db_session, ws.id, ConversionGoalEnum.ACTIVATION)  # 2nd completed call
+    assert await _count_events(db_session, ws.id) == 1
+
+
+async def test_activation_and_paid_coexist_for_one_workspace(db_session):
+    ws = await _make_workspace(db_session, {"ym_client_id": "111"})
+    await emit_attributed_conversion(db_session, ws.id, ConversionGoalEnum.ACTIVATION)
+    await emit_attributed_conversion(db_session, ws.id, ConversionGoalEnum.PAID_SUBSCRIPTION)
+    assert await _count_events(db_session, ws.id) == 2  # uniqueness is per (workspace, goal)
 
 
 async def test_upload_prefers_client_id_over_yclid(db_session, monkeypatch):
@@ -270,7 +320,7 @@ async def test_metrica_authorization_header(db_session, monkeypatch):
     assert _FakeClient.captured[0]["headers"]["Authorization"] == "OAuth token123"
 
 
-async def test_on_wallet_credited_emits_paid_conversion(db_session, monkeypatch):
+async def test_on_payment_credited_emits_paid_conversion(db_session, monkeypatch):
     monkeypatch.setattr(
         "src.taskiq.tasks.billing.revive_workspace_suspended_phones_task.kiq",
         AsyncMock(),
@@ -278,11 +328,11 @@ async def test_on_wallet_credited_emits_paid_conversion(db_session, monkeypatch)
     )
     ws = await _make_workspace(db_session, {"ym_client_id": "CID"})
     await db_session.commit()
-    await on_wallet_credited(ws.id)
+    await on_payment_credited(ws.id)
     assert await _count_events(db_session, ws.id) == 1
 
 
-async def test_on_wallet_credited_skips_organic_workspace(db_session, monkeypatch):
+async def test_on_payment_credited_skips_organic_workspace(db_session, monkeypatch):
     monkeypatch.setattr(
         "src.taskiq.tasks.billing.revive_workspace_suspended_phones_task.kiq",
         AsyncMock(),
@@ -290,11 +340,11 @@ async def test_on_wallet_credited_skips_organic_workspace(db_session, monkeypatc
     )
     ws = await _make_workspace(db_session, attribution=None)  # organic
     await db_session.commit()
-    await on_wallet_credited(ws.id)
+    await on_payment_credited(ws.id)
     assert await _count_events(db_session, ws.id) == 0  # nothing to attribute
 
 
-async def test_on_wallet_credited_non_fatal_if_emit_raises(db_session, monkeypatch, caplog):
+async def test_on_payment_credited_non_fatal_if_emit_raises(db_session, monkeypatch, caplog):
     monkeypatch.setattr(
         "src.taskiq.tasks.billing.revive_workspace_suspended_phones_task.kiq",
         AsyncMock(),
@@ -304,11 +354,11 @@ async def test_on_wallet_credited_non_fatal_if_emit_raises(db_session, monkeypat
     async def _boom(*args, **kwargs):
         raise RuntimeError("emit blew up")
 
-    monkeypatch.setattr("src.services.billing.emit_conversion", _boom)  # patch where billing imports it
+    monkeypatch.setattr("src.services.billing.emit_attributed_conversion", _boom)  # patch where billing imports it
     ws = await _make_workspace(db_session, {"ym_client_id": "CID"})
     await db_session.commit()
     with caplog.at_level("ERROR"):
-        await on_wallet_credited(ws.id)  # must not raise
+        await on_payment_credited(ws.id)  # must not raise
     assert any("paid conversion" in r.message for r in caplog.records)
 
 

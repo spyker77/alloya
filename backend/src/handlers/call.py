@@ -16,6 +16,7 @@ from src.ai.models import DEFAULT_AGENT_MODEL, ModelProviderEnum, serialize_unit
 from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.ai.tool_call_parsing import extract_realtime_tool_leak
 from src.enums.billing import CostCategoryEnum
+from src.enums.conversion import ConversionGoalEnum
 from src.enums.telephony import (
     CallStatusEnum,
     EndCallReasonEnum,
@@ -69,6 +70,7 @@ from src.schemas.live_events import (
 )
 from src.services.billing import calculate_call_billing, debit_balance
 from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, CallSessionService
+from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
 from src.services.live import LiveConnectionManager, publish_workspace_event
 from src.services.payment import PaymentService
@@ -842,6 +844,13 @@ class CallWebSocketHandler:
         async with db_context() as db:
             await db.merge(self.call)
             await db.commit()
+
+        try:
+            async with db_context() as db:
+                if await emit_attributed_conversion(db, self.call.workspace_id, ConversionGoalEnum.ACTIVATION):
+                    await db.commit()
+        except Exception:
+            logger.exception(f"Failed to emit activation conversion for workspace {self.call.workspace_id}")
 
         latency_summary = self.state.turn_latency.to_summary()
         if latency_summary.get("turn_count"):

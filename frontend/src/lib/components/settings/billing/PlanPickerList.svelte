@@ -8,7 +8,7 @@
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Check } from 'lucide-svelte';
-	import { cn, formatCost, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { cn, formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 
@@ -48,7 +48,7 @@
 	function priceLabel(plan: BillingPlanResponse): string {
 		// Yearly prices are shown as a monthly equivalent (÷12).
 		const minor = billingInterval === 'yearly' ? plan.yearly_price / 12 : plan.monthly_price;
-		return `${formatCost(minorToMajor(minor), plan.currency, 0)}${m.settings_permonth()}`;
+		return `${formatCostMajor(minorToMajor(minor), plan.currency, 0)}${m.settings_permonth()}`;
 	}
 </script>
 

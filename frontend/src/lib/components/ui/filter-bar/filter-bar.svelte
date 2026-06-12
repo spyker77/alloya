@@ -51,7 +51,7 @@
 				</div>
 			{/if}
 			{#if hasActiveFilters}
-				<Button variant="ghost" onclick={onClear}>{clearLabel ?? m.common_filter()}</Button>
+				<Button variant="ghost" onclick={onClear}>{clearLabel ?? m.common_clearfilters()}</Button>
 			{/if}
 		</div>
 	</CardContent>

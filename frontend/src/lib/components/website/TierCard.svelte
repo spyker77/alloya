@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
-	import { cn, formatCost, formatNumber } from '$lib/utils';
+	import { cn, formatCostMajor, formatNumber } from '$lib/utils';
 	import { CircleCheck } from 'lucide-svelte';
 	import type { Snippet } from 'svelte';
 	import type { PricingTierKey } from '$lib/data/pricing';
@@ -44,7 +44,7 @@
 	<p class="text-muted-foreground mt-1 text-sm">{msgs?.desc() ?? ''}</p>
 
 	<div class="mt-6">
-		<span class="text-foreground text-4xl font-extrabold tracking-tight">{formatCost(price, currency, 0)}</span>
+		<span class="text-foreground text-4xl font-extrabold tracking-tight">{formatCostMajor(price, currency, 0)}</span>
 		<span class="text-muted-foreground text-sm font-medium">{m.website_pricing_tier_per_month()}</span>
 	</div>
 
@@ -63,7 +63,7 @@
 		<li class="flex items-center gap-2">
 			<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
 			<span>
-				<strong class="text-foreground">{formatCost(overageRatePerMinute, currency)}</strong>
+				<strong class="text-foreground">{formatCostMajor(overageRatePerMinute, currency)}</strong>
 				{m.website_pricing_tier_overage()}
 			</span>
 		</li>

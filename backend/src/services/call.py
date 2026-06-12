@@ -1,10 +1,11 @@
 import logging
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, literal, null, or_, select, true, union
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -13,6 +14,7 @@ from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.telephony import (
     CallDirectionEnum,
+    CallSearchFieldEnum,
     CallSessionStatusEnum,
     CallStatusEnum,
     EndCallReasonEnum,
@@ -25,15 +27,32 @@ from src.infrastructure.db import get_db
 from src.infrastructure.twilio import get_twilio_client
 from src.models.assistant import Assistant
 from src.models.call import Call
+from src.models.message import Message
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
-from src.schemas.call import AssistantConfig, HangupResponse, QueueStatus, TeammateRef
+from src.schemas.call import AssistantConfig, CallMatch, HangupResponse, QueueStatus, TeammateRef
 from src.services.call_session import STALE_THRESHOLD_SECONDS, CallSessionService
 from src.services.phone_number import PhoneNumberService
 from src.utils.db_utils import paginate
 from src.utils.time_utils import current_business_time, utcnow
 
 logger = logging.getLogger(__name__)
+
+
+def _fold_yo(s: str) -> str:
+    return s.replace("ё", "е").replace("Ё", "Е")
+
+
+def _fold_yo_sql(col):
+    return func.replace(func.replace(col, "ё", "е"), "Ё", "Е")
+
+
+def _search_tsquery(search: str):
+    words = re.findall(r"\w+", _fold_yo(search))
+    if not words:
+        return func.to_tsquery("russian", "")
+    *head, last = words
+    return func.to_tsquery("russian", " & ".join([*head, f"{last}:*"]))
 
 
 @dataclass(frozen=True)
@@ -383,21 +402,109 @@ class CallService:
         assistant_id: UUID | None = None,
         sentiment: SentimentEnum | None = None,
     ) -> tuple[list[Call], int]:
-        conditions = [Call.workspace_id == workspace_id]
-        if search:
-            pattern = f"%{search}%"
-            conditions.append(or_(Call.called_number.ilike(pattern), Call.outgoing_number.ilike(pattern)))
+        filters = [Call.workspace_id == workspace_id]
         if status:
-            conditions.append(Call.status == status)
+            filters.append(Call.status == status)
         if direction:
-            conditions.append(Call.direction == direction)
+            filters.append(Call.direction == direction)
         if assistant_id:
-            conditions.append(Call.assistant_id == assistant_id)
+            filters.append(Call.assistant_id == assistant_id)
         if sentiment:
-            conditions.append(Call.sentiment == sentiment)
+            filters.append(Call.sentiment == sentiment)
 
-        query = select(Call).where(*conditions).order_by(Call.created_at.desc())
-        return await paginate(self.db, query, page=page, page_size=page_size)
+        if not search or not search.strip():
+            query = select(Call).where(*filters).order_by(Call.created_at.desc())
+            calls, total = await paginate(self.db, query, page=page, page_size=page_size)
+            for c in calls:
+                c.match = None
+            return calls, total
+
+        return await self._search_calls(filters, search.strip(), page, page_size)
+
+    async def _search_calls(
+        self,
+        filters: list,
+        search: str,
+        page: int,
+        page_size: int,
+    ) -> tuple[list[Call], int]:
+        ts_q = _search_tsquery(search)
+        like_pat = f"%{search}%"
+        phone_match = or_(Call.called_number.ilike(like_pat), Call.outgoing_number.ilike(like_pat))
+        assistant_match = Call.assistant_config["name"].astext.ilike(like_pat)
+        summary_match = Call.search_vector.op("@@")(ts_q)
+        msg_match = Message.search_vector.op("@@")(ts_q)
+
+        branches = [
+            select(Call.id.label("id")).where(*filters, summary_match),
+            select(Message.call_id.label("id")).join(Call, Call.id == Message.call_id).where(*filters, msg_match),
+            select(Call.id.label("id")).where(*filters, assistant_match),
+        ]
+        if re.fullmatch(r"[\d\s+()\-]+", search):
+            branches.append(select(Call.id.label("id")).where(*filters, phone_match))
+        cand = union(*branches).subquery("cand")
+
+        total = (await self.db.execute(select(func.count()).select_from(cand))).scalar() or 0
+        if total == 0:
+            return [], 0
+
+        summary_rank = func.ts_rank(Call.search_vector, ts_q)
+        msg_rank = func.ts_rank(Message.search_vector, ts_q)
+
+        transcript_rank = select(func.max(msg_rank)).where(Message.call_id == Call.id, msg_match).scalar_subquery()
+        rank = func.coalesce(summary_rank, 0.0) * 2.0 + func.coalesce(transcript_rank, 0.0)
+        page_cols = [Call.id.label("id"), rank.label("rank")]
+        page_order = [rank.desc(), Call.created_at.desc(), Call.id]
+        paged = (
+            select(*page_cols)
+            .join(cand, cand.c.id == Call.id)
+            .order_by(*page_order)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+            .subquery("paged")
+        )
+
+        best_msg = (
+            select(Message.content.label("t_content"), Message.audio_offset_ms.label("t_offset"))
+            .where(Message.call_id == Call.id, msg_match)
+            .order_by(msg_rank.desc(), Message.sequence.asc())
+            .limit(1)
+            .lateral("best_msg")
+        )
+        hl = "StartSel=<em>, StopSel=</em>, MaxFragments=1, MaxWords=14, MinWords=5, ShortWord=0"
+        summary_text = func.coalesce(Call.summary, "").concat(" ").concat(func.coalesce(Call.outcome_summary, ""))
+        summary_snippet = func.ts_headline("russian", _fold_yo_sql(summary_text), ts_q, hl)
+        transcript_snippet = func.ts_headline("russian", _fold_yo_sql(best_msg.c.t_content), ts_q, hl)
+        transcript_matched = best_msg.c.t_content.is_not(None)
+        is_transcript = and_(~phone_match, ~summary_match, transcript_matched)
+        match_field = case(
+            (phone_match, literal(CallSearchFieldEnum.PHONE.value)),
+            (summary_match, literal(CallSearchFieldEnum.SUMMARY.value)),
+            (is_transcript, literal(CallSearchFieldEnum.TRANSCRIPT.value)),
+            else_=literal(CallSearchFieldEnum.ASSISTANT.value),
+        )
+        match_snippet = case(
+            (phone_match, null()),
+            (summary_match, summary_snippet),
+            (is_transcript, transcript_snippet),
+            else_=null(),
+        )
+        match_offset = case((is_transcript, best_msg.c.t_offset), else_=null())
+
+        final_order = [paged.c.rank.desc(), Call.created_at.desc(), Call.id]
+        final = (
+            select(Call, match_field.label("m_field"), match_snippet.label("m_snippet"), match_offset.label("m_offset"))
+            .join(paged, paged.c.id == Call.id)
+            .outerjoin(best_msg, true())
+            .order_by(*final_order)
+        )
+        rows = (await self.db.execute(final)).all()
+
+        calls: list[Call] = []
+        for call, m_field, m_snippet, m_offset in rows:
+            call.match = CallMatch(field=m_field, snippet=m_snippet, audio_offset_ms=m_offset)
+            calls.append(call)
+        return calls, total
 
     async def list_calls_for_assistant(
         self,

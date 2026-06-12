@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { cn, formatCost } from '$lib/utils';
+	import { cn, formatCostMajor } from '$lib/utils';
 	import Slider from '$lib/components/ui/slider/slider.svelte';
 	import { countUp } from './count-up.svelte';
 	import {
@@ -24,7 +24,7 @@
 	const qualifiedKey = $derived(qualifiedTierKey(monthlyInflow));
 	const inflowAnim = countUp(() => monthlyInflow);
 	const tierAnim = PARTNER_TIERS.map((tier) => countUp(() => monthlyInflow * tier.share));
-	const fmtRub = $derived((v: number) => formatCost(v, 'RUB', 0));
+	const fmtRub = $derived((v: number) => formatCostMajor(v, 'RUB', 0));
 </script>
 
 <div class="glass shadow-soft-lg mx-auto max-w-3xl rounded-3xl p-8 sm:p-12">

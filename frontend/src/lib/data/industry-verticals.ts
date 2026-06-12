@@ -55,7 +55,7 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 			}
 		],
 		lossCalc: {
-			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
+			missedPerMonth: { min: 20, max: 400, step: 10, default: 70 },
 			avgCheck: { min: 1000, max: 10000, step: 250, default: 2500 },
 			bookingShare: 0.55
 		}
@@ -84,8 +84,8 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 			}
 		],
 		lossCalc: {
-			missedPerWeek: { min: 5, max: 100, step: 5, default: 20 },
-			avgCheck: { min: 1500, max: 15000, step: 500, default: 3500 },
+			missedPerMonth: { min: 20, max: 400, step: 10, default: 90 },
+			avgCheck: { min: 1500, max: 50000, step: 1000, default: 4000 },
 			bookingShare: 0.6
 		}
 	},
@@ -113,9 +113,9 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 			}
 		],
 		lossCalc: {
-			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
-			avgCheck: { min: 5000, max: 150000, step: 2500, default: 30000 },
-			bookingShare: 0.4
+			missedPerMonth: { min: 20, max: 400, step: 10, default: 70 },
+			avgCheck: { min: 20000, max: 500000, step: 10000, default: 80000 },
+			bookingShare: 0.12
 		}
 	},
 	{
@@ -142,7 +142,7 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 			}
 		],
 		lossCalc: {
-			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
+			missedPerMonth: { min: 20, max: 400, step: 10, default: 70 },
 			avgCheck: { min: 1500, max: 30000, step: 500, default: 6000 },
 			bookingShare: 0.55
 		}
@@ -171,7 +171,7 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 			}
 		],
 		lossCalc: {
-			missedPerWeek: { min: 5, max: 100, step: 5, default: 20 },
+			missedPerMonth: { min: 20, max: 400, step: 10, default: 90 },
 			avgCheck: { min: 2000, max: 40000, step: 1000, default: 8000 },
 			bookingShare: 0.5
 		}
@@ -200,7 +200,7 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 			}
 		],
 		lossCalc: {
-			missedPerWeek: { min: 5, max: 100, step: 5, default: 25 },
+			missedPerMonth: { min: 20, max: 400, step: 10, default: 110 },
 			avgCheck: { min: 1000, max: 15000, step: 250, default: 3000 },
 			bookingShare: 0.45
 		}
@@ -229,7 +229,7 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 			}
 		],
 		lossCalc: {
-			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
+			missedPerMonth: { min: 20, max: 400, step: 10, default: 70 },
 			avgCheck: { min: 3000, max: 100000, step: 1000, default: 25000 },
 			bookingShare: 0.5
 		}
@@ -258,9 +258,9 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 			}
 		],
 		lossCalc: {
-			missedPerWeek: { min: 5, max: 100, step: 5, default: 15 },
-			avgCheck: { min: 10000, max: 300000, step: 5000, default: 50000 },
-			bookingShare: 0.35
+			missedPerMonth: { min: 20, max: 400, step: 10, default: 70 },
+			avgCheck: { min: 10000, max: 600000, step: 10000, default: 100000 },
+			bookingShare: 0.1
 		}
 	},
 	{
@@ -287,7 +287,7 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 			}
 		],
 		lossCalc: {
-			missedPerWeek: { min: 5, max: 100, step: 5, default: 20 },
+			missedPerMonth: { min: 20, max: 400, step: 10, default: 90 },
 			avgCheck: { min: 1000, max: 20000, step: 250, default: 4000 },
 			bookingShare: 0.5
 		}

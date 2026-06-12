@@ -26,7 +26,7 @@ from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Payment
 from src.models.workspace import Workspace
 from src.schemas.billing import ChangePlanResponse, CheckoutResponse, InvoiceResponse, SubscriptionResponse
 from src.schemas.workspace import LegalEntityProfileResponse
-from src.services.billing import on_wallet_credited
+from src.services.billing import on_payment_credited
 from src.services.invoice import InvoiceService
 from src.services.workspace import get_workspace_owner_email
 from src.utils.billing_dates import generate_order_ref, next_billing_date, prorate_amount
@@ -703,7 +703,7 @@ class PaymentService:
             payment.subscription_id = sub_row.id
             await self.db.commit()
 
-            await on_wallet_credited(workspace_id)
+            await on_payment_credited(workspace_id, amount)
             logger.info(f"Auto-reload charged {amount} kopecks for workspace {workspace_id}")
             return True
 
@@ -961,9 +961,6 @@ class PaymentService:
         )
 
         await self.db.commit()
-
-        if net_credit > 0:
-            await on_wallet_credited(workspace_id)
 
         return ChangePlanResponse(
             subscription=SubscriptionResponse.model_validate(subscription),
@@ -1290,7 +1287,7 @@ class PaymentService:
 
         await self.db.commit()
         if credited:
-            await on_wallet_credited(payment.workspace_id)
+            await on_payment_credited(payment.workspace_id, payment.amount)
         logger.info(f"Payment {payment.id} succeeded for workspace {payment.workspace_id}")
 
     async def _handle_payment_failed(self, event: WebhookEvent) -> None:

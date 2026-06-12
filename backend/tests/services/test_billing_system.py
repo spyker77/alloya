@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from src.enums.billing import (
@@ -14,9 +14,12 @@ from src.enums.billing import (
     SubscriptionStatusEnum,
 )
 from src.enums.common import CurrencyEnum
+from src.enums.conversion import ConversionGoalEnum
 from src.enums.notification import NotificationEventEnum
 from src.infrastructure.payments.base import ChargeResult, CheckoutResult, WebhookEvent
 from src.models.billing import Invoice, Payment, PaymentMethod, Subscription
+from src.models.conversion_event import ConversionEvent
+from src.models.workspace import Workspace
 from src.services.billing import can_workspace_make_calls
 from src.services.invoice import InvoiceService
 from src.services.payment import PaymentService
@@ -280,6 +283,47 @@ async def test_yearly_to_monthly_credits_remaining(
 
     assert result.amount_charged == 0  # downgrade -- no charge
     assert result.credit_applied > 500_000  # large credit
+
+
+async def test_downgrade_does_not_emit_paid_conversion(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+    create_payment_method,
+):
+    workspace = await db_session.get(Workspace, test_user.workspace_id)
+    workspace.attribution = {"ym_client_id": "111"}
+    await db_session.flush()
+
+    plan = await create_billing_plan(slug="downgrade-noconv", monthly_price=100_000, yearly_price=1_000_000)
+    now = utcnow()
+    await create_subscription(
+        plan=plan,
+        billing_interval=BillingIntervalEnum.YEARLY,
+        current_period_start=now - timedelta(days=30),
+        current_period_end=now + timedelta(days=335),
+    )
+    await create_payment_method()
+
+    result = await PaymentService(db_session).change_plan(
+        workspace_id=test_user.workspace_id,
+        new_plan_id=plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+    )
+    assert result.credit_applied > 0
+
+    paid_conversions = (
+        await db_session.execute(
+            select(func.count())
+            .select_from(ConversionEvent)
+            .where(
+                ConversionEvent.workspace_id == test_user.workspace_id,
+                ConversionEvent.goal == ConversionGoalEnum.PAID_SUBSCRIPTION,
+            )
+        )
+    ).scalar()
+    assert paid_conversions == 0
 
 
 async def test_same_interval_uses_original_proration(

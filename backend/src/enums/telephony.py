@@ -115,3 +115,10 @@ class CallOutcomeEnum(StrEnum):
     UNRESOLVED = "unresolved"  # couldn't complete (not interested, unable to help, etc.)
     NO_CONNECTION = "no_connection"  # no answer, busy, voicemail, invalid number
     ERROR = "error"  # technical failure / timeout
+
+
+class CallSearchFieldEnum(StrEnum):
+    PHONE = "phone"
+    ASSISTANT = "assistant"
+    SUMMARY = "summary"
+    TRANSCRIPT = "transcript"

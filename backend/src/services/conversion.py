@@ -48,6 +48,22 @@ async def emit_conversion(
         return
 
 
+async def emit_attributed_conversion(
+    db: AsyncSession,
+    workspace_id: UUID,
+    goal: ConversionGoalEnum,
+    price_minor: int | None = None,
+    currency: str | None = None,
+) -> bool:
+    workspace = await db.get(Workspace, workspace_id)
+    if workspace is None or not workspace.attribution:
+        return False
+    if price_minor is not None and currency is None:
+        currency = workspace.billing_currency.value
+    await emit_conversion(db, workspace_id, goal, utcnow(), price_minor=price_minor, currency=currency)
+    return True
+
+
 def _match_key(attribution: dict | None) -> tuple[str, str] | None:
     if not attribution:
         return None

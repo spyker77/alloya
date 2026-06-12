@@ -63,7 +63,6 @@
 		type YandexAmpluaType
 	} from '$lib/data/voice-amplua';
 	import {
-		formatCost,
 		formatCostMinor,
 		formatDate,
 		formatDateISO,
@@ -758,13 +757,13 @@
 								<div>
 									<div class="text-muted-foreground text-sm">{m.dashboard_totalcost()}</div>
 									<div class="text-2xl font-bold">
-										{formatCost(analyticsSummary.total_cost, analyticsSummary.currency)}
+										{formatCostMinor(analyticsSummary.total_cost, analyticsSummary.currency)}
 									</div>
 								</div>
 								<div>
 									<div class="text-muted-foreground text-sm">{m.assistants_analytics_avgcostpercall()}</div>
 									<div class="text-2xl font-bold">
-										{formatCost(analyticsSummary.avg_cost, analyticsSummary.currency)}
+										{formatCostMinor(analyticsSummary.avg_cost, analyticsSummary.currency)}
 									</div>
 								</div>
 							</div>

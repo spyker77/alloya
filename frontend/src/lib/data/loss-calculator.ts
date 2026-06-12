@@ -6,13 +6,12 @@ export interface SliderRange {
 }
 
 export interface VerticalLossConfig {
-	missedPerWeek: SliderRange;
+	missedPerMonth: SliderRange;
 	avgCheck: SliderRange; // ₽
 	bookingShare: number; // 0..1
 }
 
 export const LOSS = {
-	WEEKS_PER_MONTH: 4.33,
 	ANCHOR_PRICE: 9_900, // cheapest plan (Росток), monthly — the payback anchor
 	BAND_LOW: 0.7 // conservative multiplier on bookingShare for the low end of the range
 } as const;
@@ -22,8 +21,8 @@ export interface MonthlyLoss {
 	high: number;
 }
 
-export function computeMonthlyLoss(missedPerWeek: number, avgCheck: number, bookingShare: number): MonthlyLoss {
-	const recoverable = missedPerWeek * LOSS.WEEKS_PER_MONTH * bookingShare;
+export function computeMonthlyLoss(missedPerMonth: number, avgCheck: number, bookingShare: number): MonthlyLoss {
+	const recoverable = missedPerMonth * bookingShare;
 	return {
 		low: Math.round(recoverable * LOSS.BAND_LOW * avgCheck),
 		high: Math.round(recoverable * avgCheck)

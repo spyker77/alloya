@@ -7,7 +7,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { SortableTableHead, Table, TableBody, TableCell, TableHeader, TableRow } from '$lib/components/ui/table';
 	import { CreditCard } from 'lucide-svelte';
-	import { formatCost, formatDate, minorToMajor, toggleSort, type SortDirection } from '$lib/utils';
+	import { formatCostMajor, formatDate, minorToMajor, toggleSort, type SortDirection } from '$lib/utils';
 	import { getStatusBadgeVariant } from '$lib/constants';
 	import { paymentStatusLabel } from '$lib/i18n/lookups-dashboard';
 
@@ -83,7 +83,7 @@
 							<div class="flex items-start justify-between gap-3">
 								<div class="min-w-0 flex-1">
 									<p class="font-medium">
-										{formatCost(minorToMajor(payment.amount), payment.currency, 0)}
+										{formatCostMajor(minorToMajor(payment.amount), payment.currency, 0)}
 									</p>
 									<p class="text-muted-foreground mt-1 text-xs">
 										{formatDate(rowTimestamp(payment))}
@@ -142,7 +142,7 @@
 							<TableRow>
 								<TableCell>{formatDate(rowTimestamp(payment))}</TableCell>
 								<TableCell class="font-medium">
-									{formatCost(minorToMajor(payment.amount), payment.currency, 0)}
+									{formatCostMajor(minorToMajor(payment.amount), payment.currency, 0)}
 								</TableCell>
 								<TableCell>
 									<Badge variant={getStatusBadgeVariant(payment.status)}>

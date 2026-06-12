@@ -15,10 +15,8 @@ from src.models.billing import Subscription
 from src.models.call import Call
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
-from src.models.workspace import Workspace
-from src.services.conversion import emit_conversion
+from src.services.conversion import emit_attributed_conversion
 from src.services.numbers import InsufficientBalanceError
-from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -128,21 +126,24 @@ async def debit_balance(
         raise InsufficientBalanceError(required_minor=amount_minor, available_minor=available)
 
 
-async def on_wallet_credited(workspace_id: UUID) -> None:
+async def on_payment_credited(workspace_id: UUID, amount_minor: int | None = None) -> None:
     from src.taskiq.tasks.billing import revive_workspace_suspended_phones_task  # avoid import cycle
 
     await revive_workspace_suspended_phones_task.kiq(str(workspace_id))
-    await _emit_paid_conversion(workspace_id)
+    await _emit_paid_conversion(workspace_id, amount_minor)
 
 
-async def _emit_paid_conversion(workspace_id: UUID) -> None:
+async def _emit_paid_conversion(workspace_id: UUID, amount_minor: int | None) -> None:
     try:
         async with db_context() as db:
-            workspace = await db.get(Workspace, workspace_id)
-            if workspace is None or not workspace.attribution:
-                return  # no attribution = organic, nothing to attribute
-            await emit_conversion(db, workspace_id, ConversionGoalEnum.PAID_SUBSCRIPTION, utcnow())
-            await db.commit()
+            emitted = await emit_attributed_conversion(
+                db,
+                workspace_id,
+                ConversionGoalEnum.PAID_SUBSCRIPTION,
+                price_minor=amount_minor,
+            )
+            if emitted:
+                await db.commit()
     except Exception:
         logger.exception(f"Failed to emit paid conversion for workspace {workspace_id}")
 

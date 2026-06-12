@@ -1125,3 +1125,19 @@ async def test_test_call_queue_failure_returns_error(test_client, auth_headers, 
         )
 
         assert response.status_code == 500
+
+
+async def test_list_calls_search_returns_match_over_http(test_client, auth_headers, create_call, db_session):
+    await create_call(summary="Клиент запросил возврат предоплаты")
+    await create_call(summary="Другая тема")
+    await db_session.commit()
+
+    response = await test_client.get("/calls?search=возврат", headers=auth_headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 1
+    match = body["items"][0]["match"]
+    assert match["field"] == "summary"
+    assert "<em>" in match["snippet"]
+    browse = (await test_client.get("/calls", headers=auth_headers)).json()
+    assert all(item["match"] is None for item in browse["items"])

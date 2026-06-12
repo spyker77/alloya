@@ -2,7 +2,7 @@
 	import * as m from '$lib/i18n/messages-website';
 	import { getLocale } from '$lib/i18n/runtime';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
-	import { formatCost } from '$lib/utils';
+	import { formatCostMajor } from '$lib/utils';
 	import { PRICING_TIERS, SLIDER, computeMonthlyMinutes, findBestTier, computeEmployeeCost } from '$lib/data/pricing';
 	import Slider from '$lib/components/ui/slider/slider.svelte';
 	import Section from './Section.svelte';
@@ -29,7 +29,7 @@
 	const empCost = countUp(() => employeeCost);
 	const sav = countUp(() => savings);
 
-	const fmtRub = $derived((v: number) => formatCost(v, 'RUB', 0));
+	const fmtRub = $derived((v: number) => formatCostMajor(v, 'RUB', 0));
 </script>
 
 <Section>

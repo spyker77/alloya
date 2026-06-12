@@ -46,8 +46,8 @@
 		'billing',
 		'partner',
 		'phoneNumbers',
-		'apikeys',
 		'mcpServers',
+		'apikeys',
 		'compliance'
 	];
 
@@ -147,8 +147,8 @@
 			{ id: 'billing', label: m.settings_billing(), icon: CreditCard, hidden: !isAdmin },
 			{ id: 'partner', label: m.settings_partner(), icon: Handshake, hidden: !isAdmin },
 			{ id: 'phoneNumbers', label: m.settings_phonenumbers(), icon: Phone, hidden: !isAdmin },
-			{ id: 'apikeys', label: m.settings_apikeys(), icon: KeyRound, hidden: !isAdmin },
 			{ id: 'mcpServers', label: m.settings_mcpservers(), icon: Server, hidden: !isAdmin },
+			{ id: 'apikeys', label: m.settings_apikeys(), icon: KeyRound, hidden: !isAdmin },
 			{ id: 'compliance', label: m.settings_compliance(), icon: ShieldCheck, hidden: !isAdmin }
 		]}
 		{activeTab}

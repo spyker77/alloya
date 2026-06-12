@@ -5,7 +5,7 @@
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { voiceLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getAssistantsAnalytics, listAssistants } from '$lib/api/generated';
 	import type {
@@ -24,12 +24,12 @@
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { Pagination } from '$lib/components/ui/pagination';
 	import { Alert } from '$lib/components/ui/alert';
-	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
+	import { StatCard } from '$lib/components/ui/stat-card';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FilterBar } from '$lib/components/ui/filter-bar';
 	import {
-		formatCost,
 		formatCostMinor,
 		formatDate,
 		getErrorMessage,
@@ -72,7 +72,6 @@
 			needs_attention: keep(lb.needs_attention)
 		};
 	});
-	let leaderboardLoading = $state(false);
 	let assistantsAnalytics = $state<AnalyticsAssistantsResponse | null>(null);
 	$effect.pre(() => {
 		assistants = data.assistants;
@@ -98,9 +97,11 @@
 	let currentPage = $state(1);
 	let pageSize = $state(20);
 	let totalAssistants = $state(0);
+	let hasAssistants = $state(false);
 	$effect.pre(() => {
 		currentPage = data.currentPage;
 		totalAssistants = data.totalAssistants;
+		if (data.totalAssistants > 0) hasAssistants = true;
 	});
 
 	// Filter state — initialized from URL params
@@ -181,7 +182,8 @@
 			abortController = new AbortController();
 			const signal = abortController.signal;
 
-			await goto(updateUrl(currentPage), { replaceState: true, noScroll: true });
+			// Shallow URL sync — avoid re-running the page load (which refetches everything and flashes the page).
+			replaceState(updateUrl(currentPage), {});
 
 			const [response, analytics] = await Promise.all([
 				listAssistants({
@@ -288,110 +290,102 @@
 		</a>
 	{/snippet}
 
-	{#if !listFetch.isLoading && assistants.length > 0}
+	{#if hasAssistants}
 		<!-- Performance Stats -->
-		{#if leaderboardLoading}
-			<div class="grid gap-4 md:grid-cols-5">
-				{#each Array.from({ length: 5 }) as _, i (i)}
-					<StatCardSkeleton />
-				{/each}
-			</div>
-		{:else}
-			<div class="grid gap-4 md:grid-cols-5">
-				<!-- Top Performer -->
-				<StatCard title={m.assistants_leaderboard_topperformer()} icon={Trophy}>
-					{#snippet value()}
-						{#if leaderboard?.top_performer}
-							{leaderboard.top_performer.formatted_value}
-						{:else}
-							-
-						{/if}
-					{/snippet}
-					{#snippet subtitle()}
-						{#if leaderboard?.top_performer}
-							{@render leaderboardLink(leaderboard.top_performer)}
-						{:else}
-							<p class="text-muted-foreground text-xs">{m.assistants_leaderboard_nodata()}</p>
-						{/if}
-					{/snippet}
-				</StatCard>
+		<div class="grid gap-4 md:grid-cols-5">
+			<!-- Top Performer -->
+			<StatCard title={m.assistants_leaderboard_topperformer()} icon={Trophy}>
+				{#snippet value()}
+					{#if leaderboard?.top_performer}
+						{leaderboard.top_performer.formatted_value}
+					{:else}
+						-
+					{/if}
+				{/snippet}
+				{#snippet subtitle()}
+					{#if leaderboard?.top_performer}
+						{@render leaderboardLink(leaderboard.top_performer)}
+					{:else}
+						<p class="text-muted-foreground text-xs">{m.assistants_leaderboard_nodata()}</p>
+					{/if}
+				{/snippet}
+			</StatCard>
 
-				<!-- Fastest Resolver -->
-				<StatCard title={m.assistants_leaderboard_fastestresolver()} icon={Clock}>
-					{#snippet value()}
-						{#if leaderboard?.fastest_resolver}
-							{leaderboard.fastest_resolver.formatted_value}
-						{:else}
-							-
-						{/if}
-					{/snippet}
-					{#snippet subtitle()}
-						{#if leaderboard?.fastest_resolver}
-							{@render leaderboardLink(leaderboard.fastest_resolver)}
-						{:else}
-							<p class="text-muted-foreground text-xs">{m.assistants_leaderboard_nodata()}</p>
-						{/if}
-					{/snippet}
-				</StatCard>
+			<!-- Fastest Resolver -->
+			<StatCard title={m.assistants_leaderboard_fastestresolver()} icon={Clock}>
+				{#snippet value()}
+					{#if leaderboard?.fastest_resolver}
+						{leaderboard.fastest_resolver.formatted_value}
+					{:else}
+						-
+					{/if}
+				{/snippet}
+				{#snippet subtitle()}
+					{#if leaderboard?.fastest_resolver}
+						{@render leaderboardLink(leaderboard.fastest_resolver)}
+					{:else}
+						<p class="text-muted-foreground text-xs">{m.assistants_leaderboard_nodata()}</p>
+					{/if}
+				{/snippet}
+			</StatCard>
 
-				<!-- Most Cost-Effective -->
-				<StatCard title={m.assistants_leaderboard_mostcosteffective()} icon={CreditCard}>
-					{#snippet value()}
-						{#if leaderboard?.most_cost_effective}
-							{leaderboard.most_cost_effective.formatted_value}
-						{:else}
-							-
-						{/if}
-					{/snippet}
-					{#snippet subtitle()}
-						{#if leaderboard?.most_cost_effective}
-							{@render leaderboardLink(leaderboard.most_cost_effective)}
-						{:else}
-							<p class="text-muted-foreground text-xs">{m.assistants_leaderboard_nodata()}</p>
-						{/if}
-					{/snippet}
-				</StatCard>
+			<!-- Most Cost-Effective -->
+			<StatCard title={m.assistants_leaderboard_mostcosteffective()} icon={CreditCard}>
+				{#snippet value()}
+					{#if leaderboard?.most_cost_effective}
+						{leaderboard.most_cost_effective.formatted_value}
+					{:else}
+						-
+					{/if}
+				{/snippet}
+				{#snippet subtitle()}
+					{#if leaderboard?.most_cost_effective}
+						{@render leaderboardLink(leaderboard.most_cost_effective)}
+					{:else}
+						<p class="text-muted-foreground text-xs">{m.assistants_leaderboard_nodata()}</p>
+					{/if}
+				{/snippet}
+			</StatCard>
 
-				<!-- Most Active -->
-				<StatCard title={m.assistants_leaderboard_busiest()} icon={Activity}>
-					{#snippet value()}
-						{#if leaderboard?.busiest}
-							{leaderboard.busiest.formatted_value}
-						{:else}
-							-
-						{/if}
-					{/snippet}
-					{#snippet subtitle()}
-						{#if leaderboard?.busiest}
-							{@render leaderboardLink(leaderboard.busiest)}
-						{:else}
-							<p class="text-muted-foreground text-xs">{m.assistants_leaderboard_nodata()}</p>
-						{/if}
-					{/snippet}
-				</StatCard>
+			<!-- Most Active -->
+			<StatCard title={m.assistants_leaderboard_busiest()} icon={Activity}>
+				{#snippet value()}
+					{#if leaderboard?.busiest}
+						{leaderboard.busiest.formatted_value}
+					{:else}
+						-
+					{/if}
+				{/snippet}
+				{#snippet subtitle()}
+					{#if leaderboard?.busiest}
+						{@render leaderboardLink(leaderboard.busiest)}
+					{:else}
+						<p class="text-muted-foreground text-xs">{m.assistants_leaderboard_nodata()}</p>
+					{/if}
+				{/snippet}
+			</StatCard>
 
-				<!-- Needs Attention -->
-				<StatCard title={m.assistants_leaderboard_needsattention()} icon={TriangleAlert}>
-					{#snippet value()}
-						{#if leaderboard?.needs_attention}
-							{leaderboard.needs_attention.formatted_value}
-						{:else}
-							&#10003;
-						{/if}
-					{/snippet}
-					{#snippet subtitle()}
-						{#if leaderboard?.needs_attention}
-							{@render leaderboardLink(leaderboard.needs_attention)}
-						{:else}
-							<p class="text-muted-foreground text-xs">{m.common_all()}</p>
-						{/if}
-					{/snippet}
-				</StatCard>
-			</div>
-		{/if}
+			<!-- Needs Attention -->
+			<StatCard title={m.assistants_leaderboard_needsattention()} icon={TriangleAlert}>
+				{#snippet value()}
+					{#if leaderboard?.needs_attention}
+						{leaderboard.needs_attention.formatted_value}
+					{:else}
+						&#10003;
+					{/if}
+				{/snippet}
+				{#snippet subtitle()}
+					{#if leaderboard?.needs_attention}
+						{@render leaderboardLink(leaderboard.needs_attention)}
+					{:else}
+						<p class="text-muted-foreground text-xs">{m.common_all()}</p>
+					{/if}
+				{/snippet}
+			</StatCard>
+		</div>
 	{/if}
 
-	{#if !listFetch.isLoading || hasActiveFilters}
+	{#if hasAssistants}
 		<!-- Filters -->
 		<FilterBar
 			bind:searchValue={searchQuery}
@@ -418,40 +412,7 @@
 		</FilterBar>
 	{/if}
 
-	{#if listFetch.isLoading}
-		<!-- Skeleton Loading State -->
-		<div class="grid gap-4 md:grid-cols-3">
-			{#each Array.from({ length: 3 }) as _, i (i)}
-				<Card>
-					<CardContent class="pt-6">
-						<div class="skeleton-shimmer mb-1 h-8 w-16 rounded-sm"></div>
-						<div class="skeleton-shimmer h-4 w-24 rounded-sm"></div>
-					</CardContent>
-				</Card>
-			{/each}
-		</div>
-		<Card>
-			<CardContent class="p-6">
-				<div class="skeleton-shimmer mb-4 h-10 w-full rounded-sm"></div>
-			</CardContent>
-		</Card>
-		<Card>
-			<div class="p-6">
-				<div class="space-y-4">
-					{#each Array.from({ length: 5 }) as _, i (i)}
-						<div class="bg-muted/30 flex items-center justify-between rounded-xl p-4">
-							<div class="flex items-center gap-4">
-								<div class="skeleton-shimmer h-5 w-32 rounded-sm"></div>
-								<div class="skeleton-shimmer h-5 w-16 rounded-full"></div>
-								<div class="skeleton-shimmer h-5 w-12 rounded-full"></div>
-							</div>
-							<div class="skeleton-shimmer h-8 w-16 rounded-sm"></div>
-						</div>
-					{/each}
-				</div>
-			</div>
-		</Card>
-	{:else if assistants.length === 0}
+	{#if !hasAssistants}
 		<EmptyState icon={User} title={m.assistants_noassistants()} description={m.assistants_noassistantsdescription()}>
 			<!-- Feature highlights -->
 			<div class="mx-auto mt-6 grid max-w-sm gap-3 text-left">
@@ -486,151 +447,164 @@
 			<!-- Header always shows "{m.assistants_newassistant()}" — the empty
 			     state intentionally omits a duplicate CTA. -->
 		</EmptyState>
-	{:else if sortedAssistants.length === 0}
-		<NoResults onClear={clearFilters} />
 	{:else}
-		<!-- Mobile card view -->
-		<div class="md:hidden">
-			<MobileSortSelector
-				options={[
-					{ column: 'created', direction: 'desc', label: `${m.assistants_table_created()} \u2193` },
-					{ column: 'created', direction: 'asc', label: `${m.assistants_table_created()} \u2191` },
-					{ column: 'name', direction: 'asc', label: `${m.assistants_table_name()} \u2191` },
-					{ column: 'name', direction: 'desc', label: `${m.assistants_table_name()} \u2193` },
-					{ column: 'calls', direction: 'desc', label: `${m.assistants_table_calls()} \u2193` },
-					{ column: 'calls', direction: 'asc', label: `${m.assistants_table_calls()} \u2191` },
-					{ column: 'cost', direction: 'desc', label: `${m.assistants_table_cost()} \u2193` },
-					{ column: 'cost', direction: 'asc', label: `${m.assistants_table_cost()} \u2191` },
-					{ column: 'voice', direction: 'asc', label: `${m.assistants_table_voice()} \u2191` },
-					{ column: 'voice', direction: 'desc', label: `${m.assistants_table_voice()} \u2193` }
-				]}
-				{sortColumn}
-				{sortDirection}
-				onSortChange={(col, dir) => {
-					sortColumn = col as SortColumn;
-					sortDirection = dir;
-				}}
-			/>
-			<div class="grid gap-3">
-				{#each sortedAssistants as assistant (assistant.id)}
-					<a href="/dashboard/assistants/{assistant.id}" class="block">
-						<Card class="hover:bg-muted/50 transition-colors">
-							<CardContent class="p-4">
-								<div class="flex items-start justify-between gap-3">
-									<Avatar id={assistant.id} name={assistant.name} avatarUrl={assistant.avatar_url} size="md" />
-									<div class="min-w-0 flex-1">
-										<p class="truncate font-medium">{assistant.name}</p>
-										{#if assistant.description}
-											<p class="text-muted-foreground mt-1 line-clamp-2 text-sm">{assistant.description}</p>
-										{/if}
-										<div class="mt-3 flex flex-wrap items-center gap-2">
-											<Badge variant="secondary">{voiceLabel(assistant.voice)}</Badge>
-											{#if getStats(assistant.id)}
-												{@const stats = getStats(assistant.id)!}
-												<span class="text-muted-foreground text-xs">
-													{m.common_calls_count({ count: stats.total_calls })}
-													· {formatCostMinor(stats.total_cost, stats.currency)}
-												</span>
-											{/if}
-										</div>
-										<p class="text-muted-foreground mt-2 text-xs">
-											{formatDate(assistant.created_at)}
-										</p>
-									</div>
-								</div>
-							</CardContent>
-						</Card>
-					</a>
-				{/each}
+		<div class="relative">
+			{#if listFetch.isLoading}
+				<div class="bg-background/40 absolute inset-0 z-10 flex items-start justify-center rounded-lg pt-12">
+					<Spinner />
+				</div>
+			{/if}
+			<div class={listFetch.isLoading ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
+				{#if sortedAssistants.length === 0}
+					<NoResults onClear={clearFilters} />
+				{:else}
+					<!-- Mobile card view -->
+					<div class="md:hidden">
+						<MobileSortSelector
+							options={[
+								{ column: 'created', direction: 'desc', label: `${m.assistants_table_created()} \u2193` },
+								{ column: 'created', direction: 'asc', label: `${m.assistants_table_created()} \u2191` },
+								{ column: 'name', direction: 'asc', label: `${m.assistants_table_name()} \u2191` },
+								{ column: 'name', direction: 'desc', label: `${m.assistants_table_name()} \u2193` },
+								{ column: 'calls', direction: 'desc', label: `${m.assistants_table_calls()} \u2193` },
+								{ column: 'calls', direction: 'asc', label: `${m.assistants_table_calls()} \u2191` },
+								{ column: 'cost', direction: 'desc', label: `${m.assistants_table_cost()} \u2193` },
+								{ column: 'cost', direction: 'asc', label: `${m.assistants_table_cost()} \u2191` },
+								{ column: 'voice', direction: 'asc', label: `${m.assistants_table_voice()} \u2191` },
+								{ column: 'voice', direction: 'desc', label: `${m.assistants_table_voice()} \u2193` }
+							]}
+							{sortColumn}
+							{sortDirection}
+							onSortChange={(col, dir) => {
+								sortColumn = col as SortColumn;
+								sortDirection = dir;
+							}}
+						/>
+						<div class="grid gap-3">
+							{#each sortedAssistants as assistant (assistant.id)}
+								<a href="/dashboard/assistants/{assistant.id}" class="block">
+									<Card class="hover:bg-muted/50 transition-colors">
+										<CardContent class="p-4">
+											<div class="flex items-start justify-between gap-3">
+												<Avatar id={assistant.id} name={assistant.name} avatarUrl={assistant.avatar_url} size="md" />
+												<div class="min-w-0 flex-1">
+													<p class="truncate font-medium">{assistant.name}</p>
+													{#if assistant.description}
+														<p class="text-muted-foreground mt-1 line-clamp-2 text-sm">{assistant.description}</p>
+													{/if}
+													<div class="mt-3 flex flex-wrap items-center gap-2">
+														<Badge variant="secondary">{voiceLabel(assistant.voice)}</Badge>
+														{#if getStats(assistant.id)}
+															{@const stats = getStats(assistant.id)!}
+															<span class="text-muted-foreground text-xs">
+																{m.common_calls_count({ count: stats.total_calls })}
+																· {formatCostMinor(stats.total_cost, stats.currency)}
+															</span>
+														{/if}
+													</div>
+													<p class="text-muted-foreground mt-2 text-xs">
+														{formatDate(assistant.created_at)}
+													</p>
+												</div>
+											</div>
+										</CardContent>
+									</Card>
+								</a>
+							{/each}
+						</div>
+					</div>
+
+					<!-- Desktop table view -->
+					<Card class="hidden md:block">
+						<div class="overflow-x-auto">
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<SortableTableHead
+											column="name"
+											label={m.assistants_table_name()}
+											{sortColumn}
+											{sortDirection}
+											ontoggle={handleSort}
+										/>
+										<SortableTableHead
+											column="voice"
+											label={m.assistants_table_voice()}
+											{sortColumn}
+											{sortDirection}
+											ontoggle={handleSort}
+										/>
+										<SortableTableHead
+											column="calls"
+											label={m.assistants_table_calls()}
+											{sortColumn}
+											{sortDirection}
+											ontoggle={handleSort}
+										/>
+										<SortableTableHead
+											column="cost"
+											label={m.assistants_table_cost()}
+											{sortColumn}
+											{sortDirection}
+											ontoggle={handleSort}
+										/>
+										<SortableTableHead
+											column="created"
+											label={m.assistants_table_created()}
+											{sortColumn}
+											{sortDirection}
+											ontoggle={handleSort}
+										/>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{#each sortedAssistants as assistant (assistant.id)}
+										<tr
+											class="table-row-interactive cursor-pointer border-b"
+											onclick={() => goto(`/dashboard/assistants/${assistant.id}`)}
+											role="button"
+											tabindex="0"
+											onkeydown={(e) => e.key === 'Enter' && goto(`/dashboard/assistants/${assistant.id}`)}
+										>
+											<TableCell>
+												<div class="flex items-center gap-3">
+													<Avatar id={assistant.id} name={assistant.name} avatarUrl={assistant.avatar_url} size="sm" />
+													<span class="font-medium">{assistant.name}</span>
+												</div>
+											</TableCell>
+											<TableCell>
+												<Badge variant="secondary">{voiceLabel(assistant.voice)}</Badge>
+											</TableCell>
+											<TableCell>
+												<span class="text-sm">{getStats(assistant.id)?.total_calls ?? 0}</span>
+											</TableCell>
+											<TableCell>
+												<span class="text-sm"
+													>{formatCostMinor(getStats(assistant.id)?.total_cost, getStats(assistant.id)?.currency)}</span
+												>
+											</TableCell>
+											<TableCell>
+												<span class="text-muted-foreground text-sm">{formatDate(assistant.created_at)}</span>
+											</TableCell>
+										</tr>
+									{/each}
+								</TableBody>
+							</Table>
+						</div>
+					</Card>
+
+					<div class="mt-6">
+						<Pagination
+							{currentPage}
+							{totalPages}
+							totalItems={totalAssistants}
+							{pageSize}
+							isLoading={listFetch.isLoading}
+							onchange={goToPage}
+						/>
+					</div>
+				{/if}
 			</div>
 		</div>
-
-		<!-- Desktop table view -->
-		<Card class="hidden md:block">
-			<div class="overflow-x-auto">
-				<Table>
-					<TableHeader>
-						<TableRow>
-							<SortableTableHead
-								column="name"
-								label={m.assistants_table_name()}
-								{sortColumn}
-								{sortDirection}
-								ontoggle={handleSort}
-							/>
-							<SortableTableHead
-								column="voice"
-								label={m.assistants_table_voice()}
-								{sortColumn}
-								{sortDirection}
-								ontoggle={handleSort}
-							/>
-							<SortableTableHead
-								column="calls"
-								label={m.assistants_table_calls()}
-								{sortColumn}
-								{sortDirection}
-								ontoggle={handleSort}
-							/>
-							<SortableTableHead
-								column="cost"
-								label={m.assistants_table_cost()}
-								{sortColumn}
-								{sortDirection}
-								ontoggle={handleSort}
-							/>
-							<SortableTableHead
-								column="created"
-								label={m.assistants_table_created()}
-								{sortColumn}
-								{sortDirection}
-								ontoggle={handleSort}
-							/>
-						</TableRow>
-					</TableHeader>
-					<TableBody>
-						{#each sortedAssistants as assistant (assistant.id)}
-							<tr
-								class="table-row-interactive cursor-pointer border-b"
-								onclick={() => goto(`/dashboard/assistants/${assistant.id}`)}
-								role="button"
-								tabindex="0"
-								onkeydown={(e) => e.key === 'Enter' && goto(`/dashboard/assistants/${assistant.id}`)}
-							>
-								<TableCell>
-									<div class="flex items-center gap-3">
-										<Avatar id={assistant.id} name={assistant.name} avatarUrl={assistant.avatar_url} size="sm" />
-										<span class="font-medium">{assistant.name}</span>
-									</div>
-								</TableCell>
-								<TableCell>
-									<Badge variant="secondary">{voiceLabel(assistant.voice)}</Badge>
-								</TableCell>
-								<TableCell>
-									<span class="text-sm">{getStats(assistant.id)?.total_calls ?? 0}</span>
-								</TableCell>
-								<TableCell>
-									<span class="text-sm"
-										>{formatCost(getStats(assistant.id)?.total_cost, getStats(assistant.id)?.currency)}</span
-									>
-								</TableCell>
-								<TableCell>
-									<span class="text-muted-foreground text-sm">{formatDate(assistant.created_at)}</span>
-								</TableCell>
-							</tr>
-						{/each}
-					</TableBody>
-				</Table>
-			</div>
-		</Card>
-
-		<Pagination
-			{currentPage}
-			{totalPages}
-			totalItems={totalAssistants}
-			{pageSize}
-			isLoading={listFetch.isLoading}
-			onchange={goToPage}
-		/>
 	{/if}
 </div>

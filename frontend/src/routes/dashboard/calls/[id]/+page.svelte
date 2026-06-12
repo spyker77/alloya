@@ -6,6 +6,7 @@
 	import { callEndReasonLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { getLocale } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
+	import { findMessageIndexByOffset, CALL_MOMENT_PARAM } from '$lib/utils/call-deeplink';
 	import { cancelCall, getAssistant, getCall, getCallRecording, hangupCall, sendWhisper } from '$lib/api/generated';
 	import type {
 		AssistantResponse as Assistant,
@@ -599,6 +600,18 @@
 			activeMessageIndex = index;
 		}
 	}
+
+	let momentCued = false;
+	$effect(() => {
+		if (momentCued || !isSyncEnabled) return;
+		const raw = page.url.searchParams.get(CALL_MOMENT_PARAM);
+		if (raw === null) return;
+		if (call?.recording_duration && !isAudioSyncEnabled) return;
+		momentCued = true;
+		const turns = (call?.messages ?? []).filter(isConversationMessage);
+		const idx = findMessageIndexByOffset(turns, Number(raw));
+		if (idx >= 0) handleMessageClick(idx);
+	});
 
 	// --- Audio ↔ Mood curve sync ---
 

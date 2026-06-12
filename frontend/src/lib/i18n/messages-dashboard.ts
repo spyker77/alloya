@@ -342,6 +342,10 @@ export const calls_details_timeline = (): string => 'Хронология';
 export const calls_details_transcript = (): string => 'Транскрипция звонка';
 export const calls_details_viewcurrentconfig = (): string => 'Текущие настройки';
 export const calls_direction_incoming = (): string => 'Входящий';
+export const calls_match_summary = (): string => 'В резюме';
+export const calls_match_transcript = (): string => 'В разговоре';
+export const calls_search_noresults = (p: { query: string }): string =>
+	`По запросу «${p.query}» ничего не найдено. Измените запрос или сбросьте фильтры.`;
 export const calls_direction_incomingcall = (): string => 'Входящий звонок';
 export const calls_direction_outgoing = (): string => 'Исходящий';
 export const calls_direction_outgoingcall = (): string => 'Исходящий звонок';
@@ -358,7 +362,7 @@ export const calls_endreason_busy = (): string => 'Занято';
 export const calls_exportcsv = (): string => 'Экспорт CSV';
 export const calls_filters_all = (): string => 'Все';
 export const calls_filters_completed = (): string => 'Завершённые';
-export const calls_filters_searchplaceholder = (): string => 'Поиск по номеру телефона...';
+export const calls_filters_searchplaceholder = (): string => 'Поиск среди звонков...';
 export const calls_form_phonenumber = (): string => 'Номер телефона';
 export const calls_form_phonenumberhelp = (): string => 'Введите номер телефона для звонка.';
 export const calls_form_phonenumberinvalid = (): string =>
@@ -374,6 +378,7 @@ export const calls_sentiment_negative = (): string => 'Негативное';
 export const calls_sentiment_neutral = (): string => 'Нейтральное';
 export const calls_sentiment_positive = (): string => 'Позитивное';
 export const calls_sortby = (): string => 'Сортировка';
+export const calls_sort_relevance = (): string => 'По релевантности';
 export const calls_startcall = (): string => 'Позвонить';
 export const calls_status_cancelled = (): string => 'Отменён';
 export const calls_status_completed = (): string => 'Завершён';
@@ -491,7 +496,7 @@ export const campaigns_table_status = (): string => 'Статус';
 export const campaigns_tabs_overview = (): string => 'Обзор';
 export const campaigns_title = (): string => 'Кампании';
 export const campaigns_viewcampaign = (): string => 'Просмотр кампании';
-export const commandpalette_actions_newassistant = (): string => 'Создать нового ассистента';
+export const commandpalette_actions_newassistant = (): string => 'Нанять нового ассистента';
 export const commandpalette_actions_newcampaign = (): string => 'Создать новую кампанию';
 export const commandpalette_actions_toggletheme = (): string => 'Переключить тему';
 export const commandpalette_footer_close = (): string => 'Закрыть';
@@ -579,7 +584,7 @@ export const dashboard_sentimentdesc = (): string => 'Тональность р�
 export const dashboard_sentimentnegative = (): string => 'Негативное';
 export const dashboard_sentimentneutral = (): string => 'Нейтральное';
 export const dashboard_sentimentpositive = (): string => 'Позитивное';
-export const dashboard_subtitle = (): string => 'Как работает ваша ИИ-команда.';
+export const dashboard_subtitle = (): string => 'Как работают ваши ИИ-ассистенты.';
 export const dashboard_successrate = (): string => 'Процент успеха';
 export const dashboard_suspendedphones_title = (p: { count: number }): string =>
 	plural(p.count, {
@@ -865,8 +870,7 @@ export const settings_confirmrotateapikey = (): string =>
 export const settings_createapikey = (): string => 'Создать API-ключ';
 export const settings_createinvite = (): string => 'Создать приглашение';
 export const settings_createlink = (): string => 'Создать ссылку';
-export const settings_consent_marketing_desc = (): string =>
-	'Новости, обновления и предложения. Можно отключить в любой момент.';
+export const settings_consent_marketing_desc = (): string => 'Новости, обновления и предложения.';
 export const settings_consent_marketing_title = (): string => 'Email-рассылка';
 export const settings_consent_saved = (): string => 'Настройки сохранены';
 export const settings_consent_section_desc = (): string => 'Управляйте согласиями и данными вашей учётной записи.';

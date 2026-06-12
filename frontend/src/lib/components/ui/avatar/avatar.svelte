@@ -60,7 +60,11 @@
 {#if showFallback}
 	<!-- Inline SVG so `currentColor` resolves against the wrapper's `text-primary`. -->
 	<span
-		class={cn('text-primary inline-block shrink-0', SIZE_CLASSES[size], className)}
+		class={cn(
+			'text-primary bg-muted inline-block shrink-0 overflow-hidden rounded-full',
+			SIZE_CLASSES[size],
+			className
+		)}
 		role="img"
 		aria-label={resolvedAlt}
 	>

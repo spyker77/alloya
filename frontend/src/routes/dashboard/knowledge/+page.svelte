@@ -28,7 +28,7 @@
 		TableRow,
 		SortableTableHead
 	} from '$lib/components/ui/table';
-	import { formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { formatDate, formatFileSize, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { Alert } from '$lib/components/ui/alert';
 	import { Dialog } from '$lib/components/ui/dialog';
@@ -176,12 +176,6 @@
 		}
 	}
 
-	function formatFileSize(bytes: number): string {
-		if (bytes < 1024) return bytes + ' B';
-		if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-		return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-	}
-
 	onMount(() => {
 		// Document events
 		const unsubReady = liveWebSocket.on('document_ready', (event) => {
@@ -241,67 +235,166 @@
 				loading={uploadAction.isLoading}
 				loadingText={m.knowledge_uploading()}
 				onupload={handleFileUpload}
-				class="mb-6"
+			/>
+		</CardContent>
+	</Card>
+
+	<!-- Documents -->
+	{#if docsLoad.isLoading && knowledgeDocs.length === 0}
+		<div class="flex items-center justify-center py-8">
+			<Spinner size="lg" />
+		</div>
+	{:else if knowledgeDocs.length === 0}
+		<div class="py-8 text-center">
+			<div class="bg-primary/15 mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-2xl">
+				<BookOpen class="text-primary h-10 w-10" strokeWidth={1.5} />
+			</div>
+			<h3 class="text-foreground text-xl font-semibold">{m.knowledge_nodocuments()}</h3>
+			<p class="text-muted-foreground mt-2">{m.knowledge_nodocumentshint()}</p>
+		</div>
+	{:else}
+		<!-- Mobile view -->
+		<div class="md:hidden">
+			<MobileSortSelector
+				options={[
+					{ column: 'created', direction: 'desc', label: `${m.knowledge_columndate()} ↓` },
+					{ column: 'created', direction: 'asc', label: `${m.knowledge_columndate()} ↑` },
+					{ column: 'name', direction: 'asc', label: `${m.knowledge_columnname()} ↑` },
+					{ column: 'name', direction: 'desc', label: `${m.knowledge_columnname()} ↓` },
+					{ column: 'size', direction: 'asc', label: `${m.knowledge_columnsize()} ↑` },
+					{ column: 'size', direction: 'desc', label: `${m.knowledge_columnsize()} ↓` },
+					{
+						column: 'status',
+						direction: 'asc',
+						label: `${m.knowledge_columnstatus()} ↑`
+					},
+					{
+						column: 'status',
+						direction: 'desc',
+						label: `${m.knowledge_columnstatus()} ↓`
+					}
+				]}
+				sortColumn={docSortColumn}
+				sortDirection={docSortDirection}
+				onSortChange={(col, dir) => {
+					docSortColumn = col as DocSortColumn;
+					docSortDirection = dir;
+				}}
 			/>
 
-			<!-- Documents List -->
-			{#if docsLoad.isLoading && knowledgeDocs.length === 0}
-				<div class="flex items-center justify-center py-8">
-					<Spinner size="lg" />
-				</div>
-			{:else if knowledgeDocs.length === 0}
-				<div class="py-8 text-center">
-					<div class="bg-primary/15 mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-2xl">
-						<BookOpen class="text-primary h-10 w-10" strokeWidth={1.5} />
-					</div>
-					<h3 class="text-foreground text-xl font-semibold">{m.knowledge_nodocuments()}</h3>
-					<p class="text-muted-foreground mt-2">{m.knowledge_nodocumentshint()}</p>
-				</div>
-			{:else}
-				<!-- Mobile sort selector -->
-				<MobileSortSelector
-					options={[
-						{ column: 'created', direction: 'desc', label: `${m.knowledge_columndate()} ↓` },
-						{ column: 'created', direction: 'asc', label: `${m.knowledge_columndate()} ↑` },
-						{ column: 'name', direction: 'asc', label: `${m.knowledge_columnname()} ↑` },
-						{ column: 'name', direction: 'desc', label: `${m.knowledge_columnname()} ↓` },
-						{ column: 'size', direction: 'asc', label: `${m.knowledge_columnsize()} ↑` },
-						{ column: 'size', direction: 'desc', label: `${m.knowledge_columnsize()} ↓` },
-						{
-							column: 'status',
-							direction: 'asc',
-							label: `${m.knowledge_columnstatus()} ↑`
-						},
-						{
-							column: 'status',
-							direction: 'desc',
-							label: `${m.knowledge_columnstatus()} ↓`
-						}
-					]}
-					sortColumn={docSortColumn}
-					sortDirection={docSortDirection}
-					onSortChange={(col, dir) => {
-						docSortColumn = col as DocSortColumn;
-						docSortDirection = dir;
-					}}
-				/>
+			<div class="mt-3 space-y-3">
+				{#each sortedDocs as doc (doc.id)}
+					<Card>
+						<CardContent class="p-4">
+							<div class="flex items-start justify-between">
+								<div class="flex items-center gap-2">
+									<FileText class="text-muted-foreground h-5 w-5" />
+									<span class="font-medium">{doc.original_filename}</span>
+								</div>
+								<div class="flex items-center">
+									<Button
+										variant="ghost"
+										size="icon"
+										onclick={() => handleDownloadDocument(doc)}
+										aria-label={m.knowledge_download()}
+									>
+										<Download class="h-4 w-4" />
+									</Button>
+									<Button
+										variant="ghost"
+										size="icon"
+										onclick={() => (showDeleteDocConfirm = doc.id)}
+										aria-label={m.common_delete()}
+									>
+										<Trash2 class="h-4 w-4" />
+									</Button>
+								</div>
+							</div>
+							<div class="text-muted-foreground mt-2 flex flex-wrap items-center gap-3 text-sm">
+								<span>{formatFileSize(doc.file_size)}</span>
+								<span>•</span>
+								{#if doc.status === KnowledgeDocumentStatus.READY}
+									<Badge variant="success">{m.knowledge_statusready()}</Badge>
+								{:else if doc.status === KnowledgeDocumentStatus.PROCESSING}
+									<Badge variant="warning">{m.knowledge_statusprocessing()}</Badge>
+								{:else}
+									<Badge variant="destructive">{m.knowledge_statusfailed()}</Badge>
+								{/if}
+							</div>
+							<div class="text-muted-foreground mt-2 text-xs">
+								{formatDate(doc.created_at)}
+							</div>
+						</CardContent>
+					</Card>
+				{/each}
+			</div>
+		</div>
 
-				<!-- Mobile card view -->
-				<div class="space-y-3 md:hidden">
-					{#each sortedDocs as doc (doc.id)}
-						<Card>
-							<CardContent class="p-4">
-								<div class="flex items-start justify-between">
+		<!-- Desktop table -->
+		<Card class="hidden md:block">
+			<div class="overflow-x-auto">
+				<Table>
+					<TableHeader>
+						<TableRow>
+							<SortableTableHead
+								column="name"
+								label={m.knowledge_columnname()}
+								sortColumn={docSortColumn}
+								sortDirection={docSortDirection}
+								ontoggle={handleDocSort}
+							/>
+							<SortableTableHead
+								column="size"
+								label={m.knowledge_columnsize()}
+								sortColumn={docSortColumn}
+								sortDirection={docSortDirection}
+								ontoggle={handleDocSort}
+							/>
+							<SortableTableHead
+								column="status"
+								label={m.knowledge_columnstatus()}
+								sortColumn={docSortColumn}
+								sortDirection={docSortDirection}
+								ontoggle={handleDocSort}
+							/>
+							<SortableTableHead
+								column="created"
+								label={m.knowledge_columndate()}
+								sortColumn={docSortColumn}
+								sortDirection={docSortDirection}
+								ontoggle={handleDocSort}
+							/>
+							<TableHead class="w-24">{m.common_actions()}</TableHead>
+						</TableRow>
+					</TableHeader>
+					<TableBody>
+						{#each sortedDocs as doc (doc.id)}
+							<TableRow>
+								<TableCell class="font-medium">
 									<div class="flex items-center gap-2">
-										<FileText class="text-muted-foreground h-5 w-5" />
-										<span class="font-medium">{doc.original_filename}</span>
+										<FileText class="text-muted-foreground h-4 w-4" />
+										{doc.original_filename}
 									</div>
+								</TableCell>
+								<TableCell>{formatFileSize(doc.file_size)}</TableCell>
+								<TableCell>
+									{#if doc.status === KnowledgeDocumentStatus.READY}
+										<Badge variant="success">{m.knowledge_statusready()}</Badge>
+									{:else if doc.status === KnowledgeDocumentStatus.PROCESSING}
+										<Badge variant="warning">{m.knowledge_statusprocessing()}</Badge>
+									{:else}
+										<Badge variant="destructive">{m.knowledge_statusfailed()}</Badge>
+									{/if}
+								</TableCell>
+								<TableCell>{formatDate(doc.created_at)}</TableCell>
+								<TableCell>
 									<div class="flex items-center">
 										<Button
 											variant="ghost"
 											size="icon"
 											onclick={() => handleDownloadDocument(doc)}
 											aria-label={m.knowledge_download()}
+											class="h-9 w-9 shrink-0 p-0"
 										>
 											<Download class="h-4 w-4" />
 										</Button>
@@ -310,116 +403,19 @@
 											size="icon"
 											onclick={() => (showDeleteDocConfirm = doc.id)}
 											aria-label={m.common_delete()}
+											class="text-destructive hover:text-destructive hover:bg-destructive/10 h-9 w-9 shrink-0 p-0"
 										>
 											<Trash2 class="h-4 w-4" />
 										</Button>
 									</div>
-								</div>
-								<div class="text-muted-foreground mt-2 flex flex-wrap items-center gap-3 text-sm">
-									<span>{formatFileSize(doc.file_size)}</span>
-									<span>•</span>
-									{#if doc.status === KnowledgeDocumentStatus.READY}
-										<Badge variant="success">{m.knowledge_statusready()}</Badge>
-									{:else if doc.status === KnowledgeDocumentStatus.PROCESSING}
-										<Badge variant="warning">{m.knowledge_statusprocessing()}</Badge>
-									{:else}
-										<Badge variant="destructive">{m.knowledge_statusfailed()}</Badge>
-									{/if}
-								</div>
-								<div class="text-muted-foreground mt-2 text-xs">
-									{formatDate(doc.created_at)}
-								</div>
-							</CardContent>
-						</Card>
-					{/each}
-				</div>
-
-				<!-- Desktop table view -->
-				<div class="hidden md:block">
-					<Table>
-						<TableHeader>
-							<TableRow>
-								<SortableTableHead
-									column="name"
-									label={m.knowledge_columnname()}
-									sortColumn={docSortColumn}
-									sortDirection={docSortDirection}
-									ontoggle={handleDocSort}
-								/>
-								<SortableTableHead
-									column="size"
-									label={m.knowledge_columnsize()}
-									sortColumn={docSortColumn}
-									sortDirection={docSortDirection}
-									ontoggle={handleDocSort}
-								/>
-								<SortableTableHead
-									column="status"
-									label={m.knowledge_columnstatus()}
-									sortColumn={docSortColumn}
-									sortDirection={docSortDirection}
-									ontoggle={handleDocSort}
-								/>
-								<SortableTableHead
-									column="created"
-									label={m.knowledge_columndate()}
-									sortColumn={docSortColumn}
-									sortDirection={docSortDirection}
-									ontoggle={handleDocSort}
-								/>
-								<TableHead class="w-24">{m.common_actions()}</TableHead>
+								</TableCell>
 							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{#each sortedDocs as doc (doc.id)}
-								<TableRow>
-									<TableCell class="font-medium">
-										<div class="flex items-center gap-2">
-											<FileText class="text-muted-foreground h-4 w-4" />
-											{doc.original_filename}
-										</div>
-									</TableCell>
-									<TableCell>{formatFileSize(doc.file_size)}</TableCell>
-									<TableCell>
-										{#if doc.status === KnowledgeDocumentStatus.READY}
-											<Badge variant="success">{m.knowledge_statusready()}</Badge>
-										{:else if doc.status === KnowledgeDocumentStatus.PROCESSING}
-											<Badge variant="warning">{m.knowledge_statusprocessing()}</Badge>
-										{:else}
-											<Badge variant="destructive">{m.knowledge_statusfailed()}</Badge>
-										{/if}
-									</TableCell>
-									<TableCell>{formatDate(doc.created_at)}</TableCell>
-									<TableCell>
-										<div class="flex items-center">
-											<Button
-												variant="ghost"
-												size="icon"
-												onclick={() => handleDownloadDocument(doc)}
-												aria-label={m.knowledge_download()}
-												class="h-9 w-9 shrink-0 p-0"
-											>
-												<Download class="h-4 w-4" />
-											</Button>
-											<Button
-												variant="ghost"
-												size="icon"
-												onclick={() => (showDeleteDocConfirm = doc.id)}
-												aria-label={m.common_delete()}
-												class="text-destructive hover:text-destructive hover:bg-destructive/10 h-9 w-9 shrink-0 p-0"
-											>
-												<Trash2 class="h-4 w-4" />
-											</Button>
-										</div>
-									</TableCell>
-								</TableRow>
-							{/each}
-						</TableBody>
-					</Table>
-				</div>
-			{/if}
-		</CardContent>
-	</Card>
+						{/each}
+					</TableBody>
+				</Table>
+			</div>
+		</Card>
+	{/if}
 </div>
 
 <!-- ============================================ -->

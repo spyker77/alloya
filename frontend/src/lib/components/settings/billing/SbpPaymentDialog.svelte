@@ -9,7 +9,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Smartphone } from 'lucide-svelte';
-	import { formatCost, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
 	import { REGION } from '$lib/region';
 	import PlanPickerList from './PlanPickerList.svelte';
 	import QRCode from 'qrcode';
@@ -113,7 +113,7 @@
 				/>
 				<div class="text-center">
 					<div class="text-foreground text-2xl font-bold">
-						{formatCost(minorToMajor(qrPaymentResult.amount), REGION.DEFAULT_CURRENCY, 0)}
+						{formatCostMajor(minorToMajor(qrPaymentResult.amount), REGION.DEFAULT_CURRENCY, 0)}
 					</div>
 					<div class="text-muted-foreground text-xs tabular-nums">
 						{m.settings_sbp_qr_id_label()}: {qrPaymentResult.qr_id.slice(0, 13)}…

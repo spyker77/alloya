@@ -6,6 +6,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { cn, getErrorMessage, isConversationMessage, isValidE164 } from '$lib/utils';
+	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
@@ -166,6 +167,7 @@
 			callId = data.call_id;
 			wsToken = data.ws_token;
 
+			reachGoal(MetrikaGoal.DemoCall);
 			connectWebSocket();
 		} catch (err) {
 			callState.step = 'error';

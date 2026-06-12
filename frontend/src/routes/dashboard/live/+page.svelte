@@ -22,7 +22,7 @@
 	import {
 		getErrorMessage,
 		formatDuration,
-		formatCost,
+		formatCostMinor,
 		parseUTCDate,
 		isConversationMessage,
 		isWhisperMessage,
@@ -626,7 +626,7 @@
 						<div class="bg-muted/30 rounded-xl p-3 text-center">
 							<div class="text-foreground text-2xl font-bold">
 								{selectedCall.billed_cost !== undefined
-									? formatCost(selectedCall.billed_cost, selectedCall.currency)
+									? formatCostMinor(selectedCall.billed_cost, selectedCall.currency)
 									: '—'}
 							</div>
 							<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_cost()}</div>

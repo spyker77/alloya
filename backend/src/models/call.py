@@ -1,8 +1,8 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Computed, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
 from src.enums.campaign import ScheduleTypeEnum
@@ -52,6 +52,16 @@ class Call(AbstractBase):
     )
     outcome_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome_extracted_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    search_vector: Mapped[str | None] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('russian', "
+            "replace(replace(coalesce(summary, '') || ' ' || coalesce(outcome_summary, ''), 'ё', 'е'), 'Ё', 'Е'))",
+            persisted=True,
+        ),
+        deferred=True,
+        nullable=True,
+    )
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     schedule_type: Mapped[ScheduleTypeEnum] = mapped_column(
         Enum(ScheduleTypeEnum, native_enum=False, length=64),

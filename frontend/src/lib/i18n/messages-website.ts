@@ -804,6 +804,16 @@ export const website_platform_campaigns_imagealt = (): string =>
 	'Интерфейс управления кампаниями со списками контактов и расписанием';
 export const website_platform_campaigns_label = (): string => 'Кампании';
 export const website_platform_campaigns_title = (): string => 'Сотни звонков, пока вы спите.';
+export const website_platform_teams_label = (): string => 'Команды';
+export const website_platform_teams_title = (): string => 'Команда ассистентов — как живой отдел.';
+export const website_platform_teams_description = (): string =>
+	'Соберите ассистентов в команду: первая линия принимает звонок, уточняет вопрос и передаёт профильному специалисту — прямо посреди разговора, без потери контекста.';
+export const website_platform_teams_feature1 = (): string => 'Передача звонка между ассистентами без пауз и переборов';
+export const website_platform_teams_feature2 = (): string => 'Контекст разговора сохраняется при каждой передаче';
+export const website_platform_teams_feature3 = (): string =>
+	'Роли под задачи: первая линия, продажи, качество, возвраты';
+export const website_platform_teams_imagealt = (): string =>
+	'Страница команд: группы ассистентов с передачей звонка друг другу';
 export const website_platform_dashboard_description = (): string =>
 	'Звонки, успех, длительность, расходы — всё на одном экране. Разбивка по неделям, настроение, история звонков. Один экран — полный контроль.';
 export const website_platform_dashboard_feature1 = (): string =>
@@ -954,7 +964,7 @@ export const website_pricing_examples_subtitle = (): string => 'Двигайте
 export const website_pricing_examples_title = (): string => 'Считайте экономию.';
 export const website_losscalc_title = (): string => 'Сколько вы теряете.';
 export const website_losscalc_subtitle = (): string => 'Двигайте ползунки — увидите свои цифры.';
-export const website_losscalc_missed_label = (): string => 'Пропущенных звонков в неделю';
+export const website_losscalc_missed_label = (): string => 'Необработанных звонков в месяц';
 export const website_losscalc_check_label = (): string => 'Средний чек';
 export const website_losscalc_loss_label = (): string => 'Вы теряете каждый месяц';
 export const website_losscalc_per_month = (): string => '₽ / мес';
@@ -967,9 +977,8 @@ export const website_losscalc_payback_unit = (p: { clients: number }): string =>
 		many: 'записанных клиентов',
 		other: 'записанных клиентов'
 	})} в месяц`;
-export const website_losscalc_cta = (): string => 'Перестать терять клиентов';
 export const website_losscalc_footer = (p: { sharePct: number }): string =>
-	`Расчёт: пропущенные звонки × средний чек, из них ~${p.sharePct}% записались бы. Реальные цифры зависят от вашего потока заявок.`;
+	`Расчёт: необработанные звонки × средний чек, из них ~${p.sharePct}% записались бы. Реальные цифры зависят от вашего потока заявок.`;
 export const website_pricing_faq_aidetection_a = (): string =>
 	'Послушайте наши демо — большинство звонящих не замечают разницы. При необходимости ИИ может представиться как ассистент или перевести на человека в любой момент.';
 export const website_pricing_faq_aidetection_q = (): string => 'Клиенты поймут, что разговаривают с ИИ?';
@@ -1094,13 +1103,13 @@ export const website_pricing_rails_sbp_feature_banks = (): string => 'Альфа
 export const website_pricing_tier_cta = (): string => 'Начать бесплатно';
 export const website_pricing_tier_feature_all = (): string => 'Все функции включены';
 export const website_pricing_tier_included = (): string => 'минут включено';
-export const website_pricing_tier_oasis_desc = (): string => 'Для крупного бизнеса.';
+export const website_pricing_tier_oasis_desc = (): string => 'Для крупного бизнеса';
 export const website_pricing_tier_oasis_name = (): string => 'Оазис';
 export const website_pricing_tier_overage = (): string => 'за дополнительную минуту';
 export const website_pricing_tier_per_month = (): string => '/ мес';
-export const website_pricing_tier_sprout_desc = (): string => 'Для малого бизнеса.';
+export const website_pricing_tier_sprout_desc = (): string => 'Для малого бизнеса';
 export const website_pricing_tier_sprout_name = (): string => 'Росток';
-export const website_pricing_tier_tree_desc = (): string => 'Для растущих компаний.';
+export const website_pricing_tier_tree_desc = (): string => 'Для растущих компаний';
 export const website_pricing_tier_tree_name = (): string => 'Дерево';
 export const website_sections_aboutthisrole = (): string => 'Об этой роли';
 export const website_sections_getstarted = (): string => 'Начать';

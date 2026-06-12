@@ -16,7 +16,7 @@
 	<CardContent class="p-6">
 		<div class="py-8 text-center">
 			<p class="text-muted-foreground">{message ?? m.common_noresults()}</p>
-			<Button variant="link" onclick={onClear}>{clearLabel ?? m.common_filter()}</Button>
+			<Button variant="link" onclick={onClear}>{clearLabel ?? m.common_clearfilters()}</Button>
 		</div>
 	</CardContent>
 </Card>

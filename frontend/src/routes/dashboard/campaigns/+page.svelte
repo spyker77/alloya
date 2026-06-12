@@ -5,7 +5,7 @@
 	import { onMount } from 'svelte';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { campaignStatusLabel } from '$lib/i18n/lookups-dashboard';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { listCampaigns } from '$lib/api/generated';
 	import type { CampaignResponse as Campaign, CampaignStatusEnum } from '$lib/api/generated';
@@ -86,7 +86,7 @@
 			abortController = new AbortController();
 			const signal = abortController.signal;
 
-			await goto(updateUrl(currentPage), { replaceState: true, noScroll: true });
+			replaceState(updateUrl(currentPage), {});
 
 			const response = await listCampaigns({
 				query: { page: currentPage, page_size: pageSize, ...buildFilterParams() },

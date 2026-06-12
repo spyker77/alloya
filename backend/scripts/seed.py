@@ -51,8 +51,8 @@ def _demo_billed_cost(duration_seconds: int, minute_rate_minor: int) -> int:
     return duration_seconds * minute_rate_minor // 60
 
 
-NUM_CALLS = 55  # creates ~3 pages at 20 per page
-NUM_ASSISTANTS = 20  # 10 predefined + 10 additional (balanced across EN/RU)
+NUM_CALLS = 90  # ~60 days of SMB volume; several pages at 20 per page
+NUM_ASSISTANTS = 8  # the named role-based assistants — keeps assistant/call ratios believable
 
 # Load test audio file for seeding recordings.
 TEST_AUDIO_PATH = Path(__file__).parent.parent / "tests" / "test-audio.mp3"
@@ -98,47 +98,6 @@ if TEST_AUDIO_PATH.exists():
             print(f"  Computed {len(TEST_AUDIO_PEAKS)} peaks, duration: {TEST_AUDIO_DURATION:.1f}s")
         except Exception as e:
             print(f"  Warning: Could not compute peaks from test audio: {e}")
-
-# Итоговые сводки завершённых звонков — по типам ролей ассистентов.
-# Используются в UI и на лендинге как примеры реальных разговоров.
-SAMPLE_SUMMARIES = [
-    # Поддержка (входящие обращения клиентов)
-    "Клиент уточнял наличие товара на складе. Получил информацию об остатках, вопрос решён в рамках одного звонка.",
-    "Техническая поддержка по проблеме входа в личный кабинет. Клиент проведён по шагам сброса пароля, доступ восстановлен.",
-    "Клиент запросил возврат за недавний заказ. Заявка оформлена, сроки возврата на карту — до пяти рабочих дней.",
-    "Запрос по тарифам и опциям. Клиент получил развёрнутую консультацию и выбрал переход на тариф «Дерево».",
-    "Повторное обращение по ранее открытому тикету. Подтверждено, что проблема устранена, клиент доволен.",
-    "Уточнение статуса доставки заказа № 45821. Посылка в сортировочном центре, ожидаемая дата — послезавтра.",
-    "Клиент не получил подтверждение оплаты на почту. Проверена папка «Спам», письмо найдено, вопрос закрыт.",
-    "Обращение по отслеживанию посылки СДЭК. Трек-номер отправлен в СМС, срок доставки — 2–3 дня.",
-    "Вопрос по условиям гарантии на электротехнику. Клиенту отправлены ссылки на регламент и форму заявки.",
-    # Продажи (исходящие квалификационные звонки)
-    "Исходящий звонок по тёплому лиду. Клиент заинтересован в тарифе «Океан», согласовал получение кейсов по email.",
-    "Квалификация лида завершена. ЛПР подтверждён, демо назначено на следующую среду в 11:00.",
-    "Последующий звонок по сделке. Клиент попросил перезвонить после согласования бюджета — контакт через четверг.",
-    "Холодный звонок новому контакту. Интерес зафиксирован, собран email для отправки презентации.",
-    "Звонок по запросу с сайта. Потенциальный клиент согласен на демо — слот во вторник 14:00 забронирован.",
-    "Исходящий звонок по базе «спящих» клиентов. Запрос обновления КП, отправлено в течение часа.",
-    "Квалификация заявки на платформу. Выяснен объём звонков (около 400 в день), назначен разговор с руководителем.",
-    # Оценка удовлетворённости (опросы NPS и обратной связи)
-    "Опрос удовлетворённости после обращения в поддержку. Оценка — 9 из 10, положительный отзыв о скорости ответа.",
-    "NPS-опрос. Клиент поставил 8 из 10, предложил ускорить первичный отклик в чате.",
-    "Контрольный звонок по качеству. Клиент подтвердил, что вопрос полностью решён, благодарит оператора.",
-    "Сбор обратной связи по новому кабинету. Клиент отметил удобство, но попросил добавить экспорт отчётов в Excel.",
-    "Опрос удовлетворённости после покупки. Оценка — 10 из 10, клиент готов оставить отзыв на Яндекс.Картах.",
-    "NPS-опрос «детрактора». Клиент указал на долгое рассмотрение рекламации — тикет эскалирован руководителю.",
-    # Сбор данных (верификация и счётчики)
-    "Показания счётчика успешно зафиксированы. Электросчётчик: 12 345 кВт·ч, лицевой счёт 4567890.",
-    "Сбор данных завершён. Показания счётчика воды — 8 234 м³, записаны и подтверждены клиентом.",
-    "Верификация контактных данных. Обновлены email и мобильный номер в карточке клиента.",
-    "Звонок по сбору данных. Уточнён и зафиксирован фактический адрес доставки счетов.",
-    "Актуализация контактных предпочтений. Клиент согласился на рассылку по email, СМС отключены.",
-    "Подтверждение персональных данных по 152-ФЗ. Клиент идентифицирован, согласие на обработку получено.",
-    # QA-агент (автоматические системные проверки)
-    "Автоматический тестовый звонок завершён успешно. Все шаги верификации пройдены, качество аудио — в норме.",
-    "Системный тест. Распознавание речи подтверждено, задержка ответа — в пределах допустимого.",
-    "QA-прогон завершён. Критерии пройдены, ошибок в маршрутизации и вызове инструментов не обнаружено.",
-]
 
 
 def _build_role_based_assistant(
@@ -467,18 +426,8 @@ MOCK_MESSAGES = [
 ]
 
 # Enums for random data generation.
-CALL_STATUSES = [
-    CallStatusEnum.COMPLETED,
-    CallStatusEnum.COMPLETED,
-    CallStatusEnum.COMPLETED,
-    CallStatusEnum.COMPLETED,
-    CallStatusEnum.COMPLETED,
-    CallStatusEnum.COMPLETED,
-    CallStatusEnum.COMPLETED,
-    CallStatusEnum.COMPLETED,
-    CallStatusEnum.ERROR,
-    CallStatusEnum.ERROR,
-]
+# ~5% errors: enough to show the error badge exists without making the product look broken.
+CALL_STATUSES = [CallStatusEnum.COMPLETED] * 19 + [CallStatusEnum.ERROR]
 
 CALL_DIRECTIONS = [
     CallDirectionEnum.OUTGOING,
@@ -486,6 +435,269 @@ CALL_DIRECTIONS = [
     CallDirectionEnum.OUTGOING,
     CallDirectionEnum.INCOMING,
 ]
+
+
+# Реактивация — исходящий звонок «спящему» клиенту (MOCK_MESSAGES не трогаем — добавляем 11-й диалог).
+MOCK_MESSAGES.append(
+    [
+        {"speaker": "assistant", "message": "Добрый день! Это Антон из магазина «Северный ветер». Удобно говорить?"},
+        {"speaker": "caller", "message": "Здравствуйте. Ну, пара минут есть."},
+        {
+            "speaker": "assistant",
+            "message": "Спасибо! Вы давно у нас ничего не заказывали, и мы подготовили для вас персональную скидку десять процентов на следующий заказ. Промокод действует две недели.",
+        },
+        {"speaker": "caller", "message": "О, неплохо. А на технику она тоже распространяется?"},
+        {
+            "speaker": "assistant",
+            "message": "Да, на весь каталог, включая крупную бытовую технику. Прислать промокод в СМС на этот номер?",
+        },
+        {"speaker": "caller", "message": "Давайте, пришлите."},
+        {"speaker": "assistant", "message": "Отправил. Хорошего дня и будем рады видеть вас снова!"},
+        {"speaker": "caller", "message": "Спасибо, до свидания."},
+    ]
+)
+
+# Жалоба — негативный звонок (нулевой негатив в аналитике выдаёт демо).
+MOCK_MESSAGES.append(
+    [
+        {
+            "speaker": "caller",
+            "message": "Здравствуйте. Я уже третий раз звоню по поводу заказа 44102, он должен был приехать неделю назад!",
+        },
+        {
+            "speaker": "assistant",
+            "message": "Здравствуйте. Понимаю ваше недовольство, приношу извинения за задержку. Сейчас проверю, что с заказом. Одну секунду.",
+        },
+        {"speaker": "caller", "message": "Давайте. Это уже совсем никуда не годится."},
+        {
+            "speaker": "assistant",
+            "message": "Вижу: заказ задержан на сортировке из-за повреждения упаковки. Могу оформить повторную отправку с приоритетной доставкой за наш счёт или полный возврат. Что вам удобнее?",
+        },
+        {
+            "speaker": "caller",
+            "message": "Ну, отправляйте повторно, раз так. Но мне нужны какие-то гарантии по срокам.",
+        },
+        {
+            "speaker": "assistant",
+            "message": "Оформил повторную отправку с приоритетом — доставка завтра до 18:00. Также добавил промокод на скидку к следующему заказу. Номер обращения отправлю в СМС.",
+        },
+        {"speaker": "caller", "message": "Хорошо, посмотрим. Если завтра не приедет — буду требовать возврат."},
+        {
+            "speaker": "assistant",
+            "message": "Понимаю. Завтра после доставки я перезвоню убедиться, что всё в порядке. Ещё раз приношу извинения.",
+        },
+    ]
+)
+
+# Сценарий = транскрипт + резюме + роль + тональность как ОДНО целое; длительность, стоимость,
+# turn_count, офсеты и кривая настроения выводятся из транскрипта, а не выбираются случайно.
+# (dialog_idx, assistant_name, direction, summary, sentiment, score, weight)
+SCENARIOS = [
+    (
+        0,
+        "Алексей из поддержки",
+        CallDirectionEnum.INCOMING,
+        "Уточнение статуса доставки заказа № 45821. Посылка передана в доставку, ожидаемая дата — пятница.",
+        SentimentEnum.POSITIVE,
+        0.62,
+        4,
+    ),
+    (
+        1,
+        "Ольга из справочной",
+        CallDirectionEnum.INCOMING,
+        "Клиент не получил подтверждение оплаты на почту. Проверена папка «Спам», письмо найдено, вопрос закрыт.",
+        SentimentEnum.NEUTRAL,
+        0.15,
+        2,
+    ),
+    (
+        2,
+        "Алексей из поддержки",
+        CallDirectionEnum.INCOMING,
+        "Клиент запросил возврат за недавний заказ. Заявка оформлена, сроки возврата на карту — до пяти рабочих дней.",
+        SentimentEnum.NEUTRAL,
+        -0.05,
+        3,
+    ),
+    (
+        3,
+        "Мария из продаж",
+        CallDirectionEnum.OUTGOING,
+        "Квалификация лида завершена. ЛПР подтверждён, демо назначено на следующую среду в 11:00.",
+        SentimentEnum.POSITIVE,
+        0.7,
+        2,
+    ),
+    (
+        4,
+        "Дмитрий из отдела продаж",
+        CallDirectionEnum.OUTGOING,
+        "Холодный звонок новому контакту. Интерес зафиксирован, собран email для отправки презентации.",
+        SentimentEnum.NEUTRAL,
+        0.2,
+        2,
+    ),
+    (
+        5,
+        "Нина из отдела качества",
+        CallDirectionEnum.OUTGOING,
+        "NPS-опрос. Клиент поставил 8 из 10, предложил ускорить первичный отклик в чате.",
+        SentimentEnum.POSITIVE,
+        0.5,
+        2,
+    ),
+    (
+        6,
+        "Нина из отдела качества",
+        CallDirectionEnum.OUTGOING,
+        "Опрос удовлетворённости после покупки. Оценка — 10 из 10, клиент готов оставить отзыв на Яндекс.Картах.",
+        SentimentEnum.POSITIVE,
+        0.9,
+        2,
+    ),
+    (
+        7,
+        "Иван из квалификации",
+        CallDirectionEnum.OUTGOING,
+        "Верификация контактных данных. Обновлены email и мобильный номер в карточке клиента.",
+        SentimentEnum.NEUTRAL,
+        0.05,
+        1,
+    ),
+    (
+        8,
+        "Пользовательский ассистент",
+        CallDirectionEnum.OUTGOING,
+        "Показания счётчика успешно зафиксированы. Электросчётчик: 12 345 кВт·ч, лицевой счёт 4567890.",
+        SentimentEnum.NEUTRAL,
+        0.1,
+        1,
+    ),
+    (
+        9,
+        "Пользовательский ассистент",
+        CallDirectionEnum.OUTGOING,
+        "Автоматический тестовый звонок завершён успешно. Все шаги верификации пройдены, качество аудио — в норме.",
+        SentimentEnum.NEUTRAL,
+        0.0,
+        1,
+    ),
+    (
+        10,
+        "Агент реактивации",
+        CallDirectionEnum.OUTGOING,
+        "Исходящий звонок по базе «спящих» клиентов. Персональный промокод отправлен в СМС, интерес подтверждён.",
+        SentimentEnum.POSITIVE,
+        0.55,
+        2,
+    ),
+    (
+        11,
+        "Алексей из поддержки",
+        CallDirectionEnum.INCOMING,
+        "Жалоба на задержку заказа № 44102. Оформлена повторная отправка с приоритетом, выдан промокод, назначен контрольный звонок.",
+        SentimentEnum.NEGATIVE,
+        -0.45,
+        2,
+    ),
+]
+SCENARIO_CYCLE = [s for s in SCENARIOS for _ in range(s[6])]
+
+WORDS_PER_SECOND = 2.3  # разговорный темп русской речи
+TURN_GAP_SECONDS = 1.4  # пауза между репликами (ожидание/обработка)
+
+
+def _scenario_timeline(turns: list[dict]) -> tuple[list[int], int]:
+    """Audio offsets per turn + total duration derived from the transcript itself."""
+    offsets, t = [], 2.0  # гудок и приветствие
+    for turn in turns:
+        offsets.append(int(t * 1000))
+        words = len(turn["message"].split())
+        t += max(1.6, words / WORDS_PER_SECOND) + TURN_GAP_SECONDS
+    return offsets, int(t + 1.5)
+
+
+def _scenario_mood(turns: list[dict], final_score: float) -> list[dict] | None:
+    caller_turns = sum(1 for t in turns if t["speaker"] == "caller")
+    if caller_turns < 2:
+        return None
+    return [
+        {"score": round(final_score * (k + 1) / caller_turns, 2), "caller_turn_index": k} for k in range(caller_turns)
+    ]
+
+
+_LOOPED_AUDIO_CACHE: dict[int, tuple[bytes, list, float]] = {}
+
+
+def _looped_audio(duration_seconds: int) -> tuple[bytes, list, float] | None:
+    """Loop the sample mp3 to the call's actual duration so player time matches call stats."""
+    import shutil as _shutil
+    import subprocess as _subprocess
+    import tempfile
+
+    if not TEST_AUDIO_DATA:
+        return None
+    if duration_seconds in _LOOPED_AUDIO_CACHE:
+        return _LOOPED_AUDIO_CACHE[duration_seconds]
+    ffmpeg_bin = _shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".mp3") as src_f:
+            src_f.write(TEST_AUDIO_DATA)
+            src_f.flush()
+            mp3 = _subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-stream_loop",
+                    "-1",
+                    "-i",
+                    src_f.name,
+                    "-t",
+                    str(duration_seconds),
+                    "-c",
+                    "copy",
+                    "-f",
+                    "mp3",
+                    "pipe:1",
+                ],
+                capture_output=True,
+                check=True,
+            ).stdout
+        pcm = _subprocess.run(
+            [
+                ffmpeg_bin,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                "pipe:0",
+                "-f",
+                "s16le",
+                "-ar",
+                "8000",
+                "-ac",
+                "1",
+                "pipe:1",
+            ],
+            input=mp3,
+            capture_output=True,
+            check=True,
+        ).stdout
+        from src.handlers.call_helpers.audio import CallRecorder
+        from src.handlers.call_helpers.constants import AUDIO
+
+        peaks = CallRecorder.compute_peaks(pcm, AUDIO.WAVEFORM_PEAKS)
+        exact = len(pcm) / (8000 * 2)
+        _LOOPED_AUDIO_CACHE[duration_seconds] = (mp3, peaks, exact)
+        return _LOOPED_AUDIO_CACHE[duration_seconds]
+    except Exception as e:
+        print(f"  Warning: could not loop audio to {duration_seconds}s: {e}")
+        return None
 
 
 async def ensure_demo_user(session) -> tuple[User, UUID]:
@@ -701,10 +913,14 @@ async def seed_calls(
     random.shuffle(assistant_pool)
 
     minute_rate = await _demo_minute_rate(session)
+    assistants_by_name = {a.name: a for a in assistants}
     for i in range(calls_to_create):
-        assistant = assistant_pool[i % len(assistant_pool)]
-        status = random.choice(CALL_STATUSES)
-        direction = random.choice(CALL_DIRECTIONS)
+        dialog_idx, assistant_name, direction, scenario_summary, scenario_sentiment, scenario_score, _w = (
+            SCENARIO_CYCLE[i % len(SCENARIO_CYCLE)]
+        )
+        turns = MOCK_MESSAGES[dialog_idx]
+        assistant = assistants_by_name.get(assistant_name) or assistant_pool[i % len(assistant_pool)]
+        status = CALL_STATUSES[i % len(CALL_STATUSES)]
 
         # Weighted distribution: 50% last 7 days, 50% older (up to 60 days).
         days_ago = random.randint(0, 6) if random.random() < 0.5 else random.randint(7, 60)
@@ -712,21 +928,29 @@ async def seed_calls(
         minutes_ago = random.randint(0, 59)
         call_time = now - timedelta(days=days_ago, hours=hours_ago, minutes=minutes_ago)
 
-        duration = random.randint(15, 600) if status == CallStatusEnum.COMPLETED else 0
+        offsets, duration = _scenario_timeline(turns)
+        if status != CallStatusEnum.COMPLETED:
+            duration = 0
         cost = _demo_billed_cost(duration, minute_rate)
 
         cost_details = None
         if status == CallStatusEnum.COMPLETED:
-            # Synthesize realistic latency + usage facts so the detail page widgets render.
-            turn_count = max(2, duration // random.randint(8, 14))
+            # Latency synthesized; turn count and audio seconds come from the actual transcript.
+            turn_count = sum(1 for t in turns if t["speaker"] == "assistant")
             latency_median = random.randint(420, 720)
             cost_details = {
                 "usage": {
                     "input_text_token": random.randint(800, 2500),
                     "cached_input_text_token": random.randint(0, 1500),
                     "output_text_token": random.randint(20, 120),
-                    "input_audio_second": round(duration * random.uniform(0.3, 0.5), 2),
-                    "output_audio_second": round(duration * random.uniform(0.3, 0.5), 2),
+                    "input_audio_second": round(
+                        sum(len(t["message"].split()) for t in turns if t["speaker"] == "caller") / WORDS_PER_SECOND,
+                        2,
+                    ),
+                    "output_audio_second": round(
+                        sum(len(t["message"].split()) for t in turns if t["speaker"] == "assistant") / WORDS_PER_SECOND,
+                        2,
+                    ),
                 },
                 "wallclock_seconds": float(duration),
                 "turn_latency": {
@@ -740,14 +964,14 @@ async def seed_calls(
                 },
             }
 
-        messages = random.choice(MOCK_MESSAGES) if status == CallStatusEnum.COMPLETED else []
+        messages = turns if status == CallStatusEnum.COMPLETED else []
 
         outgoing = random.choice(outgoing_numbers)
         called = f"+79{random.randint(100_000_000, 999_999_999)}"
 
         # Add call_variables for ~30% of outbound calls to demo personalization feature.
         call_variables = None
-        if direction == CallDirectionEnum.OUTGOING and random.random() < 0.3:
+        if dialog_idx in (3, 4) and random.random() < 0.5:
             sample_variables = [
                 {"name": "Иван Петров", "company": "ООО «Сибирь»", "product": "Корпоративный"},
                 {"name": "Анна Соколова", "company": "ИП Соколова", "product": "Профессиональный"},
@@ -785,18 +1009,12 @@ async def seed_calls(
         summary = None
         sentiment = None
         sentiment_score = None
+        mood_curve = None
         if status == CallStatusEnum.COMPLETED:
-            summary = random.choice(SAMPLE_SUMMARIES)
-            sentiment = random.choices(
-                [SentimentEnum.POSITIVE, SentimentEnum.NEUTRAL, SentimentEnum.NEGATIVE],
-                weights=[60, 25, 15],
-            )[0]
-            if sentiment == SentimentEnum.POSITIVE:
-                sentiment_score = round(random.uniform(0.3, 1.0), 2)
-            elif sentiment == SentimentEnum.NEGATIVE:
-                sentiment_score = round(random.uniform(-1.0, -0.3), 2)
-            else:
-                sentiment_score = round(random.uniform(-0.3, 0.3), 2)
+            summary = scenario_summary
+            sentiment = scenario_sentiment
+            sentiment_score = scenario_score
+            mood_curve = _scenario_mood(turns, scenario_score)
 
         if direction == CallDirectionEnum.OUTGOING:
             called_number = called
@@ -827,6 +1045,7 @@ async def seed_calls(
             summary=summary,
             sentiment=sentiment,
             sentiment_score=sentiment_score,
+            mood_curve=mood_curve,
             created_at=call_time,
             updated_at=call_time,
         )
@@ -843,16 +1062,24 @@ async def seed_calls(
                     speaker=speaker,
                     content=content,
                     sequence=seq,
+                    audio_offset_ms=offsets[seq] if seq < len(offsets) else None,
                 )
                 session.add(message_record)
 
         # Upload recording.
         if has_recording:
+            looped = _looped_audio(duration)
             recording_key = f"{call.id}.mp3"
-            await save_file(recording_key, TEST_AUDIO_DATA, content_type="audio/mpeg")
+            if looped:
+                mp3, peaks, exact = looped
+                await save_file(recording_key, mp3, content_type="audio/mpeg")
+                call.recording_peaks = peaks
+                call.recording_duration = round(exact, 1)
+            else:
+                await save_file(recording_key, TEST_AUDIO_DATA, content_type="audio/mpeg")
+                call.recording_peaks = TEST_AUDIO_PEAKS
+                call.recording_duration = TEST_AUDIO_DURATION
             call.recording_key = recording_key
-            call.recording_peaks = TEST_AUDIO_PEAKS
-            call.recording_duration = TEST_AUDIO_DURATION
 
         if (i + 1) % 10 == 0 or i == calls_to_create - 1:
             print(f"  Created {i + 1}/{calls_to_create} calls...")
@@ -890,27 +1117,35 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
     else:
         phone_number_value = "+74951234567"
         provider = TelephonyProviderEnum.VOXIMPLANT
-        friendly_name = "Демо-номер"
+        friendly_name = "Линия поддержки — Москва"
 
-    phone = PhoneNumber(
-        phone_number=phone_number_value,
-        friendly_name=friendly_name,
-        workspace_id=workspace_id,
-        assistant_id=default_assistant.id if default_assistant else None,
-        provider=provider,
-        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
-        status=PhoneNumberStatusEnum.ACTIVE,
-        capabilities={"voice": True, "sms": False},
-        country_code=phone_number_value[:3] if phone_number_value.startswith("+") else None,
-    )
-    session.add(phone)
+    by_name = {a.name: a for a in assistants}
+    specs = [
+        (phone_number_value, friendly_name, by_name.get("Алексей из поддержки") or default_assistant),
+        ("+78121234567", "Линия поддержки — Санкт-Петербург", by_name.get("Ольга из справочной") or default_assistant),
+        ("+78007005060", "Горячая линия 8-800", by_name.get("Алексей из поддержки") or default_assistant),
+    ]
+    phones = []
+    for number, name, assigned in specs:
+        phone = PhoneNumber(
+            phone_number=number,
+            friendly_name=name,
+            workspace_id=workspace_id,
+            assistant_id=assigned.id if assigned else None,
+            provider=provider,
+            source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+            status=PhoneNumberStatusEnum.ACTIVE,
+            capabilities={"voice": True, "sms": False},
+            country_code="RU" if number.startswith("+7") else None,  # ISO code, matching _country_code_for
+        )
+        session.add(phone)
+        phones.append(phone)
     await session.commit()
 
-    print(f"  Created phone number: {phone.phone_number}")
-    if default_assistant:
-        print(f"  Default assistant for inbound calls: {default_assistant.name}")
+    for p in phones:
+        print(f"  Created phone number: {p.phone_number} ({p.friendly_name})")
 
-    return [phone]
+    return phones
 
 
 async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]):
@@ -1163,6 +1398,32 @@ async def seed_team(session, workspace_id: str, assistants: list[Assistant]) -> 
     return team, members
 
 
+async def seed_extra_teams(session, workspace_id: str, assistants: list[Assistant]) -> None:
+    """Two more teams from still-unassigned assistants so /teams shows real depth (matches the platform shot)."""
+    teams = list((await session.execute(select(Team).where(Team.workspace_id == workspace_id))).scalars())
+    if len(teams) >= 3:
+        print("Extra teams already exist, skipping")
+        return
+
+    free = [a for a in assistants if a.team_id is None]
+    specs = [
+        ("Горячая линия 8-800", "Входящие обращения: справки по заказам, доставке и возвратам."),
+        ("Возврат и удержание", "Реактивация «спящих» клиентов и контроль качества после обращений."),
+    ]
+    for name, description in specs:
+        if len(free) < 2:
+            break
+        members, free = free[:2], free[2:]
+        team = Team(workspace_id=workspace_id, name=name, description=description)
+        session.add(team)
+        await session.flush()
+        for index, member in enumerate(members):
+            member.team_id = team.id
+            member.is_team_entry = index == 0
+        print(f"  Created team '{name}' with {len(members)} members")
+    await session.commit()
+
+
 async def seed_team_call(session, workspace_id: str, team: Team | None, members: list[Assistant]) -> None:
     """Create one completed team-handoff call so the call-detail config timeline is demoable, idempotent."""
     if team is None or len(members) < 2:
@@ -1252,6 +1513,7 @@ async def seed_database() -> None:
             # Step 4.5: A demo team + one team-handoff call (showcases the call-detail config timeline).
             team, team_members = await seed_team(session, workspace_id, assistants)
             await seed_team_call(session, workspace_id, team, team_members)
+            await seed_extra_teams(session, workspace_id, assistants)
 
             # Step 5: campaigns (cosmetic metadata only).
             await seed_campaigns(session, workspace_id, assistants)

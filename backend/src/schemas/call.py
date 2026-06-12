@@ -8,6 +8,7 @@ from src.enums.common import CurrencyEnum, LanguageEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallOutcomeEnum,
+    CallSearchFieldEnum,
     CallStatusEnum,
     EndCallReasonEnum,
     SentimentEnum,
@@ -191,6 +192,12 @@ class CallResponse(BaseModel):
         )
 
 
+class CallMatch(BaseModel):
+    field: CallSearchFieldEnum
+    snippet: str | None = None
+    audio_offset_ms: int | None = None
+
+
 class CallSummaryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -213,6 +220,7 @@ class CallSummaryResponse(BaseModel):
     team_id: UUID | None
     created_at: datetime
     assistant_config: dict | None = Field(default=None, exclude=True)
+    match: CallMatch | None = None  # present only on search results
 
     @computed_field
     @property

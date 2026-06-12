@@ -4,9 +4,9 @@ import { LOSS, computeMonthlyLoss, paybackClients } from '$lib/data/loss-calcula
 import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 
 describe('computeMonthlyLoss', () => {
-	it('computes the central (high) figure as missed × weeks × share × check', () => {
-		const { high } = computeMonthlyLoss(15, 2500, 0.55);
-		expect(high).toBe(Math.round(15 * LOSS.WEEKS_PER_MONTH * 0.55 * 2500));
+	it('computes the central (high) figure as missed × share × check (all monthly)', () => {
+		const { high } = computeMonthlyLoss(60, 2500, 0.55);
+		expect(high).toBe(Math.round(60 * 0.55 * 2500));
 	});
 
 	it('low end is the conservative band of the high end', () => {
@@ -66,7 +66,7 @@ describe('vertical lossCalc config', () => {
 
 	it('slider defaults sit within their own min/max', () => {
 		for (const v of INDUSTRY_VERTICALS) {
-			const { missedPerWeek: mpw, avgCheck: ac, bookingShare } = v.lossCalc;
+			const { missedPerMonth: mpw, avgCheck: ac, bookingShare } = v.lossCalc;
 			expect(mpw.default, `${v.slug} missed`).toBeGreaterThanOrEqual(mpw.min);
 			expect(mpw.default, `${v.slug} missed`).toBeLessThanOrEqual(mpw.max);
 			expect(ac.default, `${v.slug} check`).toBeGreaterThanOrEqual(ac.min);
@@ -78,8 +78,8 @@ describe('vertical lossCalc config', () => {
 
 	it('produces a sane non-zero loss range at every vertical default', () => {
 		for (const v of INDUSTRY_VERTICALS) {
-			const { missedPerWeek, avgCheck, bookingShare } = v.lossCalc;
-			const { low, high } = computeMonthlyLoss(missedPerWeek.default, avgCheck.default, bookingShare);
+			const { missedPerMonth, avgCheck, bookingShare } = v.lossCalc;
+			const { low, high } = computeMonthlyLoss(missedPerMonth.default, avgCheck.default, bookingShare);
 			expect(low, v.slug).toBeGreaterThan(0);
 			expect(high, v.slug).toBeGreaterThanOrEqual(low);
 		}

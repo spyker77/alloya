@@ -7,7 +7,7 @@
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { ArrowLeftRight, ExternalLink, Sparkles } from 'lucide-svelte';
-	import { formatCost, formatDateShort, formatNumber, minorToMajor } from '$lib/utils';
+	import { formatCostMajor, formatDateShort, formatNumber, minorToMajor } from '$lib/utils';
 	import { getStatusBadgeVariant, SubscriptionStatus } from '$lib/constants';
 	import { subscriptionStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
@@ -92,7 +92,7 @@
 						{/if}
 					</div>
 					<p class="text-muted-foreground text-sm">
-						{formatCost(
+						{formatCostMajor(
 							minorToMajor(plan.monthly_price),
 							plan.currency,
 							0
@@ -111,7 +111,7 @@
 					<div class="bg-muted/30 rounded-xl p-4">
 						<p class="text-muted-foreground text-xs">{m.settings_overagerate()}</p>
 						<p class="mt-1 text-lg font-semibold">
-							{formatCost(minorToMajor(plan.price_per_extra_minute), plan.currency)}{m.settings_perminute()}
+							{formatCostMajor(minorToMajor(plan.price_per_extra_minute), plan.currency)}{m.settings_perminute()}
 						</p>
 					</div>
 				</div>
