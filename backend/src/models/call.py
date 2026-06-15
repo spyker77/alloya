@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.common import CurrencyEnum
+from src.enums.fraud import FraudRiskLevelEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallOutcomeEnum,
@@ -52,6 +53,13 @@ class Call(AbstractBase):
     )
     outcome_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome_extracted_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    fraud_risk_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fraud_flags: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    fraud_risk_level: Mapped[FraudRiskLevelEnum | None] = mapped_column(
+        Enum(FraudRiskLevelEnum, native_enum=False, length=32),
+        nullable=True,
+        index=True,
+    )
     search_vector: Mapped[str | None] = mapped_column(
         TSVECTOR,
         Computed(

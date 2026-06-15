@@ -75,6 +75,7 @@ from src.services.cost_tracking import CostService
 from src.services.live import LiveConnectionManager, publish_workspace_event
 from src.services.payment import PaymentService
 from src.taskiq.tasks.email import send_transcript_email_task
+from src.taskiq.tasks.fraud import detect_fraud_task
 from src.taskiq.tasks.notification import notify_workspace_new_call_task
 from src.taskiq.tasks.reflection import reflect_on_call_task
 from src.utils.text_utils import substitute_variables
@@ -1024,6 +1025,12 @@ class CallWebSocketHandler:
                 await reflect_on_call_task.kiq(str(self.call.id))
             except Exception:
                 logger.warning(f"Failed to enqueue reflection for call {self.call_id}")
+
+        if self.call.assistant_id:
+            try:
+                await detect_fraud_task.kiq(str(self.call.id))
+            except Exception:
+                logger.warning(f"Failed to enqueue fraud detection for call {self.call_id}")
 
     async def _end_call_session(self, end_call_reason: EndCallReasonEnum) -> None:
         try:

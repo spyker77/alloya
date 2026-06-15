@@ -78,7 +78,7 @@ async def _is_semantic_duplicate(candidate: Guideline, existing_guidelines: list
         logger.info(
             f"Dedup dropped {candidate.guideline!r} — duplicates existing #{verdict.duplicate_of}: {verdict.reasoning}"
         )
-    return verdict.duplicate_of is not None, result.usage()
+    return verdict.duplicate_of is not None, result.usage
 
 
 async def filter_semantic_duplicates(
@@ -133,6 +133,6 @@ async def run_reflection(
 
     return ReflectionRunResult(
         output=ReflectionResult(guidelines=filtered),
-        reflection_usage=result.usage(),
+        reflection_usage=result.usage,
         dedup_usage=dedup_usage,
     )

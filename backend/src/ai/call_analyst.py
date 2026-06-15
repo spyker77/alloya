@@ -92,7 +92,7 @@ async def _classify_with_llm(conversation: list[MessageInput], system_prompt: st
             f"LLM outcome classification: {result.output.outcome.value} "
             f"(confidence={result.output.confidence:.2f}) — {result.output.summary}"
         )
-        return ClassificationResult(outcome=result.output, usage=result.usage())
+        return ClassificationResult(outcome=result.output, usage=result.usage)
     except TimeoutError:
         logger.warning(f"Outcome classification timed out after {ANALYSIS.OUTCOME_TIMEOUT}s")
         return None
@@ -111,7 +111,7 @@ async def analyze_sentiment(messages: list[MessageInput]) -> SentimentAnalysisRe
         async with asyncio.timeout(SENTIMENT_TIMEOUT):
             result = await sentiment_agent.run(f"Проанализируй тональность этого звонка:\n\n{transcript}")
         logger.info(f"Sentiment analysis: {result.output.sentiment.value}, score={result.output.sentiment_score:.2f}")
-        return SentimentAnalysisResult(result=result.output, usage=result.usage())
+        return SentimentAnalysisResult(result=result.output, usage=result.usage)
     except TimeoutError:
         logger.warning(f"Sentiment analysis timed out after {SENTIMENT_TIMEOUT}s")
         return None

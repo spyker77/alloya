@@ -186,7 +186,7 @@ def run_benchmark(transcripts: list[TranscriptData], rounds: int, model: str, mo
                     try:
                         result = await sent_agent.run(f"Проанализируй тональность этого звонка:\n\n{t.transcript}")
                         elapsed = time.monotonic() - t0
-                        usage = result.usage()
+                        usage = result.usage
                         cost = (
                             usage.input_tokens * model_pricing["input"] + usage.output_tokens * model_pricing["output"]
                         ) / 1_000_000
@@ -237,7 +237,7 @@ def run_benchmark(transcripts: list[TranscriptData], rounds: int, model: str, mo
                             deps=deps,
                         )
                         elapsed = time.monotonic() - t0
-                        usage = result.usage()
+                        usage = result.usage
                         cost = (
                             usage.input_tokens * model_pricing["input"] + usage.output_tokens * model_pricing["output"]
                         ) / 1_000_000

@@ -316,6 +316,34 @@ async def send_contact_form_notification(to_email: str, sender_name: str, sender
     return await send_email(to=to_email, subject=subject, html=html)
 
 
+async def send_fraud_alert_email(
+    to_email: str,
+    call_id: str,
+    workspace_id: str,
+    severity: str,
+    categories: list[str],
+    evidence: str,
+    dashboard_url: str,
+) -> bool:
+    # Flags a call for HUMAN review — ops confirms and blocks the account if warranted. Never auto-acts.
+    cats = html_escape(", ".join(categories)) or "—"
+    ev = html_escape(evidence) or "—"
+    html = (
+        f"<p>⚠️ Звонок помечен как потенциально мошеннический (уровень: {html_escape(severity)}).</p>"
+        "<ul>"
+        f"<li><b>Call ID:</b> {html_escape(call_id)}</li>"
+        f"<li><b>Workspace:</b> {html_escape(workspace_id)}</li>"
+        f"<li><b>Сигналы:</b> {cats}</li>"
+        "</ul>"
+        "<p><b>Цитата из разговора:</b></p>"
+        f'<blockquote style="border-left:3px solid #c00;padding-left:12px;color:#333">{ev}</blockquote>'
+        f'<p><a href="{html_escape(dashboard_url)}">Открыть звонок</a> — проверьте и при подтверждении '
+        "заблокируйте аккаунт согласно условиям использования.</p>"
+    )
+    subject = f"[аллоя ops] ⚠️ Подозрение на мошенничество ({severity})"
+    return await send_email(to=to_email, subject=subject, html=html)
+
+
 async def send_invoice_issued_email(to_email: str, workspace_name: str, entity_name: str, invoice_number: str) -> bool:
     workspace_label = html_escape(workspace_name)
     entity_label = html_escape(entity_name)

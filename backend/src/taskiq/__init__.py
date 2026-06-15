@@ -17,6 +17,7 @@ from src.taskiq.tasks import billing as _billing  # noqa: F401
 from src.taskiq.tasks import call as _call  # noqa: F401
 from src.taskiq.tasks import campaign as _campaign  # noqa: F401
 from src.taskiq.tasks import email as _email  # noqa: F401
+from src.taskiq.tasks import fraud as _fraud  # noqa: F401
 from src.taskiq.tasks import knowledge as _knowledge  # noqa: F401
 from src.taskiq.tasks import maintenance as _maintenance  # noqa: F401
 from src.taskiq.tasks import notification as _notification  # noqa: F401

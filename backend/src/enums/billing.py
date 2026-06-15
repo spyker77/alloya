@@ -80,6 +80,7 @@ class CostCategoryEnum(StrEnum):
     REALTIME_TOKENS = "realtime_tokens"
     OUTCOME_CLASSIFICATION = "outcome_classification"
     SENTIMENT_ANALYSIS = "sentiment_analysis"
+    FRAUD_DETECTION = "fraud_detection"
     TIME_PARSING = "time_parsing"
     EMBEDDING = "embedding"
     TELEPHONY_VOICE = "telephony_voice"

@@ -126,7 +126,7 @@ async def test_filter_semantic_duplicates_drops_flagged_keeps_new(monkeypatch):
         result = MagicMock()
         duplicate_of = 1 if "Назови дату" in prompt else None
         result.output = DedupVerdict(duplicate_of=duplicate_of, reasoning="Тестовое объяснение решения.")
-        result.usage.return_value = RunUsage(input_tokens=100, output_tokens=20)
+        result.usage = RunUsage(input_tokens=100, output_tokens=20)
         return result
 
     monkeypatch.setattr(dedup_agent, "run", _fake_run)
@@ -176,12 +176,12 @@ async def test_run_reflection_assembles_result_with_separate_usages(monkeypatch)
     candidate = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
     reflection_result = MagicMock()
     reflection_result.output = ReflectionResult(guidelines=[candidate])
-    reflection_result.usage.return_value = RunUsage(input_tokens=500, output_tokens=120)
+    reflection_result.usage = RunUsage(input_tokens=500, output_tokens=120)
     monkeypatch.setattr(reflection_agent, "run", AsyncMock(return_value=reflection_result))
 
     dedup_result = MagicMock()
     dedup_result.output = DedupVerdict(duplicate_of=None, reasoning="Новое поведение, в списке нет.")
-    dedup_result.usage.return_value = RunUsage(input_tokens=80, output_tokens=15)
+    dedup_result.usage = RunUsage(input_tokens=80, output_tokens=15)
     monkeypatch.setattr(dedup_agent, "run", AsyncMock(return_value=dedup_result))
 
     run = await _run_reflection(["Подтверди номер телефона перед завершением"])
@@ -197,7 +197,7 @@ async def test_run_reflection_skips_dedup_without_existing_guidelines(monkeypatc
     candidate = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
     reflection_result = MagicMock()
     reflection_result.output = ReflectionResult(guidelines=[candidate])
-    reflection_result.usage.return_value = RunUsage(input_tokens=500, output_tokens=120)
+    reflection_result.usage = RunUsage(input_tokens=500, output_tokens=120)
     monkeypatch.setattr(reflection_agent, "run", AsyncMock(return_value=reflection_result))
 
     dedup_spy = AsyncMock()
