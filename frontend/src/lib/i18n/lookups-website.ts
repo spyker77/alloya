@@ -853,3 +853,30 @@ const WEBSITE_VERTICAL = {
 export function websiteVerticalMessages(i18nKey: string) {
 	return WEBSITE_VERTICAL[i18nKey as keyof typeof WEBSITE_VERTICAL];
 }
+
+const WEBSITE_MCP_INTEGRATION = {
+	openclaw: {
+		cardDesc: m.website_mcp_integration_openclaw_desc,
+		metaTitle: m.website_mcp_openclaw_meta_title,
+		metaDescription: m.website_mcp_openclaw_meta_description,
+		heroTitle: m.website_mcp_openclaw_hero_title,
+		heroSubtitle: m.website_mcp_openclaw_hero_subtitle,
+		intro: m.website_mcp_openclaw_intro,
+		stepAdd: m.website_mcp_openclaw_step_add,
+		stepUse: m.website_mcp_openclaw_step_use
+	},
+	hermes: {
+		cardDesc: m.website_mcp_integration_hermes_desc,
+		metaTitle: m.website_mcp_hermes_meta_title,
+		metaDescription: m.website_mcp_hermes_meta_description,
+		heroTitle: m.website_mcp_hermes_hero_title,
+		heroSubtitle: m.website_mcp_hermes_hero_subtitle,
+		intro: m.website_mcp_hermes_intro,
+		stepAdd: m.website_mcp_hermes_step_add,
+		stepUse: m.website_mcp_hermes_step_use
+	}
+} as const;
+
+export function mcpIntegrationMessages(i18nKey: string) {
+	return WEBSITE_MCP_INTEGRATION[i18nKey as keyof typeof WEBSITE_MCP_INTEGRATION];
+}

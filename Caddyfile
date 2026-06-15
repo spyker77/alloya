@@ -28,6 +28,18 @@
 			header_up Host {host}
 		}
 	}
+	# MCP server (agent protocol) → backend: POST and SSE only. Browser GET /mcp (marketing page) falls
+	# through to the frontend. Mirrors the Traefik content-negotiation split in prod.
+	@mcpPost {
+		path /mcp /mcp/*
+		method POST
+	}
+	@mcpSse {
+		path /mcp /mcp/*
+		header Accept *text/event-stream*
+	}
+	reverse_proxy @mcpPost backend:8000
+	reverse_proxy @mcpSse backend:8000
 	# Frontend SPA (default).
 	reverse_proxy frontend:3000
 }

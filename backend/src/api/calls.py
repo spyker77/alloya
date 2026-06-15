@@ -8,9 +8,9 @@ from src.config import CONFIG
 from src.dependencies import (
     CallSessionSvc,
     CallSvc,
+    Db,
     InternalOnly,
     JwtWorkspaceMember,
-    PhoneNumberSvc,
     WorkspaceAdmin,
     WorkspaceMember,
 )
@@ -32,12 +32,18 @@ from src.schemas.live_events import LiveWhisperRequest, LiveWhisperResponse
 from src.security.bot_traps import looks_like_bot
 from src.security.destination_filter import allowed_country_codes_phrase, looks_like_bad_destination
 from src.security.jwt import create_demo_token
-from src.services.billing import can_workspace_make_calls
 from src.services.demo import (
     DEMO_ASSISTANT_NAME,
     DemoAssistantInfo,
     get_demo_context_addendum,
     get_demo_locale_overrides,
+)
+from src.services.dial import (
+    AssistantNotFound,
+    BillingNotAllowed,
+    DestinationBlocked,
+    NoPhoneNumber,
+    place_outbound_call,
 )
 from src.services.live import LiveConnectionManager
 from src.taskiq.tasks.call import process_call_task
@@ -106,77 +112,46 @@ async def get_queue_status(ws: WorkspaceMember, call_service: CallSvc) -> QueueS
 
 
 @router.post("/dial")
-async def queue_dial_request(
-    dial_request: DialRequest,
-    ws: WorkspaceMember,
-    call_service: CallSvc,
-    phone_service: PhoneNumberSvc,
-) -> DialResponse:
+async def queue_dial_request(dial_request: DialRequest, ws: WorkspaceMember, db: Db) -> DialResponse:
     """
     Ставит исходящий звонок в очередь. Требует активного биллинга и свободного
     номера в рабочем пространстве. Возвращает `call_id`; финальный статус
     приходит асинхронно — опрашивайте статус звонка или подпишитесь на
     live-поток.
     """
-    _reject_blocked_destination(
-        dial_request.called_number,
-        country_detail=f"Звонки доступны только на номера с {allowed_country_codes_phrase()}.",
-        premium_detail="Звонки на этот номер не поддерживаются.",
-        log_event="dial_destination_blocked",
-    )
-
-    assistant_config = await call_service.load_assistant_config(dial_request.assistant_id, ws.workspace_id)
-
-    if not assistant_config:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Ассистент {dial_request.assistant_id} не найден",
+    try:
+        call = await place_outbound_call(db, ws.workspace_id, dial_request.called_number, dial_request.assistant_id)
+    except DestinationBlocked as e:
+        logger.warning(f"dial_destination_blocked reason={e.reason}")
+        detail = (
+            f"Звонки доступны только на номера с {allowed_country_codes_phrase()}."
+            if e.reason == "country"
+            else "Звонки на этот номер не поддерживаются."
         )
-
-    # Check billing eligibility before allocating resources.
-    allowed, reason = await can_workspace_make_calls(ws.workspace_id)
-    if not allowed:
-        raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=reason)
-
-    # Select an available phone number for outbound call.
-    phone_record, _unavailable_reason = await phone_service.get_available_phone_for_workspace(ws.workspace_id)
-    if not phone_record:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail) from e
+    except AssistantNotFound as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Ассистент {dial_request.assistant_id} не найден"
+        ) from e
+    except BillingNotAllowed as e:
+        raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=e.reason) from e
+    except NoPhoneNumber as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="В рабочем пространстве нет подключённых номеров. Добавьте номер телефона.",
-        )
-
-    try:
-        # Create call record first.
-        call = await call_service.create_outbound_call(
-            called_number=dial_request.called_number,
-            outgoing_number=phone_record.phone_number,
-            assistant_id=dial_request.assistant_id,
-            assistant_config=assistant_config,
-            phone_number_id=phone_record.id,
-        )
-
-        # Queue the call using TaskIQ.
-        await process_call_task.kiq(str(call.id))
-
-        logger.info(f"Queued call {call.id} via phone {phone_record.id}")
-
-        return DialResponse(
-            call_id=call.id,
-            status=CallStatusEnum.QUEUED,
-            message=f"Звонок на {dial_request.called_number} поставлен в очередь",
-        )
-
-    except HTTPException:
-        # Re-raise HTTP exceptions as-is (they're already handled above).
-        raise
-
+        ) from e
     except Exception as e:
         logger.exception("Error queuing dial request")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Не удалось поставить звонок в очередь. Попробуйте снова.",
         ) from e
+
+    return DialResponse(
+        call_id=call.id,
+        status=CallStatusEnum.QUEUED,
+        message=f"Звонок на {dial_request.called_number} поставлен в очередь",
+    )
 
 
 @router.post("/test")

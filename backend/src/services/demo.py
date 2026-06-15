@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
-from src.enums.assistant import AgentRoleEnum
+from src.enums.assistant import AgentRoleEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.common import LanguageEnum, WorkspaceRoleEnum
 from src.infrastructure.db import db_context
 from src.models.assistant import Assistant
@@ -36,6 +36,8 @@ DEMO_ASSISTANT_SYSTEM_PROMPT = (
     "их своими словами — направь к документам на сайте. Если чего-то не знаешь — честно скажи и предложи "
     "связаться с командой аллоя."
 )
+DEMO_ASSISTANT_VOICE = YandexVoiceEnum.LERA
+DEMO_ASSISTANT_AMPLUA = YandexAmpluaEnum.FRIENDLY
 
 
 @dataclass(frozen=True)
@@ -93,8 +95,8 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                     description="Наш ассистент для демо звонков",
                     system_prompt=DEMO_ASSISTANT_SYSTEM_PROMPT,
                     llm_model=DEFAULT_REALTIME_MODEL,
-                    voice=config.default_voice.value,
-                    amplua=config.default_amplua,
+                    voice=DEMO_ASSISTANT_VOICE,
+                    amplua=DEMO_ASSISTANT_AMPLUA,
                     language=LanguageEnum.RU,
                     vad_mode=config.default_vad_mode,
                     silence_timeout_seconds=30,

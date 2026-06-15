@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -44,6 +44,7 @@ from src.infrastructure.sentry import init_sentry
 from src.infrastructure.storage import close_storage, init_storage
 from src.infrastructure.twilio import close_twilio_client
 from src.logging_config import route_uvicorn_to_root, setup_logging
+from src.mcp_server import build_mcp_app, telephony_mcp
 from src.middleware import setup_exception_handlers
 from src.services.demo import ensure_demo_assistant
 from src.services.live import LiveConnectionManager
@@ -84,7 +85,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.shutdown_manager = shutdown_manager
     app.state.shutdown_event = shutdown_event
 
-    yield
+    async with AsyncExitStack() as stack:
+        if not broker.is_worker_process:
+            await stack.enter_async_context(telephony_mcp.session_manager.run())
+        yield
 
     await shutdown_manager.graceful_shutdown()
     await live_manager.stop()
@@ -163,3 +167,5 @@ if CONFIG.ENVIRONMENT != EnvironmentEnum.PROD:
     api_router.include_router(testing_router, include_in_schema=False)
 
 app.include_router(api_router)
+
+app.mount("/mcp", build_mcp_app())

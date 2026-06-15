@@ -1,7 +1,7 @@
 import logging
 import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import Depends
@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.enums.campaign import ScheduleTypeEnum
+from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallSearchFieldEnum,
@@ -209,23 +210,20 @@ class CallService:
         else:
             called_number, outgoing_number = call.called_number, call.outgoing_number
 
-        retry_call = Call(
-            direction=CallDirectionEnum.OUTGOING,
+        retry_call = self.build_outbound_call(
             called_number=called_number,
             outgoing_number=outgoing_number,
-            workspace_id=call.workspace_id,
             assistant_id=call.assistant_id,
             team_id=call.team_id,
             assistant_config=call.assistant_config,
+            workspace_id=call.workspace_id,
+            currency=call.currency,
+            scheduled_at=scheduled_at,
+            phone_number_id=call.phone_number_id,
             campaign_id=call.campaign_id,
             call_variables=call.call_variables,
             parent_call_id=call.id,
             retry_count=call.retry_count + 1,
-            phone_number_id=call.phone_number_id,
-            schedule_type=ScheduleTypeEnum.SCHEDULED,
-            scheduled_at=scheduled_at,
-            status=CallStatusEnum.SCHEDULED,
-            currency=call.currency,
         )
         self.db.add(retry_call)
         await self.db.commit()
@@ -235,6 +233,49 @@ class CallService:
             f"(attempt {call.retry_count + 1}/{config.auto_retry_max_attempts})"
         )
 
+    @staticmethod
+    def build_outbound_call(
+        called_number: str,
+        outgoing_number: str,
+        assistant_id: UUID,
+        team_id: UUID | None,
+        assistant_config: dict,
+        workspace_id: UUID,
+        currency: CurrencyEnum,
+        scheduled_at: datetime | None = None,
+        schedule_type: ScheduleTypeEnum | None = None,
+        phone_number_id: UUID | None = None,
+        campaign_id: UUID | None = None,
+        call_variables: dict | None = None,
+        parent_call_id: UUID | None = None,
+        retry_count: int = 0,
+    ) -> Call:
+        """Single layout for an outbound Call row, shared by the dial flow, campaigns, and auto-retry.
+        A future ``scheduled_at`` makes it SCHEDULED (process_scheduled_calls_task fires it later); otherwise
+        QUEUED. Construction only — callers own persistence: immediate dials commit + acquire a slot, while
+        campaign/retry add without one.
+        """
+        if schedule_type is None:
+            schedule_type = ScheduleTypeEnum.SCHEDULED if scheduled_at else ScheduleTypeEnum.IMMEDIATE
+        return Call(
+            direction=CallDirectionEnum.OUTGOING,
+            called_number=called_number,
+            outgoing_number=outgoing_number,
+            assistant_id=assistant_id,
+            team_id=team_id,
+            assistant_config=assistant_config,
+            workspace_id=workspace_id,
+            currency=currency,
+            phone_number_id=phone_number_id,
+            campaign_id=campaign_id,
+            call_variables=call_variables,
+            parent_call_id=parent_call_id,
+            retry_count=retry_count,
+            schedule_type=schedule_type,
+            scheduled_at=scheduled_at,
+            status=CallStatusEnum.SCHEDULED if scheduled_at else CallStatusEnum.QUEUED,
+        )
+
     async def create_outbound_call(
         self,
         called_number: str,
@@ -242,33 +283,34 @@ class CallService:
         assistant_id: UUID,
         assistant_config: AssistantConfig,
         phone_number_id: UUID | None,
+        scheduled_at: datetime | None = None,
     ) -> Call:
         billing_currency = (await self.db.get_one(Workspace, assistant_config.workspace_id)).billing_currency
 
-        call = Call(
-            direction=CallDirectionEnum.OUTGOING,
+        call = self.build_outbound_call(
             called_number=called_number,
             outgoing_number=outgoing_number,
             assistant_id=assistant_id,
             team_id=assistant_config.team_id,
             assistant_config=assistant_config.model_dump(mode="json"),
             workspace_id=assistant_config.workspace_id,
-            phone_number_id=phone_number_id,
-            status=CallStatusEnum.QUEUED,
             currency=billing_currency,
+            scheduled_at=scheduled_at,
+            phone_number_id=phone_number_id,
         )
         self.db.add(call)
         await self.db.commit()
 
-        # Test calls (no phone_number_id) use platform numbers and skip CallSession tracking.
-        if phone_number_id:
+        # Immediate calls reserve a concurrency slot now; scheduled calls reserve none — the scheduler fires
+        # them later, like campaign calls. Test calls (no phone_number_id) skip CallSession tracking.
+        if phone_number_id and not scheduled_at:
             await self.session_service.acquire_slot(
                 call_id=call.id,
                 phone_number_id=phone_number_id,
                 workspace_id=assistant_config.workspace_id,
             )
 
-        logger.info(f"Created outbound call {call.id}")
+        logger.info(f"Created outbound call {call.id}" + (f", scheduled for {scheduled_at}" if scheduled_at else ""))
         return call
 
     async def create_incoming_call(

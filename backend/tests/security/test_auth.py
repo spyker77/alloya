@@ -12,6 +12,7 @@ from src.security.auth import (
     authenticate_demo_websocket,
     authenticate_websocket,
     get_current_user_from_token,
+    resolve_workspace_from_api_key,
 )
 from src.security.jwt import AccessTokenClaims, create_access_token, create_demo_token, create_refresh_token
 from src.services.api_key import APIKeyService
@@ -68,7 +69,6 @@ async def test_get_current_user_inactive(db_session, test_user, redis_client):
 
 async def test_get_current_user_with_api_key(db_session, test_user, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
-    # Create an API key for the workspace.
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id, "Test Key", created_by_user_id=test_user.user.id
     )
@@ -118,6 +118,25 @@ async def test_get_current_user_invalid_api_key(db_session, redis_client):
 
     assert exc_info.value.status_code == 401
     assert "Недействительный API-ключ" in exc_info.value.detail
+
+
+async def test_resolve_workspace_from_api_key(db_session, test_user, redis_client):
+    api_key_service = APIKeyService(db_session, redis_client)
+    _, plain = await api_key_service.create_api_key(test_user.workspace_id, "mcp", test_user.user.id)
+    assert await resolve_workspace_from_api_key(plain) == test_user.workspace_id
+    assert await resolve_workspace_from_api_key("not-a-real-key") is None
+    assert await resolve_workspace_from_api_key(None) is None
+
+
+async def test_resolve_workspace_rejects_deactivated_user(db_session, test_user, redis_client):
+    api_key_service = APIKeyService(db_session, redis_client)
+    _, plain = await api_key_service.create_api_key(test_user.workspace_id, "mcp", test_user.user.id)
+    await UserService(db_session).deactivate_user(test_user.user.id)
+
+    assert await resolve_workspace_from_api_key(plain) is None  # MCP path
+    with pytest.raises(HTTPException) as exc_info:  # REST path agrees
+        await _authenticate(api_key=plain, claims=None, db=db_session, api_key_service=api_key_service)
+    assert exc_info.value.status_code == 401
 
 
 async def test_get_current_user_from_token_valid(test_user):

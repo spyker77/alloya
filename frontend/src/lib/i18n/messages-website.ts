@@ -1762,3 +1762,93 @@ export const website_vslegacy_legacy_point4 = (): string => 'Любая прав
 export const website_vslegacy_legacy_point5 = (): string => 'Реклама привела звонок — бот его слил';
 export const website_vslegacy_subtitle = (): string => 'Скрипт против разговора.';
 export const website_vslegacy_title = (): string => 'Не из тех роботов.';
+
+export const website_nav_mcp = (): string => 'MCP';
+export const website_mcp_meta_title = (): string => 'MCP-сервер для голосовых ИИ-агентов · аллоя';
+export const website_mcp_meta_description = (): string =>
+	'Подключите ИИ-агента к телефонии аллоя через MCP: совершайте звонки, читайте историю, расшифровки и записи. Российская инфраструктура, 152-ФЗ.';
+export const website_mcp_hero_title = (): string => 'Телефония для вашего ИИ-агента.';
+export const website_mcp_hero_subtitle = (): string =>
+	'Подключите любого ИИ-агента через MCP: совершайте звонки и анализируйте их результаты — без интеграции с нуля.';
+export const website_mcp_intro = (): string =>
+	'MCP-сервер аллоя даёт вашему ассистенту инструменты, чтобы совершать звонки и работать с их результатами прямо в диалоге. Совместим со стандартом Model Context Protocol — добавьте сервер в Claude, Cursor или своего агента и работайте на российской инфраструктуре.';
+export const website_mcp_tools_title = (): string => 'Что умеет агент.';
+export const website_mcp_tool_makecall_title = (): string => 'Исходящий звонок';
+export const website_mcp_tool_makecall_desc = (): string =>
+	'Поставьте звонок в очередь и ассистент наберёт указанный номер.';
+export const website_mcp_tool_calls_title = (): string => 'История звонков';
+export const website_mcp_tool_calls_desc = (): string =>
+	'Список последних звонков с фильтрами по статусу и направлению.';
+export const website_mcp_tool_call_title = (): string => 'Детали звонка';
+export const website_mcp_tool_call_desc = (): string =>
+	'Статус, длительность, резюме, итог и тональность по одному звонку.';
+export const website_mcp_tool_transcript_title = (): string => 'Расшифровка';
+export const website_mcp_tool_transcript_desc = (): string =>
+	'Полная расшифровка разговора по репликам — собеседник и ассистент.';
+export const website_mcp_tool_recording_title = (): string => 'Запись разговора';
+export const website_mcp_tool_recording_desc = (): string => 'Временная защищённая ссылка на аудиозапись звонка.';
+export const website_mcp_tool_assistants_title = (): string => 'Ассистенты';
+export const website_mcp_tool_assistants_desc = (): string => 'Список ассистентов — выберите, кто будет вести звонок.';
+export const website_mcp_connect_title = (): string => 'Как подключить.';
+export const website_mcp_connect_desc = (): string =>
+	'Создайте API-ключ в настройках и добавьте MCP-сервер аллоя в конфигурацию своего агента. Аутентификация — по ключу как Bearer-токен в заголовке Authorization.';
+export const website_mcp_inspector_title = (): string => 'Проверьте подключение.';
+export const website_mcp_inspector_desc = (): string =>
+	'Откройте официальный MCP Inspector, укажите адрес сервера и ключ — увидите доступные инструменты и сможете вызвать их вручную, ещё до подключения агента.';
+export const website_mcp_cta_title = (): string => 'Готовы подключить агента?';
+export const website_mcp_cta_subtitle = (): string => 'Создайте API-ключ и начните за несколько минут.';
+export const website_mcp_cta_button = (): string => 'Создать API-ключ';
+export const website_mcp_faq_title = (): string => 'Частые вопросы.';
+export const website_mcp_faq_subtitle = (): string => 'Коротко о подключении и возможностях.';
+export const website_mcp_faq_q1 = (): string => 'Что такое MCP-сервер аллоя?';
+export const website_mcp_faq_a1 = (): string =>
+	'Это сервер Model Context Protocol (MCP), который даёт вашему ИИ-агенту доступ к голосовой телефонии аллоя: совершать звонки и читать их историю, расшифровки и записи. Данные — на российской инфраструктуре, по 152-ФЗ.';
+export const website_mcp_faq_q2 = (): string => 'Каких ИИ-агентов можно подключить?';
+export const website_mcp_faq_a2 = (): string =>
+	'Любого MCP-совместимого: Claude Desktop, Cursor, VS Code, Gemini CLI, а также агентов на базе OpenClaw, Hermes и собственных решений.';
+export const website_mcp_faq_q3 = (): string => 'Как агент аутентифицируется?';
+export const website_mcp_faq_a3 = (): string =>
+	'По API-ключу рабочего пространства — как Bearer-токен в заголовке Authorization. Создайте ключ в настройках и укажите адрес MCP-сервера в конфигурации агента.';
+export const website_mcp_faq_q4 = (): string => 'Может ли агент совершать настоящие звонки?';
+export const website_mcp_faq_a4 = (): string =>
+	'Да, через инструмент make_call. Действуют те же проверки, что и в панели: разрешённые направления, баланс и подключённый номер рабочего пространства.';
+export const website_mcp_faq_q5 = (): string => 'Сколько это стоит?';
+export const website_mcp_faq_a5 = (): string =>
+	'MCP-сервер входит в тариф — звонки тарифицируются по вашему плану. Подробности на странице тарифов.';
+
+// MCP integrations: cross-link section on /mcp + dedicated pages.
+export const website_mcp_integrations_title = (): string => 'Готовые интеграции.';
+export const website_mcp_integrations_subtitle = (): string => 'Пошаговые инструкции для популярных ИИ-агентов.';
+export const website_mcp_integration_openclaw_desc = (): string => 'Автономный ИИ-агент OpenClaw.';
+export const website_mcp_integration_hermes_desc = (): string => 'ИИ-агент Hermes от Nous Research.';
+
+// Shared labels for integration pages.
+export const website_mcp_integration_steps_title = (): string => 'Как подключить.';
+export const website_mcp_integration_step_key = (): string => 'Создайте API-ключ в настройках аллоя.';
+export const website_mcp_integration_docs_prefix = (): string => 'Подробнее — в документации:';
+
+// OpenClaw integration page.
+export const website_mcp_openclaw_meta_title = (): string => 'Голосовая телефония для OpenClaw · аллоя';
+export const website_mcp_openclaw_meta_description = (): string =>
+	'Подключите агента OpenClaw к голосовой телефонии аллоя через MCP: совершайте звонки и читайте их историю, расшифровки и записи. Серверы в России, 152-ФЗ.';
+export const website_mcp_openclaw_hero_title = (): string => 'Подключите OpenClaw к телефонии.';
+export const website_mcp_openclaw_hero_subtitle = (): string =>
+	'Дайте агенту OpenClaw возможность звонить и анализировать звонки — через MCP-сервер аллоя.';
+export const website_mcp_openclaw_intro = (): string =>
+	'OpenClaw — автономный ИИ-агент с поддержкой Model Context Protocol. Добавьте MCP-сервер аллоя в настройки, и ваш агент сможет совершать звонки, читать историю, расшифровки и записи — на российской телефонии, соответствующей 152-ФЗ.';
+export const website_mcp_openclaw_step_add = (): string => 'Добавьте сервер в ~/.openclaw/openclaw.json (см. ниже).';
+export const website_mcp_openclaw_step_use = (): string =>
+	'Перезапустите OpenClaw — инструменты аллоя станут доступны агенту.';
+
+// Hermes integration page.
+export const website_mcp_hermes_meta_title = (): string => 'Голосовая телефония для Hermes · аллоя';
+export const website_mcp_hermes_meta_description = (): string =>
+	'Подключите агента Hermes к голосовой телефонии аллоя через MCP: совершайте звонки и читайте их историю, расшифровки и записи. Серверы в России, 152-ФЗ.';
+export const website_mcp_hermes_hero_title = (): string => 'Подключите Hermes к телефонии.';
+export const website_mcp_hermes_hero_subtitle = (): string =>
+	'Дайте агенту Hermes возможность звонить и анализировать звонки — через MCP-сервер аллоя.';
+export const website_mcp_hermes_intro = (): string =>
+	'Hermes — ИИ-агент с собственными навыками и встроенной поддержкой Model Context Protocol. Добавьте MCP-сервер аллоя в настройки, и агент получит доступ к звонкам, истории, расшифровкам и записям — на российской телефонии, соответствующей 152-ФЗ.';
+export const website_mcp_hermes_step_add = (): string => 'Добавьте сервер в ~/.hermes/config.yaml (см. ниже).';
+export const website_mcp_hermes_step_use = (): string =>
+	'Hermes подхватит изменения автоматически — инструменты аллоя станут доступны агенту.';

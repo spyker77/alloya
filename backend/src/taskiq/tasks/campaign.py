@@ -7,7 +7,7 @@ from sqlalchemy.orm import joinedload
 
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import TaskSkipReasonEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum
+from src.enums.telephony import CallStatusEnum
 from src.infrastructure.db import db_context
 from src.models.call import Call
 from src.models.campaign import Campaign
@@ -163,19 +163,17 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                         logger.warning(f"Campaign {campaign.id}: skipping blocked destination {phone_number}")
                         continue
 
-                    call = Call(
-                        direction=CallDirectionEnum.OUTGOING,
+                    call = CallService.build_outbound_call(
                         called_number=phone_number,
                         outgoing_number=phone_record.phone_number,
-                        workspace_id=campaign.workspace_id,
                         assistant_id=campaign.assistant_id,
                         team_id=config.team_id,
                         assistant_config=assistant_config,
+                        workspace_id=campaign.workspace_id,
+                        currency=billing_currency,
+                        schedule_type=ScheduleTypeEnum.RECURRING,
                         campaign_id=campaign.id,
                         call_variables=contact.get("variables", {}),
-                        schedule_type=ScheduleTypeEnum.RECURRING,
-                        status=CallStatusEnum.QUEUED,
-                        currency=billing_currency,
                     )
                     db.add(call)
                     new_call_ids.append(call.id)
@@ -332,26 +330,20 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
                 if phone_number in already_called:
                     continue
 
-                # Scheduled campaigns use SCHEDULED so process_scheduled_calls_task picks them up.
-                call_status = (
-                    CallStatusEnum.SCHEDULED
-                    if campaign.schedule_type == ScheduleTypeEnum.SCHEDULED and campaign.scheduled_at
-                    else CallStatusEnum.QUEUED
-                )
-                call = Call(
-                    direction=CallDirectionEnum.OUTGOING,
+                # Scheduled campaigns set scheduled_at so process_scheduled_calls_task fires them later.
+                scheduled_at = campaign.scheduled_at if campaign.schedule_type == ScheduleTypeEnum.SCHEDULED else None
+                call = CallService.build_outbound_call(
                     called_number=phone_number,
                     outgoing_number=phone_record.phone_number,
-                    workspace_id=campaign.workspace_id,
                     assistant_id=campaign.assistant_id,
                     team_id=config.team_id,
                     assistant_config=assistant_config,
+                    workspace_id=campaign.workspace_id,
+                    currency=billing_currency,
+                    scheduled_at=scheduled_at,
+                    schedule_type=campaign.schedule_type,
                     campaign_id=campaign.id,
                     call_variables=contact.get("variables", {}),
-                    schedule_type=campaign.schedule_type,
-                    scheduled_at=campaign.scheduled_at,
-                    status=call_status,
-                    currency=billing_currency,
                 )
                 db.add(call)
                 calls_created += 1

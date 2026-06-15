@@ -67,6 +67,15 @@ spec:
       services:
         - name: {{ $backend }}
           port: {{ $bport }}
+    - match: Host(`{{ $host }}`) && PathPrefix(`/mcp`) && (Method(`POST`) || HeaderRegexp(`Accept`, `text/event-stream`))
+      kind: Rule
+      priority: 90
+      middlewares:
+        - name: {{ $sec }}
+        - name: {{ .Release.Name }}-rl-api
+      services:
+        - name: {{ $backend }}
+          port: {{ $bport }}
     - match: Host(`{{ $host }}`)
       kind: Rule
       priority: 10

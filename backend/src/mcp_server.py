@@ -1,0 +1,272 @@
+import logging
+from contextvars import ContextVar
+from typing import Annotated
+from uuid import UUID
+
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
+from pydantic import AwareDatetime, Field
+
+from src.config import CONFIG
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
+from src.infrastructure.db import db_context
+from src.infrastructure.storage import get_file_url
+from src.schemas.mcp_telephony import (
+    AssistantInfo,
+    CallDetail,
+    CallPlaced,
+    CallSummary,
+    TranscriptTurn,
+)
+from src.security.auth import resolve_workspace_from_api_key
+from src.security.destination_filter import allowed_country_codes_phrase
+from src.services.assistant import AssistantService
+from src.services.call import CallService
+from src.services.dial import (
+    AssistantNotFound,
+    BillingNotAllowed,
+    DestinationBlocked,
+    NoPhoneNumber,
+    ScheduledInPast,
+    place_outbound_call,
+)
+
+logger = logging.getLogger(__name__)
+
+_workspace_ctx: ContextVar[UUID | None] = ContextVar("mcp_workspace_id", default=None)
+_mcp_allowed_hosts = ["localhost", "127.0.0.1", "localhost:*", "127.0.0.1:*"]
+if CONFIG.DOMAIN and CONFIG.DOMAIN not in _mcp_allowed_hosts:
+    _mcp_allowed_hosts.append(CONFIG.DOMAIN)
+
+telephony_mcp = FastMCP(
+    "alloya",
+    instructions=(
+        "Telephony tools for an alloya workspace: place outbound calls, read call "
+        "history and per-call details (transcripts and recordings), and list the "
+        "assistants available to run a call."
+    ),
+    stateless_http=True,
+    streamable_http_path="/",
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=_mcp_allowed_hosts,
+    ),
+)
+
+
+def _workspace_id() -> UUID:
+    ws = _workspace_ctx.get()
+    if ws is None:
+        raise PermissionError("not authenticated")
+    return ws
+
+
+def _transcript_turns(call) -> list[TranscriptTurn]:
+    turns = []
+    for m in sorted(call.messages, key=lambda m: m.sequence):
+        if m.speaker == SpeakerEnum.CALLER:
+            turns.append(TranscriptTurn(speaker="caller", text=m.content))
+        elif m.speaker == SpeakerEnum.ASSISTANT:
+            turns.append(TranscriptTurn(speaker="assistant", text=m.content))
+    return turns
+
+
+def _bearer_token(headers: dict[str, str]) -> str | None:
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    token = token.strip()
+    return token if scheme.lower() == "bearer" and token else None
+
+
+async def _send_unauthorized(send) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 401,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"www-authenticate", b'Bearer realm="alloya"'),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": b'{"error":"missing or invalid bearer token"}'})
+
+
+@telephony_mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
+async def get_call(
+    call_id: Annotated[UUID, Field(description="The call UUID.")],
+    include_transcript: Annotated[
+        bool,
+        Field(description="Also return the conversation turns."),
+    ] = False,
+    include_recording: Annotated[
+        bool,
+        Field(description="Also return a short-lived signed URL for the audio recording."),
+    ] = False,
+) -> CallDetail | None:
+    """Fetch one call's status, metadata, summary, outcome, and sentiment; null if not found. Set
+    include_transcript and/or include_recording to also pull the conversation turns and the audio URL.
+    """
+    async with db_context() as db:
+        call = await CallService(db).get_call_for_workspace(call_id, _workspace_id())
+        if not call:
+            return None
+        detail = CallDetail(
+            id=str(call.id),
+            direction=call.direction.value,
+            called_number=call.called_number,
+            status=call.status.value,
+            duration_seconds=call.duration or 0,
+            created_at=call.created_at.isoformat(),
+            summary=call.summary,
+            outcome=call.outcome.value if call.outcome else None,
+            sentiment=call.sentiment.value if call.sentiment else None,
+            transcript=_transcript_turns(call) if include_transcript else None,
+        )
+        recording_key = call.recording_key if include_recording else None
+    if recording_key:
+        detail.recording_url = await get_file_url(recording_key)
+    return detail
+
+
+@telephony_mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=True,
+        idempotentHint=False,
+        openWorldHint=True,
+    )
+)
+async def make_call(
+    called_number: Annotated[
+        str,
+        Field(
+            description=(
+                "Number to dial, E.164 (e.g. +79991234567). RU (+7) and BY (+375) only; premium ranges blocked."
+            )
+        ),
+    ],
+    assistant_id: Annotated[
+        UUID,
+        Field(description="UUID of the assistant that will conduct the call — use list_assistants to find IDs."),
+    ],
+    scheduled_at: Annotated[
+        AwareDatetime | None,
+        Field(
+            description="Optional ISO-8601 time WITH a timezone offset (e.g. 2026-06-20T10:00:00Z) to place the "
+            "call later. Omit to call now."
+        ),
+    ] = None,
+) -> CallPlaced:
+    """Place an outbound call: an alloya assistant dials the number and speaks with whoever answers. Runs
+    asynchronously — poll get_call for the outcome.
+    """
+    workspace_id = _workspace_id()
+    async with db_context() as db:
+        try:
+            call = await place_outbound_call(db, workspace_id, called_number, assistant_id, scheduled_at=scheduled_at)
+        except DestinationBlocked as e:
+            if e.reason == "country":
+                raise ValueError(f"Calls are only allowed to numbers with {allowed_country_codes_phrase()}.") from e
+            raise ValueError("Calls to this number are not supported.") from e
+        except AssistantNotFound as e:
+            raise ValueError(f"Assistant {assistant_id} not found in this workspace.") from e
+        except BillingNotAllowed as e:
+            raise ValueError(e.reason) from e
+        except NoPhoneNumber as e:
+            raise ValueError("No connected phone number in this workspace — add one first.") from e
+        except ScheduledInPast as e:
+            raise ValueError("scheduled_at must be a future time.") from e
+
+    if call.status == CallStatusEnum.SCHEDULED:
+        return CallPlaced(
+            call_id=str(call.id),
+            status=call.status.value,
+            message=f"Call to {called_number} scheduled for {scheduled_at}.",
+        )
+    return CallPlaced(
+        call_id=str(call.id),
+        status=CallStatusEnum.QUEUED.value,
+        message=f"Call to {called_number} queued.",
+    )
+
+
+@telephony_mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
+async def list_calls(
+    limit: Annotated[int, Field(ge=1, le=100, description="Max calls to return (1-100).")] = 10,
+    status: Annotated[CallStatusEnum | None, Field(description="Filter by call status. Omit for all.")] = None,
+    direction: Annotated[CallDirectionEnum | None, Field(description="Filter by call direction. Omit for all.")] = None,
+) -> list[CallSummary]:
+    """List the workspace's most recent calls, newest first. Call get_call with include_transcript /
+    include_recording for a single call's full details.
+    """
+    async with db_context() as db:
+        calls, _ = await CallService(db).list_calls_for_workspace(
+            _workspace_id(), page=1, page_size=limit, status=status, direction=direction
+        )
+        return [
+            CallSummary(
+                id=str(call.id),
+                direction=call.direction.value,
+                called_number=call.called_number,
+                status=call.status.value,
+                duration_seconds=call.duration or 0,
+                created_at=call.created_at.isoformat(),
+                summary=call.summary,
+            )
+            for call in calls
+        ]
+
+
+@telephony_mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+)
+async def list_assistants(
+    limit: Annotated[int, Field(ge=1, le=100, description="Max assistants to return (1-100).")] = 10,
+) -> list[AssistantInfo]:
+    """List the workspace's assistants. Pass an assistant's id to make_call."""
+    async with db_context() as db:
+        assistants, _ = await AssistantService(db).list_assistants(_workspace_id(), page=1, page_size=limit)
+        return [
+            AssistantInfo(id=str(a.id), name=a.name, description=a.description, role=a.role_type.value)
+            for a in assistants
+        ]
+
+
+def build_mcp_app():
+    inner = telephony_mcp.streamable_http_app()
+
+    async def app(scope, receive, send):
+        if scope["type"] != "http":
+            await inner(scope, receive, send)
+            return
+
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        workspace_id = await resolve_workspace_from_api_key(_bearer_token(headers))
+        if workspace_id is None:
+            await _send_unauthorized(send)
+            return
+
+        token = _workspace_ctx.set(workspace_id)
+        try:
+            await inner(scope, receive, send)
+        finally:
+            _workspace_ctx.reset(token)
+
+    return app

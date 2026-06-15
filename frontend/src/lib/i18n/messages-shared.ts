@@ -72,6 +72,7 @@ export const common_clearfilters = (): string => 'Сбросить фильтр�
 export const common_close = (): string => 'Закрыть';
 export const common_confirm = (): string => 'Подтвердить';
 export const common_copy = (): string => 'Копировать';
+export const common_copied = (): string => 'Скопировано';
 export const common_copylink = (): string => 'Копировать ссылку';
 export const common_create = (): string => 'Создать';
 export const common_default = (): string => 'По умолчанию';

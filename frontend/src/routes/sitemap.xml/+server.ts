@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+import { MCP_INTEGRATIONS } from '$lib/data/mcp-integrations';
 import { formatDateISO } from '$lib/utils';
 
 export const prerender = true;
@@ -19,6 +20,12 @@ const pages = [
 		changefreq: 'monthly' as const
 	})),
 	{ path: '/pricing', priority: '0.8', changefreq: 'monthly' },
+	{ path: '/mcp', priority: '0.8', changefreq: 'monthly' },
+	...MCP_INTEGRATIONS.map((i) => ({
+		path: `/mcp/${i.slug}`,
+		priority: '0.6',
+		changefreq: 'monthly' as const
+	})),
 	{ path: '/partners', priority: '0.8', changefreq: 'monthly' },
 	{ path: '/partner-agreement', priority: '0.5', changefreq: 'yearly' },
 	{ path: '/terms', priority: '0.5', changefreq: 'yearly' },

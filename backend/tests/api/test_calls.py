@@ -352,7 +352,7 @@ async def test_dial_success_with_slot_acquisition(
     phone = await create_phone_number()
     await db_session.commit()
 
-    with patch("src.api.calls.process_call_task") as mock_task:
+    with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -383,7 +383,7 @@ async def test_dial_no_phone_numbers(test_client, auth_headers, create_assistant
     assistant = await create_assistant()
     await db_session.commit()
 
-    with patch("src.api.calls.process_call_task") as mock_task:
+    with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -400,7 +400,7 @@ async def test_dial_assistant_not_found(test_client, auth_headers, create_phone_
     await create_phone_number()
     await db_session.commit()
 
-    with patch("src.api.calls.process_call_task") as mock_task:
+    with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -426,7 +426,7 @@ async def test_dial_queue_failure_returns_error(
     await create_phone_number()
     await db_session.commit()
 
-    with patch("src.api.calls.process_call_task") as mock_task:
+    with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock(side_effect=Exception("Queue error"))
 
         response = await test_client.post(
@@ -701,7 +701,7 @@ async def test_regular_dial_unchanged_requires_phone(test_client, auth_headers, 
     assistant = await create_assistant()
     await db_session.commit()
 
-    with patch("src.api.calls.process_call_task") as mock_task:
+    with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(

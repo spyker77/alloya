@@ -13,6 +13,8 @@ from sqlalchemy.orm import selectinload
 from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.db import db_context, get_db
+from src.infrastructure.redis import redis_context
+from src.models.api_key import APIKey
 from src.models.user import User
 from src.models.workspace_membership import WorkspaceMembership
 from src.security.jwt import AccessTokenClaims, decode_demo_token, decode_token, verify_token
@@ -49,6 +51,23 @@ def _resolve_role(user: User, workspace_id: UUID) -> WorkspaceRoleEnum:
     )
 
 
+async def _api_key_principal(db: AsyncSession, api_key_obj: APIKey) -> tuple[User, WorkspaceRoleEnum] | None:
+    # Validated key → active principal. Shared by REST auth and the MCP resolver so user-active and
+    # orphan-key checks can't drift between them.
+    if api_key_obj.created_by_user_id is None:
+        return None
+    row = await db.execute(
+        select(User, WorkspaceMembership.role)
+        .join(WorkspaceMembership, WorkspaceMembership.user_id == User.id)
+        .where(
+            User.id == api_key_obj.created_by_user_id,
+            WorkspaceMembership.workspace_id == api_key_obj.workspace_id,
+            User.is_active,
+        )
+    )
+    return row.one_or_none()
+
+
 async def _authenticate(
     api_key: str | None,
     claims: AccessTokenClaims | None,
@@ -58,23 +77,10 @@ async def _authenticate(
     # Priority: X-API-Key header → Bearer token.
     if api_key:
         api_key_obj = await api_key_service.validate_api_key(api_key)
-        if not api_key_obj:
+        principal = await _api_key_principal(db, api_key_obj) if api_key_obj else None
+        if principal is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный API-ключ")
-        if api_key_obj.created_by_user_id is None:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный API-ключ")
-        result = await db.execute(
-            select(User, WorkspaceMembership.role)
-            .join(WorkspaceMembership, WorkspaceMembership.user_id == User.id)
-            .where(
-                User.id == api_key_obj.created_by_user_id,
-                WorkspaceMembership.workspace_id == api_key_obj.workspace_id,
-                User.is_active,
-            )
-        )
-        row = result.one_or_none()
-        if row is None:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный API-ключ")
-        user, role = row
+        user, role = principal
         return AuthContext(user=user, workspace=ActiveWorkspace(api_key_obj.workspace_id, role))
 
     if not claims:
@@ -131,6 +137,20 @@ async def get_current_user_from_token(token: str) -> AuthContext | None:
         except HTTPException:
             return None
         return AuthContext(user=user, workspace=ActiveWorkspace(claims.active_workspace_id, role))
+
+
+async def resolve_workspace_from_api_key(api_key: str | None) -> UUID | None:
+    if not api_key:
+        return None
+
+    async with db_context() as db, redis_context() as redis:
+        api_key_obj = await APIKeyService(db, redis).validate_api_key(api_key)
+        if not api_key_obj:
+            return None
+        workspace_id = api_key_obj.workspace_id
+        principal = await _api_key_principal(db, api_key_obj)
+
+    return workspace_id if principal else None
 
 
 async def authenticate_websocket(websocket: WebSocket) -> AuthContext | None:
