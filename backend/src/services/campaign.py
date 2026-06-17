@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum
 from src.infrastructure.db import get_db
-from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.workspace import Workspace
@@ -50,15 +49,6 @@ class CampaignService:
 
         query = select(Campaign).where(*conditions).order_by(Campaign.created_at.desc())
         return await paginate(self.db, query, page=page, page_size=page_size)
-
-    async def check_assistant_exists(self, assistant_id: UUID, workspace_id: UUID) -> bool:
-        result = await self.db.execute(
-            select(Assistant).where(
-                Assistant.id == assistant_id,
-                Assistant.workspace_id == workspace_id,
-            )
-        )
-        return result.scalar_one_or_none() is not None
 
     async def create_campaign(self, data: CampaignCreate, workspace_id: UUID, created_by_id: UUID) -> Campaign:
         call_list_data = [c.model_dump() for c in data.call_list] if data.call_list else None

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from src.dependencies import PhoneNumberSvc, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import AssistantSvc, PhoneNumberSvc, WorkspaceAdmin, WorkspaceMember
 from src.schemas.phone_number import (
     BalanceRunwayResponse,
     ByocForwardingCreate,
@@ -18,6 +18,7 @@ from src.schemas.phone_number import (
     SipPasswordRotate,
     SipTestResultSchema,
 )
+from src.services.assistant import AssistantService
 from src.services.billing import compute_balance_runway
 from src.services.numbers import (
     InsufficientBalanceError,
@@ -28,6 +29,19 @@ from src.services.numbers import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/phone-numbers", tags=["phone-numbers"])
+
+
+async def _require_workspace_assistant(
+    assistant_service: AssistantService,
+    assistant_id: UUID | None,
+    workspace_id: UUID,
+) -> None:
+    # A number may only be bound to an assistant in the caller's own workspace.
+    if assistant_id is not None and not await assistant_service.exists_in_workspace(assistant_id, workspace_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ассистент не найден в этом рабочем пространстве",
+        )
 
 
 @router.get("/rental/catalog")
@@ -88,12 +102,14 @@ async def rent_phone_number(
     data: PhoneNumberRentalRequest,
     ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
+    assistant_service: AssistantSvc,
 ) -> PhoneNumberResponse:
     """
     Арендует новый номер у Voximplant и сразу списывает первую месячную плату
     с баланса рабочего пространства. Минуты тарифа на аренду не расходуются —
     оплата только с баланса. При недостатке средств возвращается 402.
     """
+    await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
     try:
         phone = await phone_service.rent_phone_number(data, ws.workspace_id)
     except ValueError as e:
@@ -134,6 +150,7 @@ async def attach_byoc_forwarding(
     data: ByocForwardingCreate,
     ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
+    assistant_service: AssistantSvc,
 ) -> PhoneNumberResponse:
     """
     Подключает существующий номер клиента через переадресацию: мы выдаём
@@ -144,6 +161,7 @@ async def attach_byoc_forwarding(
     для входящих. Стоимость номера-приёмника списывается ежемесячно с
     баланса; при недостатке средств — 402.
     """
+    await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
     try:
         phone = await phone_service.attach_byoc_forwarding(data, ws.workspace_id)
     except PermissionError as e:
@@ -170,6 +188,7 @@ async def attach_byoc_sip(
     data: ByocSipCreate,
     ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
+    assistant_service: AssistantSvc,
 ) -> PhoneNumberResponse:
     """
     Подключает SIP-транк клиента: его существующий номер начинает звонить
@@ -183,6 +202,7 @@ async def attach_byoc_sip(
             detail=f"Номер телефона {data.phone_number} уже зарегистрирован",
         )
 
+    await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
     phone = await phone_service.attach_byoc_sip(data, ws.workspace_id)
     return phone
 
@@ -286,10 +306,12 @@ async def update_phone_number(
     data: PhoneNumberUpdate,
     ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
+    assistant_service: AssistantSvc,
 ) -> PhoneNumberResponse:
     """Меняет привязку номера к ассистенту, дружественное имя или возможности.
     Сам номер не редактируется (создайте новый); жизненный цикл (active/released)
     управляется через ``DELETE`` и ``POST /test``."""
+    await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
     phone = await phone_service.update_phone_number(phone_number_id, data, ws.workspace_id)
     if not phone:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Номер телефона не найден")

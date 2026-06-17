@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from src.dependencies import CallSvc, CampaignSvc, CurrentUser, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import AssistantSvc, CallSvc, CampaignSvc, CurrentUser, WorkspaceAdmin, WorkspaceMember
 from src.enums.campaign import CampaignStatusEnum
 from src.schemas.call import CallListResponse
 from src.schemas.campaign import (
@@ -57,13 +57,14 @@ async def create_campaign(
     user: CurrentUser,
     ws: WorkspaceMember,
     campaign_service: CampaignSvc,
+    assistant_service: AssistantSvc,
 ) -> CampaignResponse:
     """
     Создаёт кампанию исходящего обзвона как черновик. Обязательные поля:
     ассистент, список контактов и расписание. Запуск — отдельным действием.
     """
     _reject_blocked_destinations(data.call_list)
-    if not await campaign_service.check_assistant_exists(data.assistant_id, ws.workspace_id):
+    if not await assistant_service.exists_in_workspace(data.assistant_id, ws.workspace_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await campaign_service.create_campaign(data, ws.workspace_id, created_by_id=user.id)
 

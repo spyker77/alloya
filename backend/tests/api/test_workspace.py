@@ -62,7 +62,6 @@ async def test_update_member_role(
     test_user,
     member_in_workspace,
 ):
-    # Create another user in the same workspace.
     other_user = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
     response = await test_client.patch(
@@ -105,6 +104,42 @@ async def test_update_member_role_not_owner(
     )
 
     assert response.status_code == 403
+
+
+def test_workspace_role_can_assign():
+    O, A, M, V = WorkspaceRoleEnum.OWNER, WorkspaceRoleEnum.ADMIN, WorkspaceRoleEnum.MEMBER, WorkspaceRoleEnum.VIEWER
+    assert not O.can_assign(O)  # ownership only via transfer, never granted directly
+    assert O.can_assign(A) and O.can_assign(M) and O.can_assign(V)
+    assert not A.can_assign(O)  # the escalation block: admin can't mint owner
+    assert A.can_assign(A) and A.can_assign(M) and A.can_assign(V)
+    assert not M.can_assign(A)  # can't grant a role above your own
+
+
+async def test_update_member_role_rejects_owner_grant(test_client, auth_headers, test_user, member_in_workspace):
+    other = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
+    response = await test_client.patch(
+        f"/workspace/members/{other.user.id}/role",
+        json={"role": "owner"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 403
+
+
+async def test_create_invite_rejects_owner_role(test_client, auth_headers):
+    response = await test_client.post("/workspace/invites", json={"role": "owner"}, headers=auth_headers)
+    assert response.status_code == 403
+
+
+async def test_admin_cannot_invite_owner(test_client, test_user, member_in_workspace, auth_headers_for):
+    admin = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.ADMIN)
+    response = await test_client.post("/workspace/invites", json={"role": "owner"}, headers=auth_headers_for(admin))
+    assert response.status_code == 403
+
+
+async def test_admin_can_still_invite_member(test_client, test_user, member_in_workspace, auth_headers_for):
+    admin = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.ADMIN)
+    response = await test_client.post("/workspace/invites", json={"role": "member"}, headers=auth_headers_for(admin))
+    assert response.status_code == 201
 
 
 @pytest.mark.parametrize(

@@ -73,14 +73,9 @@ async def update_my_profile(
     user_service: UserSvc,
 ) -> UserResponse:
     """
-    Обновляет профиль текущего пользователя. Деактивация собственного аккаунта
-    невозможна — для удаления аккаунта используйте отдельный эндпоинт.
+    Обновляет профиль текущего пользователя. Активацию/деактивацию аккаунта
+    нельзя менять через профиль — для удаления аккаунта используйте отдельный эндпоинт.
     """
-    if data.is_active is not None and not data.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Нельзя деактивировать собственную учётную запись"
-        )
-
     if (
         data.email
         and data.email != current_user.email

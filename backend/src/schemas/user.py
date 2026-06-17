@@ -21,7 +21,6 @@ class UserUpdate(BaseModel):
     email: EmailStr | None = None
     name: str | None = None
     password: str | None = Field(None, min_length=8, max_length=100)
-    is_active: bool | None = None
 
 
 class MembershipResponse(BaseModel):

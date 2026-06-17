@@ -28,6 +28,26 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 
+class MembershipError(Exception):
+    """Base for guarded workspace-membership operations."""
+
+
+class CannotModifySelf(MembershipError):
+    pass
+
+
+class RoleAssignmentForbidden(MembershipError):
+    pass
+
+
+class LastOwnerError(MembershipError):
+    pass
+
+
+class MembershipNotFound(MembershipError):
+    pass
+
+
 @dataclass(frozen=True)
 class WorkspaceMemberView:
     user: User
@@ -143,14 +163,78 @@ class WorkspaceService:
         membership = await self.get_membership(user_id, workspace_id)
         if not membership:
             return False
-
-        await self.db.delete(membership)
-        user_result = await self.db.execute(select(User).where(User.id == user_id))
-        user = user_result.scalar_one_or_none()
-        if user:
-            user.token_version += 1
+        await self._delete_membership_and_revoke(membership, user_id)
         await self.db.commit()
         return True
+
+    async def _lock_owner_memberships(self, workspace_id: UUID) -> list[WorkspaceMembership]:
+        result = await self.db.execute(
+            select(WorkspaceMembership)
+            .where(
+                WorkspaceMembership.workspace_id == workspace_id,
+                WorkspaceMembership.role == WorkspaceRoleEnum.OWNER,
+            )
+            .with_for_update()
+        )
+        return list(result.scalars().all())
+
+    async def _delete_membership_and_revoke(self, membership: WorkspaceMembership, user_id: UUID) -> None:
+        await self.db.delete(membership)
+        user = (await self.db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        if user:
+            user.token_version += 1
+
+    async def change_member_role(
+        self,
+        workspace_id: UUID,
+        actor_user_id: UUID,
+        actor_role: WorkspaceRoleEnum,
+        target_user_id: UUID,
+        new_role: WorkspaceRoleEnum,
+    ) -> WorkspaceMemberView:
+        if target_user_id == actor_user_id:
+            raise CannotModifySelf()
+        if not actor_role.can_assign(new_role):  # never grant OWNER (use transfer) or above your own tier
+            raise RoleAssignmentForbidden()
+        owners = await self._lock_owner_memberships(workspace_id)
+        membership = await self.get_membership(target_user_id, workspace_id)
+        if not membership:
+            raise MembershipNotFound()
+        if membership.role == WorkspaceRoleEnum.OWNER and new_role != WorkspaceRoleEnum.OWNER and len(owners) <= 1:
+            raise LastOwnerError()
+        membership.role = new_role
+        await self.db.commit()
+        user = (await self.db.execute(select(User).where(User.id == target_user_id))).scalar_one_or_none()
+        if user is None:
+            raise MembershipNotFound()
+        return WorkspaceMemberView(user=user, role=new_role)
+
+    async def remove_member(
+        self,
+        workspace_id: UUID,
+        actor_user_id: UUID,
+        target_user_id: UUID,
+    ) -> None:
+        if target_user_id == actor_user_id:
+            raise CannotModifySelf()
+        owners = await self._lock_owner_memberships(workspace_id)
+        membership = await self.get_membership(target_user_id, workspace_id)
+        if not membership:
+            raise MembershipNotFound()
+        if membership.role == WorkspaceRoleEnum.OWNER and len(owners) <= 1:
+            raise LastOwnerError()
+        await self._delete_membership_and_revoke(membership, target_user_id)
+        await self.db.commit()
+
+    async def leave_workspace(self, workspace_id: UUID, user_id: UUID) -> None:
+        owners = await self._lock_owner_memberships(workspace_id)
+        membership = await self.get_membership(user_id, workspace_id)
+        if not membership:
+            raise MembershipNotFound()
+        if membership.role == WorkspaceRoleEnum.OWNER and len(owners) <= 1:
+            raise LastOwnerError()
+        await self._delete_membership_and_revoke(membership, user_id)
+        await self.db.commit()
 
     async def transfer_ownership(
         self,

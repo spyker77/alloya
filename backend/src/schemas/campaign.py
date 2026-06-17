@@ -90,7 +90,6 @@ class CampaignUpdate(BaseModel):
 
     call_list: list[CampaignContact] | None = Field(None, max_length=MAX_CALL_LIST_CONTACTS)
     calling_hours: CallingHours | None = None
-    status: CampaignStatusEnum | None = None
 
     @field_validator("call_list")
     @classmethod

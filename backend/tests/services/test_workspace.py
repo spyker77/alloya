@@ -7,7 +7,13 @@ from sqlalchemy import delete, select
 from src.enums.common import WorkspaceRoleEnum
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
-from src.services.workspace import WorkspaceService
+from src.services.workspace import (
+    CannotModifySelf,
+    LastOwnerError,
+    MembershipNotFound,
+    RoleAssignmentForbidden,
+    WorkspaceService,
+)
 from src.utils.time_utils import utcnow
 
 
@@ -102,6 +108,98 @@ async def test_remove_user_from_workspace_not_found(db_session, test_user):
     workspace_service = WorkspaceService(db_session)
     success = await workspace_service.remove_user_from_workspace(test_user.workspace_id, uuid4())
     assert success is False
+
+
+async def test_change_member_role_promotes(test_user, member_in_workspace, db_session):
+    svc = WorkspaceService(db_session)
+    other = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
+    member = await svc.change_member_role(
+        test_user.workspace_id,
+        test_user.user.id,
+        WorkspaceRoleEnum.OWNER,
+        other.user.id,
+        WorkspaceRoleEnum.ADMIN,
+    )
+    assert member.role == WorkspaceRoleEnum.ADMIN
+
+
+async def test_change_member_role_self_forbidden(test_user, db_session):
+    svc = WorkspaceService(db_session)
+    with pytest.raises(CannotModifySelf):
+        await svc.change_member_role(
+            test_user.workspace_id,
+            test_user.user.id,
+            WorkspaceRoleEnum.OWNER,
+            test_user.user.id,
+            WorkspaceRoleEnum.MEMBER,
+        )
+
+
+async def test_change_member_role_cannot_grant_owner(test_user, member_in_workspace, db_session):
+    svc = WorkspaceService(db_session)
+    other = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
+    with pytest.raises(RoleAssignmentForbidden):
+        await svc.change_member_role(
+            test_user.workspace_id, test_user.user.id, WorkspaceRoleEnum.OWNER, other.user.id, WorkspaceRoleEnum.OWNER
+        )
+
+
+async def test_change_member_role_not_found(test_user, db_session):
+    svc = WorkspaceService(db_session)
+    with pytest.raises(MembershipNotFound):
+        await svc.change_member_role(
+            test_user.workspace_id,
+            test_user.user.id,
+            WorkspaceRoleEnum.OWNER,
+            uuid4(),
+            WorkspaceRoleEnum.ADMIN,
+        )
+
+
+async def test_change_member_role_last_owner_floor(test_user, member_in_workspace, db_session):
+    svc = WorkspaceService(db_session)
+    actor = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.ADMIN)
+    with pytest.raises(LastOwnerError):
+        await svc.change_member_role(
+            test_user.workspace_id,
+            actor.user.id,
+            WorkspaceRoleEnum.OWNER,
+            test_user.user.id,
+            WorkspaceRoleEnum.ADMIN,
+        )
+
+
+async def test_remove_member_ok(test_user, member_in_workspace, db_session):
+    svc = WorkspaceService(db_session)
+    other = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
+    await svc.remove_member(test_user.workspace_id, test_user.user.id, other.user.id)
+    assert await svc.get_membership(other.user.id, test_user.workspace_id) is None
+
+
+async def test_remove_member_self_forbidden(test_user, db_session):
+    svc = WorkspaceService(db_session)
+    with pytest.raises(CannotModifySelf):
+        await svc.remove_member(test_user.workspace_id, test_user.user.id, test_user.user.id)
+
+
+async def test_remove_member_last_owner(test_user, member_in_workspace, db_session):
+    svc = WorkspaceService(db_session)
+    actor = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.ADMIN)
+    with pytest.raises(LastOwnerError):
+        await svc.remove_member(test_user.workspace_id, actor.user.id, test_user.user.id)
+
+
+async def test_leave_workspace_ok(test_user, member_in_workspace, db_session):
+    svc = WorkspaceService(db_session)
+    member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
+    await svc.leave_workspace(test_user.workspace_id, member.user.id)
+    assert await svc.get_membership(member.user.id, test_user.workspace_id) is None
+
+
+async def test_leave_workspace_sole_owner_forbidden(test_user, db_session):
+    svc = WorkspaceService(db_session)
+    with pytest.raises(LastOwnerError):
+        await svc.leave_workspace(test_user.workspace_id, test_user.user.id)
 
 
 async def test_count_owners(db_session, test_user):

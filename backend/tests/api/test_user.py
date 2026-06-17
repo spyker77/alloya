@@ -45,6 +45,13 @@ async def test_update_my_profile(test_client, auth_headers):
     assert response.json()["email"] == update_data["email"]
 
 
+async def test_update_my_profile_ignores_is_active(test_client, auth_headers, test_user, db_session):
+    response = await test_client.patch("/users/me", json={"name": "Changed", "is_active": False}, headers=auth_headers)
+    assert response.status_code == 200
+    await db_session.refresh(test_user.user)
+    assert test_user.user.is_active is True  # the injected field was ignored
+
+
 async def test_update_my_profile_duplicate_email(test_client, create_test_user, auth_headers):
     other_user = await create_test_user(email="existing@example.com")
 
@@ -59,13 +66,6 @@ async def test_update_my_profile_same_email(test_client, test_user, auth_headers
 
     assert response.status_code == 200
     assert response.json()["email"] == test_user.user.email
-
-
-async def test_update_my_profile_cannot_deactivate_self(test_client, auth_headers):
-    response = await test_client.patch("/users/me", json={"is_active": False}, headers=auth_headers)
-
-    assert response.status_code == 403
-    assert "нельзя деактивировать" in response.json()["error"]["message"].lower()
 
 
 async def test_update_my_profile_user_deleted(test_client, auth_headers, test_user, db_session):

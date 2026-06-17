@@ -161,6 +161,20 @@ async def test_update_campaign_rejects_oversized_call_list(test_client, auth_hea
     assert response.status_code == 422
 
 
+async def test_update_campaign_ignores_status(test_client, auth_headers, create_campaign, db_session):
+    campaign = await create_campaign(status=CampaignStatusEnum.DRAFT)
+
+    response = await test_client.patch(
+        f"/campaigns/{campaign.id}",
+        json={"name": "x", "status": "running"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    await db_session.refresh(campaign)
+    assert campaign.status == CampaignStatusEnum.DRAFT  # injected status was ignored
+
+
 async def test_create_campaign_accepts_call_list_at_limit(test_client, auth_headers, create_assistant):
     assistant = await create_assistant()
 
@@ -258,7 +272,6 @@ async def test_update_campaign(test_client, auth_headers, create_campaign):
 
 
 async def test_update_campaign_blocks_foreign_destination(test_client, auth_headers, create_campaign):
-    # The update path must not become a bypass: create clean, then patch in a bad number.
     campaign = await create_campaign(status=CampaignStatusEnum.DRAFT)
 
     response = await test_client.patch(
@@ -552,7 +565,6 @@ async def test_clone_campaign_workspace_isolation(test_client, create_campaign, 
     ],
 )
 async def test_campaign_not_found(test_client, auth_headers, create_test_user, auth_headers_for, method, path):
-    # DELETE requires admin role.
     if method == "DELETE":
         admin = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN)
         headers = auth_headers_for(admin)

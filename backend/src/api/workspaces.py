@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from src.config import CONFIG
 from src.dependencies import CurrentUser, PaymentSvc, WorkspaceAdmin, WorkspaceMember, WorkspaceOwner, WorkspaceSvc
-from src.enums.common import CountryCodeEnum, WorkspaceRoleEnum
+from src.enums.common import CountryCodeEnum
 from src.infrastructure.dadata import lookup_by_inn
 from src.infrastructure.payments.base import wire_provider_configured
 from src.schemas.workspace import (
@@ -25,7 +25,13 @@ from src.schemas.workspace import (
     WorkspaceResponse,
     WorkspaceUpdateRequest,
 )
-from src.services.workspace import WorkspaceMemberView
+from src.services.workspace import (
+    CannotModifySelf,
+    LastOwnerError,
+    MembershipNotFound,
+    RoleAssignmentForbidden,
+    WorkspaceMemberView,
+)
 from src.taskiq.tasks.email import send_invitation_email_task, send_invoice_request_notification_task
 
 logger = logging.getLogger(__name__)
@@ -71,26 +77,17 @@ async def list_workspace_members(ws: WorkspaceMember, workspace_service: Workspa
 
 @router.delete("/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_member(user_id: UUID, user: CurrentUser, ws: WorkspaceOwner, workspace_service: WorkspaceSvc) -> None:
-    """
-    Удаляет участника из рабочего пространства. Нельзя удалить самого себя и
-    нельзя удалить единственного владельца.
-    """
-    if user_id == user.id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя удалить самого себя")
-
-    target = next(
-        (v for v in await workspace_service.list_workspace_users(ws.workspace_id) if v.user.id == user_id), None
-    )
-    if target and target.role == WorkspaceRoleEnum.OWNER:
-        owner_count = await workspace_service.count_owners(ws.workspace_id)
-        if owner_count <= 1:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя удалить единственного владельца"
-            )
-
-    success = await workspace_service.remove_user_from_workspace(ws.workspace_id, user_id)
-    if not success:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+    """Удаляет участника из рабочего пространства. Нельзя удалить самого себя и единственного владельца."""
+    try:
+        await workspace_service.remove_member(ws.workspace_id, user.id, user_id)
+    except CannotModifySelf as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя удалить самого себя") from e
+    except LastOwnerError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя удалить единственного владельца"
+        ) from e
+    except MembershipNotFound as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден") from e
 
 
 @router.patch("/members/{user_id}/role")
@@ -101,14 +98,23 @@ async def update_member_role(
     ws: WorkspaceOwner,
     workspace_service: WorkspaceSvc,
 ) -> WorkspaceMemberResponse:
-    """Меняет роль участника. Изменение собственной роли запрещено — для смены владельца используйте отдельный эндпоинт transfer."""
-    if user_id == user.id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя изменить собственную роль")
-
-    updated = await workspace_service.update_user_role(ws.workspace_id, user_id, data.role)
-    if not updated:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
-    return _member_response(updated)
+    """Меняет роль участника. Владелец назначается только через transfer; собственную роль менять нельзя."""
+    try:
+        member = await workspace_service.change_member_role(ws.workspace_id, user.id, ws.role, user_id, data.role)
+    except CannotModifySelf as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя изменить собственную роль") from e
+    except RoleAssignmentForbidden as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Назначение роли владельца возможно только через передачу прав",
+        ) from e
+    except LastOwnerError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя понизить единственного владельца"
+        ) from e
+    except MembershipNotFound as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден") from e
+    return _member_response(member)
 
 
 @router.post("/invites", status_code=status.HTTP_201_CREATED)
@@ -123,6 +129,12 @@ async def create_invite(
     (срок и число использований). Если передан `email`, получателю уходит
     письмо со ссылкой.
     """
+    if not ws.role.can_assign(data.role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Нельзя пригласить с ролью выше вашей; роль владельца назначается только через передачу прав",
+        )
+
     invite = await workspace_service.create_invite(
         workspace_id=ws.workspace_id,
         created_by_id=user.id,
@@ -188,19 +200,16 @@ async def join_workspace(
 
 @router.post("/leave", status_code=status.HTTP_204_NO_CONTENT)
 async def leave_workspace(user: CurrentUser, ws: WorkspaceMember, workspace_service: WorkspaceSvc) -> None:
-    """
-    Выход текущего пользователя из рабочего пространства. Единственный владелец
-    не может выйти — сначала передайте права другому участнику.
-    """
-    if ws.role == WorkspaceRoleEnum.OWNER:
-        owner_count = await workspace_service.count_owners(ws.workspace_id)
-        if owner_count <= 1:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Нельзя покинуть как единственный владелец. Передайте права владения или удалите рабочее пространство.",
-            )
-
-    await workspace_service.remove_user_from_workspace(ws.workspace_id, user.id)
+    """Выход из рабочего пространства. Единственный владелец не может выйти — сначала передайте права."""
+    try:
+        await workspace_service.leave_workspace(ws.workspace_id, user.id)
+    except LastOwnerError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Нельзя покинуть как единственный владелец. Передайте права владения или удалите рабочее пространство.",
+        ) from e
+    except MembershipNotFound as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Вы не являетесь участником") from e
 
 
 @router.post("/transfer")

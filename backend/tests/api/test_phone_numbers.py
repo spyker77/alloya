@@ -88,6 +88,25 @@ async def test_get_phone_number_wrong_workspace(test_client, auth_headers, creat
     assert response.status_code == 404
 
 
+async def test_update_phone_number_rejects_foreign_assistant(
+    test_client,
+    auth_headers,
+    create_phone_number,
+    create_assistant,
+    create_test_user,
+):
+    phone = await create_phone_number(phone_number="+14155556000")
+    foreign = await create_assistant(owner=await create_test_user())
+
+    response = await test_client.patch(
+        f"/phone-numbers/{phone.id}",
+        json={"assistant_id": str(foreign.id)},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 404
+
+
 async def test_update_phone_number(test_client, auth_headers, create_phone_number, test_assistant):
     phone = await create_phone_number(phone_number="+14155556000", friendly_name="Original Name")
 
