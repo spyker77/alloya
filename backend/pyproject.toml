@@ -23,7 +23,7 @@ dependencies = [
     "pydantic-ai-slim[openai]==1.107.0",
     "argon2-cffi==25.1.0",
     "pyjwt==2.13.0",
-    "redis[hiredis]==7.4.1",
+    "redis[hiredis]==8.0.0",
     "taskiq==0.12.4",
     "taskiq-redis==1.2.2",
     "taskiq-fastapi==0.5.0",
