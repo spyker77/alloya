@@ -32,6 +32,7 @@ from src.models.message import Message
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.schemas.call import AssistantConfig, CallMatch, HangupResponse, QueueStatus, TeammateRef
+from src.services.billing import can_workspace_make_calls
 from src.services.call_session import STALE_THRESHOLD_SECONDS, CallSessionService
 from src.services.phone_number import PhoneNumberService
 from src.utils.db_utils import paginate
@@ -106,6 +107,20 @@ class CallService:
 
     async def get_call_by_sid(self, call_sid: str) -> Call | None:
         result = await self.db.execute(select(Call).where(Call.call_sid == call_sid))
+        return result.scalar_one_or_none()
+
+    async def get_outbound_call_for_bridge(self, session_id: str) -> Call | None:
+        try:
+            call_id = UUID(session_id)
+        except ValueError:
+            return None
+        result = await self.db.execute(
+            select(Call).where(
+                Call.id == call_id,
+                Call.direction == CallDirectionEnum.OUTGOING,
+                Call.status == CallStatusEnum.PROCESSING,
+            )
+        )
         return result.scalar_one_or_none()
 
     async def hangup_call(self, call: Call) -> HangupResponse:
@@ -392,6 +407,15 @@ class CallService:
                 success=False,
                 error_code=InboundCallErrorEnum.ASSISTANT_NOT_FOUND,
                 error_message="Сервис недоступен. Пожалуйста, попробуйте позже.",
+            )
+
+        allowed, _ = await can_workspace_make_calls(phone_record.workspace_id)
+        if not allowed:
+            return InboundCallResult(
+                success=False,
+                error_code=InboundCallErrorEnum.BILLING_INACTIVE,
+                error_message="Сервис временно недоступен.",
+                phone_record=phone_record,
             )
 
         call = await self.create_incoming_call(

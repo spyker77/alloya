@@ -26,7 +26,8 @@
 		parseUTCDate,
 		isConversationMessage,
 		isWhisperMessage,
-		getWhisperText
+		getWhisperText,
+		transcriptAction
 	} from '$lib/utils';
 	import {
 		getStatusBadgeVariant,
@@ -150,28 +151,21 @@
 				const call = liveCalls.get(event.call_id);
 				if (call) {
 					const lastMessage = call.messages[call.messages.length - 1];
+					const content = event.message.message || '';
+					const action = transcriptAction(lastMessage?.speaker, lastMessage?.content, event.message.speaker, content);
+					if (action === 'skip') return;
 
-					// Skip duplicate consecutive messages from same speaker
-					if (
-						lastMessage &&
-						lastMessage.speaker === event.message.speaker &&
-						lastMessage.content === (event.message.message || '')
-					) {
-						return;
-					}
-
-					// Create a new call object to trigger Svelte reactivity
+					const newMessage = {
+						speaker: event.message.speaker as SpeakerType,
+						content,
+						sequence: action === 'replace' && lastMessage ? lastMessage.sequence : call.messages.length,
+						created_at: new Date().toISOString()
+					};
+					// New call object to trigger Svelte reactivity; replace the prior partial on a growing-prefix extension.
 					const updatedCall: LiveCall = {
 						...call,
-						messages: [
-							...call.messages,
-							{
-								speaker: event.message.speaker as SpeakerType,
-								content: event.message.message || '',
-								sequence: call.messages.length,
-								created_at: new Date().toISOString()
-							}
-						]
+						messages:
+							action === 'replace' ? [...call.messages.slice(0, -1), newMessage] : [...call.messages, newMessage]
 					};
 					liveCalls.set(event.call_id, updatedCall);
 					liveCalls = liveCalls;

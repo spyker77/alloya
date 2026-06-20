@@ -4,10 +4,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
-from src.handlers.chat_playground import ChatPlaygroundHandler
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure.db import db_context
 from src.security.auth import accept_websocket_with_protocol, authenticate_websocket
+from src.services.billing import can_workspace_make_calls
 from src.services.call import CallService
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,18 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
                 await websocket.close(code=4004, reason="Ассистент не найден")
                 return
 
+            allowed, billing_reason = await can_workspace_make_calls(auth.workspace.workspace_id)
+            if not allowed:
+                logger.info(f"Playground blocked for workspace {auth.workspace.workspace_id}: {billing_reason}")
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "message": "Тестирование недоступно: проверьте подписку и баланс.",
+                    }
+                )
+                await websocket.close(code=4003, reason="Тестирование недоступно")
+                return
+
             handler = WebCallHandler(
                 websocket=websocket,
                 assistant_config=config,
@@ -55,54 +67,6 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
         logger.info("Web call WebSocket disconnected")
     except Exception as e:
         logger.exception("Error in web call WebSocket")
-        with suppress(Exception):
-            await websocket.send_json({"type": "error", "message": str(e)})
-    finally:
-        with suppress(Exception):
-            await websocket.close()
-
-
-@router.websocket("/chat")
-async def chat_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)) -> None:
-    """
-    WebSocket endpoint for text-based chat testing.
-
-    The browser sends/receives messages via WebSocket:
-    - Send: {"type": "message", "content": "Hello!"}
-    - Send: {"type": "end"} to end the session
-    - Receive: {"type": "response.start"}
-    - Receive: {"type": "response.delta", "content": "..."}
-    - Receive: {"type": "response.done", "content": "..."}
-    """
-    auth = await authenticate_websocket(websocket)
-    if not auth:
-        await websocket.close(code=4001, reason="Недействительный токен")
-        return
-
-    await accept_websocket_with_protocol(websocket)
-
-    try:
-        async with db_context() as db:
-            call_service = CallService(db)
-            config = await call_service.load_assistant_config(assistant_id, auth.workspace.workspace_id)
-
-            if not config:
-                await websocket.send_json({"type": "error", "message": "Ассистент не найден"})
-                await websocket.close(code=4004, reason="Ассистент не найден")
-                return
-
-            handler = ChatPlaygroundHandler(
-                websocket=websocket,
-                assistant_config=config,
-                user_id=auth.user.id,
-                assistant_id=assistant_id,
-            )
-            await handler.handle_session()
-
-    except WebSocketDisconnect:
-        logger.info("Chat WebSocket disconnected")
-    except Exception as e:
-        logger.exception("Error in chat WebSocket")
         with suppress(Exception):
             await websocket.send_json({"type": "error", "message": str(e)})
     finally:

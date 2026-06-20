@@ -7,16 +7,14 @@ import pytest
 from openai import APITimeoutError
 from sqlalchemy import select
 
-from src.ai.prompt_assembler import EMPTY_TURN_FALLBACK, HANDOFF_PREAMBLE, TRANSFER_LIMIT_MESSAGE
+from src.ai.prompt_assembler import EMPTY_TURN_FALLBACK
 from src.ai.tool_definitions import END_CALL
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import LanguageEnum
 from src.enums.telephony import MessageRoleEnum
-from src.handlers.chat_playground import MAX_TRANSFERS_PER_CALL, MAX_TURN_RETRIES, ChatPlaygroundHandler
+from src.handlers.chat_playground import MAX_TURN_RETRIES, ChatPlaygroundHandler
 from src.models.cost_event import CostEvent
-from src.schemas.call import TeammateRef
 from src.schemas.playground import ChatMessage
-from src.services.call import CallService
 
 
 def _text_delta(delta: str):
@@ -104,10 +102,11 @@ def _mock_client_streams(handler, streams: list) -> AsyncMock:
     return handler.client.responses.create
 
 
-async def test_build_tools_includes_end_call_always(playground_handler):
+async def test_build_tools_excludes_control_flow_tools(playground_handler):
+    # Control flow (end/escalate) is the control plane's job — the model is never offered end_call.
     tools = await playground_handler.dispatcher.build_tools("responses")
     tool_names = [t.get("name") for t in tools]
-    assert END_CALL.name in tool_names
+    assert END_CALL.name not in tool_names
 
 
 async def test_build_tools_no_knowledge_no_file_search(playground_handler):
@@ -388,7 +387,12 @@ async def test_record_session_cost_zero_tokens_skips(playground_handler, db_sess
 
     await playground_handler._record_session_cost()
 
-    result = await db_session.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.PLAYGROUND))
+    result = await db_session.execute(
+        select(CostEvent).where(
+            CostEvent.category == CostCategoryEnum.PLAYGROUND,
+            CostEvent.workspace_id == playground_handler.assistant_config.workspace_id,
+        )
+    )
     assert result.scalar_one_or_none() is None
 
 
@@ -398,7 +402,12 @@ async def test_record_session_cost_nonzero_tokens_records(playground_handler, db
 
     await playground_handler._record_session_cost()
 
-    result = await db_session.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.PLAYGROUND))
+    result = await db_session.execute(
+        select(CostEvent).where(
+            CostEvent.category == CostCategoryEnum.PLAYGROUND,
+            CostEvent.workspace_id == playground_handler.assistant_config.workspace_id,
+        )
+    )
     event = result.scalar_one_or_none()
     assert event is not None
     assert event.amount_minor > 0
@@ -472,234 +481,6 @@ async def test_tool_result_fenced_for_model_but_clean_in_transcript(playground_h
     assert payload in tool_msgs[-1]
 
 
-def _team_handler(mock_websocket, assistant_config_factory, *, teammates, self_id=None):
-    self_id = self_id or uuid4()
-    config = assistant_config_factory(name="Reception", assistant_id=self_id, teammates=teammates)
-    return ChatPlaygroundHandler(
-        websocket=mock_websocket, assistant_config=config, user_id=uuid4(), assistant_id=self_id
-    )
-
-
-def _transfer_call(target: str):
-    return _function_call_done("transfer_to_assistant", "tc1", f'{{"target": "{target}"}}')
-
-
-async def test_handoff_swaps_active_assistant(mock_websocket, assistant_config_factory, monkeypatch):
-    designer_id = uuid4()
-    handler = _team_handler(
-        mock_websocket,
-        assistant_config_factory,
-        teammates=[TeammateRef(assistant_id=designer_id, name="Designer", description="дизайн")],
-    )
-    target = assistant_config_factory(name="Designer", assistant_id=designer_id, teammates=[])
-    monkeypatch.setattr(CallService, "load_assistant_config", AsyncMock(return_value=target))
-    handler.state.messages.append(ChatMessage(role="user", content="нужен дизайнер"))
-    _mock_client_streams(handler, [_stream(_transfer_call("Designer")), _stream(_text_delta("Я дизайнер."))])
-
-    await handler._generate_response()
-
-    sent = _sent_messages(mock_websocket)
-    assert handler.assistant_config.name == "Designer"  # active assistant swapped
-    assert handler.assistant_id == designer_id  # re-pointed for KB binding
-    assert handler.state.transfer_count == 1
-    assert any(m.get("type") == "handoff" and m.get("assistant") == "Designer" for m in sent)
-    assert all(m["type"] != "error" for m in sent)
-
-
-async def test_handoff_unknown_target_refused(mock_websocket, assistant_config_factory, monkeypatch):
-    handler = _team_handler(
-        mock_websocket,
-        assistant_config_factory,
-        teammates=[TeammateRef(assistant_id=uuid4(), name="Designer", description="x")],
-    )
-    load = AsyncMock()
-    monkeypatch.setattr(CallService, "load_assistant_config", load)
-    handler.state.messages.append(ChatMessage(role="user", content="x"))
-    _mock_client_streams(handler, [_stream(_transfer_call("Призрак")), _stream(_text_delta("Извините."))])
-
-    await handler._generate_response()
-
-    assert handler.assistant_config.name == "Reception"  # no swap
-    assert handler.state.transfer_count == 0
-    load.assert_not_awaited()  # never tried to load an unknown teammate
-    assert any("нет в команде" in m.content for m in _messages_by_role(handler, "tool"))
-
-
-async def test_handoff_to_self_refused(mock_websocket, assistant_config_factory, monkeypatch):
-    self_id = uuid4()
-    handler = _team_handler(
-        mock_websocket,
-        assistant_config_factory,
-        self_id=self_id,
-        teammates=[TeammateRef(assistant_id=self_id, name="Reception", description="x")],
-    )
-    monkeypatch.setattr(CallService, "load_assistant_config", AsyncMock())
-    handler.state.messages.append(ChatMessage(role="user", content="x"))
-    _mock_client_streams(handler, [_stream(_transfer_call("Reception")), _stream(_text_delta("ok"))])
-
-    await handler._generate_response()
-
-    assert handler.state.transfer_count == 0  # self-transfer rejected
-
-
-async def test_handoff_respects_transfer_cap(mock_websocket, assistant_config_factory, monkeypatch):
-    handler = _team_handler(
-        mock_websocket,
-        assistant_config_factory,
-        teammates=[TeammateRef(assistant_id=uuid4(), name="Designer", description="x")],
-    )
-    handler.state.transfer_count = MAX_TRANSFERS_PER_CALL
-    load = AsyncMock()
-    monkeypatch.setattr(CallService, "load_assistant_config", load)
-    handler.state.messages.append(ChatMessage(role="user", content="x"))
-    _mock_client_streams(handler, [_stream(_transfer_call("Designer")), _stream(_text_delta("ok"))])
-
-    await handler._generate_response()
-
-    assert handler.state.transfer_count == MAX_TRANSFERS_PER_CALL  # unchanged
-    load.assert_not_awaited()
-    # At the cap the tool result is actionable (offer a callback), not a bare dead-end.
-    tool_msgs = _messages_by_role(handler, "tool")
-    assert tool_msgs and "обратный звонок" in tool_msgs[-1].content.lower()
-
-
-async def test_handoff_target_unavailable_no_swap(mock_websocket, assistant_config_factory, monkeypatch):
-    handler = _team_handler(
-        mock_websocket,
-        assistant_config_factory,
-        teammates=[TeammateRef(assistant_id=uuid4(), name="Designer", description="x")],
-    )
-    monkeypatch.setattr(CallService, "load_assistant_config", AsyncMock(return_value=None))
-    handler.state.messages.append(ChatMessage(role="user", content="x"))
-    _mock_client_streams(handler, [_stream(_transfer_call("Designer")), _stream(_text_delta("ok"))])
-
-    await handler._generate_response()
-
-    assert handler.assistant_config.name == "Reception"  # deleted target → no swap
-    assert handler.state.transfer_count == 0
-
-
-async def test_handoff_target_left_team_no_swap(mock_websocket, assistant_config_factory, monkeypatch):
-    designer_id = uuid4()
-    self_id = uuid4()
-    config = assistant_config_factory(
-        name="Reception",
-        assistant_id=self_id,
-        team_id=uuid4(),
-        teammates=[TeammateRef(assistant_id=designer_id, name="Designer", description="x")],
-    )
-    handler = ChatPlaygroundHandler(
-        websocket=mock_websocket, assistant_config=config, user_id=uuid4(), assistant_id=self_id
-    )
-    left_team = assistant_config_factory(name="Designer", assistant_id=designer_id, team_id=None, teammates=[])
-    monkeypatch.setattr(CallService, "load_assistant_config", AsyncMock(return_value=left_team))
-    handler.state.messages.append(ChatMessage(role="user", content="x"))
-    _mock_client_streams(handler, [_stream(_transfer_call("Designer")), _stream(_text_delta("ok"))])
-
-    await handler._generate_response()
-
-    assert handler.assistant_config.name == "Reception"  # left-team target → no swap
-    assert handler.state.transfer_count == 0
-    assert any("недоступен" in m.content for m in _messages_by_role(handler, "tool"))
-
-
-async def test_handoff_via_inline_tool_call_marker(mock_websocket, assistant_config_factory, monkeypatch):
-    designer_id = uuid4()
-    handler = _team_handler(
-        mock_websocket,
-        assistant_config_factory,
-        teammates=[TeammateRef(assistant_id=designer_id, name="Designer", description="дизайн")],
-    )
-    target = assistant_config_factory(name="Designer", assistant_id=designer_id, teammates=[])
-    monkeypatch.setattr(CallService, "load_assistant_config", AsyncMock(return_value=target))
-    handler.state.messages.append(ChatMessage(role="user", content="нужен дизайнер"))
-    inline = 'Секунду, соединю вас.\n\n[TOOL_CALL_START]transfer_to_assistant\n{"target": "Designer"}'
-    _mock_client_streams(
-        handler,
-        [_FakeStream([_text_delta(inline), _completed()]), _stream(_text_delta("Я дизайнер."))],
-    )
-
-    await handler._generate_response()
-
-    assert handler.assistant_config.name == "Designer"  # inline marker dispatched the swap
-    assert handler.state.transfer_count == 1
-    sent = _sent_messages(mock_websocket)
-    assert all("[TOOL_CALL_START]" not in str(m.get("content", "")) for m in sent)  # marker never surfaced
-    assert any(m["type"] == "response.delta" and "Секунду" in m["content"] for m in sent)  # preamble still shown
-
-
-async def test_handoff_prepends_preamble_to_swapped_instructions(mock_websocket, assistant_config_factory, monkeypatch):
-    designer_id = uuid4()
-    handler = _team_handler(
-        mock_websocket,
-        assistant_config_factory,
-        teammates=[TeammateRef(assistant_id=designer_id, name="Designer", description="дизайн")],
-    )
-    target = assistant_config_factory(
-        name="Designer",
-        assistant_id=designer_id,
-        teammates=[],
-        raw_system_prompt="Ты дизайнер интерьеров.",
-    )
-    monkeypatch.setattr(CallService, "load_assistant_config", AsyncMock(return_value=target))
-
-    result = await handler._handle_assistant_handoff({"target": "Designer"})
-
-    assert result.startswith("Разговор передан")
-    assert handler._pending_handoff is True
-    assert handler._system_instructions.startswith(HANDOFF_PREAMBLE)
-    assert "Ты дизайнер интерьеров." in handler._system_instructions  # teammate's own prompt still assembled
-
-
-async def test_handoff_multi_hop_chain_until_cap(mock_websocket, assistant_config_factory, monkeypatch):
-    # A→B→C succeeds (3 hops fill the cap), the 4th hop is refused with the actionable limit message.
-    reception_id, designer_id, architect_id, sales_id = (uuid4() for _ in range(4))
-    handler = _team_handler(
-        mock_websocket,
-        assistant_config_factory,
-        self_id=reception_id,
-        teammates=[TeammateRef(assistant_id=designer_id, name="Designer", description="d")],
-    )
-    configs = {
-        designer_id: assistant_config_factory(
-            name="Designer",
-            assistant_id=designer_id,
-            teammates=[TeammateRef(assistant_id=architect_id, name="Architect", description="a")],
-        ),
-        architect_id: assistant_config_factory(
-            name="Architect",
-            assistant_id=architect_id,
-            teammates=[TeammateRef(assistant_id=sales_id, name="Sales", description="s")],
-        ),
-        sales_id: assistant_config_factory(
-            name="Sales",
-            assistant_id=sales_id,
-            teammates=[TeammateRef(assistant_id=designer_id, name="Designer", description="d")],
-        ),
-    }
-
-    async def _load(assistant_id, _workspace_id):
-        return configs[assistant_id]
-
-    load = AsyncMock(side_effect=_load)
-    monkeypatch.setattr(CallService, "load_assistant_config", load)
-
-    for target, expected in [("Designer", 1), ("Architect", 2), ("Sales", 3)]:
-        result = await handler._handle_assistant_handoff({"target": target})
-        assert result.startswith("Разговор передан")
-        assert handler.assistant_config.name == target
-        assert handler.state.transfer_count == expected
-        assert handler._system_instructions.startswith(HANDOFF_PREAMBLE)  # preamble re-applied each hop
-
-    # 4th hop: teammate resolves but the cap blocks the swap — no extra load, no swap.
-    assert load.await_count == 3
-    result = await handler._handle_assistant_handoff({"target": "Designer"})
-    assert result == TRANSFER_LIMIT_MESSAGE
-    assert handler.assistant_config.name == "Sales"  # stayed on the last successful teammate
-    assert handler.state.transfer_count == MAX_TRANSFERS_PER_CALL
-    assert load.await_count == 3  # cap short-circuits before loading
-
-
 @pytest.mark.parametrize(
     "deltas,survives",
     [
@@ -765,29 +546,3 @@ async def test_code_fence_with_empty_continuation_falls_back_never_blank(playgro
     done = next(m for m in sent if m["type"] == "response.done")
     assert done["content"] == EMPTY_TURN_FALLBACK  # graceful reply, never blank
     assert "`" not in done["content"] and "file_search" not in done["content"]
-
-
-async def test_handoff_via_bracketed_tool_narration(mock_websocket, assistant_config_factory, monkeypatch):
-    designer_id = uuid4()
-    handler = _team_handler(
-        mock_websocket,
-        assistant_config_factory,
-        teammates=[TeammateRef(assistant_id=designer_id, name="Designer", description="дизайн")],
-    )
-    target = assistant_config_factory(name="Designer", assistant_id=designer_id, teammates=[])
-    monkeypatch.setattr(CallService, "load_assistant_config", AsyncMock(return_value=target))
-    handler.state.messages.append(ChatMessage(role="user", content="нужен дизайнер"))
-    narrated = 'Секунду, соединю вас.\n\n[transfer_to_assistant\n{"target": "Designer"}]'
-    _mock_client_streams(
-        handler,
-        [_FakeStream([_text_delta(narrated), _completed()]), _stream(_text_delta("Я дизайнер."))],
-    )
-
-    await handler._generate_response()
-
-    assert handler.assistant_config.name == "Designer"  # narrated transfer recovered + executed
-    assert handler.state.transfer_count == 1
-    sent = _sent_messages(mock_websocket)
-    assert all("[" not in str(m.get("content", "")) and "{" not in str(m.get("content", "")) for m in sent)
-    assert any(m["type"] == "response.delta" and "Секунду" in m["content"] for m in sent)  # preamble still shown
-    assert all(m["type"] != "error" for m in sent)

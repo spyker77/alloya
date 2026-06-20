@@ -23,9 +23,11 @@ from _helper import (
     wait_for_processing,
 )
 
+from src.ai.models import DEFAULT_REALTIME_MODEL
+
 API_BASE_URL = "http://localhost:8000"
 ASSISTANT_NAME_PREFIX = "Latency Bench"
-DEFAULT_MODELS = ["gpt-realtime-2"]
+DEFAULT_MODELS = [DEFAULT_REALTIME_MODEL]  # the production Yandex realtime model
 DEFAULT_ROUNDS = 10
 
 # Competitor benchmark thresholds (milliseconds).

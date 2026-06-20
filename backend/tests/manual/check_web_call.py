@@ -31,6 +31,7 @@ FRAME_MS = 40
 FRAME_BYTES = int(PCM_RATE * 2 * FRAME_MS / 1000)
 GREETING_TIMEOUT = 30.0
 RESPONSE_TIMEOUT = 30.0
+CLOSE_TIMEOUT = 25.0
 
 ASSISTANT_CONFIG = {
     "description": "Headless web-call pipeline validation (STT→LLM→TTS).",
@@ -91,23 +92,31 @@ def attach_knowledge(base_url: str, auth: dict, assistant_id: str, path: str) ->
 
 
 async def _stream_audio(ws, pcm: bytes) -> None:
-    for i in range(0, len(pcm), FRAME_BYTES):
-        frame = pcm[i : i + FRAME_BYTES]
-        await ws.send(json.dumps({"type": "audio", "audio": base64.b64encode(frame).decode()}))
-        await asyncio.sleep(FRAME_MS / 1000)
-    # Trailing ~1s of silence so server VAD detects end-of-speech and replies.
-    silence = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
-    for _ in range(int(1000 / FRAME_MS)):
-        await ws.send(json.dumps({"type": "audio", "audio": silence}))
-        await asyncio.sleep(FRAME_MS / 1000)
+    with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+        for i in range(0, len(pcm), FRAME_BYTES):
+            frame = pcm[i : i + FRAME_BYTES]
+            await ws.send(json.dumps({"type": "audio", "audio": base64.b64encode(frame).decode()}))
+            await asyncio.sleep(FRAME_MS / 1000)
+        # Trailing ~1s of silence so server VAD detects end-of-speech and replies.
+        silence = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
+        for _ in range(int(1000 / FRAME_MS)):
+            await ws.send(json.dumps({"type": "audio", "audio": silence}))
+            await asyncio.sleep(FRAME_MS / 1000)
 
 
-async def run_session(ws_url: str, token: str, pcm: bytes | None, require_stt: bool) -> bool:
+async def run_session(
+    ws_url: str,
+    token: str,
+    pcm: bytes | None,
+    require_stt: bool,
+    expect_close: bool = False,
+    expect_barge_in: bool = False,
+) -> bool:
     subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
     result = {
         "session_id": None, "greeting": None, "user_tx": None, "response": None,
         "audio_bytes": 0, "error": None, "tools": [], "call_ended": None,
-        "greeting_ms": None, "first_audio_ms": None, "response_ms": None,
+        "greeting_ms": None, "first_audio_ms": None, "response_ms": None, "user_speaking": 0,
     }  # fmt: skip
     greeting_done = asyncio.Event()
     response_after_audio = asyncio.Event()
@@ -142,6 +151,10 @@ async def run_session(ws_url: str, token: str, pcm: bytes | None, require_stt: b
                     case "tool_call":
                         result["tools"].append(msg.get("name"))
                         print(f"  tool_call: {msg.get('name')} — {msg.get('message', '')}")
+                    case "user_speaking":
+                        if msg.get("speaking"):
+                            result["user_speaking"] += 1
+                            print("  user_speaking: true (VAD detected the caller)")
                     case "call_ended":
                         result["call_ended"] = msg.get("reason")
                         print(f"  call_ended: {msg.get('reason')}")
@@ -163,18 +176,29 @@ async def run_session(ws_url: str, token: str, pcm: bytes | None, require_stt: b
                 print(f"  streaming {len(pcm)} bytes of input audio...")
                 response_after_audio.clear()  # measure the reply to end-of-input, not a mid-stream turn
                 await _stream_audio(ws, pcm)
-                audio_sent_at = time.monotonic()
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(response_after_audio.wait(), timeout=RESPONSE_TIMEOUT)
-                    result["response_ms"] = (time.monotonic() - audio_sent_at) * 1000
-                # Grace for a tool round-trip (search → result → spoken answer) to land;
-                # result["response"] keeps the latest assistant transcript.
-                if result["tools"]:
-                    await asyncio.sleep(8.0)
+                if expect_barge_in:
+                    # Let the assistant get mid-reply, then stream a second utterance OVER it — the barge-in.
+                    await asyncio.sleep(2.0)
+                    print("  ⚡ barging in (streaming a second utterance over the reply)...")
+                    await _stream_audio(ws, pcm)
+                    await asyncio.sleep(3.0)  # observe the barge-in handling
+                elif not expect_close:  # expect_close waits for the server to close, not for a reply transcript
+                    audio_sent_at = time.monotonic()
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(response_after_audio.wait(), timeout=RESPONSE_TIMEOUT)
+                        result["response_ms"] = (time.monotonic() - audio_sent_at) * 1000
+                    # Grace for a tool round-trip (search → result → spoken answer) to land;
+                    # result["response"] keeps the latest assistant transcript.
+                    if result["tools"]:
+                        await asyncio.sleep(8.0)
 
-            with contextlib.suppress(Exception):
-                await ws.send(json.dumps({"type": "end"}))
-            await asyncio.sleep(0.3)
+            if expect_close:
+                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                    await asyncio.wait_for(asyncio.shield(recv_task), timeout=CLOSE_TIMEOUT)
+            else:
+                with contextlib.suppress(Exception):
+                    await ws.send(json.dumps({"type": "end"}))
+                await asyncio.sleep(0.3)
         finally:
             recv_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -201,6 +225,24 @@ async def run_session(ws_url: str, token: str, pcm: bytes | None, require_stt: b
 
     if result["error"]:
         return False
+    if expect_barge_in:
+        # ≥2 means VAD registered both the first utterance and the interrupt streamed over the reply.
+        print(f"  user_speaking events: {result['user_speaking']} (need ≥2: reply + interrupt)")
+        if result["user_speaking"] >= 2:
+            print("  ✓ the interrupt was registered while the assistant replied (barge-in detected)")
+            return True
+        print("  ✗ interrupt not registered — barge-in not working, or the reply was too short to interrupt")
+        return False
+    if expect_close:
+        reason = result["call_ended"]
+        if reason == "assistant_request":  # the control-plane close path (web_call _apply_end); NOT idle/timeout
+            print(f"  ✓ control plane closed the call (reason={reason})")
+            return True
+        if reason:
+            print(f"  ✗ call ended via '{reason}', NOT the control plane — END on response.done did not fire")
+        else:
+            print("  ✗ call NOT closed — control plane did not end it (would hang to silence-timeout)")
+        return False
     ok = bool(result["greeting"]) and result["audio_bytes"] > 0
     if require_stt:
         ok = ok and bool(result["user_tx"]) and bool(result["response"])
@@ -222,6 +264,18 @@ def main() -> None:
     parser.add_argument(
         "--require-stt", action="store_true", help="Fail unless STT transcript + response are received."
     )
+    parser.add_argument(
+        "--expect-close",
+        action="store_true",
+        help="Assert the control plane ends the call after a caller goodbye. Pair with --audio of a goodbye clip "
+        "(e.g. «на этом всё, до свидания»); a timeout means END-on-response.done did not fire.",
+    )
+    parser.add_argument(
+        "--barge-in",
+        action="store_true",
+        help="Stream a second utterance OVER the assistant's reply and assert the interrupt is registered. "
+        "Timing-sensitive spot-check (the deterministic net is test_realtime_replay.py).",
+    )
     parser.add_argument("--base-url", default=API_BASE_URL)
     parser.add_argument("--email", default=DEFAULT_EMAIL)
     parser.add_argument("--password", default=DEFAULT_PASSWORD)
@@ -237,6 +291,8 @@ def main() -> None:
             "Поздоровайся одним словом, затем СРАЗУ вызови инструмент end_call, чтобы завершить звонок. "
             "Не жди ответа собеседника."
         )
+    if args.barge_in:  # reply at length so there's something to interrupt mid-stream
+        config["system_prompt"] = "Ты — голосовой ассистент. Отвечай развёрнуто, в несколько предложений."
     if args.system_prompt:
         config["system_prompt"] = args.system_prompt
     if args.first_message:
@@ -256,8 +312,22 @@ def main() -> None:
     ws_url = f"{args.base_url.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
     print(f"\nConnecting {ws_url}\n  model={args.model} voice={args.voice} stt={'on' if pcm else 'off'}\n")
 
+    if args.expect_close and pcm is None:
+        print("⚠️  --expect-close needs a goodbye --audio clip to trigger the control-plane END.")
+    if args.barge_in and pcm is None:
+        print("⚠️  --barge-in needs an --audio clip (it's streamed twice: the utterance + the interrupt).")
+
     t0 = time.time()
-    ok = asyncio.run(run_session(ws_url, token, pcm, args.require_stt))
+    ok = asyncio.run(
+        run_session(
+            ws_url,
+            token,
+            pcm,
+            args.require_stt,
+            expect_close=args.expect_close,
+            expect_barge_in=args.barge_in,
+        )
+    )
     print(f"\n{'✅ PASS' if ok else '❌ FAIL'} — pipeline {'validated' if ok else 'failed'} in {time.time() - t0:.1f}s")
     sys.exit(0 if ok else 1)
 

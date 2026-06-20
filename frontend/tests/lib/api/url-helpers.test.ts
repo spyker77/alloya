@@ -22,23 +22,18 @@ describe('getPlaygroundWebSocketUrl', () => {
 		setToken(null);
 	});
 
-	it('constructs correct path for web-call type', () => {
-		const url = getPlaygroundWebSocketUrl('web-call', 'assistant-123');
+	it('constructs correct path for the web-call playground', () => {
+		const url = getPlaygroundWebSocketUrl('assistant-123');
 		expect(url).toContain('/api/playground/web-call');
 	});
 
-	it('constructs correct path for chat type', () => {
-		const url = getPlaygroundWebSocketUrl('chat', 'assistant-456');
-		expect(url).toContain('/api/playground/chat');
-	});
-
 	it('includes assistant_id in query params', () => {
-		const url = getPlaygroundWebSocketUrl('web-call', 'assistant-xyz');
+		const url = getPlaygroundWebSocketUrl('assistant-xyz');
 		expect(url).toContain('assistant_id=assistant-xyz');
 	});
 
 	it('does not include token in URL', () => {
-		const url = getPlaygroundWebSocketUrl('chat', 'assistant-123');
+		const url = getPlaygroundWebSocketUrl('assistant-123');
 		expect(url).not.toContain('token=');
 	});
 });

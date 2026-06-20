@@ -5,8 +5,15 @@ from src.enums.telephony import CallStatusEnum
 from src.taskiq.tasks.call import process_call_task
 
 
-async def test_process_call_task_success(db_session, test_user, create_call, clean_global_rate_limit):
-    call = await create_call(status=CallStatusEnum.QUEUED)
+async def test_process_call_task_success(
+    db_session,
+    test_user,
+    create_call,
+    create_phone_number,
+    clean_global_rate_limit,
+):
+    phone = await create_phone_number()  # provider defaults to TWILIO — exercises the Twilio origination path
+    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
     await db_session.commit()
 
     mock_twilio_call = MagicMock()
@@ -25,8 +32,9 @@ async def test_process_call_task_success(db_session, test_user, create_call, cle
     assert call.call_sid == "CA1234567890"
 
 
-async def test_process_call_task_twilio_error(db_session, create_call, clean_global_rate_limit):
-    call = await create_call(status=CallStatusEnum.QUEUED)
+async def test_process_call_task_twilio_error(db_session, create_call, create_phone_number, clean_global_rate_limit):
+    phone = await create_phone_number()  # provider defaults to TWILIO
+    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
     await db_session.commit()
 
     with patch("src.taskiq.tasks.call.get_twilio_client") as mock_client:
@@ -54,7 +62,7 @@ async def test_process_call_task_with_pre_acquired_slot(
     await db_session.commit()
 
     # Create a call using this phone number.
-    call = await create_call(status=CallStatusEnum.QUEUED, outgoing_number="+14155551111")
+    call = await create_call(status=CallStatusEnum.QUEUED, outgoing_number="+14155551111", phone_number_id=phone.id)
     await db_session.commit()
 
     # Simulate pre-acquired slot (as would be done by the API endpoint).
@@ -78,8 +86,15 @@ async def test_process_call_task_with_pre_acquired_slot(
     assert int(active_calls) == 1
 
 
-async def test_process_call_task_twilio_error_with_db_failure(db_session, create_call, caplog, clean_global_rate_limit):
-    call = await create_call(status=CallStatusEnum.QUEUED)
+async def test_process_call_task_twilio_error_with_db_failure(
+    db_session,
+    create_call,
+    create_phone_number,
+    caplog,
+    clean_global_rate_limit,
+):
+    phone = await create_phone_number()  # provider defaults to TWILIO
+    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
     await db_session.commit()
     call_id = str(call.id)
 
@@ -119,3 +134,46 @@ async def test_process_call_task_twilio_error_with_db_failure(db_session, create
     # Verify the nested exception was logged.
     assert "Failed to update call status" in caplog.text
     assert "Database connection lost" in caplog.text
+
+
+async def test_process_call_task_blocked_when_billing_inactive(
+    db_session,
+    test_user,
+    create_call,
+    create_phone_number,
+    clean_global_rate_limit,
+):
+    phone = await create_phone_number()
+    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
+    await db_session.commit()
+
+    with (
+        patch(
+            "src.taskiq.tasks.call.can_workspace_make_calls",
+            AsyncMock(return_value=(False, "no active subscription")),
+        ),
+        patch("src.taskiq.tasks.call.get_twilio_client") as mock_twilio,
+    ):
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.CANCELLED
+    mock_twilio.assert_not_called()  # never reached the carrier dial
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.CANCELLED
+
+
+async def test_process_call_task_test_call_skips_billing_gate(
+    db_session,
+    test_user,
+    create_call,
+    clean_global_rate_limit,
+):
+    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=None)
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock()) as mock_gate:
+        await process_call_task(str(call.id))
+
+    mock_gate.assert_not_called()  # exempt — gate skipped entirely
+    await db_session.refresh(call)
+    assert call.status != CallStatusEnum.CANCELLED  # never billing-blocked

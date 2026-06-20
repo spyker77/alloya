@@ -12,6 +12,15 @@ class MessageInput:
     citations: list[dict] | None = None
 
 
+def supersedes_last_caller(last_msg, content: str) -> bool:
+    return (
+        last_msg is not None
+        and last_msg.speaker == SpeakerEnum.CALLER
+        and content != last_msg.content
+        and content.startswith(last_msg.content)
+    )
+
+
 def _rewind_offset(offset_ms: int | None) -> int | None:
     if offset_ms is None:
         return None

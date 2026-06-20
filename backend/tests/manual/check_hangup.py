@@ -14,47 +14,47 @@ from _helper import (
 API_BASE_URL = "http://localhost:8000"
 ASSISTANT_NAME = "Hangup Test Assistant"
 
-# NOTE: The system prompt deliberately does NOT mention any tool names.
-# The model must discover end_call from the tool definition alone.
+# Unified architecture: the realtime model is NOT offered end_call — the control plane (a text classifier per
+# caller turn) decides END when the CALLER signals they are done, then drives a spoken goodbye + hangup. So this
+# is a CALLER-initiated close test: answer, chat briefly, then say a goodbye and let the assistant close.
 ASSISTANT_CONFIG = {
-    "description": "Test assistant that hangs up immediately",
+    "description": "Single assistant — control-plane closing test",
     "system_prompt": (
-        "You are a test AI. As soon as the call starts, immediately say "
-        "'This is a test call. Goodbye!' and then end the call. "
-        "Do not wait for any response — just say goodbye and hang up."
+        "Ты — дружелюбный ИИ-ассистент сервиса аллоя. Кратко отвечай на вопросы о сервисе. "
+        "Когда собеседник прощается, тепло попрощайся в ответ."
     ),
-    "llm_model": "gpt-realtime-2",
-    "voice": "alloy",
-    "language": "en",
+    "llm_model": "speech-realtime-260528",
+    "voice": "marina",
+    "language": "ru",
     "vad_mode": "medium",
-    "silence_timeout_seconds": 15,
-    "max_duration_seconds": 60,
-    "first_message": "This is a test call. Goodbye!",
+    "silence_timeout_seconds": 20,
+    "max_duration_seconds": 120,
+    "first_message": "Здравствуйте! Я ИИ-ассистент сервиса аллоя. Чем могу помочь?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
     "recording_enabled": True,
-    "recording_consent_message": "This call is being recorded for quality purposes.",
+    "recording_consent_message": "Звонок записывается для контроля качества.",
 }
+
+# Substrings that must NEVER appear in a spoken/assistant transcript — a leaked control-flow tool name or tag
+# (the <end_call/> class). Doubles as the transcript-cleanliness canary.
+LEAK_MARKERS = ("end_call", "transfer_to_human", "transfer_to_assistant", "schedule_callback", "<end_call")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Test hangup functionality")
+    parser = argparse.ArgumentParser(description="Control-plane closing test (single assistant, caller says goodbye)")
     parser.add_argument("--email", help="User email (default: demo user)")
     parser.add_argument("--password", help="User password")
-    parser.add_argument(
-        "--to",
-        help="Phone number to call (default: $ALLOYA_TEST_PHONE — your own verified mobile)",
-    )
+    parser.add_argument("--to", help="Phone to call (default: $ALLOYA_TEST_PHONE — your own verified mobile)")
     args = parser.parse_args()
 
-    print("🎯 Hangup Functionality Test")
-    print("   (system prompt has NO tool names — model must use tool descriptions)")
+    print("🎯 Control-Plane Closing Test (single assistant)")
+    print("   The model has NO end_call tool — the control plane must end the call when YOU say goodbye.")
     print()
 
     target = resolve_test_phone(args.to)
     check_server(API_BASE_URL)
 
-    # Build auth kwargs.
     auth_kwargs = {}
     if args.email:
         auth_kwargs["email"] = args.email
@@ -67,10 +67,13 @@ def main():
     assistant_id = get_or_create_assistant_by_name(API_BASE_URL, auth_headers, ASSISTANT_NAME, ASSISTANT_CONFIG)
     assign_phone_to_assistant(API_BASE_URL, auth_headers, assistant_id)
 
-    print("\n🧪 Testing Hangup Functionality")
+    print("\n🧪 Testing Control-Plane Closing")
     print("=" * 50)
+    print("📋 When you answer: have a short exchange, then SAY A GOODBYE, e.g.")
+    print("   «спасибо, до свидания» or «я передумал, на этом всё, пока».")
+    print("   Expected: the assistant says a goodbye and the call hangs up promptly (NOT after silence-timeout).")
 
-    print("\n1️⃣ Creating test call that should hang up immediately...")
+    print("\n1️⃣ Placing the call...")
     try:
         response = httpx.post(
             f"{API_BASE_URL}/api/calls/dial",
@@ -78,55 +81,56 @@ def main():
             json={"called_number": target, "assistant_id": assistant_id},
             timeout=15,
         )
-
         if response.status_code != 200:
             print(f"❌ Failed to queue call: {response.status_code} - {response.text}")
             sys.exit(1)
-
         job_id = response.json().get("call_id")
-        print(f"✅ Test call queued: {job_id}")
-
+        print(f"✅ Call queued: {job_id}")
     except Exception as e:
         print(f"❌ Request error: {e}")
         sys.exit(1)
 
-    print("\n2️⃣ Monitoring call progress...")
+    print("\n2️⃣ Monitoring call...")
 
-    hangup_detected = False
+    leaked: list[str] = []
+    assistant_turns = 0
 
-    def check_hangup(msg: dict) -> None:
-        nonlocal hangup_detected
+    def on_message(msg: dict) -> None:
+        nonlocal assistant_turns
         speaker = msg.get("speaker", "")
-        content = msg.get("content", "")
-
-        if speaker == "tool_call" and "end_call" in content:
-            if not hangup_detected:
-                print("✅ end_call tool detected!")
-                hangup_detected = True
-        elif speaker == "system" and "hangup" in content.lower():
-            print(f"   System: {content}")
-        elif speaker == "assistant":
+        content = msg.get("content", "") or ""
+        if speaker == "assistant":
+            assistant_turns += 1
             print(f"   🤖 > {content}")
+            hits = [m for m in LEAK_MARKERS if m in content.lower()]
+            if hits:
+                leaked.append(content)
+                print(f"   🚨 LEAK: assistant transcript contains {hits} — should be silent/structured!")
+        elif speaker == "user":
+            print(f"   🙂 < {content}")
+        elif speaker == "system" and "hangup" in content.lower():
+            print(f"   ⚙️  {content}")
 
-    success, _data = monitor_call(API_BASE_URL, auth_headers, job_id, timeout=30, on_message=check_hangup)
+    success, data = monitor_call(API_BASE_URL, auth_headers, job_id, timeout=90, on_message=on_message)
+    end_reason = (data or {}).get("end_call_reason") if isinstance(data, dict) else None
 
-    print("\n3️⃣ Final Results:")
-    if hangup_detected and success:
-        print("🎉 SUCCESS: Model invoked end_call without tool name in system prompt!")
-        print("\n✅ All hangup tests passed!")
-        sys.exit(0)
-    elif hangup_detected and not success:
-        print("⚠️  PARTIAL: end_call tool was called but call may still be running")
+    print("\n3️⃣ Results:")
+    print(f"   call ended cleanly : {success}")
+    print(f"   end reason         : {end_reason or '(unknown)'}")
+    print(f"   assistant turns    : {assistant_turns}")
+    print(f"   tool-name leaks    : {len(leaked)}")
+
+    if leaked:
+        print("\n❌ FAILED: control-flow tool name leaked into the spoken transcript.")
         sys.exit(1)
-    elif success:
-        print("⚠️  PARTIAL: Call completed but end_call tool wasn't explicitly detected")
-        print("   (Call may have ended via silence timeout instead)")
-        print("\n✅ Hangup tests passed (call ended properly)")
-        sys.exit(0)
-    else:
-        print("❌ FAILED: Hangup functionality is not working properly")
-        print("\n❌ Hangup tests failed!")
+    if not success:
+        print("\n❌ FAILED: call did not end cleanly (control plane never closed it).")
         sys.exit(1)
+    if end_reason == "silence_timeout":
+        print("\n⚠️  PARTIAL: call ended via SILENCE-TIMEOUT, not the control plane — the goodbye wasn't recognised.")
+        sys.exit(1)
+    print("\n✅ PASS: control plane closed the call gracefully, no tool-name leak.")
+    sys.exit(0)
 
 
 if __name__ == "__main__":

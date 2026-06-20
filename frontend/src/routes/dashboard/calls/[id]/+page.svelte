@@ -42,6 +42,7 @@
 		isConversationMessage,
 		isWhisperMessage,
 		getWhisperText,
+		transcriptAction,
 		computeAllOffsets,
 		findActiveMessageIndex,
 		buildMoodSyncData,
@@ -300,15 +301,18 @@
 			if (!call || !msg.speaker) return;
 			const messages = call.messages || [];
 			const last = messages[messages.length - 1];
-			if (last && last.speaker === msg.speaker && last.content === (msg.message || '')) return;
+			const content = msg.message || '';
+			const action = transcriptAction(last?.speaker, last?.content, msg.speaker, content);
+			if (action === 'skip') return;
+			const replace = action === 'replace';
 			const newMessage: CallMessage = {
 				speaker: msg.speaker as CallMessage['speaker'],
-				content: msg.message || '',
-				sequence: messages.length,
+				content,
+				sequence: replace && last ? last.sequence : messages.length,
 				created_at: new Date().toISOString(),
-				audio_offset_ms: msg.audio_offset_ms ?? null
+				audio_offset_ms: replace && last ? last.audio_offset_ms : (msg.audio_offset_ms ?? null)
 			};
-			call = { ...call, messages: [...messages, newMessage] };
+			call = { ...call, messages: replace ? [...messages.slice(0, -1), newMessage] : [...messages, newMessage] };
 		}
 
 		function handleEvent(type: string, evt: unknown) {

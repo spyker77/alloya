@@ -15,20 +15,27 @@ DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 
 
 @pytest.mark.parametrize("fmt", ["realtime", "responses"])
-async def test_build_tools_always_includes_end_call(tool_dispatcher, fmt):
-    tools = await tool_dispatcher.build_tools(fmt)
+async def test_build_tools_excludes_control_flow_tools(tool_dispatcher, fmt):
+    # The control plane owns end/escalate — the realtime model is never offered these.
+    tools = await tool_dispatcher.build_tools(fmt, include_twilio_tools=True)
     tool_names = [t.get("name") for t in tools]
-    assert END_CALL.name in tool_names
+    assert END_CALL.name not in tool_names
+    assert TRANSFER_TO_HUMAN.name not in tool_names
 
 
 @pytest.mark.parametrize("fmt", ["realtime", "responses"])
-async def test_build_tools_flat_function_shape(tool_dispatcher, fmt):
+async def test_build_tools_flat_function_shape(assistant_config_factory, fmt):
     # Realtime and Responses both use the flat function-tool wire shape.
-    tools = await tool_dispatcher.build_tools(fmt)
-    end_call = next(t for t in tools if t.get("name") == END_CALL.name)
-    assert end_call["type"] == "function"
-    assert "description" in end_call
-    assert "parameters" in end_call
+    config = assistant_config_factory(enabled_builtin_tools=[BuiltinToolEnum.SCHEDULE_CALLBACK])
+    ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
+    with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
+        mock_get.return_value = MagicMock()
+        d = ToolDispatcher(ctx=ctx)
+    tools = await d.build_tools(fmt, include_twilio_tools=True)
+    cb = next(t for t in tools if t.get("name") == SCHEDULE_CALLBACK.name)
+    assert cb["type"] == "function"
+    assert "description" in cb
+    assert "parameters" in cb
 
 
 @pytest.mark.parametrize(
@@ -53,8 +60,10 @@ async def test_build_tools_twilio_tools(assistant_config_factory, include_twilio
         d = ToolDispatcher(ctx=ctx)
     tools = await d.build_tools("realtime", include_twilio_tools=include_twilio)
     tool_names = [t.get("name") for t in tools]
-    for tool_def in (TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
+    for tool_def in (SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
         assert (tool_def.name in tool_names) is expected_present
+    # transfer_to_human is the control plane's escalate path — never offered to the model.
+    assert TRANSFER_TO_HUMAN.name not in tool_names
 
 
 async def test_build_tools_no_knowledge_no_file_search(tool_dispatcher):
@@ -341,7 +350,7 @@ async def test_build_tools_swallows_db_exception(
         tools = await tool_dispatcher.build_tools("realtime")
 
     tool_names = [t.get("name") for t in tools]
-    assert END_CALL.name in tool_names
+    assert isinstance(tools, list)  # best-effort integration lookup degraded gracefully, no crash
     assert "yclients_book_appointment" not in tool_names
 
 

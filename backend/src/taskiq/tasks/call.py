@@ -13,6 +13,7 @@ from src.infrastructure.rate_limiter import RateLimitConfig, RateLimiter
 from src.infrastructure.twilio import get_twilio_client
 from src.models.call import Call
 from src.security.jwt import create_stream_token
+from src.services.billing import can_workspace_make_calls
 from src.taskiq import broker
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,21 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
 
         called_number = call.called_number
         outgoing_number = call.outgoing_number
-        provider = call.phone_number.provider if call.phone_number else TelephonyProviderEnum.TWILIO
+        provider = call.phone_number.provider if call.phone_number else TelephonyProviderEnum.LIVEKIT
+        workspace_id = call.workspace_id
+        is_test_call = call.phone_number_id is None  # test calls use the platform number → billing-exempt
+
+    if not is_test_call:
+        allowed, billing_reason = await can_workspace_make_calls(workspace_id)
+        if not allowed:
+            logger.warning(f"Call {job_id} not placed — billing not allowed: {billing_reason}")
+            async with db_context() as db:
+                blocked = (await db.execute(select(Call).where(Call.id == job_id))).scalar_one_or_none()
+                if blocked:
+                    blocked.status = CallStatusEnum.CANCELLED
+                    blocked.error = billing_reason
+                    await db.commit()
+            return {"status": CallStatusEnum.CANCELLED, "message": billing_reason}
 
     logger.info(f"Starting call for job {job_id} via {provider} / {CONFIG.DOMAIN}")
 

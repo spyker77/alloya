@@ -1,21 +1,25 @@
 import logging
+import re
 from dataclasses import dataclass
 from uuid import uuid4
 
 import orjson
 
-from src.ai.tool_definitions import TRANSFER_TO_ASSISTANT_NAME
+from src.ai.tool_definitions import SCHEDULE_CALLBACK
 
 logger = logging.getLogger(__name__)
 
 INLINE_TOOL_CALL_MARKER = "[TOOL_CALL_START]"
 INLINE_TOOL_CALL_END = "[TOOL_CALL_END]"
 CODE_FENCE = "```"
+TOOL_RESULT_TAG_RE = re.compile(r"</?tool_result>", re.IGNORECASE)
+TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.IGNORECASE | re.DOTALL)
+NARRATED_TOOL_TAG_RE = re.compile(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*/?\s*>")
 
 
 # TODO(yandex-quirk): the text→tool-call recovery in this module exists only because Yandex realtime
 # narrates tool calls as TEXT instead of emitting structured function_calls. Track via the
-# `realtime_tool_leak` telemetry (syntax=inline_marker | narrated_json | code_fence); delete each path
+# `realtime_tool_leak` telemetry (syntax=inline_marker | narrated_json | narrated_tag | code_fence); delete each path
 # + its tests once a newer model stops that narration. RecoverableToolError is general robustness — keep.
 
 
@@ -95,6 +99,21 @@ def contains_code_fence(text: str) -> bool:
     return CODE_FENCE in text
 
 
+def contains_tool_result_tag(text: str) -> bool:
+    return bool(TOOL_RESULT_TAG_RE.search(text))
+
+
+# TODO(yandex-quirk): tool_result_tag — model parrots the system-only <tool_result> fence (often a
+# fabricated `{"status":"success"}`). Drop the whole block from the transcript so the user never sees it.
+def strip_tool_result_tags(text: str) -> str:
+    if not contains_tool_result_tag(text):
+        return text
+    record_leak("tool_result_tag")
+    text = TOOL_RESULT_BLOCK_RE.sub("", text)
+    text = TOOL_RESULT_TAG_RE.sub("", text)  # drop any unbalanced leftover tag
+    return text.strip()
+
+
 # TODO(yandex-quirk): code_fence — model wraps tool calls / tokens in ``` fences.
 def strip_code_fences(text: str) -> str:
     if CODE_FENCE not in text:
@@ -116,33 +135,81 @@ def strip_code_fences(text: str) -> str:
     return "".join(out).strip()
 
 
-def _first_json_object(text: str) -> tuple[str, int, int] | None:
-    # Locate the first balanced {...} (string-aware), returning (substring, start, end_exclusive).
-    start = text.find("{")
-    if start == -1:
-        return None
-    depth = 0
-    in_string = False
-    escaped = False
-    for i in range(start, len(text)):
-        ch = text[i]
-        if in_string:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_string = False
-            continue
-        if ch == '"':
-            in_string = True
-        elif ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start : i + 1], start, i + 1
+def _iter_json_objects(text: str):
+    # Yield every balanced {...} (string-aware) as (substring, start, end_exclusive), left to right.
+    i = 0
+    n = len(text)
+    while i < n:
+        start = text.find("{", i)
+        if start == -1:
+            return
+        depth = 0
+        in_string = False
+        escaped = False
+        end = -1
+        for j in range(start, n):
+            ch = text[j]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = j + 1
+                    break
+        if end == -1:
+            return  # unbalanced tail — nothing more to parse
+        yield text[start:end], start, end
+        i = end
+
+
+def _resolve_leaked_call(
+    obj: dict,
+    preceding: str,
+    known_tool_names: frozenset[str],
+) -> tuple[str | None, dict, str | None]:
+    if isinstance(obj.get("name"), str):
+        return obj["name"].strip(), (obj.get("arguments") if isinstance(obj.get("arguments"), dict) else {}), "envelope"
+    lines = preceding.strip().splitlines()
+    last_line = lines[-1].strip().lstrip("[").strip() if lines else ""
+    if last_line in known_tool_names:
+        return last_line, obj, "named_line"
+    if "datetime" in obj and SCHEDULE_CALLBACK.name in known_tool_names:
+        # Realtime model leaks schedule_callback as a bare `{"datetime":...}` (often inside a mistaken
+        # <tool_result> wrapper) instead of emitting the call — recover it by its distinctive arg.
+        return SCHEDULE_CALLBACK.name, obj, "bare_datetime"
+    return None, {}, None
+
+
+def _clean_visible(before: str, name: str) -> str:
+    # Strip the leaked machinery from the spoken/displayed prefix: any <tool_result> fence the model
+    # parroted, plus a trailing bare tool-name line (the `named_line` form).
+    before = TOOL_RESULT_TAG_RE.sub("", before)
+    lines = before.rstrip().splitlines()
+    if lines and lines[-1].strip().lstrip("[").strip() == name:
+        lines = lines[:-1]
+    return "\n".join(lines).rstrip()
+
+
+def _find_narrated_tool_tag(text: str, known_tool_names: frozenset[str]) -> str | None:
+    for m in NARRATED_TOOL_TAG_RE.finditer(text):
+        if m.group(1) in known_tool_names:
+            return m.group(1)
     return None
+
+
+def _strip_narrated_tool_tags(text: str, known_tool_names: frozenset[str]) -> str:
+    cleaned = NARRATED_TOOL_TAG_RE.sub(lambda m: "" if m.group(1) in known_tool_names else m.group(0), text)
+    return TOOL_RESULT_TAG_RE.sub("", cleaned).strip()
 
 
 def _classify_realtime_leak(
@@ -153,57 +220,47 @@ def _classify_realtime_leak(
     # Pure (no telemetry) so the per-delta leak guard can poll it cheaply. Yandex's realtime model,
     # when it speaks in the same turn as it calls a tool, emits the call as bare text — an
     # `{"name":...,"arguments":...}` envelope, a `<tool_name>\n{...args}` named line, or bare
-    # `{"target":...}` transfer args. Returns (visible_text, call_or_None, syntax_detail). Only
-    # resolves to a call whose name is known, so natural speech with braces won't false-positive.
-    found = _first_json_object(text)
-    if found is None:
-        return text, None, None
-    blob, start, _ = found
-    try:
-        obj = orjson.loads(blob)
-    except orjson.JSONDecodeError:
-        return text, None, None
-    if not isinstance(obj, dict):
-        return text, None, None
+    # `{"target":...}` transfer args. It also sometimes fabricates a `<tool_result>{"status":"success"}`
+    # *before* the real call, so we scan EVERY balanced object, not just the first, and recover the
+    # first one that resolves to a known tool. Only resolves known names, so braces in natural speech
+    # won't false-positive. Returns (visible_text, call_or_None, syntax_detail).
+    tag_name = _find_narrated_tool_tag(text, known_tool_names)
+    if tag_name is not None:
+        call = InlineToolCall(name=tag_name, call_id=f"inline-{uuid4().hex[:12]}", arguments="{}")
+        return _strip_narrated_tool_tags(text, known_tool_names), call, "narrated_tag"
 
-    before = text[:start]
-    name: str | None = None
-    args: dict = {}
-    detail: str | None = None
-
-    if isinstance(obj.get("name"), str):
-        name = obj["name"].strip()
-        args = obj.get("arguments") if isinstance(obj.get("arguments"), dict) else {}
-        detail = "envelope"
-    else:
-        preceding = before.strip().splitlines()
-        last_line = preceding[-1].strip().lstrip("[").strip() if preceding else ""
-        if last_line in known_tool_names:
-            name = last_line
-            before = "\n".join(preceding[:-1])
-            args = obj
-            detail = "named_line"
-        elif "target" in obj and TRANSFER_TO_ASSISTANT_NAME in known_tool_names:
-            name = TRANSFER_TO_ASSISTANT_NAME
-            args = obj
-            detail = "bare_target"
-
-    if not name or name not in known_tool_names:
+    objects = list(_iter_json_objects(text))
+    if not objects:
         return text, None, None
+    first_start = objects[0][1]
+    prev_end = 0
+    for blob, start, end in objects:
+        try:
+            obj = orjson.loads(blob)
+        except orjson.JSONDecodeError:
+            prev_end = end
+            continue
+        if isinstance(obj, dict):
+            name, args, detail = _resolve_leaked_call(obj, text[prev_end:start], known_tool_names)
+            if name and name in known_tool_names:
+                call = InlineToolCall(
+                    name=name, call_id=f"inline-{uuid4().hex[:12]}", arguments=orjson.dumps(args).decode()
+                )
+                return _clean_visible(text[:first_start], name), call, detail
+        prev_end = end
 
-    call = InlineToolCall(name=name, call_id=f"inline-{uuid4().hex[:12]}", arguments=orjson.dumps(args).decode())
-    return before.rstrip(), call, detail
+    return text, None, None
 
 
 def extract_realtime_tool_leak(text: str, known_tool_names: frozenset[str]) -> tuple[str, InlineToolCall | None]:
     visible, call, detail = _classify_realtime_leak(text, known_tool_names)
     if call is not None:
-        record_leak("narrated_json", detail=detail)
+        record_leak("narrated_tag" if detail == "narrated_tag" else "narrated_json", detail=detail)
     return visible, call
 
 
 def contains_realtime_tool_leak(text: str, known_tool_names: frozenset[str]) -> bool:
-    if "{" not in text:
+    if "{" not in text and "<" not in text:
         return False
     return _classify_realtime_leak(text, known_tool_names)[1] is not None
 
@@ -216,7 +273,9 @@ class RealtimeLeakGuard:
     def feed_text_delta(self, delta: str, tool_names: frozenset[str]) -> None:
         self.buffer += delta
         if not self.suppress_audio and (
-            contains_realtime_tool_leak(self.buffer, tool_names) or contains_code_fence(self.buffer)
+            contains_realtime_tool_leak(self.buffer, tool_names)
+            or contains_code_fence(self.buffer)
+            or contains_tool_result_tag(self.buffer)
         ):
             self.suppress_audio = True
 

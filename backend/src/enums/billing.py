@@ -79,6 +79,7 @@ class LegalEntityProfileStatusEnum(StrEnum):
 class CostCategoryEnum(StrEnum):
     REALTIME_TOKENS = "realtime_tokens"
     OUTCOME_CLASSIFICATION = "outcome_classification"
+    CONTROL_PLANE = "control_plane"
     SENTIMENT_ANALYSIS = "sentiment_analysis"
     FRAUD_DETECTION = "fraud_detection"
     TIME_PARSING = "time_parsing"

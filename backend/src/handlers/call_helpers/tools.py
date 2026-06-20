@@ -2,38 +2,24 @@ import logging
 
 import orjson
 
-from src.ai.prompt_assembler import TRANSFER_LIMIT_MESSAGE
 from src.ai.tool_definitions import (
     END_CALL,
     SCHEDULE_CALLBACK,
     SEND_NOTIFICATION_EMAIL,
-    TRANSFER_TO_ASSISTANT_NAME,
     TRANSFER_TO_HUMAN,
 )
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
-from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import send_tool_response
-from src.handlers.call_helpers.state import ClosingKind, PendingClosing
+from src.handlers.call_helpers.state import HangupMode
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, tool_names_from_realtime_tools
 from src.infrastructure.db import db_context
 from src.models.call import Call
-from src.services.call import CallService
 from src.taskiq.tasks.email import send_notification_email_task
 from src.utils.time_utils import from_iso, utcnow
 
 logger = logging.getLogger(__name__)
-
-
-FAREWELL_INSTRUCTION = (
-    "Скажи короткое тёплое прощание (например: «Спасибо за звонок. Всего доброго!») и больше ничего. "
-    "Не вызывай никаких инструментов."
-)
-TRANSFER_HOLD_INSTRUCTION = (
-    "Скажи коротко, что соединяешь собеседника с оператором, и попроси оставаться на линии. "
-    "Не вызывай никаких инструментов."
-)
 
 
 class CallToolsExecutor:
@@ -80,7 +66,7 @@ class CallToolsExecutor:
 
             if name == END_CALL.name:
                 logger.info(f"Call {self.handler.call_id} - *** END_CALL TOOL CALLED ***")
-                await self.handler.arm_closing(FAREWELL_INSTRUCTION, PendingClosing(kind=ClosingKind.HANGUP))
+                await self.handler.request_hangup(mode=HangupMode.GRACEFUL)
                 return
 
             if name == TRANSFER_TO_HUMAN.name:
@@ -91,13 +77,7 @@ class CallToolsExecutor:
                 phone_number = self.handler.assistant_config.forward_phone_number
                 if phone_number:
                     logger.info(f"Call {self.handler.call_id} - *** TRANSFER requested ***")
-                    await self.handler.arm_closing(
-                        TRANSFER_HOLD_INSTRUCTION,
-                        PendingClosing(
-                            kind=ClosingKind.TRANSFER,
-                            phone=phone_number,
-                        ),
-                    )
+                    await self.execute_transfer(phone_number)
                 else:
                     logger.warning(
                         f"Call {self.handler.call_id} - Transfer requested but no forward phone number configured"
@@ -105,13 +85,6 @@ class CallToolsExecutor:
                     await self.handler.update_call_messages(
                         MessageBuilder.transfer_failed_message("Номер для переадресации не настроен.")
                     )
-                return
-
-            if name == TRANSFER_TO_ASSISTANT_NAME:
-                tool_call_id = item.get("call_id") or item.get("id")
-                output = await self._handle_assistant_handoff(args)
-                await self.handler.update_call_messages(MessageBuilder.tool_result_message(name, output))
-                await self._send_tool_response(tool_call_id, name, output)
                 return
 
             if name == SCHEDULE_CALLBACK.name:
@@ -179,38 +152,13 @@ class CallToolsExecutor:
                     )
             else:
                 logger.error(f"Call {self.handler.call_id} - Cannot transfer: no call_sid")
+                await self.handler.update_call_messages(
+                    MessageBuilder.transfer_failed_message("Перевод недоступен для этого звонка")
+                )
 
         except Exception as e:
             logger.exception(f"Error transferring call {self.handler.call_id}")
             await self.handler.update_call_messages(MessageBuilder.transfer_failed_message(str(e)))
-
-    async def _handle_assistant_handoff(self, args: dict) -> str:
-        handler = self.handler
-        target_name = (args.get("target") or "").strip()
-        teammate = next(
-            (
-                t
-                for t in handler.assistant_config.teammates
-                if t.name == target_name and t.assistant_id != handler.active_assistant_id
-            ),
-            None,
-        )
-        if teammate is None:
-            return "Не удалось перевести: такого специалиста нет в команде."
-        if handler.transfer_count >= MAX_TRANSFERS_PER_CALL:
-            return TRANSFER_LIMIT_MESSAGE
-
-        async with db_context() as db:
-            target_config = await CallService(db).load_assistant_config(
-                teammate.assistant_id, handler.assistant_config.workspace_id
-            )
-        if target_config is None or target_config.team_id != handler.assistant_config.team_id:
-            return "Этот специалист сейчас недоступен."
-
-        await handler.swap_active_assistant(target_config)
-        handler.transfer_count += 1
-        logger.info(f"Call {handler.call_id} - *** TRANSFER_TO_ASSISTANT -> {target_config.name} ***")
-        return f"Разговор передан специалисту: {target_config.name}."
 
     async def _handle_schedule_callback(self, callback_datetime_str: str, notes: str | None) -> str:
         # Mirrors OutcomeRouter._action_schedule_callback, but triggered in-call

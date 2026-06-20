@@ -31,11 +31,9 @@ TWILIO_DE_OUTBOUND_MOBILE_PER_MIN_USD = 0.0420
 TWILIO_DE_OUTBOUND_LANDLINE_PER_MIN_USD = 0.0210
 TWILIO_DE_INBOUND_LOCAL_PER_MIN_USD = 0.0100
 
-# Customer billing
-CUSTOMER_RATE_EUR_PER_MIN = 0.15
-
-# EUR/USD approximate exchange rate (update as needed)
-EUR_USD_RATE = 1.16
+# USD/RUB exchange rate (matches CONFIG.USD_TO_RUB default; override as needed). Customer revenue is NOT a flat
+# rate — it's each call's actual billed_cost from calculate_call_billing (plan bundle + per-minute overage, in RUB).
+USD_RUB_RATE = 77.0
 
 # Default monthly call volume for amortizing fixed costs
 DEFAULT_MONTHLY_CALLS = 300
@@ -252,16 +250,24 @@ def compute_cost_breakdown(
     realtime_audio_usd = cost_details.get("price_audio_usd", 0)
     realtime_total_usd = cost_details.get("price_total_usd", 0)
 
-    # --- Twilio voice cost ---
-    if twilio_data and twilio_data.get("price"):
+    # --- Telephony voice cost: prefer the app's RECONCILED cost event (real carrier price, provider-agnostic —
+    # Twilio OR Voximplant), recorded asynchronously by TelephonyCostService. Falls back to a live Twilio fetch /
+    # estimate only when reconciliation hasn't run yet (the cost event appears within a few hours of the call). ---
+    telephony_voice_usd, telephony_voice_source, _ = _sum_cost_events(cost_events, "telephony_voice")
+    if telephony_voice_usd > 0:
+        twilio_call_usd = telephony_voice_usd
+        twilio_source = f"cost event — {telephony_voice_source} (reconciled)"
+        twilio_recording_usd = 0.0  # the reconciled carrier price is all-in
+    elif twilio_data and twilio_data.get("price"):
         twilio_call_usd = twilio_data["price"]
-        twilio_source = "Twilio API (actual)"
+        twilio_source = "Twilio API (live, not yet reconciled)"
+        twilio_recording_usd = duration_min * TWILIO_RECORDING_PER_MIN_USD
     else:
-        # Estimate: assume mobile rate for outbound
         twilio_call_usd = duration_min * TWILIO_DE_OUTBOUND_MOBILE_PER_MIN_USD
-        twilio_source = f"estimated (mobile rate ${TWILIO_DE_OUTBOUND_MOBILE_PER_MIN_USD}/min)"
+        twilio_source = f"estimate ${TWILIO_DE_OUTBOUND_MOBILE_PER_MIN_USD}/min (not yet reconciled)"
+        twilio_recording_usd = duration_min * TWILIO_RECORDING_PER_MIN_USD
 
-    twilio_recording_usd = duration_min * TWILIO_RECORDING_PER_MIN_USD
+    # DID monthly rental amortized per call (a fixed cost, not part of the per-call carrier price).
     twilio_number_amortized_usd = TWILIO_DE_LOCAL_NUMBER_MONTHLY_USD / max(monthly_calls, 1)
     twilio_total_usd = twilio_call_usd + twilio_recording_usd + twilio_number_amortized_usd
 
@@ -293,16 +299,18 @@ def compute_cost_breakdown(
     # --- Totals ---
     total_cogs_usd = realtime_total_usd + twilio_total_usd + postcall_total_usd
 
-    # --- Revenue ---
-    revenue_eur = duration / 60.0 * CUSTOMER_RATE_EUR_PER_MIN
-    revenue_usd = revenue_eur * EUR_USD_RATE
+    # --- Revenue: the call's ACTUAL customer charge (calculate_call_billing → call.billed_cost), kopecks → RUB.
+    # 0 for an in-bundle call (minutes were prepaid) — that's the true marginal revenue for this call. ---
+    revenue_rub = ((call_detail or {}).get("billed_cost") or 0) / 100.0
+    revenue_usd = revenue_rub / USD_RUB_RATE
+    effective_rate_rub_per_min = revenue_rub / duration_min if duration_min > 0 else 0
 
     # --- Margin ---
     margin_usd = revenue_usd - total_cogs_usd
     margin_pct = (margin_usd / revenue_usd * 100) if revenue_usd > 0 else 0
 
-    # --- Break-even rate ---
-    breakeven_eur_per_min = (total_cogs_usd / EUR_USD_RATE) / duration_min if duration_min > 0 else 0
+    # --- Break-even rate: RUB/min this call must charge to cover its COGS ---
+    breakeven_rub_per_min = (total_cogs_usd * USD_RUB_RATE) / duration_min if duration_min > 0 else 0
 
     return {
         "call_id": call_data.get("call_id") or (call_detail or {}).get("id", "unknown"),
@@ -344,11 +352,12 @@ def compute_cost_breakdown(
         "postcall_total_usd": postcall_total_usd,
         # Totals
         "total_cogs_usd": total_cogs_usd,
-        "revenue_eur": revenue_eur,
+        "revenue_rub": revenue_rub,
         "revenue_usd": revenue_usd,
+        "effective_rate_rub_per_min": effective_rate_rub_per_min,
         "margin_usd": margin_usd,
         "margin_pct": margin_pct,
-        "breakeven_eur_per_min": breakeven_eur_per_min,
+        "breakeven_rub_per_min": breakeven_rub_per_min,
     }
 
 
@@ -374,7 +383,7 @@ def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
     print(line(f"Model:       {b['model']}"))
     print(line(f"Direction:   {b['direction']} -> {b['called_number']}"))
     if b.get("call_sid"):
-        print(line(f"Twilio SID:  {b['call_sid']}"))
+        print(line(f"Call SID:    {b['call_sid']}"))
     print(f"+{'=' * W}+")
     print(line())
 
@@ -382,10 +391,13 @@ def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
     print(line("REVENUE"))
     print(sep())
     dur_str = f"{b['duration']}s"
+    print(line(f"Customer billing    {dur_str} (actual billed_cost)      = RUB {b['revenue_rub']:.2f}"))
     print(
-        line(f"Customer billing    {dur_str} x EUR {CUSTOMER_RATE_EUR_PER_MIN}/min       = EUR {b['revenue_eur']:.4f}")
+        line(
+            f"                    (approx ${b['revenue_usd']:.4f} @ {USD_RUB_RATE} RUB/USD; "
+            f"effective RUB {b['effective_rate_rub_per_min']:.2f}/min)"
+        )
     )
-    print(line(f"                    (approx ${b['revenue_usd']:.4f} @ {EUR_USD_RATE} EUR/USD)"))
     print(line())
 
     # COGS: Realtime tokens
@@ -418,8 +430,8 @@ def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
     print(line(f"  {'Subtotal realtime':<46} = ${b['realtime_total_usd']:.4f}"))
     print(line())
 
-    # COGS: Twilio
-    print(line("Twilio voice"))
+    # COGS: Telephony (carrier voice — provider-agnostic via the reconciled cost event)
+    print(line("Telephony voice"))
     print(line(f"  Call charge ({b['twilio_source']:<30}) = ${b['twilio_call_usd']:.4f}"))
     print(line(f"  Recording ({b['duration']}s){'':<30} = ${b['twilio_recording_usd']:.4f}"))
     print(
@@ -429,7 +441,7 @@ def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
         )
     )
     print(sep())
-    print(line(f"  {'Subtotal Twilio':<46} = ${b['twilio_total_usd']:.4f}"))
+    print(line(f"  {'Subtotal telephony':<46} = ${b['twilio_total_usd']:.4f}"))
     print(line())
 
     # COGS: Post-call AI
@@ -484,16 +496,18 @@ def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
     print(line(f"  {'MARGIN %':<46} = {b['margin_pct']:.1f}%"))
     print(line())
 
-    if b["breakeven_eur_per_min"] > CUSTOMER_RATE_EUR_PER_MIN:
+    if b["breakeven_rub_per_min"] > b["effective_rate_rub_per_min"]:
         print(
             line(
-                f"[!!] BREAK-EVEN: EUR {b['breakeven_eur_per_min']:.2f}/min (current: EUR {CUSTOMER_RATE_EUR_PER_MIN}/min)"
+                f"[!!] BREAK-EVEN: RUB {b['breakeven_rub_per_min']:.2f}/min "
+                f"(actual: RUB {b['effective_rate_rub_per_min']:.2f}/min)"
             )
         )
     else:
         print(
             line(
-                f"[OK] BREAK-EVEN: EUR {b['breakeven_eur_per_min']:.2f}/min (current: EUR {CUSTOMER_RATE_EUR_PER_MIN}/min)"
+                f"[OK] BREAK-EVEN: RUB {b['breakeven_rub_per_min']:.2f}/min "
+                f"(actual: RUB {b['effective_rate_rub_per_min']:.2f}/min)"
             )
         )
     print(line())
@@ -546,7 +560,7 @@ AGGREGATE_METRICS = [
     ("Realtime tokens ($)", "realtime_total_usd", ".4f"),
     ("  Text ($)", "realtime_text_usd", ".4f"),
     ("  Audio ($)", "realtime_audio_usd", ".4f"),
-    ("Twilio voice ($)", "twilio_call_usd", ".4f"),
+    ("Telephony voice ($)", "twilio_call_usd", ".4f"),
     ("Twilio total ($)", "twilio_total_usd", ".4f"),
     ("Post-call AI ($)", "postcall_total_usd", ".4f"),
     ("  Outcome ($)", "outcome_total_usd", ".6f"),
@@ -557,7 +571,7 @@ AGGREGATE_METRICS = [
     ("Revenue ($)", "revenue_usd", ".4f"),
     ("Margin ($)", "margin_usd", ".4f"),
     ("Margin (%)", "margin_pct", ".1f"),
-    ("Break-even (EUR/min)", "breakeven_eur_per_min", ".2f"),
+    ("Break-even (RUB/min)", "breakeven_rub_per_min", ".2f"),
 ]
 
 
@@ -631,9 +645,9 @@ def print_aggregate_statistics(breakdowns: list[dict]) -> None:
         vmax = max(values)
 
         def _fmt(v: float, fmt: str = fmt, label: str = label) -> str:
-            prefix = "$" if fmt.endswith("f") and "EUR" not in label and "%" not in label else ""
-            if "EUR" in label:
-                prefix = "E"
+            prefix = "$" if fmt.endswith("f") and "RUB" not in label and "%" not in label else ""
+            if "RUB" in label:
+                prefix = "₽"
             if "%" in label:
                 return f"{v:{fmt}}%"
             return f"{prefix}{v:{fmt}}"
@@ -659,9 +673,10 @@ def print_aggregate_statistics(breakdowns: list[dict]) -> None:
     profitable_rounds = sum(1 for b in breakdowns if b["margin_usd"] >= 0)
     print(f"|{'  Profitable rounds: ' + f'{profitable_rounds}/{n}' + f' ({profitable_rounds / n * 100:.0f}%)':<{W}}|")
 
-    mean_breakeven = statistics.mean([b["breakeven_eur_per_min"] for b in breakdowns])
+    mean_breakeven = statistics.mean([b["breakeven_rub_per_min"] for b in breakdowns])
+    mean_effective = statistics.mean([b["effective_rate_rub_per_min"] for b in breakdowns])
     print(
-        f"|{'  Mean break-even rate: EUR ' + f'{mean_breakeven:.2f}/min (current: EUR {CUSTOMER_RATE_EUR_PER_MIN}/min)':<{W}}|"
+        f"|{'  Mean break-even rate: RUB ' + f'{mean_breakeven:.2f}/min (actual avg: RUB {mean_effective:.2f}/min)':<{W}}|"
     )
 
     mean_cogs = statistics.mean([b["total_cogs_usd"] for b in breakdowns])

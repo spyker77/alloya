@@ -1,3 +1,5 @@
+import asyncio
+import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -7,6 +9,8 @@ from sqlalchemy import select
 from src.ai.models import price_usage
 from src.enums.assistant import ModelProviderEnum
 from src.enums.billing import CostCategoryEnum
+from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.cost_event import CostEvent
 
@@ -19,6 +23,8 @@ _YANDEX_FIRST_TURN = {
     "output_token_details": {"audio_tokens": 3, "text_tokens": 7},
 }
 
+_AUDIO_CHUNK = base64.b64encode(b"\x00\x01" * 240).decode()  # 480 B PCM16 @ 24kHz ≈ 10 ms
+
 
 def _make_handler() -> WebCallHandler:
     handler = object.__new__(WebCallHandler)
@@ -26,6 +32,11 @@ def _make_handler() -> WebCallHandler:
     handler.state = WebCallState(session_id="leak-web")
     handler.tool_names = frozenset({"transfer_to_assistant", "end_call"})
     handler.provider = ModelProviderEnum.OPENAI  # skip Yandex per-second audio billing branch
+    handler._control_task = None
+    handler._last_control_caller_msg = None
+    handler._routed_this_utterance = False
+    handler.turn = TurnEngine()
+    handler.assistant_config = SimpleNamespace(teammates=[])  # not a supervisor team
     handler.send_to_browser = AsyncMock()
     handler._handle_tool_call = AsyncMock()
     return handler
@@ -33,9 +44,9 @@ def _make_handler() -> WebCallHandler:
 
 async def test_text_leak_gates_audio():
     handler = _make_handler()
-    for delta in ["Соединяю вас", " со специалистом.", "\n\n", '{"target":', '"Эмма"}']:
+    for delta in ["Соединяю вас", " со специалистом.", "\n\n", '{"name":', ' "end_call"}']:
         await handler._handle_openai_message({"type": "response.output_text.delta", "delta": delta})
-    assert handler.state.leak_guard.suppress_audio is True
+    assert handler.turn.leak_guard.suppress_audio is True
 
     await handler._handle_openai_message({"type": "response.audio.delta", "delta": "base64audio"})
     handler.send_to_browser.assert_not_called()  # leaked-turn audio must never reach the browser
@@ -44,39 +55,186 @@ async def test_text_leak_gates_audio():
 async def test_clean_text_does_not_gate_audio():
     handler = _make_handler()
     await handler._handle_openai_message({"type": "response.output_text.delta", "delta": "Здравствуйте! Чем помочь?"})
-    assert handler.state.leak_guard.suppress_audio is False
+    assert handler.turn.leak_guard.suppress_audio is False
 
     await handler._handle_openai_message({"type": "response.audio.delta", "delta": "base64audio"})
     handler.send_to_browser.assert_called_once_with({"type": "audio", "audio": "base64audio"})
 
 
-async def test_response_done_recovers_leaked_transfer_and_strips_transcript():
+async def test_barge_in_truncates_response_and_stops_audio():
+    handler = _make_handler()
+    handler.provider_ws = AsyncMock()
+
+    # Assistant is mid-response — audio reaches the browser.
+    await handler._handle_openai_message(
+        {
+            "type": "response.output_audio.delta",
+            "delta": _AUDIO_CHUNK,
+            "item_id": "resp_1",
+        }
+    )
+    handler.send_to_browser.assert_awaited_with({"type": "audio", "audio": _AUDIO_CHUNK})
+
+    # Caller barges in: must truncate the active item on the provider (Yandex ignores response.cancel).
+    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.call_args_list]
+    truncate = next((m for m in sent if m.get("type") == "conversation.item.truncate"), None)
+    assert truncate is not None, "barge-in must truncate the active response on the provider"
+    assert truncate["item_id"] == "resp_1"
+
+    # Audio that keeps arriving while the caller speaks must NOT be forwarded — don't talk over them.
+    handler.send_to_browser.reset_mock()
+    await handler._handle_openai_message(
+        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "resp_1"}
+    )
+    audio_after = [c for c in handler.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
+    assert audio_after == [], "barge-in must stop forwarding the assistant's audio"
+
+
+async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
+    handler = _make_handler()
+    handler.provider_ws = AsyncMock()
+
+    # Assistant mid-response (item_1) → audio flows.
+    await handler._handle_openai_message(
+        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "item_1"}
+    )
+    # Caller barges in, then stops talking.
+    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
+    await handler._handle_openai_message({"type": "input_audio_buffer.speech_stopped"})
+
+    handler.send_to_browser.reset_mock()
+    # item_1 KEEPS streaming after the caller stopped (Yandex ignores truncate) — must stay dropped.
+    await handler._handle_openai_message(
+        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "item_1"}
+    )
+    assert not any(c.args[0].get("type") == "audio" for c in handler.send_to_browser.call_args_list), (
+        "interrupted response's tail must stay dropped"
+    )
+
+    # A genuinely NEW response (item_2) → forwarding resumes.
+    await handler._handle_openai_message(
+        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "item_2"}
+    )
+    assert any(c.args[0] == {"type": "audio", "audio": _AUDIO_CHUNK} for c in handler.send_to_browser.call_args_list), (
+        "a new response must resume audio"
+    )
+
+
+async def test_new_response_recovers_stuck_caller_speaking():
+    handler = _make_handler()
+    handler.provider_ws = AsyncMock()
+
+    await handler._handle_openai_message({"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "A"})
+    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})  # no speech_stopped follows
+    assert handler.turn.caller_speaking is True
+
+    handler.send_to_browser.reset_mock()
+    await handler._handle_openai_message({"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "B"})
+    assert handler.turn.caller_speaking is False  # new response cleared the stuck flag
+    assert any(c.args[0] == {"type": "audio", "audio": _AUDIO_CHUNK} for c in handler.send_to_browser.call_args_list), (
+        "audio must resume on the new response despite the missing speech_stopped"
+    )
+
+
+async def test_barge_in_truncates_at_playback_time_not_bytes_queued(monkeypatch):
+    handler = _make_handler()
+    handler.provider_ws = AsyncMock()
+
+    # Control the clock: response audio starts at t=100.0, caller barges in at t=100.5 → 500 ms actually heard.
+    now = [100.0]
+    monkeypatch.setattr("time.monotonic", lambda: now[0])
+
+    # Forward ~5 s of audio (many bytes) — all queued ahead of playback within the same instant.
+    big_chunk = base64.b64encode(b"\x00\x01" * 24000).decode()  # ~1 s of PCM16 @ 24kHz
+    for _ in range(5):
+        await handler._handle_openai_message(
+            {"type": "response.output_audio.delta", "delta": big_chunk, "item_id": "resp_1"}
+        )
+
+    now[0] = 100.5  # 500 ms of wall-clock playback elapsed before the barge-in
+    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.call_args_list]
+    truncate = next(m for m in sent if m.get("type") == "conversation.item.truncate")
+    assert truncate["audio_end_ms"] == 500  # what was HEARD (~500 ms), not the ~5000 ms queued ahead
+
+
+async def test_idle_silence_timeout_ends_session(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(teammates=[], silence_timeout_seconds=10)
+
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+
+    async def fake_sleep(_seconds):
+        clock[0] += 100  # jump well past the 10s timeout on the first silence check
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+
+    await handler._silence_monitor_loop()
+
+    assert handler.state.finalized is True
+    assert any(
+        c.args[0] == {"type": "call_ended", "reason": "silence_timeout"} for c in handler.send_to_browser.call_args_list
+    )
+
+
+async def test_max_duration_ends_session(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(teammates=[], max_duration_seconds=300)
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())  # don't actually wait out the cap
+
+    await handler._max_duration_loop()
+
+    assert handler.state.finalized is True
+    assert any(
+        c.args[0] == {"type": "call_ended", "reason": "max_duration"} for c in handler.send_to_browser.call_args_list
+    )
+
+
+async def test_response_done_handles_function_call_with_null_content():
     handler = _make_handler()
     response = {
         "response": {
             "output": [
                 {
-                    "type": "message",
-                    "content": [{"type": "output_text", "text": 'Соединяю вас.\n\n{"target":"Эмма из продаж"}'}],
+                    "type": "function_call",
+                    "name": "end_call",
+                    "call_id": "end_call",
+                    "arguments": "{}",
+                    "content": None,
                 }
             ]
         }
     }
-    await handler._handle_response_done(response)
+    await handler._handle_response_done(response)  # must not raise
+    handler._handle_tool_call.assert_awaited_once()
 
-    handler._handle_tool_call.assert_called_once()
-    dispatched = handler._handle_tool_call.call_args[0][0]
-    assert dispatched["name"] == "transfer_to_assistant"
-    assert orjson.loads(dispatched["arguments"]) == {"target": "Эмма из продаж"}
 
-    transcripts = [c.args[0] for c in handler.send_to_browser.call_args_list if c.args[0].get("type") == "transcript"]
-    assert transcripts and transcripts[-1]["text"] == "Соединяю вас."  # leaked JSON stripped
-    assert handler.state.leak_guard.suppress_audio is False  # per-turn state reset
-    assert handler.state.leak_guard.buffer == ""
+async def test_supervisor_debounce_cancels_in_flight_decision(monkeypatch):
+    handler = _make_handler()
+
+    async def _slow(_messages):
+        await asyncio.sleep(5)
+        return None
+
+    monkeypatch.setattr(handler, "_run_control", _slow)
+    transcription = "conversation.item.input_audio_transcription.completed"
+
+    await handler._handle_openai_message({"type": transcription, "transcript": "первый запрос"})
+    first = handler._control_task
+    assert first is not None and not first.done()
+
+    await handler._handle_openai_message({"type": transcription, "transcript": "второй запрос"})
+    assert handler._control_task is not first  # replaced by the newer decision
+    await asyncio.sleep(0)  # let the cancellation propagate
+    assert first.cancelled()  # the superseded decision was debounced
+
+    handler._control_task.cancel()  # cleanup
 
 
 async def test_web_call_records_session_cost(test_user, db_session):
-    # Voice playground path: workspace-scoped (no call_id), booked under PLAYGROUND like chat playground.
     handler = object.__new__(WebCallHandler)
     handler.assistant_config = SimpleNamespace(workspace_id=test_user.workspace_id, llm_model=_YANDEX_MODEL)
     handler.state = WebCallState(session_id="sess-test")
@@ -97,3 +255,89 @@ async def test_web_call_records_session_cost(test_user, db_session):
     assert event.detail["session_type"] == "web_call_playground"
     assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
     assert event.detail["usage"]["input_text_token"] == 1185
+
+
+async def test_web_transcription_collapses_growing_prefix():
+    handler = _make_handler()
+    handler._launch_control_decision = lambda _msgs: None  # isolate the message collapse from the control plane
+    for t in ["привет", "привет я не знаю", "привет я не знаю о чём ты можешь помочь"]:
+        await handler._handle_openai_message(
+            {"type": "conversation.item.input_audio_transcription.completed", "transcript": t}
+        )
+    caller = [m for m in handler.state.messages if m.speaker == SpeakerEnum.CALLER]
+    assert len(caller) == 1, f"growing-prefix partials should collapse to one caller message, got {len(caller)}"
+    assert caller[0].content == "привет я не знаю о чём ты можешь помочь"
+
+
+async def test_web_transcription_keeps_distinct_utterances():
+    handler = _make_handler()
+    handler._launch_control_decision = lambda _msgs: None
+    for t in ["привет", "привет я не знаю", "спасибо, всё"]:  # the last is a new utterance, not a prefix
+        await handler._handle_openai_message(
+            {"type": "conversation.item.input_audio_transcription.completed", "transcript": t}
+        )
+    caller = [m.content for m in handler.state.messages if m.speaker == SpeakerEnum.CALLER]
+    assert caller == ["привет я не знаю", "спасибо, всё"]
+
+
+async def test_response_audio_bytes_tracks_current_response():
+    handler = _make_handler()
+    handler.provider_ws = AsyncMock()
+    chunk_bytes = len(base64.b64decode(_AUDIO_CHUNK))  # 480 B forwarded per delta
+
+    for _ in range(2):  # response A streams two audio chunks
+        await handler._handle_openai_message(
+            {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "A"}
+        )
+    assert handler.turn.response_audio_bytes == 2 * chunk_bytes
+
+    # A genuinely new response resets the tally so the drain times only the latest response.
+    await handler._handle_openai_message({"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "B"})
+    assert handler.turn.response_audio_bytes == chunk_bytes
+
+
+async def test_end_drains_goodbye_audio_before_call_ended(monkeypatch):
+    handler = _make_handler()
+    clock = [100.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    slept: list[float] = []
+
+    async def fake_sleep(seconds):
+        # call_ended must NOT be sent until the queued goodbye audio has drained.
+        assert not any(c.args[0].get("type") == "call_ended" for c in handler.send_to_browser.call_args_list)
+        slept.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+
+    # 2.0s goodbye (PCM16 @ 24kHz) whose audio started arriving 0.5s ago → ~1.5s still queued in the browser.
+    handler.turn.response_start_monotonic = 99.5
+    handler.turn.response_audio_bytes = int(2.0 * 24000 * 2)
+
+    await handler._apply_end()
+
+    assert slept and slept[0] >= 1.5  # waited out the remaining playback before ending
+    assert any(
+        c.args[0] == {"type": "call_ended", "reason": "assistant_request"}
+        for c in handler.send_to_browser.call_args_list
+    )
+    assert handler.state.finalized is True
+
+
+async def test_end_does_not_wait_when_goodbye_already_played(monkeypatch):
+    handler = _make_handler()
+    monkeypatch.setattr("time.monotonic", lambda: 100.0)
+    slept: list[float] = []
+
+    async def fake_sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+
+    handler.turn.response_start_monotonic = 90.0  # response started 10s ago
+    handler.turn.response_audio_bytes = int(1.0 * 24000 * 2)  # only 1s of audio — long since played
+
+    await handler._apply_end()
+
+    assert slept == []  # nothing left to play → no drain wait
+    assert handler.state.finalized is True

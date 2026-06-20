@@ -32,6 +32,7 @@ from src.schemas.live_events import LiveWhisperRequest, LiveWhisperResponse
 from src.security.bot_traps import looks_like_bot
 from src.security.destination_filter import allowed_country_codes_phrase, looks_like_bad_destination
 from src.security.jwt import create_demo_token
+from src.services.billing import can_workspace_make_calls
 from src.services.demo import (
     DEMO_ASSISTANT_NAME,
     DemoAssistantInfo,
@@ -157,20 +158,23 @@ async def queue_dial_request(dial_request: DialRequest, ws: WorkspaceMember, db:
 @router.post("/test")
 async def queue_test_call(request: DialRequest, ws: JwtWorkspaceMember, call_service: CallSvc) -> DialResponse:
     """
-    Делает тестовый звонок на номер из профиля пользователя — минуя биллинг и
-    пул номеров рабочего пространства. Предназначен для проверки настроек
-    ассистента, не для продакшн-обзвона.
+    Делает тестовый звонок на номер из профиля пользователя — не списывая поминутно
+    и минуя пул номеров рабочего пространства. Требует активного биллинга (как обычный
+    звонок). Предназначен для проверки настроек ассистента, не для продакшн-обзвона.
     """
     if not CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Тестовые звонки не настроены")
 
-    # Test calls hit the PSTN and bypass billing — same toll-fraud guard as production dial.
     _reject_blocked_destination(
         request.called_number,
         country_detail=f"Звонки доступны только на номера с {allowed_country_codes_phrase()}.",
         premium_detail="Звонки на этот номер не поддерживаются.",
         log_event="test_call_destination_blocked",
     )
+
+    allowed, billing_reason = await can_workspace_make_calls(ws.workspace_id)
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=billing_reason)
 
     assistant_config = await call_service.load_assistant_config(request.assistant_id, ws.workspace_id)
     if not assistant_config:

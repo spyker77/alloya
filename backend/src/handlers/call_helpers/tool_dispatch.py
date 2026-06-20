@@ -6,11 +6,8 @@ from uuid import UUID
 from sqlalchemy import select
 
 from src.ai.tool_definitions import (
-    END_CALL,
     SCHEDULE_CALLBACK,
     SEND_NOTIFICATION_EMAIL,
-    TRANSFER_TO_HUMAN,
-    build_transfer_to_assistant_tool,
 )
 from src.enums.assistant import BuiltinToolEnum
 from src.enums.integration import IntegrationStatusEnum
@@ -81,19 +78,16 @@ class ToolDispatcher:
 
     async def build_tools(self, fmt: ToolFormat, include_twilio_tools: bool = False) -> list[dict]:
         config = self.ctx.assistant_config
-        tools: list[dict] = [_to_realtime(END_CALL)]
+        # The control plane owns control flow (end / escalate / route) for every call; the realtime model is
+        # never offered end_call or transfer_to_human — it narrates them unreliably.
+        tools: list[dict] = []
 
         if include_twilio_tools:
             enabled = config.enabled_builtin_tools
-            if BuiltinToolEnum.TRANSFER in enabled:
-                tools.append(_to_realtime(TRANSFER_TO_HUMAN))
             if BuiltinToolEnum.SCHEDULE_CALLBACK in enabled:
                 tools.append(_to_realtime(SCHEDULE_CALLBACK))
             if BuiltinToolEnum.SEND_NOTIFICATION_EMAIL in enabled:
                 tools.append(_to_realtime(SEND_NOTIFICATION_EMAIL))
-
-        if config.teammates:
-            tools.append(build_transfer_to_assistant_tool([t.name for t in config.teammates]))
 
         if await self.check_knowledge() and self.vector_store_id:
             tools.append(

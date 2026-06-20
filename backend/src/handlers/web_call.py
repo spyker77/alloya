@@ -2,6 +2,7 @@ import asyncio
 import base64
 import contextlib
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -13,14 +14,15 @@ from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
 from src.ai.models import ModelProviderEnum
-from src.ai.prompt_assembler import TRANSFER_LIMIT_MESSAGE, prepend_handoff_preamble
-from src.ai.tool_call_parsing import RealtimeLeakGuard, extract_realtime_tool_leak
-from src.ai.tool_definitions import END_CALL, TRANSFER_TO_ASSISTANT_NAME
+from src.ai.prompt_assembler import prepend_handoff_preamble
+from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
-from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL, REALTIME_WS, TIMEOUTS, build_vad_config
-from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
+from src.handlers.call_helpers.constants import REALTIME_WS, TIMEOUTS, build_vad_config
+from src.handlers.call_helpers.control_plane import ControlPlaneMixin
+from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, supersedes_last_caller
 from src.handlers.call_helpers.provider import build_ws_connection_params, get_provider, send_tool_response
+from src.handlers.call_helpers.response_output import process_response_output
 from src.handlers.call_helpers.session import (
     BROWSER_AUDIO_FORMAT,
     build_openai_session_update,
@@ -28,11 +30,10 @@ from src.handlers.call_helpers.session import (
 )
 from src.handlers.call_helpers.state import TokenUsage
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, tool_names_from_realtime_tools
-from src.infrastructure.db import db_context
+from src.handlers.call_helpers.turn_engine import ForwardAudio, TruncateResponse, TurnEngine, truncate_command
 from src.schemas.call import AssistantConfig
-from src.services.call import CallService
 from src.services.cost_tracking import CostService
-from src.utils.time_utils import utcnow
+from src.utils.time_utils import from_iso, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -44,14 +45,13 @@ class WebCallState:
     start_time: datetime | None = None
     end_time: datetime | None = None
     messages: list[MessageInput] = field(default_factory=list)
-    last_assistant_item: str | None = None
+    last_activity_monotonic: float = 0.0
     waiting_for_initial_greeting: bool = False
     finalized: bool = False
     tokens: TokenUsage = field(default_factory=TokenUsage)
-    leak_guard: RealtimeLeakGuard = field(default_factory=RealtimeLeakGuard)  # gate audio on leaked tool-call text
 
 
-class WebCallHandler:
+class WebCallHandler(ControlPlaneMixin):
     def __init__(
         self,
         websocket: WebSocket,
@@ -69,7 +69,13 @@ class WebCallHandler:
         self.provider_ws: Any | None = None
         self.provider = get_provider(self.assistant_config.llm_model)
         self.vad_enable_task: asyncio.Task | None = None
+        self.silence_monitor_task: asyncio.Task | None = None
+        self.max_duration_task: asyncio.Task | None = None
         self.transfer_count = 0
+        self._control_task: asyncio.Task | None = None
+        self._last_control_caller_msg: str | None = None
+        self._routed_this_utterance = False
+        self.turn = TurnEngine()
         self.tool_names: frozenset[str] = frozenset()  # names of the last-built tools (for leak recovery)
         self.dispatcher = ToolDispatcher(
             ctx=ToolContext(
@@ -100,11 +106,17 @@ class WebCallHandler:
 
                 await self.initialize_session(provider_ws)
 
-                # First task to finish ends the call; cancel the other so finally records cost.
+                self.silence_monitor_task = asyncio.create_task(self._silence_monitor_loop())
+                self.max_duration_task = asyncio.create_task(self._max_duration_loop())
+
                 tasks = {
                     asyncio.create_task(self.receive_from_browser(provider_ws)),
                     asyncio.create_task(self.send_to_browser_from_openai(provider_ws)),
                 }
+                if self.assistant_config.silence_timeout_seconds > 0:
+                    tasks.add(self.silence_monitor_task)
+                if self.assistant_config.max_duration_seconds > 0:
+                    tasks.add(self.max_duration_task)
                 done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in pending:
                     task.cancel()
@@ -122,6 +134,10 @@ class WebCallHandler:
             self.state.end_time = utcnow()
             self.state.connected = False
             self.provider_ws = None
+            self._cancel_pending_control()
+            for task in (self.silence_monitor_task, self.max_duration_task):
+                if task is not None and not task.done():
+                    task.cancel()
 
             await self._record_session_cost()
 
@@ -235,64 +251,97 @@ class WebCallHandler:
                 await self.send_to_browser({"type": "error", "message": "Realtime provider error"})
                 self.state.finalized = True
             case "response.output_text.delta" if "delta" in response:
-                self.state.leak_guard.feed_text_delta(response["delta"], self.tool_names)
+                self.turn.on_text_delta(response["delta"], self.tool_names)
             case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:
                 if self.provider == ModelProviderEnum.YANDEX:  # per-second billing
                     self.state.tokens.add_output_audio(len(base64.b64decode(response["delta"])), 24000)
-                if self.state.leak_guard.suppress_audio:
-                    return  # leaked tool-call JSON — never play it to the user
-                await self.send_to_browser({"type": "audio", "audio": response["delta"]})
+                for intent in self.turn.on_audio_delta(response.get("item_id"), response["delta"]):
+                    if isinstance(intent, ForwardAudio):
+                        await self.send_to_browser({"type": "audio", "audio": intent.delta})
             case "conversation.item.input_audio_transcription.completed":
                 transcript = response.get("transcript", "")
                 if transcript:
-                    self.state.messages.append(MessageBuilder.caller_message(transcript))
+                    msgs = self.state.messages
+                    if msgs and supersedes_last_caller(msgs[-1], transcript):
+                        msgs[-1] = MessageBuilder.caller_message(transcript)  # collapse the growing-prefix partial
+                    else:
+                        msgs.append(MessageBuilder.caller_message(transcript))
                     await self.send_to_browser({"type": "transcript", "speaker": "user", "text": transcript})
+                    self._launch_control_decision(list(self.state.messages))
             case "response.done":
                 await self._handle_response_done(response)
             case "input_audio_buffer.speech_started":
+                self.state.last_activity_monotonic = time.monotonic()  # reset the silence timer (lifecycle)
+                for intent in self.turn.on_speech_started():
+                    if isinstance(intent, TruncateResponse) and self.provider_ws is not None:
+                        await self.provider_ws.send(orjson.dumps(truncate_command(intent)).decode())
                 await self.send_to_browser({"type": "user_speaking", "speaking": True})
             case "input_audio_buffer.speech_stopped":
+                self.turn.on_speech_stopped()
                 await self.send_to_browser({"type": "user_speaking", "speaking": False})
             case "session.created" | "session.updated":
                 pass
+
+    async def _force_end(self, reason: str) -> None:
+        # Idle/max-duration end: tell the browser to close (it disconnects on call_ended) and stop processing.
+        if self.state.finalized:
+            return
+        self.state.finalized = True
+        logger.info(f"Web call {self.session_id} - ending session: {reason}")
+        with contextlib.suppress(Exception):
+            await self.send_to_browser({"type": "call_ended", "reason": reason})
+
+    async def _silence_monitor_loop(self) -> None:
+        # Mirror of telephony's silence monitor: end the call after silence_timeout_seconds of no caller activity.
+        silence_timeout = self.assistant_config.silence_timeout_seconds
+        if silence_timeout <= 0:
+            return
+        self.state.last_activity_monotonic = time.monotonic()
+        try:
+            while not self.state.finalized:
+                await asyncio.sleep(TIMEOUTS.SILENCE_CHECK_INTERVAL)
+                if self.state.finalized:
+                    break
+                if time.monotonic() - self.state.last_activity_monotonic >= silence_timeout:
+                    await self._force_end("silence_timeout")
+                    break
+        except asyncio.CancelledError:
+            pass
+
+    async def _max_duration_loop(self) -> None:
+        # Mirror of telephony's max-call-length cap: hard limit on a single session.
+        max_duration = self.assistant_config.max_duration_seconds
+        if max_duration <= 0:
+            return
+        try:
+            await asyncio.sleep(max_duration)
+            await self._force_end("max_duration")
+        except asyncio.CancelledError:
+            pass
 
     async def _handle_response_done(self, response: dict) -> None:
         usage = response.get("response", {}).get("usage", {})
         if usage:
             self.state.tokens.update_from_openai(usage, cached_inclusive=self.provider != ModelProviderEnum.YANDEX)
 
+        decision = await self._resolve_pending_control()
+
         output_items = response.get("response", {}).get("output", [])
-        transcripts = []
-        had_structured_call = False
-
-        for item in output_items:
-            if item.get("type") in ("function_call", "tool_call"):
-                had_structured_call = True
-                await self._handle_tool_call(item)
-
-            for content in item.get("content", []):
-                if content.get("type") == "output_audio" and "transcript" in content:
-                    transcripts.append(content["transcript"])
-                elif content.get("type") == "output_text" and "text" in content:
-                    transcripts.append(content["text"])
-
-        full_text = " ".join(t.strip() for t in transcripts if t and t.strip())
-
-        if not had_structured_call:
-            # Recover a tool call the model leaked as text (its audio was already gated).
-            visible, leaked = extract_realtime_tool_leak(full_text, self.tool_names)
-            if leaked is not None:
-                full_text = visible
-                logger.info(f"Web call {self.session_id} - Recovered leaked tool call: {leaked.name}")
-                await self._handle_tool_call(
-                    {"name": leaked.name, "arguments": leaked.arguments, "call_id": leaked.call_id}
-                )
+        full_text, _ = await process_response_output(
+            output_items,
+            self.tool_names,
+            self._handle_tool_call,
+            log_id=f"Web call {self.session_id}",
+        )
 
         if full_text:
             self.state.messages.append(MessageBuilder.assistant_message(full_text))
             await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": full_text})
 
-        self.state.leak_guard.reset()
+        self.turn.on_response_done()
+
+        if decision is not None and not self.state.finalized:
+            await self._apply_control_decision(decision)
 
         # Enable VAD in background after greeting to avoid blocking the event loop.
         if self.state.waiting_for_initial_greeting:
@@ -321,10 +370,16 @@ class WebCallHandler:
                 self.state.finalized = True
                 await self._send_tool_response(call_id, tool_name, '{"status": "call_ended"}')
 
-            case _ if tool_name == TRANSFER_TO_ASSISTANT_NAME:
-                # Swap (incl. session.update) before _send_tool_response emits response.create.
-                output = await self._handle_assistant_handoff(args)
-                await self.send_to_browser({"type": "tool_call", "name": tool_name, "message": output})
+            case SCHEDULE_CALLBACK.name:
+                output = self._dryrun_schedule_callback(args.get("datetime"))
+                await self.send_to_browser(
+                    {
+                        "type": "tool_call",
+                        "name": tool_name,
+                        "message": "schedule_callback (playground dry-run)",
+                        "arguments": args_raw if isinstance(args_raw, str) else orjson.dumps(args).decode(),
+                    }
+                )
                 await self._send_tool_response(call_id, tool_name, output)
 
             case _:
@@ -355,6 +410,18 @@ class WebCallHandler:
                     ).decode()
                     await self._send_tool_response(call_id, tool_name, output)
 
+    def _dryrun_schedule_callback(self, dt_str: str | None) -> str:
+        # Mirrors tools.py _handle_schedule_callback's validation + success message, minus the DB write.
+        if not dt_str:
+            return "Не указаны дата и время обратного звонка."
+        try:
+            dt = from_iso(dt_str)
+        except ValueError:
+            return f"Неверный формат даты и времени: {dt_str}. Используйте формат ISO 8601."
+        if dt <= utcnow():
+            return "Время обратного звонка должно быть в будущем."
+        return f"Обратный звонок успешно запланирован на {dt.strftime('%Y-%m-%d %H:%M')}."
+
     async def _send_tool_response(self, call_id: str | None, tool_name: str, output: str) -> None:
         await send_tool_response(
             ws=self.provider_ws,
@@ -364,33 +431,37 @@ class WebCallHandler:
             call_id=self.session_id,
         )
 
-    async def _handle_assistant_handoff(self, args: dict) -> str:
-        target_name = (args.get("target") or "").strip()
-        teammate = next(
-            (
-                t
-                for t in self.assistant_config.teammates
-                if t.name == target_name and t.assistant_id != self.assistant_id
-            ),
-            None,
-        )
-        if teammate is None:
-            return "Не удалось перевести: такого специалиста нет в команде."
-        if self.transfer_count >= MAX_TRANSFERS_PER_CALL:
-            return TRANSFER_LIMIT_MESSAGE
+    @property
+    def _cp_label(self) -> str:
+        return f"Web call {self.session_id}"
 
-        async with db_context() as db:
-            target_config = await CallService(db).load_assistant_config(
-                teammate.assistant_id, self.assistant_config.workspace_id
-            )
-        if target_config is None or target_config.team_id != self.assistant_config.team_id:
-            return "Этот специалист сейчас недоступен."
+    @property
+    def _cp_caller_speaking(self) -> bool:
+        return self.turn.caller_speaking
 
+    @property
+    def _cp_cost_call_id(self) -> None:
+        return None  # playground sessions aren't tied to a call record
+
+    async def _cp_swap(self, target_config: AssistantConfig) -> None:
         await self._swap_active_assistant(target_config)
-        self.transfer_count += 1
         await self.send_to_browser({"type": "handoff", "assistant": target_config.name})
-        logger.info(f"Web call {self.session_id} - *** TRANSFER_TO_ASSISTANT -> {target_config.name} ***")
-        return f"Разговор передан специалисту: {target_config.name}."
+
+    async def _apply_end(self) -> None:
+        logger.info(f"Web call {self.session_id} - *** CONTROL END ***")
+        await self._drain_assistant_audio()  # let the spoken goodbye finish before tearing down the client
+        await self.send_to_browser({"type": "call_ended", "reason": "assistant_request"})
+        self.state.finalized = True
+
+    async def _drain_assistant_audio(self) -> None:
+        remaining_s = self.turn.remaining_playback_ms() / 1000
+        if remaining_s <= 0:
+            return  # provider streamed at ~playback speed; the client has already finished
+        await asyncio.sleep(min(remaining_s + TIMEOUTS.WEB_PLAYBACK_DRAIN_BUFFER, TIMEOUTS.WEB_PLAYBACK_DRAIN_MAX))
+
+    async def _apply_escalate(self) -> None:
+        logger.info(f"Web call {self.session_id} - *** CONTROL ESCALATE ***")
+        await self.send_to_browser({"type": "tool_call", "name": TRANSFER_TO_HUMAN.name, "message": "escalation"})
 
     async def _swap_active_assistant(self, target_config: AssistantConfig) -> None:
         # Re-point per-assistant surfaces and push a fresh session.update on the same WebSocket.

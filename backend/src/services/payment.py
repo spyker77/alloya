@@ -151,7 +151,7 @@ class PaymentService:
         await self.db.commit()
 
         provider = create_payment_provider(payment_provider)
-        domain = CONFIG.DOMAIN or "localhost"
+        domain = CONFIG.DOMAIN
         notification_url = f"https://{domain}/api/webhook/payment/{payment_provider.value}"
         result = await provider.create_checkout(
             amount=price,
@@ -505,7 +505,7 @@ class PaymentService:
         await self.db.flush()
 
         provider = create_payment_provider(payment_provider)
-        domain = CONFIG.DOMAIN or "localhost"
+        domain = CONFIG.DOMAIN
         notification_url = f"https://{domain}/api/webhook/payment/{payment_provider.value}"
 
         result = await provider.create_checkout(

@@ -1,0 +1,197 @@
+import base64
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import orjson
+import pytest
+
+from src.enums.assistant import ModelProviderEnum
+from src.handlers.call import CallWebSocketHandler
+from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
+from src.handlers.call_helpers.turn_engine import TurnEngine
+from src.handlers.web_call import WebCallHandler, WebCallState
+
+
+class _Tape:
+    # A recorded provider session played back: async-iterates a FIXED event list and records the handler's
+    # .send()s. Unlike a fake, it does NOT react (no WAITING_FOR_TOOL_RESULT / auto-VAD) — so it can't drift from
+    # Yandex; check_realtime_conformance.py is what keeps these event shapes honest against the live provider.
+    def __init__(self, events: list[dict]) -> None:
+        self._raw = [orjson.dumps(e).decode() for e in events]
+        self.sent: list[dict] = []
+        self.state = SimpleNamespace(name="OPEN")
+
+    async def send(self, message: str) -> None:
+        self.sent.append(orjson.loads(message))
+
+    def __aiter__(self):
+        return self._iter()
+
+    async def _iter(self):
+        for raw in self._raw:
+            yield raw
+
+    def truncates(self) -> list[dict]:
+        return [m for m in self.sent if m.get("type") == "conversation.item.truncate"]
+
+
+_WEB_CHUNK = base64.b64encode(b"hi").decode()  # opaque audio (OPENAI provider forwards it verbatim)
+_PCM24 = base64.b64encode(b"\x00\x01" * 240).decode()  # 480 B PCM16 @ 24kHz — valid input for the μ-law normalize
+
+
+def _audio(item_id: str, delta: str) -> dict:
+    return {"type": "response.output_audio.delta", "item_id": item_id, "delta": delta}
+
+
+def _web_handler() -> WebCallHandler:
+    h = object.__new__(WebCallHandler)
+    h.session_id = "replay-web"
+    h.state = WebCallState(session_id="replay-web")
+    h.state.waiting_for_initial_greeting = False  # skip the VAD-enable task
+    h.tool_names = frozenset({"end_call"})
+    h.provider = ModelProviderEnum.OPENAI  # skip the Yandex per-second billing decode
+    h.turn = TurnEngine()
+    h._control_task = None
+    h._last_control_caller_msg = None
+    h._routed_this_utterance = False
+    h.assistant_config = SimpleNamespace(teammates=[], workspace_id=None, name="Replay", description=None)
+    h.send_to_browser = AsyncMock()
+    return h
+
+
+async def test_web_replay_forwards_bargein_resumes_and_closes():
+    # One realistic turn: greet → assistant reply (A) → caller barges in → A's tail keeps streaming → new reply (B)
+    # → end_call. Drives the REAL recv-loop (iterate, decode, dispatch, finalize-break), which no other test covers.
+    h = _web_handler()
+    tape = _Tape(
+        [
+            {"type": "session.created"},
+            {"type": "conversation.item.input_audio_transcription.completed", "transcript": "Здравствуйте"},
+            _audio("A", _WEB_CHUNK),  # forwarded
+            _audio("A", _WEB_CHUNK),  # forwarded
+            {"type": "input_audio_buffer.speech_started"},  # barge-in → truncate + discard A
+            _audio("A", _WEB_CHUNK),  # tail while caller speaks → dropped
+            {"type": "input_audio_buffer.speech_stopped"},
+            _audio("A", _WEB_CHUNK),  # tail after caller stops → still dropped (discard gate)
+            _audio("B", _WEB_CHUNK),  # genuinely new response → resumes
+            {
+                "type": "response.done",
+                "response": {
+                    "output": [{"type": "function_call", "name": "end_call", "call_id": "c1", "arguments": "{}"}]
+                },
+            },  # → finalized
+            _audio("C", _WEB_CHUNK),  # AFTER finalize → loop must break before this
+        ]
+    )
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai(tape)
+
+    audio = [c.args[0]["audio"] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
+    assert len(audio) == 3, f"expected 2×A + 1×B forwarded (tail + post-finalize dropped), got {len(audio)}"
+
+    assert tape.truncates() and tape.truncates()[0]["item_id"] == "A"  # barge-in truncated the active item
+    assert any(c.args[0].get("type") == "transcript" for c in h.send_to_browser.call_args_list)
+    assert h.state.finalized is True  # end_call closed the session
+    assert any(c.args[0].get("type") == "call_ended" for c in h.send_to_browser.call_args_list)
+
+
+async def test_web_replay_resumes_after_dropped_speech_stopped():
+    h = _web_handler()
+    tape = _Tape(
+        [
+            {"type": "session.created"},
+            _audio("A", _WEB_CHUNK),  # forwarded; last_assistant_item = A
+            {"type": "input_audio_buffer.speech_started"},  # barge-in → caller_speaking=True, discard A
+            _audio("A", _WEB_CHUNK),  # A tail → dropped
+            # NO speech_stopped — provider dropped it; caller_speaking stays stuck True
+            _audio("B", _WEB_CHUNK),  # genuinely new item → must clear the latch + resume
+        ]
+    )
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai(tape)
+
+    audio = [c.args[0]["audio"] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
+    assert len(audio) == 2, f"A + recovered B (A-tail dropped); got {len(audio)} — latch not cleared on the new item"
+    assert h.turn.caller_speaking is False  # recovered despite the missing speech_stopped
+
+
+def _load_capture(name: str) -> list[dict]:
+    path = Path(__file__).parent / "fixtures" / name
+    if not path.exists():
+        pytest.skip(f"capture fixture missing: {name} — run `check_realtime_conformance.py capture` to record one")
+    return orjson.loads(path.read_bytes())["events"]
+
+
+async def test_web_replay_real_captured_yandex_session():
+    # Replays a REAL Yandex session recorded by `check_realtime_conformance.py capture --bargein`: 3 turns with UUID
+    # item_ids and a genuine mid-audio speech_started. Proves the loop handles actual event shapes, not just authored ones.
+    events = _load_capture("yandex_capture_bargein.json")
+    h = _web_handler()
+    tape = _Tape(events)
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai(tape)
+
+    sent = [c.args[0] for c in h.send_to_browser.call_args_list]
+    assert any(m.get("type") == "audio" for m in sent), "must forward real Yandex audio deltas"
+    assert sum(1 for m in sent if m.get("type") == "transcript") >= 2, (
+        "must forward real caller + assistant transcripts"
+    )
+    assert tape.truncates(), "the real mid-audio speech_started must trigger a barge-in truncate"
+
+
+def _telephony_handler() -> CallWebSocketHandler:
+    h = object.__new__(CallWebSocketHandler)
+    h.call_id = "replay-tel"
+    h.turn = TurnEngine()
+    h.state = CallState()
+    h.state.latest_media_timestamp = 1000  # carrier media clock (set by the media stream in production)
+    h.hangup_state = HangupState()
+    h.tokens = TokenUsage()
+    h.provider = ModelProviderEnum.YANDEX  # exercise _normalize_yandex_event (PCM24 → μ-law)
+    h.recorder = None
+    h.live_manager = None
+    h.call = SimpleNamespace(id="call-1", workspace_id=None)
+    h.assistant_config = SimpleNamespace(teammates=[], name="Replay", description=None)
+    h._control_task = None
+    h._last_control_caller_msg = None
+    h._routed_this_utterance = False
+    h.websocket = AsyncMock()
+    h.telephony = SimpleNamespace(
+        stream_id="MZ_test",
+        send_audio=AsyncMock(return_value=True),
+        send_clear=AsyncMock(),
+        send_mark=AsyncMock(return_value=True),
+    )
+    h.update_call_messages = AsyncMock()
+    h.finalize_call_once = AsyncMock()
+    h.openai_dispatcher = OpenAIEventDispatcher()
+    h._setup_event_handlers()
+    return h
+
+
+async def test_telephony_replay_normalizes_forwards_and_discards_bargein_tail():
+    h = _telephony_handler()
+    tape = _Tape(
+        [
+            {"type": "conversation.item.input_audio_transcription.completed", "transcript": "Здравствуйте"},
+            _audio("A", _PCM24),  # → normalize → send_audio (forwarded)
+            {"type": "input_audio_buffer.speech_started"},  # barge-in → truncate + send_clear + discard A
+            _audio("A", _PCM24),  # tail past truncate → dropped by item_id
+            _audio("B", _PCM24),  # new response → resumes
+        ]
+    )
+    h.provider_ws = tape
+
+    await h.receive_from_provider(tape)
+
+    assert h.telephony.send_audio.await_count == 2, "A + resumed B forwarded; the barge-in tail dropped"
+    assert tape.truncates() and tape.truncates()[0]["item_id"] == "A"
+    h.telephony.send_clear.assert_awaited_once()  # carrier buffer flushed on barge-in
+    forwarded = h.telephony.send_audio.await_args_list[0].args[1]
+    assert forwarded != _PCM24, "audio must be μ-law-converted by _normalize_yandex_event, not the raw PCM24 tape"
+    h.finalize_call_once.assert_not_called()  # no exception fell through the loop

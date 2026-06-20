@@ -4,6 +4,7 @@ from enum import StrEnum
 class TelephonyProviderEnum(StrEnum):
     TWILIO = "twilio"
     VOXIMPLANT = "voximplant"
+    LIVEKIT = "livekit"
 
 
 class TwilioCallStatusEnum(StrEnum):
@@ -34,6 +35,7 @@ class InboundCallErrorEnum(StrEnum):
     NO_ASSISTANT = "no_assistant"  # number exists but has no assistant configured
     ASSISTANT_NOT_FOUND = "assistant_not_found"  # assistant was deleted or not found
     PHONE_AT_CAPACITY = "phone_at_capacity"  # all concurrent call slots are in use
+    BILLING_INACTIVE = "billing_inactive"  # workspace has no active subscription / billing
 
 
 class CallSessionStatusEnum(StrEnum):

@@ -5,7 +5,7 @@
 	import { getLocale } from '$lib/i18n/runtime';
 	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
-	import { cn, getErrorMessage, isConversationMessage, isValidE164 } from '$lib/utils';
+	import { cn, getErrorMessage, isConversationMessage, isValidE164, transcriptAction } from '$lib/utils';
 	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -90,7 +90,14 @@
 
 					if (!isConversationMessage(msg)) return;
 
-					callState.messages = [...callState.messages, msg];
+					// Collapse growing-prefix partials of the same utterance; skip exact duplicates.
+					const last = callState.messages[callState.messages.length - 1];
+					const action = transcriptAction(last?.speaker, last?.content, speaker, msg.content);
+					if (action === 'replace') {
+						callState.messages = [...callState.messages.slice(0, -1), msg];
+					} else if (action === 'append') {
+						callState.messages = [...callState.messages, msg];
+					}
 
 					if (callState.step === 'ringing') {
 						callState.step = 'connected';

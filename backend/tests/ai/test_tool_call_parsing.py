@@ -1,15 +1,18 @@
 import logging
 
 import orjson
+import pytest
 
 from src.ai.tool_call_parsing import (
     RealtimeLeakGuard,
     contains_inline_tool_call,
     contains_realtime_tool_leak,
+    contains_tool_result_tag,
     extract_inline_tool_calls,
     extract_realtime_tool_leak,
     is_unoffered_tool_error,
     strip_code_fences,
+    strip_tool_result_tags,
     visible_prefix_len,
 )
 
@@ -81,14 +84,60 @@ def test_visible_prefix_holds_back_lone_bracket_or_brace():
     assert visible_prefix_len('итог {"x":1} конец') == len("итог ")
 
 
-def test_realtime_leak_bare_target_infers_transfer():
-    text = 'Соединяю вас.\n\n{"target":"Эмма из продаж"}'
+def test_realtime_leak_bare_datetime_infers_schedule_callback():
+    names = _NAMES | {"schedule_callback"}
+    text = 'Перезвоню вам завтра.\n\n{"datetime":"2026-06-20T14:00:00"}'
+    _, call = extract_realtime_tool_leak(text, names)
+    assert call is not None
+    assert call.name == "schedule_callback"
+    assert orjson.loads(call.arguments) == {"datetime": "2026-06-20T14:00:00"}
+    assert extract_realtime_tool_leak(text, _NAMES)[1] is None
+
+
+def test_realtime_leak_recovers_call_behind_fabricated_result():
+    text = (
+        "Я поняла. Переключу вас на специалиста по продажам.\n\n"
+        '<tool_result>\n{"status":"success"}\ntransfer_to_assistant\n{"target":"QA Продажи (команда)"}'
+    )
     visible, call = extract_realtime_tool_leak(text, _NAMES)
-    assert visible == "Соединяю вас."
     assert call is not None
     assert call.name == "transfer_to_assistant"
-    assert orjson.loads(call.arguments) == {"target": "Эмма из продаж"}
-    assert contains_realtime_tool_leak(text, _NAMES)
+    assert orjson.loads(call.arguments) == {"target": "QA Продажи (команда)"}
+    assert "tool_result" not in visible and "status" not in visible
+    assert visible == "Я поняла. Переключу вас на специалиста по продажам."
+
+
+def test_realtime_leak_fabricated_result_without_call_is_unrecoverable():
+    text = 'Переключу вас на специалиста по продажам.\n\n<tool_result>\n{"status":"success"}\n</tool_result>'
+    _, call = extract_realtime_tool_leak(text, _NAMES)
+    assert call is None
+
+
+def test_contains_tool_result_tag():
+    assert contains_tool_result_tag('foo <tool_result>{"status":"success"}</tool_result>')
+    assert contains_tool_result_tag("foo </TOOL_RESULT>")  # case-insensitive
+    assert not contains_tool_result_tag("обычный ответ без меток")
+
+
+def test_strip_tool_result_tags_removes_whole_block():
+    text = 'Переключу вас на продажи.\n\n<tool_result>\n{"status":"success"}\n</tool_result>'
+    assert strip_tool_result_tags(text) == "Переключу вас на продажи."
+
+
+def test_strip_tool_result_tags_drops_unbalanced_leftover_tag():
+    assert strip_tool_result_tags("Готово <tool_result>") == "Готово"
+
+
+def test_strip_tool_result_tags_noop_without_tag():
+    text = "Обычный ответ без меток."
+    assert strip_tool_result_tags(text) == text
+
+
+def test_leak_guard_suppresses_on_fabricated_tool_result_tag():
+    guard = RealtimeLeakGuard()
+    for delta in ["Переключу вас на продажи.", "\n\n<tool_result>", '{"status":"success"}', "</tool_result>"]:
+        guard.feed_text_delta(delta, _NAMES)
+    assert guard.suppress_audio is True
 
 
 def test_realtime_leak_name_line_plus_json():
@@ -155,8 +204,8 @@ def test_leak_guard_clean_text_does_not_suppress():
 
 def test_leak_guard_suppresses_once_buffer_completes_a_leak():
     guard = RealtimeLeakGuard()
-    # Leak arrives split across deltas — suppression must trigger only once the JSON is complete.
-    for delta in ["Соединяю вас", "\n\n", '{"target":', '"Эмма"}']:
+    # Leak arrives split across deltas — suppression must trigger only once the JSON envelope is complete.
+    for delta in ["Соединяю вас", "\n\n", '{"name":', ' "end_call"}']:
         guard.feed_text_delta(delta, _NAMES)
     assert guard.suppress_audio is True
 
@@ -236,3 +285,55 @@ def test_contains_realtime_leak_stays_silent(caplog):
     with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
         assert contains_realtime_tool_leak('{"name":"end_call","arguments":{}}', _NAMES)
     assert not any("realtime_tool_leak" in m for m in caplog.messages)
+
+
+@pytest.mark.parametrize(
+    "text,expected_visible",
+    [
+        ("Всего доброго! <end_call/>", "Всего доброго!"),
+        ("Всего доброго! <end_call>", "Всего доброго!"),
+        ("Всего доброго! </end_call>", "Всего доброго!"),
+        ("Спасибо! <end_call></end_call>", "Спасибо!"),
+        ("<end_call/>", ""),
+    ],
+    ids=["self_closing", "open_only", "close_only", "open_close_pair", "tag_only"],
+)
+def test_realtime_leak_recovers_narrated_xml_tag(text, expected_visible):
+    visible, call = extract_realtime_tool_leak(text, _NAMES)
+    assert call is not None
+    assert call.name == "end_call"
+    assert call.arguments == "{}"
+    assert visible == expected_visible
+
+
+def test_realtime_leak_narrated_tag_is_generic_across_tools():
+    _, call = extract_realtime_tool_leak("Соединяю с оператором. <transfer_to_human/>", _NAMES)
+    assert call is not None and call.name == "transfer_to_human"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["<drop_database/>", "Список: <br/> далее", "цена < 5 > рублей"],
+    ids=["unknown_tool", "html_tag", "natural_angle_brackets"],
+)
+def test_realtime_leak_narrated_tag_ignores_non_tools(text):
+    visible, call = extract_realtime_tool_leak(text, _NAMES)
+    assert call is None
+    assert visible == text
+
+
+def test_contains_realtime_leak_detects_narrated_tag_without_json():
+    assert contains_realtime_tool_leak("Всего доброго! <end_call/>", _NAMES)
+
+
+def test_leak_guard_suppresses_on_narrated_tag():
+    guard = RealtimeLeakGuard()
+    for delta in ["Всего доброго!", " <end_call", "/>"]:
+        guard.feed_text_delta(delta, _NAMES)
+    assert guard.suppress_audio is True
+
+
+def test_records_narrated_tag_leak(caplog):
+    with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
+        extract_realtime_tool_leak("Всего доброго! <end_call/>", _NAMES)
+    assert any("narrated_tag" in m for m in caplog.messages)

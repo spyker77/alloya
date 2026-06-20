@@ -6,6 +6,20 @@ export function isConversationMessage(message: { speaker: SpeakerType }): boolea
 	return message.speaker === Speaker.CALLER || message.speaker === Speaker.ASSISTANT;
 }
 
+export type TranscriptAction = 'skip' | 'replace' | 'append';
+
+export function transcriptAction(
+	lastSpeaker: string | undefined,
+	lastText: string | undefined,
+	speaker: string,
+	text: string
+): TranscriptAction {
+	if (lastText === undefined || lastSpeaker !== speaker) return 'append';
+	if (text === lastText) return 'skip';
+	if (text.startsWith(lastText)) return 'replace';
+	return 'append';
+}
+
 const WHISPER_PREFIX = '[WHISPER] ';
 
 export function isWhisperMessage(message: { speaker: SpeakerType; content: string }): boolean {

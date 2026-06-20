@@ -33,6 +33,8 @@ export {
 	isConversationMessage,
 	isWhisperMessage,
 	getWhisperText,
+	transcriptAction,
+	type TranscriptAction,
 	computeMessageOffset,
 	computeAllOffsets,
 	findActiveMessageIndex,

@@ -22,6 +22,8 @@ class CallTimeouts:
     SESSION_INIT_WAIT: float = 0.2  # wait for session init before sending messages
     MARK_QUEUE_POLL_INTERVAL: float = 0.1  # polling when waiting for mark queue
     AUDIO_PLAYBACK_POLL_INTERVAL: float = 0.05  # polling for audio playback
+    WEB_PLAYBACK_DRAIN_BUFFER: float = 0.3  # web: extra wait so the client finishes the goodbye before call_ended
+    WEB_PLAYBACK_DRAIN_MAX: float = 15.0  # web: cap the drain wait (safety against a bad estimate)
 
 
 @dataclass(frozen=True)

@@ -621,6 +621,25 @@ async def test_test_call_assistant_not_found(test_client, auth_headers):
         assert "не найден" in response.json()["error"]["message"].lower()
 
 
+async def test_test_call_blocked_when_billing_inactive(test_client, auth_headers, create_assistant, db_session):
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    with (
+        patch("src.api.calls.CONFIG") as mock_config,
+        patch("src.api.calls.can_workspace_make_calls", AsyncMock(return_value=(False, "No active subscription."))),
+    ):
+        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+
+        response = await test_client.post(
+            "/calls/test",
+            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            headers=auth_headers,
+        )
+
+    assert response.status_code == 402
+
+
 async def test_test_call_rejected_for_api_key(test_client, db_session, redis_client, test_user, create_assistant):
     api_key_service = APIKeyService(db_session, redis_client)
     assistant = await create_assistant()

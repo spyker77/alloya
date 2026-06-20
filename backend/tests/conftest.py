@@ -21,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
+from src.ai.agents.control_agent import ControlAction
+from src.ai.control import ControlOutcome
 from src.ai.tool_definitions import ToolDefinition
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum, OpenAIVoiceEnum
@@ -143,6 +145,14 @@ async def _clear_integration_token_cache():
 def _reset_fake_knowledge_backend():
     FakeKnowledgeBackend.reset()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _neutralize_control_plane(monkeypatch):
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.decide_action",
+        AsyncMock(return_value=ControlOutcome(action=ControlAction.STAY, target=None, usage=None)),
+    )
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -685,7 +695,6 @@ def call_tools_executor():
         handler.call_id = "test-call-id"
         handler.update_call_messages = AsyncMock()
         handler.request_hangup = AsyncMock()
-        handler.arm_closing = AsyncMock()
         handler.provider_ws = AsyncMock()
 
         handler.call = MagicMock()

@@ -6,7 +6,6 @@ from datetime import datetime
 from enum import StrEnum
 
 from src.ai.models import Unit
-from src.ai.tool_call_parsing import RealtimeLeakGuard
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.messages import MessageInput
 
@@ -14,17 +13,6 @@ from src.handlers.call_helpers.messages import MessageInput
 class HangupMode(StrEnum):
     IMMEDIATE = "immediate"  # hang up immediately (silence timeout, max duration, errors)
     GRACEFUL = "graceful"  # wait for trailing speech (end_call tool)
-
-
-class ClosingKind(StrEnum):
-    HANGUP = "hangup"  # end_call: speak farewell, then hang up
-    TRANSFER = "transfer"  # transfer_to_human: speak hold message, then bridge to operator
-
-
-@dataclass(frozen=True)
-class PendingClosing:
-    kind: ClosingKind
-    phone: str | None = None
 
 
 @dataclass
@@ -135,7 +123,6 @@ class SpeechState:
 @dataclass
 class CallState:
     latest_media_timestamp: int = 0  # most recent telephony media timestamp
-    last_assistant_item: str | None = None  # item ID of last assistant response
     mark_queue: deque[str] = field(default_factory=deque)  # marks for tracking audio playback
     response_start_timestamp: int | None = None  # when assistant response started (media ts, for truncation)
     response_start_offset_ms: int | None = None  # recording offset when assistant started speaking
@@ -148,19 +135,18 @@ class CallState:
     turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
     response_in_progress: bool = False  # true when waiting for response.done
     pending_response_event: asyncio.Event = field(default_factory=asyncio.Event)  # signaled when response.done arrives
-    pending_closing: "PendingClosing | None" = None  # terminal action armed by end_call / transfer_to_human
-    leak_guard: RealtimeLeakGuard = field(default_factory=RealtimeLeakGuard)  # gate audio on leaked tool-call text
 
 
 @dataclass
 class HangupState:
     requested: bool = False
+    closing: bool = False
     request_time_monotonic: float = 0.0
     attempts: int = 0
     max_attempts: int = LIMITS.MAX_HANGUP_ATTEMPTS
     last_audio_out_monotonic: float = 0.0
-    silence_timeout: bool = False  # True if hangup was triggered by silence timeout
-    provider_error: bool = False  # True if hangup was triggered by a realtime provider error frame
+    silence_timeout: bool = False
+    provider_error: bool = False
 
     def increment_attempts(self) -> None:
         self.attempts += 1

@@ -14,7 +14,6 @@ from fastapi.websockets import WebSocketDisconnect
 from src.ai.call_analyst import analyze_sentiment, classify_call_outcome
 from src.ai.models import DEFAULT_AGENT_MODEL, ModelProviderEnum, serialize_units
 from src.ai.prompt_assembler import prepend_handoff_preamble
-from src.ai.tool_call_parsing import extract_realtime_tool_leak
 from src.enums.billing import CostCategoryEnum
 from src.enums.conversion import ConversionGoalEnum
 from src.enums.telephony import (
@@ -24,20 +23,20 @@ from src.enums.telephony import (
 )
 from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.constants import REALTIME_WS, TIMEOUTS
+from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
-from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
+from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, supersedes_last_caller
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.provider import build_ws_connection_params, get_provider
+from src.handlers.call_helpers.response_output import process_response_output
 from src.handlers.call_helpers.session import CallSessionManager
 from src.handlers.call_helpers.state import (
     CallState,
-    ClosingKind,
     HangupMode,
     HangupState,
-    PendingClosing,
     TaskState,
     TokenUsage,
 )
@@ -50,6 +49,7 @@ from src.handlers.call_helpers.telephony.events import (
     TelephonyStreamStopped,
 )
 from src.handlers.call_helpers.tools import CallToolsExecutor
+from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import redis_context
 from src.infrastructure.storage import save_file
@@ -84,24 +84,7 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 
-def _extract_file_citations(output_items: list[dict]) -> list[dict]:
-    # Yandex bundles annotations in response.completed; dedupe by file_id.
-    citations: list[dict] = []
-    seen: set[str] = set()
-    for item in output_items:
-        for content in item.get("content", []) or []:
-            for ann in content.get("annotations") or []:
-                if ann.get("type") != "file_citation":
-                    continue
-                file_id = ann.get("file_id")
-                if not file_id or file_id in seen:
-                    continue
-                seen.add(file_id)
-                citations.append({"file_id": file_id, "filename": ann.get("filename", "")})
-    return citations
-
-
-class CallWebSocketHandler:
+class CallWebSocketHandler(ControlPlaneMixin):
     def __init__(
         self,
         call_id: str,
@@ -135,6 +118,10 @@ class CallWebSocketHandler:
         self.provider = get_provider(self.assistant_config.llm_model)
         self.active_assistant_id = call.assistant_id
         self.transfer_count = 0
+        self._control_task: asyncio.Task | None = None
+        self._last_control_caller_msg: str | None = None
+        self._routed_this_utterance = False
+        self.turn = TurnEngine()
 
         self.tools_executor = CallToolsExecutor(self)
         self.session_manager = CallSessionManager(self)
@@ -174,6 +161,7 @@ class CallWebSocketHandler:
 
         finally:
             self.tasks.cancel_all()
+            self._cancel_pending_control()
 
     async def handle_call(self) -> None:
         logger.info(f"Starting WebSocket handler for call {self.call_id}")
@@ -210,9 +198,17 @@ class CallWebSocketHandler:
             if last_msg.speaker == message.speaker and last_msg.content == message.content:
                 return
 
+            if supersedes_last_caller(last_msg, message.content):
+                last_msg.content = message.content
+                async with db_context() as db:
+                    await db.merge(last_msg)
+                    await db.commit()
+                await self._publish_live_transcript(last_msg)
+                return
+
         # Use in-memory list length (before append) to avoid lazy loading self.call.messages.
         sequence = len(self.state.messages)
-        message = Message(
+        new_message = Message(
             call_id=self.call.id,
             speaker=message.speaker,
             content=message.content,
@@ -221,24 +217,28 @@ class CallWebSocketHandler:
             citations=message.citations,
         )
 
-        self.state.messages.append(message)
+        self.state.messages.append(new_message)
 
         async with db_context() as db:
-            db.add(message)
+            db.add(new_message)
             await db.commit()
 
-        if self.call.workspace_id:
-            await publish_workspace_event(
-                self.call.workspace_id,
-                LiveTranscriptUpdateEvent(
-                    call_id=str(self.call.id),
-                    message=LiveTranscriptMessage(
-                        speaker=message.speaker.value,
-                        message=message.content,
-                        audio_offset_ms=message.audio_offset_ms,
-                    ),
+        await self._publish_live_transcript(new_message)
+
+    async def _publish_live_transcript(self, msg: Message) -> None:
+        if not self.call.workspace_id:
+            return
+        await publish_workspace_event(
+            self.call.workspace_id,
+            LiveTranscriptUpdateEvent(
+                call_id=str(self.call.id),
+                message=LiveTranscriptMessage(
+                    speaker=msg.speaker.value,
+                    message=msg.content,
+                    audio_offset_ms=msg.audio_offset_ms,
                 ),
-            )
+            ),
+        )
 
     async def swap_active_assistant(self, target_config: AssistantConfig) -> None:
         self.assistant_config = target_config
@@ -411,10 +411,10 @@ class CallWebSocketHandler:
 
             self.state.speech.last_activity_monotonic = time.monotonic()
 
-            while not self.state.finalized and not self.hangup_state.requested:
+            while not self.state.finalized and not self.hangup_state.requested and not self.hangup_state.closing:
                 await asyncio.sleep(TIMEOUTS.SILENCE_CHECK_INTERVAL)
 
-                if self.state.finalized or self.hangup_state.requested:
+                if self.state.finalized or self.hangup_state.requested or self.hangup_state.closing:
                     break
 
                 elapsed_silence = time.monotonic() - self.state.speech.last_activity_monotonic
@@ -557,18 +557,17 @@ class CallWebSocketHandler:
             await self.update_call_messages(
                 MessageBuilder.caller_message(user_transcript, audio_offset_ms=audio_offset)
             )
+            self._launch_control_decision(list(self.state.messages))
 
     async def _handle_response_done_event(self, response: dict[str, Any]) -> None:
         await self.handle_response_done(response)
 
     async def _handle_output_text_delta_event(self, response: dict[str, Any]) -> None:
-        self.state.leak_guard.feed_text_delta(response.get("delta", ""), self.tools_executor.tool_names)
+        self.turn.on_text_delta(response.get("delta", ""), self.tools_executor.tool_names)
 
     async def _handle_audio_delta_event(self, response: dict[str, Any]) -> None:
         if "delta" in response:
-            # Reset silence timer: assistant is producing audio, so the call is active.
-            self.state.speech.last_activity_monotonic = time.monotonic()
-            if self.state.leak_guard.suppress_audio:
+            if self.turn.leak_guard.suppress_audio:
                 return  # leaked tool-call JSON — never play it to the caller
             await self.handle_audio_delta(response)
 
@@ -578,7 +577,7 @@ class CallWebSocketHandler:
         self.state.speech.last_speech_start_monotonic = now
         self.state.speech.last_speech_start_offset_ms = self.recorder.get_offset_ms() if self.recorder else None
         self.state.speech.last_activity_monotonic = now
-        if self.state.last_assistant_item:
+        if self.turn.last_assistant_item:
             await self.handle_speech_started_event()
 
     async def _handle_speech_stopped_event(self, response: dict[str, Any]) -> None:
@@ -610,37 +609,11 @@ class CallWebSocketHandler:
         await self.request_hangup(mode=HangupMode.IMMEDIATE)
 
     async def handle_response_done(self, response: dict[str, Any]) -> None:
-        closing_to_run = self.state.pending_closing
         try:
             output_items = response.get("response", {}).get("output", [])
-            transcripts = []
-            had_structured_call = False
-
-            for item in output_items:
-                if item.get("type") in ("function_call", "tool_call"):
-                    had_structured_call = True
-                    await self.handle_tool_call(item)
-
-                for content in item.get("content", []):
-                    if content.get("type") == "output_audio" and "transcript" in content:
-                        transcripts.append(content["transcript"])
-                    elif content.get("type") == "output_text" and "text" in content:
-                        transcripts.append(content["text"])
-                    elif content.get("type") in ("tool_call", "function_call"):
-                        had_structured_call = True
-                        await self.handle_tool_call(content)
-
-            citations = _extract_file_citations(output_items)
-            full_text = " ".join(t.strip() for t in transcripts if t and t.strip())
-
-            if not had_structured_call:
-                visible, leaked = extract_realtime_tool_leak(full_text, self.tools_executor.tool_names)
-                if leaked is not None:
-                    full_text = visible
-                    logger.info(f"Call {self.call_id} - Recovered leaked tool call: {leaked.name}")
-                    await self.handle_tool_call(
-                        {"name": leaked.name, "arguments": leaked.arguments, "call_id": leaked.call_id}
-                    )
+            full_text, citations = await process_response_output(
+                output_items, self.tools_executor.tool_names, self.handle_tool_call, log_id=f"Call {self.call_id}"
+            )
             if full_text:
                 logger.info(f"Call {self.call_id} - Assistant response ({len(full_text)} chars)")
                 audio_offset = self.state.response_start_offset_ms
@@ -686,35 +659,55 @@ class CallWebSocketHandler:
         finally:
             self.state.response_in_progress = False
             self.state.pending_response_event.set()
-            self.state.leak_guard.reset()
+            self.turn.on_response_done()
 
-        if closing_to_run is not None and self.state.pending_closing is closing_to_run:
-            self.state.pending_closing = None
-            await self._execute_pending_closing(closing_to_run)
-
-    async def arm_closing(self, instructions: str, closing: PendingClosing) -> None:
-        if self.state.pending_closing is not None or self.hangup_state.requested:
-            return
-        self.state.pending_closing = closing
-        if self.provider_ws:
-            await self.provider_ws.send(
-                orjson.dumps({"type": "response.create", "response": {"instructions": instructions}}).decode()
-            )
-
-    async def _execute_pending_closing(self, closing: PendingClosing) -> None:
-        if closing.kind == ClosingKind.TRANSFER and closing.phone:
-            await self.tools_executor.execute_transfer(closing.phone)
-        else:
-            await self.request_hangup(mode=HangupMode.GRACEFUL)
+        decision = await self._resolve_pending_control()
+        if decision is not None and not self.hangup_state.requested and not self.state.finalized:
+            await self._apply_control_decision(decision)
 
     async def handle_tool_call(self, item: dict[str, Any]) -> None:
         await self.tools_executor.handle_tool_call(item)
 
+    @property
+    def _cp_label(self) -> str:
+        return f"Call {self.call_id}"
+
+    @property
+    def _cp_caller_speaking(self) -> bool:
+        return self.state.speech.user_speaking
+
+    @property
+    def _cp_cost_call_id(self):
+        return self.call.id
+
+    async def _cp_swap(self, target_config: AssistantConfig) -> None:
+        await self.swap_active_assistant(target_config)
+
+    async def _apply_end(self) -> None:
+        logger.info(f"Call {self.call_id} - *** CONTROL END ***")
+        await self.request_hangup(mode=HangupMode.GRACEFUL)
+
+    async def _apply_escalate(self) -> None:
+        phone = self.assistant_config.forward_phone_number
+        if not phone:
+            logger.warning(f"Call {self.call_id} - escalation requested but no forward phone number configured")
+            await self.update_call_messages(
+                MessageBuilder.transfer_failed_message("Номер для переадресации не настроен.")
+            )
+            return
+        logger.info(f"Call {self.call_id} - *** CONTROL ESCALATE -> operator ***")
+        await self.tools_executor.execute_transfer(phone)
+
     async def handle_audio_delta(self, response: dict[str, Any]) -> None:
         if self.state.finalized:
             return
+        item_id = response.get("item_id")
+        if item_id and item_id == self.turn.discarded_item_id:
+            return  # barge-in: drop the interrupted response's tail (Yandex streams past truncate + send_clear)
         if not await self.telephony.send_audio(self.websocket, response["delta"]):
             return
+
+        self.state.speech.last_activity_monotonic = time.monotonic()
 
         with contextlib.suppress(Exception):
             self.hangup_state.last_audio_out_monotonic = time.monotonic()
@@ -729,10 +722,9 @@ class CallWebSocketHandler:
         except Exception as e:
             logger.warning(f"Outbound audio frame dropped for call {self.call_id}: {e}")
 
-        if response.get("item_id") and response["item_id"] != self.state.last_assistant_item:
+        if self.turn.begin_response(item_id):
             self.state.response_start_timestamp = self.state.latest_media_timestamp
             self.state.response_start_offset_ms = self.recorder.get_offset_ms() if self.recorder else None
-            self.state.last_assistant_item = response["item_id"]
             self.state.response_in_progress = True
             self.state.pending_response_event.clear()
 
@@ -755,27 +747,29 @@ class CallWebSocketHandler:
         )
 
     async def handle_speech_started_event(self) -> None:
-        if self.state.mark_queue and self.state.response_start_timestamp is not None:
+        item = self.turn.discard_active()  # engine: drop the interrupted response's tail until the next one
+        if item is None:
+            return
+
+        if self.provider_ws and self.state.response_start_timestamp is not None:
+            # Truncate at the carrier's actual played position (media clock), not server wall-clock.
             elapsed_time = self.state.latest_media_timestamp - self.state.response_start_timestamp
+            truncate_event = {
+                "type": "conversation.item.truncate",
+                "item_id": item,
+                "content_index": 0,
+                "audio_end_ms": elapsed_time,
+            }
+            try:
+                await self.provider_ws.send(orjson.dumps(truncate_event).decode())
+            except Exception:
+                logger.exception("Error sending truncate event")
 
-            if self.state.last_assistant_item and self.provider_ws:
-                truncate_event = {
-                    "type": "conversation.item.truncate",
-                    "item_id": self.state.last_assistant_item,
-                    "content_index": 0,
-                    "audio_end_ms": elapsed_time,
-                }
-                try:
-                    await self.provider_ws.send(orjson.dumps(truncate_event).decode())
-                except Exception:
-                    logger.exception("Error sending truncate event")
+        if not self.state.finalized:
+            await self.telephony.send_clear(self.websocket)
 
-            if not self.state.finalized:
-                await self.telephony.send_clear(self.websocket)
-
-            self.state.mark_queue.clear()
-            self.state.last_assistant_item = None
-            self.state.response_start_timestamp = None
+        self.state.mark_queue.clear()
+        self.state.response_start_timestamp = None
 
     async def send_mark(self) -> None:
         if (
@@ -786,8 +780,9 @@ class CallWebSocketHandler:
             self.state.mark_queue.append("responsePart")
 
     async def request_hangup(self, mode: HangupMode = HangupMode.IMMEDIATE) -> None:
-        if self.hangup_state.requested:
+        if self.hangup_state.requested or self.hangup_state.closing:
             return
+        self.hangup_state.closing = True
 
         if mode == HangupMode.GRACEFUL:
             await self._wait_for_end_call_grace()
@@ -1106,6 +1101,13 @@ class CallWebSocketHandler:
         async with db_context() as db:
             await db.merge(self.call)
             await db.commit()
+
+        await self._save_recording()
+        if self.call.assistant_id:
+            try:
+                await detect_fraud_task.kiq(str(self.call.id))
+            except Exception:
+                logger.warning(f"Failed to enqueue fraud detection for errored call {self.call_id}")
 
         if self.call.billed_cost:
             await debit_balance(self.call.workspace_id, self.call.billed_cost)

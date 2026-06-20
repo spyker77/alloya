@@ -12,6 +12,8 @@ interface FakeSource {
 	buffer: FakeBuffer | null;
 	connect: Mock;
 	start: Mock;
+	stop: Mock;
+	onended: (() => void) | null;
 }
 
 interface FakeContext {
@@ -54,7 +56,7 @@ class FakeAudioContext {
 			return buf;
 		});
 		this.createBufferSource = vi.fn(() => {
-			const src: FakeSource = { buffer: null, connect: vi.fn(), start: vi.fn() };
+			const src: FakeSource = { buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), onended: null };
 			sourcesCreated.push(src);
 			return src;
 		});
@@ -134,6 +136,25 @@ describe('PCMPlayer', () => {
 
 		expect(sourcesCreated[0].start).toHaveBeenCalledWith(0);
 		expect(sourcesCreated[1].start).toHaveBeenCalledWith(0.1);
+	});
+
+	it('stop halts every scheduled source and resets scheduling for the next chunk', () => {
+		const player = new PCMPlayer({ sampleRate: 8000 });
+		player.play(makeBase64Pcm(new Array(800).fill(0))); // scheduled at 0.0s
+		player.play(makeBase64Pcm(new Array(800).fill(0))); // scheduled at 0.1s
+
+		player.stop(); // barge-in
+
+		expect(sourcesCreated[0].stop).toHaveBeenCalledTimes(1);
+		expect(sourcesCreated[1].stop).toHaveBeenCalledTimes(1);
+
+		player.play(makeBase64Pcm(new Array(800).fill(0)));
+		expect(sourcesCreated[2].start).toHaveBeenCalledWith(0); // nextStartTime reset → schedule from currentTime
+	});
+
+	it('stop is safe before any playback', () => {
+		const player = new PCMPlayer({ sampleRate: 8000 });
+		expect(() => player.stop()).not.toThrow();
 	});
 
 	it('catches up to currentTime if it has drifted past nextStartTime', () => {

@@ -13,11 +13,9 @@ from openai import APIConnectionError, APITimeoutError, InternalServerError
 from src.ai.models import get_chat_model
 from src.ai.prompt_assembler import (
     EMPTY_TURN_FALLBACK,
-    TRANSFER_LIMIT_MESSAGE,
     PromptModeEnum,
     assemble_system_prompt,
     fence_tool_result,
-    prepend_handoff_preamble,
 )
 from src.ai.tool_call_parsing import (
     RecoverableToolError,
@@ -26,20 +24,18 @@ from src.ai.tool_call_parsing import (
     extract_realtime_tool_leak,
     is_unoffered_tool_error,
     strip_code_fences,
+    strip_tool_result_tags,
     visible_prefix_len,
 )
-from src.ai.tool_definitions import END_CALL, TRANSFER_TO_ASSISTANT_NAME
+from src.ai.tool_definitions import END_CALL
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import MessageRoleEnum
-from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
-from src.infrastructure.db import db_context
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.schemas.call import AssistantConfig
 from src.schemas.playground import ChatMessage
-from src.services.call import CallService
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import current_business_time, utcnow
 
@@ -64,7 +60,6 @@ class ChatState:
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_cached_tokens: int = 0
-    transfer_count: int = 0
 
 
 class ChatPlaygroundHandler:
@@ -93,7 +88,6 @@ class ChatPlaygroundHandler:
         )
         self._system_instructions: str = ""
         self._streamed_this_turn = False
-        self._pending_handoff = False
 
     async def handle_session(self) -> None:
         logger.info(f"Starting chat session {self.session_id}")
@@ -186,9 +180,6 @@ class ChatPlaygroundHandler:
                     if stop:
                         await self.send_to_browser({"type": "response.done", "content": ""})
                         return
-                    if self._pending_handoff:
-                        self._pending_handoff = False
-                        tools = await self.dispatcher.build_tools("responses", include_twilio_tools=True)
                     continue
 
                 if not assistant_text:
@@ -313,6 +304,7 @@ class ChatPlaygroundHandler:
 
         # Drop any leaked ```...``` tool-call narration (e.g. ```file_search```) before it's shown/stored.
         text_buffer = strip_code_fences(text_buffer)
+        text_buffer = strip_tool_result_tags(text_buffer)  # and any fabricated <tool_result> fence
         return text_buffer, function_calls
 
     async def _forward_citations(self, resp: Any) -> None:
@@ -372,9 +364,6 @@ class ChatPlaygroundHandler:
                 )
                 return "Call ended."
 
-            case _ if name == TRANSFER_TO_ASSISTANT_NAME:
-                return await self._handle_assistant_handoff(args)
-
             case _:
                 integration_output = await self.dispatcher.execute_integration_tool(name, args)
                 if integration_output is not None:
@@ -409,59 +398,6 @@ class ChatPlaygroundHandler:
                     }
                 )
                 return f"Tool '{name}' is not available in the chat playground."
-
-    async def _handle_assistant_handoff(self, args: dict) -> str:
-        target_name = (args.get("target") or "").strip()
-        teammate = next(
-            (
-                t
-                for t in self.assistant_config.teammates
-                if t.name == target_name and t.assistant_id != self.assistant_id
-            ),
-            None,
-        )
-        if teammate is None:
-            return "Не удалось перевести: такого специалиста нет в команде."
-        if self.state.transfer_count >= MAX_TRANSFERS_PER_CALL:
-            return TRANSFER_LIMIT_MESSAGE
-
-        async with db_context() as db:
-            target_config = await CallService(db).load_assistant_config(
-                teammate.assistant_id, self.assistant_config.workspace_id
-            )
-        if target_config is None or target_config.team_id != self.assistant_config.team_id:
-            return "Этот специалист сейчас недоступен."
-
-        await self._swap_active_assistant(target_config)
-        self.state.transfer_count += 1
-        self._pending_handoff = True
-        await self.send_to_browser({"type": "handoff", "assistant": target_config.name})
-        return f"Разговор передан специалисту: {target_config.name}."
-
-    async def _swap_active_assistant(self, target_config: AssistantConfig) -> None:
-        self.assistant_config = target_config
-        self.assistant_id = target_config.assistant_id
-        self.chat_model = get_chat_model(target_config.llm_model)
-        self.model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{self.chat_model}/latest"
-        self.dispatcher = ToolDispatcher(
-            ctx=ToolContext(
-                assistant_config=target_config,
-                assistant_id=target_config.assistant_id,
-                session_id=self.session_id,
-            )
-        )
-        await self.dispatcher.check_knowledge()
-        base_instructions = assemble_system_prompt(
-            user_prompt=target_config.raw_system_prompt or "",
-            enabled_builtin_tools=target_config.enabled_builtin_tools,
-            has_knowledge_base=self.dispatcher.file_search_available,
-            custom_tools=target_config.tools,
-            mode=PromptModeEnum.TEXT,
-            voice=target_config.voice,
-            team_members=[{"name": t.name, "description": t.description} for t in target_config.teammates],
-            now=current_business_time(),
-        )
-        self._system_instructions = prepend_handoff_preamble(base_instructions)
 
     def _build_responses_input(self) -> list[dict]:
         # Historical tool round-trips don't need replay; assistant text reflects them.

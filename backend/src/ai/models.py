@@ -98,7 +98,7 @@ DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-2": "gpt-5.4",
-    "speech-realtime-260528": "yandexgpt-5.1",
+    "speech-realtime-260528": "aliceai-llm-flash",
 }
 
 

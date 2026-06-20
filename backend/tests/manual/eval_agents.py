@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import os
 import re
 import sys
 import time
@@ -19,10 +18,6 @@ try:
     load_dotenv(Path(_BACKEND_ROOT).parent / ".env")
 except ImportError:
     pass
-
-if not os.environ.get("OPENAI_API_KEY"):
-    print("OPENAI_API_KEY not set. Export it or add to backend/.env")
-    sys.exit(1)
 
 from tests.manual._judge import JUDGE_VERSION, JudgeKind, QualityAssessment, format_assessment, judge
 
@@ -1029,6 +1024,11 @@ def _build_model(provider: str, model_id: str):
     from pydantic_ai.settings import ModelSettings
 
     settings = ModelSettings(temperature=0.0)  # determinism: measure the model, not sampling noise
+
+    if provider == "openrouter":
+        from src.infrastructure.openrouter import get_openrouter_provider
+
+        return OpenAIChatModel(model_id, provider=get_openrouter_provider(), settings=settings)
 
     if provider == "timeweb":
         from src.infrastructure.timeweb import get_timeweb_provider

@@ -25,16 +25,16 @@ def _assemble(team_members, mode=PromptModeEnum.VOICE):
 def test_team_section_present_with_members():
     result = _assemble(MEMBERS)
     assert "## Команда" in result
-    assert "`transfer_to_assistant`" in result
     assert "Архитектор" in result and "проектирование и планировки" in result
     assert "Дизайнер" in result
 
 
-def test_team_transfer_graceful_fallbacks():
-    result = _assemble(MEMBERS).lower()
-    assert "оператор" in result
-    assert "обратный звонок" in result
-    assert "не здоровайся заново" not in result
+def test_team_member_prompt_omits_control_flow_tools():
+    result = _assemble(MEMBERS)
+    assert "transfer_to_assistant" not in result
+    assert "end_call" not in result
+    assert "transfer_to_human" not in result
+    assert "оставайтесь на линии" in result
 
 
 def test_team_section_absent_without_members():

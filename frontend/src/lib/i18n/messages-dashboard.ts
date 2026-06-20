@@ -209,12 +209,12 @@ export const assistants_tabs_analytics = (): string => 'Эффективност
 export const assistants_tabs_configuration = (): string => 'Профиль';
 export const assistants_test = (): string => 'Тестировать';
 export const assistants_testcallstarted = (): string => 'Тестовый звонок запущен! Ваш телефон скоро зазвонит.';
-export const assistants_testpanel_description = (): string => 'Позвоните, напишите или поговорите голосом.';
+export const assistants_testpanel_description = (): string => 'Позвоните или поговорите голосом.';
 export const assistants_testpanel_phone = (): string => 'Телефон';
 export const assistants_testpanel_title = (): string => 'Протестируйте ассистента';
 export const teams_testpanel_title = (): string => 'Протестируйте команду';
 export const teams_testpanel_description = (): string =>
-	'Позвоните, напишите или поговорите голосом — и проверьте, как специалисты передают разговор.';
+	'Позвоните или поговорите голосом — и проверьте, как специалисты передают разговор.';
 export const assistants_title = (): string => 'Ассистенты';
 export const audioplayer_clicktoload = (): string => 'Нажмите для воспроизведения';
 export const audioplayer_loadaudio = (): string => 'Загрузить аудиозапись';
@@ -755,20 +755,17 @@ export const notifications_channel_telegram_description = (): string =>
 	'Получайте уведомления в Telegram через бота аллоя.';
 export const notifications_channel_telegram_name = (): string => 'Telegram';
 export const playground_authexpired = (): string => 'Сессия истекла';
-export const playground_chat = (): string => 'Чат';
 export const playground_connecting = (): string => 'Подключение...';
 export const playground_connectionerror = (): string => 'Ошибка подключения';
 export const playground_connectionlost = (): string => 'Соединение потеряно';
 export const playground_handoff = (p: { name: string }): string => `Передано специалисту: ${p.name}`;
 export const playground_listening = (): string => 'Слушаю... Говорите в микрофон';
 export const playground_newsession = (): string => 'Новая сессия';
-export const playground_nomessages = (): string => 'Введите сообщение, чтобы начать чат';
 export const playground_reconnect = (): string => 'Переподключиться';
 export const playground_sessiondisconnected = (): string => 'Сессия отключена';
 export const playground_sessionended = (): string => 'Сессия завершена';
 export const playground_startwebcall = (): string => 'Начните разговор с ассистентом';
-export const playground_typemessage = (): string => 'Введите сообщение...';
-export const playground_webcall = (): string => 'Голос';
+export const playground_webcall = (): string => 'Браузер';
 export const settings_account = (): string => 'Профиль';
 export const settings_addpaymentmethod = (): string => 'Добавить карту';
 export const settings_addphonenumber = (): string => 'Добавить номер';

@@ -2,7 +2,12 @@ import pytest
 
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.constants import AUDIO
-from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, _rewind_offset
+from src.handlers.call_helpers.messages import (
+    MessageBuilder,
+    MessageInput,
+    _rewind_offset,
+    supersedes_last_caller,
+)
 
 
 def test_message_input_creation():
@@ -17,6 +22,26 @@ def test_message_input_immutable():
 
     with pytest.raises(AttributeError):
         message.content = "Changed"
+
+
+@pytest.mark.parametrize(
+    "last_speaker,last_content,new_content,expected",
+    [
+        (SpeakerEnum.CALLER, "привет", "привет я не знаю", True),  # growing-prefix partial of one utterance
+        (SpeakerEnum.CALLER, "привет", "привет", False),  # exact duplicate
+        (SpeakerEnum.CALLER, "привет я не знаю", "привет", False),  # shorter — not an extension
+        (SpeakerEnum.CALLER, "да", "нет, спасибо", False),  # genuinely new utterance
+        (SpeakerEnum.ASSISTANT, "Здравствуйте", "Здравствуйте, чем помочь", False),  # only caller partials collapse
+    ],
+    ids=["growing_prefix", "exact_dup", "shorter", "new_utterance", "assistant_not_collapsed"],
+)
+def test_supersedes_last_caller(last_speaker, last_content, new_content, expected):
+    last = MessageInput(speaker=last_speaker, content=last_content)
+    assert supersedes_last_caller(last, new_content) is expected
+
+
+def test_supersedes_last_caller_handles_empty():
+    assert supersedes_last_caller(None, "привет") is False
 
 
 @pytest.mark.parametrize(

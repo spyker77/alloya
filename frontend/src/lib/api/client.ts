@@ -201,10 +201,10 @@ client.interceptors.error.use((error, response) => {
 	return toApiError(error, response.status);
 });
 
-export function getPlaygroundWebSocketUrl(type: 'web-call' | 'chat', assistantId: string): string {
+export function getPlaygroundWebSocketUrl(assistantId: string): string {
 	const baseUrl = API_URL || (browser ? window.location.origin : '');
 	const wsBase = baseUrl.replace(/^http/, 'ws');
-	return `${wsBase}${API_PREFIX}/playground/${type}?assistant_id=${assistantId}`;
+	return `${wsBase}${API_PREFIX}/playground/web-call?assistant_id=${assistantId}`;
 }
 
 export function getListenWebSocketUrl(callId: string): string {

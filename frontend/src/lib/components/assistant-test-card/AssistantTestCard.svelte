@@ -6,14 +6,13 @@
 	import { goto } from '$app/navigation';
 	import { getPlaygroundWebSocketUrl, getToken, tryRefresh } from '$lib/api/client';
 	import { queueTestCall } from '$lib/api/generated';
-	import type { Citation, PlaygroundMessage } from '$lib/api/ws-types';
+	import type { PlaygroundMessage } from '$lib/api/ws-types';
 	import { toast } from 'svelte-sonner';
 	import { APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, AUDIO_OUTPUT_SAMPLE_RATE } from '$lib/constants';
 	import { PCMPlayer } from '$lib/utils/pcm-player';
-	import { getErrorMessage, isValidE164 } from '$lib/utils';
+	import { getErrorMessage, isValidE164, transcriptAction } from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -21,7 +20,7 @@
 	import { MessageList } from '$lib/components/ui/message-list';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
 	import { Alert } from '$lib/components/ui/alert';
-	import { Phone, MessageSquare, Mic, SendHorizontal, CircleAlert, ArrowRightLeft } from 'lucide-svelte';
+	import { Phone, Mic, Globe, CircleAlert, ArrowRightLeft } from 'lucide-svelte';
 
 	interface Props {
 		assistantId: string;
@@ -31,7 +30,7 @@
 
 	let { assistantId, onclose, subject = 'assistant' }: Props = $props();
 
-	type TestMode = 'phone' | 'chat' | 'voice';
+	type TestMode = 'phone' | 'voice';
 	let testMode: TestMode = $state('phone');
 
 	// Phone
@@ -47,20 +46,12 @@
 	let userInitiatedDisconnect = false;
 	let ws: WebSocket | null = null;
 
-	// Chat
-	let chatMessages: Array<{ role: 'user' | 'assistant' | 'handoff'; content: string; citations?: Citation[] }> = $state(
-		[]
-	);
-	let streamingCitations: Citation[] = $state([]);
-	let chatInput = $state('');
-	let isStreaming = $state(false);
-	let streamingContent = $state('');
-
 	// Voice
 	let transcripts: Array<{ speaker: 'user' | 'assistant' | 'handoff'; text: string }> = $state([]);
 	let micContext: AudioContext | null = null;
 	let mediaStream: MediaStream | null = null;
 	let player: PCMPlayer | null = null;
+	let isUserSpeaking = false;
 
 	onMount(() => {
 		return () => {
@@ -76,8 +67,7 @@
 			return;
 		}
 
-		const wsMode = currentMode === 'chat' ? 'chat' : 'web-call';
-		untrack(() => connect(wsMode));
+		untrack(() => connect());
 
 		return () => {
 			untrack(() => disconnect());
@@ -104,24 +94,21 @@
 		}
 	}
 
-	function connect(wsMode: 'chat' | 'web-call') {
+	function connect() {
 		if (!assistantId || isConnecting) return;
 
 		// Clean up any existing connection first.
 		disconnect();
 
 		// Clear stale conversation data so a fresh session starts clean.
-		chatMessages = [];
 		transcripts = [];
-		streamingContent = '';
-		streamingCitations = [];
 
 		isConnecting = true;
 		userInitiatedDisconnect = false;
 		wasDisconnectedUnexpectedly = false;
 		disconnectReason = null;
 
-		const wsUrl = getPlaygroundWebSocketUrl(wsMode, assistantId);
+		const wsUrl = getPlaygroundWebSocketUrl(assistantId);
 		const token = getToken();
 
 		// Pass token via Sec-WebSocket-Protocol header (not URL) to avoid leaking in logs.
@@ -130,10 +117,7 @@
 		ws.onopen = () => {
 			isConnecting = false;
 			isConnected = true;
-
-			if (wsMode === 'web-call') {
-				startAudioCapture();
-			}
+			startAudioCapture();
 		};
 
 		ws.onmessage = (event) => {
@@ -158,7 +142,7 @@
 				tryRefresh()
 					.then((refreshed: boolean) => {
 						if (refreshed) {
-							connect(wsMode);
+							connect();
 						} else {
 							wasDisconnectedUnexpectedly = true;
 							disconnectReason = m.playground_authexpired();
@@ -205,14 +189,11 @@
 	function restartSession() {
 		wasDisconnectedUnexpectedly = false;
 		disconnectReason = null;
-		const wsMode = testMode === 'chat' ? 'chat' : 'web-call';
-		connect(wsMode);
+		connect();
 	}
 
 	function clearAndRestart() {
-		chatMessages = [];
 		transcripts = [];
-		streamingContent = '';
 		restartSession();
 	}
 
@@ -223,70 +204,37 @@
 
 			case 'transcript':
 				if (data.speaker && data.text) {
-					transcripts = [...transcripts, { speaker: data.speaker, text: data.text }];
+					const last = transcripts[transcripts.length - 1];
+					const action = transcriptAction(last?.speaker, last?.text, data.speaker, data.text);
+					const msg = { speaker: data.speaker, text: data.text };
+					if (action === 'replace') {
+						transcripts = [...transcripts.slice(0, -1), msg];
+					} else if (action === 'append') {
+						transcripts = [...transcripts, msg];
+					}
 				}
 				break;
 
 			case 'audio':
-				if (data.audio) {
+				if (data.audio && !isUserSpeaking) {
 					player?.play(data.audio);
 				}
 				break;
 
 			case 'user_speaking':
+				isUserSpeaking = data.speaking === true;
+				if (data.speaking) {
+					player?.stop();
+				}
 				break;
 
 			case 'call_ended':
 				disconnect();
 				break;
 
-			case 'response.start':
-				isStreaming = true;
-				streamingContent = '';
-				streamingCitations = [];
-				break;
-
-			case 'response.delta':
-				if (data.content) {
-					streamingContent += data.content;
-				}
-				break;
-
-			case 'citation':
-				if (data.filename) {
-					streamingCitations = [...streamingCitations, { filename: data.filename, file_id: data.file_id || '' }];
-				}
-				break;
-
-			case 'response.done':
-				if (streamingContent || data.content) {
-					chatMessages = [
-						...chatMessages,
-						{
-							role: 'assistant',
-							content: data.content || streamingContent || '',
-							citations: streamingCitations.length ? streamingCitations : undefined
-						}
-					];
-				}
-				isStreaming = false;
-				streamingContent = '';
-				streamingCitations = [];
-				break;
-
-			case 'message.received':
-				if (data.role === 'user' && data.content) {
-					chatMessages = [...chatMessages, { role: 'user', content: data.content }];
-				}
-				break;
-
 			case 'handoff':
 				if (data.assistant) {
-					if (testMode === 'chat') {
-						chatMessages = [...chatMessages, { role: 'handoff', content: data.assistant }];
-					} else {
-						transcripts = [...transcripts, { speaker: 'handoff', text: data.assistant }];
-					}
+					transcripts = [...transcripts, { speaker: 'handoff', text: data.assistant }];
 				}
 				break;
 
@@ -297,13 +245,6 @@
 				console.error('Server error:', data.message);
 				break;
 		}
-	}
-
-	function sendChatMessage() {
-		if (!ws || !chatInput.trim() || isStreaming) return;
-
-		ws.send(JSON.stringify({ type: 'message', content: chatInput }));
-		chatInput = '';
 	}
 
 	async function startAudioCapture() {
@@ -351,6 +292,7 @@
 		}
 		player?.destroy();
 		player = null;
+		isUserSpeaking = false;
 	}
 </script>
 
@@ -366,8 +308,7 @@
 		<SegmentedControl
 			segments={[
 				{ id: 'phone', label: m.assistants_testpanel_phone(), icon: Phone },
-				{ id: 'chat', label: m.playground_chat(), icon: MessageSquare },
-				{ id: 'voice', label: m.playground_webcall(), icon: Mic }
+				{ id: 'voice', label: m.playground_webcall(), icon: Globe }
 			]}
 			value={testMode}
 			onchange={(id) => (testMode = id as TestMode)}
@@ -401,7 +342,7 @@
 				</Button>
 			</form>
 		{:else}
-			<!-- Chat / Voice tab -->
+			<!-- Voice (browser) tab -->
 
 			<!-- Disconnection banner -->
 			{#if wasDisconnectedUnexpectedly && !isConnected && !isConnecting}
@@ -426,76 +367,8 @@
 			{/if}
 
 			<!-- Message list -->
-			<MessageList
-				messages={testMode === 'chat' ? chatMessages : transcripts}
-				class="bg-muted/50 h-72 rounded-xl p-4 {testMode === 'chat' ? 'mb-4' : ''}"
-			>
-				{#if testMode === 'chat'}
-					{#if chatMessages.length === 0 && !isStreaming}
-						<div class="flex h-full flex-col items-center justify-center text-center">
-							<div class="bg-primary/15 mb-4 flex h-16 w-16 items-center justify-center rounded-2xl">
-								<MessageSquare class="text-primary h-8 w-8" strokeWidth={1.5} />
-							</div>
-							<p class="text-muted-foreground text-sm">{m.playground_nomessages()}</p>
-						</div>
-					{:else}
-						<div class="space-y-2">
-							{#each chatMessages as message, index (index)}
-								{@const prevRole = chatMessages[index - 1]?.role}
-								{@const nextRole = chatMessages[index + 1]?.role}
-								{@const isFirstInGroup = index === 0 || prevRole !== message.role}
-								{@const isLastInGroup = index === chatMessages.length - 1 || nextRole !== message.role}
-
-								{#if message.role === 'handoff'}
-									<div class="my-3 flex items-center gap-2.5" role="status" aria-live="polite">
-										<span class="bg-border h-px flex-1"></span>
-										<span
-											class="text-muted-foreground bg-muted inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
-										>
-											<ArrowRightLeft class="h-3.5 w-3.5" strokeWidth={2} />
-											{m.playground_handoff({ name: message.content })}
-										</span>
-										<span class="bg-border h-px flex-1"></span>
-									</div>
-								{:else}
-									<ChatBubble
-										content={message.content}
-										role={message.role}
-										{isFirstInGroup}
-										{isLastInGroup}
-										class={isFirstInGroup && index !== 0 ? 'mt-4' : ''}
-									/>
-								{/if}
-								{#if message.role === 'assistant' && message.citations?.length}
-									<div class="flex flex-wrap gap-1.5 px-3 pt-1 pb-1 text-xs">
-										{#each message.citations as citation (citation.file_id || citation.filename)}
-											<span
-												class="bg-muted text-muted-foreground inline-flex items-center gap-1 rounded-md px-2 py-0.5"
-												title={citation.file_id ? `file_id: ${citation.file_id}` : ''}
-											>
-												<svg viewBox="0 0 16 16" fill="currentColor" class="h-3 w-3">
-													<path
-														d="M3.5 1.5A1.5 1.5 0 0 1 5 0h6a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 14.5v-13zM5 1a.5.5 0 0 0-.5.5v13a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5v-13a.5.5 0 0 0-.5-.5H5z"
-													/>
-												</svg>
-												{citation.filename}
-											</span>
-										{/each}
-									</div>
-								{/if}
-							{/each}
-							{#if isStreaming && streamingContent}
-								<ChatBubble
-									content={streamingContent + '\u258b'}
-									role="assistant"
-									isFirstInGroup={true}
-									isLastInGroup={true}
-									class="mt-4"
-								/>
-							{/if}
-						</div>
-					{/if}
-				{:else if transcripts.length === 0}
+			<MessageList messages={transcripts} class="bg-muted/50 h-72 rounded-xl p-4">
+				{#if transcripts.length === 0}
 					<div class="flex h-full flex-col items-center justify-center text-center">
 						<div class="bg-primary/15 mb-4 flex h-16 w-16 items-center justify-center rounded-2xl">
 							{#if isConnected}
@@ -546,38 +419,6 @@
 					</div>
 				{/if}
 			</MessageList>
-
-			<!-- Chat input (chat mode only) -->
-			{#if testMode === 'chat'}
-				<div class="flex gap-2">
-					<Input
-						bind:value={chatInput}
-						placeholder={m.playground_typemessage()}
-						disabled={!isConnected || isStreaming}
-						class="flex-1"
-						aria-label={m.whisper_inputlabel()}
-						onkeydown={(e: KeyboardEvent) => {
-							if (e.key === 'Enter' && !e.shiftKey) {
-								e.preventDefault();
-								sendChatMessage();
-							}
-						}}
-					/>
-					<Button
-						size="icon"
-						variant="outline"
-						disabled={!isConnected || !chatInput.trim() || isStreaming}
-						onclick={sendChatMessage}
-						aria-label={m.whisper_send()}
-					>
-						{#if isStreaming}
-							<Spinner size="sm" />
-						{:else}
-							<SendHorizontal class="h-4 w-4" />
-						{/if}
-					</Button>
-				</div>
-			{/if}
 		{/if}
 	</CardContent>
 </Card>

@@ -1,0 +1,1239 @@
+{
+  "scenario": "bargein",
+  "audio_delta_total": 5,
+  "events": [
+    {
+      "type": "session.created",
+      "event_id": "2ad3e135-b008-4bc3-927e-25ffc8a43758",
+      "session": {
+        "object": "realtime.session",
+        "id": "a2819e30e210",
+        "model": "gpt-4o-realtime-preview",
+        "type": "realtime",
+        "output_modalities": [
+          "text",
+          "audio"
+        ],
+        "instructions": null,
+        "audio": {
+          "input": {
+            "format": {
+              "type": "audio/pcm"
+            },
+            "transcription": {
+              "model": "whisper-1"
+            },
+            "turnDetection": {
+              "type": "server_vad",
+              "silence_duration_ms": 800,
+              "voice_activation_threshold": null
+            },
+            "languages": null
+          },
+          "output": {
+            "format": {
+              "type": "audio/pcm"
+            },
+            "voice": "kirill",
+            "speed": null,
+            "role": null
+          }
+        },
+        "tools": [],
+        "tracing": "auto",
+        "temperature": null,
+        "max_response_output_tokens": "inf",
+        "speed": null
+      }
+    },
+    {
+      "type": "session.updated",
+      "event_id": "0d8ec8eb-3f6c-40d9-8675-1f22df904a49",
+      "session": {
+        "id": "a2819e30e210",
+        "object": "realtime.session",
+        "model": "gpt-4o-realtime-preview",
+        "type": "realtime",
+        "output_modalities": [
+          "text",
+          "audio"
+        ],
+        "instructions": "Ты — ассистент сервиса аллоя. Отвечай кратко, одним-двумя предложениями.",
+        "audio": {
+          "input": {
+            "format": {
+              "type": "audio/pcm"
+            },
+            "transcription": {
+              "model": "whisper-1"
+            },
+            "turnDetection": {
+              "type": "server_vad",
+              "silence_duration_ms": 500,
+              "voice_activation_threshold": 0.5
+            },
+            "languages": null
+          },
+          "output": {
+            "format": {
+              "type": "audio/pcm"
+            },
+            "voice": "kirill",
+            "speed": null,
+            "role": null
+          }
+        },
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "end_call",
+              "description": "Заверши разговор, когда собеседник попрощался или сказал, что вопросов больше нет.",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ],
+        "tracing": "auto",
+        "temperature": null,
+        "max_response_output_tokens": "inf",
+        "speed": null
+      }
+    },
+    {
+      "type": "session.updated",
+      "event_id": "846d31cf-320b-4b83-af98-6256c8c703e4",
+      "session": {
+        "id": "a2819e30e210",
+        "object": "realtime.session",
+        "model": "gpt-4o-realtime-preview",
+        "type": "realtime",
+        "output_modalities": [
+          "text",
+          "audio"
+        ],
+        "instructions": "Ты — ассистент сервиса аллоя. Отвечай кратко, одним-двумя предложениями.",
+        "audio": {
+          "input": {
+            "format": {
+              "type": "audio/pcm"
+            },
+            "transcription": {
+              "model": "whisper-1"
+            },
+            "turnDetection": {
+              "type": "server_vad",
+              "silence_duration_ms": 500,
+              "voice_activation_threshold": 0.5
+            },
+            "languages": null
+          },
+          "output": {
+            "format": {
+              "type": "audio/pcm"
+            },
+            "voice": "marina",
+            "speed": null,
+            "role": null
+          }
+        },
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "end_call",
+              "description": "Заверши разговор, когда собеседник попрощался или сказал, что вопросов больше нет.",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ],
+        "tracing": "auto",
+        "temperature": null,
+        "max_response_output_tokens": "inf",
+        "speed": null
+      }
+    },
+    {
+      "type": "input_audio_buffer.speech_started",
+      "event_id": "ddaf05b2-1ad7-40b2-91de-05e4ecb61352",
+      "item_id": "5c5ffd42-cf63-4720-adce-4b4e2f46b190",
+      "audio_start_ms": 880
+    },
+    {
+      "type": "input_audio_buffer.speech_stopped",
+      "event_id": "df801d3d-c3e3-4e7d-a347-372e60634382",
+      "audio_end_ms": 1520,
+      "item_id": "5c5ffd42-cf63-4720-adce-4b4e2f46b190"
+    },
+    {
+      "type": "conversation.item.input_audio_transcription.completed",
+      "event_id": "a3ae3fd0-36fa-4562-9566-265802148f05",
+      "item_id": "5c5ffd42-cf63-4720-adce-4b4e2f46b190",
+      "content_index": 0,
+      "transcript": "здравствуйте",
+      "usage": {
+        "type": "tokens",
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0
+      },
+      "phrases": [
+        "здравствуйте"
+      ]
+    },
+    {
+      "type": "response.created",
+      "event_id": "fbc47e9f-203e-4b4b-8d5a-b0365812baef",
+      "response": {
+        "object": "realtime.response",
+        "id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+        "status": "in_progress",
+        "status_details": null,
+        "output": [],
+        "conversation_id": "conv_a2819e30e210",
+        "modalities": [
+          "text",
+          "audio"
+        ],
+        "voice": "kirill",
+        "output_audio_format": "pcm16",
+        "temperature": null,
+        "max_output_tokens": null,
+        "usage": null,
+        "metadata": null
+      }
+    },
+    {
+      "type": "response.content_part.added",
+      "event_id": "f90a57c9-297b-4a7a-ada9-b04cbad7d244",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 0,
+      "part": {
+        "type": "text",
+        "text": ""
+      }
+    },
+    {
+      "type": "response.content_part.added",
+      "event_id": "7cf467c8-a640-44e8-ab47-3e004960a78b",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 1,
+      "part": {
+        "type": "audio"
+      }
+    },
+    {
+      "type": "conversation.item.created",
+      "event_id": "05d17c5f-bec3-4f0c-bb59-03df21d16742",
+      "item": {
+        "id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": ""
+          },
+          {
+            "type": "output_audio"
+          }
+        ],
+        "call_id": null,
+        "name": null,
+        "arguments": null
+      }
+    },
+    {
+      "type": "response.output_item.added",
+      "event_id": "73325244-f992-408f-b036-bcbc81274414",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "output_index": 0,
+      "item": {
+        "id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": ""
+          },
+          {
+            "type": "output_audio"
+          }
+        ]
+      },
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d"
+    },
+    {
+      "type": "conversation.item.created",
+      "event_id": "6cd80291-e69e-4f5f-b3b1-e4427fe24737",
+      "item": {
+        "id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [],
+        "call_id": null,
+        "name": null,
+        "arguments": null
+      }
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "105b899e-f4fa-4be1-9cfe-e6c89e931b50",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " Здравствуйте"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "c223905b-fa26-44eb-878a-dca234cba8eb",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "!"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "416bc0ec-e54f-4274-88d9-72c35e664f18",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " Чем"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "d5b7aa1b-06c8-49ae-b9aa-82d5b917dd34",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " могу"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "a0be8bc6-bff5-4e12-a730-92322f950d47",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " помочь"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "4d8cb30b-3c92-4ded-8c27-77aac66bb2ee",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "?"
+    },
+    {
+      "type": "response.output_audio.delta",
+      "event_id": "d37da733-c99b-4224-b8aa-635eea33aacd",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 1,
+      "delta": "AAAAAP//////////AAAAAP7///8AAP//AAAAAAAA/////wAA/////wAA//8AAP///////wAA////////AAD//wAA////////AAD//wAAAAAAAP///////wAA/////wAAAAD//wAA////////AAD/////AAD/////AAD//wAA/////wAAAAD/////AAAAAAAA//8AAP//AAAAAP//AAD//w==",
+      "audio_bytes_original": 60186
+    },
+    {
+      "type": "response.output_audio.delta",
+      "event_id": "5d55aaa3-0d52-4e59-9807-5760dbdf1487",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 1,
+      "delta": "AAAAAP//AAAAAP////8AAP////8AAP//AAAAAAAAAAAAAP//AAAAAP////8AAP///////wAAAAD//wAAAAD//wAAAAD/////AAD//wAA/////wAA//8AAAAAAAD/////AAAAAAAAAAD/////AAAAAP////8AAP//AAD//wAA//8AAP////8AAAAAAAAAAAAA//8AAAAAAAAAAAAA/////w==",
+      "audio_bytes_original": 65544
+    },
+    {
+      "type": "response.content_part.done",
+      "event_id": "18f9913e-c750-4ad6-943f-1860539adccf",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 0,
+      "part": {
+        "type": "text"
+      }
+    },
+    {
+      "type": "response.output_text.done",
+      "event_id": "078cf438-6258-4947-ad4a-2e5f5a9dc5ee",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 0,
+      "text": " Здравствуйте! Чем могу помочь?"
+    },
+    {
+      "type": "response.content_part.done",
+      "event_id": "ca82abd0-eb80-4406-8c7b-28b8b1c3f6ce",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 1,
+      "part": {
+        "type": "audio"
+      }
+    },
+    {
+      "type": "response.output_audio.done",
+      "event_id": "df52fd37-da34-426c-b1f9-8b59c01a3e59",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "output_index": 0,
+      "content_index": 1
+    },
+    {
+      "type": "response.output_audio_transcript.done",
+      "event_id": "6263e323-2d02-4ef6-999c-e49d5d9e06ea",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+      "transcript": " Здравствуйте! Чем могу помочь?",
+      "output_index": 0,
+      "content_index": 1
+    },
+    {
+      "type": "response.output_item.done",
+      "event_id": "f9942057-b164-4b8e-babd-fec127a17f0f",
+      "response_id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+      "output_index": 0,
+      "item": {
+        "id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "completed",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_audio",
+            "transcript": " Здравствуйте! Чем могу помочь?"
+          }
+        ]
+      },
+      "item_id": "8616d255-30fa-438e-bece-9bf1cc396b7d"
+    },
+    {
+      "type": "response.done",
+      "event_id": "3eb19bbb-ea0a-4e89-bcbb-de0c59712581",
+      "response": {
+        "object": "realtime.response",
+        "id": "resp_f9e6d30110694496a80a5b5e369d2d02",
+        "status": "completed",
+        "status_details": null,
+        "output": [
+          {
+            "id": "8616d255-30fa-438e-bece-9bf1cc396b7d",
+            "object": "realtime.item",
+            "type": "message",
+            "status": "completed",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_audio",
+                "transcript": " Здравствуйте! Чем могу помочь?"
+              }
+            ]
+          }
+        ],
+        "conversation_id": "conv_a2819e30e210",
+        "modalities": [
+          "text",
+          "audio"
+        ],
+        "voice": "kirill",
+        "output_audio_format": "pcm16",
+        "temperature": null,
+        "max_output_tokens": null,
+        "usage": {
+          "input_token_details": {
+            "cached_tokens": 0,
+            "cached_tokens_details": {
+              "text_tokens": 0
+            },
+            "text_tokens": 75
+          },
+          "input_tokens": 75,
+          "output_token_details": {
+            "audio_tokens": 3,
+            "text_tokens": 7
+          },
+          "output_tokens": 10,
+          "total_tokens": 85
+        },
+        "metadata": null
+      }
+    },
+    {
+      "type": "input_audio_buffer.speech_started",
+      "event_id": "4de34458-0d62-4b3f-9394-36297af130e6",
+      "item_id": "72ce8db1-9265-4ed7-97fe-ee742461d920",
+      "audio_start_ms": 520
+    },
+    {
+      "type": "input_audio_buffer.speech_stopped",
+      "event_id": "59a32979-b767-44cb-9a5f-4e7a94b93242",
+      "audio_end_ms": 1000,
+      "item_id": "72ce8db1-9265-4ed7-97fe-ee742461d920"
+    },
+    {
+      "type": "conversation.item.input_audio_transcription.completed",
+      "event_id": "a21e7383-b5a0-4622-a61d-3bec67e138a1",
+      "item_id": "72ce8db1-9265-4ed7-97fe-ee742461d920",
+      "content_index": 0,
+      "transcript": "здравствуйте подскажите",
+      "usage": {
+        "type": "tokens",
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0
+      },
+      "phrases": [
+        "здравствуйте подскажите"
+      ]
+    },
+    {
+      "type": "response.created",
+      "event_id": "835732c0-9673-4663-b57a-fb5f0e59d91c",
+      "response": {
+        "object": "realtime.response",
+        "id": "resp_8221713303ab4bca87c65b0dab451e85",
+        "status": "in_progress",
+        "status_details": null,
+        "output": [],
+        "conversation_id": "conv_a2819e30e210",
+        "modalities": [
+          "text",
+          "audio"
+        ],
+        "voice": "kirill",
+        "output_audio_format": "pcm16",
+        "temperature": null,
+        "max_output_tokens": null,
+        "usage": null,
+        "metadata": null
+      }
+    },
+    {
+      "type": "response.content_part.added",
+      "event_id": "925c991d-4751-42cd-95b4-1edcb7b053cc",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+      "output_index": 0,
+      "content_index": 0,
+      "part": {
+        "type": "text",
+        "text": ""
+      }
+    },
+    {
+      "type": "response.content_part.added",
+      "event_id": "aa4d63c5-c4d2-4bef-bb64-5e24539b490f",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+      "output_index": 0,
+      "content_index": 1,
+      "part": {
+        "type": "audio"
+      }
+    },
+    {
+      "type": "conversation.item.created",
+      "event_id": "b9cc8843-00aa-459e-b92f-e4d05ab4a4d0",
+      "item": {
+        "id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": ""
+          },
+          {
+            "type": "output_audio"
+          }
+        ],
+        "call_id": null,
+        "name": null,
+        "arguments": null
+      }
+    },
+    {
+      "type": "response.output_item.added",
+      "event_id": "ad77937f-082f-4e8d-a917-d0072675f5da",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "output_index": 0,
+      "item": {
+        "id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": ""
+          },
+          {
+            "type": "output_audio"
+          }
+        ]
+      },
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428"
+    },
+    {
+      "type": "conversation.item.created",
+      "event_id": "4307f17c-59a0-4064-a0d4-ee794a4c707f",
+      "item": {
+        "id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [],
+        "call_id": null,
+        "name": null,
+        "arguments": null
+      }
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "b6f83a7e-3f66-44fe-8a88-3bff0f282932",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " Здравствуйте"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "19ecf90b-ae36-43b9-b3b7-c38f0e72001f",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "!"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "f83b06d7-93e5-4f69-abc6-b903b805ab24",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " Чем"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "f2a06fa5-03da-4127-a53b-520d2bcb7404",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " могу"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "b5cd3e98-88c2-4775-9478-0df06b0451dd",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " помочь"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "ecd1a3f6-62be-4da9-9eed-ab8d343490b9",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "?"
+    },
+    {
+      "type": "response.output_audio.delta",
+      "event_id": "dbd4a7ed-d831-426f-a599-14bfe6fc04a1",
+      "response_id": "resp_8221713303ab4bca87c65b0dab451e85",
+      "item_id": "7c3ef3fa-77fc-4bd8-8271-13b9bbc35428",
+      "output_index": 0,
+      "content_index": 1,
+      "delta": "AAAAAP//////////AAAAAP7///8AAP//AAAAAAAA/////wAA/////wAA//8AAP///////wAA////////AAD//wAA////////AAD//wAAAAAAAP///////wAA/////wAAAAD//wAA////////AAD/////AAD/////AAD//wAA/////wAAAAD/////AAAAAAAA//8AAP//AAAAAP//AAD//w==",
+      "audio_bytes_original": 60186
+    },
+    {
+      "type": "input_audio_buffer.speech_started",
+      "event_id": "2cc621c3-7afc-423e-a7fc-8ba825792514",
+      "item_id": "7e861199-8284-43af-8fe7-8b46990a1c66",
+      "audio_start_ms": 160
+    },
+    {
+      "type": "input_audio_buffer.speech_stopped",
+      "event_id": "c9c62a00-93ac-4c92-bdd1-315c2c55a303",
+      "audio_end_ms": 1434,
+      "item_id": "7e861199-8284-43af-8fe7-8b46990a1c66"
+    },
+    {
+      "type": "conversation.item.input_audio_transcription.completed",
+      "event_id": "d47f999d-5415-4499-941f-8a56b6049ccc",
+      "item_id": "7e861199-8284-43af-8fe7-8b46990a1c66",
+      "content_index": 0,
+      "transcript": "здравствуйте подскажите какие у вас есть тарифы",
+      "usage": {
+        "type": "tokens",
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0
+      },
+      "phrases": [
+        "здравствуйте подскажите какие у вас есть тарифы"
+      ]
+    },
+    {
+      "type": "response.created",
+      "event_id": "f2746020-3cef-4384-94ea-88e418cb679c",
+      "response": {
+        "object": "realtime.response",
+        "id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+        "status": "in_progress",
+        "status_details": null,
+        "output": [],
+        "conversation_id": "conv_a2819e30e210",
+        "modalities": [
+          "text",
+          "audio"
+        ],
+        "voice": "kirill",
+        "output_audio_format": "pcm16",
+        "temperature": null,
+        "max_output_tokens": null,
+        "usage": null,
+        "metadata": null
+      }
+    },
+    {
+      "type": "response.content_part.added",
+      "event_id": "a7f4b908-bde1-4579-8dac-b4f1f7bb520a",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "part": {
+        "type": "text",
+        "text": ""
+      }
+    },
+    {
+      "type": "response.content_part.added",
+      "event_id": "f96e4f5d-754d-4d8b-88af-f7e913ab9b81",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 1,
+      "part": {
+        "type": "audio"
+      }
+    },
+    {
+      "type": "conversation.item.created",
+      "event_id": "47fd3e16-4cc9-4e3c-9824-13d96931faf4",
+      "item": {
+        "id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": ""
+          },
+          {
+            "type": "output_audio"
+          }
+        ],
+        "call_id": null,
+        "name": null,
+        "arguments": null
+      }
+    },
+    {
+      "type": "response.output_item.added",
+      "event_id": "51d032b0-0484-492c-b1d6-f6df976229ff",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "output_index": 0,
+      "item": {
+        "id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": ""
+          },
+          {
+            "type": "output_audio"
+          }
+        ]
+      },
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0"
+    },
+    {
+      "type": "conversation.item.created",
+      "event_id": "0d258ae0-f113-4747-baa1-528007df204d",
+      "item": {
+        "id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [],
+        "call_id": null,
+        "name": null,
+        "arguments": null
+      }
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "95ea61da-45c6-4300-9a73-a05c14d13404",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " У"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "8ffff767-92c0-447d-871f-aa21c4caf06b",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " нас"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "8dc9f4ea-315c-4626-999f-2e83c971cf0b",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " есть"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "48ec489a-24cb-48bf-be4a-ad560eaec42d",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " несколько"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "dfadc201-1ffc-4cb6-97b9-78c5c7aea462",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " тарифов"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "1382fed0-61b4-47c7-bde7-ae9bb6570476",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": ":"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "5de5a2f7-de8e-46a2-8bb1-d30d37596ace",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " «"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "3eb468fe-b95c-426f-9ec5-9d2fa750fbfc",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "Базовый"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "3d530a59-8146-4889-b0c1-1b22e0345b4a",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "»,"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "20aeb747-2942-4e08-8c2c-183beba3f014",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " «"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "a2b14f18-273b-4ff7-bf0a-d8dff32c9919",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "Стандарт"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "d5ce1caa-64ea-4c37-9631-806e7c08b1ee",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "»"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "1e8947f6-9d7e-4924-9ad7-749d5764f5e2",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " и"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "769342dd-122b-4fd3-9ef2-b0792104a530",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " «"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "7ec3e085-c8eb-4683-b433-ba15398675db",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "Премиум"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "96995158-cba5-49b1-a6be-bab16f23f157",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "»."
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "e1e70103-d6b0-474e-b561-cf7d10a11da1",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " Расскажите"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "78b1fdd5-71d3-4ed2-ac0e-20a607ec46bd",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " подробнее"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "c2a9b10a-73bd-4522-b159-170ebad6d137",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": ","
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "cba54a21-1418-4b71-8890-922c996b56c5",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " для"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "d909307e-4b02-41ea-9658-7ea7f07285c1",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " каких"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "2185cd05-9c9c-450b-83ab-1a785cc8fe15",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " целей"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "19c9ff51-fa5b-48c3-bb2d-62c0247cf245",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " вам"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "2b13264a-a9ac-41de-8d3b-2d62c825681f",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " нужен"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "4b831e9f-e98e-47ab-b96b-5a0f96159dd5",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " тариф"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "6eaa91f4-c022-4c31-bcb0-67cbcf52f898",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": ","
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "e2eadf2c-7e59-4e63-8b4d-b5129b6434d7",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " —"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "8945d4e0-5f2b-4edb-9fbe-a1d6fff5dd54",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " подска"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "8e65cfb8-7026-4b85-b983-cb1cf28afb07",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "жу"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "34c6163a-56c6-4955-b9f6-8dbe536f630a",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": " подробнее"
+    },
+    {
+      "type": "response.output_text.delta",
+      "event_id": "47d002b0-a867-4eeb-a6dd-9bda6919f864",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "delta": "."
+    },
+    {
+      "type": "response.output_audio.delta",
+      "event_id": "f3d9da56-0771-4fbe-8236-89417de945ad",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 1,
+      "delta": "AAAAAP////8AAP////8AAP////8AAP//AAAAAAAA/////wAA/////wAA//8AAAAA/////wAAAAD//wAAAAAAAAAAAAD//wAAAAAAAAAAAAD//wAA//8AAAAA/////wAA//8AAAAAAAAAAAAAAAD//wAAAAD//wAAAAAAAP//AAD/////AAD/////AAD/////AAD//wAAAAAAAP//AAD//w==",
+      "audio_bytes_original": 226812
+    },
+    {
+      "type": "response.output_audio.delta",
+      "event_id": "ac2539fa-f6a4-4e24-b0bf-2109f49bb6b9",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 1,
+      "delta": "AAAAAP////////////////////////////8AAAAA//8AAAAA///+////AAAAAP///v/+/wAAAAD+/wAAAAD//wAAAAD//wAA/////wAA/////wAA/////wAA/////////////wAA//8AAAAA//8AAP//AAAAAP//AAD//wAA//8AAP////8AAP//AAD/////AAD//wAAAAAAAP//AAD//w==",
+      "audio_bytes_original": 247216
+    },
+    {
+      "type": "response.content_part.done",
+      "event_id": "1bca0a63-6e44-489e-9eec-ed96261930c5",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "part": {
+        "type": "text"
+      }
+    },
+    {
+      "type": "response.output_text.done",
+      "event_id": "a9d907d5-1e25-46a6-937d-be52512524a3",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 0,
+      "text": " У нас есть несколько тарифов: «Базовый», «Стандарт» и «Премиум». Расскажите подробнее, для каких целей вам нужен тариф, — подскажу подробнее."
+    },
+    {
+      "type": "response.content_part.done",
+      "event_id": "114952dc-029b-4ffb-a81d-7846088575be",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 1,
+      "part": {
+        "type": "audio"
+      }
+    },
+    {
+      "type": "response.output_audio.done",
+      "event_id": "81db1909-3615-4b71-9452-92b5be86eaf6",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "output_index": 0,
+      "content_index": 1
+    },
+    {
+      "type": "response.output_audio_transcript.done",
+      "event_id": "d933f7a2-c428-4e59-acd1-c3c9f6370c0a",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+      "transcript": " У нас есть несколько тарифов: «Базовый», «Стандарт» и «Премиум». Расскажите подробнее, для каких целей вам нужен тариф, — подскажу подробнее.",
+      "output_index": 0,
+      "content_index": 1
+    },
+    {
+      "type": "response.output_item.done",
+      "event_id": "5dcf1fde-8970-4e66-9f71-0bc450b47cb0",
+      "response_id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+      "output_index": 0,
+      "item": {
+        "id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+        "object": "realtime.item",
+        "type": "message",
+        "status": "completed",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_audio",
+            "transcript": " У нас есть несколько тарифов: «Базовый», «Стандарт» и «Премиум». Расскажите подробнее, для каких целей вам нужен тариф, — подскажу подробнее."
+          }
+        ]
+      },
+      "item_id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0"
+    },
+    {
+      "type": "response.done",
+      "event_id": "596d5534-7250-4e80-a51c-63367c961d15",
+      "response": {
+        "object": "realtime.response",
+        "id": "resp_debe7938b89842b3b7c3856fd0dfe5bf",
+        "status": "completed",
+        "status_details": null,
+        "output": [
+          {
+            "id": "ed6e0cb9-63e6-4b69-be48-77241fbafba0",
+            "object": "realtime.item",
+            "type": "message",
+            "status": "completed",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_audio",
+                "transcript": " У нас есть несколько тарифов: «Базовый», «Стандарт» и «Премиум». Расскажите подробнее, для каких целей вам нужен тариф, — подскажу подробнее."
+              }
+            ]
+          }
+        ],
+        "conversation_id": "conv_a2819e30e210",
+        "modalities": [
+          "text",
+          "audio"
+        ],
+        "voice": "kirill",
+        "output_audio_format": "pcm16",
+        "temperature": null,
+        "max_output_tokens": null,
+        "usage": {
+          "input_token_details": {
+            "cached_tokens": 0,
+            "cached_tokens_details": {
+              "text_tokens": 0
+            },
+            "text_tokens": 112
+          },
+          "input_tokens": 112,
+          "output_token_details": {
+            "audio_tokens": 10,
+            "text_tokens": 32
+          },
+          "output_tokens": 42,
+          "total_tokens": 154
+        },
+        "metadata": null
+      }
+    }
+  ]
+}

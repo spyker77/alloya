@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from src.ai.models import DEFAULT_CHAT_MODEL
+from src.infrastructure.openrouter import build_openrouter_model
 
 # Bump when `INSTRUCTIONS` or the output schema changes. Old runs' scores are
 # not comparable across versions.
@@ -109,9 +110,8 @@ _KIND_HINTS: dict[JudgeKind, str] = {
 
 
 quality_judge = Agent(
-    f"openai-responses:{DEFAULT_CHAT_MODEL}",
+    build_openrouter_model(f"openai/{DEFAULT_CHAT_MODEL}"),
     output_type=QualityAssessment,
-    defer_model_check=True,
 )
 
 

@@ -68,34 +68,6 @@ SCHEDULE_CALLBACK = ToolDefinition(
     },
 )
 
-TRANSFER_TO_ASSISTANT_NAME = "transfer_to_assistant"
-TRANSFER_TO_ASSISTANT_DESCRIPTION = (
-    "Передать разговор другому специалисту вашей команды, который лучше ответит на запрос клиента. "
-    "Вызывайте этот инструмент МОЛЧА, ничего не произнося в этот момент — специалист сам поздоровается "
-    "и продолжит разговор. Никогда не говорите, что переключаете, не вызвав инструмент фактически. "
-    "В параметре `target` укажите ИМЯ специалиста ТОЧНО как в списке команды."
-)
-
-
-def build_transfer_to_assistant_tool(teammate_names: list[str]) -> dict[str, Any]:
-    return {
-        "type": "function",
-        "name": TRANSFER_TO_ASSISTANT_NAME,
-        "description": TRANSFER_TO_ASSISTANT_DESCRIPTION,
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "target": {
-                    "type": "string",
-                    "enum": teammate_names,
-                    "description": "Имя специалиста, которому передаётся разговор (точно из списка команды).",
-                }
-            },
-            "required": ["target"],
-            "additionalProperties": False,
-        },
-    }
-
 
 SEND_NOTIFICATION_EMAIL = ToolDefinition(
     name="send_notification_email",

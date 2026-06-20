@@ -2,69 +2,42 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
+import pytest
 from sqlalchemy import select
 
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
-from src.handlers.call_helpers.state import ClosingKind
+from src.handlers.call_helpers.state import HangupMode
 from src.models.call import Call as CallModel
 from src.utils.time_utils import utcnow
 
 
-async def test_tool_string_args_parsed_as_json(call_tools_executor):
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"name": "end_call", "arguments": '{"summary": "done"}', "call_id": "c1"},
+        {"name": "end_call", "arguments": "", "call_id": "c1"},
+        {"name": "end_call", "arguments": "not json", "call_id": "c1"},
+        {"name": "end_call", "arguments": {"summary": "bye"}, "call_id": "c1"},
+        {"function": {"name": "end_call"}, "arguments": None, "call_id": "c1"},
+    ],
+    ids=["string_json", "empty_string", "invalid_json", "dict_args", "name_from_function_key"],
+)
+async def test_end_call_processed_across_arg_and_name_shapes(call_tools_executor, item):
     executor, handler = call_tools_executor()
-    item = {"name": "end_call", "arguments": '{"summary": "done"}', "call_id": "c1"}
 
     await executor.handle_tool_call(item)
 
-    handler.arm_closing.assert_called_once()
+    handler.request_hangup.assert_awaited_once()
 
 
-async def test_tool_empty_string_args_default_to_empty_dict(call_tools_executor):
-    executor, handler = call_tools_executor()
-    item = {"name": "end_call", "arguments": "", "call_id": "c1"}
-
-    await executor.handle_tool_call(item)
-
-    handler.arm_closing.assert_called_once()
-
-
-async def test_tool_invalid_json_args_default_to_empty_dict(call_tools_executor):
-    executor, handler = call_tools_executor()
-    item = {"name": "end_call", "arguments": "not json", "call_id": "c1"}
-
-    await executor.handle_tool_call(item)
-
-    handler.arm_closing.assert_called_once()  # still processes
-
-
-async def test_tool_dict_args_used_directly(call_tools_executor):
-    executor, handler = call_tools_executor()
-    item = {"name": "end_call", "arguments": {"summary": "bye"}, "call_id": "c1"}
-
-    await executor.handle_tool_call(item)
-
-    handler.arm_closing.assert_called_once()
-
-
-async def test_tool_name_extracted_from_function_key(call_tools_executor):
-    executor, handler = call_tools_executor()
-    item = {"function": {"name": "end_call"}, "arguments": None, "call_id": "c1"}
-
-    await executor.handle_tool_call(item)
-
-    handler.arm_closing.assert_called_once()
-
-
-async def test_end_call_arms_hangup_closing(call_tools_executor):
+async def test_end_call_hangs_up_gracefully(call_tools_executor):
     executor, handler = call_tools_executor()
     item = {"name": "end_call", "arguments": {"summary": "Customer is happy"}, "call_id": "c1"}
 
     await executor.handle_tool_call(item)
 
-    closing = handler.arm_closing.call_args[0][1]
-    assert closing.kind == ClosingKind.HANGUP
-    handler.request_hangup.assert_not_called()  # deferred until the farewell turn completes
+    handler.request_hangup.assert_awaited_once_with(mode=HangupMode.GRACEFUL)
 
 
 async def test_end_call_without_arguments(call_tools_executor):
@@ -73,7 +46,7 @@ async def test_end_call_without_arguments(call_tools_executor):
 
     await executor.handle_tool_call(item)
 
-    handler.arm_closing.assert_called_once()
+    handler.request_hangup.assert_awaited_once()
 
 
 async def test_end_call_logs_tool_call_message(call_tools_executor):
@@ -87,16 +60,13 @@ async def test_end_call_logs_tool_call_message(call_tools_executor):
     assert message.speaker == SpeakerEnum.TOOL_CALL
 
 
-async def test_transfer_to_human_arms_transfer_closing(call_tools_executor):
+async def test_transfer_to_human_bridges_immediately(call_tools_executor):
     executor, handler = call_tools_executor(forward_phone="+7930123456")
 
     item = {"name": "transfer_to_human", "arguments": {}, "call_id": "c1"}
     await executor.handle_tool_call(item)
 
-    closing = handler.arm_closing.call_args[0][1]
-    assert closing.kind == ClosingKind.TRANSFER
-    assert closing.phone == "+7930123456"
-    handler.telephony_control.transfer_call.assert_not_called()  # bridges later via execute_transfer
+    handler.telephony_control.transfer_call.assert_awaited_once_with("CA_test", "+7930123456")
 
 
 async def test_execute_transfer_calls_telephony_control(call_tools_executor):
@@ -113,7 +83,6 @@ async def test_transfer_no_forward_number_logs_failure(call_tools_executor):
 
     await executor.handle_tool_call(item)
 
-    handler.arm_closing.assert_not_called()
     assert handler.update_call_messages.call_count >= 1
     calls = handler.update_call_messages.call_args_list
     last_msg = calls[-1][0][0]
@@ -126,8 +95,7 @@ async def test_transfer_ignores_phone_number_in_args(call_tools_executor):
 
     await executor.handle_tool_call(item)
 
-    closing = handler.arm_closing.call_args[0][1]
-    assert closing.phone == "+7930123456"
+    handler.telephony_control.transfer_call.assert_awaited_once_with("CA_test", "+7930123456")
 
 
 async def test_custom_tool_not_configured(call_tools_executor):

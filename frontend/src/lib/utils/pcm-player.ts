@@ -9,6 +9,7 @@ export class PCMPlayer {
 	private gainNode: GainNode | null = null;
 	private readonly sampleRate: number;
 	private nextStartTime = 0;
+	private sources: AudioBufferSourceNode[] = [];
 
 	constructor(options: PCMPlayerOptions) {
 		this.sampleRate = options.sampleRate;
@@ -59,9 +60,26 @@ export class PCMPlayer {
 			}
 			source.start(this.nextStartTime);
 			this.nextStartTime += audioBuffer.duration;
+			this.sources.push(source);
+			source.onended = () => {
+				this.sources = this.sources.filter((s) => s !== source);
+			};
 		} catch (error) {
 			console.error('PCMPlayer: failed to play audio chunk:', error);
 		}
+	}
+
+	// Barge-in: halt playback immediately and drop any audio still scheduled ahead.
+	stop(): void {
+		for (const source of this.sources) {
+			try {
+				source.stop();
+			} catch {
+				// already stopped or ended — nothing to do
+			}
+		}
+		this.sources = [];
+		this.nextStartTime = 0;
 	}
 
 	set volume(value: number) {
@@ -75,6 +93,7 @@ export class PCMPlayer {
 	}
 
 	destroy(): void {
+		this.sources = [];
 		this.nextStartTime = 0;
 		if (this.audioContext) {
 			this.audioContext.close();
