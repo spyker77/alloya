@@ -85,13 +85,13 @@ async def test_invited_user_does_not_get_own_trial_subscription(db_session, crea
     "usage_seconds,included_minutes,expected_allowed,reason_substr",
     [
         # Fresh trial, no prior usage.
-        (0, 50, True, ""),
+        (0, 60, True, ""),
         # Just under the cap — still allowed.
-        (2999, 50, True, ""),
+        (3599, 60, True, ""),
         # Exactly at the cap — blocked.
-        (3000, 50, False, "trial"),
+        (3600, 60, False, "trial"),
         # Well over — blocked.
-        (3600, 50, False, "trial"),
+        (4200, 60, False, "trial"),
         # included_minutes = 0 means trial is disabled at the plan level.
         (0, 0, False, "trial"),
     ],
@@ -261,19 +261,19 @@ async def test_get_trial_summary_returns_usage_payload(test_user):
     summary = await get_trial_summary(test_user.workspace_id)
     assert summary is not None
     assert summary["plan_name"] == "Trial"
-    assert summary["included_minutes"] == 50
+    assert summary["included_minutes"] == 60
     assert summary["used_minutes"] == 0
-    assert summary["remaining_minutes"] == 50
+    assert summary["remaining_minutes"] == 60
     assert summary["at_cap"] is False
 
 
 async def test_get_trial_summary_rounds_used_minutes_up(test_user, create_call):
-    # 1 second of usage → should read as "1 minute used" / "49 remaining".
+    # 1 second of usage → should read as "1 minute used" / "59 remaining".
     await create_call(duration=1)
     summary = await get_trial_summary(test_user.workspace_id)
     assert summary is not None
     assert summary["used_minutes"] == 1
-    assert summary["remaining_minutes"] == 49
+    assert summary["remaining_minutes"] == 59
     assert summary["at_cap"] is False
 
 

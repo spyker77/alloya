@@ -48,9 +48,9 @@ export function createMockUser(overrides: Partial<UserResponse> = {}): UserRespo
 export function createMockTrialSummary(overrides: Partial<TrialSummaryResponse> = {}): TrialSummaryResponse {
 	return {
 		plan_name: 'Trial',
-		included_minutes: 50,
+		included_minutes: 60,
 		used_minutes: 5,
-		remaining_minutes: 45,
+		remaining_minutes: 55,
 		at_cap: false,
 		...overrides
 	};

@@ -215,7 +215,7 @@ async def test_call_billing_trial_no_usage_is_free(test_user):
 
 
 async def test_call_billing_trial_overage_is_zero_kopecks(create_call, test_user):
-    # Consume ~45 minutes of the 50-minute trial cap.
+    # Consume ~45 minutes of the 60-minute trial cap.
     await create_call(duration=2700)
     cost = await calculate_call_billing(test_user.workspace_id, 600)
     assert cost == 0
