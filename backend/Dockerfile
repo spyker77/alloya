@@ -13,7 +13,7 @@ RUN uv export --frozen --all-groups --format requirements-txt | \
     uv pip install --system --no-cache --only-binary=:all: -r - && \
     rm -rf /root/.cache/uv
 
-FROM mwader/static-ffmpeg:8.1 AS ffmpeg
+FROM mwader/static-ffmpeg:8.1.2 AS ffmpeg
 
 FROM python:3.14-slim AS runner
 
