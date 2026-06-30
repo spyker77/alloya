@@ -17,7 +17,7 @@ DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 @pytest.mark.parametrize("fmt", ["realtime", "responses"])
 async def test_build_tools_excludes_control_flow_tools(tool_dispatcher, fmt):
     # The control plane owns end/escalate — the realtime model is never offered these.
-    tools = await tool_dispatcher.build_tools(fmt, include_twilio_tools=True)
+    tools = await tool_dispatcher.build_tools(fmt, include_followup_tools=True)
     tool_names = [t.get("name") for t in tools]
     assert END_CALL.name not in tool_names
     assert TRANSFER_TO_HUMAN.name not in tool_names
@@ -31,7 +31,7 @@ async def test_build_tools_flat_function_shape(assistant_config_factory, fmt):
     with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
         mock_get.return_value = MagicMock()
         d = ToolDispatcher(ctx=ctx)
-    tools = await d.build_tools(fmt, include_twilio_tools=True)
+    tools = await d.build_tools(fmt, include_followup_tools=True)
     cb = next(t for t in tools if t.get("name") == SCHEDULE_CALLBACK.name)
     assert cb["type"] == "function"
     assert "description" in cb
@@ -39,14 +39,14 @@ async def test_build_tools_flat_function_shape(assistant_config_factory, fmt):
 
 
 @pytest.mark.parametrize(
-    "include_twilio,expected_present",
+    "include_followup,expected_present",
     [
         (False, False),
         (True, True),
     ],
     ids=["excluded_by_default", "included_when_requested"],
 )
-async def test_build_tools_twilio_tools(assistant_config_factory, include_twilio, expected_present):
+async def test_build_tools_followup_tools(assistant_config_factory, include_followup, expected_present):
     config = assistant_config_factory(
         enabled_builtin_tools=[
             BuiltinToolEnum.TRANSFER,
@@ -58,7 +58,7 @@ async def test_build_tools_twilio_tools(assistant_config_factory, include_twilio
     with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
         mock_get.return_value = MagicMock()
         d = ToolDispatcher(ctx=ctx)
-    tools = await d.build_tools("realtime", include_twilio_tools=include_twilio)
+    tools = await d.build_tools("realtime", include_followup_tools=include_followup)
     tool_names = [t.get("name") for t in tools]
     for tool_def in (SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
         assert (tool_def.name in tool_names) is expected_present

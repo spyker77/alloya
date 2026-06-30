@@ -12,7 +12,7 @@
 		"preview": "vite preview",
 		"test:watch": "vitest",
 		"test:coverage": "vitest run --coverage",
-		"lint": "eslint . && node scripts/detect-orphan-messages.mjs --count && node scripts/detect-missing-translations.mjs --count",
+		"lint": "eslint . && node scripts/detect-orphan-messages.mjs --count && node scripts/detect-missing-translations.mjs --count && node scripts/detect-cyrillic-literals.mjs --count",
 		"lint:fix": "eslint . --fix",
 		"format:check": "prettier --check .",
 		"check": "npm run generate:api && svelte-check --tsconfig ./tsconfig.json",
@@ -21,6 +21,7 @@
 		"bundle:budget": "node scripts/check-bundle-budget.mjs",
 		"detect-orphan-messages": "node scripts/detect-orphan-messages.mjs",
 		"detect-missing-translations": "node scripts/detect-missing-translations.mjs",
+		"detect-cyrillic-literals": "node scripts/detect-cyrillic-literals.mjs",
 		"capture-marketing": "node scripts/capture-marketing.mjs",
 		"detect-duplicates": "jscpd src --min-lines 10 --min-tokens 50 --reporters console"
 	},

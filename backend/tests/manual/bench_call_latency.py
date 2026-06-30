@@ -9,7 +9,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-from _helper import (
+
+from src.ai.models import DEFAULT_REALTIME_MODEL
+
+from ._helper import (
     DEFAULT_DB_URL,
     assign_phone_to_assistant,
     check_server,
@@ -22,8 +25,6 @@ from _helper import (
     upload_knowledge_document,
     wait_for_processing,
 )
-
-from src.ai.models import DEFAULT_REALTIME_MODEL
 
 API_BASE_URL = "http://localhost:8000"
 ASSISTANT_NAME_PREFIX = "Latency Bench"
@@ -410,23 +411,23 @@ def print_methodology():
     print(_hline("-"))
     print(_row(""))
     print(_row("What is measured (server-side, monotonic clock):"))
-    print(_row("  • pipeline_ms:  last Twilio media frame → first AI audio sent back to Twilio"))
-    print(_row("  • frame_gap:    last media frame → OpenAI speech_stopped event (20ms frame granularity)"))
+    print(_row("  • pipeline_ms:  last LiveKit media frame → first AI audio sent back to LiveKit"))
+    print(_row("  • frame_gap:    last media frame → Yandex speech_stopped event (20ms frame granularity)"))
     print(_row("  • inference_ms: speech_stopped → first response audio delta (LLM + TTS)"))
     print(_row(""))
     print(_row("What is NOT measured (estimated):"))
     print(_row(f"  • Network overhead: ~{NETWORK_OVERHEAD_RANGE[0]}–{NETWORK_OVERHEAD_RANGE[1]}ms"))
-    print(_row("    (Twilio inbound + outbound + carrier + audio buffer + jitter)"))
+    print(_row("    (Exolve carrier + LiveKit media edge + audio buffer + jitter)"))
     print(_row("  • User-perceived latency ≈ pipeline_ms + network overhead"))
     print(_row(""))
     print(_row("Environment:"))
-    print(_row("  • AI-to-AI loopback calls via Twilio (not human callers)"))
-    print(_row("  • Backend and Twilio in same region"))
+    print(_row("  • AI-to-AI loopback calls via LiveKit + Exolve (not human callers)"))
+    print(_row("  • Backend and the LiveKit media edge in the same region"))
     print(_row("  • Frame Gap reflects 20ms PCM frame timing, not true VAD processing time"))
     print(_row(""))
     print(_row("Caveats:"))
     print(_row("  • Turn 0 (cold start) typically has higher latency — reported separately"))
-    print(_row("  • Network jitter, Twilio load, and OpenAI capacity affect results"))
+    print(_row("  • Network jitter, Exolve/LiveKit load, and Yandex capacity affect results"))
     print(_row("  • AI callers may not perfectly replicate human speech patterns"))
     print(_row("  • Tool timings include DB connection pool overhead"))
     print(_row(""))

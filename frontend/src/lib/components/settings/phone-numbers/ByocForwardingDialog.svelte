@@ -19,6 +19,7 @@
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
+	import { SearchSelect } from '$lib/components/ui/search-select';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { ArrowRight, PhoneForwarded } from 'lucide-svelte';
 	import { minorToMajor, validateE164 } from './helpers';
@@ -28,14 +29,12 @@
 		assistants: Assistant[];
 		onAttached: (phone: PhoneNumber) => void;
 		onClose: () => void;
+		embedded?: boolean;
 	}
 
-	let { open, assistants, onAttached, onClose }: Props = $props();
+	let { open, assistants, onAttached, onClose, embedded = false }: Props = $props();
 
 	const COUNTRY = 'RU';
-	// Mobile receivers are the cheapest category — preferred for the
-	// forwarding-receiver use case where only inbound matters.
-	const PREFERRED_CATEGORY = 'RU MOBILE';
 
 	let categories = $state<RentalCategorySchema[]>([]);
 	let regions = $state<RentalRegionSchema[]>([]);
@@ -93,10 +92,13 @@
 				throwOnError: true
 			});
 			categories = response.categories;
-			// Prefer mobile (cheapest); fall back to first available.
-			const preferred = categories.find((c) => c.name === PREFERRED_CATEGORY) ?? categories[0];
-			if (preferred && !categoryName) {
-				categoryName = preferred.name;
+			const cheapest = categories.length
+				? categories.reduce((a, b) =>
+						b.monthly_fee_minor + b.setup_fee_minor < a.monthly_fee_minor + a.setup_fee_minor ? b : a
+					)
+				: null;
+			if (cheapest && !categoryName) {
+				categoryName = cheapest.name;
 			}
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_loadingdata()));
@@ -114,9 +116,9 @@
 				query: { country_code: COUNTRY, category_name: category },
 				throwOnError: true
 			});
-			regions = response;
+			regions = [...response].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 			if (regions.length > 0) {
-				regionId = regions[0].region_id;
+				regionId = (regions.find((r) => r.name === 'Москва') ?? regions[0]).region_id;
 			}
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_loadingdata()));
@@ -158,13 +160,7 @@
 	}
 </script>
 
-<Dialog
-	{open}
-	title={m.settings_phonefwd_title()}
-	onOpenChange={(v) => {
-		if (!v) handleClose();
-	}}
->
+{#snippet body()}
 	<form onsubmit={handleSubmit} class="space-y-6">
 		<div class="bg-muted/40 flex items-start gap-3 rounded-lg p-3">
 			<PhoneForwarded class="text-primary mt-0.5 h-5 w-5 shrink-0" strokeWidth={1.75} />
@@ -204,29 +200,19 @@
 					{m.common_retry()}
 				</Button>
 			</div>
-		{:else if categories.length > 1}
-			<div class="space-y-2">
-				<Label for="fwdCategory">{m.settings_phonefwd_receiver_category()}</Label>
-				<Select
-					id="fwdCategory"
-					bind:value={categoryName}
-					disabled={isSubmitting}
-					placeholder={m.settings_phonerental_category_placeholder()}
-					options={categories.map((c) => ({ value: c.name, label: c.title }))}
-				/>
-				<p class="text-muted-foreground text-xs">{m.settings_phonefwd_receiver_category_hint()}</p>
-			</div>
 		{/if}
 
 		<div class="space-y-2">
 			<Label for="fwdRegion">{m.settings_phonefwd_receiver_region()}</Label>
-			<Select
+			<SearchSelect
 				id="fwdRegion"
 				bind:value={regionId}
 				disabled={isSubmitting || isLoadingRegions || regions.length === 0}
 				placeholder={isLoadingRegions
 					? m.settings_phonerental_loading_regions()
 					: m.settings_phonerental_region_placeholder()}
+				searchPlaceholder={m.settings_phonerental_region_search()}
+				emptyText={m.settings_phonerental_region_empty()}
 				options={regions.map((r) => ({ value: r.region_id, label: r.name }))}
 			/>
 		</div>
@@ -276,9 +262,11 @@
 		{/if}
 
 		<div class="flex justify-end gap-2 border-t pt-4">
-			<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
-				{m.common_cancel()}
-			</Button>
+			{#if !embedded}
+				<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
+					{m.common_cancel()}
+				</Button>
+			{/if}
 			{#if isLoadingCatalog || categories.length > 0}
 				<Button type="submit" disabled={!canSubmit || isSubmitting || isLoadingCatalog}>
 					{#if isSubmitting}
@@ -294,4 +282,18 @@
 			{/if}
 		</div>
 	</form>
-</Dialog>
+{/snippet}
+
+{#if embedded}
+	{@render body()}
+{:else}
+	<Dialog
+		{open}
+		title={m.settings_phonefwd_title()}
+		onOpenChange={(v) => {
+			if (!v) handleClose();
+		}}
+	>
+		{@render body()}
+	</Dialog>
+{/if}

@@ -18,7 +18,8 @@
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { SwitchRow } from '$lib/components/ui/switch-row';
-	import { ChevronDown, Phone, ShieldCheck } from 'lucide-svelte';
+	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
+	import { Cable, ShieldCheck } from 'lucide-svelte';
 	import { canSubmitByocForm, validateE164, validateSipUri } from './helpers';
 
 	interface Props {
@@ -26,9 +27,10 @@
 		assistants: Assistant[];
 		onAttached: (phone: PhoneNumber) => void;
 		onClose: () => void;
+		embedded?: boolean;
 	}
 
-	let { open, assistants, onAttached, onClose }: Props = $props();
+	let { open, assistants, onAttached, onClose, embedded = false }: Props = $props();
 
 	let phoneNumber = $state('');
 	let friendlyName = $state('');
@@ -124,19 +126,10 @@
 	}
 </script>
 
-<Dialog
-	{open}
-	title={m.settings_phonebyoc_title()}
-	onOpenChange={(v) => {
-		if (!v) handleClose();
-	}}
->
+{#snippet body()}
 	<form onsubmit={handleSubmit} class="space-y-6">
-		<!-- Concise framing. Russian SMBs care that this preserves their
-			 marketed number — the intro spells that out so the customer
-			 doesn't have to guess what BYOC means. -->
 		<div class="bg-muted/40 flex items-start gap-3 rounded-lg p-3">
-			<Phone class="text-primary mt-0.5 h-5 w-5 shrink-0" strokeWidth={1.75} />
+			<Cable class="text-primary mt-0.5 h-5 w-5 shrink-0" strokeWidth={1.75} />
 			<p class="text-muted-foreground text-sm">{m.settings_phonebyoc_intro()}</p>
 		</div>
 
@@ -290,15 +283,12 @@
 
 		<!-- Advanced (collapsed by default) -->
 		<div class="border-t pt-5">
-			<button
-				type="button"
-				class="text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-xs font-semibold tracking-wide uppercase transition-colors"
+			<DisclosureButton
+				label={m.settings_phonebyoc_advanced()}
+				expanded={showAdvanced}
 				onclick={() => (showAdvanced = !showAdvanced)}
-				aria-expanded={showAdvanced}
-			>
-				<span>{m.settings_phonebyoc_advanced()}</span>
-				<ChevronDown class="h-4 w-4 transition-transform {showAdvanced ? 'rotate-180' : ''}" strokeWidth={1.75} />
-			</button>
+				disabled={isSubmitting}
+			/>
 
 			{#if showAdvanced}
 				<div class="mt-4 space-y-4">
@@ -323,9 +313,11 @@
 
 		<!-- Footer -->
 		<div class="flex justify-end gap-2 border-t pt-4">
-			<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
-				{m.common_cancel()}
-			</Button>
+			{#if !embedded}
+				<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
+					{m.common_cancel()}
+				</Button>
+			{/if}
 			<Button type="submit" disabled={!canSubmit || isSubmitting}>
 				{#if isSubmitting}
 					<Spinner size="sm" class="mr-2" />
@@ -336,4 +328,18 @@
 			</Button>
 		</div>
 	</form>
-</Dialog>
+{/snippet}
+
+{#if embedded}
+	{@render body()}
+{:else}
+	<Dialog
+		{open}
+		title={m.settings_phonebyoc_title()}
+		onOpenChange={(v) => {
+			if (!v) handleClose();
+		}}
+	>
+		{@render body()}
+	</Dialog>
+{/if}

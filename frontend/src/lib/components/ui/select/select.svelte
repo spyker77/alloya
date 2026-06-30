@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Select } from 'bits-ui';
 	import { cn } from '$lib/utils';
+	import { inputVariants } from '$lib/components/ui/control-variants';
 	import { Check, ChevronDown } from 'lucide-svelte';
 
 	interface SelectOption {
@@ -17,6 +18,8 @@
 		id?: string;
 		name?: string;
 		required?: boolean;
+		invalid?: boolean;
+		'aria-describedby'?: string;
 		class?: string;
 		onchange?: (value: string) => void;
 	}
@@ -29,6 +32,8 @@
 		id,
 		name,
 		required = false,
+		invalid = false,
+		'aria-describedby': ariaDescribedby,
 		class: className,
 		onchange
 	}: Props = $props();
@@ -44,10 +49,9 @@
 <Select.Root type="single" {value} onValueChange={handleValueChange} {disabled} {name} {required}>
 	<Select.Trigger
 		{id}
-		class={cn(
-			'border-input bg-background text-foreground ring-offset-background focus-visible:ring-ring flex h-11 w-full cursor-pointer items-center justify-between rounded-md border px-3 py-2.5 text-base focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
-			className
-		)}
+		aria-invalid={invalid || undefined}
+		aria-describedby={ariaDescribedby}
+		class={cn(inputVariants({ invalid }), 'text-foreground cursor-pointer items-center justify-between', className)}
 	>
 		<span class={cn('truncate', !selectedLabel && 'text-muted-foreground')}>
 			{selectedLabel || placeholder}
@@ -56,7 +60,7 @@
 	</Select.Trigger>
 
 	<Select.Content
-		class="glass text-popover-foreground border-border z-50 max-h-60 w-[var(--bits-floating-anchor-width)] min-w-[8rem] overflow-auto rounded-md border p-1 shadow-md"
+		class="glass text-popover-foreground border-border z-50 max-h-60 w-[var(--bits-floating-anchor-width)] min-w-[8rem] overflow-auto rounded-lg border p-1 shadow-soft-lg"
 		sideOffset={4}
 	>
 		{#each options as option (option.value)}

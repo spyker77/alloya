@@ -2,7 +2,8 @@ import argparse
 import sys
 
 import httpx
-from _helper import (
+
+from ._helper import (
     assign_phone_to_assistant,
     check_server,
     default_message_printer,

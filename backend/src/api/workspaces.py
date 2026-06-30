@@ -289,7 +289,7 @@ async def request_invoice(
     payment_service: PaymentSvc,
     data: RequestInvoiceRequest | None = None,
 ) -> LegalEntityProfileResponse:
-    """Выставляет счёт по безналу. Автоматически через T-API при наличии `plan_id` и настроенных учётных данных, иначе вручную (меняет статус, уведомляет менеджера)."""
+    """Выставляет счёт на оплату по безналу. При указанном `plan_id` счёт формируется автоматически, иначе заявка уходит менеджеру. Требует заполненных реквизитов юр. лица (иначе 400)."""
     body = data or RequestInvoiceRequest()
     if wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER) and (plan_id := body.plan_id) is not None:
         try:
@@ -338,7 +338,7 @@ async def request_sbp_payment(
     ws: WorkspaceOwner,
     payment_service: PaymentSvc,
 ) -> SbpPaymentResponse:
-    """Возвращает СБП B2B deeplink/QR для мгновенной оплаты подписки. 503 если учётные данные банка не настроены."""
+    """Возвращает ссылку и QR-код СБП для мгновенной оплаты подписки. 503, если оплата через СБП временно недоступна."""
     if not wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

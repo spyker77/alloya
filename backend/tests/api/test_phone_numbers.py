@@ -238,3 +238,31 @@ async def test_list_phone_numbers_unauthenticated(test_client):
     response = await test_client.get("/phone-numbers")
 
     assert response.status_code == 401
+
+
+async def test_register_external_number_creates_active_number(test_client, auth_headers, test_assistant):
+    response = await test_client.post(
+        "/phone-numbers/byoc/external",
+        headers=auth_headers,
+        json={"phone_number": "+74951234567", "assistant_id": str(test_assistant.id), "friendly_name": "Exolve test"},
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["provider"] == "livekit"
+    assert data["status"] == "active"
+    assert data["assistant_id"] == str(test_assistant.id)
+
+
+async def test_register_external_number_rejects_duplicate(
+    test_client,
+    auth_headers,
+    test_assistant,
+    create_phone_number,
+):
+    existing = await create_phone_number(assistant_id=test_assistant.id)
+    response = await test_client.post(
+        "/phone-numbers/byoc/external",
+        headers=auth_headers,
+        json={"phone_number": existing.phone_number, "assistant_id": str(test_assistant.id)},
+    )
+    assert response.status_code == 409

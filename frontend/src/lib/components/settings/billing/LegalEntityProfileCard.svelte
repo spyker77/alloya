@@ -22,7 +22,7 @@
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
-	import { Label } from '$lib/components/ui/label';
+	import { Field } from '$lib/components/ui/field';
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Textarea } from '$lib/components/ui/textarea';
@@ -89,6 +89,16 @@
 	);
 
 	const legalFormOptions = $derived(countryLegalForms.map((form) => ({ value: form, label: legalFormLabel(form) })));
+
+	const taxIdHint = $derived(
+		isLookingUpInn
+			? m.settings_legal_inn_lookup_in_progress()
+			: isRuProfile
+				? isIndividualEntrepreneur
+					? m.settings_legal_inn_hint_ip()
+					: m.settings_legal_inn_hint_yul()
+				: ''
+	);
 
 	$effect(() => {
 		if (isOwner && !hasLoadedLegalProfile && !isLoadingLegalProfile) {
@@ -272,185 +282,166 @@
 				</div>
 			{:else}
 				<div class="grid gap-4 md:grid-cols-2">
-					<div class="space-y-2 md:col-span-2">
-						<Label for="legalForm">{m.settings_legal_form()}</Label>
-						<Select
-							id="legalForm"
-							bind:value={legalForm}
-							onchange={() => {
-								clearFieldError('legal_form');
-								clearFieldError('tax_id');
-								clearFieldError('kpp');
-								clearFieldError('ogrn');
-							}}
-							options={legalFormOptions}
-							placeholder={m.settings_legal_form()}
-							required
-							disabled={isSavingLegalProfile}
-						/>
-						{#if legalFieldErrors.legal_form}
-							<p class="text-destructive text-xs">{legalFieldErrors.legal_form}</p>
-						{/if}
-					</div>
+					<Field class="md:col-span-2" label={m.settings_legal_form()} required error={legalFieldErrors.legal_form}>
+						{#snippet control(props)}
+							<Select
+								{...props}
+								bind:value={legalForm}
+								onchange={() => {
+									clearFieldError('legal_form');
+									clearFieldError('tax_id');
+									clearFieldError('kpp');
+									clearFieldError('ogrn');
+								}}
+								options={legalFormOptions}
+								placeholder={m.settings_legal_form()}
+								disabled={isSavingLegalProfile}
+							/>
+						{/snippet}
+					</Field>
 
-					<div class="space-y-2 md:col-span-2">
-						<Label for="entityName">{m.settings_legal_entity_name()}</Label>
-						<Input
-							id="entityName"
-							type="text"
-							placeholder={m.settings_legal_entity_name_placeholder()}
-							bind:value={entityName}
-							oninput={() => clearFieldError('entity_name')}
-							required
-							maxlength={500}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.entity_name ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.entity_name}
-							<p class="text-destructive text-xs">{legalFieldErrors.entity_name}</p>
-						{/if}
-					</div>
-
-					<div class={cn('space-y-2', (isIndividualEntrepreneur || !isRuProfile) && 'md:col-span-2')}>
-						<Label for="tax-id">{taxIdLabel}</Label>
-						<Input
-							id="tax-id"
-							type="text"
-							inputmode="numeric"
-							placeholder={taxIdPlaceholder}
-							bind:value={taxId}
-							oninput={() => clearFieldError('tax_id')}
-							onblur={() => isRuProfile && void autofillFromInn()}
-							required
-							maxlength={20}
-							disabled={isSavingLegalProfile || isLookingUpInn}
-							aria-invalid={legalFieldErrors.tax_id ? 'true' : undefined}
-						/>
-						<p class="text-muted-foreground text-xs">
-							{#if isLookingUpInn}
-								{m.settings_legal_inn_lookup_in_progress()}
-							{:else if isRuProfile}
-								{isIndividualEntrepreneur ? m.settings_legal_inn_hint_ip() : m.settings_legal_inn_hint_yul()}
-							{/if}
-						</p>
-						{#if legalFieldErrors.tax_id}
-							<p class="text-destructive text-xs">
-								{legalFieldErrors.tax_id}
-							</p>
-						{/if}
-					</div>
-
-					{#if isRuProfile && !isIndividualEntrepreneur}
-						<div class="space-y-2">
-							<Label for="kpp">{m.settings_legal_kpp()}</Label>
+					<Field
+						class="md:col-span-2"
+						label={m.settings_legal_entity_name()}
+						required
+						error={legalFieldErrors.entity_name}
+					>
+						{#snippet control(props)}
 							<Input
-								id="kpp"
+								{...props}
+								type="text"
+								placeholder={m.settings_legal_entity_name_placeholder()}
+								bind:value={entityName}
+								oninput={() => clearFieldError('entity_name')}
+								maxlength={500}
+								disabled={isSavingLegalProfile}
+							/>
+						{/snippet}
+					</Field>
+
+					<Field
+						class={cn((isIndividualEntrepreneur || !isRuProfile) && 'md:col-span-2')}
+						label={taxIdLabel}
+						required
+						error={legalFieldErrors.tax_id}
+						hint={taxIdHint}
+					>
+						{#snippet control(props)}
+							<Input
+								{...props}
 								type="text"
 								inputmode="numeric"
-								placeholder="770101001"
-								bind:value={kpp}
-								oninput={() => clearFieldError('kpp')}
-								required
-								maxlength={9}
-								disabled={isSavingLegalProfile}
-								aria-invalid={legalFieldErrors.kpp ? 'true' : undefined}
+								placeholder={taxIdPlaceholder}
+								bind:value={taxId}
+								oninput={() => clearFieldError('tax_id')}
+								onblur={() => isRuProfile && void autofillFromInn()}
+								maxlength={20}
+								disabled={isSavingLegalProfile || isLookingUpInn}
 							/>
-							<p class="text-muted-foreground text-xs">{m.settings_legal_kpp_hint()}</p>
-							{#if legalFieldErrors.kpp}
-								<p class="text-destructive text-xs">{legalFieldErrors.kpp}</p>
-							{/if}
-						</div>
+						{/snippet}
+					</Field>
+
+					{#if isRuProfile && !isIndividualEntrepreneur}
+						<Field
+							label={m.settings_legal_kpp()}
+							required
+							error={legalFieldErrors.kpp}
+							hint={m.settings_legal_kpp_hint()}
+						>
+							{#snippet control(props)}
+								<Input
+									{...props}
+									type="text"
+									inputmode="numeric"
+									placeholder="770101001"
+									bind:value={kpp}
+									oninput={() => clearFieldError('kpp')}
+									maxlength={9}
+									disabled={isSavingLegalProfile}
+								/>
+							{/snippet}
+						</Field>
 					{/if}
 
 					{#if isRuProfile}
-						<div class="space-y-2 md:col-span-2">
-							<Label for="ogrn">{m.settings_legal_ogrn()}</Label>
-							<Input
-								id="ogrn"
-								type="text"
-								inputmode="numeric"
-								placeholder={isIndividualEntrepreneur ? '123456789012345' : '1234567890123'}
-								bind:value={ogrn}
-								oninput={() => clearFieldError('ogrn')}
-								maxlength={15}
-								disabled={isSavingLegalProfile}
-								aria-invalid={legalFieldErrors.ogrn ? 'true' : undefined}
-							/>
-							<p class="text-muted-foreground text-xs">
-								{isIndividualEntrepreneur ? m.settings_legal_ogrn_hint_ip() : m.settings_legal_ogrn_hint_yul()}
-							</p>
-							{#if legalFieldErrors.ogrn}
-								<p class="text-destructive text-xs">{legalFieldErrors.ogrn}</p>
-							{/if}
-						</div>
+						<Field
+							class="md:col-span-2"
+							label={m.settings_legal_ogrn()}
+							error={legalFieldErrors.ogrn}
+							hint={isIndividualEntrepreneur ? m.settings_legal_ogrn_hint_ip() : m.settings_legal_ogrn_hint_yul()}
+						>
+							{#snippet control(props)}
+								<Input
+									{...props}
+									type="text"
+									inputmode="numeric"
+									placeholder={isIndividualEntrepreneur ? '123456789012345' : '1234567890123'}
+									bind:value={ogrn}
+									oninput={() => clearFieldError('ogrn')}
+									maxlength={15}
+									disabled={isSavingLegalProfile}
+								/>
+							{/snippet}
+						</Field>
 					{/if}
 
-					<div class="space-y-2 md:col-span-2">
-						<Label for="legalAddress">{m.settings_legal_address()}</Label>
-						<Textarea
-							id="legalAddress"
-							placeholder={m.settings_legal_address_placeholder()}
-							bind:value={legalAddress}
-							oninput={() => clearFieldError('legal_address')}
-							required
-							rows={2}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.legal_address ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.legal_address}
-							<p class="text-destructive text-xs">{legalFieldErrors.legal_address}</p>
-						{/if}
-					</div>
+					<Field
+						class="md:col-span-2"
+						label={m.settings_legal_address()}
+						required
+						error={legalFieldErrors.legal_address}
+					>
+						{#snippet control(props)}
+							<Textarea
+								{...props}
+								placeholder={m.settings_legal_address_placeholder()}
+								bind:value={legalAddress}
+								oninput={() => clearFieldError('legal_address')}
+								rows={2}
+								disabled={isSavingLegalProfile}
+							/>
+						{/snippet}
+					</Field>
 
-					<div class="space-y-2">
-						<Label for="billingContactEmail">{m.settings_legal_contact_email()}</Label>
-						<EmailInput
-							id="billingContactEmail"
-							autocomplete="email"
-							placeholder={m.settings_legal_contact_email_placeholder()}
-							bind:value={billingContactEmail}
-							oninput={() => clearFieldError('contact_email')}
-							required
-							maxlength={255}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.contact_email ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.contact_email}
-							<p class="text-destructive text-xs">{legalFieldErrors.contact_email}</p>
-						{/if}
-					</div>
+					<Field label={m.settings_legal_contact_email()} required error={legalFieldErrors.contact_email}>
+						{#snippet control(props)}
+							<EmailInput
+								{...props}
+								autocomplete="email"
+								placeholder={m.settings_legal_contact_email_placeholder()}
+								bind:value={billingContactEmail}
+								oninput={() => clearFieldError('contact_email')}
+								maxlength={255}
+								disabled={isSavingLegalProfile}
+							/>
+						{/snippet}
+					</Field>
 
-					<div class="space-y-2">
-						<Label for="contactPhone">{m.settings_legal_contact_phone()}</Label>
-						<PhoneInput
-							id="contactPhone"
-							placeholder={m.common_phone_placeholder()}
-							bind:value={contactPhone}
-							oninput={() => clearFieldError('contact_phone')}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.contact_phone ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.contact_phone}
-							<p class="text-destructive text-xs">{legalFieldErrors.contact_phone}</p>
-						{/if}
-					</div>
+					<Field label={m.settings_legal_contact_phone()} error={legalFieldErrors.contact_phone}>
+						{#snippet control(props)}
+							<PhoneInput
+								{...props}
+								placeholder={m.common_phone_placeholder()}
+								bind:value={contactPhone}
+								oninput={() => clearFieldError('contact_phone')}
+								disabled={isSavingLegalProfile}
+							/>
+						{/snippet}
+					</Field>
 
-					<div class="space-y-2 md:col-span-2">
-						<Label for="contactName">{m.settings_legal_contact_name()}</Label>
-						<Input
-							id="contactName"
-							type="text"
-							placeholder={m.settings_legal_contact_name_placeholder()}
-							bind:value={contactName}
-							oninput={() => clearFieldError('contact_name')}
-							maxlength={255}
-							disabled={isSavingLegalProfile}
-							aria-invalid={legalFieldErrors.contact_name ? 'true' : undefined}
-						/>
-						{#if legalFieldErrors.contact_name}
-							<p class="text-destructive text-xs">{legalFieldErrors.contact_name}</p>
-						{/if}
-					</div>
+					<Field class="md:col-span-2" label={m.settings_legal_contact_name()} error={legalFieldErrors.contact_name}>
+						{#snippet control(props)}
+							<Input
+								{...props}
+								type="text"
+								placeholder={m.settings_legal_contact_name_placeholder()}
+								bind:value={contactName}
+								oninput={() => clearFieldError('contact_name')}
+								maxlength={255}
+								disabled={isSavingLegalProfile}
+							/>
+						{/snippet}
+					</Field>
 				</div>
 			{/if}
 		</CardContent>
@@ -482,10 +473,7 @@
 				</CardContent>
 			{/if}
 			<CardFooter>
-				<Button type="submit" disabled={isSavingLegalProfile}>
-					{#if isSavingLegalProfile}
-						<Spinner size="sm" class="mr-2" />
-					{/if}
+				<Button type="submit" loading={isSavingLegalProfile}>
 					{m.common_save()}
 				</Button>
 			</CardFooter>

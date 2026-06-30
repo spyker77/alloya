@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from src.config import CONFIG
 from src.enums.billing import (
     BillingIntervalEnum,
+    CostCategoryEnum,
     LegalEntityProfileStatusEnum,
     PaymentChannelEnum,
     PaymentProviderEnum,
@@ -23,6 +24,7 @@ from src.infrastructure.payments.base import WIRE_PROVIDERS, WebhookEvent, Webho
 from src.infrastructure.payments.factory import create_payment_provider
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentMethod, Subscription
+from src.models.cost_event import CostEvent
 from src.models.workspace import Workspace
 from src.schemas.billing import ChangePlanResponse, CheckoutResponse, InvoiceResponse, SubscriptionResponse
 from src.schemas.workspace import LegalEntityProfileResponse
@@ -47,7 +49,12 @@ class PaymentService:
         # Tests inject alternate crypto for key-rotation drills.
         self.crypto = crypto if crypto is not None else get_default_crypto()
 
-    async def record_refund(self, provider_transaction_id: str, refunded_amount: int) -> Payment | None:
+    async def record_refund(
+        self,
+        provider_transaction_id: str,
+        refunded_amount: int,
+        refund_id: str | None = None,
+    ) -> Payment | None:
         if refunded_amount <= 0:
             raise ValueError("refunded_amount_must_be_positive")
         payment = (
@@ -57,8 +64,34 @@ class PaymentService:
         ).scalar_one_or_none()
         if payment is None:
             return None
-        payment.refunded_amount = min(payment.amount, payment.refunded_amount + refunded_amount)
+        if refund_id is not None:
+            processed = list((payment.provider_data or {}).get("processed_refund_ids", []))
+            if refund_id in processed:
+                return payment
+            payment.provider_data = {**(payment.provider_data or {}), "processed_refund_ids": [*processed, refund_id]}
+        new_total = min(payment.amount, payment.refunded_amount + refunded_amount)
+        newly_refunded = new_total - payment.refunded_amount  # 0 once the cap is hit → replay-safe
+        payment.refunded_amount = new_total
         payment.refunded_at = utcnow()
+        if newly_refunded > 0 and payment.plan_id is None:
+            subscription = (
+                await self.db.execute(
+                    select(Subscription).where(Subscription.workspace_id == payment.workspace_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if subscription is not None and subscription.credit_balance > 0:
+                clawed = min(subscription.credit_balance, newly_refunded)
+                subscription.credit_balance -= clawed
+                self.db.add(
+                    CostEvent(
+                        workspace_id=payment.workspace_id,
+                        category=CostCategoryEnum.REFUND_CLAWBACK.value,
+                        amount_minor=clawed,
+                        currency=CurrencyEnum.RUB,
+                        source="refund",
+                        detail={"payment_id": str(payment.id), "provider_transaction_id": provider_transaction_id},
+                    )
+                )
         await self.db.commit()
         return payment
 
@@ -749,6 +782,7 @@ class PaymentService:
             existing.billing_interval = billing_interval
             existing.current_period_start = now
             existing.current_period_end = next_billing_date(anchor_day, now, billing_interval)
+            existing.period_debit_minor = 0  # new period — reset the spend-cap counter (card/credit paths do too)
             existing.cancel_at_period_end = False
             existing.cancelled_at = None
             existing.retry_count = 0
@@ -876,6 +910,20 @@ class PaymentService:
             payment_method = pm_result.scalar_one_or_none()
             if not payment_method:
                 raise ValueError("Нет способа оплаты для немедленного списания")
+
+            in_flight = await self.db.execute(
+                select(Payment.id)
+                .where(
+                    Payment.workspace_id == workspace_id,
+                    Payment.subscription_id == subscription.id,
+                    Payment.payment_provider == subscription.payment_provider,
+                    Payment.status == PaymentStatusEnum.PENDING,
+                    Payment.created_at >= now - CHECKOUT_DEBOUNCE,
+                )
+                .limit(1)
+            )
+            if in_flight.scalar_one_or_none() is not None:
+                raise ValueError("Смена плана уже выполняется. Подождите завершения операции.")
 
             payment = Payment(
                 workspace_id=workspace_id,
@@ -1130,13 +1178,25 @@ class PaymentService:
             await self._handle_payment_succeeded(event, payment_provider, skip_cross_check)
         elif event.event_type == WebhookEventType.PAYMENT_FAILED:
             await self._handle_payment_failed(event)
+        elif event.event_type == WebhookEventType.REFUND:
+            await self._handle_refund(event)
         else:
-            # Refunds and unrecognized events are acknowledged but not processed.
-            # Ops handles refunds manually via admin tools after seeing this log line.
+            # Unrecognized events are acknowledged but not processed.
             logger.warning(
                 f"Webhook event not auto-processed — manual review needed: "
                 f"type={event.event_type}, provider={payment_provider.value}, txn={event.provider_transaction_id}"
             )
+
+    async def _handle_refund(self, event: WebhookEvent) -> None:
+        if event.amount <= 0:
+            logger.warning(f"Refund webhook with non-positive amount, txn={event.provider_transaction_id}; ignoring")
+            return
+        refund_id = event.metadata.get("refund_id")
+        payment = await self.record_refund(event.provider_transaction_id, event.amount, refund_id=refund_id)
+        if payment is None:
+            logger.warning(f"Refund webhook for unknown original txn={event.provider_transaction_id}; nothing to do")
+        else:
+            logger.info(f"Refund processed for payment {payment.id}: refunded_total={payment.refunded_amount}")
 
     async def _handle_payment_succeeded(
         self,
@@ -1257,6 +1317,7 @@ class PaymentService:
             )
 
         credited = False
+        credited_amount = 0
         if plan_uuid and plan:
             subscription = await self._activate_or_create_subscription(
                 workspace_id=payment.workspace_id,
@@ -1271,7 +1332,13 @@ class PaymentService:
             )
             subscription = sub_result.scalar_one_or_none()
             if subscription is not None:
-                subscription.credit_balance += payment.amount
+                credited_amount = min(event.amount, payment.amount) if event.amount > 0 else payment.amount
+                if credited_amount < payment.amount:
+                    logger.warning(
+                        f"Payment {payment.id}: paid {credited_amount} < invoiced {payment.amount}; "
+                        f"crediting only the paid amount"
+                    )
+                subscription.credit_balance += credited_amount
                 payment.subscription_id = subscription.id
                 credited = True
 
@@ -1287,7 +1354,7 @@ class PaymentService:
 
         await self.db.commit()
         if credited:
-            await on_payment_credited(payment.workspace_id, payment.amount)
+            await on_payment_credited(payment.workspace_id, credited_amount)
         logger.info(f"Payment {payment.id} succeeded for workspace {payment.workspace_id}")
 
     async def _handle_payment_failed(self, event: WebhookEvent) -> None:
@@ -1308,18 +1375,20 @@ class PaymentService:
             merged["error"] = error
             payment.provider_data = merged
 
-        result = await self.db.execute(
-            select(Subscription)
-            .where(
-                Subscription.workspace_id == payment.workspace_id,
-                Subscription.status == SubscriptionStatusEnum.ACTIVE,
+        # Only a failed SUBSCRIPTION charge suspends the subscription; a failed top-up / auto-reload must not.
+        if payment.plan_id is not None:
+            result = await self.db.execute(
+                select(Subscription)
+                .where(
+                    Subscription.workspace_id == payment.workspace_id,
+                    Subscription.status == SubscriptionStatusEnum.ACTIVE,
+                )
+                .with_for_update()
             )
-            .with_for_update()
-        )
-        subscription = result.scalar_one_or_none()
-        if subscription:
-            subscription.status = SubscriptionStatusEnum.PAST_DUE
-            logger.warning(f"Subscription {subscription.id} marked as past_due")
+            subscription = result.scalar_one_or_none()
+            if subscription:
+                subscription.status = SubscriptionStatusEnum.PAST_DUE
+                logger.warning(f"Subscription {subscription.id} marked as past_due")
 
         await self.db.commit()
 

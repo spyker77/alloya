@@ -35,12 +35,7 @@ async def list_plans(payment_service: PaymentSvc) -> list[BillingPlanResponse]:
 
 @router.get("/overview")
 async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) -> BillingOverviewResponse:
-    """
-    Возвращает сводную информацию по биллингу рабочего пространства: подписка,
-    сохранённые карты, последние платежи, триал, использование и списания за
-    текущий период. Один запрос вместо нескольких для отрисовки страницы
-    биллинга.
-    """
+    """Возвращает сводку по биллингу: подписку, сохранённые карты, последние платежи, триал, использование и списания за текущий период."""
     subscription = await payment_service.get_subscription(ws.workspace_id)
     payment_methods = await payment_service.list_payment_methods(ws.workspace_id)
     recent_payments = await payment_service.list_payments(ws.workspace_id, limit=10)

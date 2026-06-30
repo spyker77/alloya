@@ -16,6 +16,7 @@ from src.services.numbers import (
     RentalCatalog,
     RentalCategory,
     RentalCategoryUnavailableError,
+    RentalQuote,
     RentalRegion,
 )
 from src.services.phone_number import PhoneNumberService
@@ -73,6 +74,27 @@ async def test_list_rental_regions_caches_per_category(db_session):
     await service.list_rental_regions("RU", "RU CITY")
 
     assert manager.regions_calls == [("RU", "RU MOBILE"), ("RU", "RU CITY")]
+
+
+async def test_quote_rental_returns_manager_quote(db_session):
+    manager = FakeRentalManager(
+        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=0)],
+        quote=RentalQuote(monthly_fee_minor=42_000, setup_fee_minor=5_000),
+    )
+    service = _make_service(db_session, manager)
+
+    quote = await service.quote_rental("RU", "RU MOBILE", "1")
+
+    assert quote.monthly_fee_minor == 42_000
+    assert quote.setup_fee_minor == 5_000
+
+
+async def test_quote_rental_raises_for_unknown_region(db_session):
+    manager = FakeRentalManager(regions=[RentalRegion(region_id="99", name="Other", monthly_fee_minor=0)])
+    service = _make_service(db_session, manager)
+
+    with pytest.raises(ValueError):
+        await service.quote_rental("RU", "RU MOBILE", "1")
 
 
 async def test_rent_happy_path_persists_active_and_debits(db_session, test_user, test_assistant, create_subscription):
@@ -145,6 +167,31 @@ async def test_rent_rolls_back_provider_attach_when_balance_runs_out(db_session,
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == workspace_id))
     ).scalar_one()
     assert refreshed.credit_balance == 100
+
+
+async def test_rent_blocks_overdraft_when_catalog_underprices(db_session, test_user, create_subscription):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=10_000)
+    manager = FakeRentalManager(
+        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=0, setup_fee_minor=0)],  # catalog: free
+        quote=RentalQuote(monthly_fee_minor=50_000),  # GetFree: the real price the wallet can't cover
+        attach=AttachedRental(provider_resource_id="x", e164_number="+74951234567", monthly_fee_minor=50_000),
+    )
+    service = _make_service(db_session, manager)
+
+    with pytest.raises(InsufficientBalanceError):
+        await service.rent_phone_number(_make_request(), test_user.workspace_id)
+
+    assert manager.attach_calls == []  # guarded before any spend — the number is never bought
+    rows = (
+        (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == test_user.workspace_id)))
+        .scalars()
+        .all()
+    )
+    assert rows == []
+    sub = (
+        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert sub.credit_balance == 10_000  # untouched — no negative balance
 
 
 @pytest.mark.parametrize(
@@ -274,7 +321,7 @@ async def test_compensate_provisional_attach_is_idempotent(db_session, test_user
         .all()
     )
 
-    await service._compensate_provisional_attach(uuid4(), test_user.workspace_id, 37_000)
+    await service._compensate_provisional_attach(uuid4(), test_user.workspace_id, 37_000, cost_source="voximplant")
 
     await db_session.refresh(sub)
     assert sub.credit_balance == balance_after_first

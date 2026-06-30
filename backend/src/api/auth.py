@@ -152,9 +152,8 @@ async def switch_workspace(
     workspace_service: WorkspaceSvc,
 ) -> LoginResponse:
     """
-    Переключает активное рабочее пространство пользователя: проверяет членство в
-    указанном пространстве и выдаёт новую пару токенов с обновлённым
-    `active_workspace_id`.
+    Делает указанное рабочее пространство активным и выдаёт новую пару токенов.
+    Доступно только пространствам, участником которых является пользователь.
     """
     login_result = await start_login(user, workspace_service, workspace_id=data.workspace_id)
     access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)

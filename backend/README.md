@@ -1,6 +1,6 @@
 # Alloya Backend
 
-FastAPI backend for voice AI calls via Twilio / Voximplant + Yandex AI Studio Realtime API.
+FastAPI backend for voice AI calls over self-hosted LiveKit + Exolve telephony (Exolve for RU; Voximplant for KZ/BY + the call manager) + Yandex AI Studio Realtime API.
 
 ## Tech stack
 
@@ -10,11 +10,11 @@ FastAPI backend for voice AI calls via Twilio / Voximplant + Yandex AI Studio Re
 - taskiq for background jobs and scheduled crons (renewals, reconcilers)
 - Managed S3-compatible object storage for recordings (MinIO locally)
 - Yandex AI Studio Vector Store for knowledge-base retrieval (native `file_search`)
-- Voximplant scenarios (WebSocket bridge)
+- LiveKit media bridge (room audio ↔ Yandex Realtime over WebSocket)
 - Yandex AI Studio realtime + Responses API
 - PydanticAI for structured call analysis (sentiment, mood curve, outcome classification)
 - CloudPayments + bePaid for card payments; LegalEntity wire-transfer flow
-- JWT auth + Argon2 password hashing; Fernet for at-rest secret encryption
+- JWT auth + Argon2 password hashing; AES-256-GCM for at-rest secret encryption
 
 ## Development
 
@@ -50,9 +50,9 @@ uv lock                       # Update uv.lock after changes
 - `src/mcp_server.py` — Telephony MCP server (FastMCP) for external AI agents, mounted at `/mcp`; Bearer-token auth, workspace-scoped tools — `make_call`, `list_calls`, `get_call` (with optional transcript/recording), `list_assistants`
 - `src/api/` — REST and WebSocket endpoints (auth, assistants, calls, campaigns, knowledge, analytics, integrations, billing, phone numbers, webhooks)
 - `src/ai/` — PydanticAI agents (sentiment, mood, outcome) + tool definitions
-- `src/handlers/` — Call handlers (Twilio / Voximplant ↔ Yandex Realtime bridge)
+- `src/handlers/` — Call handlers (LiveKit primary for RU via Exolve SIP; Voximplant for KZ/BY via the call manager; behind a unified TelephonyProvider seam ↔ Yandex Realtime bridge)
 - `src/services/` — Business logic, one file per domain (assistants, billing, calls, campaigns, fx, integrations, invoices, knowledge, live, notifications, numbers, partner, payment, phone_number, subscription_renewal, telephony_cost, trial, user, workspace, …)
-- `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, MinIO storage, Yandex AI Studio, Voximplant managers under `numbers/`, payment providers under `payments/`)
+- `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, MinIO storage, Yandex AI Studio, LiveKit, Exolve + Voximplant number managers under `numbers/`, payment providers under `payments/`)
 - `src/taskiq/` — Background tasks and crons (renewals, reconcilers, webhooks, email)
 - `src/security/` — JWT, password hashing, request auth dependencies, destination allowlist, disposable-email screening
 
@@ -72,3 +72,21 @@ Run via `docker compose exec backend python -m scripts.<name>` (or `kubectl exec
 USD→RUB for cost tracking comes from the daily `refresh_usd_rate_task` (ЦБ РФ
 with two fallback sources), stored in Redis under `fx:usd_rub`; partner
 statements freeze monthly via `close_partner_statements_task`.
+
+## Telephony: LiveKit + Exolve (cutover runbook)
+
+LiveKit is the carrier/media transport behind the `TelephonyProvider` seam (`src/handlers/call_helpers/telephony/livekit_*`); `call.py` and the AI engine are unchanged. Self-hosted + carrier-agnostic. On Timeweb the **media edge (`livekit-server` + `livekit-sip`) runs on a public-IP VM** ([`deploy/livekit/`](../deploy/livekit/)) — the managed K8s LoadBalancer can't do UDP, so SIP/RTP terminates on a VM attached to the cluster's VPC, while the dispatcher/bridge/backend stay in k8s. The in-cluster helm `livekit/` chart (gated `livekit.enabled: false`) is the profile for a **UDP-LB-capable provider** (e.g. Yandex), not Timeweb. Multi-country (RU/BY/KZ) = more SIP trunks, not a re-platform. Dev: the daily AI-tuning loop is the local web-call playground (`tests/manual/check_web_call.py`), a direct backend WebSocket (STT→LLM→TTS) — **no local livekit** (the browser path doesn't use it). The phone path needs Exolve reaching a real media edge, so a real-call check runs against the VM ([`deploy/livekit/`](../deploy/livekit/)), not localhost.
+
+**Exolve account** — order the **SIP trunk** product (exolve.ru/products/sip), *not* a registration-based SIP account (static-IP, bidirectional). Buy a DID via the **Numbering API**. Do **not** use the Voice API (their TTS/IVR scenarios — replaced by `call.py`). The trunk authorizes by **IP** — register the cluster's stable public SIP IP with Exolve (no SIP login/password; those belong to the registration-based SIP ID, which we don't use). Collect: Exolve SIP server address, its signaling IP(s)/CIDR, the DID. Codec: G.711 A-law (PCMA).
+
+**Provision trunks** — automated + idempotent via [`provision.sh`](../deploy/livekit/) (run by `deploy.sh` after the stack is up; pinned `lk` CLI + `jq`), so a fresh VM or rebuild restores the trunks from code with no manual steps. It reconciles three objects matched by name: a **catch-all inbound trunk** (`numbers: ["*"]`, Exolve signaling IP in `allowed_addresses`), the **outbound trunk** (`exolve-outbound` → Exolve SIP server, `numbers: ["*"]` — IP-authorized, no `auth_username`/`password`), and an **individual dispatch rule** (one room per call). The trunk JSON lives in [`deploy/livekit/`](../deploy/livekit/); changing an existing object needs the old one deleted first (`lk sip` has no upsert).
+
+Outbound presents each tenant's own DID as caller-ID via the per-call `sip_number` — set the outbound trunk's `numbers` to `["*"]` so any owned DID works without per-DID trunk edits. Exolve honors a per-call caller-ID as long as it is a number in your Exolve application, so onboarding a customer number is just: own the DID in Exolve + `POST /phone-numbers/byoc/livekit` — no trunk reconfiguration.
+
+**Security (before opening 5060)** — firewall UDP 5060 + the RTP range to Exolve's IPs only (cloud security group + the helm `livekit.networkPolicy.egressCidrs`); keep `allowed_addresses` set on the inbound trunk; don't expose livekit-server's 7880; prefer TLS signaling (5061) + SRTP if Exolve supports; rotate `livekitApiSecret` / `livekitWebhookSecret` for prod (not the dev defaults).
+
+**Latency gate (go/no-go)** — baseline the current path first; one-way mouth-to-ear < ~300 ms is natural, > ~400 ms is a problem (measure via `bench_call_latency` against the cluster, or a real call); confirm DTMF + barge-in.
+
+**Cutover checklist (Timeweb / VM topology)** — provision the Exolve trunk with the **media VM's** public IP (IP-auth); deploy `livekit-server` + `livekit-sip` from [`deploy/livekit/`](../deploy/livekit/); provide `secrets.livekitApiSecret` + `livekitWebhookSecret` (wire `LIVEKIT_WEBHOOK_SECRET` into the backend pod); `deploy.sh` runs `provision.sh` (idempotent — catch-all inbound + outbound + dispatch); the backend resolves the outbound trunk by name (`LIVEKIT_SIP_OUTBOUND_TRUNK_NAME`), so there's no id to pin. Register customer DIDs via `POST /phone-numbers/byoc/livekit` (provider = LIVEKIT) — the catch-all inbound means no per-DID VM change. Deploy the in-cluster **dispatcher** (bridge launcher) so the VM's `livekit-server` can POST webhooks to it: `livekit.enabled: true` + **`livekit.server.inCluster: false`** (server/sip stay on the VM; only the dispatcher + IngressRoute + NetworkPolicy deploy in-cluster), set `livekit.apiUrl` to the VM's server (`ws://<vm-vpc-ip>:7880`), and `livekit.dispatcher.ingressRoute.{enabled,host}` (that host = the VM's `<DISPATCHER_HOST>`). Flipping **`livekit.server.inCluster: true`** moves everything in-cluster + the UDP-LoadBalancer path — the future-migration switch for a UDP-LB-capable provider (e.g. Yandex).
+
+**Outbound concurrency (known gap — scale work)** — there is no platform-side concurrency cap; we rely on the carrier's per-account channel limit (the Exolve SIP trunk) to reject overflow. The per-call rate limiter (`RateLimitConfig`) bounds calls/sec, **not** *simultaneous* calls — so a large outbound campaign can overrun the trunk's channels → carrier rejections + wasted retries. Before running big parallel campaigns, add a **trunk-level concurrency semaphore** (Valkey, max = the trunk's channel count) that outbound origination acquires before dialing, so a campaign paces itself to capacity. The decision + TODO live at `services/call_session.acquire_slot`.

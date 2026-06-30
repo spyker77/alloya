@@ -55,7 +55,7 @@ async def test_cleanup_stale_call_sessions_task_exception(db_session):
     "return_value,side_effect,expected",
     [
         ({"reconciled": 5}, None, {"reconciled": 5}),
-        (None, Exception("Twilio API down"), {"status": "error"}),
+        (None, Exception("Telephony API down"), {"status": "error"}),
     ],
     ids=["success", "exception"],
 )

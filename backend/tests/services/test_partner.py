@@ -5,10 +5,11 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum
+from src.enums.billing import CostCategoryEnum, PaymentProviderEnum, PaymentStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.partner import PartnerStatementStatusEnum
-from src.models.billing import Payment
+from src.models.billing import Payment, Subscription
+from src.models.cost_event import CostEvent
 from src.models.partner import PartnerStatement
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
@@ -460,3 +461,60 @@ async def test_record_refund_caps_at_amount(db_session):
     assert await svc.record_refund("txn-missing", 1_000) is None  # unknown txn
     with pytest.raises(ValueError, match="refunded_amount_must_be_positive"):
         await svc.record_refund("txn-refund-1", 0)
+
+
+async def test_record_refund_claws_back_topup_balance(db_session, test_user, create_subscription):
+    await create_subscription(credit_balance=70_000)
+    db_session.add(
+        Payment(
+            amount=100_000,
+            currency=CurrencyEnum.RUB,
+            status=PaymentStatusEnum.SUCCEEDED,
+            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+            provider_transaction_id="txn-topup-clawback",
+            paid_at=utcnow(),
+            workspace_id=test_user.workspace_id,
+            plan_id=None,
+        )
+    )
+    await db_session.flush()
+    svc = PaymentService(db_session)
+    await svc.record_refund("txn-topup-clawback", 100_000)
+    sub = (
+        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert sub.credit_balance == 0  # 70k balance < 100k refund → clamped at 0
+    events = (
+        (await db_session.execute(select(CostEvent).where(CostEvent.workspace_id == test_user.workspace_id)))
+        .scalars()
+        .all()
+    )
+    assert [(e.category, e.amount_minor) for e in events] == [(CostCategoryEnum.REFUND_CLAWBACK.value, 70_000)]
+
+
+async def test_record_refund_skips_clawback_for_plan_payment(
+    db_session,
+    test_user,
+    create_subscription,
+    test_billing_plan,
+):
+    await create_subscription(credit_balance=50_000)
+    db_session.add(
+        Payment(
+            amount=30_000,
+            currency=CurrencyEnum.RUB,
+            status=PaymentStatusEnum.SUCCEEDED,
+            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+            provider_transaction_id="txn-plan-refund",
+            paid_at=utcnow(),
+            workspace_id=test_user.workspace_id,
+            plan_id=test_billing_plan.id,
+        )
+    )
+    await db_session.flush()
+    svc = PaymentService(db_session)
+    await svc.record_refund("txn-plan-refund", 30_000)
+    sub = (
+        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert sub.credit_balance == 50_000  # untouched

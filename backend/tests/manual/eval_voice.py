@@ -8,8 +8,13 @@ import sys
 
 import httpx
 import websockets
-from _helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from eval_conversations import (
+from pydantic_evals import Case, Dataset
+from pydantic_evals.evaluators import LLMJudge
+
+from src.config import CONFIG
+
+from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
+from .eval_conversations import (
     _JUDGE_MODEL,
     API_BASE_URL,
     APP_SUBPROTOCOL,
@@ -24,11 +29,7 @@ from eval_conversations import (
     _print_rates,
     _setup_assistant,
 )
-from eval_conversations import SCENARIOS as TEXT_SCENARIOS
-from pydantic_evals import Case, Dataset
-from pydantic_evals.evaluators import LLMJudge
-
-from src.config import CONFIG
+from .eval_conversations import SCENARIOS as TEXT_SCENARIOS
 
 SCENARIOS = TEXT_SCENARIOS  # reuse the exact scenario set
 

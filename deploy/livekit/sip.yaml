@@ -1,0 +1,10 @@
+# livekit-sip config for the public-IP media VM. Binds the VM's public IP for SIP (5060) + RTP and
+# bridges into the livekit room on this same host (LIVEKIT_WS_URL=ws://127.0.0.1:7880, set in .env.prod).
+# Uses the local redis bus (livekit-sip requires it). Derived from helm/templates/livekit/configmap.yaml.
+sip_port: 5060
+rtp_port: "10000-10200" # narrowed to launch concurrency (~100 calls); widen + grow the VM as you scale
+use_external_ip: true # advertise the VM's PUBLIC IP to Exolve so it sends RTP here
+redis:
+  address: 127.0.0.1:6379
+logging:
+  level: info

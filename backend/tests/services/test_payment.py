@@ -7,7 +7,9 @@ from sqlalchemy import select
 
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.common import TaskSkipReasonEnum
-from src.infrastructure.payments.base import ChargeResult, CheckoutResult, WebhookEvent
+from src.infrastructure.payments.base import ChargeResult, CheckoutResult, WebhookEvent, WebhookEventType
+from src.infrastructure.payments.bepaid import BePaidProvider
+from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.models.billing import PaymentMethod, Subscription
 from src.services.payment import PaymentService
 from src.services.subscription_renewal import process_subscription_renewal
@@ -326,7 +328,7 @@ async def test_webhook_wire_succeeded_but_bank_reports_failed_is_not_credited(
 async def test_webhook_payment_failed_marks_past_due(db_session, create_payment, create_subscription):
     service = PaymentService(db_session)
     sub = await create_subscription()
-    payment = await create_payment(provider_transaction_id="txn-fail-1")
+    payment = await create_payment(provider_transaction_id="txn-fail-1", plan_id=sub.plan_id)
 
     event = WebhookEvent(
         event_type="payment.failed",
@@ -342,9 +344,137 @@ async def test_webhook_payment_failed_marks_past_due(db_session, create_payment,
     assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
 
 
+async def test_webhook_topup_failure_does_not_suspend_subscription(db_session, create_payment, create_subscription):
+    service = PaymentService(db_session)
+    sub = await create_subscription()
+    payment = await create_payment(provider_transaction_id="txn-topup-fail", plan_id=None)
+
+    event = WebhookEvent(
+        event_type="payment.failed",
+        provider_transaction_id="txn-topup-fail",
+        amount=50_000,
+        currency="RUB",
+    )
+
+    await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    assert payment.status == PaymentStatusEnum.FAILED
+    refreshed = await service.get_subscription(sub.workspace_id)
+    assert refreshed.status == SubscriptionStatusEnum.ACTIVE  # untouched by an unrelated top-up failure
+
+
+async def test_reactivation_resets_period_debit_minor(db_session, test_user, create_subscription):
+    sub = await create_subscription(status=SubscriptionStatusEnum.PAST_DUE, period_debit_minor=80_000)
+    service = PaymentService(db_session)
+    result = await service._activate_or_create_subscription(
+        workspace_id=test_user.workspace_id,
+        plan_id=sub.plan_id,
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+    )
+    assert result.status == SubscriptionStatusEnum.ACTIVE
+    assert result.period_debit_minor == 0
+
+
+async def test_wire_underpayment_credits_paid_not_invoiced(db_session, create_payment, create_subscription):
+    sub = await create_subscription(credit_balance=0)
+    await create_payment(
+        provider_transaction_id="txn-wire-short",
+        amount=100_000,
+        plan_id=None,
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+    )
+    event = WebhookEvent(
+        event_type="payment.succeeded",
+        provider_transaction_id="txn-wire-short",
+        amount=40_000,
+        currency="RUB",
+    )
+    service = PaymentService(db_session)
+    await service.process_payment_webhook(event, PaymentProviderEnum.TBANK_BUSINESS, skip_cross_check=True)
+    refreshed = await service.get_subscription(sub.workspace_id)
+    assert refreshed.credit_balance == 40_000  # paid 40k, not the invoiced 100k
+
+
+async def test_tbank_invoice_success_credits_full_amount(db_session, create_payment, create_subscription):
+    sub = await create_subscription(credit_balance=0)
+    await create_payment(
+        provider_transaction_id="txn-tbank-paid",
+        amount=100_000,
+        plan_id=None,
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+    )
+    event = WebhookEvent(
+        event_type="payment.succeeded",
+        provider_transaction_id="txn-tbank-paid",
+        amount=0,
+        currency="RUB",
+    )
+    service = PaymentService(db_session)
+    await service.process_payment_webhook(event, PaymentProviderEnum.TBANK_BUSINESS, skip_cross_check=True)
+    refreshed = await service.get_subscription(sub.workspace_id)
+    assert refreshed.credit_balance == 100_000  # full invoiced amount, not 0
+
+
+async def test_refund_webhook_claws_back_and_is_idempotent(db_session, create_payment, create_subscription):
+    sub = await create_subscription(credit_balance=100_000)
+    await create_payment(
+        provider_transaction_id="txn-orig-refund",
+        amount=100_000,
+        plan_id=None,
+        payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+        status=PaymentStatusEnum.SUCCEEDED,
+    )
+    event = WebhookEvent(
+        event_type=WebhookEventType.REFUND,
+        provider_transaction_id="txn-orig-refund",
+        amount=50_000,
+        currency="RUB",
+        metadata={"refund_id": "refund-xyz"},
+    )
+    service = PaymentService(db_session)
+    await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+    first = await service.get_subscription(sub.workspace_id)
+    assert first.credit_balance == 50_000  # clawed back 50k once
+
+    await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)  # duplicate webhook
+    second = await service.get_subscription(sub.workspace_id)
+    assert second.credit_balance == 50_000  # NOT clawed twice
+
+
+def test_bepaid_refund_webhook_maps_to_parent_payment():
+    event = BePaidProvider._parse_webhook_data(
+        {
+            "status": "successful",
+            "type": "refund",
+            "uid": "refund-uid",
+            "parent_uid": "orig-uid",
+            "amount": 50_000,
+            "currency": "RUB",
+        }
+    )
+    assert event.event_type == WebhookEventType.REFUND
+    assert event.provider_transaction_id == "orig-uid"  # the ORIGINAL payment, not the refund's own uid
+    assert event.metadata["refund_id"] == "refund-uid"
+    assert event.amount == 50_000
+
+
+def test_cloudpayments_refund_webhook_maps_to_original_payment():
+    event = CloudPaymentsProvider._parse_webhook_data(
+        {
+            "PaymentTransactionId": 111,
+            "TransactionId": 222,
+            "Amount": 500.0,
+            "Currency": "RUB",
+        }
+    )
+    assert event.event_type == WebhookEventType.REFUND
+    assert event.provider_transaction_id == "111"  # the ORIGINAL payment
+    assert event.metadata["refund_id"] == "222"
+    assert event.amount == 50_000
+
+
 async def test_webhook_refund_succeeded_is_logged_but_not_auto_processed(db_session, create_payment):
-    # Refunds are operationally rare in B2B; auto-handling was removed. The webhook
-    # is acknowledged and logged for ops, but the Payment row is NOT mutated.
     service = PaymentService(db_session)
     payment = await create_payment(status=PaymentStatusEnum.SUCCEEDED, provider_transaction_id="txn-refund-1")
 

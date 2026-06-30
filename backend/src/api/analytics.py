@@ -87,7 +87,7 @@ async def get_analytics_summary(
     end_date: date | None = Query(None, description="End date (inclusive)"),
     assistant_id: UUID | None = Query(None, description="Filter by assistant ID"),
 ) -> AnalyticsSummary:
-    """Возвращает агрегированные показатели за период одним числом: всего звонков, длительность, процент успеха, стоимость."""
+    """Сводные показатели за период: всего звонков, длительность, процент успеха, стоимость, тональность. Без дат — за всё время."""
     return await analytics_service.get_summary(
         workspace_id=ws.workspace_id,
         start_date=start_date,

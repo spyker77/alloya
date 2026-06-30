@@ -1,5 +1,6 @@
 <script lang="ts" module>
 	import { tv, type VariantProps } from 'tailwind-variants';
+	import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
 
 	export const buttonVariants = tv({
 		base: 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium ring-offset-background transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 cursor-pointer touch-manipulation select-none',
@@ -28,28 +29,32 @@
 	export type ButtonVariant = VariantProps<typeof buttonVariants>['variant'];
 	export type ButtonSize = VariantProps<typeof buttonVariants>['size'];
 
-	export interface ButtonProps {
+	export interface ButtonProps extends HTMLButtonAttributes {
 		variant?: ButtonVariant;
 		size?: ButtonSize;
-		class?: string;
-		disabled?: boolean;
-		type?: 'button' | 'submit' | 'reset';
 		href?: string;
+		target?: HTMLAnchorAttributes['target'];
+		rel?: string;
+		loading?: boolean;
+		class?: string;
 		children?: import('svelte').Snippet;
-		[key: string]: unknown;
 	}
 </script>
 
 <script lang="ts">
 	import { cn } from '$lib/utils';
+	import { Spinner } from '$lib/components/ui/spinner';
 
 	let {
 		class: className,
 		variant = 'default',
 		size = 'default',
 		disabled = false,
+		loading = false,
 		type = 'button',
 		href,
+		target,
+		rel,
 		children,
 		...restProps
 	}: ButtonProps = $props();
@@ -58,13 +63,24 @@
 {#if href}
 	<a
 		{href}
-		class={cn(buttonVariants({ variant, size }), disabled && 'pointer-events-none opacity-50', className)}
-		{...restProps}
+		{target}
+		{rel}
+		aria-busy={loading || undefined}
+		class={cn(buttonVariants({ variant, size }), (disabled || loading) && 'pointer-events-none opacity-50', className)}
+		{...restProps as HTMLAnchorAttributes}
 	>
+		{#if loading}<Spinner size="sm" />{/if}
 		{@render children?.()}
 	</a>
 {:else}
-	<button {type} {disabled} class={cn(buttonVariants({ variant, size }), className)} {...restProps}>
+	<button
+		{type}
+		disabled={disabled || loading}
+		aria-busy={loading || undefined}
+		class={cn(buttonVariants({ variant, size }), className)}
+		{...restProps}
+	>
+		{#if loading}<Spinner size="sm" />{/if}
 		{@render children?.()}
 	</button>
 {/if}

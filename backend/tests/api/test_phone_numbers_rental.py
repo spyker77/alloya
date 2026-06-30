@@ -9,10 +9,12 @@ from src.enums.telephony import PhoneNumberSourceEnum
 from src.models.phone_number import PhoneNumber
 from src.services.numbers import (
     AttachedRental,
+    AvailableNumber,
     NumberManagementError,
     RentalCatalog,
     RentalCategory,
     RentalCategoryUnavailableError,
+    RentalQuote,
     RentalRegion,
     UnsupportedCountryError,
 )
@@ -57,6 +59,79 @@ async def test_catalog_returns_categories_in_kopecks(test_client, auth_headers, 
     assert body["categories"][0]["name"] == "RU MOBILE"
     assert body["categories"][0]["monthly_fee_minor"] == 37_000
     assert body["categories"][1]["setup_fee_minor"] == 336_500
+
+
+async def test_rental_quote_returns_exact_price(test_client, auth_headers, patch_rental_manager):
+    patch_rental_manager(
+        FakeRentalManager(
+            regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=0)],
+            quote=RentalQuote(monthly_fee_minor=42_000, setup_fee_minor=5_000),
+        )
+    )
+
+    response = await test_client.get(
+        "/phone-numbers/rental/quote",
+        params={"country_code": "RU", "category_name": "RU MOBILE", "region_id": "1"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["monthly_fee_minor"] == 42_000
+    assert body["setup_fee_minor"] == 5_000
+
+
+async def test_rental_quote_404_for_unknown_region(test_client, auth_headers, patch_rental_manager):
+    patch_rental_manager(FakeRentalManager(regions=[RentalRegion(region_id="99", name="Other", monthly_fee_minor=0)]))
+
+    response = await test_client.get(
+        "/phone-numbers/rental/quote",
+        params={"country_code": "RU", "category_name": "RU MOBILE", "region_id": "1"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 404
+
+
+async def test_rental_numbers_returns_available_pool(test_client, auth_headers, patch_rental_manager):
+    patch_rental_manager(
+        FakeRentalManager(
+            regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=0)],
+            available=[
+                AvailableNumber(
+                    number_code="79001112233",
+                    e164_number="+79001112233",
+                    monthly_fee_minor=15_500,
+                    setup_fee_minor=60_000,
+                )
+            ],
+        )
+    )
+
+    response = await test_client.get(
+        "/phone-numbers/rental/numbers",
+        params={"country_code": "RU", "category_name": "RU MOBILE", "region_id": "1"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body) == 1
+    assert body[0]["id"] == "79001112233"
+    assert body[0]["phone_number"] == "+79001112233"
+    assert body[0]["monthly_fee_minor"] == 15_500
+
+
+async def test_rental_numbers_404_for_unknown_region(test_client, auth_headers, patch_rental_manager):
+    patch_rental_manager(FakeRentalManager(regions=[RentalRegion(region_id="99", name="Other", monthly_fee_minor=0)]))
+
+    response = await test_client.get(
+        "/phone-numbers/rental/numbers",
+        params={"country_code": "RU", "category_name": "RU MOBILE", "region_id": "1"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 404
 
 
 async def test_catalog_502_on_provider_failure(test_client, auth_headers, patch_rental_manager):

@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
+	import { inputVariants } from '$lib/components/ui/control-variants';
 	import type { Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 
 	type Props = Omit<HTMLInputAttributes, 'value'> & {
 		class?: string;
 		value?: string | number | null;
+		invalid?: boolean;
 		leftAdornment?: Snippet;
 		rightAdornment?: Snippet;
 		wrapperClass?: string;
@@ -16,15 +18,16 @@
 		wrapperClass,
 		value = $bindable(''),
 		type = 'text',
+		invalid = false,
 		leftAdornment,
 		rightAdornment,
 		...restProps
 	}: Props = $props();
 
 	const hasAdornment = $derived(!!leftAdornment || !!rightAdornment);
-
-	const baseInputClass =
-		'border-input bg-background ring-offset-background placeholder:text-muted-foreground flex h-11 w-full touch-manipulation rounded-md border px-3 py-2.5 text-base file:border-0 file:bg-transparent file:text-sm file:font-medium focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm';
+	const shellClass = $derived(
+		cn(inputVariants({ invalid }), 'file:border-0 file:bg-transparent file:text-sm file:font-medium')
+	);
 </script>
 
 {#if hasAdornment}
@@ -32,9 +35,9 @@
 		<input
 			{type}
 			bind:value
+			aria-invalid={invalid || undefined}
 			class={cn(
-				baseInputClass,
-				'focus-visible:ring-ring',
+				shellClass,
 				'peer text-[length:inherit] leading-[inherit]',
 				leftAdornment && 'pl-10',
 				rightAdornment && 'pr-10',
@@ -56,5 +59,5 @@
 		{/if}
 	</div>
 {:else}
-	<input {type} bind:value class={cn(baseInputClass, 'focus-visible:ring-ring', className)} {...restProps} />
+	<input {type} bind:value aria-invalid={invalid || undefined} class={cn(shellClass, className)} {...restProps} />
 {/if}

@@ -413,8 +413,8 @@
 
 	   sm (6px)   — tiny details: kbd shortcuts, code chips, status pills, dots
 	   md (8px)   — small surfaces: avatars, compact tiles, secondary badges
-	   lg (12px)  — interactive primitives: Button, Input, hover tiles
-	   xl (16px)  — floating chrome: Dialog, Dropdown, Popover, default Card
+	   lg (12px)  — interactive controls + their dropdowns: Button, Input, Select, hover tiles
+	   xl (16px)  — standalone floating chrome: Dialog, command palette, popover panel, default Card
 	   2xl (20px) — marketing cards: FeatureCard, role icons, PlatformFeature
 	   3xl (24px) — showcase cards: mission, about-this-role, calculators
 	   full       — circles and pills

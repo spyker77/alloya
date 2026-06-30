@@ -1,7 +1,7 @@
 import argparse
 import sys
 
-from _helper import (
+from ._helper import (
     assign_phone_to_assistant,
     check_server,
     default_message_printer,
@@ -17,26 +17,20 @@ ASSISTANT_NAME = "Outbound Call Test"
 
 ASSISTANT_CONFIG = {
     "description": "Test assistant for outbound call testing",
-    "system_prompt": """You are a test assistant for verifying outbound calls work correctly.
-    Have a very brief conversation (2-3 exchanges maximum), then politely say goodbye and use the end_call tool to end the call.
-    Be friendly but concise. After the second or third exchange, always hang up.""",
-    "llm_model": "gpt-realtime-2",
-    "voice": "alloy",
-    "language": "en",
+    "system_prompt": """Ты — тестовый ассистент для проверки исходящих звонков.
+    Проведи очень короткий разговор (2-3 реплики), затем вежливо попрощайся и вызови инструмент end_call для завершения звонка.
+    Будь дружелюбным, но кратким. После второй-третьей реплики обязательно завершай звонок.""",
+    "llm_model": "speech-realtime-260528",
+    "voice": "dasha",
+    "language": "ru",
     "vad_mode": "medium",
     "silence_timeout_seconds": 15,
     "max_duration_seconds": 60,
-    "first_message": "Hello! This is a quick test call. How are you today?",
+    "first_message": "Здравствуйте! Это короткий тестовый звонок. Как ваши дела?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
     "recording_enabled": True,
-    "recording_consent_message": "This call is being recorded for quality purposes.",
-}
-
-# Preset configurations for quick provider switching.
-PROVIDER_PRESETS = {
-    "openai": {"llm_model": "gpt-realtime-2", "voice": "alloy", "language": "en"},
-    "yandex": {"llm_model": "speech-realtime-260528", "voice": "dasha", "language": "ru"},
+    "recording_consent_message": "Этот звонок записывается в целях контроля качества.",
 }
 
 
@@ -48,22 +42,13 @@ def main():
         "--to",
         help="Phone number to call (default: $ALLOYA_TEST_PHONE — your own verified mobile)",
     )
-    parser.add_argument("--model", help="LLM model override (e.g. speech-realtime-260528)")
-    parser.add_argument("--voice", help="Voice override (e.g. dasha)")
-    parser.add_argument("--language", help="Language override (e.g. ru)")
-    parser.add_argument(
-        "--provider",
-        choices=list(PROVIDER_PRESETS),
-        help="Apply a provider preset (overrides model/voice/language)",
-    )
+    parser.add_argument("--model", help="LLM model override (default: speech-realtime-260528)")
+    parser.add_argument("--voice", help="Voice override (default: dasha)")
+    parser.add_argument("--language", help="Language override (default: ru)")
     args = parser.parse_args()
 
     target = resolve_test_phone(args.to)
 
-    # Apply provider preset first, then individual overrides.
-    if args.provider:
-        preset = PROVIDER_PRESETS[args.provider]
-        ASSISTANT_CONFIG.update(preset)
     if args.model:
         ASSISTANT_CONFIG["llm_model"] = args.model
     if args.voice:

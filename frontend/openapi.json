@@ -133,7 +133,7 @@
           "auth"
         ],
         "summary": "Switch Workspace",
-        "description": "Переключает активное рабочее пространство пользователя: проверяет членство в\nуказанном пространстве и выдаёт новую пару токенов с обновлённым\n`active_workspace_id`.",
+        "description": "Делает указанное рабочее пространство активным и выдаёт новую пару токенов.\nДоступно только пространствам, участником которых является пользователь.",
         "operationId": "switch_workspace",
         "requestBody": {
           "content": {
@@ -1382,7 +1382,7 @@
           "workspace"
         ],
         "summary": "Request Invoice",
-        "description": "Выставляет счёт по безналу. Автоматически через T-API при наличии `plan_id` и настроенных учётных данных, иначе вручную (меняет статус, уведомляет менеджера).",
+        "description": "Выставляет счёт на оплату по безналу. При указанном `plan_id` счёт формируется автоматически, иначе заявка уходит менеджеру. Требует заполненных реквизитов юр. лица (иначе 400).",
         "operationId": "request_invoice",
         "requestBody": {
           "content": {
@@ -1439,7 +1439,7 @@
           "workspace"
         ],
         "summary": "Request Sbp Payment",
-        "description": "Возвращает СБП B2B deeplink/QR для мгновенной оплаты подписки. 503 если учётные данные банка не настроены.",
+        "description": "Возвращает ссылку и QR-код СБП для мгновенной оплаты подписки. 503, если оплата через СБП временно недоступна.",
         "operationId": "request_sbp_payment",
         "requestBody": {
           "content": {
@@ -1584,7 +1584,7 @@
           "campaigns"
         ],
         "summary": "Create Campaign",
-        "description": "Создаёт кампанию исходящего обзвона как черновик. Обязательные поля:\nассистент, список контактов и расписание. Запуск — отдельным действием.",
+        "description": "Создаёт кампанию исходящего обзвона как черновик: ассистент, список\nконтактов и расписание. Запуск — отдельным действием.",
         "operationId": "create_campaign",
         "security": [
           {
@@ -1841,7 +1841,7 @@
           "campaigns"
         ],
         "summary": "Pause Campaign",
-        "description": "Приостанавливает активную кампанию. Уже стоящие в очереди звонки\nотменяются; уже идущие продолжают работу. Для возобновления снова\nзапустите кампанию.",
+        "description": "Приостанавливает активную кампанию. Уже идущие звонки продолжаются,\nновые не ставятся в очередь. Для возобновления снова запустите кампанию.",
         "operationId": "pause_campaign",
         "security": [
           {
@@ -1893,7 +1893,7 @@
           "campaigns"
         ],
         "summary": "Stop Campaign",
-        "description": "Полностью останавливает кампанию без возможности возобновить. Непозвонённые\nконтакты помечаются как неуспешные. Для временной остановки — пауза.",
+        "description": "Полностью останавливает кампанию без возможности возобновить. Ещё не\nпозвонённые контакты отменяются. Для временной остановки — пауза.",
         "operationId": "stop_campaign",
         "security": [
           {
@@ -1945,7 +1945,7 @@
           "campaigns"
         ],
         "summary": "Rerun Campaign",
-        "description": "Повторяет завершённую или остановленную кампанию по неуспешным звонкам.\nУспешные звонки не перезапускаются. Конфигурация кампании сохраняется.",
+        "description": "Перезапускает завершённую или остановленную кампанию и дозванивается до\nещё не набранных контактов. Уже сделанные звонки сохраняются и не повторяются.",
         "operationId": "rerun_campaign",
         "security": [
           {
@@ -2357,11 +2357,11 @@
               "type": "integer",
               "maximum": 3650,
               "minimum": 0,
-              "description": "Number of days to analyze (0 = all time)",
+              "description": "Период в днях (0 — за всё время)",
               "default": 0,
               "title": "Days"
             },
-            "description": "Number of days to analyze (0 = all time)"
+            "description": "Период в днях (0 — за всё время)"
           }
         ],
         "responses": {
@@ -2676,7 +2676,7 @@
           "assistants"
         ],
         "summary": "Upload Avatar",
-        "description": "Загружает аватар ассистента. Ограничения по формату и размеру заданы\nна стороне сервиса; `Content-Type` проверяется против сигнатуры файла.",
+        "description": "Загружает аватар ассистента. Принимаются изображения PNG, JPEG и WebP до 2 МБ.",
         "operationId": "upload_avatar",
         "security": [
           {
@@ -2736,7 +2736,7 @@
           "assistants"
         ],
         "summary": "Delete Avatar",
-        "description": "Удаляет аватар ассистента — клиенты будут видеть генерируемый DiceBear-идентикон по умолчанию.",
+        "description": "Удаляет аватар ассистента — вместо него будет отображаться автоматический аватар по умолчанию.",
         "operationId": "delete_avatar",
         "security": [
           {
@@ -3477,7 +3477,7 @@
           "calls"
         ],
         "summary": "Get Queue Status",
-        "description": "Возвращает агрегированные счётчики очереди набора (pending / processing) и среднее время ожидания.",
+        "description": "Возвращает счётчики очереди исходящих звонков (ожидающие и выполняемые) и среднее время ожидания.",
         "operationId": "get_queue_status",
         "responses": {
           "200": {
@@ -4266,7 +4266,7 @@
           "integrations"
         ],
         "summary": "List Connections",
-        "description": "Возвращает активные подключения к внешним сервисам рабочего пространства. Секретные поля `credentials` маскируются.",
+        "description": "Возвращает подключения рабочего пространства к внешним сервисам. Секреты в ответ не включаются.",
         "operationId": "list_connections",
         "responses": {
           "200": {
@@ -4449,7 +4449,7 @@
           "integrations"
         ],
         "summary": "Marketplace Install Callback",
-        "description": "Принимает редирект от маркетплейса провайдера и активирует подключение.",
+        "description": "Завершает установку из маркетплейса внешнего сервиса: создаёт или обновляет подключение.",
         "operationId": "marketplace_install_callback",
         "security": [
           {
@@ -4575,7 +4575,7 @@
           "mcp"
         ],
         "summary": "Create Mcp Connection",
-        "description": "Подключает MCP-сервер: проверяет доступность, считывает список инструментов и сохраняет токен в зашифрованном виде.",
+        "description": "Подключает MCP-сервер. Проверяет доступность сервера; токен хранится в зашифрованном виде.",
         "operationId": "create_mcp_connection",
         "requestBody": {
           "content": {
@@ -4786,13 +4786,179 @@
         }
       }
     },
+    "/api/phone-numbers/rental/quote": {
+      "get": {
+        "tags": [
+          "phone-numbers"
+        ],
+        "summary": "Rental Quote",
+        "description": "Точная цена аренды для выбранной категории и региона (ежемесячная плата и стоимость подключения).",
+        "operationId": "rental_quote",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "country_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2,
+              "title": "Country Code"
+            }
+          },
+          {
+            "name": "category_name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "title": "Category Name"
+            }
+          },
+          {
+            "name": "region_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "title": "Region Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RentalQuoteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/phone-numbers/rental/numbers": {
+      "get": {
+        "tags": [
+          "phone-numbers"
+        ],
+        "summary": "Rental Numbers",
+        "description": "Возвращает доступные к аренде номера выбранной категории и региона для выбора конкретного номера.",
+        "operationId": "rental_numbers",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "country_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 2,
+              "title": "Country Code"
+            }
+          },
+          {
+            "name": "category_name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "title": "Category Name"
+            }
+          },
+          {
+            "name": "region_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "title": "Region Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AvailableNumberResponse"
+                  },
+                  "title": "Response Rental Numbers"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/phone-numbers/rental": {
       "post": {
         "tags": [
           "phone-numbers"
         ],
         "summary": "Rent Phone Number",
-        "description": "Арендует новый номер у Voximplant и сразу списывает первую месячную плату\nс баланса рабочего пространства. Минуты тарифа на аренду не расходуются —\nоплата только с баланса. При недостатке средств возвращается 402.",
+        "description": "Арендует новый номер у оператора и сразу списывает первую месячную плату\nс баланса рабочего пространства. Минуты тарифа на аренду не расходуются —\nоплата только с баланса. При недостатке средств возвращается 402.",
         "operationId": "rent_phone_number",
         "requestBody": {
           "content": {
@@ -4872,7 +5038,7 @@
           "phone-numbers"
         ],
         "summary": "Attach Byoc Forwarding",
-        "description": "Подключает существующий номер клиента через переадресацию: мы выдаём\nномер-приёмник у Voximplant, клиент настраивает у своего оператора\nбезусловную переадресацию (``**21*<номер-приёмник>#`` для МТС / Билайн /\nМегафон / Tele2). Входящие звонки на маркетинговый номер начинают\nобрабатываться ассистентом. Исходящих с этого номера нет — он только\nдля входящих. Стоимость номера-приёмника списывается ежемесячно с\nбаланса; при недостатке средств — 402.",
+        "description": "Подключает существующий номер клиента через переадресацию: мы выдаём\nномер-приёмник у оператора, клиент настраивает у своего оператора\nбезусловную переадресацию (``**21*<номер-приёмник>#`` для МТС / Билайн /\nМегафон / Tele2). Входящие звонки на маркетинговый номер начинают\nобрабатываться ассистентом. Исходящих с этого номера нет — он только\nдля входящих. Стоимость номера-приёмника списывается ежемесячно с\nбаланса; при недостатке средств — 402.",
         "operationId": "attach_byoc_forwarding",
         "requestBody": {
           "content": {
@@ -4929,6 +5095,56 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ByocSipCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneNumberResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/phone-numbers/byoc/external": {
+      "post": {
+        "tags": [
+          "phone-numbers"
+        ],
+        "summary": "Register External Number",
+        "description": "Регистрирует уже подключённый внешний номер для обработки входящих звонков ассистентом (без аренды).",
+        "operationId": "register_external_number",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalNumberCreate"
               }
             }
           },
@@ -5548,7 +5764,7 @@
           "analytics"
         ],
         "summary": "Get Analytics Summary",
-        "description": "Возвращает агрегированные показатели за период одним числом: всего звонков, длительность, процент успеха, стоимость.",
+        "description": "Сводные показатели за период: всего звонков, длительность, процент успеха, стоимость, тональность. Без дат — за всё время.",
         "operationId": "get_analytics_summary",
         "security": [
           {
@@ -5673,7 +5889,7 @@
           "billing"
         ],
         "summary": "Get Billing Overview",
-        "description": "Возвращает сводную информацию по биллингу рабочего пространства: подписка,\nсохранённые карты, последние платежи, триал, использование и списания за\nтекущий период. Один запрос вместо нескольких для отрисовки страницы\nбиллинга.",
+        "description": "Возвращает сводку по биллингу: подписку, сохранённые карты, последние платежи, триал, использование и списания за текущий период.",
         "operationId": "get_billing_overview",
         "responses": {
           "200": {
@@ -6570,7 +6786,7 @@
           "compliance"
         ],
         "summary": "Export Data By Phone",
-        "description": "152-ФЗ ст. 14 (право на доступ). Возвращает все данные, связанные с\nуказанным номером в рамках рабочего пространства: метаданные звонков,\nтранскрипции, подписанные ссылки на записи.",
+        "description": "152-ФЗ ст. 14 (право на доступ). Возвращает все данные, связанные с\nуказанным номером в рамках рабочего пространства: метаданные звонков\nи транскрипции.",
         "operationId": "export_data_by_phone",
         "security": [
           {
@@ -8471,6 +8687,34 @@
         ],
         "title": "AutoReloadUpdateRequest"
       },
+      "AvailableNumberResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "phone_number": {
+            "type": "string",
+            "title": "Phone Number"
+          },
+          "monthly_fee_minor": {
+            "type": "integer",
+            "title": "Monthly Fee Minor"
+          },
+          "setup_fee_minor": {
+            "type": "integer",
+            "title": "Setup Fee Minor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "phone_number",
+          "monthly_fee_minor",
+          "setup_fee_minor"
+        ],
+        "title": "AvailableNumberResponse"
+      },
       "BalanceRunwayResponse": {
         "properties": {
           "balance_minor": {
@@ -8706,7 +8950,7 @@
             "maxLength": 64,
             "minLength": 1,
             "title": "Category Name",
-            "description": "Voximplant категория для приёмника (по умолчанию мобильный — самый дешёвый)",
+            "description": "Категория приёмника из каталога (по умолчанию мобильный — самый дешёвый)",
             "default": "RU MOBILE"
           },
           "region_id": {
@@ -8714,7 +8958,7 @@
             "maxLength": 32,
             "minLength": 1,
             "title": "Region Id",
-            "description": "ID региона из каталога Voximplant"
+            "description": "ID региона из каталога"
           },
           "friendly_name": {
             "anyOf": [
@@ -10655,6 +10899,53 @@
         ],
         "title": "ExportResponse"
       },
+      "ExternalNumberCreate": {
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "maxLength": 16,
+            "minLength": 8,
+            "pattern": "^\\+[1-9]\\d{6,14}$",
+            "title": "Phone Number",
+            "description": "External E.164 number registered for inbound routing to an assistant (no rental)"
+          },
+          "friendly_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Friendly Name",
+            "description": "Human-readable label"
+          },
+          "assistant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Id",
+            "description": "Default assistant for inbound calls"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/PhoneCapabilities",
+            "description": "Number capabilities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "phone_number"
+        ],
+        "title": "ExternalNumberCreate"
+      },
       "FirstMessageModeEnum": {
         "type": "string",
         "enum": [
@@ -10722,16 +11013,16 @@
             "type": "string",
             "title": "Call Sid"
           },
-          "twilio_terminated": {
+          "provider_terminated": {
             "type": "boolean",
-            "title": "Twilio Terminated"
+            "title": "Provider Terminated"
           }
         },
         "type": "object",
         "required": [
           "status",
           "call_sid",
-          "twilio_terminated"
+          "provider_terminated"
         ],
         "title": "HangupResponse"
       },
@@ -12915,14 +13206,27 @@
             "maxLength": 64,
             "minLength": 1,
             "title": "Category Name",
-            "description": "Voximplant phone category, e.g. 'RU MOBILE'"
+            "description": "Rental category name from the provider catalog"
           },
           "region_id": {
             "type": "string",
             "maxLength": 32,
             "minLength": 1,
             "title": "Region Id",
-            "description": "Voximplant region id from the catalog"
+            "description": "Region id from the provider catalog"
+          },
+          "number_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number Code",
+            "description": "Specific number to rent (browse-and-pick); omit for first available"
           },
           "friendly_name": {
             "anyOf": [
@@ -13517,6 +13821,24 @@
           "requires_regulation"
         ],
         "title": "RentalCategorySchema"
+      },
+      "RentalQuoteResponse": {
+        "properties": {
+          "monthly_fee_minor": {
+            "type": "integer",
+            "title": "Monthly Fee Minor"
+          },
+          "setup_fee_minor": {
+            "type": "integer",
+            "title": "Setup Fee Minor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "monthly_fee_minor",
+          "setup_fee_minor"
+        ],
+        "title": "RentalQuoteResponse"
       },
       "RentalRegionSchema": {
         "properties": {
@@ -14635,7 +14957,6 @@
       "TelephonyProviderEnum": {
         "type": "string",
         "enum": [
-          "twilio",
           "voximplant",
           "livekit"
         ],

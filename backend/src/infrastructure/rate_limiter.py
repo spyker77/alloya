@@ -118,19 +118,19 @@ class RateLimiter:
 
 
 class RateLimitConfig:
-    TWILIO_CALLS_PER_SECOND = 0.9
-    TWILIO_BURST_CAPACITY = 1
     VOXIMPLANT_CALLS_PER_SECOND = 5.0
     VOXIMPLANT_BURST_CAPACITY = 10
+    LIVEKIT_CALLS_PER_SECOND = 3.0
+    LIVEKIT_BURST_CAPACITY = 5
     LLM_BURST_CAPACITY = 10
-
-    @staticmethod
-    def get_global_twilio_rate_limit_key() -> str:
-        return "rate_limit:twilio:global"
 
     @staticmethod
     def get_global_voximplant_rate_limit_key() -> str:
         return "rate_limit:voximplant:global"
+
+    @staticmethod
+    def get_global_livekit_rate_limit_key() -> str:
+        return "rate_limit:livekit:global"
 
     @staticmethod
     def get_telephony_rate_limit(provider: TelephonyProviderEnum) -> tuple[str, float, int]:
@@ -141,12 +141,14 @@ class RateLimitConfig:
                     RateLimitConfig.VOXIMPLANT_CALLS_PER_SECOND,
                     RateLimitConfig.VOXIMPLANT_BURST_CAPACITY,
                 )
-            case TelephonyProviderEnum.TWILIO:
+            case TelephonyProviderEnum.LIVEKIT:
                 return (
-                    RateLimitConfig.get_global_twilio_rate_limit_key(),
-                    RateLimitConfig.TWILIO_CALLS_PER_SECOND,
-                    RateLimitConfig.TWILIO_BURST_CAPACITY,
+                    RateLimitConfig.get_global_livekit_rate_limit_key(),
+                    RateLimitConfig.LIVEKIT_CALLS_PER_SECOND,
+                    RateLimitConfig.LIVEKIT_BURST_CAPACITY,
                 )
+            case _:
+                raise ValueError(f"No telephony rate limit configured for provider {provider!r}")
 
     @staticmethod
     def get_llm_key(model: str) -> str:

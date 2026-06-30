@@ -1,0 +1,40 @@
+{{- if and .Values.livekit.enabled .Values.livekit.server.inCluster }}
+{{- $redis := .Values.livekit.redisAddress }}
+{{- if and (not $redis) .Values.valkey.enabled }}{{ $redis = printf "%s-valkey:%v" .Release.Name (.Values.valkey.port | int) }}{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-livekit-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit
+data:
+  livekit.yaml: |
+    port: {{ .Values.livekit.server.port }}
+    rtc:
+      tcp_port: 7881
+      port_range_start: 50000
+      port_range_end: 50100
+      use_external_ip: {{ .Values.livekit.server.useExternalIp }}
+    {{- if $redis }}
+    redis:
+      address: {{ $redis }}
+    {{- end }}
+    logging:
+      level: info
+    webhook:
+      api_key: {{ .Values.livekit.apiKeyId }}
+      urls:
+        - http://{{ .Release.Name }}-livekit-dispatcher:{{ .Values.livekit.dispatcher.port }}/livekit/webhook
+  sip.yaml: |
+    {{- if $redis }}
+    redis:
+      address: {{ $redis }}
+    {{- end }}
+    sip_port: {{ .Values.livekit.sip.sipPort }}
+    rtp_port: {{ .Values.livekit.sip.rtpPortRange | quote }}
+    use_external_ip: {{ .Values.livekit.sip.useExternalIp }}
+    logging:
+      level: info
+{{- end }}

@@ -2,7 +2,8 @@ import argparse
 import sys
 
 import httpx
-from _helper import (
+
+from ._helper import (
     check_server,
     get_auth_headers,
     resolve_test_phone,
@@ -22,11 +23,6 @@ def main() -> int:
     parser.add_argument(
         "--to",
         help="Destination phone for self-call (default: $ALLOYA_TEST_PHONE)",
-    )
-    parser.add_argument(
-        "--allow-twilio",
-        action="store_true",
-        help="Don't fail if Twilio would be selected — just warn (useful while we still keep Twilio working in parallel).",
     )
     args = parser.parse_args()
 
@@ -90,16 +86,11 @@ def main() -> int:
 
     # 5) Provider check.
     if selected["provider"] != REQUIRED_PROVIDER:
-        msg_kind = "⚠️  WARNING" if args.allow_twilio else "❌"
-        print(f"\n{msg_kind} The selected phone is {selected['provider']!r}, not voximplant.")
+        print(f"\n❌ The selected phone is {selected['provider']!r}, not voximplant.")
         print("   /calls/dial picks the FIRST active non-forwarding phone, so to force")
-        print("   Voximplant you need to either:")
-        print("     - release/suspend the Twilio DID, or")
-        print("     - delete it from the workspace (dashboard → phone numbers → trash icon).")
-        if not args.allow_twilio:
-            print("\n   Re-run with --allow-twilio to acknowledge and continue anyway.")
-            return 3
-        # In allow-twilio mode the warning above is enough — fall through.
+        print("   Voximplant you need to release/suspend or delete the other DID")
+        print("   (dashboard → phone numbers → trash icon).")
+        return 3
 
     # 6) Voice capability check on the selected phone.
     capabilities = selected.get("capabilities") or {}

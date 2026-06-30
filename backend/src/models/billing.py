@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, LargeBinary, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -44,6 +44,7 @@ class BillingPlan(AbstractBase):
 
 class Subscription(AbstractBase):
     __tablename__ = "subscriptions"
+    __table_args__ = (CheckConstraint("credit_balance >= 0", name="ck_subscriptions_credit_balance_nonneg"),)
 
     status: Mapped[SubscriptionStatusEnum] = mapped_column(
         Enum(SubscriptionStatusEnum, native_enum=False, length=64),

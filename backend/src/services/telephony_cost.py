@@ -7,24 +7,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import CallStatusEnum, TelephonyProviderEnum
+from src.enums.telephony import DEFAULT_TELEPHONY_PROVIDER, CallStatusEnum, TelephonyProviderEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.factory import get_call_manager
-from src.infrastructure.twilio import get_twilio_client
 from src.models.call import Call
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.services.cost_tracking import CostService
+from src.services.exolve_pricing import exolve_call_cost_rub
+from src.services.fx import get_usd_to_rub
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
+EXOLVE_COST_SOURCE = "exolve"
+
 
 async def _resolve_providers(
-    db: AsyncSession, phone_number_ids: list[UUID | None]
+    db: AsyncSession,
+    phone_number_ids: list[UUID | None],
 ) -> dict[UUID | None, TelephonyProviderEnum]:
-    # phone_number_id is None → platform-owned (test/demo) → Twilio. Unknown IDs also Twilio.
-    result: dict[UUID | None, TelephonyProviderEnum] = {None: TelephonyProviderEnum.TWILIO}
+    # phone_number_id is None → platform-owned (test/demo) dialed over our own media edge; unknown IDs too.
+    result: dict[UUID | None, TelephonyProviderEnum] = {None: DEFAULT_TELEPHONY_PROVIDER}
 
     unique_ids = {pid for pid in phone_number_ids if pid is not None}
     if not unique_ids:
@@ -32,36 +36,41 @@ async def _resolve_providers(
 
     rows = await db.execute(select(PhoneNumber.id, PhoneNumber.provider).where(PhoneNumber.id.in_(unique_ids)))
     for pid, provider in rows.all():
-        result[pid] = provider or TelephonyProviderEnum.TWILIO
+        result[pid] = provider or DEFAULT_TELEPHONY_PROVIDER
 
     missing = unique_ids - result.keys()
     if missing:
         logger.warning(f"PhoneNumber rows missing or lacking provider: {sorted(missing)}")
         for pid in missing:
-            result[pid] = TelephonyProviderEnum.TWILIO
+            result[pid] = DEFAULT_TELEPHONY_PROVIDER
 
     return result
 
 
+async def _voice_cost(
+    provider: TelephonyProviderEnum,
+    call_sid: str,
+    called_number: str,
+    duration_seconds: int,
+) -> tuple[float | None, str, dict]:
+    if provider == TelephonyProviderEnum.LIVEKIT:
+        cost_rub = exolve_call_cost_rub(called_number, duration_seconds)
+        if cost_rub <= 0:
+            return None, EXOLVE_COST_SOURCE, {}
+        usd_to_rub = await get_usd_to_rub()
+        detail = {"called_number": called_number, "duration_s": duration_seconds, "cost_rub": cost_rub}
+        return cost_rub / usd_to_rub, EXOLVE_COST_SOURCE, detail
+
+    price = await _fetch_voice_price(provider, call_sid)
+    return price, provider.value, {"call_sid": call_sid}
+
+
 async def _fetch_voice_price(provider: TelephonyProviderEnum, call_sid: str) -> float | None:
     match provider:
-        case TelephonyProviderEnum.TWILIO:
-            return await _fetch_twilio_call_price(call_sid)
         case TelephonyProviderEnum.VOXIMPLANT:
             return await _fetch_voximplant_call_price(call_sid)
-
-
-async def _fetch_twilio_call_price(call_sid: str) -> float | None:
-    client = get_twilio_client()
-    twilio_call = await client.calls(call_sid).fetch_async()
-    if twilio_call.price is None:
-        return None
-
-    price = abs(float(twilio_call.price))
-    if twilio_call.price_unit and twilio_call.price_unit.upper() != "USD":
-        logger.warning(f"Twilio call {call_sid} billed in {twilio_call.price_unit}, not USD")
-
-    return price
+        case _:
+            raise ValueError(f"No voice-price fetch for telephony provider {provider!r}")
 
 
 async def _fetch_voximplant_call_price(call_sid: str) -> float | None:
@@ -87,8 +96,8 @@ async def _fetch_voximplant_call_price(call_sid: str) -> float | None:
 
 
 class TelephonyCostReconciler:
-    BATCH_SIZE = 100  # respect Twilio's ~100 req/min limit
-    LOOKBACK_HOURS = 24  # Twilio populates price within minutes
+    BATCH_SIZE = 100  # one DB batch per run; also stays under provider API rate limits when a fetch is needed
+    LOOKBACK_HOURS = 24  # reconcile only recently-ended calls; cost lands within minutes, 24h covers retries
 
     async def reconcile(self) -> dict[str, int]:
         stats = {"voice_recorded": 0, "voice_skipped": 0}
@@ -106,7 +115,16 @@ class TelephonyCostReconciler:
         async with db_context() as db:
             query = (
                 select(Call)
-                .options(load_only(Call.id, Call.workspace_id, Call.call_sid, Call.phone_number_id))
+                .options(
+                    load_only(
+                        Call.id,
+                        Call.workspace_id,
+                        Call.call_sid,
+                        Call.phone_number_id,
+                        Call.called_number,
+                        Call.duration,
+                    )
+                )
                 .where(
                     Call.status == CallStatusEnum.COMPLETED,
                     Call.call_sid.is_not(None),
@@ -123,13 +141,23 @@ class TelephonyCostReconciler:
             result = await db.execute(query)
             calls = list(result.scalars().all())
             providers = await _resolve_providers(db, [c.phone_number_id for c in calls])
-            call_data = [(call.id, call.workspace_id, call.call_sid, providers[call.phone_number_id]) for call in calls]
+            call_data = [
+                (
+                    call.id,
+                    call.workspace_id,
+                    call.call_sid,
+                    call.called_number,
+                    call.duration,
+                    providers[call.phone_number_id],
+                )
+                for call in calls
+            ]
 
-        for call_id, workspace_id, call_sid, provider in call_data:
+        for call_id, workspace_id, call_sid, called_number, duration, provider in call_data:
             try:
-                price = await _fetch_voice_price(provider, call_sid)
+                amount_usd, source, detail = await _voice_cost(provider, call_sid, called_number, duration)
 
-                if price is None:
+                if amount_usd is None:
                     stats["voice_skipped"] += 1
                     continue
 
@@ -137,9 +165,9 @@ class TelephonyCostReconciler:
                     workspace_id=workspace_id,
                     call_id=call_id,
                     category=CostCategoryEnum.TELEPHONY_VOICE,
-                    source=provider,
-                    amount_usd=price,
-                    detail={"call_sid": call_sid},
+                    source=source,
+                    amount_usd=amount_usd,
+                    detail=detail,
                 )
                 stats["voice_recorded"] += 1
 

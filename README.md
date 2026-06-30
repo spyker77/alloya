@@ -1,6 +1,6 @@
 # Alloya
 
-AI-powered voice assistant platform using **Twilio Media Streams**, **Voximplant**, and the **Yandex AI Studio Realtime API**.
+AI-powered voice assistant platform on **self-hosted LiveKit + Exolve telephony** (Exolve DIDs for RU; Voximplant for KZ/BY rentals + the call manager) and the **Yandex AI Studio Realtime API**.
 
 ## Features
 
@@ -61,31 +61,12 @@ Users are organized into **workspaces** with role-based access:
 
 **Demo login:** `demo@alloya.ru` / `DemoPass0+` (after `make seed`)
 
-## Local Development with Twilio Webhooks
+## Testing calls locally
 
-To test actual phone calls locally, you need a public URL for Twilio webhooks. We use [ngrok](https://ngrok.com), but it is started manually so the backend can run with multiple workers.
+No ngrok or carrier webhooks needed for the day-to-day loop:
 
-### Start ngrok (manual)
-
-```bash
-ngrok http 80 --domain=your-subdomain.ngrok-free.dev
-```
-
-Copy the tunnel hostname and set it in `compose.yml`:
-
-```yaml
-DOMAIN: "your-subdomain.ngrok-free.dev"
-```
-
-### Configure Twilio
-
-Point your Twilio phone number's **Voice Configuration** webhook to:
-
-```bash
-https://your-subdomain.ngrok-free.dev/api/webhook/call/incoming
-```
-
-This endpoint handles incoming calls. The phone number must be registered in the database and linked to an assistant.
+- **Web-call playground** (the daily AI-tuning loop) — a browser mic ↔ backend WebSocket (STT→LLM→TTS), no telephony involved. See `backend/tests/manual/check_web_call.py`.
+- **Real phone calls** — the LiveKit + Exolve media edge runs on a VM ([`deploy/livekit/`](./deploy/livekit/)), so a real-call go/no-go runs against that VM, not localhost (the browser path doesn't exercise SIP/RTP). See [`backend/README.md`](./backend/README.md) → "Telephony: LiveKit + Exolve".
 
 ## Production Deployment
 
@@ -127,7 +108,7 @@ make all        # Lint + test everything CI runs
 - **Frontend:** SvelteKit 2 + Svelte 5 (runes) + TypeScript + Tailwind CSS v4
 - **UI:** bits-ui v2, lucide-svelte, svelte-sonner
 - **AI Analysis:** Yandex AI Studio + PydanticAI agents for sentiment, mood curve, and outcome classification
-- **Voice:** Voximplant + Yandex AI Studio Realtime API
+- **Voice:** self-hosted LiveKit + Exolve (Voximplant for KZ/BY) + Yandex AI Studio Realtime API
 - **Storage:** managed S3-compatible object storage for recordings + uploaded knowledge files (MinIO locally)
 - **Knowledge:** Yandex AI Studio Vector Store + native file_search tool
 - **Agent integration:** MCP server (Model Context Protocol) via the `mcp` SDK / FastMCP, mounted at `/mcp`
@@ -142,7 +123,7 @@ backend/     FastAPI + SQLAlchemy + Yandex AI Studio
 frontend/    SvelteKit + Tailwind
 helm/        Kubernetes chart — prod deploy (see helm/README.md)
 Caddyfile    Local-dev reverse proxy (Caddy)
-deploy/      Static placeholder site (KZ/BY)
+deploy/      Out-of-cluster: LiveKit media edge (VM) + static placeholder site
 ```
 
 ## API
@@ -166,7 +147,7 @@ All routes are under `/api/*`. Full docs at `http://localhost/docs`.
 - Compliance: `/api/compliance/{export,erase}` (152-ФЗ data-subject requests)
 - Integrations: `/api/integrations` (Integration Hub connections)
 - Live: `WS /api/live/ws`
-- Webhooks: `/api/webhook/*` (Twilio voice, Voximplant VoxEngine scenario, payment provider, notification channel callbacks)
+- Webhooks: `/api/webhook/*` (LiveKit / Exolve / Voximplant call events, payment provider, notification channel callbacks)
 
 The **MCP server** (Model Context Protocol, for external AI agents) is mounted separately at `/mcp` — not under `/api`. Agents authenticate with a workspace API key as a Bearer token (`Authorization: Bearer …`) and call self-documenting tools (`make_call`, `list_calls`, `get_call` — with optional transcript/recording — and `list_assistants`); the public setup page is at `/mcp` (frontend). See `src/mcp_server.py`.
 
@@ -191,7 +172,7 @@ directions are supported.
 | ----------------- | ------------------ | ------------------------------- | ------- | -------- | ---------- |
 | `byoc_sip`        | Customer's carrier | SIP trunk creds                 | ✅      | ✅       | No         |
 | `byoc_forwarding` | Customer's carrier | Existing number + carrier `*21` | ✅      | ❌       | Yes        |
-| `provider_rented` | Customer (via VI)  | Voximplant verification (1×)    | ✅      | ✅       | Yes        |
+| `provider_rented` | Customer (via us)  | Carrier DID — Exolve (RU) / Voximplant (KZ·BY) | ✅      | ✅       | Yes        |
 
 Picking: PBX/SIP-capable → BYOC SIP. Just a regular carrier number, want AI
 receptionist → BYOC FWD. No telephony at all → Rental.
@@ -201,11 +182,13 @@ receptionist → BYOC FWD. No telephony at all → Rental.
 billable rentals whose monthly debit failed; held 30 days at the provider
 before we release.
 
-**Voximplant master-account model.** All customer-facing numbers (rentals
-and forwarding receivers) sit on our single Voximplant account
-(`Fastcom LLC` is the licensed RU operator under 126-ФЗ). Customer never
-sees Voximplant. KYC for the master account is done once by us; the
-resulting `regulation_address_id` is reused for every number we attach.
+**Carrier model — Exolve (RU) + Voximplant (KZ/BY + forwarding).** RU rented
+DIDs are provisioned via the Exolve Numbering API and carried over our self-
+hosted LiveKit edge. KZ/BY rentals and the `+7` forwarding receivers still sit
+on our single Voximplant master account (`Fastcom LLC` is the licensed RU
+operator under 126-ФЗ). Either way the customer never sees the carrier; KYC for
+the Voximplant master account is done once by us, and the resulting
+`regulation_address_id` is reused for every Voximplant number we attach.
 Trade-off: we own AUP / anti-spam responsibility for our numbers. Posture is
 "SaaS on a licensed operator", same as Smartcalls and similar RU voice-AI
 SaaS. The child-accounts pattern (each customer has their own VI sub-account,
@@ -261,15 +244,15 @@ receiver fee on top).
 
 **Cancellation is a saga.** Subscription `status = CANCELLED` is durable
 before any provider call runs. A taskiq task (`release_workspace_phones_task`)
-deactivates Voximplant numbers on the customer's behalf with retry-on-error +
-exponential backoff. Each step is idempotent (Voximplant deactivate returns
+deactivates the carrier's numbers on the customer's behalf with retry-on-error +
+exponential backoff. Each step is idempotent (the provider's deactivate returns
 "already released" as success), so retries are safe. No periodic
 reconciliation cron is needed for the happy path — the queue with at-least-
 once semantics is the durability layer.
 
 **Catalog cache lives in Valkey** — shared across all FastAPI workers in a
 k8s deployment. Without this, autoscaling out from 1 → N workers triggers
-N upstream Voximplant calls on every worker's first cold catalog fetch.
+N upstream carrier catalog calls on every worker's first cold catalog fetch.
 With it, the first hit warms the cache for all replicas. 1h TTL.
 
 **Multi-worker correctness:** all wallet mutations and SUSPENDED revivals
@@ -286,8 +269,9 @@ billable rented numbers (PROVIDER_RENTED + BYOC_FORWARDING); BYOC SIP is
 untouched (customer's own carrier owns those).
 
 **Pass-through pricing**: rentals and forwarding receivers are charged at
-Voximplant's wholesale rate, **no markup**. The platform fee is what we
-make money on; the number is a pass-through enabler.
+the carrier's wholesale rate (Exolve for RU rentals, Voximplant for KZ/BY +
+forwarding), **no markup**. The platform fee is what we make money on; the
+number is a pass-through enabler.
 
 **B2B payment rails — three of them, automated end-to-end:**
 

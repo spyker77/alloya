@@ -32,7 +32,6 @@
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import {
 		TriangleAlert,
-		ArrowRight,
 		Cable,
 		KeyRound,
 		Phone,
@@ -45,11 +44,9 @@
 	import { formatDate, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
-	import ByocSipDialog from './phone-numbers/ByocSipDialog.svelte';
-	import ByocForwardingDialog from './phone-numbers/ByocForwardingDialog.svelte';
+	import AddNumberWizard from './phone-numbers/AddNumberWizard.svelte';
 	import ForwardingInstructionsDialog from './phone-numbers/ForwardingInstructionsDialog.svelte';
 	import PhoneStatusBadge from './phone-numbers/PhoneStatusBadge.svelte';
-	import RentalDialog from './phone-numbers/RentalDialog.svelte';
 	import { canRetest, diagnosticReason, isTransitioning, sourceLabel } from './phone-numbers/helpers';
 
 	// Phone list itself stays as separate $state so the WebSocket handler
@@ -57,10 +54,7 @@
 	let phoneNumbers = $state<PhoneNumber[]>([]);
 	let assistants = $state<Assistant[]>([]);
 
-	let showAddChooser = $state(false);
-	let showByocDialog = $state(false);
-	let showByocFwdDialog = $state(false);
-	let showRentalDialog = $state(false);
+	let showAddWizard = $state(false);
 	let forwardingInstructionsFor = $state<PhoneNumber | null>(null);
 
 	let showEditPhoneNumber = $state(false);
@@ -106,24 +100,21 @@
 		newPhoneAssistantId = '';
 	}
 
-	function handleRentalAttached(phone: PhoneNumber) {
+	function handleWizardAttached(phone: PhoneNumber) {
 		phoneNumbers = [phone, ...phoneNumbers];
-		toast.success(m.toasts_phonenumberrented());
-	}
-
-	function handleForwardingAttached(phone: PhoneNumber) {
-		phoneNumbers = [phone, ...phoneNumbers];
-		forwardingInstructionsFor = phone;
-	}
-
-	function handleByocAttached(phone: PhoneNumber) {
-		phoneNumbers = [phone, ...phoneNumbers];
-		if (phone.status === 'active') {
-			toast.success(m.toasts_sipattached());
-		} else if (phone.status === 'failed') {
-			toast.error(diagnosticReason(phone) ?? m.toasts_sipattachfailed_title());
+		showAddWizard = false;
+		if (phone.source === 'byoc_forwarding') {
+			forwardingInstructionsFor = phone; // show the **21*…# code immediately
+		} else if (phone.source === 'byoc_sip') {
+			if (phone.status === 'active') {
+				toast.success(m.toasts_sipattached());
+			} else if (phone.status === 'failed') {
+				toast.error(diagnosticReason(phone) ?? m.toasts_sipattachfailed_title());
+			} else {
+				toast.info(m.toasts_sipattached_pending());
+			}
 		} else {
-			toast.info(m.toasts_sipattached_pending());
+			toast.success(m.toasts_phonenumberrented());
 		}
 	}
 
@@ -288,7 +279,7 @@
 			<CardTitle>{m.settings_phonenumberstitle()}</CardTitle>
 			<CardDescription>{m.settings_phonenumbersdesc()}</CardDescription>
 		</div>
-		<Button onclick={() => (showAddChooser = true)}>
+		<Button onclick={() => (showAddWizard = true)}>
 			<Plus class="mr-2 h-4 w-4" />
 			{m.settings_addphonenumber()}
 		</Button>
@@ -413,6 +404,12 @@
 									>
 										<KeyRound class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
 										{m.settings_phonebyoc_rotate_password_short()}
+									</Button>
+								{/if}
+								{#if phone.source === 'byoc_forwarding'}
+									<Button variant="outline" size="sm" onclick={() => (forwardingInstructionsFor = phone)}>
+										<PhoneForwarded class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
+										{m.settings_phonefwd_showcode()}
 									</Button>
 								{/if}
 								<Button variant="outline" size="sm" onclick={() => openEditPhoneNumber(phone)}>
@@ -545,6 +542,12 @@
 												<KeyRound class="h-3.5 w-3.5" strokeWidth={2} />
 											</Button>
 										{/if}
+										{#if phone.source === 'byoc_forwarding'}
+											<Button variant="outline" size="sm" onclick={() => (forwardingInstructionsFor = phone)}>
+												<PhoneForwarded class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
+												{m.settings_phonefwd_showcode()}
+											</Button>
+										{/if}
 										<Button variant="outline" size="sm" onclick={() => openEditPhoneNumber(phone)}>
 											{m.common_edit()}
 										</Button>
@@ -571,104 +574,12 @@
 	</CardContent>
 </Card>
 
-<!-- Top-of-funnel chooser: 3 tiles by source. BYOC FWD is featured first
-	 because it's the easiest path for the largest SMB segment (existing
-	 carrier number, no PBX). BYOC SIP is for technical customers with their
-	 own trunk. Rental is for customers with no telephony at all. -->
-<Dialog
-	open={showAddChooser}
-	title={m.settings_phonenumber_chooseflow_title()}
-	class="max-w-2xl"
-	onOpenChange={(open) => {
-		if (!open) showAddChooser = false;
-	}}
->
-	<!-- Order reflects realistic SMB adoption: Rental is the easy path for the
-		 largest segment (no PBX, no carrier dial codes), so it leads. BYOC FWD
-		 next for customers who specifically want to keep their marketed number.
-		 BYOC SIP last — technical path for customers with PBX/SIP infra. -->
-	<div class="grid gap-3 sm:grid-cols-3">
-		<button
-			type="button"
-			class="border-primary/40 hover:border-primary hover:bg-primary/5 group flex flex-col items-start gap-3 rounded-lg border-2 p-4 text-left transition-all"
-			onclick={() => {
-				showAddChooser = false;
-				showRentalDialog = true;
-			}}
-		>
-			<div class="bg-primary/10 text-primary rounded-full p-2">
-				<Radio class="h-5 w-5" strokeWidth={2} />
-			</div>
-			<div class="flex-1">
-				<div class="flex items-center gap-1.5 font-semibold">
-					{m.settings_phonenumber_addrented()}
-					<ArrowRight class="h-4 w-4 transition-transform group-hover:translate-x-0.5" strokeWidth={2} />
-				</div>
-				<p class="text-muted-foreground mt-1 text-sm">{m.settings_phonerental_descshort()}</p>
-			</div>
-		</button>
-
-		<button
-			type="button"
-			class="border-border hover:border-foreground/30 hover:bg-muted/30 group flex flex-col items-start gap-3 rounded-lg border-2 p-4 text-left transition-all"
-			onclick={() => {
-				showAddChooser = false;
-				showByocFwdDialog = true;
-			}}
-		>
-			<div class="bg-muted text-muted-foreground rounded-full p-2">
-				<PhoneForwarded class="h-5 w-5" strokeWidth={2} />
-			</div>
-			<div class="flex-1">
-				<div class="flex items-center gap-1.5 font-semibold">
-					{m.settings_phonenumber_addforwarding()}
-					<ArrowRight class="h-4 w-4 transition-transform group-hover:translate-x-0.5" strokeWidth={2} />
-				</div>
-				<p class="text-muted-foreground mt-1 text-sm">{m.settings_phonefwd_descshort()}</p>
-			</div>
-		</button>
-
-		<button
-			type="button"
-			class="border-border hover:border-foreground/30 hover:bg-muted/30 group flex flex-col items-start gap-3 rounded-lg border-2 p-4 text-left transition-all"
-			onclick={() => {
-				showAddChooser = false;
-				showByocDialog = true;
-			}}
-		>
-			<div class="bg-muted text-muted-foreground rounded-full p-2">
-				<Cable class="h-5 w-5" strokeWidth={2} />
-			</div>
-			<div class="flex-1">
-				<div class="flex items-center gap-1.5 font-semibold">
-					{m.settings_phonenumber_addbyoc()}
-					<ArrowRight class="h-4 w-4 transition-transform group-hover:translate-x-0.5" strokeWidth={2} />
-				</div>
-				<p class="text-muted-foreground mt-1 text-sm">{m.settings_phonebyoc_descshort()}</p>
-			</div>
-		</button>
-	</div>
-</Dialog>
-
-<ByocForwardingDialog
-	open={showByocFwdDialog}
+<!-- Unified goal-first add-number flow: "есть номер?" → аренда | (переадресация | SIP). -->
+<AddNumberWizard
+	open={showAddWizard}
 	{assistants}
-	onAttached={handleForwardingAttached}
-	onClose={() => (showByocFwdDialog = false)}
-/>
-
-<ByocSipDialog
-	open={showByocDialog}
-	{assistants}
-	onAttached={handleByocAttached}
-	onClose={() => (showByocDialog = false)}
-/>
-
-<RentalDialog
-	open={showRentalDialog}
-	{assistants}
-	onAttached={handleRentalAttached}
-	onClose={() => (showRentalDialog = false)}
+	onAttached={handleWizardAttached}
+	onClose={() => (showAddWizard = false)}
 />
 
 <ForwardingInstructionsDialog phone={forwardingInstructionsFor} onClose={() => (forwardingInstructionsFor = null)} />

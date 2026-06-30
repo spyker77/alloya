@@ -10,15 +10,9 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-# Ensure the backend package root is on sys.path so `src` is importable
-# regardless of the working directory.
-_BACKEND_ROOT = str(Path(__file__).resolve().parents[2])
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
-
 from src.ai.models import MODEL_REGISTRY, Unit
 
-# Default credentials: demo user with real Twilio number.
+# Default credentials: demo user with real phone number.
 DEFAULT_EMAIL = "demo@alloya.ru"
 DEFAULT_PASSWORD = "DemoPass0+"
 
@@ -211,19 +205,14 @@ def monitor_call(
     return False, {}
 
 
-def cleanup_test_call(base_url: str, call_sid: str) -> None:
+def cleanup_test_call(base_url: str, auth_headers: dict, call_id: str) -> None:
     print("\n🧹 Cleaning up test call...")
     try:
-        response = httpx.post(
-            f"{base_url}/api/webhook/call/status",
-            data={"CallSid": call_sid, "CallStatus": "completed", "CallDuration": "0"},
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            timeout=10,
-        )
-        if response.status_code == 204:
+        response = httpx.post(f"{base_url}/api/calls/{call_id}/hangup", headers=auth_headers, timeout=10)
+        if response.status_code == 200:
             print("✓ Test call cleaned up (phone slot released)")
         else:
-            print(f"⚠ Cleanup returned status {response.status_code}")
+            print(f"⚠ Cleanup returned status {response.status_code}: {response.text[:120]}")
     except Exception as e:
         print(f"⚠ Cleanup failed: {e}")
 
@@ -337,9 +326,6 @@ def default_message_printer(message: dict) -> None:
 
 def get_realtime_pricing_ref(model_id: str) -> dict:
     # Per-million USD token rates for the cost-profiling display, read from the rate book.
-    _backend_root = str(Path(__file__).resolve().parent.parent.parent)
-    if _backend_root not in sys.path:
-        sys.path.insert(0, _backend_root)
 
     spec = MODEL_REGISTRY.get(model_id)
     if not spec:

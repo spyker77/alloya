@@ -2,14 +2,12 @@ import asyncio
 import contextlib
 import json
 import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import websockets
-from _helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from check_team_collaboration import ENTRY, SALES, TECH, setup_team
-from eval_voice import API_BASE_URL, APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, _stream_audio, _synth, _to_pcm24
+
+from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
+from .check_team_collaboration import ENTRY, SALES, TECH, setup_team
+from .eval_voice import API_BASE_URL, APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, _stream_audio, _synth, _to_pcm24
 
 # Does the REAL voice path route to a teammate? Routing is decided by the text-model control plane and
 # observed here via the mechanism-agnostic {"type":"handoff"} event (no model-emitted transfer tool).

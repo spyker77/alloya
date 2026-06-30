@@ -18,6 +18,7 @@ from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tenacity import wait_exponential, wait_random_exponential
 
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
@@ -85,7 +86,16 @@ from src.services.fx import FX_REDIS_KEY
 from src.services.health import HealthService
 from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.services.live import LiveConnectionManager
-from src.services.numbers import AttachedRental, AttachedSipTrunk, RentalCatalog, RentalRegion, SipTestResult
+from src.services.numbers import (
+    AttachedRental,
+    AttachedSipTrunk,
+    AvailableNumber,
+    RentalCatalog,
+    RentalCategoryUnavailableError,
+    RentalQuote,
+    RentalRegion,
+    SipTestResult,
+)
 from src.services.plan_catalog import reconcile_plan_catalog
 from src.services.team import TeamService
 from src.services.user import UserService
@@ -145,6 +155,12 @@ async def _clear_integration_token_cache():
 def _reset_fake_knowledge_backend():
     FakeKnowledgeBackend.reset()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _zero_tenacity_backoff(monkeypatch):
+    monkeypatch.setattr(wait_exponential, "__call__", lambda *_: 0.0)
+    monkeypatch.setattr(wait_random_exponential, "__call__", lambda *_: 0.0)
 
 
 @pytest.fixture(autouse=True)
@@ -1050,7 +1066,7 @@ def _phone_number_defaults(**overrides) -> dict:
     data = {
         "phone_number": f"+1415555{str(uuid4().int)[:4]}",
         "friendly_name": f"Test Number {uuid4()}",
-        "provider": TelephonyProviderEnum.TWILIO,
+        "provider": TelephonyProviderEnum.VOXIMPLANT,
         "capabilities": {"voice": True, "sms": False},
         "source": PhoneNumberSourceEnum.PROVIDER_RENTED,
         "status": PhoneNumberStatusEnum.ACTIVE,
@@ -1095,17 +1111,30 @@ class FakeCrypto:
 
 
 class FakeRentalManager:
-    def __init__(self, catalog=None, regions=None, attach=None, deactivate_error=None, owned=None):
+    def __init__(
+        self,
+        catalog=None,
+        regions=None,
+        attach=None,
+        deactivate_error=None,
+        owned=None,
+        quote=None,
+        available=None,
+    ):
         self._catalog = catalog
         self._regions = regions
         self._attach = attach
         self._deactivate_error = deactivate_error
         self._owned = owned
+        self._quote = quote
+        self._available = available
         self.catalog_calls: list = []
         self.regions_calls: list = []
         self.attach_calls: list = []
         self.deactivate_calls: list = []
         self.list_owned_calls: int = 0
+        self.quote_calls: list = []
+        self.available_calls: list = []
 
     async def list_catalog(self, country_code):
         self.catalog_calls.append(country_code)
@@ -1125,6 +1154,38 @@ class FakeRentalManager:
                 )
             ]
         return [RentalRegion(region_id="1", name="Default", monthly_fee_minor=37000)]
+
+    async def quote(self, spec):
+        self.quote_calls.append(spec)
+        if self._quote is not None:
+            if isinstance(self._quote, Exception):
+                raise self._quote
+            return self._quote
+        # Default: mirror list_regions pricing so existing tests keep their pre-flight expected_total.
+        regions = await self.list_regions(spec.country_code, spec.category_name)
+        region = next((r for r in regions if r.region_id == spec.region_id), None)
+        if region is None:
+            raise RentalCategoryUnavailableError(f"no region {spec.region_id}")
+        return RentalQuote(monthly_fee_minor=region.monthly_fee_minor, setup_fee_minor=region.setup_fee_minor)
+
+    async def list_available(self, spec, limit=20):
+        self.available_calls.append((spec, limit))
+        if self._available is not None:
+            return self._available
+        return [
+            AvailableNumber(
+                number_code="79001112233",
+                e164_number="+79001112233",
+                monthly_fee_minor=15500,
+                setup_fee_minor=60000,
+            ),
+            AvailableNumber(
+                number_code="79004445566",
+                e164_number="+79004445566",
+                monthly_fee_minor=15500,
+                setup_fee_minor=60000,
+            ),
+        ]
 
     async def attach(self, spec):
         self.attach_calls.append(spec)
@@ -1333,7 +1394,7 @@ def configured_max(monkeypatch):
 
 @pytest.fixture
 async def clean_global_rate_limit(redis_client):
-    key = RateLimitConfig.get_global_twilio_rate_limit_key()
+    key = RateLimitConfig.get_global_livekit_rate_limit_key()
     await redis_client.delete(f"{key}:tokens", f"{key}:last_update")
     yield
     await redis_client.delete(f"{key}:tokens", f"{key}:last_update")

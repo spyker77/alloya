@@ -23,6 +23,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
+	import { Field } from '$lib/components/ui/field';
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Slider } from '$lib/components/ui/slider';
@@ -303,61 +304,58 @@
 	</CardHeader>
 	<CardContent class="space-y-4">
 		<div class="grid gap-4 md:grid-cols-3">
-			<div class="space-y-2">
-				<Label for="name">{m.assistants_form_name()} *</Label>
+			<Field label={m.assistants_form_name()} required error={nameError}>
+				{#snippet control(props)}
+					<Input
+						{...props}
+						placeholder={m.assistants_form_nameplaceholder()}
+						bind:value={name}
+						enterkeyhint="next"
+						{disabled}
+						oninput={() => (nameError = '')}
+					/>
+				{/snippet}
+			</Field>
+			<Field label={m.assistants_form_voice()}>
+				{#snippet control(props)}
+					<Select
+						{...props}
+						value={voice}
+						options={VOICES.map((v) => ({ value: v, label: voiceLabel(v) }))}
+						{disabled}
+						onchange={(next) => {
+							voice = next as typeof voice;
+							if (!isAmpluaCompatible(voice, amplua)) {
+								amplua = defaultAmpluaForVoice(voice);
+							}
+						}}
+					/>
+				{/snippet}
+			</Field>
+			<Field label={m.assistants_form_amplua()}>
+				{#snippet control(props)}
+					<Select
+						{...props}
+						value={amplua}
+						onchange={(next) => {
+							amplua = next as YandexAmpluaType;
+						}}
+						options={compatibleAmpluaFor(voice).map((a) => ({ value: a, label: ampluaLabel(a) }))}
+						{disabled}
+					/>
+				{/snippet}
+			</Field>
+		</div>
+		<Field label={m.assistants_form_description()}>
+			{#snippet control(props)}
 				<Input
-					id="name"
-					placeholder={m.assistants_form_nameplaceholder()}
-					bind:value={name}
-					enterkeyhint="next"
-					required
-					{disabled}
-					class={nameError ? 'border-destructive' : ''}
-					aria-invalid={nameError ? 'true' : undefined}
-					aria-describedby={nameError ? 'assistant-name-error' : undefined}
-					oninput={() => (nameError = '')}
-				/>
-				{#if nameError}
-					<p id="assistant-name-error" class="text-destructive text-xs">{nameError}</p>
-				{/if}
-			</div>
-			<div class="space-y-2">
-				<Label for="voice">{m.assistants_form_voice()}</Label>
-				<Select
-					id="voice"
-					value={voice}
-					options={VOICES.map((v) => ({ value: v, label: voiceLabel(v) }))}
-					{disabled}
-					onchange={(next) => {
-						voice = next as typeof voice;
-						if (!isAmpluaCompatible(voice, amplua)) {
-							amplua = defaultAmpluaForVoice(voice);
-						}
-					}}
-				/>
-			</div>
-			<div class="space-y-2">
-				<Label for="amplua">{m.assistants_form_amplua()}</Label>
-				<Select
-					id="amplua"
-					value={amplua}
-					onchange={(next) => {
-						amplua = next as YandexAmpluaType;
-					}}
-					options={compatibleAmpluaFor(voice).map((a) => ({ value: a, label: ampluaLabel(a) }))}
+					{...props}
+					placeholder={m.assistants_form_descriptionplaceholder()}
+					bind:value={description}
 					{disabled}
 				/>
-			</div>
-		</div>
-		<div class="space-y-2">
-			<Label for="description">{m.assistants_form_description()}</Label>
-			<Input
-				id="description"
-				placeholder={m.assistants_form_descriptionplaceholder()}
-				bind:value={description}
-				{disabled}
-			/>
-		</div>
+			{/snippet}
+		</Field>
 	</CardContent>
 </Card>
 
@@ -397,23 +395,17 @@
 			<Label for="sendFirstMessage" class="cursor-pointer">{m.assistants_form_sendfirstmessage()}</Label>
 		</div>
 		{#if sendFirstMessage}
-			<div class="space-y-2">
-				<Label for="firstMessage">{m.assistants_form_message()} *</Label>
-				<Input
-					id="firstMessage"
-					placeholder={m.assistants_form_firstmessageplaceholder()}
-					bind:value={firstMessage}
-					required
-					{disabled}
-					class={firstMessageError ? 'border-destructive' : ''}
-					aria-invalid={firstMessageError ? 'true' : undefined}
-					aria-describedby={firstMessageError ? 'firstMessage-error' : undefined}
-					oninput={() => (firstMessageError = '')}
-				/>
-				{#if firstMessageError}
-					<p id="firstMessage-error" class="text-destructive text-xs">{firstMessageError}</p>
-				{/if}
-			</div>
+			<Field label={m.assistants_form_message()} required error={firstMessageError}>
+				{#snippet control(props)}
+					<Input
+						{...props}
+						placeholder={m.assistants_form_firstmessageplaceholder()}
+						bind:value={firstMessage}
+						{disabled}
+						oninput={() => (firstMessageError = '')}
+					/>
+				{/snippet}
+			</Field>
 		{/if}
 	</CardContent>
 </Card>
@@ -447,23 +439,17 @@
 			</div>
 
 			{#if recordingEnabled}
-				<div class="space-y-2">
-					<Label for="recordingConsentMessage">{m.assistants_form_recordingconsentmessage()} *</Label>
-					<Input
-						id="recordingConsentMessage"
-						placeholder={m.assistants_form_recordingconsentmessageplaceholder()}
-						bind:value={recordingConsentMessage}
-						required
-						{disabled}
-						class={recordingConsentError ? 'border-destructive' : ''}
-						aria-invalid={recordingConsentError ? 'true' : undefined}
-						aria-describedby={recordingConsentError ? 'recordingConsentMessage-error' : undefined}
-						oninput={() => (recordingConsentError = '')}
-					/>
-					{#if recordingConsentError}
-						<p id="recordingConsentMessage-error" class="text-destructive text-xs">{recordingConsentError}</p>
-					{/if}
-				</div>
+				<Field label={m.assistants_form_recordingconsentmessage()} required error={recordingConsentError}>
+					{#snippet control(props)}
+						<Input
+							{...props}
+							placeholder={m.assistants_form_recordingconsentmessageplaceholder()}
+							bind:value={recordingConsentMessage}
+							{disabled}
+							oninput={() => (recordingConsentError = '')}
+						/>
+					{/snippet}
+				</Field>
 			{/if}
 		</div>
 	</CardContent>
@@ -489,23 +475,21 @@
 			</div>
 
 			{#if enabledBuiltinTools.includes('transfer')}
-				<div class="space-y-2">
-					<Label for="forwardPhoneNumber">{m.assistants_form_forwardnumber()} *</Label>
-					<PhoneInput
-						id="forwardPhoneNumber"
-						placeholder={m.common_phone_placeholder()}
-						bind:value={forwardPhoneNumber}
-						{disabled}
-						class={forwardNumberError ? 'border-destructive' : ''}
-						aria-invalid={forwardNumberError ? 'true' : undefined}
-						aria-describedby={forwardNumberError ? 'forwardPhoneNumber-error' : undefined}
-					/>
-					{#if forwardNumberError}
-						<p id="forwardPhoneNumber-error" class="text-destructive text-xs">{forwardNumberError}</p>
-					{:else}
-						<p class="text-muted-foreground text-xs">{m.assistants_form_forwardnumberhelp()}</p>
-					{/if}
-				</div>
+				<Field
+					label={m.assistants_form_forwardnumber()}
+					required
+					error={forwardNumberError}
+					hint={m.assistants_form_forwardnumberhelp()}
+				>
+					{#snippet control(props)}
+						<PhoneInput
+							{...props}
+							placeholder={m.common_phone_placeholder()}
+							bind:value={forwardPhoneNumber}
+							{disabled}
+						/>
+					{/snippet}
+				</Field>
 			{/if}
 		</div>
 	</CardContent>
@@ -710,28 +694,16 @@
 
 				{#if autoRetryEnabled}
 					<div class="grid gap-4 md:grid-cols-2">
-						<div class="space-y-2">
-							<Label for="autoRetryMaxAttempts">{m.assistants_form_retrymaxattempts()}</Label>
-							<Input
-								id="autoRetryMaxAttempts"
-								type="number"
-								min={1}
-								max={10}
-								bind:value={autoRetryMaxAttempts}
-								{disabled}
-							/>
-						</div>
-						<div class="space-y-2">
-							<Label for="autoRetryDelayMinutes">{m.assistants_form_retrydelayminutes()}</Label>
-							<Input
-								id="autoRetryDelayMinutes"
-								type="number"
-								min={1}
-								max={1440}
-								bind:value={autoRetryDelayMinutes}
-								{disabled}
-							/>
-						</div>
+						<Field label={m.assistants_form_retrymaxattempts()}>
+							{#snippet control(props)}
+								<Input {...props} type="number" min={1} max={10} bind:value={autoRetryMaxAttempts} {disabled} />
+							{/snippet}
+						</Field>
+						<Field label={m.assistants_form_retrydelayminutes()}>
+							{#snippet control(props)}
+								<Input {...props} type="number" min={1} max={1440} bind:value={autoRetryDelayMinutes} {disabled} />
+							{/snippet}
+						</Field>
 					</div>
 				{/if}
 			</div>

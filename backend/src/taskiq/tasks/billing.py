@@ -9,7 +9,7 @@ from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
-from src.infrastructure.numbers.factory import get_rental_manager
+from src.infrastructure.numbers.factory import all_rental_managers, rental_provider_for
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
@@ -189,7 +189,7 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
                     category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
                     amount_minor=fee,
                     currency=CurrencyEnum.RUB,
-                    source="voximplant",
+                    source=rental_provider_for(phone.country_code).cost_source,
                     detail={"phone_id": str(pid), "reason": "monthly_renewal"},
                 )
             )
@@ -313,7 +313,7 @@ async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
             re_enqueued += 1
 
         if re_enqueued > 0:
-            logger.warning(f"Re-enqueued release tasks for {re_enqueued} cancelled workspaces")
+            logger.info(f"Re-enqueued release tasks for {re_enqueued} cancelled workspaces")
         return {"status": "success", "re_enqueued": re_enqueued}
     except Exception as e:
         logger.exception("Error in reconcile_cancelled_workspaces_task")
@@ -348,7 +348,12 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                 )
                 event = refund_event.scalar_one_or_none()
                 refund_minor = event.amount_minor if event is not None else 0
-                await service._compensate_provisional_attach(phone.id, phone.workspace_id, refund_minor)
+                await service._compensate_provisional_attach(
+                    phone.id,
+                    phone.workspace_id,
+                    refund_minor,
+                    rental_provider_for(phone.country_code).cost_source,
+                )
                 compensated += 1
 
             sip_failed = 0
@@ -368,7 +373,7 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                 await db.commit()
 
         if compensated > 0 or sip_failed > 0:
-            logger.warning(f"Compensated {compensated} stuck PROVISIONING phones; failed {sip_failed} stuck SIP rows")
+            logger.info(f"Compensated {compensated} stuck PROVISIONING phones; failed {sip_failed} stuck SIP rows")
         return {"status": "success", "compensated": compensated, "sip_failed": sip_failed}
     except Exception as e:
         logger.exception("Error in reconcile_provisioning_phones_task")
@@ -399,7 +404,7 @@ async def reconcile_pending_revives_task() -> dict[str, Any]:
                 revived_workspaces += 1
 
         if revived_workspaces > 0:
-            logger.warning(f"Reconciled {revived_workspaces} workspaces with stale SUSPENDED phones")
+            logger.info(f"Reconciled {revived_workspaces} workspaces with stale SUSPENDED phones")
         return {"status": "success", "revived_workspaces": revived_workspaces}
     except Exception as e:
         logger.exception("Error in reconcile_pending_revives_task")
@@ -420,25 +425,24 @@ async def reconcile_voximplant_orphans_task() -> dict[str, Any]:
             )
             known_ids = {row[0] for row in known.all()}
 
-        # Voximplant covers RU/KZ/BY under the master account; one rental
-        # manager surfaces them all via ``GetPhoneNumbers``.
-        manager = get_rental_manager("RU")
-        owned = await manager.list_owned()
-
-        for attached in owned:
-            if attached.provider_resource_id in known_ids:
-                continue
+        for manager in all_rental_managers():
             try:
-                await manager.deactivate(attached)
+                owned = await manager.list_owned()
             except Exception as e:
-                logger.warning(
-                    f"Failed to deactivate orphan Voximplant number {attached.provider_resource_id}: {e}",
-                )
+                logger.warning(f"Orphan sweep: list_owned failed for {type(manager).__name__}: {e}")
                 continue
-            logger.warning(
-                f"Deactivated orphan Voximplant number {attached.provider_resource_id} ({attached.e164_number}) — no matching DB row",
-            )
-            deactivated += 1
+            for attached in owned:
+                if attached.provider_resource_id in known_ids:
+                    continue
+                try:
+                    await manager.deactivate(attached)
+                except Exception as e:
+                    logger.warning(f"Failed to deactivate orphan number {attached.provider_resource_id}: {e}")
+                    continue
+                logger.warning(
+                    f"Deactivated orphan number {attached.provider_resource_id} ({attached.e164_number}) — no matching DB row"
+                )
+                deactivated += 1
 
         return {"status": "success", "deactivated": deactivated}
     except Exception as e:

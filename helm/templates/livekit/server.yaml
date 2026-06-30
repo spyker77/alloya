@@ -1,0 +1,96 @@
+{{- if and .Values.livekit.enabled .Values.livekit.server.inCluster }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-livekit
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit
+spec:
+  replicas: {{ .Values.livekit.server.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "alloya.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: livekit
+  template:
+    metadata:
+      labels:
+        {{- include "alloya.labels" . | nindent 8 }}
+        app.kubernetes.io/component: livekit
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/livekit/configmap.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        {{- include "alloya.podSecurityContext" . | nindent 8 }}
+      automountServiceAccountToken: false
+      {{- if .Values.valkey.enabled }}
+      initContainers:
+        - name: wait-for-valkey
+          image: {{ .Values.images.initHelper }}
+          command: ["sh", "-c", "until nc -z {{ .Release.Name }}-valkey {{ .Values.valkey.port }}; do sleep 2; done"]
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+          {{- include "alloya.initContainerResources" . | nindent 10 }}
+      {{- end }}
+      containers:
+        - name: livekit
+          image: {{ .Values.livekit.server.image }}
+          args: ["--config", "/config/livekit.yaml"]
+          env:
+            - name: LK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-livekit
+                  key: LIVEKIT_API_SECRET
+            - name: LIVEKIT_KEYS
+              value: "{{ .Values.livekit.apiKeyId }}: $(LK_SECRET)"
+          ports:
+            - name: http
+              containerPort: {{ .Values.livekit.server.port }}
+            - name: rtc-tcp
+              containerPort: 7881
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.livekit.server.resources | nindent 12 }}
+          securityContext:
+            {{- include "alloya.infraContainerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}-livekit-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-livekit
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "alloya.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit
+  ports:
+    - name: http
+      port: {{ .Values.livekit.server.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

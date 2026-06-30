@@ -20,16 +20,22 @@ class Config(BaseSettings):
     OPENROUTER_API_KEY: str = Field(default="")
     GOOGLE_API_KEY: str = Field(default="")
 
-    TWILIO_ACCOUNT_SID: str = Field(default="")
-    TWILIO_AUTH_SID: str = Field(default="")
-    TWILIO_AUTH_TOKEN: str = Field(default="")
-    TWILIO_TEST_CALL_PHONE_NUMBER: str = Field(default="")
-
     VOXIMPLANT_ACCOUNT_ID: str = Field(default="")
     VOXIMPLANT_API_KEY_ID: str = Field(default="")
     VOXIMPLANT_RULE_ID: str = Field(default="")
     VOXIMPLANT_REGULATION_ADDRESS_ID: str = Field(default="")
     VOXIMPLANT_WEBHOOK_SECRET: str = Field(default="")
+
+    LIVEKIT_WEBHOOK_SECRET: str = Field(default="")
+    LIVEKIT_API_URL: str = Field(default="")
+    LIVEKIT_API_KEY: str = Field(default="")
+    LIVEKIT_API_SECRET: str = Field(default="")
+    LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: str = Field(default="exolve-outbound")  # resolved at dial, survives re-provision
+
+    EXOLVE_API_TOKEN: str = Field(default="")
+    EXOLVE_ALLOW_NUMBER_PURCHASE: bool = Field(default=False)
+
+    PLATFORM_CALLER_ID: str = Field(default="")
 
     ALLOWED_ORIGINS: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
     DOMAIN: str = Field(default="")

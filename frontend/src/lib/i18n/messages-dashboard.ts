@@ -59,7 +59,7 @@ export const assistants_form_amplua_strict = (): string => 'Строгое';
 export const assistants_form_amplua_whisper = (): string => 'Шёпот';
 export const assistants_form_autoretry = (): string => 'Автоперезвон';
 export const assistants_form_autoretrydesc = (): string =>
-	'Автоматически перезванивать, если абонент не ответил, занят или сработала голосовая почта.';
+	'Автоматически перезванивать, если абонент не ответил или занят.';
 export const assistants_form_basicinfo = (): string => 'Об ассистенте';
 export const assistants_form_basicinfodesc = (): string => 'Личность и характер ассистента.';
 export const assistants_form_callbehavior = (): string => 'Стиль общения';
@@ -760,6 +760,12 @@ export const playground_connectionerror = (): string => 'Ошибка подкл
 export const playground_connectionlost = (): string => 'Соединение потеряно';
 export const playground_handoff = (p: { name: string }): string => `Передано специалисту: ${p.name}`;
 export const playground_listening = (): string => 'Слушаю... Говорите в микрофон';
+export const playground_micdenied = (): string =>
+	'Нет доступа к микрофону. Разрешите доступ в браузере и попробуйте снова.';
+export const playground_micerror = (): string =>
+	'Не удалось включить микрофон. Проверьте устройство и попробуйте снова.';
+export const playground_micnotfound = (): string => 'Микрофон не найден. Подключите микрофон и попробуйте снова.';
+export const playground_micretry = (): string => 'Попробовать снова';
 export const playground_newsession = (): string => 'Новая сессия';
 export const playground_reconnect = (): string => 'Переподключиться';
 export const playground_sessiondisconnected = (): string => 'Сессия отключена';
@@ -1067,11 +1073,11 @@ export const settings_perminute = (): string => '/мин';
 export const settings_permonth = (): string => '/мес';
 export const settings_phonebyoc_advanced = (): string => 'Дополнительно';
 export const settings_phonebyoc_authhint = (): string =>
-	'Заполните оба поля или оставьте оба пустыми (для авторизации по IP).';
+	'Заполните оба поля или оставьте пустыми (для авторизации по IP).';
 export const settings_phonebyoc_connect = (): string => 'Подключить SIP-транк';
 export const settings_phonebyoc_connecting = (): string => 'Подключение…';
 export const settings_phonebyoc_descshort = (): string =>
-	'Используйте свой существующий номер у любого оператора — мы регистрируем его SIP-транк у себя без переноса.';
+	'Используйте существующий номер у любого оператора — мы регистрируем его SIP-транк у себя без переноса.';
 export const settings_phonebyoc_intro = (): string =>
 	'Подключите SIP-транк своего оператора (МТС, Билайн, Мегафон, Ростелеком, корпоративная АТС) — звонки на ваш существующий номер будут поступать ассистенту без смены номера.';
 export const settings_phonebyoc_lasttested = (p: { value: string | number }): string =>
@@ -1121,23 +1127,43 @@ export const settings_phonebyoc_validation_sipuri = (): string =>
 export const settings_phonerental_billing_note = (): string =>
 	'Списание ежемесячно с баланса по нашей закупочной цене. Минуты тарифа на номер не расходуются — оплата только с баланса.';
 export const settings_phonerental_category = (): string => 'Категория номера';
-export const settings_phonerental_category_placeholder = (): string => 'Выберите категорию';
+export const settings_phonerental_category_hint = (): string => 'Чем выше категория, тем красивее и дороже номер.';
 export const settings_phonerental_confirm = (p: { amount: string | number }): string => `Подключить за ${p.amount} ₽`;
+export const settings_phonerental_confirm_short = (): string => 'Подключить';
 export const settings_phonerental_costlabel = (): string => 'Ежемесячная плата';
 export const settings_phonerental_costvalue = (p: { monthly: string | number }): string => `${p.monthly} ₽/мес`;
-export const settings_phonerental_descshort = (): string =>
-	'У вас нет своего номера? Закажем новый российский номер у оператора — мобильный или федеральный.';
 export const settings_phonerental_intro = (): string =>
-	'Подключим новый номер у Voximplant — он будет отвечать на звонки сразу же. Подходит, если у вас ещё нет номера или вам нужен дополнительный.';
-export const settings_phonerental_loading = (): string => 'Загружаем доступные категории…';
+	'Подключим новый российский номер — он будет отвечать на звонки сразу же. Подходит, если у вас ещё нет номера или вам нужен дополнительный.';
+export const settings_phonerental_loading = (): string => 'Загружаем…';
 export const settings_phonerental_catalog_unavailable = (): string =>
 	'Каталог номеров временно недоступен. Попробуйте ещё раз через минуту — или напишите в поддержку, поможем подключить номер вручную.';
 export const settings_phonerental_loading_regions = (): string => 'Загружаем регионы…';
+export const settings_phonerental_loading_numbers = (): string => 'Загружаем свободные номера…';
+export const settings_phonerental_number = (): string => 'Номер';
+export const settings_phonerental_refresh = (): string => 'Обновить список';
+export const settings_phonerental_no_numbers = (): string =>
+	'В этом регионе сейчас нет свободных номеров. Выберите другой регион.';
 export const settings_phonerental_region = (): string => 'Регион';
 export const settings_phonerental_region_placeholder = (): string => 'Выберите регион';
+export const settings_phonerental_region_search = (): string => 'Поиск по названию…';
+export const settings_phonerental_region_empty = (): string => 'Регион не найден';
+export const settings_phonerental_tier_regular = (): string => 'Обычный';
+export const settings_phonerental_tier_bronze = (): string => 'Бронзовый';
+export const settings_phonerental_tier_silver = (): string => 'Серебряный';
+export const settings_phonerental_tier_gold = (): string => 'Золотой';
+export const settings_phonerental_tier_platinum = (): string => 'Платиновый';
+export const settings_phonerental_tier_exclusive = (): string => 'Эксклюзивный';
 export const settings_phonerental_renting = (): string => 'Подключаем номер…';
 export const settings_phonerental_setuplabel = (): string => 'Активация (разовая)';
+export const settings_phonerental_insufficient = (p: { balance: string; total: string }): string =>
+	`На балансе ${p.balance} ₽, нужно ${p.total} ₽. Пополните баланс, чтобы подключить номер.`;
+export const settings_phonerental_topup = (): string => 'Пополнить баланс';
+export const settings_phonerental_total = (): string => 'Спишется сейчас';
 export const settings_phonerental_title = (): string => 'Заказать новый облачный номер';
+export const settings_phonesource_sip_full = (): string => 'Свой SIP-транк';
+export const settings_phonesource_forwarding_full = (): string => 'Перенаправление с вашего номера';
+export const settings_phonesource_cloud_short = (): string => 'Облако';
+export const settings_phonesource_cloud_full = (): string => 'Облачный номер';
 export const settings_phonefwd_attaching = (): string => 'Подключаем номер-приёмник…';
 export const settings_phonefwd_confirm = (p: { amount: string | number }): string => `Подключить за ${p.amount} ₽`;
 export const settings_phonefwd_copied = (): string => 'Код скопирован';
@@ -1161,23 +1187,27 @@ export const settings_phonefwd_instructions_success = (p: {
 	`Номер-приёмник ${p.receiver} подключён. Осталось настроить переадресацию с ${p.marketed} — после этого ассистент начнёт принимать звонки.`;
 export const settings_phonefwd_instructions_title = (): string => 'Настройте переадресацию у оператора';
 export const settings_phonefwd_intro = (): string =>
-	'Мы выдадим номер-приёмник у Voximplant, вы один раз настроите переадресацию у своего оператора командой типа **21*<наш-номер>#. Звонки на ваш номер начнут отвечать ассистентом — переносить номер не нужно.';
+	'Мы выдадим номер-приёмник, вы один раз настроите переадресацию у своего оператора командой типа **21*<наш-номер>#. Звонки на ваш номер начнут отвечать ассистентом — переносить номер не нужно.';
 export const settings_phonefwd_marketed_hint = (): string =>
 	'Тот номер, который видят ваши клиенты — мы только переадресуем входящие на наш номер-приёмник.';
 export const settings_phonefwd_marketed_label = (): string => 'Ваш существующий номер у оператора';
 export const settings_phonefwd_postattach_hint = (): string =>
 	'После подключения покажем код для безусловной переадресации у вашего оператора. Звонки начнут поступать ассистенту сразу после её настройки.';
-export const settings_phonefwd_receiver_category = (): string => 'Категория номера-приёмника';
-export const settings_phonefwd_receiver_category_hint = (): string =>
-	'Это технический номер, на который оператор будет пересылать звонки. По умолчанию мобильный — самый дешёвый.';
 export const settings_phonefwd_receiver_region = (): string => 'Регион номера-приёмника';
 export const settings_phonefwd_title = (): string => 'Подключить через переадресацию';
+export const settings_phonefwd_showcode = (): string => 'Код переадресации';
 export const settings_phonefwd_via = (p: { receiver: string | number }): string => `→ ${p.receiver}`;
 export const settings_phonenumber = (): string => 'Номер телефона';
 export const settings_phonenumber_addbyoc = (): string => 'Свой SIP-транк';
-export const settings_phonenumber_addforwarding = (): string => 'Переадресация с моего номера';
+export const settings_phonenumber_addforwarding = (): string => 'Переадресация';
 export const settings_phonenumber_addrented = (): string => 'Новый облачный номер';
-export const settings_phonenumber_chooseflow_title = (): string => 'Выберите способ подключения';
+export const settings_addnumber_goal_title = (): string => 'У вас уже есть рабочий номер?';
+export const settings_addnumber_connect_title = (): string => 'Как подключить ваш номер?';
+export const settings_addnumber_goal_new = (): string => 'Нет, нужен новый';
+export const settings_addnumber_goal_new_desc = (): string => 'Закажем новый российский номер у оператора.';
+export const settings_addnumber_goal_have = (): string => 'Да, у меня есть';
+export const settings_addnumber_goal_have_desc = (): string => 'Подключим ваш существующий номер телефона.';
+export const settings_addnumber_back = (): string => 'Назад';
 export const settings_phonenumber_source = (): string => 'Источник';
 export const settings_phonenumber_status_active = (): string => 'Активен';
 export const settings_phonenumber_status_failed = (): string => 'Ошибка';

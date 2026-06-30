@@ -34,8 +34,12 @@ class CallSessionService:
         workspace_id: UUID,
         metadata: dict | None = None,
     ) -> CallSession:
-        # No per-workspace concurrency cap — monthly minutes bound usage and Voximplant
-        # enforces a per-account channel limit. Pricing tier = included_minutes, not concurrency.
+        # No per-WORKSPACE concurrency cap — pricing = included_minutes, not concurrency. We rely on the
+        # carrier's per-ACCOUNT channel limit (the Exolve SIP trunk) to bound simultaneous calls. Safe
+        # at low volume, but a gap for large OUTBOUND campaigns: the rate limiter (RateLimitConfig) caps
+        # calls/sec, not concurrent calls, so a campaign can overrun the trunk's channels -> carrier
+        # rejections + wasted retries. TODO(scale): a trunk-level concurrency semaphore on outbound
+        # origination. See backend/README.md "Outbound concurrency".
         session = CallSession(
             call_id=call_id,
             phone_number_id=phone_number_id,

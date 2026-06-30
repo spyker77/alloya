@@ -1,11 +1,6 @@
 import asyncio
 import sys
-from pathlib import Path
 from uuid import UUID
-
-_BACKEND_ROOT = str(Path(__file__).resolve().parent.parent.parent)
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
 
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, fence_tool_result
 from src.handlers.chat_playground import ChatPlaygroundHandler
@@ -37,7 +32,7 @@ class _FakeWS:
         pass
 
 
-async def _answer_with_tool_result(info, tool_output: str, *, fenced: bool) -> str:
+async def _answer_with_tool_result(info, tool_output: str, fenced: bool) -> str:
     async with db_context() as db:
         cfg = await CallService(db).load_assistant_config(info.assistant_id, info.workspace_id)
     handler = ChatPlaygroundHandler(

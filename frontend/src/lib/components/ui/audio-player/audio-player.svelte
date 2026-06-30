@@ -170,7 +170,11 @@
 				audioDuration = ws.getDuration();
 			});
 			ws.on('audioprocess', (t: number) => {
-				currentTime = t;
+				// audioprocess fires every audio frame; ~7fps is plenty for the time display + transcript/mood
+				// sync, and avoids storming the reactive graph (activeMessageIndex → mood + highlight) per frame.
+				if (Math.abs(t - currentTime) >= 0.15) {
+					currentTime = t;
+				}
 				// Re-sync on first tick: in some browsers getDuration() settles
 				// to its final value only after playback starts.
 				const d = ws.getDuration();

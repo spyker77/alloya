@@ -68,7 +68,7 @@ class VoximplantWebhookAdapter:
 
         return InboundCallWebhook(called=parsed.called, caller=parsed.caller, session_id=parsed.session_id)
 
-    def build_success_response(self, *, call_id: str, ws_url: str, host: str) -> Response:
+    def build_success_response(self, call_id: str, ws_url: str, host: str) -> Response:
         body = VoximplantInboundResponse(call_id=call_id, ws_url=ws_url)
         return JSONResponse(content=body.model_dump(), status_code=status.HTTP_200_OK)
 
@@ -78,12 +78,4 @@ class VoximplantWebhookAdapter:
             title="Inbound call rejected",
             detail=message,
             error_code=error_code,
-        )
-
-    def build_queued_response(self, workspace_id: str, host: str) -> Response:
-        return _problem_detail(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            title="No capacity",
-            detail=("Все линии заняты. Пожалуйста, попробуйте позвонить через несколько минут."),
-            error_code="phone_at_capacity",
         )

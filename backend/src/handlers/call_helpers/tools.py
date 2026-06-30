@@ -41,7 +41,7 @@ class CallToolsExecutor:
         return self.dispatcher
 
     async def build_tools_list(self) -> list:
-        tools = await self._ensure_dispatcher().build_tools("realtime", include_twilio_tools=True)
+        tools = await self._ensure_dispatcher().build_tools("realtime", include_followup_tools=True)
         self.tool_names = tool_names_from_realtime_tools(tools)
         return tools
 

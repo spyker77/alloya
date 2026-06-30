@@ -184,7 +184,7 @@ jobs:
             --set backend.image.tag="${{ github.ref_name }}" \
             --set frontend.image.tag="${{ github.ref_name }}" \
             --timeout 10m
-          kubectl -n alloya-prod rollout status deploy/alloya-backend --timeout=300s
-          kubectl -n alloya-prod rollout status deploy/alloya-frontend --timeout=300s
+          kubectl -n alloya-prod rollout status deploy/alloya-backend --timeout=600s
+          kubectl -n alloya-prod rollout status deploy/alloya-frontend --timeout=600s
       - name: Post-deploy smoke test
         run: curl -fsS --retry 10 --retry-delay 6 --retry-all-errors --connect-timeout 5 --max-time 10 https://alloya.ru/health

@@ -10,7 +10,8 @@ from pathlib import Path
 
 import httpx
 import websockets
-from _helper import (
+
+from ._helper import (
     DEFAULT_EMAIL,
     DEFAULT_PASSWORD,
     check_server,

@@ -34,14 +34,14 @@ class WorkspaceRoleEnum(StrEnum):
 
     @property
     def rank(self) -> int:
-        return _WORKSPACE_ROLE_RANK[self]
+        return WORKSPACE_ROLE_RANK[self]
 
     def can_assign(self, target: "WorkspaceRoleEnum") -> bool:
         # You may grant roles up to your own level — but never OWNER (ownership moves only via transfer).
         return target is not WorkspaceRoleEnum.OWNER and target.rank <= self.rank
 
 
-_WORKSPACE_ROLE_RANK = {
+WORKSPACE_ROLE_RANK = {
     WorkspaceRoleEnum.VIEWER: 0,
     WorkspaceRoleEnum.MEMBER: 1,
     WorkspaceRoleEnum.ADMIN: 2,

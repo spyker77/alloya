@@ -18,9 +18,9 @@ class HangupMode(StrEnum):
 @dataclass
 class TurnLatency:
     turn_index: int
-    last_media_at: float  # monotonic: last Twilio media frame before speech_stopped
+    last_media_at: float  # monotonic: last inbound media frame before speech_stopped
     speech_stopped_at: float  # monotonic: OpenAI fires speech_stopped
-    first_audio_at: float  # monotonic: first audio_delta received & sent to Twilio
+    first_audio_at: float  # monotonic: first audio_delta received & sent to the caller
     vad_ms: float  # last_media → speech_stopped
     inference_ms: float  # speech_stopped → first audio_delta
     pipeline_ms: float  # last_media → first audio_delta (full server-side)

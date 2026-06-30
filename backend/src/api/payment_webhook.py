@@ -37,20 +37,24 @@ async def _process_provider_webhook(
 
 @router.post("/cloudpayments")
 async def handle_cloudpayments_webhook(request: Request, payment_service: PaymentSvc) -> Response:
+    """Принимает уведомление об оплате от CloudPayments и обновляет статус платежа. При успехе зачисляет средства на баланс."""
     await _process_provider_webhook(request, PaymentProviderEnum.CLOUDPAYMENTS, payment_service)
     return Response(content='{"code":0}', media_type="application/json")
 
 
 @router.post("/bepaid", status_code=status.HTTP_200_OK, response_class=Response)
 async def handle_bepaid_webhook(request: Request, payment_service: PaymentSvc) -> None:
+    """Принимает уведомление об оплате от bePaid и обновляет статус платежа. При успехе зачисляет средства на баланс."""
     await _process_provider_webhook(request, PaymentProviderEnum.BEPAID, payment_service)
 
 
 @router.post("/tbank", status_code=status.HTTP_200_OK, response_class=Response)
 async def handle_tbank_webhook(request: Request, payment_service: PaymentSvc) -> None:
+    """Принимает уведомление об оплате по счёту от Т-Банка и обновляет статус платежа. При успехе зачисляет средства на баланс."""
     await _process_provider_webhook(request, PaymentProviderEnum.TBANK_BUSINESS, payment_service)
 
 
 @router.post("/tochka", status_code=status.HTTP_200_OK, response_class=Response)
 async def handle_tochka_webhook(request: Request, payment_service: PaymentSvc) -> None:
+    """Принимает уведомление об оплате по счёту от банка «Точка» и обновляет статус платежа. При успехе зачисляет средства на баланс."""
     await _process_provider_webhook(request, PaymentProviderEnum.TOCHKA_BUSINESS, payment_service)

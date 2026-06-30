@@ -10,11 +10,13 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health/live")
 async def liveness_check() -> dict[str, str]:
+    """Проверка доступности сервиса. Возвращает статус и версию."""
     return {"status": "ok", "version": CONFIG.APP_VERSION}
 
 
 @router.get("/health")
 async def health_check(request: Request, response: Response, health: HealthSvc) -> HealthResponse:
+    """Готовность сервиса принимать запросы. Возвращает 503, если сервис недоступен или завершает работу."""
     shutdown_event = getattr(request.app.state, "shutdown_event", None)
     if shutdown_event and shutdown_event.is_set():
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

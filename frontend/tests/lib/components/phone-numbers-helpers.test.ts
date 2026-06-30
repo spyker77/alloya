@@ -222,9 +222,9 @@ describe('minorToMajor', () => {
 		[50000, '500'],
 		[0, '0'],
 		[100, '1'],
-		[49999, '499.99'],
-		[50050, '500.50'],
-		[99, '0.99']
+		[49999, '499,99'],
+		[50050, '500,50'],
+		[99, '0,99']
 	])('formats %i kopecks → %s', (kopecks, expected) => {
 		expect(minorToMajor(kopecks)).toBe(expected);
 	});

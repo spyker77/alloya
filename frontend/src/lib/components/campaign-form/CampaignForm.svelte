@@ -4,8 +4,8 @@
 	import { toast } from 'svelte-sonner';
 	import { parseContactsCsv } from '$lib/utils';
 	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
+	import { Field } from '$lib/components/ui/field';
 	import { DateTimePicker } from '$lib/components/ui/date-time-picker';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -149,51 +149,37 @@
 	</CardHeader>
 	<CardContent class="space-y-4">
 		<div class="grid gap-4 md:grid-cols-2">
-			<div class="space-y-2">
-				<Label for="name">{m.campaigns_form_name()} *</Label>
-				<Input
-					id="name"
-					placeholder={m.campaigns_form_nameplaceholder()}
-					bind:value={name}
-					enterkeyhint="next"
-					required
-					{disabled}
-					class={nameError ? 'border-destructive' : ''}
-					aria-invalid={nameError ? 'true' : undefined}
-					aria-describedby={nameError ? 'campaign-name-error' : undefined}
-					oninput={() => (nameError = '')}
-				/>
-				{#if nameError}
-					<p id="campaign-name-error" class="text-destructive text-xs">{nameError}</p>
-				{/if}
-			</div>
-			<div class="space-y-2">
-				<Label for="assistant">{m.campaigns_form_assistant()} *</Label>
-				<Select
-					id="assistant"
-					bind:value={assistantId}
-					placeholder={m.calls_form_selectassistant()}
-					options={assistants.map((a) => ({ value: a.id, label: a.name }))}
-					{disabled}
-					required
-					class={assistantError ? 'border-destructive' : ''}
-					onchange={() => (assistantError = '')}
-				/>
-				{#if assistantError}
-					<p id="campaign-assistant-error" class="text-destructive text-xs">{assistantError}</p>
-				{/if}
-			</div>
+			<Field label={m.campaigns_form_name()} required error={nameError}>
+				{#snippet control(props)}
+					<Input
+						{...props}
+						placeholder={m.campaigns_form_nameplaceholder()}
+						bind:value={name}
+						enterkeyhint="next"
+						{disabled}
+						oninput={() => (nameError = '')}
+					/>
+				{/snippet}
+			</Field>
+			<Field label={m.campaigns_form_assistant()} required error={assistantError}>
+				{#snippet control(props)}
+					<Select
+						{...props}
+						bind:value={assistantId}
+						placeholder={m.calls_form_selectassistant()}
+						options={assistants.map((a) => ({ value: a.id, label: a.name }))}
+						{disabled}
+						onchange={() => (assistantError = '')}
+					/>
+				{/snippet}
+			</Field>
 		</div>
 
-		<div class="space-y-2">
-			<Label for="description">{m.campaigns_form_description()}</Label>
-			<Input
-				id="description"
-				placeholder={m.campaigns_form_descriptionplaceholder()}
-				bind:value={description}
-				{disabled}
-			/>
-		</div>
+		<Field label={m.campaigns_form_description()}>
+			{#snippet control(props)}
+				<Input {...props} placeholder={m.campaigns_form_descriptionplaceholder()} bind:value={description} {disabled} />
+			{/snippet}
+		</Field>
 	</CardContent>
 </Card>
 
@@ -205,50 +191,40 @@
 	</CardHeader>
 	<CardContent class="space-y-4">
 		<div class="grid gap-4 md:grid-cols-2">
-			<div class="space-y-2">
-				<Label for="scheduleType">{m.campaigns_form_scheduletype()}</Label>
-				<Select
-					id="scheduleType"
-					bind:value={scheduleType}
-					options={[
-						{ value: ScheduleType.IMMEDIATE, label: m.campaigns_form_immediate() },
-						{ value: ScheduleType.SCHEDULED, label: m.campaigns_form_scheduled() },
-						{ value: ScheduleType.RECURRING, label: m.campaigns_form_recurring() }
-					]}
-					{disabled}
-				/>
-			</div>
-
-			{#if scheduleType === ScheduleType.SCHEDULED}
-				<div class="space-y-2">
-					<Label for="scheduledAt">{m.campaigns_form_scheduledat()}</Label>
-					<DateTimePicker
-						id="scheduledAt"
-						bind:value={scheduledAt}
-						placeholder={m.campaigns_form_selectdatetime()}
+			<Field label={m.campaigns_form_scheduletype()}>
+				{#snippet control(props)}
+					<Select
+						{...props}
+						bind:value={scheduleType}
+						options={[
+							{ value: ScheduleType.IMMEDIATE, label: m.campaigns_form_immediate() },
+							{ value: ScheduleType.SCHEDULED, label: m.campaigns_form_scheduled() },
+							{ value: ScheduleType.RECURRING, label: m.campaigns_form_recurring() }
+						]}
 						{disabled}
 					/>
-				</div>
+				{/snippet}
+			</Field>
+
+			{#if scheduleType === ScheduleType.SCHEDULED}
+				<Field label={m.campaigns_form_scheduledat()}>
+					{#snippet control(props)}
+						<DateTimePicker
+							id={props.id}
+							bind:value={scheduledAt}
+							placeholder={m.campaigns_form_selectdatetime()}
+							{disabled}
+						/>
+					{/snippet}
+				</Field>
 			{/if}
 
 			{#if scheduleType === ScheduleType.RECURRING}
-				<div class="space-y-2">
-					<Label for="cronExpression">{m.campaigns_form_cronexpression()}</Label>
-					<Input
-						id="cronExpression"
-						placeholder="0 9 * * 1-5"
-						bind:value={cronExpression}
-						{disabled}
-						class={cronError ? 'border-destructive' : ''}
-						aria-invalid={cronError ? 'true' : undefined}
-						aria-describedby={cronError ? 'cronExpression-error' : undefined}
-					/>
-					{#if cronError}
-						<p id="cronExpression-error" class="text-destructive text-xs">{cronError}</p>
-					{:else}
-						<p class="text-muted-foreground text-xs">{m.campaigns_form_cronhelp()}</p>
-					{/if}
-				</div>
+				<Field label={m.campaigns_form_cronexpression()} error={cronError} hint={m.campaigns_form_cronhelp()}>
+					{#snippet control(props)}
+						<Input {...props} placeholder="0 9 * * 1-5" bind:value={cronExpression} {disabled} />
+					{/snippet}
+				</Field>
 			{/if}
 		</div>
 	</CardContent>

@@ -3,14 +3,17 @@ from typing import Any
 
 import httpx
 
+from src.config import CONFIG
 from src.infrastructure.numbers.voximplant_api import VoximplantApi
 from src.services.numbers import (
     AttachedRental,
+    AvailableNumber,
     NumberManagementError,
     RentalAttachSpec,
     RentalCatalog,
     RentalCategory,
     RentalCategoryUnavailableError,
+    RentalQuote,
     RentalRegion,
 )
 
@@ -70,6 +73,20 @@ class VoximplantRentalManager:
             )
         return regions
 
+    async def list_available(self, spec: RentalAttachSpec, limit: int = 20) -> list[AvailableNumber]:
+        # Voximplant assigns a number from the category at attach time (AttachPhoneNumber, phone_count=1) — it
+        # doesn't expose a pickable pool, so browse-and-pick isn't supported. [] → the UI auto-assigns.
+        return []
+
+    async def quote(self, spec: RentalAttachSpec) -> RentalQuote:
+        regions = await self.list_regions(spec.country_code, spec.category_name)
+        region = next((r for r in regions if r.region_id == spec.region_id), None)
+        if region is None:
+            raise RentalCategoryUnavailableError(
+                f"No Voximplant region {spec.region_id} for category {spec.category_name}"
+            )
+        return RentalQuote(monthly_fee_minor=region.monthly_fee_minor, setup_fee_minor=region.setup_fee_minor)
+
     async def attach(self, spec: RentalAttachSpec) -> AttachedRental:
         params: dict[str, Any] = {
             "country_code": spec.country_code,
@@ -77,8 +94,8 @@ class VoximplantRentalManager:
             "phone_region_id": spec.region_id,
             "phone_count": 1,
         }
-        if spec.regulation_address_id:
-            params["regulation_address_id"] = spec.regulation_address_id
+        if CONFIG.VOXIMPLANT_REGULATION_ADDRESS_ID:
+            params["regulation_address_id"] = CONFIG.VOXIMPLANT_REGULATION_ADDRESS_ID
 
         # AttachPhoneNumber rents a new number; non-idempotent.
         try:

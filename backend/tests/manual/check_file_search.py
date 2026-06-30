@@ -4,11 +4,6 @@ import json
 import sys
 import time
 import uuid
-from pathlib import Path
-
-_BACKEND_ROOT = str(Path(__file__).resolve().parents[2])
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
 
 import websockets
 from openai import AsyncOpenAI

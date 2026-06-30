@@ -242,4 +242,4 @@ class RecordingResponse(BaseModel):
 class HangupResponse(BaseModel):
     status: CallStatusEnum
     call_sid: str
-    twilio_terminated: bool
+    provider_terminated: bool

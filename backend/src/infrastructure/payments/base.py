@@ -25,6 +25,7 @@ class WebhookEventType(StrEnum):
     PAYMENT_SUCCEEDED = "payment.succeeded"
     PAYMENT_FAILED = "payment.failed"
     PAYMENT_AUTHORIZED = "payment.authorized"
+    REFUND = "payment.refund"
 
 
 retry_transient = retry(

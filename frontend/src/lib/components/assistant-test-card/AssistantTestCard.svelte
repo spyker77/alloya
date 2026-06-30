@@ -43,6 +43,7 @@
 	let isConnecting = $state(false);
 	let wasDisconnectedUnexpectedly = $state(false);
 	let disconnectReason = $state<string | null>(null);
+	let micError = $state<string | null>(null);
 	let userInitiatedDisconnect = false;
 	let ws: WebSocket | null = null;
 
@@ -107,6 +108,7 @@
 		userInitiatedDisconnect = false;
 		wasDisconnectedUnexpectedly = false;
 		disconnectReason = null;
+		micError = null;
 
 		const wsUrl = getPlaygroundWebSocketUrl(assistantId);
 		const token = getToken();
@@ -268,8 +270,11 @@
 				if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
 				const bytes = new Uint8Array(e.data);
-				const base64 = btoa(String.fromCharCode(...bytes));
-				ws.send(JSON.stringify({ type: 'audio', audio: base64 }));
+				let binary = '';
+				for (let i = 0; i < bytes.length; i += 0x8000) {
+					binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+				}
+				ws.send(JSON.stringify({ type: 'audio', audio: btoa(binary) }));
 			};
 
 			source.connect(workletNode);
@@ -277,7 +282,22 @@
 
 			player = new PCMPlayer({ sampleRate: AUDIO_OUTPUT_SAMPLE_RATE });
 		} catch (err) {
-			console.error('Failed to start audio capture:', err);
+			const name = err instanceof DOMException ? err.name : '';
+			micError =
+				name === 'NotAllowedError' || name === 'SecurityError'
+					? m.playground_micdenied()
+					: name === 'NotFoundError'
+						? m.playground_micnotfound()
+						: m.playground_micerror();
+			if (ws) {
+				ws.onclose = null;
+				ws.close();
+				ws = null;
+			}
+			userInitiatedDisconnect = true;
+			stopAudioCapture();
+			isConnected = false;
+			isConnecting = false;
 		}
 	}
 
@@ -362,6 +382,21 @@
 								{m.playground_newsession()}
 							</Button>
 						</div>
+					</div>
+				</Alert>
+			{/if}
+
+			<!-- Microphone error (e.g. permission denied) — the socket is torn down, so this replaces a false "Listening…" -->
+			{#if micError}
+				<Alert variant="error" class="mb-4">
+					<div class="flex items-center justify-between gap-3">
+						<div class="flex items-center gap-2">
+							<CircleAlert class="text-error h-5 w-5 shrink-0" />
+							<span class="text-error text-sm">{micError}</span>
+						</div>
+						<Button size="sm" variant="outline" onclick={restartSession}>
+							{m.playground_micretry()}
+						</Button>
 					</div>
 				</Alert>
 			{/if}

@@ -74,6 +74,40 @@ async def test_validate_api_key_cache_hit(db_session, redis_client, test_user):
     assert validated2.id == api_key.id
 
 
+async def test_validate_api_key_throttles_recent_last_used(db_session, redis_client, test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    api_key, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Throttle Recent",
+        created_by_user_id=test_user.user.id,
+    )
+    recent = utcnow() - timedelta(seconds=5)  # inside the 1-minute throttle window
+    api_key.last_used_at = recent
+    await db_session.commit()
+
+    validated = await api_key_service.validate_api_key(plain_key)
+
+    assert validated is not None
+    # Within the window → no UPDATE; last_used_at stays the ~5s-old value, not bumped to now.
+    assert validated.last_used_at < utcnow() - timedelta(seconds=1)
+
+
+async def test_validate_api_key_updates_stale_last_used(db_session, redis_client, test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    api_key, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Stale Update",
+        created_by_user_id=test_user.user.id,
+    )
+    api_key.last_used_at = utcnow() - timedelta(minutes=5)  # older than the throttle window
+    await db_session.commit()
+
+    validated = await api_key_service.validate_api_key(plain_key)
+
+    assert validated is not None
+    assert validated.last_used_at > utcnow() - timedelta(seconds=10)  # bumped to ~now
+
+
 async def test_validate_api_key_invalid(db_session, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
     validated = await api_key_service.validate_api_key("invalid_key")
@@ -110,6 +144,23 @@ async def test_validate_api_key_expired(redis_client, test_user, db_session):
     validated = await api_key_service.validate_api_key(plain_key)
 
     assert validated is None
+
+
+async def test_validate_api_key_cache_hit_rejects_expired(db_session, redis_client, test_user):
+    api_key_service = APIKeyService(db_session, redis_client)
+    api_key, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Cache Then Expire",
+        expires_in_days=1,
+        created_by_user_id=test_user.user.id,
+    )
+
+    assert await api_key_service.validate_api_key(plain_key) is not None
+
+    api_key.expires_at = utcnow() - timedelta(days=1)
+    await db_session.commit()
+
+    assert await api_key_service.validate_api_key(plain_key) is None
 
 
 async def test_get_api_key_by_id(db_session, redis_client, test_user):

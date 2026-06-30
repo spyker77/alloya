@@ -29,7 +29,7 @@ class TelephonyControlClient(Protocol):
 class InboundCallWebhook:
     called: str  # E.164 destination number (our DID being dialed)
     caller: str  # E.164 ANI (originating caller)
-    session_id: str  # Provider-specific carrier session ID (Twilio CallSid, Voximplant call ID, …)
+    session_id: str  # Provider-specific carrier session ID (Voximplant call ID, LiveKit room name, …)
 
 
 class TelephonyWebhookAdapter(Protocol):
@@ -37,8 +37,6 @@ class TelephonyWebhookAdapter(Protocol):
 
     async def parse_inbound(self, request: Request) -> InboundCallWebhook: ...
 
-    def build_success_response(self, *, call_id: str, ws_url: str, host: str) -> Response: ...
+    def build_success_response(self, call_id: str, ws_url: str, host: str) -> Response: ...
 
     def build_rejection_response(self, error_code: str, message: str) -> Response: ...
-
-    def build_queued_response(self, workspace_id: str, host: str) -> Response: ...

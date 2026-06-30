@@ -4,7 +4,12 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from src.enums.billing import LegalEntityProfileStatusEnum, PaymentProviderEnum, PaymentStatusEnum
+from src.enums.billing import (
+    LegalEntityProfileStatusEnum,
+    PaymentProviderEnum,
+    PaymentStatusEnum,
+    SubscriptionStatusEnum,
+)
 from src.infrastructure.payments.base import ChargeResult, CheckoutResult, WebhookEvent
 from src.models.billing import Payment, Subscription
 from src.services.billing import can_workspace_make_calls, debit_balance
@@ -173,6 +178,33 @@ async def test_admit_blocks_at_spend_cap_even_with_balance(test_user, create_sub
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
     assert "spend limit" in reason.lower()
+
+
+async def test_trialing_honors_topup_balance_after_minutes_exhausted(
+    test_user,
+    create_subscription,
+    create_billing_plan,
+    create_call,
+):
+    plan = await create_billing_plan(slug=f"trial-{uuid4().hex[:8]}", included_minutes=10)
+    await create_subscription(plan=plan, status=SubscriptionStatusEnum.TRIALING, credit_balance=100_000)
+    await create_call(duration=600)  # exhaust the 10 trial minutes
+    allowed, _ = await can_workspace_make_calls(test_user.workspace_id)
+    assert allowed is True
+
+
+async def test_trialing_exhausted_without_balance_is_blocked(
+    test_user,
+    create_subscription,
+    create_billing_plan,
+    create_call,
+):
+    plan = await create_billing_plan(slug=f"trial-{uuid4().hex[:8]}", included_minutes=10)
+    await create_subscription(plan=plan, status=SubscriptionStatusEnum.TRIALING, credit_balance=0)
+    await create_call(duration=600)
+    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    assert allowed is False
+    assert "trial" in reason.lower()
 
 
 async def test_debit_balance_reduces_credit_balance(test_user, create_subscription, db_session):

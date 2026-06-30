@@ -52,6 +52,7 @@
 	import {
 		getStatusBadgeVariant,
 		Speaker,
+		type SpeakerType,
 		CallStatus,
 		CallDirection,
 		COPY_FEEDBACK_DURATION_MS,
@@ -556,6 +557,60 @@
 
 	const convMessages = $derived.by(() => {
 		return call?.messages?.filter(isConversationMessage) ?? [];
+	});
+
+	const displayMessages = $derived.by(() => {
+		if (!call?.messages) return [];
+		return call.messages.filter((msg) => isConversationMessage(msg) || isWhisperMessage(msg));
+	});
+
+	// Memoized transcript rows + group metadata in two linear passes — recomputes only when messages change,
+	// not on every render (was O(n²) {@const} per render: indexOf + slice().filter() per message).
+	type MessageRow =
+		| { kind: 'whisper'; key: number; whisperText: string }
+		| {
+				kind: 'message';
+				key: number;
+				index: number;
+				content: string;
+				speaker: SpeakerType;
+				createdAt: string;
+				convIndex: number;
+				isFirstInGroup: boolean;
+				isLastInGroup: boolean;
+		  };
+	const messageRows = $derived.by((): MessageRow[] => {
+		const rows: MessageRow[] = displayMessages.map((msg, index) =>
+			isWhisperMessage(msg)
+				? { kind: 'whisper', key: msg.sequence, whisperText: getWhisperText(msg) }
+				: {
+						kind: 'message',
+						key: msg.sequence,
+						index,
+						content: msg.content,
+						speaker: msg.speaker as SpeakerType,
+						createdAt: msg.created_at,
+						convIndex: -1,
+						isFirstInGroup: false,
+						isLastInGroup: false
+					}
+		);
+		let convIndex = -1;
+		let prevSpeaker: SpeakerType | null = null;
+		for (const row of rows) {
+			if (row.kind !== 'message') continue;
+			row.convIndex = ++convIndex;
+			row.isFirstInGroup = prevSpeaker !== row.speaker;
+			prevSpeaker = row.speaker;
+		}
+		let nextSpeaker: SpeakerType | null = null;
+		for (let i = rows.length - 1; i >= 0; i--) {
+			const row = rows[i];
+			if (row.kind !== 'message') continue;
+			row.isLastInGroup = nextSpeaker !== row.speaker;
+			nextSpeaker = row.speaker;
+		}
+		return rows;
 	});
 
 	const callerToConvIndex = $derived.by((): number[] => {
@@ -1163,36 +1218,28 @@
 					</CardHeader>
 					<CardContent class="flex min-h-0 flex-1 flex-col overflow-hidden">
 						{#if call.messages && Array.isArray(call.messages) && call.messages.length > 0}
-							{@const displayMessages = call.messages.filter((m) => isConversationMessage(m) || isWhisperMessage(m))}
-							{@const conversationMessages = call.messages.filter(isConversationMessage)}
-							<!-- Messages with smart grouping -->
+							<!-- Messages with smart grouping (memoized: see messageRows / displayMessages $derived) -->
 							<MessageList bind:this={messageListRef} messages={displayMessages} class="flex-1">
 								<div class="space-y-2 px-2 py-1">
-									{#each displayMessages as message, index (index)}
-										{#if isWhisperMessage(message)}
+									{#each messageRows as row (row.key)}
+										{#if row.kind === 'whisper'}
 											<div
 												class="border-muted/50 text-muted-foreground flex items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
 											>
 												<span class="font-semibold tracking-wide uppercase">{m.whisper_label()}</span>
-												<span>{getWhisperText(message)}</span>
+												<span>{row.whisperText}</span>
 											</div>
 										{:else}
-											{@const convIndex = conversationMessages.indexOf(message)}
-											{@const prevConv = displayMessages.slice(0, index).filter(isConversationMessage).at(-1)}
-											{@const nextConv = displayMessages.slice(index + 1).find(isConversationMessage)}
-											{@const isFirstInGroup = !prevConv || prevConv.speaker !== message.speaker}
-											{@const isLastInGroup = !nextConv || nextConv.speaker !== message.speaker}
-
-											<div data-message-index={convIndex}>
+											<div data-message-index={row.convIndex}>
 												<ChatBubble
-													content={message.content}
-													role={message.speaker === Speaker.CALLER ? 'caller' : 'assistant'}
-													{isFirstInGroup}
-													{isLastInGroup}
-													timestamp={formatMessageTime(message.created_at)}
-													active={isSyncEnabled && activeMessageIndex === convIndex}
-													onclick={isSyncEnabled ? () => handleMessageClick(convIndex) : undefined}
-													class={isFirstInGroup && index !== 0 ? 'mt-4' : ''}
+													content={row.content}
+													role={row.speaker === Speaker.CALLER ? 'caller' : 'assistant'}
+													isFirstInGroup={row.isFirstInGroup}
+													isLastInGroup={row.isLastInGroup}
+													timestamp={formatMessageTime(row.createdAt)}
+													active={isSyncEnabled && activeMessageIndex === row.convIndex}
+													onclick={isSyncEnabled ? () => handleMessageClick(row.convIndex) : undefined}
+													class={row.isFirstInGroup && row.index !== 0 ? 'mt-4' : ''}
 												/>
 											</div>
 										{/if}

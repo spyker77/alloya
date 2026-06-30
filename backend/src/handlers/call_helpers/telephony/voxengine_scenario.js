@@ -48,7 +48,7 @@ const ALLOYA_API_URL = 'https://alloya.ru/api';
  */
 const WEBHOOK_SECRET = '';
 
-/** Audio encoding sent to the backend. ULAW matches our Twilio path. */
+/** Audio encoding sent to the backend. ULAW matches our telephony path. */
 const AUDIO_ENCODING = WebSocketAudioEncoding.ULAW;
 
 /** Header name expected by the backend's VoximplantWebhookAdapter. */

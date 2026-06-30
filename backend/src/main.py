@@ -38,11 +38,10 @@ from src.config import CONFIG
 from src.enums.common import EnvironmentEnum
 from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
-from src.infrastructure.numbers.factory import close_voximplant_http_client
+from src.infrastructure.numbers.factory import close_exolve_http_client, close_voximplant_http_client
 from src.infrastructure.redis import close_redis_pool
 from src.infrastructure.sentry import init_sentry
 from src.infrastructure.storage import close_storage, init_storage
-from src.infrastructure.twilio import close_twilio_client
 from src.logging_config import route_uvicorn_to_root, setup_logging
 from src.mcp_server import build_mcp_app, telephony_mcp
 from src.middleware import setup_exception_handlers
@@ -94,8 +93,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await live_manager.stop()
 
     await close_redis_pool()
-    await close_twilio_client()
     await close_voximplant_http_client()
+    await close_exolve_http_client()
     await close_storage()
 
     if not broker.is_worker_process:

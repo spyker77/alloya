@@ -1,0 +1,64 @@
+{{- if and .Values.livekit.enabled .Values.livekit.server.inCluster }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-livekit-sip
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit-sip
+spec:
+  replicas: {{ .Values.livekit.sip.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "alloya.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: livekit-sip
+  template:
+    metadata:
+      labels:
+        {{- include "alloya.labels" . | nindent 8 }}
+        app.kubernetes.io/component: livekit-sip
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/livekit/configmap.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        {{- include "alloya.podSecurityContext" . | nindent 8 }}
+      automountServiceAccountToken: false
+      initContainers:
+        - name: wait-for-livekit
+          image: {{ .Values.images.initHelper }}
+          command: ["sh", "-c", "until nc -z {{ .Release.Name }}-livekit {{ .Values.livekit.server.port }}; do sleep 2; done"]
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+          {{- include "alloya.initContainerResources" . | nindent 10 }}
+      containers:
+        - name: livekit-sip
+          image: {{ .Values.livekit.sip.image }}
+          args: ["--config", "/config/sip.yaml"]
+          env:
+            - name: LIVEKIT_API_KEY
+              value: {{ .Values.livekit.apiKeyId }}
+            - name: LIVEKIT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-livekit
+                  key: LIVEKIT_API_SECRET
+            - name: LIVEKIT_WS_URL
+              value: "ws://{{ .Release.Name }}-livekit:{{ .Values.livekit.server.port }}"
+          ports:
+            - name: sip
+              containerPort: {{ .Values.livekit.sip.sipPort }}
+              protocol: UDP
+          resources:
+            {{- toYaml .Values.livekit.sip.resources | nindent 12 }}
+          securityContext:
+            {{- include "alloya.infraContainerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}-livekit-config
+{{- end }}

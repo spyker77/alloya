@@ -47,6 +47,14 @@ class AudioConstants:
 
 
 @dataclass(frozen=True)
+class NoiseSuppressionConstants:
+    LEVEL: int = 2  # 0=off..4=max (clamped); L2 = real-STT sweet spot, L4 over-suppresses
+    AUTO_GAIN_DBFS: int = 0  # 0=AGC off; >0 lifts quiet callers — A/B before enabling
+    RATE: int = 16000  # webrtc-noise-gain is fixed at 16k mono
+    CHUNK_BYTES: int = 320  # 10 ms of 16-bit mono @16k — the APM's required frame size
+
+
+@dataclass(frozen=True)
 class AnalysisTimeouts:
     OUTCOME_TIMEOUT: float = 30.0  # max wait for outcome LLM call
 
@@ -72,6 +80,7 @@ class ShutdownConstants:
 TIMEOUTS = CallTimeouts()
 REALTIME_WS = RealtimeWsConstants()
 AUDIO = AudioConstants()
+NOISE_SUPPRESSION = NoiseSuppressionConstants()
 ANALYSIS = AnalysisTimeouts()
 LIMITS = CallLimits()
 DTMF = DTMFConstants()
@@ -79,9 +88,9 @@ SHUTDOWN = ShutdownConstants()
 
 
 SERVER_VAD_PRESETS: dict[VadModeEnum, dict] = {
-    VadModeEnum.LOW: {"type": "server_vad", "threshold": 0.6, "prefix_padding_ms": 300, "silence_duration_ms": 800},
-    VadModeEnum.MEDIUM: {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500},
-    VadModeEnum.HIGH: {"type": "server_vad", "threshold": 0.35, "prefix_padding_ms": 300, "silence_duration_ms": 300},
+    VadModeEnum.LOW: {"type": "server_vad", "threshold": 0.6, "prefix_padding_ms": 300, "silence_duration_ms": 900},
+    VadModeEnum.MEDIUM: {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 700},
+    VadModeEnum.HIGH: {"type": "server_vad", "threshold": 0.35, "prefix_padding_ms": 300, "silence_duration_ms": 500},
 }
 
 # OpenAI semantic_vad: eagerness maps directly to VadModeEnum values.

@@ -2,17 +2,11 @@ from enum import StrEnum
 
 
 class TelephonyProviderEnum(StrEnum):
-    TWILIO = "twilio"
     VOXIMPLANT = "voximplant"
     LIVEKIT = "livekit"
 
 
-class TwilioCallStatusEnum(StrEnum):
-    COMPLETED = "completed"
-    FAILED = "failed"
-    BUSY = "busy"
-    NO_ANSWER = "no-answer"  # Twilio wire value is hyphenated
-    CANCELED = "canceled"
+DEFAULT_TELEPHONY_PROVIDER = TelephonyProviderEnum.LIVEKIT
 
 
 class CallStatusEnum(StrEnum):
@@ -34,12 +28,11 @@ class InboundCallErrorEnum(StrEnum):
     INACTIVE_NUMBER = "inactive_number"  # number exists but is disabled
     NO_ASSISTANT = "no_assistant"  # number exists but has no assistant configured
     ASSISTANT_NOT_FOUND = "assistant_not_found"  # assistant was deleted or not found
-    PHONE_AT_CAPACITY = "phone_at_capacity"  # all concurrent call slots are in use
     BILLING_INACTIVE = "billing_inactive"  # workspace has no active subscription / billing
 
 
 class CallSessionStatusEnum(StrEnum):
-    CONNECTING = "connecting"  # call initiated, waiting for Twilio connection
+    CONNECTING = "connecting"  # call initiated, waiting for carrier connection
     ACTIVE = "active"  # call in progress, receiving heartbeats
     ENDED = "ended"  # call ended normally
     FAILED = "failed"  # call failed (error during processing)

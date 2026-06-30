@@ -2,16 +2,10 @@ import argparse
 import sys
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
 import httpx
 
-# Ensure backend root is on the path.
-_BACKEND_ROOT = str(Path(__file__).resolve().parent.parent.parent)
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
-
-from _helper import (
+from ._helper import (
     assign_phone_to_assistant,
     check_server,
     default_message_printer,

@@ -76,13 +76,13 @@ class ToolDispatcher:
         # Mirror build_tools' gate so the prompt hint never tells the model to call an unattached file_search.
         return self.has_knowledge and self.vector_store_id is not None
 
-    async def build_tools(self, fmt: ToolFormat, include_twilio_tools: bool = False) -> list[dict]:
+    async def build_tools(self, fmt: ToolFormat, include_followup_tools: bool = False) -> list[dict]:
         config = self.ctx.assistant_config
         # The control plane owns control flow (end / escalate / route) for every call; the realtime model is
         # never offered end_call or transfer_to_human — it narrates them unreliably.
         tools: list[dict] = []
 
-        if include_twilio_tools:
+        if include_followup_tools:
             enabled = config.enabled_builtin_tools
             if BuiltinToolEnum.SCHEDULE_CALLBACK in enabled:
                 tools.append(_to_realtime(SCHEDULE_CALLBACK))

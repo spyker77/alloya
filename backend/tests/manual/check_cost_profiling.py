@@ -7,7 +7,11 @@ import time
 from pathlib import Path
 
 import httpx
-from _helper import (
+
+from src.config import CONFIG
+from src.services.exolve_pricing import exolve_call_cost_rub
+
+from ._helper import (
     DEFAULT_DB_URL,
     assign_phone_to_assistant,
     check_server,
@@ -24,16 +28,14 @@ from _helper import (
     wait_for_processing,
 )
 
-# Twilio add-on rates (USD)
-TWILIO_RECORDING_PER_MIN_USD = 0.0025
-TWILIO_DE_LOCAL_NUMBER_MONTHLY_USD = 1.15
-TWILIO_DE_OUTBOUND_MOBILE_PER_MIN_USD = 0.0420
-TWILIO_DE_OUTBOUND_LANDLINE_PER_MIN_USD = 0.0210
-TWILIO_DE_INBOUND_LOCAL_PER_MIN_USD = 0.0100
+# Telephony add-on costs (USD). Exolve (АО «МТТ») carrier price is all-in: recording is not billed separately.
+TELEPHONY_RECORDING_PER_MIN_USD = 0.0
+# DID monthly rental — verify against Exolve (АО «МТТ») pricing (the codebase only carries OUTBOUND dial rates).
+TELEPHONY_DID_MONTHLY_USD = 1.15  # placeholder
 
 # USD/RUB exchange rate (matches CONFIG.USD_TO_RUB default; override as needed). Customer revenue is NOT a flat
 # rate — it's each call's actual billed_cost from calculate_call_billing (plan bundle + per-minute overage, in RUB).
-USD_RUB_RATE = 77.0
+USD_RUB_RATE = float(CONFIG.USD_TO_RUB)
 
 # Default monthly call volume for amortizing fixed costs
 DEFAULT_MONTHLY_CALLS = 300
@@ -41,97 +43,6 @@ DEFAULT_MONTHLY_CALLS = 300
 API_BASE_URL = "http://localhost:8000"
 ASSISTANT_NAME_PREFIX = "Cost Profiling"
 DEFAULT_ROUND_DELAY = 15
-
-
-def get_twilio_client():
-    try:
-        from twilio.rest import Client
-    except ImportError:
-        print("   twilio package not installed. Run: pip install twilio")
-        return None
-
-    account_sid = os.environ.get("TWILIO_ACCOUNT_SID")
-    auth_sid = os.environ.get("TWILIO_AUTH_SID")
-    auth_token = os.environ.get("TWILIO_AUTH_TOKEN")
-
-    if not all([account_sid, auth_sid, auth_token]):
-        print("   Twilio credentials not in environment -- skipping Twilio cost fetch")
-        print("   Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_SID, TWILIO_AUTH_TOKEN")
-        return None
-
-    return Client(auth_sid, auth_token, account_sid=account_sid)
-
-
-def fetch_twilio_call(client, call_sid: str) -> dict | None:
-    if not client or not call_sid:
-        return None
-
-    print(f"\n   Fetching Twilio call resource for {call_sid}...")
-
-    # Twilio may take a few seconds to finalize pricing after call ends.
-    for attempt in range(5):
-        try:
-            call = client.calls(call_sid).fetch()
-            price = call.price
-            price_unit = call.price_unit
-
-            if price is not None:
-                print(f"   Twilio price: {price} {price_unit}")
-                return {
-                    "price": abs(float(price)),  # Twilio returns negative
-                    "price_unit": price_unit or "USD",
-                    "duration": int(call.duration or 0),
-                    "direction": call.direction,
-                    "from": call.from_formatted,
-                    "to": call.to_formatted,
-                    "status": call.status,
-                }
-
-            if attempt < 4:
-                print(f"   Price not yet available, retrying in 5s... (attempt {attempt + 1}/5)")
-                time.sleep(5)
-
-        except Exception as e:
-            print(f"   Error fetching Twilio call: {e}")
-            return None
-
-    print("   Twilio price not available after 25s -- will estimate from duration")
-    return None
-
-
-def fetch_twilio_voice_pricing(client, country_code: str = "RU") -> dict | None:
-    if not client:
-        return None
-
-    try:
-        print(f"\n   Fetching Twilio voice pricing for {country_code}...")
-        pricing = client.pricing.v2.voice.countries(country_code).fetch()
-
-        outbound = {}
-        for prefix_price in pricing.outbound_prefix_prices:
-            for prefix in prefix_price.get("destination_prefixes", []):
-                outbound[prefix] = {
-                    "base_price": float(prefix_price.get("base_price", 0)),
-                    "current_price": float(prefix_price.get("current_price", 0)),
-                }
-
-        inbound = {}
-        for ip in pricing.inbound_call_prices:
-            inbound[ip.get("number_type", "unknown")] = {
-                "base_price": float(ip.get("base_price", 0)),
-                "current_price": float(ip.get("current_price", 0)),
-            }
-
-        print(f"   Got pricing for {pricing.country} ({pricing.price_unit})")
-        return {
-            "country": pricing.country,
-            "price_unit": pricing.price_unit,
-            "outbound": outbound,
-            "inbound": inbound,
-        }
-    except Exception as e:
-        print(f"   Could not fetch Twilio pricing: {e}")
-        return None
 
 
 def fetch_call_data(base_url: str, auth_headers: dict, call_id: str, max_retries: int = 10) -> dict | None:
@@ -178,7 +89,6 @@ def fetch_call_detail(base_url: str, auth_headers: dict, call_id: str) -> dict |
 def collect_round_data(
     base_url: str,
     auth_headers: dict,
-    twilio_client,
     call_id: str,
     model: str,
     monthly_calls: int,
@@ -198,19 +108,14 @@ def collect_round_data(
     if not cost_details:
         print("   WARNING: cost_details not available -- realtime token costs will be zero")
 
-    # 4. Twilio call resource (actual voice price)
-    call_sid = (call_detail or {}).get("call_sid")
-    twilio_data = fetch_twilio_call(twilio_client, call_sid) if call_sid else None
-
-    # 5. cost_events from DB (post-call AI costs)
+    # 4. cost_events from DB (post-call AI costs + reconciled telephony voice)
     cost_events = fetch_cost_events_from_db(call_id, db_url)
 
-    # 6. Compute breakdown
+    # 5. Compute breakdown
     return compute_cost_breakdown(
         call_data=call_data,
         call_detail=call_detail,
         cost_details=cost_details,
-        twilio_data=twilio_data,
         cost_events=cost_events,
         model=model,
         monthly_calls=monthly_calls,
@@ -235,7 +140,6 @@ def compute_cost_breakdown(
     call_data: dict,
     call_detail: dict | None,
     cost_details: dict | None,
-    twilio_data: dict | None,
     cost_events: list[dict],
     model: str,
     monthly_calls: int,
@@ -251,25 +155,24 @@ def compute_cost_breakdown(
     realtime_total_usd = cost_details.get("price_total_usd", 0)
 
     # --- Telephony voice cost: prefer the app's RECONCILED cost event (real carrier price, provider-agnostic —
-    # Twilio OR Voximplant), recorded asynchronously by TelephonyCostService. Falls back to a live Twilio fetch /
-    # estimate only when reconciliation hasn't run yet (the cost event appears within a few hours of the call). ---
+    # Exolve OR Voximplant), recorded asynchronously by TelephonyCostService. Falls back to the Exolve outbound
+    # dial rate (exolve_call_cost_rub → USD) only when reconciliation hasn't run yet (the cost event appears
+    # within a few hours of the call). ---
     telephony_voice_usd, telephony_voice_source, _ = _sum_cost_events(cost_events, "telephony_voice")
     if telephony_voice_usd > 0:
-        twilio_call_usd = telephony_voice_usd
-        twilio_source = f"cost event — {telephony_voice_source} (reconciled)"
-        twilio_recording_usd = 0.0  # the reconciled carrier price is all-in
-    elif twilio_data and twilio_data.get("price"):
-        twilio_call_usd = twilio_data["price"]
-        twilio_source = "Twilio API (live, not yet reconciled)"
-        twilio_recording_usd = duration_min * TWILIO_RECORDING_PER_MIN_USD
+        exolve_call_usd = telephony_voice_usd
+        exolve_source = f"cost event — {telephony_voice_source} (reconciled)"
     else:
-        twilio_call_usd = duration_min * TWILIO_DE_OUTBOUND_MOBILE_PER_MIN_USD
-        twilio_source = f"estimate ${TWILIO_DE_OUTBOUND_MOBILE_PER_MIN_USD}/min (not yet reconciled)"
-        twilio_recording_usd = duration_min * TWILIO_RECORDING_PER_MIN_USD
+        called_number = (call_detail or {}).get("called_number") or ""
+        exolve_call_usd = exolve_call_cost_rub(called_number, duration) / USD_RUB_RATE
+        exolve_source = "estimate — exolve_call_cost_rub (not yet reconciled)"
 
+    # Recording is all-in on the Exolve (АО «МТТ») carrier price (= 0).
+    exolve_recording_usd = duration_min * TELEPHONY_RECORDING_PER_MIN_USD
     # DID monthly rental amortized per call (a fixed cost, not part of the per-call carrier price).
-    twilio_number_amortized_usd = TWILIO_DE_LOCAL_NUMBER_MONTHLY_USD / max(monthly_calls, 1)
-    twilio_total_usd = twilio_call_usd + twilio_recording_usd + twilio_number_amortized_usd
+    # verify against Exolve (АО «МТТ») pricing — placeholder.
+    telephony_number_amortized_usd = TELEPHONY_DID_MONTHLY_USD / max(monthly_calls, 1)
+    telephony_total_usd = exolve_call_usd + exolve_recording_usd + telephony_number_amortized_usd
 
     NAMED_CATEGORIES = [
         "outcome_classification",
@@ -297,7 +200,7 @@ def compute_cost_breakdown(
     postcall_total_usd = sum(t for t, _, _ in category_costs.values()) + other_ai_usd
 
     # --- Totals ---
-    total_cogs_usd = realtime_total_usd + twilio_total_usd + postcall_total_usd
+    total_cogs_usd = realtime_total_usd + telephony_total_usd + postcall_total_usd
 
     # --- Revenue: the call's ACTUAL customer charge (calculate_call_billing → call.billed_cost), kopecks → RUB.
     # 0 for an in-bundle call (minutes were prepaid) — that's the true marginal revenue for this call. ---
@@ -326,12 +229,12 @@ def compute_cost_breakdown(
         "realtime_text_usd": realtime_text_usd,
         "realtime_audio_usd": realtime_audio_usd,
         "realtime_total_usd": realtime_total_usd,
-        # Twilio
-        "twilio_call_usd": twilio_call_usd,
-        "twilio_source": twilio_source,
-        "twilio_recording_usd": twilio_recording_usd,
-        "twilio_number_amortized_usd": twilio_number_amortized_usd,
-        "twilio_total_usd": twilio_total_usd,
+        # Telephony (carrier voice — provider-agnostic via the reconciled cost event)
+        "exolve_call_usd": exolve_call_usd,
+        "exolve_source": exolve_source,
+        "exolve_recording_usd": exolve_recording_usd,
+        "telephony_number_amortized_usd": telephony_number_amortized_usd,
+        "telephony_total_usd": telephony_total_usd,
         # Post-call AI (real data from cost_events)
         "outcome_total_usd": outcome_total_usd,
         "outcome_source": outcome_source,
@@ -361,7 +264,7 @@ def compute_cost_breakdown(
     }
 
 
-def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
+def print_cost_report(b: dict) -> None:
     tokens = b["tokens"]
     W = 66  # inner width
 
@@ -432,16 +335,16 @@ def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
 
     # COGS: Telephony (carrier voice — provider-agnostic via the reconciled cost event)
     print(line("Telephony voice"))
-    print(line(f"  Call charge ({b['twilio_source']:<30}) = ${b['twilio_call_usd']:.4f}"))
-    print(line(f"  Recording ({b['duration']}s){'':<30} = ${b['twilio_recording_usd']:.4f}"))
+    print(line(f"  Call charge ({b['exolve_source']:<30}) = ${b['exolve_call_usd']:.4f}"))
+    print(line(f"  Recording ({b['duration']}s){'':<30} = ${b['exolve_recording_usd']:.4f}"))
     print(
         line(
             f"  Number rental (amortized/{DEFAULT_MONTHLY_CALLS} calls/mo)"
-            f"{'':<8} ~ ${b['twilio_number_amortized_usd']:.4f}"
+            f"{'':<8} ~ ${b['telephony_number_amortized_usd']:.4f}"
         )
     )
     print(sep())
-    print(line(f"  {'Subtotal telephony':<46} = ${b['twilio_total_usd']:.4f}"))
+    print(line(f"  {'Subtotal telephony':<46} = ${b['telephony_total_usd']:.4f}"))
     print(line())
 
     # COGS: Post-call AI
@@ -512,23 +415,6 @@ def print_cost_report(b: dict, twilio_rates: dict | None) -> None:
         )
     print(line())
 
-    # Twilio voice rates
-    if twilio_rates:
-        print(f"+{'=' * W}+")
-        print(
-            line(f"TWILIO VOICE RATES ({twilio_rates.get('country', 'N/A')}, {twilio_rates.get('price_unit', 'USD')})")
-        )
-
-        outbound = twilio_rates.get("outbound", {})
-        # Show a few key prefixes
-        for prefix in sorted(outbound)[:8]:
-            rate = outbound[prefix]
-            print(line(f"  {prefix:<20} ${rate['current_price']:.4f}/min (base: ${rate['base_price']:.4f})"))
-
-        inbound = twilio_rates.get("inbound", {})
-        for ntype, rate in inbound.items():
-            print(line(f"  Inbound {ntype:<12} ${rate['current_price']:.4f}/min"))
-
     # Token breakdown
     print(f"+{'=' * W}+")
     print(line("TOKEN BREAKDOWN"))
@@ -560,8 +446,8 @@ AGGREGATE_METRICS = [
     ("Realtime tokens ($)", "realtime_total_usd", ".4f"),
     ("  Text ($)", "realtime_text_usd", ".4f"),
     ("  Audio ($)", "realtime_audio_usd", ".4f"),
-    ("Telephony voice ($)", "twilio_call_usd", ".4f"),
-    ("Twilio total ($)", "twilio_total_usd", ".4f"),
+    ("Telephony voice ($)", "exolve_call_usd", ".4f"),
+    ("Telephony total ($)", "telephony_total_usd", ".4f"),
     ("Post-call AI ($)", "postcall_total_usd", ".4f"),
     ("  Outcome ($)", "outcome_total_usd", ".6f"),
     ("  Sentiment ($)", "sentiment_total_usd", ".6f"),
@@ -593,7 +479,7 @@ def print_round_summary_table(breakdowns: list[dict]) -> None:
     header = f"  {'Round':<7}"
     header += f"{'Dur(s)':>7}"
     header += f"{'Realtime':>10}"
-    header += f"{'Twilio':>9}"
+    header += f"{'Telephony':>9}"
     header += f"{'PostAI':>9}"
     header += f"{'COGS':>9}"
     header += f"{'Revenue':>9}"
@@ -606,7 +492,7 @@ def print_round_summary_table(breakdowns: list[dict]) -> None:
         row = f"  {i:<7}"
         row += f"{b['duration']:>7d}"
         row += f"  ${b['realtime_total_usd']:>7.4f}"
-        row += f"  ${b['twilio_call_usd']:>6.4f}"
+        row += f"  ${b['exolve_call_usd']:>6.4f}"
         row += f"  ${b['postcall_total_usd']:>6.4f}"
         row += f"  ${b['total_cogs_usd']:>6.4f}"
         row += f"  ${b['revenue_usd']:>6.4f}"
@@ -779,7 +665,6 @@ def setup_assistants(
     base_url: str,
     auth_headers: dict,
     model: str,
-    *,
     variant_label: str = "",
     scenario: str = "positive",
 ) -> tuple[str, str, str, str, str | None]:
@@ -815,7 +700,6 @@ def setup_assistants(
 def execute_round(
     base_url: str,
     auth_headers: dict,
-    twilio_client,
     caller_id: str,
     phone_number: str,
     model: str,
@@ -859,9 +743,7 @@ def execute_round(
     # Collect cost data for both legs.
     breakdowns: list[dict] = []
 
-    outbound_bd = collect_round_data(
-        base_url, auth_headers, twilio_client, outbound_call_id, model, monthly_calls, db_url
-    )
+    outbound_bd = collect_round_data(base_url, auth_headers, outbound_call_id, model, monthly_calls, db_url)
     if outbound_bd:
         outbound_bd["leg"] = "outbound (caller)"
         breakdowns.append(outbound_bd)
@@ -871,7 +753,7 @@ def execute_round(
     if inbound_call:
         inbound_id = inbound_call["id"]
         print(f"\n  Found inbound leg: {inbound_id}")
-        inbound_bd = collect_round_data(base_url, auth_headers, twilio_client, inbound_id, model, monthly_calls, db_url)
+        inbound_bd = collect_round_data(base_url, auth_headers, inbound_id, model, monthly_calls, db_url)
         if inbound_bd:
             inbound_bd["leg"] = "inbound (restaurant)"
             breakdowns.append(inbound_bd)
@@ -900,15 +782,12 @@ def restore_phone(base_url: str, auth_headers: dict, phone_id: str, prev_assista
 def _run_variant(
     base_url: str,
     auth_headers: dict,
-    twilio_client,
-    twilio_rates: dict | None,
     model: str,
     rounds: int,
     scenario: str,
     delay: int,
     monthly_calls: int,
     db_url: str,
-    *,
     variant_label: str = "",
 ) -> list[dict]:
     header = f"VARIANT {variant_label}" if variant_label else "PROFILING RUN"
@@ -931,7 +810,6 @@ def _run_variant(
             round_bds = execute_round(
                 base_url,
                 auth_headers,
-                twilio_client,
                 caller_id,
                 phone_number,
                 model,
@@ -957,12 +835,12 @@ def _run_variant(
         restore_phone(base_url, auth_headers, phone_id, prev_assistant)
 
     # Print individual reports.
-    for i, b in enumerate(all_breakdowns):
+    for b in all_breakdowns:
         leg = b.get("leg", "")
         tag = f" [{variant_label}]" if variant_label else ""
         if leg:
             print(f"\n  --- {leg}{tag} ---")
-        print_cost_report(b, twilio_rates if i == 0 else None)
+        print_cost_report(b)
 
     return all_breakdowns
 
@@ -1029,9 +907,6 @@ def main():
         auth_kwargs["password"] = args.password
     auth_headers = get_auth_headers(API_BASE_URL, **auth_kwargs)
 
-    twilio_client = get_twilio_client()
-    twilio_rates = fetch_twilio_voice_pricing(twilio_client)
-
     print("  Prompt:  production-realistic (no tool names, prompt assembler handles rules)")
 
     if args.skip_call:
@@ -1040,13 +915,11 @@ def main():
             sys.exit(1)
 
         print(f"\n  Analyzing existing call: {args.call_id}")
-        breakdown = collect_round_data(
-            API_BASE_URL, auth_headers, twilio_client, args.call_id, args.model, args.monthly_calls, db_url
-        )
+        breakdown = collect_round_data(API_BASE_URL, auth_headers, args.call_id, args.model, args.monthly_calls, db_url)
         if not breakdown:
             print("  Could not compute cost breakdown")
             sys.exit(1)
-        print_cost_report(breakdown, twilio_rates)
+        print_cost_report(breakdown)
         sys.exit(0)
 
     # Determine which scenarios to run.
@@ -1063,8 +936,6 @@ def main():
         bds = _run_variant(
             API_BASE_URL,
             auth_headers,
-            twilio_client,
-            twilio_rates,
             args.model,
             args.rounds,
             scenario_key,
