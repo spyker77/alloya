@@ -10,7 +10,8 @@ class AllowedCountry:
     premium_prefixes: tuple[str, ...] = ()
 
 
-# +7 covers RU + KZ (shared numbering, similar rates); +375 Belarus. RU/KZ mobiles are intentionally
+# +7 covers RU + KZ (shared numbering, but very DIFFERENT carrier rates — KZ mobile ~20x RU; priced per
+# destination in services/exolve_pricing.py); +375 Belarus. RU/KZ mobiles are intentionally
 # allowed — premium_prefixes targets the shared paid-info range (8-803/804/809 → +7 80x), not mobiles.
 # Mirrored in frontend src/lib/utils/destination.ts — keep in sync.
 ALLOWED_COUNTRIES: tuple[AllowedCountry, ...] = (
@@ -18,11 +19,11 @@ ALLOWED_COUNTRIES: tuple[AllowedCountry, ...] = (
     AllowedCountry(prefix="+375"),
 )
 
-_E164 = re.compile(E164_PATTERN)
+E164 = re.compile(E164_PATTERN)
 
 
 def looks_like_bad_destination(phone: str) -> str | None:
-    if not _E164.match(phone):
+    if not E164.match(phone):
         return "country"  # not a valid E164 number → not an allowed destination (fail closed)
     matched = next((c for c in ALLOWED_COUNTRIES if phone.startswith(c.prefix)), None)
     if matched is None:

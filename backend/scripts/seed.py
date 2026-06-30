@@ -9,7 +9,6 @@ from uuid import UUID
 from sqlalchemy import select
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
-from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum, YandexVoiceEnum, default_amplua_for_voice
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
@@ -1109,24 +1108,34 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
     # Use the first assistant as the default for inbound calls.
     default_assistant = assistants[0] if assistants else None
 
-    # Prefer env-configured Twilio test DID; otherwise use a RU placeholder.
-    if CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER:
-        phone_number_value = CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER
-        provider = TelephonyProviderEnum.TWILIO
-        friendly_name = "Primary Twilio Number"
-    else:
-        phone_number_value = "+74951234567"
-        provider = TelephonyProviderEnum.VOXIMPLANT
-        friendly_name = "Линия поддержки — Москва"
-
     by_name = {a.name: a for a in assistants}
+    # +79585559611 is the real МТС Exolve DID we own (mobile, carried over LiveKit); the other two are
+    # illustrative demo placeholders so the numbers list shows variety (city + 8-800).
     specs = [
-        (phone_number_value, friendly_name, by_name.get("Алексей из поддержки") or default_assistant),
-        ("+78121234567", "Линия поддержки — Санкт-Петербург", by_name.get("Ольга из справочной") or default_assistant),
-        ("+78007005060", "Горячая линия 8-800", by_name.get("Алексей из поддержки") or default_assistant),
+        (
+            "+79585559611",
+            "Мобильный номер — Exolve",
+            TelephonyProviderEnum.LIVEKIT,
+            21000,
+            by_name.get("Алексей из поддержки") or default_assistant,
+        ),
+        (
+            "+78121234567",
+            "Линия поддержки — Санкт-Петербург",
+            TelephonyProviderEnum.LIVEKIT,
+            0,
+            by_name.get("Ольга из справочной") or default_assistant,
+        ),
+        (
+            "+78007005060",
+            "Горячая линия 8-800",
+            TelephonyProviderEnum.LIVEKIT,
+            0,
+            by_name.get("Алексей из поддержки") or default_assistant,
+        ),
     ]
     phones = []
-    for number, name, assigned in specs:
+    for number, name, provider, fee, assigned in specs:
         phone = PhoneNumber(
             phone_number=number,
             friendly_name=name,
@@ -1136,6 +1145,7 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
             source=PhoneNumberSourceEnum.PROVIDER_RENTED,
             status=PhoneNumberStatusEnum.ACTIVE,
             capabilities={"voice": True, "sms": False},
+            monthly_fee_minor=fee,
             country_code="RU" if number.startswith("+7") else None,  # ISO code, matching _country_code_for
         )
         session.add(phone)

@@ -55,8 +55,8 @@ async def export_data_by_phone(
 ) -> ExportResponse:
     """
     152-ФЗ ст. 14 (право на доступ). Возвращает все данные, связанные с
-    указанным номером в рамках рабочего пространства: метаданные звонков,
-    транскрипции, подписанные ссылки на записи.
+    указанным номером в рамках рабочего пространства: метаданные звонков
+    и транскрипции.
     """
     result: ExportResult = await compliance_service.export_by_phone(phone_number, ws.workspace_id)
     return ExportResponse(

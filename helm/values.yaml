@@ -118,7 +118,7 @@ config:
   debug: false
   emailEnabled: true
   domain: ""
-  allowedOrigins: '[]'
+  allowedOrigins: "[]"
   # asyncpg TLS mode for MANAGED Postgres ("require"/"verify-full"). Ignored when
   # postgres.enabled=true (in-cluster has no TLS). Set "require" in values-prod.yaml.
   databaseSsl: ""
@@ -160,7 +160,7 @@ postgres:
 
 valkey:
   enabled: false
-  image: valkey/valkey:9.0-alpine
+  image: valkey/valkey:9.1-alpine
   replicaCount: 1
   port: 6379
   resources:
@@ -190,19 +190,74 @@ minio:
     limits:
       memory: "512Mi"
 
+livekit:
+  enabled: false
+  apiKeyId: alloya # LiveKit API key id (non-secret); signing secret is secrets.livekitApiSecret
+  sipOutboundTrunkName: "exolve-outbound" # backend resolves the outbound trunk by this name at dial (survives re-provision)
+  apiUrl:
+    "" # ws/http URL the dispatcher uses to reach livekit-server; empty -> in-cluster service.
+    # REQUIRED when server.inCluster=false — point at the external server (e.g. ws://<vm-vpc-ip>:7880).
+  redisAddress: "" # empty -> in-cluster valkey when enabled, else livekit runs single-node in-memory
+  server:
+    # false -> server+sip run on a VM (deploy/livekit/); only the dispatcher (+ ingressroute/networkpolicy)
+    # deploys in-cluster. Timeweb has no UDP LB, so this is the default. true -> all in-cluster, for a
+    # UDP-LB-capable provider (e.g. Yandex) — the future-migration switch.
+    inCluster: false
+    image: livekit/livekit-server:v1.13.2
+    replicaCount: 1
+    port: 7880
+    useExternalIp: false # in-cluster only; true on a public VM
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        memory: "512Mi"
+  dispatcher:
+    replicaCount: 1
+    port: 9000
+    mediaStreamBaseUrl: "" # internal backend URL for the media-stream WS; empty -> in-cluster service
+    ingressRoute:
+      enabled: false # only when livekit-server runs OUTSIDE the cluster and must POST webhooks in
+      host: ""
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "256Mi"
+      limits:
+        memory: "512Mi"
+  sip:
+    image: livekit/sip:v1.5.0
+    replicaCount: 1
+    sipPort: 5060
+    rtpPortRange: "10000-20000"
+    useExternalIp: false # in-cluster; true behind the gated public UDP LoadBalancer
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        memory: "512Mi"
+  networkPolicy:
+    enabled: false
+    egressCidrs: [] # e.g. ["192.168.0.5/32", "<exolve-signaling-cidr>"]
+
+exolve:
+  allowNumberPurchase: false
+
 secrets:
   yandexApiKey: ""
   yandexFolderId: ""
 
-  twilioAccountSid: ""
-  twilioAuthSid: ""
-  twilioAuthToken: ""
-  twilioTestCallPhoneNumber: ""
   voximplantRegulationAddressId: ""
   voximplantWebhookSecret: ""
   voximplantAccountId: ""
   voximplantApiKeyId: ""
   voximplantRuleId: ""
+  livekitApiSecret: ""
+  livekitWebhookSecret: ""
+  exolveApiToken: ""
+  platformCallerId: ""
 
   databaseUrl: ""
   databaseHost: ""

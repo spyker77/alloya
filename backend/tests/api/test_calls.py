@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -454,21 +454,14 @@ async def test_hangup_call_success(test_client, auth_headers, create_call, db_se
     call.call_sid = "CAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     await db_session.commit()
 
-    # Mock Twilio client.
-    with patch("src.services.call.get_twilio_client") as mock_get_client:
-        mock_client = MagicMock()
-        mock_call = MagicMock()
-        mock_call.update_async = AsyncMock()
-        mock_client.calls.return_value = mock_call
-        mock_get_client.return_value = mock_client
-
+    with patch("src.services.call.terminate_call_leg", new=AsyncMock(return_value=True)):
         response = await test_client.post(f"/calls/{call.id}/hangup", headers=auth_headers)
 
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "completed"
     assert data["call_sid"] == call.call_sid
-    assert data["twilio_terminated"] is True
+    assert data["provider_terminated"] is True
 
     # Verify database was updated.
     await db_session.refresh(call)
@@ -477,27 +470,20 @@ async def test_hangup_call_success(test_client, auth_headers, create_call, db_se
     assert call.end_call_reason is not None
 
 
-async def test_hangup_call_twilio_fails_but_db_updates(test_client, auth_headers, create_call, db_session):
+async def test_hangup_call_provider_fails_but_db_updates(test_client, auth_headers, create_call, db_session):
     call = await create_call(status=CallStatusEnum.PROCESSING)
     call.call_sid = "CAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     await db_session.commit()
 
-    # Mock Twilio client to fail.
-    with patch("src.services.call.get_twilio_client") as mock_get_client:
-        mock_client = MagicMock()
-        mock_call = MagicMock()
-        mock_call.update_async = AsyncMock(side_effect=Exception("Twilio error"))
-        mock_client.calls.return_value = mock_call
-        mock_get_client.return_value = mock_client
-
+    with patch("src.services.call.terminate_call_leg", new=AsyncMock(return_value=False)):
         response = await test_client.post(f"/calls/{call.id}/hangup", headers=auth_headers)
 
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "completed"
-    assert data["twilio_terminated"] is False  # Twilio failed
+    assert data["provider_terminated"] is False  # provider did not confirm termination
 
-    # Verify database was still updated despite Twilio failure.
+    # Verify database was still updated despite provider failure.
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.COMPLETED
     assert call.ended_at is not None
@@ -572,7 +558,7 @@ async def test_test_call_success(test_client, auth_headers, create_assistant, db
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -595,7 +581,7 @@ async def test_test_call_not_configured(test_client, auth_headers, create_assist
     await db_session.commit()
 
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = ""
+        mock_config.PLATFORM_CALLER_ID = ""
 
         response = await test_client.post(
             "/calls/test",
@@ -609,7 +595,7 @@ async def test_test_call_not_configured(test_client, auth_headers, create_assist
 
 async def test_test_call_assistant_not_found(test_client, auth_headers):
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
 
         response = await test_client.post(
             "/calls/test",
@@ -629,7 +615,7 @@ async def test_test_call_blocked_when_billing_inactive(test_client, auth_headers
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.can_workspace_make_calls", AsyncMock(return_value=(False, "No active subscription."))),
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
 
         response = await test_client.post(
             "/calls/test",
@@ -653,7 +639,7 @@ async def test_test_call_rejected_for_api_key(test_client, db_session, redis_cli
     headers = {"X-API-Key": plain_key}
 
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
 
         response = await test_client.post(
             "/calls/test",
@@ -673,7 +659,7 @@ async def test_test_call_no_phone_number_id_on_call(test_client, auth_headers, c
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -699,7 +685,7 @@ async def test_test_call_no_slot_acquired(test_client, auth_headers, create_assi
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -785,7 +771,7 @@ async def test_demo_call_success(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -818,17 +804,17 @@ async def test_demo_call_rejected_with_wrong_key(test_client):
 
 
 @pytest.mark.parametrize(
-    "twilio_phone,demo_info,expected_detail",
+    "platform_caller_id,demo_info,expected_detail",
     [
-        ("", None, "не настро"),  # no Twilio phone
+        ("", None, "не настро"),  # no platform caller ID
         ("+15551234567", None, "не настро"),  # no demo assistant
     ],
-    ids=["no-twilio-phone", "no-demo-assistant"],
+    ids=["no-platform-caller-id", "no-demo-assistant"],
 )
-async def test_demo_call_misconfigured(test_client, twilio_phone, demo_info, expected_detail):
+async def test_demo_call_misconfigured(test_client, platform_caller_id, demo_info, expected_detail):
     app.state.demo_assistant = demo_info
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = twilio_phone
+        mock_config.PLATFORM_CALLER_ID = platform_caller_id
 
         response = await test_client.post(
             "/calls/demo",
@@ -843,7 +829,7 @@ async def test_demo_call_misconfigured(test_client, twilio_phone, demo_info, exp
 async def test_demo_call_assistant_not_found(test_client):
     app.state.demo_assistant = DemoAssistantInfo(assistant_id=uuid4(), workspace_id=uuid4())
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
 
         response = await test_client.post(
             "/calls/demo",
@@ -877,7 +863,7 @@ async def test_demo_call_with_context_appends_addendum(test_client, test_assista
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -902,7 +888,7 @@ async def test_demo_call_with_unknown_context_succeeds(test_client, test_assista
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -924,7 +910,7 @@ async def test_demo_call_with_locale_overrides_language(test_client, test_assist
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -945,7 +931,7 @@ async def test_demo_call_with_invalid_locale_succeeds(test_client, test_assistan
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -967,7 +953,7 @@ async def test_demo_call_with_context_and_locale(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
@@ -1003,7 +989,7 @@ async def test_demo_call_blocks_non_ru_country(test_client, test_assistant, phon
         workspace_id=test_assistant.workspace_id,
     )
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         response = await test_client.post(
             "/calls/demo",
             json={"phone_number": phone},
@@ -1024,7 +1010,7 @@ async def test_demo_call_blocks_ru_premium_prefixes(test_client, test_assistant,
         workspace_id=test_assistant.workspace_id,
     )
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         response = await test_client.post(
             "/calls/demo",
             json={"phone_number": phone},
@@ -1043,7 +1029,7 @@ async def test_demo_call_allows_ru_mobile(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
         response = await test_client.post(
             "/calls/demo",
@@ -1064,7 +1050,7 @@ async def test_demo_call_allows_belarus(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
         response = await test_client.post(
             "/calls/demo",
@@ -1084,7 +1070,7 @@ async def test_demo_call_allows_ru_toll_free_800(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
         response = await test_client.post(
             "/calls/demo",
@@ -1102,7 +1088,7 @@ async def test_demo_call_bot_trap_silently_drops_before_destination_check(test_c
         workspace_id=test_assistant.workspace_id,
     )
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         response = await test_client.post(
             "/calls/demo",
             json={"phone_number": "+79991234567", "fax_number": "i-am-a-bot"},
@@ -1117,7 +1103,7 @@ async def test_demo_call_bot_trap_silently_drops_for_blocked_country(test_client
         workspace_id=test_assistant.workspace_id,
     )
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         response = await test_client.post(
             "/calls/demo",
             json={"phone_number": "+972541234567", "fax_number": "x"},
@@ -1134,7 +1120,7 @@ async def test_test_call_queue_failure_returns_error(test_client, auth_headers, 
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.process_call_task") as mock_task,
     ):
-        mock_config.TWILIO_TEST_CALL_PHONE_NUMBER = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock(side_effect=Exception("Queue error"))
 
         response = await test_client.post(

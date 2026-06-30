@@ -1,10 +1,5 @@
 import asyncio
 import sys
-from pathlib import Path
-
-_BACKEND_ROOT = str(Path(__file__).resolve().parent.parent.parent)
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
 
 from src.ai.agents.fraud_agent import FraudRiskLevelEnum
 from src.ai.fraud_detection import classify_fraud

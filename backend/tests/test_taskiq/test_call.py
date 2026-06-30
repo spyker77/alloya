@@ -1,7 +1,8 @@
-from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
+from src.enums.campaign import CampaignStatusEnum
 from src.enums.telephony import CallStatusEnum
+from src.services.call_session import CallSessionService
 from src.taskiq.tasks.call import process_call_task
 
 
@@ -12,16 +13,14 @@ async def test_process_call_task_success(
     create_phone_number,
     clean_global_rate_limit,
 ):
-    phone = await create_phone_number()  # provider defaults to TWILIO — exercises the Twilio origination path
+    phone = await create_phone_number()  # provider defaults to VOXIMPLANT — exercises the Voximplant origination path
     call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
     await db_session.commit()
 
-    mock_twilio_call = MagicMock()
-    mock_twilio_call.sid = "CA1234567890"
-
-    with patch("src.taskiq.tasks.call.get_twilio_client") as mock_client:
-        mock_client.return_value.calls.create_async = AsyncMock(return_value=mock_twilio_call)
-
+    with patch(
+        "src.taskiq.tasks.call._initiate_voximplant_call",
+        AsyncMock(return_value="CA1234567890"),
+    ):
         result = await process_call_task(str(call.id))
 
     assert result["status"] == CallStatusEnum.PROCESSING
@@ -30,24 +29,6 @@ async def test_process_call_task_success(
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.PROCESSING
     assert call.call_sid == "CA1234567890"
-
-
-async def test_process_call_task_twilio_error(db_session, create_call, create_phone_number, clean_global_rate_limit):
-    phone = await create_phone_number()  # provider defaults to TWILIO
-    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
-    await db_session.commit()
-
-    with patch("src.taskiq.tasks.call.get_twilio_client") as mock_client:
-        mock_client.return_value.calls.create_async = AsyncMock(side_effect=Exception("Twilio API error"))
-
-        result = await process_call_task(str(call.id))
-
-    assert result["status"] == CallStatusEnum.ERROR
-    assert "Twilio API error" in result["message"]
-
-    await db_session.refresh(call)
-    assert call.status == CallStatusEnum.ERROR
-    assert "Twilio API error" in call.error
 
 
 async def test_process_call_task_with_pre_acquired_slot(
@@ -69,12 +50,10 @@ async def test_process_call_task_with_pre_acquired_slot(
     await redis_client.set(f"phone:{phone.id}:active_calls", "1")
     await redis_client.sadd(f"phone:{phone.id}:calls", str(call.id))
 
-    mock_twilio_call = MagicMock()
-    mock_twilio_call.sid = "CA1234567890"
-
-    with patch("src.taskiq.tasks.call.get_twilio_client") as mock_client:
-        mock_client.return_value.calls.create_async = AsyncMock(return_value=mock_twilio_call)
-
+    with patch(
+        "src.taskiq.tasks.call._initiate_voximplant_call",
+        AsyncMock(return_value="CA1234567890"),
+    ):
         result = await process_call_task(str(call.id))
 
     # Task should succeed using the pre-acquired slot.
@@ -84,56 +63,6 @@ async def test_process_call_task_with_pre_acquired_slot(
     # Slot count should remain at 1 (slot not released since call is processing).
     active_calls = await redis_client.get(f"phone:{phone.id}:active_calls")
     assert int(active_calls) == 1
-
-
-async def test_process_call_task_twilio_error_with_db_failure(
-    db_session,
-    create_call,
-    create_phone_number,
-    caplog,
-    clean_global_rate_limit,
-):
-    phone = await create_phone_number()  # provider defaults to TWILIO
-    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
-    await db_session.commit()
-    call_id = str(call.id)
-
-    # Track commit count - first commit (PROCESSING) succeeds, second (ERROR) fails.
-    commit_count = 0
-    original_commit = db_session.commit
-
-    async def mock_commit():
-        nonlocal commit_count
-        commit_count += 1
-        if commit_count == 1:
-            # First commit (PROCESSING status) succeeds.
-            await original_commit()
-        else:
-            # Subsequent commits fail.
-            raise Exception("Database connection lost")
-
-    with (
-        patch("src.taskiq.tasks.call.get_twilio_client") as mock_client,
-        patch.object(db_session, "commit", side_effect=mock_commit),
-        patch("src.taskiq.tasks.call.db_context") as mock_db_context,
-    ):
-        mock_client.return_value.calls.create_async = AsyncMock(side_effect=Exception("Twilio API error"))
-
-        # Mock db_context to return our instrumented db_session.
-        @asynccontextmanager
-        async def _fake_ctx():
-            yield db_session
-
-        mock_db_context.side_effect = lambda: _fake_ctx()
-
-        result = await process_call_task(call_id)
-
-    assert result["status"] == CallStatusEnum.ERROR
-    assert "Twilio API error" in result["message"]
-
-    # Verify the nested exception was logged.
-    assert "Failed to update call status" in caplog.text
-    assert "Database connection lost" in caplog.text
 
 
 async def test_process_call_task_blocked_when_billing_inactive(
@@ -146,20 +75,24 @@ async def test_process_call_task_blocked_when_billing_inactive(
     phone = await create_phone_number()
     call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
     await db_session.commit()
+    # Mirror create_call: a CONNECTING session slot exists before the task runs.
+    await CallSessionService(db_session).acquire_slot(call.id, phone.id, test_user.workspace_id)
 
     with (
         patch(
             "src.taskiq.tasks.call.can_workspace_make_calls",
             AsyncMock(return_value=(False, "no active subscription")),
         ),
-        patch("src.taskiq.tasks.call.get_twilio_client") as mock_twilio,
+        patch("src.taskiq.tasks.call._initiate_voximplant_call", AsyncMock()) as mock_initiate,
     ):
         result = await process_call_task(str(call.id))
 
     assert result["status"] == CallStatusEnum.CANCELLED
-    mock_twilio.assert_not_called()  # never reached the carrier dial
+    mock_initiate.assert_not_called()  # never reached the carrier dial
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.CANCELLED
+    # The reserved slot is released, not left dangling for the stale-session reaper.
+    assert await CallSessionService(db_session).get_active_session_for_call(call.id) is None
 
 
 async def test_process_call_task_test_call_skips_billing_gate(
@@ -177,3 +110,31 @@ async def test_process_call_task_test_call_skips_billing_gate(
     mock_gate.assert_not_called()  # exempt — gate skipped entirely
     await db_session.refresh(call)
     assert call.status != CallStatusEnum.CANCELLED  # never billing-blocked
+
+
+async def test_process_call_task_cancels_when_campaign_stopped(db_session, create_call, create_campaign):
+    campaign = await create_campaign(status=CampaignStatusEnum.STOPPED)
+    call = await create_call(campaign_id=campaign.id, status=CallStatusEnum.PROCESSING)
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock()) as mock_gate:
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.CANCELLED
+    mock_gate.assert_not_called()  # short-circuited before billing/origination
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.CANCELLED
+
+
+async def test_process_call_task_requeues_when_campaign_paused(db_session, create_call, create_campaign):
+    campaign = await create_campaign(status=CampaignStatusEnum.PAUSED)
+    call = await create_call(campaign_id=campaign.id, status=CallStatusEnum.PROCESSING)
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock()) as mock_gate:
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.QUEUED
+    mock_gate.assert_not_called()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.QUEUED

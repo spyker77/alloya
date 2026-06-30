@@ -2,7 +2,7 @@ import logging
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
@@ -24,7 +24,10 @@ class CampaignService:
         self.db = db
 
     async def get_campaign_by_id(
-        self, campaign_id: UUID, workspace_id: UUID, for_update: bool = False
+        self,
+        campaign_id: UUID,
+        workspace_id: UUID,
+        for_update: bool = False,
     ) -> Campaign | None:
         query = select(Campaign).where(Campaign.id == campaign_id, Campaign.workspace_id == workspace_id)
         if for_update:
@@ -62,7 +65,7 @@ class CampaignService:
             scheduled_at=data.scheduled_at,
             cron_expression=data.cron_expression,
             call_list=call_list_data,
-            calling_hours=data.calling_hours.model_dump() if data.calling_hours else None,
+            calling_hours=data.calling_hours.model_dump(mode="json") if data.calling_hours else None,
         )
 
         self.db.add(campaign)
@@ -77,6 +80,8 @@ class CampaignService:
             return None
 
         update_data = data.model_dump(exclude_unset=True)
+        if update_data.get("calling_hours") is not None:
+            update_data["calling_hours"] = data.calling_hours.model_dump(mode="json")
         for key, value in update_data.items():
             setattr(campaign, key, value)
 
@@ -136,6 +141,15 @@ class CampaignService:
 
         campaign.status = CampaignStatusEnum.STOPPED
         campaign.completed_at = utcnow()
+
+        await self.db.execute(
+            update(Call)
+            .where(
+                Call.campaign_id == campaign_id,
+                Call.status.in_((CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED)),
+            )
+            .values(status=CallStatusEnum.CANCELLED)
+        )
 
         await self.db.commit()
 

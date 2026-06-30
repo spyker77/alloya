@@ -35,3 +35,7 @@ data:
   {{- if and .Values.minio.enabled .Values.minio.publicHost }}
   STORAGE_PUBLIC_ENDPOINT: {{ printf "http://%s" .Values.minio.publicHost | quote }}
   {{- end }}
+  LIVEKIT_API_URL: {{ .Values.livekit.apiUrl | quote }}
+  LIVEKIT_API_KEY: {{ .Values.livekit.apiKeyId | quote }}
+  LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: {{ .Values.livekit.sipOutboundTrunkName | quote }}
+  EXOLVE_ALLOW_NUMBER_PURCHASE: {{ .Values.exolve.allowNumberPurchase | quote }}

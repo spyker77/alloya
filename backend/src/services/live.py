@@ -10,12 +10,12 @@ from redis.asyncio.client import PubSub
 from sqlalchemy import select
 
 from src.config import CONFIG
-from src.enums.telephony import CallStatusEnum, EndCallReasonEnum, PhoneNumberStatusEnum, TwilioCallStatusEnum
+from src.enums.telephony import CallStatusEnum, EndCallReasonEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import redis_context
-from src.infrastructure.twilio import get_twilio_client
 from src.models.call import Call
 from src.schemas.live_events import BaseLiveEvent, LivePhoneStatusChangedEvent
+from src.services.telephony_termination import terminate_call_leg
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -55,11 +55,7 @@ async def hangup_demo_call(call_id: UUID) -> None:
                 logger.info(f"Demo call {call_id} cancelled (viewer disconnected)")
 
             elif call.status == CallStatusEnum.PROCESSING and call.call_sid:
-                try:
-                    client = get_twilio_client()
-                    await client.calls(call.call_sid).update_async(status=TwilioCallStatusEnum.COMPLETED)
-                except Exception as e:
-                    logger.warning(f"Failed to terminate Twilio call for demo {call_id}: {e}")
+                await terminate_call_leg(db, call)
 
                 call.status = CallStatusEnum.COMPLETED
                 call.ended_at = utcnow()

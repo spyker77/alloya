@@ -6,14 +6,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from src.config import CONFIG
-from src.enums.telephony import CallStatusEnum, TelephonyProviderEnum
+from src.enums.campaign import CampaignStatusEnum
+from src.enums.telephony import DEFAULT_TELEPHONY_PROVIDER, CallStatusEnum, TelephonyProviderEnum
+from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.factory import get_call_manager
 from src.infrastructure.rate_limiter import RateLimitConfig, RateLimiter
-from src.infrastructure.twilio import get_twilio_client
 from src.models.call import Call
+from src.models.campaign import Campaign
 from src.security.jwt import create_stream_token
 from src.services.billing import can_workspace_make_calls
+from src.services.call_session import CallSessionService
 from src.taskiq import broker
 
 logger = logging.getLogger(__name__)
@@ -32,12 +35,27 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
             logger.error(f"Call {job_id} not found in database")
             return {"status": CallStatusEnum.ERROR, "message": "Звонок не найден"}
 
+        if call.campaign_id is not None:
+            campaign_status = (
+                await db.execute(select(Campaign.status).where(Campaign.id == call.campaign_id))
+            ).scalar_one_or_none()
+            if campaign_status == CampaignStatusEnum.STOPPED:
+                call.status = CallStatusEnum.CANCELLED
+                await db.commit()
+                logger.info(f"Call {job_id} cancelled — campaign {call.campaign_id} stopped")
+                return {"status": CallStatusEnum.CANCELLED, "message": "Кампания остановлена"}
+            if campaign_status == CampaignStatusEnum.PAUSED:
+                call.status = CallStatusEnum.QUEUED
+                await db.commit()
+                logger.info(f"Call {job_id} requeued — campaign {call.campaign_id} paused")
+                return {"status": CallStatusEnum.QUEUED, "message": "Кампания приостановлена"}
+
         call.status = CallStatusEnum.PROCESSING
         await db.commit()
 
         called_number = call.called_number
         outgoing_number = call.outgoing_number
-        provider = call.phone_number.provider if call.phone_number else TelephonyProviderEnum.LIVEKIT
+        provider = call.phone_number.provider if call.phone_number else DEFAULT_TELEPHONY_PROVIDER
         workspace_id = call.workspace_id
         is_test_call = call.phone_number_id is None  # test calls use the platform number → billing-exempt
 
@@ -51,6 +69,7 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
                     blocked.status = CallStatusEnum.CANCELLED
                     blocked.error = billing_reason
                     await db.commit()
+                await CallSessionService(db).end_session(job_id)
             return {"status": CallStatusEnum.CANCELLED, "message": billing_reason}
 
     logger.info(f"Starting call for job {job_id} via {provider} / {CONFIG.DOMAIN}")
@@ -62,8 +81,10 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         match provider:
             case TelephonyProviderEnum.VOXIMPLANT:
                 call_sid = await _initiate_voximplant_call(job_id, called_number, outgoing_number)
-            case TelephonyProviderEnum.TWILIO:
-                call_sid = await _initiate_twilio_call(job_id, called_number, outgoing_number)
+            case TelephonyProviderEnum.LIVEKIT:
+                call_sid = await _initiate_livekit_call(job_id, called_number, outgoing_number)
+            case _:
+                raise ValueError(f"No outbound origination wired for telephony provider {provider}")
 
         async with db_context() as db:
             result = await db.execute(select(Call).where(Call.id == job_id))
@@ -93,25 +114,6 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         return {"status": CallStatusEnum.ERROR, "message": str(e)}
 
 
-async def _initiate_twilio_call(
-    job_id: UUID,
-    called_number: str,
-    outgoing_number: str,
-) -> str:
-    call_params: dict[str, Any] = {
-        "to": called_number,
-        "from_": outgoing_number,
-        "url": f"https://{CONFIG.DOMAIN}/api/webhook/call/{job_id}/outgoing",
-        "status_callback": f"https://{CONFIG.DOMAIN}/api/webhook/call/status",
-        "status_callback_event": ["completed"],
-        "status_callback_method": "POST",
-    }
-
-    client = get_twilio_client()
-    twilio_call = await client.calls.create_async(**call_params)
-    return twilio_call.sid
-
-
 async def _initiate_voximplant_call(job_id: UUID, called_number: str, outgoing_number: str) -> str:
     token = create_stream_token(job_id)
     ws_url = f"wss://{CONFIG.DOMAIN}/api/webhook/call/{job_id}/media-stream?token={token}"
@@ -128,3 +130,18 @@ async def _initiate_voximplant_call(job_id: UUID, called_number: str, outgoing_n
     session_url = result.get("media_session_access_url", "")
     session_id = result.get("result", session_url)
     return str(session_id)
+
+
+async def _initiate_livekit_call(
+    job_id: UUID,
+    called_number: str,
+    outgoing_number: str,
+) -> str:
+    room_name = str(job_id)
+    if not await LiveKitControlClient().dial_outbound(
+        room_name=room_name,
+        to_number=called_number,
+        from_number=outgoing_number,
+    ):
+        raise RuntimeError(f"LiveKit outbound origination failed for call {job_id}")
+    return room_name

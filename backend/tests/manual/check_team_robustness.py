@@ -1,14 +1,14 @@
 import argparse
 import asyncio
 import sys
-from pathlib import Path
 
 import httpx
-from _helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers, get_or_create_assistant_by_name
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # sibling imports (check_team_collaboration, eval_voice)
+from src.ai.models import DEFAULT_REALTIME_MODEL
+from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
 
-from check_team_collaboration import (
+from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers, get_or_create_assistant_by_name
+from .check_team_collaboration import (
     API_BASE_URL,
     SALES,
     TECH,
@@ -23,13 +23,6 @@ from check_team_collaboration import (
     setup_team,
     text_excludes,
 )
-
-_BACKEND_ROOT = str(Path(__file__).resolve().parents[2])
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
-
-from src.ai.models import DEFAULT_REALTIME_MODEL
-from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
 
 # Pushes the team harness along the axes the original suite never exercised: alternate TOPOLOGIES (peer team,
 # no coordinator), DEPTH (long multi-turn, repeated shifts, mid-call escalate, the transfer cap), transcript

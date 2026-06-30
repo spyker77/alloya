@@ -46,7 +46,7 @@
 		/>
 		<Dialog.Content
 			class={cn(
-				'glass border-border fixed top-[50%] left-[50%] z-50 max-h-[90dvh] w-full max-w-md translate-x-[-50%] translate-y-[-50%] overflow-y-auto rounded-xl border p-6 shadow-xl',
+				'glass border-border fixed top-[50%] left-[50%] z-50 max-h-[90dvh] w-full max-w-md translate-x-[-50%] translate-y-[-50%] overflow-y-auto rounded-xl border p-6 shadow-soft-lg',
 				className
 			)}
 		>

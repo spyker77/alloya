@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from src.ai.tool_call_parsing import RealtimeLeakGuard
 
-_PCM16_BYTES_PER_MS = 2 * 24000 / 1000
+PCM16_BYTES_PER_MS = 2 * 24000 / 1000
 
 
 @dataclass(frozen=True)
@@ -108,7 +108,7 @@ class TurnEngine:
     def remaining_playback_ms(self) -> int:
         if self.response_start_monotonic is None or self.response_audio_bytes <= 0:
             return 0
-        total_ms = self.response_audio_bytes / _PCM16_BYTES_PER_MS
+        total_ms = self.response_audio_bytes / PCM16_BYTES_PER_MS
         return max(0, int(total_ms - self.played_ms()))
 
 

@@ -70,6 +70,7 @@ async def _run_with_disconnect_detection(forward_coro, websocket: WebSocket) -> 
 
 @router.websocket("/ws")
 async def live_monitoring_websocket(websocket: WebSocket) -> None:
+    """Поток активных звонков рабочего пространства в реальном времени: их статусы и расшифровка по мере поступления."""
     live_manager: LiveConnectionManager = websocket.app.state.live_manager
 
     # Authenticate the user.
@@ -237,7 +238,7 @@ async def _forward_listen_events(pubsub, call_id: str, audio_channel: str, live_
 
 @router.websocket("/ws/listen/{call_id}")
 async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
-    # Streams live PCM16 8kHz audio to the browser.
+    """Транслирует звук активного звонка в браузер для прослушивания в реальном времени."""
     try:
         auth = await authenticate_websocket(websocket)
         if not auth:
@@ -316,6 +317,7 @@ async def _forward_demo_events(pubsub, call_id: str, websocket: WebSocket) -> No
 
 @router.websocket("/ws/demo/{call_id}")
 async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
+    """Транслирует расшифровку демо-звонка в реальном времени. Закрытие до завершения звонка завершает звонок."""
     # Disconnect before call_ended = hang up; demo WS is the only viewer.
     token_call_id = authenticate_demo_websocket(websocket)
     if not token_call_id or token_call_id != call_id:

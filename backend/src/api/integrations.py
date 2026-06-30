@@ -60,7 +60,7 @@ async def list_providers(_ws: WorkspaceMember) -> IntegrationProviderListRespons
 
 @router.get("/connections")
 async def list_connections(ws: WorkspaceMember, service: IntegrationSvc) -> IntegrationConnectionListResponse:
-    """Возвращает активные подключения к внешним сервисам рабочего пространства. Секретные поля `credentials` маскируются."""
+    """Возвращает подключения рабочего пространства к внешним сервисам. Секреты в ответ не включаются."""
     items = await service.list_connections(ws.workspace_id)
     return IntegrationConnectionListResponse(items=items)
 
@@ -118,7 +118,7 @@ async def marketplace_install_callback(
     user_data: str | None = None,
     user_data_sign: str | None = None,
 ) -> IntegrationConnectionResponse:
-    """Принимает редирект от маркетплейса провайдера и активирует подключение."""
+    """Завершает установку из маркетплейса внешнего сервиса: создаёт или обновляет подключение."""
     # Named params are for OpenAPI typing only; installer reads raw query_params (HMAC over full payload).
     _ = salon_id, user_data, user_data_sign
     return await service.install_from_marketplace(

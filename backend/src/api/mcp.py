@@ -21,7 +21,7 @@ async def create_mcp_connection(
     ws: WorkspaceAdmin,
     service: McpSvc,
 ) -> McpConnectionResponse:
-    """Подключает MCP-сервер: проверяет доступность, считывает список инструментов и сохраняет токен в зашифрованном виде."""
+    """Подключает MCP-сервер. Проверяет доступность сервера; токен хранится в зашифрованном виде."""
     return await service.create_connection(workspace_id=ws.workspace_id, payload=payload)
 
 

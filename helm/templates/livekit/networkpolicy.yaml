@@ -1,0 +1,44 @@
+{{- if and .Values.livekit.enabled .Values.livekit.networkPolicy.enabled }}
+# Blast-radius containment for the internet-exposed LiveKit pods (toll-fraud surface): they may reach
+# DNS, other pods in this namespace (backend media-stream, the server), and the explicit egressCidrs
+# (managed redis + Exolve signaling/media) — nothing else. Gated separately: enable ONLY after filling
+# egressCidrs, or the server/sip lose redis + Exolve and the stack breaks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-livekit
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "alloya.selectorLabels" . | nindent 6 }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: ["livekit", "livekit-sip", "livekit-dispatcher"]
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Same-namespace callers (the dispatcher, backend). External SIP arrives via the UDP LoadBalancer and
+    # is restricted to Exolve at the cloud firewall — NetworkPolicy can't see the post-LB source.
+    - from:
+        - podSelector: {}
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Same namespace (server <-> sip <-> dispatcher <-> backend media-stream).
+    - to:
+        - podSelector: {}
+    {{- range .Values.livekit.networkPolicy.egressCidrs }}
+    - to:
+        - ipBlock:
+            cidr: {{ . | quote }}
+    {{- end }}
+{{- end }}

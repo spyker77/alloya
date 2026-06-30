@@ -1,13 +1,13 @@
 from datetime import timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from sqlalchemy import select
 
-from src.enums.common import LanguageEnum
+from src.enums.common import CurrencyEnum, LanguageEnum
 from src.enums.telephony import (
     CallDirectionEnum,
-    CallSessionStatusEnum,
+    CallOutcomeEnum,
     CallStatusEnum,
     EndCallReasonEnum,
     InboundCallErrorEnum,
@@ -16,7 +16,6 @@ from src.enums.telephony import (
 )
 from src.models.call import Call
 from src.services.call import CallService
-from src.services.call_session import STALE_THRESHOLD_SECONDS
 from src.utils.time_utils import utcnow
 
 
@@ -322,295 +321,29 @@ async def test_get_call_by_sid_for_workspace_wrong_workspace(create_call, create
 
 async def test_hangup_call_success(create_call, db_session):
     call_service = CallService(db_session)
-    mock_client = MagicMock()
-    mock_client.calls.return_value.update_async = AsyncMock()
 
     call = await create_call(status=CallStatusEnum.PROCESSING, call_sid="CA_HANGUP_TEST")
     await db_session.commit()
 
-    with patch("src.services.call.get_twilio_client", return_value=mock_client):
+    with patch("src.services.call.terminate_call_leg", new=AsyncMock(return_value=True)):
         result = await call_service.hangup_call(call)
 
     assert result.status == CallStatusEnum.COMPLETED
-    assert result.twilio_terminated is True
-    mock_client.calls.assert_called_with("CA_HANGUP_TEST")
+    assert result.provider_terminated is True
 
 
-async def test_hangup_call_twilio_failure(create_call, db_session):
+async def test_hangup_call_provider_failure(create_call, db_session):
     call_service = CallService(db_session)
-    mock_client = MagicMock()
-    mock_client.calls.return_value.update_async = AsyncMock(side_effect=Exception("Twilio error"))
 
     call = await create_call(status=CallStatusEnum.PROCESSING, call_sid="CA_HANGUP_FAIL")
     await db_session.commit()
 
-    with patch("src.services.call.get_twilio_client", return_value=mock_client):
+    with patch("src.services.call.terminate_call_leg", new=AsyncMock(return_value=False)):
         result = await call_service.hangup_call(call)
 
     # Should still mark as completed locally.
     assert result.status == CallStatusEnum.COMPLETED
-    assert result.twilio_terminated is False
-
-
-async def test_handle_status_callback_completed(create_call, db_session):
-    call_service = CallService(db_session)
-    call = await create_call(status=CallStatusEnum.PROCESSING)
-    await db_session.commit()
-
-    result = await call_service.handle_status_callback(call, "completed", "120")
-
-    assert result.processed is True
-    assert result.previous_status == CallStatusEnum.PROCESSING
-    assert result.new_status == CallStatusEnum.COMPLETED
-
-    await db_session.refresh(call)
-    assert call.status == CallStatusEnum.COMPLETED
-    assert call.duration == 120
-
-
-async def test_handle_status_callback_ends_session_outgoing(
-    create_call,
-    create_phone_number,
-    create_call_session,
-    db_session,
-):
-    call_service = CallService(db_session)
-    phone = await create_phone_number(phone_number="+14155550100")
-    call = await create_call(
-        status=CallStatusEnum.PROCESSING,
-        direction=CallDirectionEnum.OUTGOING,
-        outgoing_number="+14155550100",
-        phone_number_id=phone.id,
-    )
-
-    # Create a session to simulate slot was acquired.
-    session = await create_call_session(
-        call_id=call.id,
-        phone_number_id=phone.id,
-        workspace_id=phone.workspace_id,
-        last_heartbeat_at=utcnow() - timedelta(seconds=STALE_THRESHOLD_SECONDS + 5),
-    )
-    await db_session.commit()
-
-    result = await call_service.handle_status_callback(call, "completed", "60")
-
-    assert result.processed is True
-
-    # Verify session was ended.
-    await db_session.refresh(session)
-    assert session.status == CallSessionStatusEnum.ENDED
-
-
-async def test_handle_status_callback_defers_when_session_active(
-    create_call,
-    create_phone_number,
-    create_call_session,
-    db_session,
-):
-    call_service = CallService(db_session)
-    phone = await create_phone_number(phone_number="+14155550111")
-    call = await create_call(
-        status=CallStatusEnum.PROCESSING,
-        direction=CallDirectionEnum.OUTGOING,
-        outgoing_number="+14155550111",
-        phone_number_id=phone.id,
-    )
-
-    # Fresh heartbeat indicates an active handler should finalize the call.
-    session = await create_call_session(
-        call_id=call.id,
-        phone_number_id=phone.id,
-        workspace_id=phone.workspace_id,
-        last_heartbeat_at=utcnow(),
-    )
-    await db_session.commit()
-
-    result = await call_service.handle_status_callback(call, "completed", "60")
-
-    assert result.processed is False
-    assert result.previous_status == CallStatusEnum.PROCESSING
-
-    await db_session.refresh(call)
-    assert call.status == CallStatusEnum.PROCESSING
-
-    await db_session.refresh(session)
-    assert session.status == CallSessionStatusEnum.ACTIVE
-
-
-async def test_handle_status_callback_ends_session_incoming(
-    create_call,
-    create_phone_number,
-    create_call_session,
-    db_session,
-):
-    call_service = CallService(db_session)
-    phone = await create_phone_number(phone_number="+14155550101")
-    call = await create_call(
-        status=CallStatusEnum.PROCESSING,
-        direction=CallDirectionEnum.INCOMING,
-        called_number="+14155550101",
-        phone_number_id=phone.id,
-    )
-
-    # Create a session to simulate slot was acquired.
-    session = await create_call_session(
-        call_id=call.id,
-        phone_number_id=phone.id,
-        workspace_id=phone.workspace_id,
-        status=CallSessionStatusEnum.CONNECTING,  # still connecting when callback arrives
-        last_heartbeat_at=utcnow() - timedelta(seconds=STALE_THRESHOLD_SECONDS + 5),
-    )
-    await db_session.commit()
-
-    result = await call_service.handle_status_callback(call, "failed", "0")
-
-    assert result.processed is True
-
-    # Verify session was ended with FAILED status.
-    await db_session.refresh(session)
-    assert session.status == CallSessionStatusEnum.FAILED
-
-
-async def test_handle_status_callback_resilient_to_release_errors(create_call, db_session):
-    call_service = CallService(db_session)
-    # Create call with non-existent phone number - release will fail silently.
-    call = await create_call(
-        status=CallStatusEnum.PROCESSING,
-        direction=CallDirectionEnum.OUTGOING,
-        outgoing_number="+19999999999",
-    )
-    await db_session.commit()
-
-    # Should NOT raise - error should be logged but not propagated.
-    result = await call_service.handle_status_callback(call, "completed", "60")
-
-    assert result.processed is True
-    assert result.new_status == CallStatusEnum.COMPLETED
-
-    await db_session.refresh(call)
-    assert call.status == CallStatusEnum.COMPLETED
-
-
-async def test_handle_status_callback_failed(create_call, db_session):
-    call_service = CallService(db_session)
-    call = await create_call(status=CallStatusEnum.PROCESSING)
-    await db_session.commit()
-
-    result = await call_service.handle_status_callback(call, "failed", "0")
-
-    assert result.processed is True
-    assert result.new_status == CallStatusEnum.ERROR
-
-    await db_session.refresh(call)
-    assert call.status == CallStatusEnum.ERROR
-    assert call.end_call_reason == EndCallReasonEnum.ERROR
-
-
-async def test_handle_status_callback_already_finalized(create_call, db_session):
-    call_service = CallService(db_session)
-    call = await create_call(status=CallStatusEnum.COMPLETED)
-    await db_session.commit()
-
-    result = await call_service.handle_status_callback(call, "completed", "60")
-
-    assert result.processed is False
-
-
-async def test_handle_status_callback_invalid_duration(create_call, db_session):
-    call_service = CallService(db_session)
-    call = await create_call(status=CallStatusEnum.PROCESSING)
-    await db_session.commit()
-
-    result = await call_service.handle_status_callback(call, "completed", "invalid")
-
-    assert result.processed is True
-    await db_session.refresh(call)
-    assert call.duration == 0  # should default to 0
-
-
-async def _retry_calls(db_session, parent_id):
-    result = await db_session.execute(select(Call).where(Call.parent_call_id == parent_id))
-    return list(result.scalars().all())
-
-
-async def test_status_callback_no_answer_schedules_retry(create_call, assistant_config_factory, db_session):
-    call_service = CallService(db_session)
-    config = assistant_config_factory(auto_retry_enabled=True, auto_retry_max_attempts=3)
-    call = await create_call(status=CallStatusEnum.PROCESSING, assistant_config=config.model_dump(mode="json"))
-    await db_session.commit()
-
-    await call_service.handle_status_callback(call, "no-answer", "0")
-
-    await db_session.refresh(call)
-    assert call.end_call_reason == EndCallReasonEnum.NO_ANSWER
-
-    retries = await _retry_calls(db_session, call.id)
-    assert len(retries) == 1
-    assert retries[0].status == CallStatusEnum.SCHEDULED
-    assert retries[0].retry_count == 1
-    assert retries[0].scheduled_at is not None
-
-
-async def test_status_callback_busy_schedules_retry(create_call, assistant_config_factory, db_session):
-    call_service = CallService(db_session)
-    config = assistant_config_factory(auto_retry_enabled=True)
-    call = await create_call(status=CallStatusEnum.PROCESSING, assistant_config=config.model_dump(mode="json"))
-    await db_session.commit()
-
-    await call_service.handle_status_callback(call, "busy", "0")
-
-    await db_session.refresh(call)
-    assert call.end_call_reason == EndCallReasonEnum.BUSY
-    assert len(await _retry_calls(db_session, call.id)) == 1
-
-
-async def test_status_callback_no_answer_disabled_no_retry(create_call, assistant_config_factory, db_session):
-    call_service = CallService(db_session)
-    config = assistant_config_factory(auto_retry_enabled=False)
-    call = await create_call(status=CallStatusEnum.PROCESSING, assistant_config=config.model_dump(mode="json"))
-    await db_session.commit()
-
-    await call_service.handle_status_callback(call, "no-answer", "0")
-
-    assert await _retry_calls(db_session, call.id) == []
-
-
-async def test_status_callback_respects_max_attempts(create_call, assistant_config_factory, db_session):
-    call_service = CallService(db_session)
-    config = assistant_config_factory(auto_retry_enabled=True, auto_retry_max_attempts=2)
-    call = await create_call(
-        status=CallStatusEnum.PROCESSING,
-        retry_count=2,
-        assistant_config=config.model_dump(mode="json"),
-    )
-    await db_session.commit()
-
-    await call_service.handle_status_callback(call, "no-answer", "0")
-
-    assert await _retry_calls(db_session, call.id) == []
-
-
-async def test_status_callback_canceled_no_retry(create_call, assistant_config_factory, db_session):
-    call_service = CallService(db_session)
-    config = assistant_config_factory(auto_retry_enabled=True)
-    call = await create_call(status=CallStatusEnum.PROCESSING, assistant_config=config.model_dump(mode="json"))
-    await db_session.commit()
-
-    result = await call_service.handle_status_callback(call, "canceled", "0")
-
-    assert result.new_status == CallStatusEnum.CANCELLED
-    assert await _retry_calls(db_session, call.id) == []
-
-
-async def test_status_callback_no_config_no_retry(create_call, db_session):
-    call_service = CallService(db_session)
-    call = await create_call(status=CallStatusEnum.PROCESSING)
-    call.assistant_config = None
-    await db_session.commit()
-
-    await call_service.handle_status_callback(call, "no-answer", "0")
-
-    assert await _retry_calls(db_session, call.id) == []
+    assert result.provider_terminated is False
 
 
 async def test_process_inbound_call_success(create_assistant, create_phone_number, test_user, db_session):
@@ -696,3 +429,185 @@ async def test_process_inbound_call_no_assistant(create_phone_number, test_user,
 
     assert result.success is False
     assert result.error_code == InboundCallErrorEnum.NO_ASSISTANT
+
+
+async def test_process_inbound_call_billing_inactive(create_assistant, create_phone_number, test_user, db_session):
+    call_service = CallService(db_session)
+    assistant = await create_assistant()
+    await create_phone_number(phone_number="+14155550204", assistant_id=assistant.id)
+    await db_session.commit()
+
+    with patch("src.services.call.can_workspace_make_calls", AsyncMock(return_value=(False, "no active subscription"))):
+        result = await call_service.process_inbound_call(
+            called_number="+14155550204",
+            calling_number="+19998887777",
+            call_sid="CA_BILLING_INACTIVE",
+        )
+
+    assert result.success is False
+    assert result.error_code == InboundCallErrorEnum.BILLING_INACTIVE
+
+
+async def test_get_outbound_call_for_bridge_attaches_processing_outbound(create_call, db_session):
+    call = await create_call(status=CallStatusEnum.PROCESSING)  # OUTGOING by default
+    found = await CallService(db_session).get_outbound_call_for_bridge(str(call.id))
+    assert found is not None and found.id == call.id
+
+
+async def test_get_outbound_call_for_bridge_ignores_inbound(create_call, db_session):
+    call = await create_call(direction=CallDirectionEnum.INCOMING, status=CallStatusEnum.PROCESSING)
+    assert await CallService(db_session).get_outbound_call_for_bridge(str(call.id)) is None
+
+
+async def test_get_outbound_call_for_bridge_ignores_non_processing(create_call, db_session):
+    call = await create_call(status=CallStatusEnum.COMPLETED)
+    assert await CallService(db_session).get_outbound_call_for_bridge(str(call.id)) is None
+
+
+async def test_get_outbound_call_for_bridge_non_uuid_returns_none(db_session):
+    assert await CallService(db_session).get_outbound_call_for_bridge("lk-room-not-a-uuid") is None
+
+
+def _retry_parent_call(
+    workspace_id,
+    assistant_id,
+    auto_retry=True,
+    max_attempts=3,
+    delay=60,
+    retry_count=0,
+    parent_call_id=None,
+):
+    return CallService.build_outbound_call(
+        called_number="+79991234567",
+        outgoing_number="+74951234567",
+        assistant_id=assistant_id,
+        team_id=None,
+        assistant_config={
+            "auto_retry_enabled": auto_retry,
+            "auto_retry_max_attempts": max_attempts,
+            "auto_retry_delay_minutes": delay,
+        },
+        workspace_id=workspace_id,
+        currency=CurrencyEnum.RUB,
+        retry_count=retry_count,
+        parent_call_id=parent_call_id,
+    )
+
+
+async def test_maybe_schedule_retry_creates_scheduled_retry(db_session, test_user, test_assistant):
+    call = _retry_parent_call(test_user.workspace_id, test_assistant.id)
+    db_session.add(call)
+    await db_session.commit()
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
+        retry = await CallService.maybe_schedule_retry(db_session, call)
+    assert retry is not None
+    assert retry.retry_count == 1
+    assert retry.parent_call_id == call.id
+    assert retry.status == CallStatusEnum.SCHEDULED
+    assert retry.called_number == call.called_number
+    assert retry.scheduled_at > utcnow() + timedelta(minutes=59)
+
+
+async def test_maybe_schedule_retry_skips_when_disabled(db_session, test_user, test_assistant):
+    call = _retry_parent_call(test_user.workspace_id, test_assistant.id, auto_retry=False)
+    db_session.add(call)
+    await db_session.commit()
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
+        assert await CallService.maybe_schedule_retry(db_session, call) is None
+
+
+async def test_maybe_schedule_retry_respects_max_attempts(db_session, test_user, test_assistant):
+    call = _retry_parent_call(test_user.workspace_id, test_assistant.id, max_attempts=3, retry_count=3)
+    db_session.add(call)
+    await db_session.commit()
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
+        assert await CallService.maybe_schedule_retry(db_session, call) is None
+
+
+async def test_maybe_schedule_retry_blocked_by_billing(db_session, test_user, test_assistant):
+    call = _retry_parent_call(test_user.workspace_id, test_assistant.id)
+    db_session.add(call)
+    await db_session.commit()
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(False, "Bundle exhausted"))):
+        assert await CallService.maybe_schedule_retry(db_session, call) is None
+
+
+async def test_maybe_schedule_retry_chain_roots_at_original(db_session, test_user, test_assistant):
+    original = _retry_parent_call(test_user.workspace_id, test_assistant.id)
+    db_session.add(original)
+    await db_session.commit()
+    intermediate = _retry_parent_call(
+        test_user.workspace_id, test_assistant.id, retry_count=1, parent_call_id=original.id
+    )
+    db_session.add(intermediate)
+    await db_session.commit()
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
+        retry = await CallService.maybe_schedule_retry(db_session, intermediate)
+    assert retry is not None
+    assert retry.retry_count == 2
+    assert retry.parent_call_id == original.id  # roots at the original dial, not the intermediate retry
+
+
+async def _processing_outbound(db, workspace_id, assistant_id, **kw):
+    call = _retry_parent_call(workspace_id, assistant_id, **kw)
+    call.status = CallStatusEnum.PROCESSING
+    db.add(call)
+    await db.commit()
+    return call
+
+
+async def test_finalize_unanswered_sets_disposition_and_retries(db_session, test_user, test_assistant):
+    call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
+        won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
+    assert won is True
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+    assert call.end_call_reason == EndCallReasonEnum.NO_ANSWER
+    assert call.outcome == CallOutcomeEnum.NO_CONNECTION
+    assert call.duration == 0
+    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
+    assert len(retries) == 1 and retries[0].retry_count == 1
+
+
+async def test_finalize_unanswered_is_idempotent(db_session, test_user, test_assistant):
+    call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
+        first = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
+        second = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
+    assert first is True and second is False  # atomic guard wins exactly once
+    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
+    assert len(retries) == 1  # one retry despite two finalize calls
+
+
+async def test_finalize_unanswered_skips_connected_call(db_session, test_user, test_assistant):
+    call = _retry_parent_call(test_user.workspace_id, test_assistant.id)
+    call.status = CallStatusEnum.COMPLETED  # already connected + finalized in-band
+    db_session.add(call)
+    await db_session.commit()
+    won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
+    assert won is False
+    await db_session.refresh(call)
+    assert call.end_call_reason is None  # untouched
+    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
+    assert len(retries) == 0
+
+
+async def test_finalize_unanswered_busy_no_retry_when_disabled(db_session, test_user, test_assistant):
+    call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id, auto_retry=False)
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
+        won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.BUSY)
+    assert won is True
+    await db_session.refresh(call)
+    assert call.end_call_reason == EndCallReasonEnum.BUSY
+    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
+    assert len(retries) == 0  # disposition set, but auto-retry disabled
+
+
+async def test_finalize_unanswered_error_reason_not_retried(db_session, test_user, test_assistant):
+    call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
+        won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.ERROR)
+    assert won is True
+    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
+    assert len(retries) == 0  # ERROR is not a retryable reason

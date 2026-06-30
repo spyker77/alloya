@@ -1,0 +1,7 @@
+{
+  "trunk": {
+    "name": "exolve-inbound",
+    "numbers": ["*"],
+    "allowed_addresses": ["80.75.130.101/32"]
+  }
+}

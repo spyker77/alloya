@@ -1,0 +1,100 @@
+{{- if .Values.livekit.enabled }}
+{{- $apiUrl := .Values.livekit.apiUrl }}
+{{- if and (not $apiUrl) .Values.livekit.server.inCluster }}{{ $apiUrl = printf "http://%s-livekit:%v" .Release.Name (.Values.livekit.server.port | int) }}{{- end }}
+{{- if not $apiUrl }}{{ fail "livekit.apiUrl is required when livekit.server.inCluster=false — point it at the external livekit-server, e.g. ws://<vm-vpc-ip>:7880" }}{{- end }}
+{{- $mediaUrl := .Values.livekit.dispatcher.mediaStreamBaseUrl | default (printf "http://%s-backend:%v" .Release.Name (.Values.backend.servicePort | int)) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-livekit-dispatcher
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit-dispatcher
+spec:
+  replicas: {{ .Values.livekit.dispatcher.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "alloya.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: livekit-dispatcher
+  template:
+    metadata:
+      labels:
+        {{- include "alloya.labels" . | nindent 8 }}
+        app.kubernetes.io/component: livekit-dispatcher
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/livekit/secret.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        {{- include "alloya.podSecurityContext" . | nindent 8 }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: dispatcher
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          command:
+            - uvicorn
+            - src.handlers.call_helpers.telephony.livekit_dispatcher:create_app
+            - --factory
+            - --host
+            - 0.0.0.0
+            - --port
+            - "{{ .Values.livekit.dispatcher.port }}"
+          ports:
+            - name: http
+              containerPort: {{ .Values.livekit.dispatcher.port }}
+          env:
+            - name: LIVEKIT_API_URL
+              value: {{ $apiUrl | quote }}
+            - name: LIVEKIT_API_KEY
+              value: {{ .Values.livekit.apiKeyId | quote }}
+            - name: LIVEKIT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-livekit
+                  key: LIVEKIT_API_SECRET
+            - name: LIVEKIT_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-livekit
+                  key: LIVEKIT_WEBHOOK_SECRET
+            - name: PUBLIC_BASE_URL
+              value: {{ $mediaUrl | quote }}
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.livekit.dispatcher.resources | nindent 12 }}
+          securityContext:
+            {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-livekit-dispatcher
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit-dispatcher
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "alloya.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit-dispatcher
+  ports:
+    - name: http
+      port: {{ .Values.livekit.dispatcher.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

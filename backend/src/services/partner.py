@@ -31,11 +31,11 @@ STARTER_BONUS_DAYS = 90
 STARTER_BONUS_TIERS = frozenset({"consultant", "integrator"})
 ACTIVE_MRR_WINDOW_DAYS = 90  # §4.1.1
 STATEMENTS_LIMIT = 36
-_MAX_CATCHUP_MONTHS = 36  # close-loop backstop; longer gaps are an ops escalation, not a runaway
+MAX_CATCHUP_MONTHS = 36  # close-loop backstop; longer gaps are an ops escalation, not a runaway
 
 # Human-readable shareable code (alloya.ru/referral?code=…), unlike token_urlsafe used for invite codes.
 # No confusable glyphs (0/O, 1/I/L) — partners dictate these over the phone.
-_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 
 def _commission(spend_minor: int, pct: int) -> int:
@@ -71,7 +71,7 @@ class PartnerService:
 
     @staticmethod
     def _generate_code() -> str:
-        return "".join(secrets.choice(_CODE_ALPHABET) for _ in range(12))
+        return "".join(secrets.choice(CODE_ALPHABET) for _ in range(12))
 
     async def _compute_period(
         self,
@@ -197,7 +197,7 @@ class PartnerService:
             cursor = _month_floor(earliest_paid)
 
         created = 0
-        for _ in range(_MAX_CATCHUP_MONTHS):  # backstop; a partner unclosed longer is an ops escalation
+        for _ in range(MAX_CATCHUP_MONTHS):  # backstop; a partner unclosed longer is an ops escalation
             if cursor >= target:
                 break
             created += await self._close_one_month(workspace, cursor, _next_month_start(cursor), now)

@@ -33,6 +33,7 @@ async def _connections_for_salon(db: AsyncSession, salon_id: int) -> list[Integr
 
 @router.post("/yclients", status_code=status.HTTP_200_OK, response_class=Response)
 async def yclients_webhook(request: Request, db: Db) -> None:
+    """Приём уведомлений от YCLIENTS: при удалении приложения отключает интеграцию, при заморозке требует повторной авторизации."""
     payload = await request.json()
     _verify_partner_token(str(payload.get("partner_token") or ""))
 

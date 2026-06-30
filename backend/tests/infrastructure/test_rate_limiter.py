@@ -1,7 +1,18 @@
 import asyncio
 import time
 
+import pytest
+
+from src.enums.telephony import TelephonyProviderEnum
 from src.infrastructure.rate_limiter import BUCKET_TTL_SECONDS, RateLimitConfig, RateLimiter
+
+
+@pytest.mark.parametrize("provider", list(TelephonyProviderEnum))
+def test_every_telephony_provider_has_a_rate_limit(provider):
+    key, rate, capacity = RateLimitConfig.get_telephony_rate_limit(provider)
+    assert isinstance(key, str) and key
+    assert isinstance(rate, float) and rate > 0
+    assert isinstance(capacity, int) and capacity >= 1
 
 
 async def test_acquire_allows_first_request(clean_rate_limit_key):
@@ -162,15 +173,12 @@ async def test_acquire_sets_fixed_bucket_ttl(clean_rate_limit_key, redis_client)
     assert 0 < await redis_client.ttl(f"{key}:tokens") <= BUCKET_TTL_SECONDS
 
 
-def test_get_global_twilio_rate_limit_key():
-    key = RateLimitConfig.get_global_twilio_rate_limit_key()
-
-    assert key == "rate_limit:twilio:global"
-
-
 def test_default_config_values():
-    assert RateLimitConfig.TWILIO_CALLS_PER_SECOND == 0.9
-    assert RateLimitConfig.TWILIO_BURST_CAPACITY == 1
+    assert RateLimitConfig.VOXIMPLANT_CALLS_PER_SECOND == 5.0
+    assert RateLimitConfig.VOXIMPLANT_BURST_CAPACITY == 10
+    assert RateLimitConfig.LIVEKIT_CALLS_PER_SECOND == 3.0
+    assert RateLimitConfig.LIVEKIT_BURST_CAPACITY == 5
+    assert RateLimitConfig.LLM_BURST_CAPACITY == 10
 
 
 async def test_sequential_requests_respect_limit(clean_rate_limit_key):

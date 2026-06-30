@@ -8,7 +8,7 @@ import orjson
 from fastapi import Depends
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infrastructure.db import get_db
@@ -19,8 +19,9 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-API_KEY_CACHE_TTL = 300  # 5 minutes
+LAST_USED_THROTTLE = timedelta(minutes=1)  # coalesce last_used_at writes — no UPDATE+COMMIT per request
 
+API_KEY_CACHE_TTL = 300  # 5 minutes
 API_KEY_CACHE_PREFIX = "api_key:"
 
 
@@ -89,10 +90,16 @@ class APIKeyService:
 
         if cached_data:
             data = orjson.loads(cached_data)
-            result = await self.db.execute(select(APIKey).where(APIKey.id == UUID(data["id"]), APIKey.is_active))
+            result = await self.db.execute(
+                select(APIKey).where(
+                    APIKey.id == UUID(data["id"]),
+                    APIKey.is_active,
+                    or_(APIKey.expires_at.is_(None), APIKey.expires_at > utcnow()),
+                )
+            )
             api_key = result.scalar_one_or_none()
             if api_key:
-                await self._update_last_used(api_key.id)
+                await self._update_last_used(api_key)
                 return api_key
 
         result = await self.db.execute(select(APIKey).where(APIKey.key_hash == key_hash, APIKey.is_active))
@@ -116,15 +123,16 @@ class APIKeyService:
         except RedisError:
             logger.warning("API-key cache write failed — best-effort, skipping")
 
-        await self._update_last_used(api_key.id)
+        await self._update_last_used(api_key)
 
         return api_key
 
-    async def _update_last_used(self, key_id: UUID) -> None:
-        result = await self.db.execute(select(APIKey).where(APIKey.id == key_id))
-        if api_key := result.scalar_one_or_none():
-            api_key.last_used_at = utcnow()
-            await self.db.commit()
+    async def _update_last_used(self, api_key: APIKey) -> None:
+        now = utcnow()
+        if api_key.last_used_at is not None and now - api_key.last_used_at < LAST_USED_THROTTLE:
+            return
+        api_key.last_used_at = now
+        await self.db.commit()
 
     async def list_api_keys(self, workspace_id: UUID, page: int, page_size: int) -> tuple[list[APIKey], int]:
         query = (

@@ -7,8 +7,8 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
+	import { Field } from '$lib/components/ui/field';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
@@ -190,72 +190,70 @@
 			<Alert variant="error">{saveError}</Alert>
 		{/if}
 
-		<div class="space-y-2">
-			<Label for="mcp-display-name">{m.mcpservers_displayname()}</Label>
-			<Input
-				id="mcp-display-name"
-				bind:value={displayName}
-				placeholder={m.mcpservers_displaynameplaceholder()}
-				autocomplete="off"
-				enterkeyhint="next"
-				required
-				disabled={addAction.isLoading}
-			/>
-		</div>
+		<Field label={m.mcpservers_displayname()} required>
+			{#snippet control(props)}
+				<Input
+					{...props}
+					bind:value={displayName}
+					placeholder={m.mcpservers_displaynameplaceholder()}
+					autocomplete="off"
+					enterkeyhint="next"
+					disabled={addAction.isLoading}
+				/>
+			{/snippet}
+		</Field>
 
-		<div class="space-y-2">
-			<Label for="mcp-server-url">{m.mcpservers_url()}</Label>
-			<Input
-				id="mcp-server-url"
-				type="url"
-				bind:value={serverUrl}
-				placeholder={m.mcpservers_urlplaceholder()}
-				autocomplete="off"
-				spellcheck={false}
-				enterkeyhint="next"
-				required
-				disabled={addAction.isLoading}
-			/>
-			<p class="text-muted-foreground text-xs">{m.mcpservers_urlhelp()}</p>
-		</div>
+		<Field label={m.mcpservers_url()} required hint={m.mcpservers_urlhelp()}>
+			{#snippet control(props)}
+				<Input
+					{...props}
+					type="url"
+					bind:value={serverUrl}
+					placeholder={m.mcpservers_urlplaceholder()}
+					autocomplete="off"
+					spellcheck={false}
+					enterkeyhint="next"
+					disabled={addAction.isLoading}
+				/>
+			{/snippet}
+		</Field>
 
-		<div class="space-y-2">
-			<Label for="mcp-transport">{m.mcpservers_transport()}</Label>
-			<Select
-				id="mcp-transport"
-				value={transport}
-				options={transportOptions}
-				disabled={addAction.isLoading}
-				onchange={(v) => (transport = v as McpTransportEnum)}
-			/>
-		</div>
+		<Field label={m.mcpservers_transport()}>
+			{#snippet control(props)}
+				<Select
+					{...props}
+					value={transport}
+					options={transportOptions}
+					disabled={addAction.isLoading}
+					onchange={(v) => (transport = v as McpTransportEnum)}
+				/>
+			{/snippet}
+		</Field>
 
-		<div class="space-y-2">
-			<Label for="mcp-token">{m.mcpservers_token()}</Label>
-			<Input
-				id="mcp-token"
-				type="password"
-				bind:value={bearerToken}
-				autocomplete="off"
-				spellcheck={false}
-				enterkeyhint="done"
-				required
-				disabled={addAction.isLoading}
-			/>
-			<p class="text-muted-foreground text-xs">{m.mcpservers_tokenhelp()}</p>
-		</div>
+		<Field label={m.mcpservers_token()} required hint={m.mcpservers_tokenhelp()}>
+			{#snippet control(props)}
+				<Input
+					{...props}
+					type="password"
+					bind:value={bearerToken}
+					autocomplete="off"
+					spellcheck={false}
+					enterkeyhint="done"
+					disabled={addAction.isLoading}
+				/>
+			{/snippet}
+		</Field>
 
 		<div class="flex justify-end gap-2 pt-2">
 			<Button type="button" variant="outline" onclick={() => (addDialogOpen = false)} disabled={addAction.isLoading}>
 				{m.common_cancel()}
 			</Button>
-			<Button type="submit" disabled={addAction.isLoading || !displayName.trim() || !serverUrl.trim() || !bearerToken}>
-				{#if addAction.isLoading}
-					<Spinner size="sm" class="mr-2" />
-					{m.mcpservers_connecting()}
-				{:else}
-					{m.mcpservers_connect()}
-				{/if}
+			<Button
+				type="submit"
+				loading={addAction.isLoading}
+				disabled={!displayName.trim() || !serverUrl.trim() || !bearerToken}
+			>
+				{addAction.isLoading ? m.mcpservers_connecting() : m.mcpservers_connect()}
 			</Button>
 		</div>
 	</form>

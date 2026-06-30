@@ -5,6 +5,7 @@
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { callDirectionLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
 	import { toast } from 'svelte-sonner';
@@ -53,8 +54,7 @@
 		error?: string;
 	}
 
-	let liveCalls = $state<Map<string, LiveCall>>(new Map());
-	let callListVersion = $state(0);
+	const liveCalls = new SvelteMap<string, LiveCall>();
 	let selectedCallId = $state<string | null>(null);
 	let now = $state(Date.now());
 	let audioListen = $state<AudioListenStore | null>(null);
@@ -98,10 +98,56 @@
 
 	// Derived state
 	let selectedCall = $derived(selectedCallId ? liveCalls.get(selectedCallId) : null);
-	let sortedCalls = $derived.by(() => {
-		// eslint-disable-next-line @typescript-eslint/no-unused-expressions
-		callListVersion; // depend on structural changes only
-		return Array.from(liveCalls.values()).sort((a, b) => b.startTime.getTime() - a.startTime.getTime());
+	let sortedCalls = $derived(
+		Array.from(liveCalls.values()).sort((a, b) => b.startTime.getTime() - a.startTime.getTime())
+	);
+
+	let displayMessages = $derived.by(() => {
+		if (!selectedCall?.messages) return [];
+		return selectedCall.messages.filter((msg) => isConversationMessage(msg) || isWhisperMessage(msg));
+	});
+
+	// Memoized transcript rows + group flags in two linear passes — recomputes only when the selected call's
+	// messages change, not on every render (was O(n²) {@const} slice().filter() per message per render).
+	type LiveMessageRow =
+		| { kind: 'whisper'; key: number; whisperText: string }
+		| {
+				kind: 'message';
+				key: number;
+				index: number;
+				content: string;
+				speaker: SpeakerType;
+				isFirstInGroup: boolean;
+				isLastInGroup: boolean;
+		  };
+	let messageRows = $derived.by((): LiveMessageRow[] => {
+		const rows: LiveMessageRow[] = displayMessages.map((msg, index) =>
+			isWhisperMessage(msg)
+				? { kind: 'whisper', key: msg.sequence, whisperText: getWhisperText(msg) }
+				: {
+						kind: 'message',
+						key: msg.sequence,
+						index,
+						content: msg.content,
+						speaker: msg.speaker,
+						isFirstInGroup: false,
+						isLastInGroup: false
+					}
+		);
+		let prevSpeaker: SpeakerType | null = null;
+		for (const row of rows) {
+			if (row.kind !== 'message') continue;
+			row.isFirstInGroup = prevSpeaker !== row.speaker;
+			prevSpeaker = row.speaker;
+		}
+		let nextSpeaker: SpeakerType | null = null;
+		for (let i = rows.length - 1; i >= 0; i--) {
+			const row = rows[i];
+			if (row.kind !== 'message') continue;
+			row.isLastInGroup = nextSpeaker !== row.speaker;
+			nextSpeaker = row.speaker;
+		}
+		return rows;
 	});
 
 	// Disconnect audio when selected call changes or ends
@@ -137,8 +183,6 @@
 					}))
 				};
 				liveCalls.set(event.call_id, newCall);
-				liveCalls = liveCalls;
-				callListVersion++;
 
 				if (!selectedCallId) {
 					selectedCallId = event.call_id;
@@ -168,7 +212,6 @@
 							action === 'replace' ? [...call.messages.slice(0, -1), newMessage] : [...call.messages, newMessage]
 					};
 					liveCalls.set(event.call_id, updatedCall);
-					liveCalls = liveCalls;
 				}
 			})
 		);
@@ -187,7 +230,6 @@
 						error: event.data.error || call.error
 					};
 					liveCalls.set(event.call_id, updatedCall);
-					liveCalls = liveCalls;
 
 					if (event.data.error) {
 						toast.error(m.live_callendedwitherror({ error: event.data.error }), {
@@ -203,8 +245,6 @@
 					const timeoutId = setTimeout(() => {
 						removalTimeouts = removalTimeouts.filter((id) => id !== timeoutId);
 						liveCalls.delete(event.call_id);
-						liveCalls = liveCalls;
-						callListVersion++;
 						if (selectedCallId === event.call_id) {
 							selectedCallId = sortedCalls[0]?.id || null;
 						}
@@ -234,8 +274,6 @@
 						});
 					}
 				});
-				liveCalls = liveCalls;
-				callListVersion++;
 			})
 		);
 
@@ -320,12 +358,14 @@
 				});
 			}
 
-			liveCalls = newMap;
-			callListVersion++;
+			liveCalls.clear();
+			for (const [id, call] of newMap) {
+				liveCalls.set(id, call);
+			}
 
 			// Auto-select first call if none selected
-			if (!selectedCallId && newMap.size > 0) {
-				selectedCallId = Array.from(newMap.keys())[0];
+			if (!selectedCallId && liveCalls.size > 0) {
+				selectedCallId = Array.from(liveCalls.keys())[0];
 			}
 		} catch (err) {
 			console.error('Failed to fetch live calls:', err);
@@ -528,31 +568,23 @@
 						<p class="mt-1 text-sm">{m.live_transcriptionwillappear()}</p>
 					</div>
 				{:else}
-					{@const displayMessages = selectedCall.messages.filter(
-						(m) => isConversationMessage(m) || isWhisperMessage(m)
-					)}
 					<MessageList messages={displayMessages} class="max-h-[500px]">
 						<div class="space-y-2 px-2">
-							{#each displayMessages as message, index (index)}
-								{#if isWhisperMessage(message)}
+							{#each messageRows as row (row.key)}
+								{#if row.kind === 'whisper'}
 									<div
 										class="border-muted/50 text-muted-foreground flex items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
 									>
 										<span class="font-semibold tracking-wide uppercase">{m.whisper_label()}</span>
-										<span>{getWhisperText(message)}</span>
+										<span>{row.whisperText}</span>
 									</div>
 								{:else}
-									{@const prevConv = displayMessages.slice(0, index).filter(isConversationMessage).at(-1)}
-									{@const nextConv = displayMessages.slice(index + 1).find(isConversationMessage)}
-									{@const isFirstInGroup = !prevConv || prevConv.speaker !== message.speaker}
-									{@const isLastInGroup = !nextConv || nextConv.speaker !== message.speaker}
-
 									<ChatBubble
-										content={message.content}
-										role={message.speaker === Speaker.CALLER ? 'caller' : 'assistant'}
-										{isFirstInGroup}
-										{isLastInGroup}
-										class={isFirstInGroup && index !== 0 ? 'mt-4' : ''}
+										content={row.content}
+										role={row.speaker === Speaker.CALLER ? 'caller' : 'assistant'}
+										isFirstInGroup={row.isFirstInGroup}
+										isLastInGroup={row.isLastInGroup}
+										class={row.isFirstInGroup && row.index !== 0 ? 'mt-4' : ''}
 									/>
 								{/if}
 							{/each}

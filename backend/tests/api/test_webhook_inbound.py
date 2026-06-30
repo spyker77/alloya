@@ -10,42 +10,6 @@ from src.api.webhook import handle_media_stream
 from src.security.jwt import create_stream_token
 
 
-async def test_twilio_inbound_unsigned_returns_401_when_secret_configured(test_client, monkeypatch):
-    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "secret-token")
-
-    response = await test_client.post(
-        "/webhook/call/incoming",
-        data={"From": "+79991234567", "To": "+74951234567", "CallSid": "CA0001"},
-    )
-
-    assert response.status_code == 401
-
-
-async def test_twilio_inbound_skips_signature_when_token_unset(test_client, monkeypatch):
-    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "")
-
-    response = await test_client.post(
-        "/webhook/call/incoming",
-        data={"From": "+79991234567", "To": "+79999999999", "CallSid": "CA0002"},
-    )
-
-    # 200 + TwiML even on rejection — the contract is "speak the error and hang up".
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("application/xml")
-    assert "<Hangup" in response.text
-
-
-async def test_twilio_inbound_missing_form_field_returns_422(test_client, monkeypatch):
-    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "")
-
-    response = await test_client.post(
-        "/webhook/call/incoming",
-        data={"From": "+79991234567"},
-    )
-
-    assert response.status_code == 422
-
-
 def _voximplant_signature(secret: str, body: bytes) -> str:
     return hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
@@ -189,28 +153,14 @@ async def test_voximplant_inbound_success_returns_call_id_and_ws_url(
     assert "?token=" in data["ws_url"]
 
 
-async def test_outgoing_webhook_rejects_unsigned_when_token_configured(test_client, monkeypatch, create_call):
-    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "secret-token")
-    call = await create_call()
-
-    response = await test_client.post(f"/webhook/call/{call.id}/outgoing")
-
-    assert response.status_code == 401
-
-
-async def test_outgoing_webhook_returns_twiml_when_token_unset(test_client, monkeypatch, create_call):
-    monkeypatch.setattr("src.handlers.call_helpers.telephony.twilio_webhook.CONFIG.TWILIO_AUTH_TOKEN", "")
-    call = await create_call()
-
-    response = await test_client.post(f"/webhook/call/{call.id}/outgoing")
-
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("application/xml")
-
-
-def _stream_ws(token: str | None, *, draining: bool = False) -> AsyncMock:
+def _stream_ws(token: str | None, via: str = "query", draining: bool = False) -> AsyncMock:
     ws = AsyncMock()
-    ws.query_params = {"token": token} if token is not None else {}
+    if via == "header":
+        ws.headers = {"authorization": f"Bearer {token}"} if token is not None else {}
+        ws.query_params = {}
+    else:
+        ws.headers = {}
+        ws.query_params = {"token": token} if token is not None else {}
     event = asyncio.Event()
     if draining:
         event.set()
@@ -248,6 +198,20 @@ async def test_media_stream_passes_auth_gate_with_valid_token():
     ws.accept.assert_called_once()
     ws.close.assert_called_once()
     assert ws.close.call_args.kwargs["code"] == 4004
+
+
+async def test_media_stream_accepts_bearer_header_token():
+    call_id = uuid4()
+    ws = _stream_ws(create_stream_token(call_id), via="header")
+    await handle_media_stream(call_id, ws)
+    ws.accept.assert_called_once()  # passed auth via Authorization header
+
+
+async def test_media_stream_rejects_header_token_for_different_call():
+    ws = _stream_ws(create_stream_token(uuid4()), via="header")
+    await handle_media_stream(uuid4(), ws)
+    ws.accept.assert_not_called()
+    ws.close.assert_called_once()
 
 
 async def test_media_stream_rejects_while_draining():

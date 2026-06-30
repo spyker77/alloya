@@ -6,12 +6,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
-from _helper import (
-    get_or_create_assistant_by_name,
-    link_document_to_assistant,
-    upload_knowledge_document,
-    wait_for_processing,
-)
 from pydantic_evals.evaluators import Evaluator, EvaluatorContext
 from sqlalchemy import select
 
@@ -21,6 +15,13 @@ from src.infrastructure.db import db_context
 from src.infrastructure.yandex import build_default_agent_model, get_yandex_vector_store_client
 from src.models.knowledge_document import KnowledgeDocument
 from src.services.knowledge import KnowledgeService
+
+from ._helper import (
+    get_or_create_assistant_by_name,
+    link_document_to_assistant,
+    upload_knowledge_document,
+    wait_for_processing,
+)
 
 API_BASE_URL = "http://localhost:8000"
 TOKEN_SUBPROTOCOL_PREFIX = "access_token."  # mirrors src/security/auth.py

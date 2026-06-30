@@ -20,8 +20,7 @@
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { PasswordInput } from '$lib/components/ui/password-input';
-	import { Label } from '$lib/components/ui/label';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import { Field } from '$lib/components/ui/field';
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Alert } from '$lib/components/ui/alert';
 	import { Download } from 'lucide-svelte';
@@ -188,23 +187,20 @@
 					<CardDescription>{m.settings_updateemaildesc()}</CardDescription>
 				</CardHeader>
 				<CardContent class="space-y-4">
-					<div class="space-y-2">
-						<Label for="email">{m.auth_email()}</Label>
-						<EmailInput
-							id="email"
-							autocomplete="email"
-							enterkeyhint="done"
-							bind:value={email}
-							required
-							disabled={updateEmail.isLoading}
-						/>
-					</div>
+					<Field label={m.auth_email()} required>
+						{#snippet control(props)}
+							<EmailInput
+								{...props}
+								autocomplete="email"
+								enterkeyhint="done"
+								bind:value={email}
+								disabled={updateEmail.isLoading}
+							/>
+						{/snippet}
+					</Field>
 				</CardContent>
 				<CardFooter>
-					<Button type="submit" disabled={updateEmail.isLoading}>
-						{#if updateEmail.isLoading}
-							<Spinner size="sm" class="mr-2" />
-						{/if}
+					<Button type="submit" loading={updateEmail.isLoading}>
 						{m.settings_updateemail()}
 					</Button>
 				</CardFooter>
@@ -219,36 +215,33 @@
 					<CardDescription>{m.settings_updatepassworddesc()}</CardDescription>
 				</CardHeader>
 				<CardContent class="space-y-4">
-					<div class="space-y-2">
-						<Label for="newPassword">{m.settings_newpassword()}</Label>
-						<PasswordInput
-							id="newPassword"
-							autocomplete="new-password"
-							enterkeyhint="next"
-							placeholder="••••••••"
-							bind:value={newPassword}
-							required
-							disabled={updatePassword.isLoading}
-						/>
-					</div>
-					<div class="space-y-2">
-						<Label for="confirmPassword">{m.settings_confirmnewpassword()}</Label>
-						<PasswordInput
-							id="confirmPassword"
-							autocomplete="new-password"
-							enterkeyhint="done"
-							placeholder="••••••••"
-							bind:value={confirmPassword}
-							required
-							disabled={updatePassword.isLoading}
-						/>
-					</div>
+					<Field label={m.settings_newpassword()} required>
+						{#snippet control(props)}
+							<PasswordInput
+								{...props}
+								autocomplete="new-password"
+								enterkeyhint="next"
+								placeholder="••••••••"
+								bind:value={newPassword}
+								disabled={updatePassword.isLoading}
+							/>
+						{/snippet}
+					</Field>
+					<Field label={m.settings_confirmnewpassword()} required>
+						{#snippet control(props)}
+							<PasswordInput
+								{...props}
+								autocomplete="new-password"
+								enterkeyhint="done"
+								placeholder="••••••••"
+								bind:value={confirmPassword}
+								disabled={updatePassword.isLoading}
+							/>
+						{/snippet}
+					</Field>
 				</CardContent>
 				<CardFooter>
-					<Button type="submit" disabled={updatePassword.isLoading}>
-						{#if updatePassword.isLoading}
-							<Spinner size="sm" class="mr-2" />
-						{/if}
+					<Button type="submit" loading={updatePassword.isLoading}>
 						{m.settings_updatepassword()}
 					</Button>
 				</CardFooter>
@@ -265,16 +258,14 @@
 					<CardDescription>{m.settings_workspacedesc()}</CardDescription>
 				</CardHeader>
 				<CardContent class="space-y-4">
-					<div class="space-y-2">
-						<Label for="workspaceName">{m.settings_workspacename()}</Label>
-						<Input id="workspaceName" bind:value={workspaceName} required disabled={updateWorkspaceAction.isLoading} />
-					</div>
+					<Field label={m.settings_workspacename()} required>
+						{#snippet control(props)}
+							<Input {...props} bind:value={workspaceName} disabled={updateWorkspaceAction.isLoading} />
+						{/snippet}
+					</Field>
 				</CardContent>
 				<CardFooter>
-					<Button type="submit" disabled={updateWorkspaceAction.isLoading}>
-						{#if updateWorkspaceAction.isLoading}
-							<Spinner size="sm" class="mr-2" />
-						{/if}
+					<Button type="submit" loading={updateWorkspaceAction.isLoading}>
 						{m.common_save()}
 					</Button>
 				</CardFooter>
@@ -303,10 +294,8 @@
 					<p class="text-sm font-medium">{m.settings_dataexport_title()}</p>
 					<p class="text-muted-foreground text-sm">{m.settings_dataexport_desc()}</p>
 				</div>
-				<Button variant="outline" onclick={() => exportData.run()} disabled={exportData.isLoading} class="shrink-0">
-					{#if exportData.isLoading}
-						<Spinner size="sm" class="mr-2" />
-					{:else}
+				<Button variant="outline" onclick={() => exportData.run()} loading={exportData.isLoading} class="shrink-0">
+					{#if !exportData.isLoading}
 						<Download class="mr-2 h-4 w-4" />
 					{/if}
 					{m.settings_dataexport_button()}
@@ -341,11 +330,9 @@
 				<Button
 					variant="destructive"
 					onclick={handleDeleteAccount}
-					disabled={deleteAccount.isLoading || !currentUser?.email || deleteConfirmText !== currentUser.email}
+					loading={deleteAccount.isLoading}
+					disabled={!currentUser?.email || deleteConfirmText !== currentUser.email}
 				>
-					{#if deleteAccount.isLoading}
-						<Spinner size="sm" class="mr-2" />
-					{/if}
 					{m.common_confirm()}
 				</Button>
 				<Button

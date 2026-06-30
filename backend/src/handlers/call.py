@@ -121,6 +121,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self._control_task: asyncio.Task | None = None
         self._last_control_caller_msg: str | None = None
         self._routed_this_utterance = False
+        self._inbound_drop_warned = False
+        self._outbound_drop_warned = False
         self.turn = TurnEngine()
 
         self.tools_executor = CallToolsExecutor(self)
@@ -317,7 +319,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 # Telephony sends mulaw 8kHz → decode to PCM16 8kHz → resample to 24kHz for Yandex.
                 mulaw_bytes = base64.b64decode(event.audio_payload)
                 pcm16_8k = ulaw2lin(mulaw_bytes)
-                pcm16_24k = resample_pcm16(pcm16_8k, 8000, 24000)
+                pcm16_24k = await asyncio.to_thread(resample_pcm16, pcm16_8k, 8000, 24000)
                 audio_append = {
                     "type": "input_audio_buffer.append",
                     "audio": base64.b64encode(pcm16_24k).decode(),
@@ -336,7 +338,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 if self.live_manager:
                     await self.live_manager.publish_audio(self.call.id, base64.b64encode(pcm16_bytes).decode())
             except Exception as e:
-                logger.warning(f"Inbound audio frame dropped for call {self.call_id}: {e}")
+                if not self._inbound_drop_warned:
+                    self._inbound_drop_warned = True
+                    logger.warning(
+                        f"Inbound audio frame dropped for call {self.call_id}: {e} (further drops this call suppressed)"
+                    )
 
     async def _handle_start_event(self, event: TelephonyStreamStarted) -> None:
         self.state.call_start_time = utcnow()
@@ -399,7 +405,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                         session_service = CallSessionService(db)
                         await session_service.heartbeat(self.call.id)
                 except Exception:
-                    logger.warning(f"Failed to send session heartbeat for call {self.call_id}")
+                    logger.info(f"Failed to send session heartbeat for call {self.call_id}")
         except asyncio.CancelledError:
             pass
 
@@ -490,7 +496,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.state.call_end_time = utcnow()
         logger.info(f"Telephony stream stopped for call {self.call_id}")
 
-        # Race: Twilio's stop can arrive before OpenAI's response.done with token usage.
+        # Race: the telephony stop can arrive before OpenAI's response.done with token usage.
         if self.state.response_in_progress:
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(1.0):
@@ -511,7 +517,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 response = orjson.loads(raw_message)
 
                 if self.provider == ModelProviderEnum.YANDEX:
-                    normalized = self._normalize_yandex_event(response)
+                    normalized = await self._normalize_yandex_event(response)
                     await self.openai_dispatcher.dispatch_openai_event(normalized)
                 else:
                     await self.openai_dispatcher.dispatch_openai_event(response)
@@ -523,17 +529,17 @@ class CallWebSocketHandler(ControlPlaneMixin):
             logger.exception(f"Error in receive_from_provider for call {self.call_id}")
             await self.finalize_call_once()
 
-    def _normalize_yandex_event(self, msg: dict) -> dict:
+    async def _normalize_yandex_event(self, msg: dict) -> dict:
         event_type = msg.get("type", "")
 
-        # Convert PCM16 24kHz → mulaw 8kHz for Twilio.
+        # Convert PCM16 24kHz → mulaw 8kHz for the telephony media stream.
         if event_type in ("response.audio.delta", "response.output_audio.delta"):
             audio_b64 = msg.get("delta", "")
             if audio_b64:
                 try:
                     pcm_data = base64.b64decode(audio_b64)
                     self.tokens.add_output_audio(len(pcm_data), 24000)  # Yandex per-second billing
-                    pcm8k = resample_pcm16(pcm_data, 24000, 8000)
+                    pcm8k = await asyncio.to_thread(resample_pcm16, pcm_data, 24000, 8000)
                     mulaw = lin2ulaw(pcm8k)
                     return {
                         **msg,
@@ -643,7 +649,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                         ),
                     )
                 except Exception as e:
-                    logger.warning(f"Failed to broadcast running cost for call {self.call_id}: {e}")
+                    logger.info(f"Failed to broadcast running cost for call {self.call_id}: {e}")
 
             if self.state.waiting_for_initial_greeting:
                 self.state.waiting_for_initial_greeting = False
@@ -720,7 +726,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
             if self.live_manager:
                 await self.live_manager.publish_audio(self.call.id, base64.b64encode(pcm16_bytes).decode())
         except Exception as e:
-            logger.warning(f"Outbound audio frame dropped for call {self.call_id}: {e}")
+            if not self._outbound_drop_warned:
+                self._outbound_drop_warned = True
+                logger.warning(
+                    f"Outbound audio frame dropped for call {self.call_id}: {e} (further drops this call suppressed)"
+                )
 
         if self.turn.begin_response(item_id):
             self.state.response_start_timestamp = self.state.latest_media_timestamp
@@ -873,7 +883,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         # Debit prepaid balance; trigger auto-reload if below threshold.
         if self.call.billed_cost:
-            await debit_balance(self.call.workspace_id, self.call.billed_cost)
+            await debit_balance(
+                self.call.workspace_id,
+                self.call.billed_cost,
+                cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
+                call_id=self.call.id,
+            )
             await _maybe_trigger_auto_reload(self.call.workspace_id)
 
         logger.info(
@@ -1110,7 +1125,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 logger.warning(f"Failed to enqueue fraud detection for errored call {self.call_id}")
 
         if self.call.billed_cost:
-            await debit_balance(self.call.workspace_id, self.call.billed_cost)
+            await debit_balance(
+                self.call.workspace_id,
+                self.call.billed_cost,
+                cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
+                call_id=self.call.id,
+            )
             await _maybe_trigger_auto_reload(self.call.workspace_id)
 
         # Close out the CallSession so it's not left dangling as ACTIVE.

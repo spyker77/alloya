@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
+	import type { HTMLTableAttributes } from 'svelte/elements';
 
-	let { class: className, children, ...restProps }: { class?: string; children?: import('svelte').Snippet } = $props();
+	let {
+		class: className,
+		children,
+		...restProps
+	}: HTMLTableAttributes & { children?: import('svelte').Snippet } = $props();
 </script>
 
 <div class="relative w-full overflow-auto">

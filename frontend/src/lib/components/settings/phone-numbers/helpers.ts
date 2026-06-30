@@ -2,6 +2,8 @@ import type { PhoneNumberStatusEnum, PhoneNumberSourceEnum, PhoneNumberResponse 
 import type { BadgeVariant } from '$lib/components/ui/badge';
 import type { IconComponent } from '$lib/types';
 import { Activity, TriangleAlert, CircleCheck, Clock, LoaderCircle, CircleX } from 'lucide-svelte';
+import { formatNumber } from '$lib/utils';
+import * as m from '$lib/i18n/messages-dashboard';
 
 const SIP_URI_PATTERN = /^sips?:[A-Za-z0-9._-]+(:\d{1,5})?$/;
 
@@ -59,11 +61,11 @@ export function sourceLabel(source: PhoneNumberSourceEnum): {
 } {
 	switch (source) {
 		case 'byoc_sip':
-			return { short: 'SIP', full: 'Свой SIP-транк' };
+			return { short: 'SIP', full: m.settings_phonesource_sip_full() };
 		case 'byoc_forwarding':
-			return { short: 'Forward', full: 'Перенаправление с вашего номера' };
+			return { short: 'Forward', full: m.settings_phonesource_forwarding_full() };
 		case 'provider_rented':
-			return { short: 'Облако', full: 'Облачный номер' };
+			return { short: m.settings_phonesource_cloud_short(), full: m.settings_phonesource_cloud_full() };
 		default: {
 			const _exhaustive: never = source;
 			void _exhaustive;
@@ -107,5 +109,14 @@ export function canSubmitByocForm(snapshot: ByocFormSnapshot): boolean {
 export function minorToMajor(kopecks: number): string {
 	const rubles = kopecks / 100;
 	const hasFraction = Math.abs(rubles - Math.round(rubles)) > 0.001;
-	return hasFraction ? rubles.toFixed(2) : String(Math.round(rubles));
+	return formatNumber(rubles, hasFraction ? 2 : 0); // ru-RU grouping: 10890 → "10 890"
+}
+
+// "+79001234567" → "+7 900 123-45-67"; passthrough for anything not an 11-digit RU number.
+export function formatRuPhone(e164: string): string {
+	const d = e164.replace(/\D/g, '');
+	if (d.length === 11 && (d[0] === '7' || d[0] === '8')) {
+		return `+7 ${d.slice(1, 4)} ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9, 11)}`;
+	}
+	return e164;
 }

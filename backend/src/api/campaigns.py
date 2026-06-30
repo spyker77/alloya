@@ -60,8 +60,8 @@ async def create_campaign(
     assistant_service: AssistantSvc,
 ) -> CampaignResponse:
     """
-    Создаёт кампанию исходящего обзвона как черновик. Обязательные поля:
-    ассистент, список контактов и расписание. Запуск — отдельным действием.
+    Создаёт кампанию исходящего обзвона как черновик: ассистент, список
+    контактов и расписание. Запуск — отдельным действием.
     """
     _reject_blocked_destinations(data.call_list)
     if not await assistant_service.exists_in_workspace(data.assistant_id, ws.workspace_id):
@@ -171,9 +171,8 @@ async def start_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_servic
 @router.post("/{campaign_id}/pause")
 async def pause_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_service: CampaignSvc) -> CampaignResponse:
     """
-    Приостанавливает активную кампанию. Уже стоящие в очереди звонки
-    отменяются; уже идущие продолжают работу. Для возобновления снова
-    запустите кампанию.
+    Приостанавливает активную кампанию. Уже идущие звонки продолжаются,
+    новые не ставятся в очередь. Для возобновления снова запустите кампанию.
     """
     campaign = await campaign_service.get_campaign_by_id(campaign_id, ws.workspace_id)
     if not campaign:
@@ -194,8 +193,8 @@ async def pause_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_servic
 @router.post("/{campaign_id}/stop")
 async def stop_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_service: CampaignSvc) -> CampaignResponse:
     """
-    Полностью останавливает кампанию без возможности возобновить. Непозвонённые
-    контакты помечаются как неуспешные. Для временной остановки — пауза.
+    Полностью останавливает кампанию без возможности возобновить. Ещё не
+    позвонённые контакты отменяются. Для временной остановки — пауза.
     """
     campaign = await campaign_service.get_campaign_by_id(campaign_id, ws.workspace_id)
     if not campaign:
@@ -213,8 +212,8 @@ async def stop_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_service
 @router.post("/{campaign_id}/rerun")
 async def rerun_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_service: CampaignSvc) -> CampaignResponse:
     """
-    Повторяет завершённую или остановленную кампанию по неуспешным звонкам.
-    Успешные звонки не перезапускаются. Конфигурация кампании сохраняется.
+    Перезапускает завершённую или остановленную кампанию и дозванивается до
+    ещё не набранных контактов. Уже сделанные звонки сохраняются и не повторяются.
     """
     campaign = await campaign_service.get_campaign_by_id(campaign_id, ws.workspace_id)
     if not campaign:

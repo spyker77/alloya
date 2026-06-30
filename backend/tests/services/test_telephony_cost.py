@@ -1,10 +1,11 @@
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import func, select
 
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import TelephonyProviderEnum
+from src.enums.telephony import DEFAULT_TELEPHONY_PROVIDER, TelephonyProviderEnum
 from src.infrastructure.db import db_context
 from src.models.cost_event import CostEvent
 from src.services.telephony_cost import (
@@ -18,72 +19,50 @@ from src.utils.time_utils import utcnow
 USD_TO_RUB = 77.0
 
 
-async def test_resolve_providers_none_returns_twilio(db_session):
+async def test_resolve_providers_none_returns_default(db_session):
+    # No phone number → platform-owned (test/demo) dialed over our own media edge.
     result = await _resolve_providers(db_session, [None])
-    assert result[None] == TelephonyProviderEnum.TWILIO
+    assert result[None] == DEFAULT_TELEPHONY_PROVIDER
 
 
 async def test_resolve_providers_with_phone_number(db_session, create_phone_number):
-    phone = await create_phone_number(provider=TelephonyProviderEnum.TWILIO)
+    phone = await create_phone_number(provider=TelephonyProviderEnum.VOXIMPLANT)
 
     result = await _resolve_providers(db_session, [phone.id])
-    assert result[phone.id] == TelephonyProviderEnum.TWILIO
+    assert result[phone.id] == TelephonyProviderEnum.VOXIMPLANT
 
 
-async def test_resolve_providers_missing_record_defaults_twilio(db_session):
+async def test_resolve_providers_missing_record_defaults_to_default(db_session):
     bogus = uuid4()
     result = await _resolve_providers(db_session, [bogus])
-    assert result[bogus] == TelephonyProviderEnum.TWILIO
+    assert result[bogus] == DEFAULT_TELEPHONY_PROVIDER
 
 
 async def test_resolve_providers_batches_in_single_query(db_session, create_phone_number):
-    p1 = await create_phone_number(provider=TelephonyProviderEnum.TWILIO)
-    p2 = await create_phone_number(provider=TelephonyProviderEnum.TWILIO)
+    p1 = await create_phone_number(provider=TelephonyProviderEnum.VOXIMPLANT)
+    p2 = await create_phone_number(provider=TelephonyProviderEnum.VOXIMPLANT)
     bogus = uuid4()
 
     # Pass mixed ids (including duplicates + None) so the helper has to
     # de-dupe, handle unknowns, and still return a single entry per input.
     result = await _resolve_providers(db_session, [p1.id, None, p2.id, p1.id, bogus])
-    assert result[p1.id] == TelephonyProviderEnum.TWILIO
-    assert result[p2.id] == TelephonyProviderEnum.TWILIO
-    assert result[None] == TelephonyProviderEnum.TWILIO
-    assert result[bogus] == TelephonyProviderEnum.TWILIO
-
-
-async def test_fetch_voice_price_twilio():
-    mock_call = MagicMock(price="-0.042", price_unit="USD")
-    mock_client = MagicMock()
-    mock_client.calls.return_value.fetch_async = AsyncMock(return_value=mock_call)
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
-        price = await _fetch_voice_price("twilio", "CA123")
-    assert price == 0.042
+    assert result[p1.id] == TelephonyProviderEnum.VOXIMPLANT
+    assert result[p2.id] == TelephonyProviderEnum.VOXIMPLANT
+    assert result[None] == DEFAULT_TELEPHONY_PROVIDER
+    assert result[bogus] == DEFAULT_TELEPHONY_PROVIDER
 
 
 async def test_fetch_voice_price_none_when_not_available():
-    mock_call = MagicMock(price=None, price_unit="USD")
-    mock_client = MagicMock()
-    mock_client.calls.return_value.fetch_async = AsyncMock(return_value=mock_call)
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
-        price = await _fetch_voice_price("twilio", "CA123")
+    with patch("src.services.telephony_cost.get_call_manager") as mock_factory:
+        _stub_history(mock_factory, return_value=None)
+        price = await _fetch_voice_price(TelephonyProviderEnum.VOXIMPLANT, "vox-missing")
     assert price is None
 
 
-async def test_fetch_voice_price_non_usd_logs_warning(caplog):
-    mock_call = MagicMock(price="-0.05", price_unit="EUR")
-    mock_client = MagicMock()
-    mock_client.calls.return_value.fetch_async = AsyncMock(return_value=mock_call)
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
-        price = await _fetch_voice_price("twilio", "CA123")
-    assert price == 0.05
-    assert "not USD" in caplog.text
-
-
-async def test_fetch_voice_price_unknown_provider():
-    price = await _fetch_voice_price("vonage", "call-123")
-    assert price is None
+async def test_fetch_voice_price_unknown_provider_raises():
+    # An unmapped provider is a config error — fail loud (the reconciler catches + skips), not silent None.
+    with pytest.raises(ValueError):
+        await _fetch_voice_price("vonage", "call-123")
 
 
 def _stub_history(mock_factory, return_value=None, side_effect=None):
@@ -139,14 +118,12 @@ async def test_fetch_voice_price_voximplant_api_error_returns_none(caplog):
     assert "GetCallHistory failed" in caplog.text
 
 
-async def test_reconcile_voice_costs(create_call):
-    mock_call = MagicMock(price="-0.042", price_unit="USD")
-    mock_client = MagicMock()
-    mock_client.calls.return_value.fetch_async = AsyncMock(return_value=mock_call)
+async def test_reconcile_voice_costs(create_call, create_phone_number):
+    phone = await create_phone_number(provider=TelephonyProviderEnum.VOXIMPLANT)
+    await create_call(call_sid="CA_test_reconcile", ended_at=utcnow(), phone_number_id=phone.id)
 
-    await create_call(call_sid="CA_test_reconcile", ended_at=utcnow())
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
+    with patch("src.services.telephony_cost.get_call_manager") as mock_factory:
+        _stub_history(mock_factory, return_value={"cost": "-3.234", "duration": 60})
         reconciler = TelephonyCostReconciler()
         stats = await reconciler.reconcile()
 
@@ -158,18 +135,16 @@ async def test_reconcile_voice_costs(create_call):
         events = list(result.scalars().all())
 
     assert len(events) == 1
-    assert events[0].amount_minor == round(0.042 * USD_TO_RUB * 100)
+    assert events[0].amount_minor == round(3.234 * USD_TO_RUB * 100)
     assert events[0].detail["call_sid"] == "CA_test_reconcile"
 
 
-async def test_reconcile_skips_when_price_none(create_call):
-    mock_call = MagicMock(price=None, price_unit="USD")
-    mock_client = MagicMock()
-    mock_client.calls.return_value.fetch_async = AsyncMock(return_value=mock_call)
+async def test_reconcile_skips_when_price_none(create_call, create_phone_number):
+    phone = await create_phone_number(provider=TelephonyProviderEnum.VOXIMPLANT)
+    await create_call(call_sid="CA_test", ended_at=utcnow(), phone_number_id=phone.id)
 
-    await create_call(call_sid="CA_test", ended_at=utcnow())
-
-    with patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client):
+    with patch("src.services.telephony_cost.get_call_manager") as mock_factory:
+        _stub_history(mock_factory, return_value=None)
         reconciler = TelephonyCostReconciler()
         stats = await reconciler.reconcile()
 
@@ -190,18 +165,25 @@ async def test_reconcile_empty_returns_zeros(db_session):
     assert stats == {"voice_recorded": 0, "voice_skipped": 0}
 
 
-async def test_reconcile_voice_swallows_twilio_exception(create_call, caplog):
-    mock_client = MagicMock()
-    mock_client.calls.return_value.fetch_async = AsyncMock(side_effect=RuntimeError("twilio 500"))
+async def test_reconcile_livekit_uses_exolve_pricing(create_call, create_phone_number):
+    phone = await create_phone_number(provider=TelephonyProviderEnum.LIVEKIT)
+    await create_call(
+        call_sid="LK_exolve_test",
+        ended_at=utcnow(),
+        phone_number_id=phone.id,
+        called_number="+79991234567",  # RU mobile → 1.76 ₽/min
+        duration=60,
+    )
 
-    await create_call(call_sid="CA_boom", ended_at=utcnow())
+    stats = await TelephonyCostReconciler().reconcile()
+    assert stats["voice_recorded"] == 1
 
-    with (
-        patch("src.services.telephony_cost.get_twilio_client", return_value=mock_client),
-        caplog.at_level("WARNING"),
-    ):
-        stats = await TelephonyCostReconciler().reconcile()
+    async with db_context() as db:
+        result = await db.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE))
+        events = list(result.scalars().all())
 
-    assert stats["voice_skipped"] == 1
-    assert stats["voice_recorded"] == 0
-    assert "Failed to fetch voice price" in caplog.text
+    assert len(events) == 1
+    assert events[0].source == "exolve"
+    assert events[0].amount_minor == round(1.76 * 100)  # 1.76 ₽ → 176 kopecks (USD round-trip cancels out)
+    assert events[0].detail["cost_rub"] == 1.76
+    assert events[0].detail["called_number"] == "+79991234567"

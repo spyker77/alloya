@@ -33,6 +33,7 @@ class _BePaidTxStatus(StrEnum):
 
 class _BePaidTxType(StrEnum):
     PAYMENT = "payment"
+    REFUND = "refund"
 
 
 class BePaidProvider:
@@ -252,6 +253,8 @@ class BePaidProvider:
         event_type: WebhookEventType | str
         if status == _BePaidTxStatus.SUCCESSFUL and tx_type == _BePaidTxType.PAYMENT:
             event_type = WebhookEventType.PAYMENT_SUCCEEDED
+        elif status == _BePaidTxStatus.SUCCESSFUL and tx_type == _BePaidTxType.REFUND:
+            event_type = WebhookEventType.REFUND
         elif status == _BePaidTxStatus.FAILED:
             event_type = WebhookEventType.PAYMENT_FAILED
         else:
@@ -273,9 +276,14 @@ class BePaidProvider:
         if tracking_id:
             metadata["tracking_id"] = tracking_id
 
+        is_refund = event_type == WebhookEventType.REFUND
+        if is_refund:
+            metadata["refund_id"] = transaction.get("uid", "")
+        original_txn = transaction.get("parent_uid", "") if is_refund else transaction.get("uid", "")
+
         return WebhookEvent(
             event_type=event_type,
-            provider_transaction_id=transaction.get("uid", ""),
+            provider_transaction_id=original_txn,
             amount=amount,
             currency=transaction.get("currency", ""),
             metadata=metadata,

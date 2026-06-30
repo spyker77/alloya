@@ -571,10 +571,8 @@
 	</CardContent>
 </Card>
 
-<!-- Top-of-funnel chooser: 3 tiles by source. BYOC FWD is featured first
-	 because it's the easiest path for the largest SMB segment (existing
-	 carrier number, no PBX). BYOC SIP is for technical customers with their
-	 own trunk. Rental is for customers with no telephony at all. -->
+<!-- Top-of-funnel chooser: 3 tiles by source. Rental leads (easiest path for the largest SMB
+	 segment — no PBX, no carrier dial codes); BYOC FWD next; BYOC SIP last for technical customers. -->
 <Dialog
 	open={showAddChooser}
 	title={m.settings_phonenumber_chooseflow_title()}
@@ -583,10 +581,6 @@
 		if (!open) showAddChooser = false;
 	}}
 >
-	<!-- Order reflects realistic SMB adoption: Rental is the easy path for the
-		 largest segment (no PBX, no carrier dial codes), so it leads. BYOC FWD
-		 next for customers who specifically want to keep their marketed number.
-		 BYOC SIP last — technical path for customers with PBX/SIP infra. -->
 	<div class="grid gap-3 sm:grid-cols-3">
 		<button
 			type="button"

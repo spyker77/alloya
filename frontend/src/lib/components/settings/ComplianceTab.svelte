@@ -7,14 +7,13 @@
 		ExportResponse as ComplianceExportResponse,
 		ErasureResponse as ComplianceErasureResponse
 	} from '$lib/api/generated';
-	import { cn, downloadJson, formatDateISO, getErrorMessage, isValidE164 } from '$lib/utils';
+	import { downloadJson, formatDateISO, getErrorMessage, isValidE164 } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
-	import { Label } from '$lib/components/ui/label';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import { Field } from '$lib/components/ui/field';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Alert } from '$lib/components/ui/alert';
@@ -114,31 +113,27 @@
 		</CardHeader>
 		<CardContent>
 			<div class="space-y-4">
-				<div class="space-y-2">
-					<Label for="compliancePhone">{m.settings_compliance_phonelabel()}</Label>
-					<div class="flex gap-2">
-						<PhoneInput
-							id="compliancePhone"
-							placeholder={m.common_phone_placeholder()}
-							bind:value={phoneNumber}
-							oninput={() => (phoneError = '')}
-							wrapperClass="flex-1"
-							class={cn(phoneError && 'border-destructive')}
-							aria-describedby={phoneError ? 'phone-error' : undefined}
-						/>
-						<Button variant="outline" onclick={handleSearch} disabled={searchAction.isLoading || !phoneNumber.trim()}>
-							{#if searchAction.isLoading}
-								<Spinner size="sm" class="mr-2" />
-							{/if}
-							{m.settings_compliance_search()}
-						</Button>
-					</div>
-					{#if phoneError}
-						<p id="phone-error" class="text-destructive text-xs">{phoneError}</p>
-					{:else}
-						<p class="text-muted-foreground text-xs">{m.settings_compliance_phonehelp()}</p>
-					{/if}
-				</div>
+				<Field label={m.settings_compliance_phonelabel()} error={phoneError} hint={m.settings_compliance_phonehelp()}>
+					{#snippet control(props)}
+						<div class="flex gap-2">
+							<PhoneInput
+								{...props}
+								placeholder={m.common_phone_placeholder()}
+								bind:value={phoneNumber}
+								oninput={() => (phoneError = '')}
+								wrapperClass="flex-1"
+							/>
+							<Button
+								variant="outline"
+								onclick={handleSearch}
+								loading={searchAction.isLoading}
+								disabled={!phoneNumber.trim()}
+							>
+								{m.settings_compliance_search()}
+							</Button>
+						</div>
+					{/snippet}
+				</Field>
 
 				{#if exportResult}
 					<Alert variant="neutral">
@@ -172,12 +167,10 @@
 					<Button
 						variant="outline"
 						onclick={handleExport}
-						disabled={exportAction.isLoading || !phoneNumber.trim()}
+						loading={exportAction.isLoading}
+						disabled={!phoneNumber.trim()}
 						class="w-full"
 					>
-						{#if exportAction.isLoading}
-							<Spinner size="sm" class="mr-2" />
-						{/if}
 						{m.settings_compliance_exportbutton()}
 					</Button>
 				</div>
@@ -192,12 +185,10 @@
 					<Button
 						variant="destructive"
 						onclick={handleEraseRequest}
-						disabled={eraseAction.isLoading || !phoneNumber.trim()}
+						loading={eraseAction.isLoading}
+						disabled={!phoneNumber.trim()}
 						class="w-full"
 					>
-						{#if eraseAction.isLoading}
-							<Spinner size="sm" class="mr-2" />
-						{/if}
 						{m.settings_compliance_erasebutton()}
 					</Button>
 				</div>
@@ -228,10 +219,11 @@
 	}}
 >
 	<p class="text-muted-foreground text-sm">{m.settings_compliance_eraseconfirmdesc({ phone: phoneNumber })}</p>
-	<div class="mt-4 space-y-2">
-		<Label for="eraseConfirm">{m.settings_compliance_eraseconfirmlabel({ phone: phoneNumber })}</Label>
-		<Input id="eraseConfirm" bind:value={eraseConfirmPhone} placeholder={phoneNumber} />
-	</div>
+	<Field label={m.settings_compliance_eraseconfirmlabel({ phone: phoneNumber })} class="mt-4">
+		{#snippet control(props)}
+			<Input {...props} bind:value={eraseConfirmPhone} placeholder={phoneNumber} />
+		{/snippet}
+	</Field>
 	{#snippet footer()}
 		<div class="flex justify-end gap-3">
 			<Button variant="outline" onclick={() => (showEraseDialog = false)}>
@@ -240,11 +232,9 @@
 			<Button
 				variant="destructive"
 				onclick={confirmErase}
-				disabled={eraseConfirmPhone !== phoneNumber.trim() || eraseAction.isLoading}
+				loading={eraseAction.isLoading}
+				disabled={eraseConfirmPhone !== phoneNumber.trim()}
 			>
-				{#if eraseAction.isLoading}
-					<Spinner size="sm" class="mr-2" />
-				{/if}
 				{m.settings_compliance_confirmerase()}
 			</Button>
 		</div>

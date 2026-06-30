@@ -174,6 +174,15 @@ class CloudPaymentsProvider:
 
     @staticmethod
     def _parse_webhook_data(data: dict[str, Any]) -> WebhookEvent:
+        refund_original = data.get("PaymentTransactionId")
+        if refund_original:
+            return WebhookEvent(
+                event_type=WebhookEventType.REFUND,
+                provider_transaction_id=str(refund_original),
+                amount=round(float(data.get("Amount", 0)) * 100),
+                currency=data.get("Currency", ""),
+                metadata={"refund_id": str(data.get("TransactionId", ""))},
+            )
         status = data.get("Status", "")
         event_type: WebhookEventType | str
         if status == _CloudPaymentsStatus.COMPLETED:
@@ -186,7 +195,6 @@ class CloudPaymentsProvider:
             logger.warning(f"CloudPayments webhook: unrecognized Status={status!r}")
             event_type = f"payment.{status.lower()}" if status else "payment.unknown"
 
-        # Amount comes as float from CloudPayments; convert to minimal units.
         raw_amount = data.get("Amount", 0)
         amount = round(float(raw_amount) * 100)
 

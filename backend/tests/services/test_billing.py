@@ -119,7 +119,7 @@ async def test_record_external_usd_telephony(test_user):
     await CostService.record_external_usd(
         test_user.workspace_id,
         CostCategoryEnum.TELEPHONY_VOICE,
-        "twilio",
+        "voximplant",
         0.042,
         detail={"call_sid": "CA123"},
     )
@@ -128,14 +128,14 @@ async def test_record_external_usd_telephony(test_user):
     assert event.category == CostCategoryEnum.TELEPHONY_VOICE
     assert event.amount_minor == round(0.042 * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
-    assert event.source == "twilio"
+    assert event.source == "voximplant"
     assert event.detail["call_sid"] == "CA123"
     assert event.detail["provider_cost_usd"] == 0.042
     assert event.detail["usd_to_rub"] == USD_TO_RUB
 
 
 async def test_record_external_usd_zero_amount_skipped(test_user):
-    await CostService.record_external_usd(test_user.workspace_id, CostCategoryEnum.TELEPHONY_SMS, "twilio", 0.0)
+    await CostService.record_external_usd(test_user.workspace_id, CostCategoryEnum.TELEPHONY_SMS, "voximplant", 0.0)
     assert await _count_cost_events() == 0
 
 
@@ -205,7 +205,12 @@ async def test_record_external_usd_error_logged_not_raised(monkeypatch, test_use
         MagicMock(side_effect=RuntimeError("db connection failed")),
     )
     with caplog.at_level("WARNING"):
-        await CostService.record_external_usd(test_user.workspace_id, CostCategoryEnum.TELEPHONY_VOICE, "twilio", 0.05)
+        await CostService.record_external_usd(
+            test_user.workspace_id,
+            CostCategoryEnum.TELEPHONY_VOICE,
+            "voximplant",
+            0.05,
+        )
     assert any("Failed to record" in r.message for r in caplog.records)
 
 

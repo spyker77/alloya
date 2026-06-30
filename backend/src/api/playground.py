@@ -17,14 +17,12 @@ router = APIRouter(prefix="/playground", tags=["playground"])
 @router.websocket("/web-call")
 async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(...)) -> None:
     """
-    WebSocket endpoint for browser-based voice calls.
+    Голосовой звонок ассистенту из браузера через WebSocket.
 
-    The browser sends/receives audio via WebSocket:
-    - Send: {"type": "audio", "audio": "<base64 PCM16 24kHz>"}
-    - Send: {"type": "end"} to end the call
-    - Receive: {"type": "audio", "audio": "<base64 PCM16 24kHz>"}
-    - Receive: {"type": "transcript", "speaker": "user"|"assistant", "text": "..."}
-    - Receive: {"type": "call_ended", "reason": "..."}
+    Требует авторизации, активной подписки и положительного баланса.
+    Клиент шлёт аудио ({"type": "audio"}) и {"type": "end"}; в ответ
+    приходят аудио, расшифровка реплик ({"type": "transcript"}) и
+    {"type": "call_ended"}.
     """
     auth = await authenticate_websocket(websocket)
     if not auth:

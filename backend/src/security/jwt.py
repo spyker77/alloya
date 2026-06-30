@@ -83,7 +83,7 @@ def decode_demo_token(token: str) -> UUID | None:
 
 def create_stream_token(call_id: UUID) -> str:
     # Short-lived per-call token for media-stream WebSocket auth. Embedded in the wss://
-    # URL we hand to Twilio/Voximplant; verified on connect to bind the WS to one call.
+    # URL we hand to the telephony provider; verified on connect to bind the WS to one call.
     expire = utcnow() + timedelta(minutes=10)
     to_encode = {
         "sub": str(call_id),

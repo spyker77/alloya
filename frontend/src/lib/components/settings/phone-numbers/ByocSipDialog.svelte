@@ -18,7 +18,8 @@
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { SwitchRow } from '$lib/components/ui/switch-row';
-	import { ChevronDown, Phone, ShieldCheck } from 'lucide-svelte';
+	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
+	import { Phone, ShieldCheck } from 'lucide-svelte';
 	import { canSubmitByocForm, validateE164, validateSipUri } from './helpers';
 
 	interface Props {
@@ -290,15 +291,11 @@
 
 		<!-- Advanced (collapsed by default) -->
 		<div class="border-t pt-5">
-			<button
-				type="button"
-				class="text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-xs font-semibold tracking-wide uppercase transition-colors"
+			<DisclosureButton
+				label={m.settings_phonebyoc_advanced()}
+				expanded={showAdvanced}
 				onclick={() => (showAdvanced = !showAdvanced)}
-				aria-expanded={showAdvanced}
-			>
-				<span>{m.settings_phonebyoc_advanced()}</span>
-				<ChevronDown class="h-4 w-4 transition-transform {showAdvanced ? 'rotate-180' : ''}" strokeWidth={1.75} />
-			</button>
+			/>
 
 			{#if showAdvanced}
 				<div class="mt-4 space-y-4">

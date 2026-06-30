@@ -1,9 +1,5 @@
 import asyncio
-import sys
-from pathlib import Path
 from uuid import uuid4
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import decide_action

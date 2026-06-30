@@ -19,7 +19,7 @@ class PhoneNumber(AbstractBase):
     provider: Mapped[TelephonyProviderEnum] = mapped_column(
         Enum(TelephonyProviderEnum, native_enum=False, length=64),
         nullable=False,
-        default=TelephonyProviderEnum.TWILIO,
+        default=TelephonyProviderEnum.LIVEKIT,
     )
 
     source: Mapped[PhoneNumberSourceEnum] = mapped_column(

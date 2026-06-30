@@ -384,6 +384,14 @@ async def test_reconcile_provisioning_phones_compensates_stuck_rows(
     ).scalar_one()
     assert refreshed_sub.credit_balance == starting_balance
 
+    # RU/Exolve refund attributes to exolve, not the voximplant default — keeps per-provider reconciliation honest.
+    comp = (
+        await db_session.execute(
+            select(CostEvent).where(CostEvent.detail["reason"].astext == "rental_attach_compensation")
+        )
+    ).scalar_one()
+    assert comp.source == "exolve"
+
 
 async def test_reconcile_provisioning_never_deletes_byoc_sip(db_session, test_user, create_phone_number):
     stuck_sip = await create_phone_number(
@@ -444,7 +452,7 @@ async def test_reconcile_voximplant_orphans_deactivates_unknown_numbers(
             AttachedRental(provider_resource_id="vox-orphan-2", e164_number="+74958887702", monthly_fee_minor=37_000),
         ]
     )
-    monkeypatch.setattr("src.taskiq.tasks.billing.get_rental_manager", lambda _c: fake)
+    monkeypatch.setattr("src.taskiq.tasks.billing.all_rental_managers", lambda: [fake])
 
     result = await reconcile_voximplant_orphans_task()
 
@@ -472,7 +480,7 @@ async def test_reconcile_voximplant_orphans_skips_when_all_known(
             AttachedRental(provider_resource_id="vox-only-known", e164_number="+74950000302", monthly_fee_minor=37_000),
         ]
     )
-    monkeypatch.setattr("src.taskiq.tasks.billing.get_rental_manager", lambda _c: fake)
+    monkeypatch.setattr("src.taskiq.tasks.billing.all_rental_managers", lambda: [fake])
 
     result = await reconcile_voximplant_orphans_task()
 

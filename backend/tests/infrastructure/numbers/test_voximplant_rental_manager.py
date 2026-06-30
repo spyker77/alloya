@@ -96,9 +96,14 @@ async def test_list_regions_filters_missing_ids(mock_httpx_client):
     assert regions[0].monthly_fee_minor == 370
 
 
-async def test_attach_returns_e164_and_kopecks(mock_httpx_client):
+async def test_attach_returns_e164_and_kopecks(mock_httpx_client, monkeypatch):
+    monkeypatch.setattr(
+        "src.infrastructure.numbers.voximplant_rental_manager.CONFIG.VOXIMPLANT_REGULATION_ADDRESS_ID", "42"
+    )
+
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/AttachPhoneNumber")
+        assert b"regulation_address_id=42" in request.content  # sourced from config, sent in the form body
         return httpx.Response(
             200,
             json={
@@ -114,14 +119,7 @@ async def test_attach_returns_e164_and_kopecks(mock_httpx_client):
         )
 
     manager = VoximplantRentalManager(http_client=mock_httpx_client(handler))
-    attached = await manager.attach(
-        RentalAttachSpec(
-            country_code="RU",
-            category_name="RU MOBILE",
-            region_id="1",
-            regulation_address_id="42",
-        )
-    )
+    attached = await manager.attach(RentalAttachSpec(country_code="RU", category_name="RU MOBILE", region_id="1"))
 
     assert attached.provider_resource_id == "99"
     assert attached.e164_number == "+74951234567"
@@ -269,8 +267,6 @@ async def test_transient_errors_propagate_after_exhausting_retries(mock_httpx_cl
 
 
 async def test_application_errors_are_not_retried(mock_httpx_client):
-    # 200 OK with an error envelope is application-level, not transport.
-    # Should not retry — attempt count stays at 1.
     attempt = {"count": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -282,3 +278,34 @@ async def test_application_errors_are_not_retried(mock_httpx_client):
         await manager.list_catalog("RU")
 
     assert attempt["count"] == 1
+
+
+async def test_quote_returns_region_price_from_catalog(mock_httpx_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/GetPhoneNumberRegions")
+        return httpx.Response(
+            200,
+            json={
+                "result": [
+                    {
+                        "phone_region_id": 1,
+                        "phone_region_name": "Москва",
+                        "phone_period_subscription_price": 3.70,
+                        "phone_installation_price": 0,
+                    }
+                ]
+            },
+        )
+
+    manager = VoximplantRentalManager(http_client=mock_httpx_client(handler))
+    q = await manager.quote(RentalAttachSpec(country_code="RU", category_name="RU MOBILE", region_id="1"))
+    assert q.monthly_fee_minor == 370  # 3.70 RUB -> kopecks
+
+
+async def test_quote_unavailable_when_region_missing(mock_httpx_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"result": []})
+
+    manager = VoximplantRentalManager(http_client=mock_httpx_client(handler))
+    with pytest.raises(RentalCategoryUnavailableError):
+        await manager.quote(RentalAttachSpec(country_code="RU", category_name="RU MOBILE", region_id="1"))

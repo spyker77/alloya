@@ -252,6 +252,55 @@ async def test_monthly_to_yearly_charges_full_yearly_price(
     assert period_length >= 360  # ~1 year
 
 
+async def test_change_plan_debounces_concurrent_charge(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+    create_payment_method,
+):
+    # Double-click must not double-charge: an in-flight PENDING plan-change charge blocks the second attempt.
+    cheap = await create_billing_plan(slug=f"cheap-{uuid4().hex[:8]}", monthly_price=100_000)
+    pricey = await create_billing_plan(slug=f"pricey-{uuid4().hex[:8]}", monthly_price=900_000)
+    now = utcnow()
+    sub = await create_subscription(
+        plan=cheap,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        current_period_start=now - timedelta(days=5),
+        current_period_end=now + timedelta(days=25),
+    )
+    await create_payment_method()
+
+    # Simulate the first click's in-flight PENDING charge (committed before the slow provider call).
+    db_session.add(
+        Payment(
+            workspace_id=test_user.workspace_id,
+            subscription_id=sub.id,
+            amount=500_000,
+            currency=CurrencyEnum.RUB,
+            status=PaymentStatusEnum.PENDING,
+            payment_provider=sub.payment_provider,
+            description="Plan change: in flight",
+        )
+    )
+    await db_session.commit()
+
+    mock_provider = AsyncMock()
+    mock_provider.charge_token = AsyncMock()
+    service = PaymentService(db_session)
+    with (
+        patch("src.services.payment.create_payment_provider", return_value=mock_provider),
+        pytest.raises(ValueError, match="уже выполняется"),
+    ):
+        await service.change_plan(
+            workspace_id=test_user.workspace_id,
+            new_plan_id=pricey.id,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+        )
+
+    mock_provider.charge_token.assert_not_called()
+
+
 async def test_yearly_to_monthly_credits_remaining(
     db_session,
     test_user,
@@ -857,8 +906,6 @@ async def test_paid_subscription_allows_calls(test_user, create_subscription, st
 
 
 async def test_fresh_signup_gets_trialing_subscription_and_can_call(test_user):
-    # No explicit create_subscription call — ``test_user`` went through
-    # UserService.create_user which seeded a trial sub.
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is True, reason
 
@@ -871,10 +918,11 @@ async def test_workspace_with_no_subscription_blocked(test_user, db_session):
     assert "subscribe" in reason.lower()
 
 
-async def test_db_error_allows_call(test_user):
+async def test_db_error_blocks_call(test_user):
     with patch("src.services.billing.db_context", side_effect=RuntimeError("db down")):
-        allowed, _reason = await can_workspace_make_calls(test_user.workspace_id)
-    assert allowed is True
+        allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    assert allowed is False
+    assert "unavailable" in reason.lower()
 
 
 # Edge cases and integration scenarios

@@ -115,11 +115,11 @@ the GitHub Secret and your local `secrets-prod.yaml`.
 
 ### Secret-shape convention
 
-All 32-byte symmetric keys (Fernet/AES-GCM/session) are stored as
+All 32-byte symmetric keys (AES-256-GCM/session) are stored as
 **urlsafe base64 without `=` padding** — the 43-char form
 `secrets.token_urlsafe(32)` emits. Keeps Makefile `--set` arguments free
 of the `=` that collides with helm's `key=value` separator. The backend's
-`integrations/crypto._normalize_fernet_key` re-pads on load, so padded
+`integrations/crypto._aes_key` re-pads on load, so padded
 keys also work — rotation between forms is safe. Generate new keys
 unpadded to keep the convention clean.
 
@@ -140,8 +140,8 @@ make k8s-down      # uninstall + delete namespace
    `docker exec ... ctr images import`. Docker Desktop's k8s is
    kind-based; without this step kubelet returns `ErrImageNeverPull`.
 3. Runs `helm upgrade --install` with `values.yaml` plus all local
-   overrides inline as `--set` flags. Provider keys (Yandex, Voximplant,
-   Twilio, payment providers, …) are placeholders so the chart renders; features that
+   overrides inline as `--set` flags. Provider keys (Yandex, Exolve, Voximplant,
+   payment providers, …) are placeholders so the chart renders; features that
    need them stay off until you `make k8s-up` with real values from your
    shell environment.
 

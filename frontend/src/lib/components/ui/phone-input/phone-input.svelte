@@ -14,12 +14,10 @@
 		stripPrefixes
 	} from './phone-input-helpers';
 
-	// `wrapperClass` styles the outer container (typography goes here so the +7
-	// prefix and the input share a font-size via inheritance). `class` targets
-	// the inner <input> — same semantics as the base Input component.
 	type Props = Omit<HTMLInputAttributes, 'value' | 'type' | 'inputmode' | 'autocomplete'> & {
 		country?: CountryCodeEnum;
 		value?: string;
+		invalid?: boolean;
 		class?: string;
 		wrapperClass?: string;
 		leadingIcon?: Snippet;

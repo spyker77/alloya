@@ -9,10 +9,6 @@ from pathlib import Path
 
 import websockets
 
-_BACKEND_ROOT = str(Path(__file__).resolve().parents[2])
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
-
 from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
 from src.enums.assistant import VOICE_AMPLUA_COMPATIBILITY, YandexVoiceEnum

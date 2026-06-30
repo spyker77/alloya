@@ -217,7 +217,7 @@ async def test_transcript_filters_out_tool_and_system_messages(mock_send_email):
         {"speaker": SpeakerEnum.TOOL_CALL, "content": "end_call"},
         {"speaker": SpeakerEnum.SYSTEM, "content": "Запрошено завершение звонка ИИ"},
         {"speaker": SpeakerEnum.ASSISTANT, "content": "Goodbye!"},
-        {"speaker": SpeakerEnum.SYSTEM, "content": "Звонок Twilio завершён"},
+        {"speaker": SpeakerEnum.SYSTEM, "content": "Звонок завершён"},
     ]
 
     await send_transcript_email(
@@ -243,7 +243,7 @@ async def test_transcript_filters_out_tool_and_system_messages(mock_send_email):
     # Should NOT include tool/system messages.
     assert "end_call" not in html
     assert "Запрошено завершение звонка" not in html
-    assert "Звонок Twilio завершён" not in html
+    assert "Звонок завершён" not in html
 
     # Should NOT show "Tool" or "System" as message roles.
     assert 'message-role">Tool<' not in html

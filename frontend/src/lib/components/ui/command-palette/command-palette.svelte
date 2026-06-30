@@ -226,7 +226,7 @@
 			aria-label={m.commandpalette_title()}
 		>
 			<Command.Root
-				class="glass border-border flex h-full w-full flex-col overflow-hidden sm:h-auto sm:rounded-xl sm:border sm:shadow-xl"
+				class="glass border-border flex h-full w-full flex-col overflow-hidden sm:h-auto sm:rounded-xl sm:border sm:shadow-soft-lg"
 				shouldFilter={true}
 				loop={true}
 			>

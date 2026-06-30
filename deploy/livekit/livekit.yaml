@@ -1,0 +1,19 @@
+# livekit-server config for the public-IP media VM. Single-node + a local redis bus (livekit-sip requires it). The in-cluster bridge and
+# dispatcher reach this server over the private VPC (rtc.node_ip = the VM's VPC address); only SIP+RTP
+# face the public internet (via livekit-sip, sip.yaml). Derived from helm/templates/livekit/configmap.yaml.
+port: 7880
+prometheus_port: 6789 # /metrics on :6789; VPC-only, for ad-hoc checks (no scraper — Timeweb monitors the VM)
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50100
+  use_external_ip: false
+  node_ip: 192.168.0.14
+redis:
+  address: 127.0.0.1:6379
+logging:
+  level: info
+webhook:
+  api_key: alloya
+  urls:
+    - https://alloya.ru/livekit/webhook

@@ -135,12 +135,10 @@
 							variant="ghost"
 							size="sm"
 							class="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
-							disabled={deleteInProgress === method.id}
+							loading={deleteInProgress === method.id}
 							onclick={() => requestDelete(method.id)}
 						>
-							{#if deleteInProgress === method.id}
-								<Spinner size="sm" />
-							{:else}
+							{#if deleteInProgress !== method.id}
 								<Trash2 class="h-4 w-4" />
 							{/if}
 						</Button>

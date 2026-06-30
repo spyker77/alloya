@@ -4,7 +4,7 @@
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import HighlightedSnippet from '$lib/components/calls/highlighted-snippet.svelte';
-	import { callSentimentLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
+	import { callDirectionLabel, callSentimentLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
@@ -292,13 +292,13 @@
 				m.csv_date()
 			];
 			const rows = allCalls.map((call) => [
-				call.direction,
+				callDirectionLabel(call.direction),
 				call.called_number,
 				call.outgoing_number,
-				call.status,
-				call.sentiment ?? '',
-				call.duration?.toString() || '0',
-				call.billed_cost?.toFixed(2) || '0.00',
+				callStatusLabel(call.status),
+				call.sentiment ? callSentimentLabel(call.sentiment) : '',
+				formatDuration(call.duration ?? 0, 'short'),
+				formatNumber(call.billed_cost ?? 0, 2),
 				parseUTCDate(call.created_at).toISOString()
 			]);
 

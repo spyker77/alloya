@@ -13,7 +13,7 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Renderer, Program, Mesh, Triangle, Vec2, Vec3 } from 'ogl';
+	import type { Renderer, Vec3 } from 'ogl';
 	import { cn } from '$lib/utils';
 	import { prefersReducedMotion } from '$lib/motion';
 
@@ -173,7 +173,22 @@
 
 	onMount(() => {
 		if (!canvas || !wrapper) return;
+		let cleanup: (() => void) | undefined;
+		let disposed = false;
+		// Lazy-load the WebGL lib so OGL (~50-100KB) is a deferred chunk, not in every page's initial bundle.
+		void import('ogl').then((ogl) => {
+			if (disposed || !canvas || !wrapper) return;
+			cleanup = startWebGL(ogl);
+		});
+		return () => {
+			disposed = true;
+			cleanup?.();
+		};
+	});
 
+	function startWebGL(ogl: typeof import('ogl')): (() => void) | undefined {
+		const { Renderer, Program, Mesh, Triangle, Vec2, Vec3 } = ogl;
+		if (!canvas || !wrapper) return;
 		const reduceMotion = prefersReducedMotion.current;
 
 		let renderer: Renderer;
@@ -298,7 +313,7 @@
 			ro.disconnect();
 			themeObserver.disconnect();
 		};
-	});
+	}
 </script>
 
 <div bind:this={wrapper} class={cn('pointer-events-none relative', className)} aria-hidden="true">

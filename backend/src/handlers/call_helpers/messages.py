@@ -81,7 +81,7 @@ class MessageBuilder:
 
     @staticmethod
     def call_terminated_message(call_sid: str) -> MessageInput:
-        return MessageBuilder.system_message(f"Звонок Twilio {call_sid} завершён")
+        return MessageBuilder.system_message(f"Звонок {call_sid} завершён")
 
     @staticmethod
     def termination_error_message(error: str) -> MessageInput:

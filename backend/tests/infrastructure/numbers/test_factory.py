@@ -1,6 +1,8 @@
 import pytest
 
+from src.enums.telephony import TelephonyProviderEnum
 from src.infrastructure.numbers import factory
+from src.infrastructure.numbers.exolve_rental_manager import ExolveRentalManager
 from src.infrastructure.numbers.voximplant_number_manager import VoximplantNumberManager
 from src.infrastructure.numbers.voximplant_rental_manager import VoximplantRentalManager
 from src.services.numbers import UnsupportedCountryError
@@ -36,9 +38,25 @@ def test_longest_prefix_wins(monkeypatch):
     assert isinstance(factory.get_number_manager("+7-77011234567"), sentinel_class)
 
 
-@pytest.mark.parametrize("country_code", ["RU", "ru", "KZ", "BY"])
-def test_rental_manager_routes_supported_countries(country_code):
+@pytest.mark.parametrize("country_code", ["RU", "ru"])
+def test_russia_rental_routes_to_exolve(country_code):
+    assert isinstance(factory.get_rental_manager(country_code), ExolveRentalManager)
+
+
+@pytest.mark.parametrize("country_code", ["KZ", "BY"])
+def test_other_rental_countries_route_to_voximplant(country_code):
     assert isinstance(factory.get_rental_manager(country_code), VoximplantRentalManager)
+
+
+@pytest.mark.parametrize(
+    "country_code,provider,cost_source",
+    [
+        ("RU", TelephonyProviderEnum.LIVEKIT, "exolve"),
+        ("KZ", TelephonyProviderEnum.VOXIMPLANT, "voximplant"),
+    ],
+)
+def test_rental_provider_for_maps_carrier(country_code, provider, cost_source):
+    assert factory.rental_provider_for(country_code) == (provider, cost_source)
 
 
 def test_rental_manager_rejects_unsupported_country():

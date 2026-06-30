@@ -90,3 +90,5 @@ class CostCategoryEnum(StrEnum):
     PLAYGROUND = "playground"
     SELF_LEARNING = "self_learning"
     SELF_LEARNING_DEDUP = "self_learning_dedup"
+    REFUND_CLAWBACK = "refund_clawback"
+    CUSTOMER_CALL_CHARGE = "customer_call_charge"

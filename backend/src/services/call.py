@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import and_, case, func, literal, null, or_, select, true, union
+from sqlalchemy import and_, case, func, literal, null, or_, select, true, union, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -15,30 +15,30 @@ from src.enums.campaign import ScheduleTypeEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
     CallDirectionEnum,
+    CallOutcomeEnum,
     CallSearchFieldEnum,
-    CallSessionStatusEnum,
     CallStatusEnum,
     EndCallReasonEnum,
     InboundCallErrorEnum,
     PhoneNumberStatusEnum,
     SentimentEnum,
-    TwilioCallStatusEnum,
 )
 from src.infrastructure.db import get_db
-from src.infrastructure.twilio import get_twilio_client
 from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.message import Message
-from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.schemas.call import AssistantConfig, CallMatch, HangupResponse, QueueStatus, TeammateRef
 from src.services.billing import can_workspace_make_calls
-from src.services.call_session import STALE_THRESHOLD_SECONDS, CallSessionService
+from src.services.call_session import CallSessionService
 from src.services.phone_number import PhoneNumberService
+from src.services.telephony_termination import terminate_call_leg
 from src.utils.db_utils import paginate
 from src.utils.time_utils import current_business_time, utcnow
 
 logger = logging.getLogger(__name__)
+
+RETRYABLE_END_REASONS = frozenset({EndCallReasonEnum.NO_ANSWER, EndCallReasonEnum.BUSY})
 
 
 def _fold_yo(s: str) -> str:
@@ -58,19 +58,11 @@ def _search_tsquery(search: str):
 
 
 @dataclass(frozen=True)
-class StatusCallbackResult:
-    processed: bool
-    previous_status: CallStatusEnum | None = None
-    new_status: CallStatusEnum | None = None
-
-
-@dataclass(frozen=True)
 class InboundCallResult:
     success: bool
     call: Call | None = None
     error_code: InboundCallErrorEnum | None = None
     error_message: str | None = None
-    phone_record: PhoneNumber | None = None
 
 
 class CallService:
@@ -124,16 +116,9 @@ class CallService:
         return result.scalar_one_or_none()
 
     async def hangup_call(self, call: Call) -> HangupResponse:
-        call_sid = call.call_sid
-
-        try:
-            client = get_twilio_client()
-            await client.calls(call_sid).update_async(status=TwilioCallStatusEnum.COMPLETED)
-            logger.info(f"Twilio call {call_sid} terminated successfully")
-            twilio_success = True
-        except Exception as e:
-            logger.warning(f"Failed to terminate Twilio call {call_sid}: {e}")
-            twilio_success = False
+        terminated = await terminate_call_leg(self.db, call)
+        if not terminated:
+            logger.warning(f"Provider did not confirm termination of call {call.call_sid}")
 
         call.status = CallStatusEnum.COMPLETED
         call.ended_at = utcnow()
@@ -144,7 +129,7 @@ class CallService:
         return HangupResponse(
             status=CallStatusEnum.COMPLETED,
             call_sid=call.call_sid,
-            twilio_terminated=twilio_success,
+            provider_terminated=terminated,
         )
 
     async def cancel_call(self, call: Call) -> Call:
@@ -154,99 +139,6 @@ class CallService:
         refreshed = await self.get_call_for_workspace(call.id, call.workspace_id)
         logger.info(f"Call {call.id} cancelled")
         return refreshed or call
-
-    async def handle_status_callback(self, call: Call, call_status: str, call_duration: str) -> StatusCallbackResult:
-        previous_status = call.status
-
-        active_session = await self.session_service.get_active_session_for_call(call.id)
-        if active_session and active_session.last_heartbeat_at:
-            heartbeat_age = (utcnow() - active_session.last_heartbeat_at).total_seconds()
-            if active_session.status == CallSessionStatusEnum.ACTIVE and heartbeat_age < STALE_THRESHOLD_SECONDS:
-                logger.info(
-                    f"Call {call.id} status callback received while session active "
-                    f"(heartbeat {heartbeat_age:.1f}s ago); deferring finalization"
-                )
-                return StatusCallbackResult(processed=False, previous_status=previous_status)
-
-        if call.status not in (CallStatusEnum.QUEUED, CallStatusEnum.PROCESSING):
-            return StatusCallbackResult(processed=False, previous_status=previous_status)
-
-        duration = int(call_duration) if call_duration.isdigit() else 0
-
-        match call_status:
-            case TwilioCallStatusEnum.FAILED:
-                call.status = CallStatusEnum.ERROR
-                call.error = "Twilio call failed"
-                call.end_call_reason = EndCallReasonEnum.ERROR
-            case TwilioCallStatusEnum.NO_ANSWER:
-                call.status = CallStatusEnum.COMPLETED
-                call.end_call_reason = EndCallReasonEnum.NO_ANSWER
-            case TwilioCallStatusEnum.BUSY:
-                call.status = CallStatusEnum.COMPLETED
-                call.end_call_reason = EndCallReasonEnum.BUSY
-            case TwilioCallStatusEnum.CANCELED:
-                call.status = CallStatusEnum.CANCELLED
-                call.end_call_reason = EndCallReasonEnum.USER_HANGUP
-            case _:
-                call.status = CallStatusEnum.COMPLETED
-                call.end_call_reason = EndCallReasonEnum.USER_HANGUP
-
-        call.ended_at = utcnow()
-        call.duration = duration
-
-        await self.db.commit()
-
-        # Handles failed calls that died before the handler started.
-        await self.session_service.end_session(
-            call_id=call.id,
-            disconnect_reason=call.end_call_reason,
-            failed=(call.status == CallStatusEnum.ERROR),
-        )
-
-        if call.end_call_reason in (EndCallReasonEnum.NO_ANSWER, EndCallReasonEnum.BUSY):
-            await self._maybe_schedule_auto_retry(call)
-
-        logger.info(f"Call {call.id} finalized via Twilio callback (status={call_status})")
-
-        return StatusCallbackResult(processed=True, previous_status=previous_status, new_status=call.status)
-
-    async def _maybe_schedule_auto_retry(self, call: Call) -> None:
-        if not call.assistant_config:
-            return
-
-        config = AssistantConfig(**call.assistant_config)
-        if not config.auto_retry_enabled or call.retry_count >= config.auto_retry_max_attempts:
-            return
-
-        scheduled_at = utcnow() + timedelta(minutes=config.auto_retry_delay_minutes)
-
-        if call.direction == CallDirectionEnum.INCOMING:
-            called_number, outgoing_number = call.outgoing_number, call.called_number
-        else:
-            called_number, outgoing_number = call.called_number, call.outgoing_number
-
-        retry_call = self.build_outbound_call(
-            called_number=called_number,
-            outgoing_number=outgoing_number,
-            assistant_id=call.assistant_id,
-            team_id=call.team_id,
-            assistant_config=call.assistant_config,
-            workspace_id=call.workspace_id,
-            currency=call.currency,
-            scheduled_at=scheduled_at,
-            phone_number_id=call.phone_number_id,
-            campaign_id=call.campaign_id,
-            call_variables=call.call_variables,
-            parent_call_id=call.id,
-            retry_count=call.retry_count + 1,
-        )
-        self.db.add(retry_call)
-        await self.db.commit()
-
-        logger.info(
-            f"Call {call.id} - Auto-retry scheduled for {scheduled_at} "
-            f"(attempt {call.retry_count + 1}/{config.auto_retry_max_attempts})"
-        )
 
     @staticmethod
     def build_outbound_call(
@@ -290,6 +182,58 @@ class CallService:
             scheduled_at=scheduled_at,
             status=CallStatusEnum.SCHEDULED if scheduled_at else CallStatusEnum.QUEUED,
         )
+
+    @staticmethod
+    async def maybe_schedule_retry(db: AsyncSession, call: Call) -> Call | None:
+        cfg = call.assistant_config or {}
+        if not cfg.get("auto_retry_enabled"):
+            return None
+        if call.retry_count >= cfg.get("auto_retry_max_attempts", 3):
+            return None
+        allowed, _ = await can_workspace_make_calls(call.workspace_id)
+        if not allowed:
+            return None
+
+        retry = CallService.build_outbound_call(
+            called_number=call.called_number,
+            outgoing_number=call.outgoing_number,
+            assistant_id=call.assistant_id,
+            team_id=call.team_id,
+            assistant_config=call.assistant_config,
+            workspace_id=call.workspace_id,
+            currency=call.currency,
+            scheduled_at=utcnow() + timedelta(minutes=cfg.get("auto_retry_delay_minutes", 60)),
+            phone_number_id=call.phone_number_id,
+            campaign_id=call.campaign_id,
+            call_variables=call.call_variables,
+            parent_call_id=call.parent_call_id or call.id,  # root the chain at the original dial
+            retry_count=call.retry_count + 1,
+        )
+        db.add(retry)
+        await db.commit()
+        return retry
+
+    @staticmethod
+    async def finalize_unanswered_outbound(db: AsyncSession, call_id: UUID, end_reason: EndCallReasonEnum) -> bool:
+        result = await db.execute(
+            update(Call)
+            .where(Call.id == call_id, Call.status == CallStatusEnum.PROCESSING)
+            .values(
+                status=CallStatusEnum.COMPLETED,
+                end_call_reason=end_reason,
+                outcome=CallOutcomeEnum.NO_CONNECTION,
+                ended_at=utcnow(),
+                duration=0,
+            )
+        )
+        await db.commit()
+        if result.rowcount != 1:
+            return False
+        if end_reason in RETRYABLE_END_REASONS:
+            call = (await db.execute(select(Call).where(Call.id == call_id))).scalar_one_or_none()
+            if call is not None:
+                await CallService.maybe_schedule_retry(db, call)
+        return True
 
     async def create_outbound_call(
         self,
@@ -415,7 +359,6 @@ class CallService:
                 success=False,
                 error_code=InboundCallErrorEnum.BILLING_INACTIVE,
                 error_message="Сервис временно недоступен.",
-                phone_record=phone_record,
             )
 
         call = await self.create_incoming_call(

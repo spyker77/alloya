@@ -54,7 +54,7 @@ router = APIRouter(prefix="/calls", tags=["calls"])
 
 
 # Toll-fraud guard: enforce the destination allowlist before touching any resources.
-def _reject_blocked_destination(number: str, *, country_detail: str, premium_detail: str, log_event: str) -> None:
+def _reject_blocked_destination(number: str, country_detail: str, premium_detail: str, log_event: str) -> None:
     reason = looks_like_bad_destination(number)
     if not reason:
         return
@@ -108,7 +108,7 @@ async def get_live_calls(ws: WorkspaceMember, session_service: CallSessionSvc) -
 
 @router.get("/queue")
 async def get_queue_status(ws: WorkspaceMember, call_service: CallSvc) -> QueueStatus:
-    """Возвращает агрегированные счётчики очереди набора (pending / processing) и среднее время ожидания."""
+    """Возвращает счётчики очереди исходящих звонков (ожидающие и выполняемые) и среднее время ожидания."""
     return await call_service.get_queue_stats(ws.workspace_id)
 
 
@@ -162,7 +162,7 @@ async def queue_test_call(request: DialRequest, ws: JwtWorkspaceMember, call_ser
     и минуя пул номеров рабочего пространства. Требует активного биллинга (как обычный
     звонок). Предназначен для проверки настроек ассистента, не для продакшн-обзвона.
     """
-    if not CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER:
+    if not CONFIG.PLATFORM_CALLER_ID:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Тестовые звонки не настроены")
 
     _reject_blocked_destination(
@@ -183,7 +183,7 @@ async def queue_test_call(request: DialRequest, ws: JwtWorkspaceMember, call_ser
     try:
         call = await call_service.create_outbound_call(
             called_number=request.called_number,
-            outgoing_number=CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER,
+            outgoing_number=CONFIG.PLATFORM_CALLER_ID,
             assistant_id=request.assistant_id,
             assistant_config=assistant_config,
             phone_number_id=None,
@@ -229,7 +229,7 @@ async def queue_demo_call(
         log_event="demo_call_destination_blocked",
     )
 
-    if not CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER:
+    if not CONFIG.PLATFORM_CALLER_ID:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-звонки не настроены")
 
     demo_info: DemoAssistantInfo | None = getattr(request.app.state, "demo_assistant", None)
@@ -260,7 +260,7 @@ async def queue_demo_call(
     try:
         call = await call_service.create_outbound_call(
             called_number=request_body.phone_number,
-            outgoing_number=CONFIG.TWILIO_TEST_CALL_PHONE_NUMBER,
+            outgoing_number=CONFIG.PLATFORM_CALLER_ID,
             assistant_id=demo_info.assistant_id,
             assistant_config=assistant_config,
             phone_number_id=None,

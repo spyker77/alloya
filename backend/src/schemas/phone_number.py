@@ -57,6 +57,19 @@ class ByocSipCreate(BaseModel):
     capabilities: PhoneCapabilities = Field(default_factory=PhoneCapabilities, description="Number capabilities")
 
 
+class ExternalNumberCreate(BaseModel):
+    phone_number: str = Field(
+        ...,
+        min_length=8,
+        max_length=16,
+        pattern=E164_PATTERN,
+        description="External E.164 number registered for inbound routing to an assistant (no rental)",
+    )
+    friendly_name: str | None = Field(None, max_length=255, description="Human-readable label")
+    assistant_id: UUID | None = Field(None, description="Default assistant for inbound calls")
+    capabilities: PhoneCapabilities = Field(default_factory=PhoneCapabilities, description="Number capabilities")
+
+
 class PhoneNumberUpdate(BaseModel):
     friendly_name: str | None = None
     assistant_id: UUID | None = None
@@ -77,9 +90,17 @@ class SipPasswordRotate(BaseModel):
 class PhoneNumberRentalRequest(BaseModel):
     country_code: str = Field(..., min_length=2, max_length=2, description="ISO 3166-1 alpha-2 country code (RU/KZ/BY)")
     category_name: str = Field(
-        ..., min_length=1, max_length=64, description="Voximplant phone category, e.g. 'RU MOBILE'"
+        ...,
+        min_length=1,
+        max_length=64,
+        description="Rental category name from the provider catalog",
     )
-    region_id: str = Field(..., min_length=1, max_length=32, description="Voximplant region id from the catalog")
+    region_id: str = Field(..., min_length=1, max_length=32, description="Region id from the provider catalog")
+    number_code: str | None = Field(
+        None,
+        max_length=32,
+        description="Specific number to rent (browse-and-pick); omit for first available",
+    )
     friendly_name: str | None = Field(None, max_length=255)
     assistant_id: UUID | None = Field(None, description="Default assistant for inbound calls")
     capabilities: PhoneCapabilities = Field(default_factory=PhoneCapabilities)
@@ -98,9 +119,9 @@ class ByocForwardingCreate(BaseModel):
         "RU MOBILE",
         min_length=1,
         max_length=64,
-        description="Voximplant категория для приёмника (по умолчанию мобильный — самый дешёвый)",
+        description="Категория приёмника из каталога (по умолчанию мобильный — самый дешёвый)",
     )
-    region_id: str = Field(..., min_length=1, max_length=32, description="ID региона из каталога Voximplant")
+    region_id: str = Field(..., min_length=1, max_length=32, description="ID региона из каталога")
     friendly_name: str | None = Field(None, max_length=255)
     assistant_id: UUID | None = Field(None, description="Ассистент для входящих звонков")
 
@@ -123,6 +144,18 @@ class RentalRegionSchema(BaseModel):
 class RentalCatalogResponse(BaseModel):
     country_code: str
     categories: list[RentalCategorySchema]
+
+
+class RentalQuoteResponse(BaseModel):
+    monthly_fee_minor: int
+    setup_fee_minor: int
+
+
+class AvailableNumberResponse(BaseModel):
+    id: str
+    phone_number: str
+    monthly_fee_minor: int
+    setup_fee_minor: int
 
 
 class PhoneNumberResponse(BaseModel):

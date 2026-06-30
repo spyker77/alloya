@@ -1,0 +1,281 @@
+import asyncio
+import contextlib
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
+import orjson
+
+from src.handlers.call_helpers.telephony import livekit_bridge as lb
+
+_WS_URL = "ws://media.host/api/webhook/call/abc/media-stream?token=tok"
+
+
+class _Frame:
+    def __init__(self, data: bytes) -> None:
+        self.frame = MagicMock(data=data)
+
+
+class _FakeStream:
+    def __init__(self, frames: list[_Frame], block: bool = False) -> None:
+        self._frames = list(frames)
+        self._block = block
+        self._gate = asyncio.Event()
+        self.aclose = AsyncMock()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        await asyncio.sleep(0)
+        if self._frames:
+            return self._frames.pop(0)
+        if self._block:
+            await self._gate.wait()  # never set -> room_to_ws parks so the ws-driven workers run until teardown
+        raise StopAsyncIteration
+
+
+class _FakeWS:
+    def __init__(self, incoming: list[str] | None = None, send_raises_after: int | None = None) -> None:
+        self.sent: list[str] = []
+        self._incoming = list(incoming or [])
+        self._send_raises_after = send_raises_after
+        self._blocked = asyncio.Event()  # never set -> ws_to_room parks until cancelled at teardown
+
+    async def send(self, data: str) -> None:
+        if self._send_raises_after is not None and len(self.sent) >= self._send_raises_after:
+            raise RuntimeError("ws send boom")
+        self.sent.append(data)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self._incoming:
+            await asyncio.sleep(0)
+            return self._incoming.pop(0)
+        await self._blocked.wait()
+        raise StopAsyncIteration
+
+
+class _FakeRoom:
+    def __init__(self, participants: dict) -> None:
+        self._handlers: dict = {}
+        self.remote_participants = participants
+        self.local_participant = MagicMock(publish_track=AsyncMock())
+        self.connect = AsyncMock()
+        self.disconnect = AsyncMock()
+
+    def on(self, event: str):
+        def deco(fn):
+            self._handlers[event] = fn
+            return fn
+
+        return deco
+
+    def fire(self, event: str, *args) -> None:
+        if event in self._handlers:
+            self._handlers[event](*args)
+
+
+def _fake_source() -> MagicMock:
+    s = MagicMock()
+    s.capture_frame = AsyncMock()
+    s.clear_queue = MagicMock()
+    s.wait_for_playout = AsyncMock()
+    s.aclose = AsyncMock()
+    return s
+
+
+def _sip_participant() -> MagicMock:
+    p = MagicMock()
+    p.attributes = {lb.ATTR_CALLER: "+79991112233", lb.ATTR_CALLED: "+74951234567", lb.ATTR_CALL_ID: "call-1"}
+    return p
+
+
+@contextlib.asynccontextmanager
+async def _acm(obj):
+    yield obj
+
+
+def _patch_sdk(monkeypatch, room: _FakeRoom, source: MagicMock, stream, ws: _FakeWS) -> None:
+    monkeypatch.setattr(lb.rtc, "Room", lambda *a, **k: room)
+    monkeypatch.setattr(lb.rtc, "AudioSource", lambda *a, **k: source)
+    monkeypatch.setattr(lb.rtc, "LocalAudioTrack", MagicMock())
+    monkeypatch.setattr(lb.rtc, "AudioStream", lambda *a, **k: stream)
+    monkeypatch.setattr(lb.rtc, "AudioFrame", MagicMock())
+    monkeypatch.setattr(lb.websockets, "connect", lambda *a, **k: _acm(ws))
+    token = MagicMock()
+    token.with_identity.return_value = token
+    token.with_grants.return_value = token
+    token.to_jwt.return_value = "jwt"
+    monkeypatch.setattr(lb.api, "AccessToken", lambda *a, **k: token)
+    monkeypatch.setattr(lb.api, "VideoGrants", lambda *a, **k: MagicMock())
+
+
+async def _run(room: _FakeRoom, *, fire_track: bool, **kwargs):
+    task = asyncio.create_task(
+        lb.run_bridge(
+            "room-1",
+            "ws://lk",
+            "key",
+            "secret",
+            match_caller=lambda p: True,
+            **kwargs,
+        )
+    )
+    await asyncio.sleep(0)  # let run_bridge register its room handlers
+    if fire_track:
+        track = MagicMock(kind=lb.rtc.TrackKind.KIND_AUDIO)
+        room.fire("track_subscribed", track, MagicMock(), object())
+    await asyncio.wait_for(task, timeout=2)
+
+
+async def test_forwards_media_then_releases_every_resource(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    stream = _FakeStream([_Frame(b"\x10\x00" * 160), _Frame(b"\x20\x00" * 160)])
+    ws = _FakeWS()
+    _patch_sdk(monkeypatch, room, source, stream, ws)
+
+    await _run(room, fire_track=True, ws_url=_WS_URL)
+
+    assert orjson.loads(ws.sent[0]) == {"event": "start", "stream_id": "room-1"}
+    assert sum("media" in orjson.loads(s) for s in ws.sent) == 2
+    stream.aclose.assert_awaited()
+    source.aclose.assert_awaited()
+    room.disconnect.assert_awaited()
+
+
+async def test_releases_resources_on_sip_wait_timeout(monkeypatch):
+    room = _FakeRoom({})  # no SIP participant ever joins
+    source = _fake_source()
+    ws = _FakeWS()
+    _patch_sdk(monkeypatch, room, source, MagicMock(), ws)
+    monkeypatch.setattr(lb, "SIP_WAIT_TIMEOUT", 0.05)
+
+    await _run(room, fire_track=False, ws_url=_WS_URL)
+
+    source.aclose.assert_awaited()  # early return must still clean up
+    room.disconnect.assert_awaited()
+
+
+async def test_releases_resources_when_no_audio_track(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})  # caller present but never publishes audio
+    source = _fake_source()
+    ws = _FakeWS()
+    _patch_sdk(monkeypatch, room, source, MagicMock(), ws)
+    monkeypatch.setattr(lb, "SIP_WAIT_TIMEOUT", 0.05)
+
+    await _run(room, fire_track=False, ws_url=_WS_URL)
+
+    source.aclose.assert_awaited()
+    room.disconnect.assert_awaited()
+
+
+async def test_releases_resources_on_webhook_rejection(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    ws = _FakeWS()
+    _patch_sdk(monkeypatch, room, source, MagicMock(), ws)
+    resp = MagicMock(status_code=503)
+
+    async def _reject(*a, **k):
+        raise httpx.HTTPStatusError("rejected", request=MagicMock(), response=resp)
+
+    monkeypatch.setattr(lb, "fetch_media_stream_url", _reject)
+
+    await _run(room, fire_track=False, ws_url=None)  # ws_url=None -> webhook fetch runs -> rejects
+
+    source.aclose.assert_awaited()
+    room.disconnect.assert_awaited()
+
+
+async def test_worker_crash_is_logged_not_swallowed(monkeypatch, caplog):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    stream = _FakeStream([_Frame(b"\x10\x00" * 160)])
+    ws = _FakeWS(send_raises_after=1)  # start send ok; the first media send raises inside room_to_ws
+    _patch_sdk(monkeypatch, room, source, stream, ws)
+
+    with caplog.at_level("WARNING"):
+        await _run(room, fire_track=True, ws_url=_WS_URL)  # must not raise — crash is handled
+
+    assert any("worker crashed" in r.getMessage() for r in caplog.records)
+    stream.aclose.assert_awaited()  # crash still unwinds cleanly
+    room.disconnect.assert_awaited()
+
+
+async def _start(room: _FakeRoom) -> asyncio.Task:
+    task = asyncio.create_task(
+        lb.run_bridge(
+            "room-1",
+            "ws://lk",
+            "key",
+            "secret",
+            match_caller=lambda p: True,
+            ws_url=_WS_URL,
+        )
+    )
+    await asyncio.sleep(0)
+    room.fire("track_subscribed", MagicMock(kind=lb.rtc.TrackKind.KIND_AUDIO), MagicMock(), object())
+    return task
+
+
+async def _hangup(room: _FakeRoom, task: asyncio.Task) -> None:
+    room.fire("participant_disconnected", MagicMock())  # caller_gone -> teardown
+    await asyncio.wait_for(task, timeout=2)
+
+
+async def test_ws_media_is_captured_into_room(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    payload = lb.encode_media_for_ws(b"\x10\x00" * 160)["media"]["payload"]
+    ws = _FakeWS(incoming=[orjson.dumps({"event": "media", "media": {"payload": payload}}).decode()])
+    _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
+
+    task = await _start(room)
+    await asyncio.sleep(0.05)  # let ws_to_room decode the media and push it to the room
+    await _hangup(room, task)
+
+    source.capture_frame.assert_awaited()
+
+
+async def test_ws_clear_flushes_playout_on_bargein(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    ws = _FakeWS(incoming=[orjson.dumps({"event": "clear"}).decode()])
+    _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
+
+    task = await _start(room)
+    await asyncio.sleep(0.05)
+    await _hangup(room, task)
+
+    source.clear_queue.assert_called()  # barge-in dropped the queued TTS audio
+
+
+async def test_ws_mark_is_echoed_after_playout(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    ws = _FakeWS(incoming=[orjson.dumps({"event": "mark", "mark": {"name": "responsePart"}}).decode()])
+    _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
+
+    task = await _start(room)
+    await asyncio.sleep(0.05)
+    await _hangup(room, task)
+
+    source.wait_for_playout.assert_awaited()  # echo waits for the audio to finish playing out
+    assert any(orjson.loads(s) == {"event": "mark", "name": "responsePart"} for s in ws.sent)
+
+
+async def test_sip_dtmf_is_forwarded_to_ws(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    ws = _FakeWS()
+    _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
+
+    task = await _start(room)
+    room.fire("sip_dtmf_received", MagicMock(digit="7"))  # IVR keypress -> call.py's dtmf_handler
+    await asyncio.sleep(0.05)
+    await _hangup(room, task)
+
+    assert any(orjson.loads(s) == {"event": "dtmf", "digit": "7"} for s in ws.sent)

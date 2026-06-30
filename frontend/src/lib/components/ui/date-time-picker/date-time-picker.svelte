@@ -4,6 +4,7 @@
 	import { CalendarDateTime, getLocalTimeZone, today } from '@internationalized/date';
 	import type { DateValue } from '@internationalized/date';
 	import { cn } from '$lib/utils';
+	import { inputVariants } from '$lib/components/ui/control-variants';
 	import { CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-svelte';
 
 	interface Props {
@@ -11,11 +12,22 @@
 		placeholder?: string;
 		disabled?: boolean;
 		id?: string;
+		invalid?: boolean;
+		'aria-describedby'?: string;
 		onchange?: (value: string) => void;
 		class?: string;
 	}
 
-	let { value = $bindable(''), placeholder = '', disabled = false, id, onchange, class: className }: Props = $props();
+	let {
+		value = $bindable(''),
+		placeholder = '',
+		disabled = false,
+		id,
+		invalid = false,
+		'aria-describedby': ariaDescribedby,
+		onchange,
+		class: className
+	}: Props = $props();
 
 	const currentLocale = $derived(getLocale());
 	const tz = getLocalTimeZone();
@@ -101,8 +113,11 @@
 >
 	<DatePicker.Trigger
 		{id}
+		aria-invalid={invalid || undefined}
+		aria-describedby={ariaDescribedby}
 		class={cn(
-			'border-input bg-background text-foreground ring-offset-background focus-visible:ring-ring flex h-11 w-full cursor-pointer items-center justify-between rounded-md border px-3 py-2.5 text-base transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
+			inputVariants({ invalid }),
+			'text-foreground cursor-pointer items-center justify-between transition-colors',
 			className
 		)}
 	>
@@ -113,7 +128,7 @@
 	</DatePicker.Trigger>
 
 	<DatePicker.Content
-		class="glass text-popover-foreground border-border shadow-soft z-50 rounded-xl border p-4"
+		class="glass text-popover-foreground border-border shadow-soft-lg z-50 rounded-xl border p-4"
 		sideOffset={4}
 	>
 		<DatePicker.Calendar>

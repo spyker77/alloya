@@ -113,7 +113,7 @@ async def reap_stuck_processing_calls_task() -> dict[str, Any]:
             )
             await db.commit()
             if result.rowcount:
-                logger.warning(f"Reaped {result.rowcount} stuck PROCESSING call(s)")
+                logger.info(f"Reaped {result.rowcount} stuck PROCESSING call(s)")
             return {"stuck_calls_reaped": result.rowcount}
         except Exception as e:
             logger.exception("Error reaping stuck PROCESSING calls")
@@ -140,7 +140,7 @@ async def cleanup_stale_knowledge_documents_task() -> dict[str, Any]:
             )
             await db.commit()
             if result.rowcount:
-                logger.warning(f"Reaped {result.rowcount} stale PROCESSING knowledge document(s)")
+                logger.info(f"Reaped {result.rowcount} stale PROCESSING knowledge document(s)")
             return {"stale_docs_reaped": result.rowcount}
         except Exception as e:
             logger.exception("Error reaping stale knowledge documents")

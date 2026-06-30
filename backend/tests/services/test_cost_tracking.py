@@ -238,7 +238,7 @@ async def test_record_external_usd_skips_non_positive(amount, create_call, test_
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
-        source="twilio",
+        source="voximplant",
         amount_usd=amount,
     )
 
@@ -268,14 +268,14 @@ async def test_aggregate_workspace_costs_groups_by_category(create_call, test_us
         workspace_id=test_user.workspace_id,
         call_id=call_a.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
-        source="twilio",
+        source="voximplant",
         amount_usd=0.10,
     )
     await CostService.record_external_usd(
         workspace_id=test_user.workspace_id,
         call_id=call_b.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
-        source="twilio",
+        source="voximplant",
         amount_usd=0.20,
     )
     await CostService.record_external_usd(
@@ -302,7 +302,7 @@ async def test_record_external_usd_dedups_voice_on_unique_violation(create_call,
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=CostCategoryEnum.TELEPHONY_VOICE,
-        source="twilio",
+        source="voximplant",
         amount_usd=0.10,
         detail={"call_sid": "CA1"},
     )
@@ -312,7 +312,7 @@ async def test_record_external_usd_dedups_voice_on_unique_violation(create_call,
             workspace_id=test_user.workspace_id,
             call_id=call.id,
             category=CostCategoryEnum.TELEPHONY_VOICE,
-            source="twilio",
+            source="voximplant",
             amount_usd=0.10,
             detail={"call_sid": "CA1"},
         )
@@ -330,7 +330,7 @@ async def test_record_external_usd_dedups_sms_per_message_sid(create_call, test_
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=CostCategoryEnum.TELEPHONY_SMS,
-        source="twilio",
+        source="voximplant",
         amount_usd=0.01,
         detail={"message_sid": "SM_a"},
     )
@@ -340,7 +340,7 @@ async def test_record_external_usd_dedups_sms_per_message_sid(create_call, test_
             workspace_id=test_user.workspace_id,
             call_id=call.id,
             category=CostCategoryEnum.TELEPHONY_SMS,
-            source="twilio",
+            source="voximplant",
             amount_usd=0.01,
             detail={"message_sid": "SM_a"},
         )
@@ -360,7 +360,7 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
         category=CostCategoryEnum.TELEPHONY_VOICE,
         amount_minor=10_000,
         currency=CurrencyEnum.RUB,
-        source="twilio",
+        source="voximplant",
         created_at=now - timedelta(days=30),
     )
     recent_event = CostEvent(
@@ -369,7 +369,7 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
         category=CostCategoryEnum.TELEPHONY_VOICE,
         amount_minor=5_000,
         currency=CurrencyEnum.RUB,
-        source="twilio",
+        source="voximplant",
         created_at=now - timedelta(hours=1),
     )
     db_session.add_all([old_event, recent_event])

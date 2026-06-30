@@ -8,7 +8,6 @@ from fastapi import Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
@@ -19,24 +18,32 @@ from src.enums.telephony import (
     TelephonyProviderEnum,
 )
 from src.infrastructure.db import get_db
-from src.infrastructure.numbers.factory import get_number_manager, get_rental_manager
+from src.infrastructure.numbers.factory import get_number_manager, get_rental_manager, rental_provider_for
 from src.infrastructure.redis import redis_context
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
-from src.schemas.phone_number import ByocForwardingCreate, ByocSipCreate, PhoneNumberRentalRequest, PhoneNumberUpdate
+from src.schemas.phone_number import (
+    ByocForwardingCreate,
+    ByocSipCreate,
+    ExternalNumberCreate,
+    PhoneNumberRentalRequest,
+    PhoneNumberUpdate,
+)
 from src.services.billing import can_workspace_rent_phones
 from src.services.live import publish_phone_status_changed
 from src.services.numbers import (
     AttachedRental,
     AttachedSipTrunk,
+    AvailableNumber,
     InsufficientBalanceError,
     NumberManagementError,
     RentablePhoneNumberManager,
     RentalAttachSpec,
     RentalCatalog,
     RentalCategory,
+    RentalQuote,
     RentalRegion,
     SipAuthenticationError,
     SipReachabilityError,
@@ -121,6 +128,24 @@ class PhoneNumberService:
 
         await self.db.commit()
         logger.info(f"Updated phone number {phone.id}")
+        return phone
+
+    async def register_external_number(self, data: ExternalNumberCreate, workspace_id: UUID) -> PhoneNumber:
+        phone = PhoneNumber(
+            phone_number=data.phone_number,
+            workspace_id=workspace_id,
+            assistant_id=data.assistant_id,
+            friendly_name=data.friendly_name,
+            provider=TelephonyProviderEnum.LIVEKIT,
+            capabilities=data.capabilities.model_dump(),
+            source=PhoneNumberSourceEnum.BYOC_SIP,
+            status=PhoneNumberStatusEnum.ACTIVE,
+            country_code=_country_code_for(data.phone_number),
+        )
+        self.db.add(phone)
+        await self.db.commit()
+        await self.db.refresh(phone)
+        logger.info(f"Registered external number {phone.phone_number} ({phone.id})")
         return phone
 
     async def attach_byoc_sip(self, data: ByocSipCreate, workspace_id: UUID) -> PhoneNumber:
@@ -288,7 +313,7 @@ class PhoneNumberService:
                 )
         elif phone.source in BILLABLE_RENTED_SOURCES and phone.sip_provider_resource_id:
             try:
-                rental_mgr = self._resolve_rental_manager(phone.country_code or "RU")
+                rental_mgr = self._resolve_rental_manager(phone.country_code)
                 await rental_mgr.deactivate(
                     AttachedRental(
                         provider_resource_id=phone.sip_provider_resource_id,
@@ -329,7 +354,7 @@ class PhoneNumberService:
     def _resolve_manager(self, e164_phone_number: str) -> TelephonyNumberManager:
         return self._number_manager_factory(e164_phone_number)
 
-    def _resolve_rental_manager(self, country_code: str) -> RentablePhoneNumberManager:
+    def _resolve_rental_manager(self, country_code: str | None) -> RentablePhoneNumberManager:
         return self._rental_manager_factory(country_code)
 
     async def _mark_failed(self, phone: PhoneNumber, reason: str) -> None:
@@ -360,8 +385,41 @@ class PhoneNumberService:
         await _cache_store_regions(cache_key, regions)
         return regions
 
+    async def quote_rental(
+        self,
+        country_code: str,
+        category_name: str,
+        region_id: str,
+        number_code: str | None = None,
+    ) -> RentalQuote:
+        regions = await self.list_rental_regions(country_code, category_name)
+        if not any(r.region_id == region_id for r in regions):
+            raise ValueError(f"Region {region_id!r} not found in catalog for category {category_name!r}")
+        manager = self._resolve_rental_manager(country_code)
+        spec = RentalAttachSpec(
+            country_code=country_code,
+            category_name=category_name,
+            region_id=region_id,
+            number_code=number_code,
+        )
+        return await manager.quote(spec)
+
+    async def list_available_numbers(
+        self,
+        country_code: str,
+        category_name: str,
+        region_id: str,
+        limit: int = 20,
+    ) -> list[AvailableNumber]:
+        regions = await self.list_rental_regions(country_code, category_name)
+        if not any(r.region_id == region_id for r in regions):
+            raise ValueError(f"Region {region_id!r} not found in catalog for category {category_name!r}")
+        manager = self._resolve_rental_manager(country_code)
+        spec = RentalAttachSpec(country_code=country_code, category_name=category_name, region_id=region_id)
+        return await manager.list_available(spec, limit=limit)
+
     async def rent_phone_number(self, data: PhoneNumberRentalRequest, workspace_id: UUID) -> PhoneNumber:
-        return await self._attach_and_bill_voximplant_number(
+        return await self._attach_and_bill_rented_number(
             workspace_id=workspace_id,
             country_code=data.country_code,
             category_name=data.category_name,
@@ -371,10 +429,11 @@ class PhoneNumberService:
             friendly_name=data.friendly_name,
             capabilities=data.capabilities.model_dump(),
             marketed_number=None,
+            number_code=data.number_code,
         )
 
     async def attach_byoc_forwarding(self, data: ByocForwardingCreate, workspace_id: UUID) -> PhoneNumber:
-        return await self._attach_and_bill_voximplant_number(
+        return await self._attach_and_bill_rented_number(
             workspace_id=workspace_id,
             country_code=data.country_code,
             category_name=data.category_name,
@@ -386,7 +445,7 @@ class PhoneNumberService:
             marketed_number=data.marketed_number,
         )
 
-    async def _attach_and_bill_voximplant_number(
+    async def _attach_and_bill_rented_number(
         self,
         workspace_id: UUID,
         country_code: str,
@@ -397,19 +456,16 @@ class PhoneNumberService:
         friendly_name: str | None,
         capabilities: dict,
         marketed_number: str | None,
+        number_code: str | None = None,
     ) -> PhoneNumber:
         ok, reason = await can_workspace_rent_phones(workspace_id)
         if not ok:
             raise PermissionError(reason)
 
-        # Pre-flight pricing — uses the Valkey-cached region list, so usually
-        # one local read.
-        regions = await self.list_rental_regions(country_code, category_name)
-        region = next((r for r in regions if r.region_id == region_id), None)
-        if region is None:
-            raise ValueError(f"Region {region_id!r} not found in catalog for category {category_name!r}")
-        expected_monthly = region.monthly_fee_minor
-        expected_setup = region.setup_fee_minor
+        provider, cost_source = rental_provider_for(country_code)
+        quote = await self.quote_rental(country_code, category_name, region_id, number_code=number_code)
+        expected_monthly = quote.monthly_fee_minor
+        expected_setup = quote.setup_fee_minor
         expected_total = expected_monthly + expected_setup
 
         # PHASE 1 — Reserve (atomic, local DB; no HTTP).
@@ -431,7 +487,7 @@ class PhoneNumberService:
                 category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
                 amount_minor=expected_total,
                 currency=CurrencyEnum.RUB,
-                source="voximplant",
+                source=cost_source,
                 detail={
                     "phone_id": str(phone_id),
                     "source": source.value,
@@ -449,7 +505,7 @@ class PhoneNumberService:
             workspace_id=workspace_id,
             assistant_id=assistant_id,
             friendly_name=friendly_name,
-            provider=TelephonyProviderEnum.VOXIMPLANT,
+            provider=provider,
             capabilities=capabilities,
             source=source,
             status=PhoneNumberStatusEnum.PROVISIONING,
@@ -468,12 +524,12 @@ class PhoneNumberService:
             country_code=country_code,
             category_name=category_name,
             region_id=region_id,
-            regulation_address_id=CONFIG.VOXIMPLANT_REGULATION_ADDRESS_ID or None,
+            number_code=number_code,
         )
         try:
             attached = await manager.attach(spec)
         except Exception:
-            await self._compensate_provisional_attach(phone_id, workspace_id, expected_total)
+            await self._compensate_provisional_attach(phone_id, workspace_id, expected_total, cost_source)
             raise
 
         # PHASE 3 — Finalize (atomic, local DB).
@@ -513,7 +569,7 @@ class PhoneNumberService:
                         category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
                         amount_minor=fee_delta,
                         currency=CurrencyEnum.RUB,
-                        source="voximplant",
+                        source=cost_source,
                         detail={
                             "phone_id": str(phone_id),
                             "reason": "rental_attach_fee_delta",
@@ -528,7 +584,13 @@ class PhoneNumberService:
         logger.info(f"Attached {source.value} phone {finalized_phone.id} for workspace {workspace_id}")
         return finalized_phone
 
-    async def _compensate_provisional_attach(self, phone_id: UUID, workspace_id: UUID, refund_minor: int) -> None:
+    async def _compensate_provisional_attach(
+        self,
+        phone_id: UUID,
+        workspace_id: UUID,
+        refund_minor: int,
+        cost_source: str,
+    ) -> None:
         phone_result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
         phone = phone_result.scalar_one_or_none()
         if phone is None or phone.status != PhoneNumberStatusEnum.PROVISIONING:
@@ -547,7 +609,7 @@ class PhoneNumberService:
                     category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
                     amount_minor=-refund_minor,
                     currency=CurrencyEnum.RUB,
-                    source="voximplant",
+                    source=cost_source,
                     detail={"phone_id": str(phone_id), "reason": "rental_attach_compensation"},
                 )
             )
@@ -593,7 +655,7 @@ class PhoneNumberService:
                     category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
                     amount_minor=fee,
                     currency=CurrencyEnum.RUB,
-                    source="voximplant",
+                    source=rental_provider_for(phone.country_code).cost_source,
                     detail={"phone_id": str(phone.id), "reason": "revive_after_credit"},
                 )
             )
@@ -638,7 +700,7 @@ class PhoneNumberService:
                 released_phones.append(phone)
                 continue
             try:
-                manager = self._resolve_rental_manager(phone.country_code or "RU")
+                manager = self._resolve_rental_manager(phone.country_code)
                 await manager.deactivate(
                     AttachedRental(
                         provider_resource_id=phone.sip_provider_resource_id,

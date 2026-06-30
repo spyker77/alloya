@@ -1,30 +1,38 @@
+import base64
 import logging
+import os
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
 import orjson
-from cryptography.fernet import Fernet, MultiFernet
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from src.config import CONFIG
 
 logger = logging.getLogger(__name__)
+
+NONCE_LEN = 12
 
 
 class IntegrationCryptoError(Exception):
     pass
 
 
-def _normalize_fernet_key(value: str) -> bytes:
+def _aes_key(value: str) -> bytes:
+    # Keys are configured as urlsafe-base64 32-byte secrets; decode to the raw 32 bytes AES-256 needs.
     s = value.strip()
-    padded = s + "=" * (-len(s) % 4)
-    return padded.encode()
+    raw = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    if len(raw) != 32:
+        raise IntegrationCryptoError("encryption key must decode to 32 bytes")
+    return raw
 
 
 @dataclass(frozen=True)
 class _KeyEntry:
     version: int
-    fernet: Fernet
+    aesgcm: AESGCM
 
 
 class IntegrationCrypto:
@@ -36,43 +44,35 @@ class IntegrationCrypto:
                 f"current encryption version {current_version} not present in loaded keys "
                 f"({sorted(v for v, _ in keys)!r})"
             )
-
-        self._entries: dict[int, _KeyEntry] = {}
-        for version, raw in keys:
-            try:
-                self._entries[version] = _KeyEntry(version=version, fernet=Fernet(_normalize_fernet_key(raw)))
-            except (ValueError, TypeError) as e:
-                raise IntegrationCryptoError(f"encryption key v{version} is not a valid Fernet key") from e
-
-        # MultiFernet probes keys in order; put current first so freshly written rows short-circuit,
-        # then others in descending version order (newer keys tried before older).
-        ordered = sorted(self._entries.values(), key=lambda e: e.version == current_version, reverse=True)
-        ordered.sort(key=lambda e: -e.version if e.version != current_version else -10_000)
-        self._multi = MultiFernet([e.fernet for e in ordered])
+        try:
+            self._entries = {v: _KeyEntry(v, AESGCM(_aes_key(raw))) for v, raw in keys}
+        except (ValueError, TypeError) as e:
+            raise IntegrationCryptoError("an encryption key is not valid") from e
+        self._current = self._entries[current_version]
         self._current_version = current_version
 
     @property
     def current_version(self) -> int:
         return self._current_version
 
-    @property
-    def known_versions(self) -> tuple[int, ...]:
-        return tuple(sorted(self._entries))
-
     def encrypt(self, plaintext: dict[str, Any]) -> tuple[bytes, int]:
         if not isinstance(plaintext, dict):
             raise IntegrationCryptoError("plaintext must be a dict")
-        payload = orjson.dumps(plaintext)
-        return self._multi.encrypt(payload), self._current_version
+        nonce = os.urandom(NONCE_LEN)
+        token = nonce + self._current.aesgcm.encrypt(nonce, orjson.dumps(plaintext), None)
+        return token, self._current_version
 
     def decrypt(self, ciphertext: bytes, version: int | None = None) -> dict[str, Any]:
-        # `version` is informational — MultiFernet probes every key so old-sealed rows still decrypt.
-        if version is not None and version not in self._entries:
-            logger.warning(
-                f"integration_crypto: row claims version {version} but only {self.known_versions} are loaded; MultiFernet will still try every key",
-            )
-        payload = self._multi.decrypt(ciphertext)
-        return orjson.loads(payload)
+        nonce, body = ciphertext[:NONCE_LEN], ciphertext[NONCE_LEN:]
+        order = ([version] if version in self._entries else []) + [
+            v for v in sorted(self._entries, reverse=True) if v != version
+        ]
+        for v in order:
+            try:
+                return orjson.loads(self._entries[v].aesgcm.decrypt(nonce, body, None))
+            except InvalidTag:
+                continue
+        raise IntegrationCryptoError("decryption failed for every known key")
 
     def encrypt_string(self, plaintext: str) -> tuple[bytes, int]:
         # Wraps single-string payloads (payment tokens) so ciphertext format matches dict credentials —
@@ -82,8 +82,7 @@ class IntegrationCrypto:
         return self.encrypt({"_": plaintext})
 
     def decrypt_string(self, ciphertext: bytes, version: int | None = None) -> str:
-        payload = self.decrypt(ciphertext, version=version)
-        value = payload.get("_")
+        value = self.decrypt(ciphertext, version=version).get("_")
         if not isinstance(value, str):
             raise IntegrationCryptoError("decrypted payload is not a single-string envelope")
         return value

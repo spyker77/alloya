@@ -36,6 +36,7 @@ async def telegram_webhook(
     notification_service: NotificationSvc,
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
 ) -> None:
+    """Завершает подключение Telegram для уведомлений: по команде `/start <код>` привязывает чат к каналу. Остальные сообщения игнорируются."""
     _verify_secret(x_telegram_bot_api_secret_token, CONFIG.TELEGRAM_WEBHOOK_SECRET)
 
     update: dict[str, Any] = await request.json()
@@ -60,6 +61,7 @@ async def telegram_webhook(
 
 @router.post("/max/{secret}", status_code=status.HTTP_200_OK, response_class=Response)
 async def max_webhook(secret: str, request: Request, notification_service: NotificationSvc) -> None:
+    """Завершает подключение MAX для уведомлений: по команде `/start <код>` привязывает чат к каналу. Остальные сообщения игнорируются."""
     _verify_secret(secret, CONFIG.MAX_WEBHOOK_SECRET)
 
     update: dict[str, Any] = await request.json()

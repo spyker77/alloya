@@ -2,12 +2,6 @@ import argparse
 import asyncio
 import os
 import sys
-from pathlib import Path
-
-# Ensure the backend package root is on sys.path.
-_BACKEND_ROOT = str(Path(__file__).resolve().parents[2])
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
 
 
 async def main():

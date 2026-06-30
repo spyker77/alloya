@@ -84,7 +84,7 @@ async def list_assistants(
 async def get_assistant_leaderboard(
     ws: WorkspaceMember,
     assistant_service: AssistantSvc,
-    days: int = Query(0, ge=0, le=3650, description="Number of days to analyze (0 = all time)"),
+    days: int = Query(0, ge=0, le=3650, description="Период в днях (0 — за всё время)"),
 ) -> AssistantLeaderboardResponse:
     """Ранжирует ассистентов по показателям звонков за указанный период (`days=0` — за всё время)."""
     return await assistant_service.get_leaderboard(ws.workspace_id, days)
@@ -168,10 +168,7 @@ async def upload_avatar(
     assistant_service: AssistantSvc,
     file: UploadFile = File(...),
 ) -> AssistantResponse:
-    """
-    Загружает аватар ассистента. Ограничения по формату и размеру заданы
-    на стороне сервиса; `Content-Type` проверяется против сигнатуры файла.
-    """
+    """Загружает аватар ассистента. Принимаются изображения PNG, JPEG и WebP до 2 МБ."""
     content_type = file.content_type
     if content_type not in SUPPORTED_AVATAR_MIMES:
         raise HTTPException(
@@ -213,7 +210,7 @@ async def delete_avatar(
     ws: WorkspaceMember,
     assistant_service: AssistantSvc,
 ) -> AssistantResponse:
-    """Удаляет аватар ассистента — клиенты будут видеть генерируемый DiceBear-идентикон по умолчанию."""
+    """Удаляет аватар ассистента — вместо него будет отображаться автоматический аватар по умолчанию."""
     assistant = await assistant_service.remove_avatar(assistant_id, ws.workspace_id)
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")

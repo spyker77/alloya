@@ -11,8 +11,10 @@
 #     excl. VAT) — verified 2026-05-27.
 # file_search: $2.459016 per 1000 requests, excl. VAT — same source.
 # Vector Store storage: free ("Не тарифицируется") — same source.
-# Telephony PSTN / DID rental: provider-specific (Voximplant, Tochka BYOC).
-#   Defaults below are public list rates — override via CLI for what-ifs.
+# Telephony: RU = Exolve (МТС Exolve = АО «МТТ»), src/services/exolve_pricing.py.
+#   Outbound RU mobile/landline ₽/min rates are derived from that module (÷ FX).
+#   Voximplant retained only for KZ/BY context. Inbound per-minute + DID monthly
+#   rental are NOT in the codebase for Exolve → placeholders flagged below.
 # USD/RUB FX: CONFIG.USD_TO_RUB (default 77.0). Override via --fx.
 #
 # === Cost-model invariants ===============================================
@@ -31,13 +33,13 @@ import json
 import os
 import sys
 from dataclasses import asdict, dataclass
-from pathlib import Path
-
-_backend_root = str(Path(__file__).resolve().parent.parent.parent)
-if _backend_root not in sys.path:
-    sys.path.insert(0, _backend_root)
 
 from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL, MODEL_REGISTRY, Unit, price_usage
+from src.services.exolve_pricing import RU_LANDLINE_DEFAULT, RU_MOBILE
+
+# Exolve RU outbound dial rates are ₽/min ex-VAT — convert to USD/min at the same FX
+# the simulator uses elsewhere (CONFIG.USD_TO_RUB; mirrored here as the default base).
+_EXOLVE_FX_USD_TO_RUB: float = float(os.environ.get("USD_TO_RUB", "77.0"))
 
 # === Sourced external rates (lock these) ====================================
 
@@ -94,30 +96,36 @@ class CallShape:
 
 @dataclass(frozen=True)
 class ProviderRates:
-    """External-provider rates. Not in our codebase — sourced per region/carrier.
+    """External-provider telephony rates. RU primary = Exolve (МТС Exolve = АО «МТТ»).
 
-    Defaults below are Voximplant Russia public list prices (USD ex-VAT) as
-    quoted on https://voximplant.ru/pricing — verified 2026-05-27.
-    Override via CLI for negotiated contracts or other providers (Tochka, etc.).
+    RU outbound mobile/landline defaults are DERIVED from the real billing rates in
+    src/services/exolve_pricing.py (RU_MOBILE / RU_LANDLINE_DEFAULT ₽/min ex-VAT, ÷ FX).
+    Voximplant is retained only for KZ/BY context (not RU). Inbound per-minute and DID
+    monthly rental are NOT in the codebase for Exolve → clearly-flagged placeholders;
+    verify against Exolve pricing before any strategic decision. Override via CLI.
     """
 
-    # Voximplant — Inbound PSTN to Russian local DID. Cheapest leg.
+    # PLACEHOLDER — Exolve inbound per-minute is NOT in the codebase.
+    # verify against Exolve (АО «МТТ») pricing. Do not treat as sourced.
     pstn_inbound_usd_per_minute: float = 0.003
 
-    # Voximplant — Outbound to Russian landline (fixed-line). "от $0.013/мин".
-    pstn_outbound_landline_usd_per_minute: float = 0.013
+    # Exolve — outbound to RU landline. Derived from exolve_pricing.RU_LANDLINE_DEFAULT
+    # (1.80 ₽/min ex-VAT) ÷ FX. Per-code RU_LANDLINE_RATES vary; this is the default.
+    pstn_outbound_landline_usd_per_minute: float = RU_LANDLINE_DEFAULT / _EXOLVE_FX_USD_TO_RUB
 
-    # Voximplant — Outbound to Russian mobile. "от $0.024/мин".
-    pstn_outbound_mobile_usd_per_minute: float = 0.024
+    # Exolve — outbound to RU mobile. Derived from exolve_pricing.RU_MOBILE
+    # (1.76 ₽/min ex-VAT) ÷ FX.
+    pstn_outbound_mobile_usd_per_minute: float = RU_MOBILE / _EXOLVE_FX_USD_TO_RUB
 
-    # Voximplant — BYOC (customer SIP trunk ↔ Voximplant platform).
-    # Voice traffic only, customer pays their own PSTN termination.
+    # BYOC (customer SIP trunk ↔ self-hosted LiveKit SIP). Voice traffic only,
+    # customer pays their own PSTN termination.
     sip_byoc_usd_per_minute: float = 0.004
 
-    # Voximplant — Russian city number monthly rental (no setup fee).
+    # PLACEHOLDER — Exolve DID monthly rental is NOT in the codebase.
+    # verify against Exolve (АО «МТТ») pricing. Do not treat as sourced.
     did_monthly_usd: float = 4.90
 
-    # Voximplant — SIP registration (for BYOC trunks).
+    # SIP registration (for BYOC trunks).
     sip_registration_monthly_usd: float = 10.0
 
 
@@ -218,7 +226,7 @@ class BusinessCosts:
     at the channel or fleet level. All in RUB ex-VAT.
 
     None of these defaults are sourced from external docs (unlike the LLM and
-    Voximplant rates). They reflect typical Russian SMB SaaS economics in 2026.
+    Exolve telephony rates). They reflect typical Russian SMB SaaS economics in 2026.
     Override every one before drawing strategic conclusions.
     """
 

@@ -4,6 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import and_, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
@@ -93,12 +94,21 @@ async def debit_balance(
     strict: bool = False,
     cost_category: CostCategoryEnum | None = None,
     detail: dict[str, Any] | None = None,
+    call_id: UUID | None = None,
 ) -> None:
     if amount_minor <= 0:
         return
     debited = False
     available = 0
     async with db_context() as db:
+        if call_id is not None and cost_category is not None:
+            already_charged = await db.execute(
+                select(CostEvent.id)
+                .where(CostEvent.call_id == call_id, CostEvent.category == cost_category.value)
+                .limit(1)
+            )
+            if already_charged.scalar_one_or_none() is not None:
+                return
         result = await db.execute(
             select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
         )
@@ -116,12 +126,17 @@ async def debit_balance(
                             category=cost_category.value,
                             amount_minor=actual_debit,
                             currency=CurrencyEnum.RUB,
-                            source="voximplant",
+                            source=None,
                             detail=detail or {},
+                            call_id=call_id,
                         )
                     )
-                await db.commit()
-                debited = True
+                try:
+                    await db.commit()
+                    debited = True
+                except IntegrityError:
+                    await db.rollback()
+                    return
     if strict and not debited:
         raise InsufficientBalanceError(required_minor=amount_minor, available_minor=available)
 
@@ -211,7 +226,7 @@ async def can_workspace_make_calls(workspace_id: UUID) -> tuple[bool, str]:
             subscription = result.unique().scalar_one_or_none()
 
         if not subscription:
-            logger.warning(f"can_workspace_make_calls: no subscription for workspace {workspace_id}")
+            logger.info(f"can_workspace_make_calls: no subscription for workspace {workspace_id}")
             return False, "No active subscription. Please subscribe to make calls."
 
         status = subscription.status
@@ -224,6 +239,9 @@ async def can_workspace_make_calls(workspace_id: UUID) -> tuple[bool, str]:
             if plan is None or plan.included_minutes <= 0:
                 return False, "Trial is not available. Please subscribe to make calls."
             if await get_period_usage_seconds(subscription) >= plan.included_minutes * 60:
+                # Trial minutes exhausted — honour any topped-up balance instead of stranding paid credit.
+                if subscription.credit_balance > 0:
+                    return True, ""
                 return False, "Trial limit reached. Please subscribe to continue making calls."
             return True, ""
 
@@ -243,6 +261,6 @@ async def can_workspace_make_calls(workspace_id: UUID) -> tuple[bool, str]:
 
         return False, "Bundle exhausted. Top up your balance to continue."
 
-    except Exception as e:
-        logger.warning(f"Billing check failed for workspace {workspace_id}: {e}")
-        return True, ""
+    except Exception:
+        logger.exception(f"Billing check failed for workspace {workspace_id}")
+        return False, "Billing temporarily unavailable. Please try again."

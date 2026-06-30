@@ -204,7 +204,7 @@
 			<!-- Summary (after call ends) -->
 			{#if callState.step === 'ended' && callState.summary}
 				<div transition:slide={{ duration: 250, easing: cubicOut }} class="shrink-0">
-					<SummarySection summary={callState.summary} class="border-t border-[var(--color-border)] px-5 pt-4 pb-3" />
+					<SummarySection summary={callState.summary} class="border-t border-border px-5 pt-4 pb-3" />
 				</div>
 			{/if}
 
@@ -218,7 +218,7 @@
 						progress={isSyncEnabled ? moodProgress : -1}
 						timeFractions={isSyncEnabled && moodSyncData ? moodSyncData.fractions : undefined}
 						onseek={isSyncEnabled ? handleMoodSeek : undefined}
-						class="border-t border-[var(--color-border)] px-5 pt-4 pb-3"
+						class="border-t border-border px-5 pt-4 pb-3"
 					/>
 				</div>
 			{/if}

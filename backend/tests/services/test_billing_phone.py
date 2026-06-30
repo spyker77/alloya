@@ -7,6 +7,7 @@ from tests.conftest import FakeRentalManager
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.billing import Subscription
+from src.models.call import Call
 from src.models.cost_event import CostEvent
 from src.services.billing import can_workspace_rent_phones, compute_balance_runway, debit_balance
 from src.services.numbers import InsufficientBalanceError
@@ -90,6 +91,38 @@ async def test_debit_balance_no_op_for_non_positive(db_session, test_user, creat
 
     await db_session.refresh(sub)
     assert sub.credit_balance == 50_000
+
+
+async def test_debit_balance_idempotent_per_call(db_session, test_user, create_subscription):
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    call = Call(workspace_id=test_user.workspace_id, called_number="+79161234567", outgoing_number="+74951234567")
+    db_session.add(call)
+    await db_session.flush()
+
+    for _ in range(2):  # the second pass simulates re-finalization
+        await debit_balance(
+            test_user.workspace_id,
+            30_000,
+            cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
+            call_id=call.id,
+        )
+
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 70_000  # debited exactly once (not 40_000)
+
+    events = (
+        (
+            await db_session.execute(
+                select(CostEvent).where(
+                    CostEvent.call_id == call.id,
+                    CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(events) == 1  # the partial unique index blocked the duplicate
 
 
 async def test_compute_balance_runway_no_phones(db_session, test_user, create_subscription):

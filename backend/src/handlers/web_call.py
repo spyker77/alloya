@@ -166,7 +166,7 @@ class WebCallHandler(ControlPlaneMixin):
             await self._send_greeting(ws, config.first_message)
 
     async def _build_openai_session_update(self, config, voice: str, turn_detection) -> dict:
-        tools = await self.dispatcher.build_tools("realtime", include_twilio_tools=True)
+        tools = await self.dispatcher.build_tools("realtime", include_followup_tools=True)
         self.tool_names = tool_names_from_realtime_tools(tools)
         return build_openai_session_update(
             model=config.llm_model,
@@ -178,7 +178,7 @@ class WebCallHandler(ControlPlaneMixin):
         )
 
     async def _build_yandex_session_update(self, config, voice: str, turn_detection) -> dict:
-        tools = await self.dispatcher.build_tools("realtime", include_twilio_tools=True)
+        tools = await self.dispatcher.build_tools("realtime", include_followup_tools=True)
         self.tool_names = tool_names_from_realtime_tools(tools)
         return build_yandex_session_update(
             voice=voice,

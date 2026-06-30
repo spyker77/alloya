@@ -20,7 +20,11 @@ from src.models._base import AbstractBase
 
 class Call(AbstractBase):
     __tablename__ = "calls"
-    __table_args__ = (Index("uq_calls_call_sid", "call_sid", unique=True, postgresql_where="call_sid IS NOT NULL"),)
+    __table_args__ = (
+        Index("uq_calls_call_sid", "call_sid", unique=True, postgresql_where="call_sid IS NOT NULL"),
+        Index("ix_calls_workspace_created", "workspace_id", "created_at"),
+        Index("ix_calls_workspace_status_created", "workspace_id", "status", "created_at"),
+    )
 
     direction: Mapped[CallDirectionEnum] = mapped_column(
         Enum(CallDirectionEnum, native_enum=False, length=64),

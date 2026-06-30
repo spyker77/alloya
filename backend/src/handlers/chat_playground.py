@@ -151,7 +151,7 @@ class ChatPlaygroundHandler:
 
     async def _generate_response(self) -> None:
         try:
-            tools = await self.dispatcher.build_tools("responses", include_twilio_tools=True)
+            tools = await self.dispatcher.build_tools("responses", include_followup_tools=True)
             conv_input = self._build_responses_input()
 
             for _round in range(MAX_TOOL_ROUNDS):

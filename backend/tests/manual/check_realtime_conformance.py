@@ -7,12 +7,10 @@ from pathlib import Path
 import orjson
 import websockets
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from eval_voice import _synth, _to_pcm24
-
 from src.ai.models import DEFAULT_REALTIME_MODEL, DEFAULT_TRANSCRIPTION_MODEL
 from src.config import CONFIG
+
+from .eval_voice import _synth, _to_pcm24
 
 URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
 HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}

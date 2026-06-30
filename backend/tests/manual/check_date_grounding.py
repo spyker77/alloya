@@ -2,12 +2,7 @@ import asyncio
 import json
 import sys
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from uuid import UUID
-
-_BACKEND_ROOT = str(Path(__file__).resolve().parent.parent.parent)
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
 
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.ai.tool_definitions import SCHEDULE_CALLBACK

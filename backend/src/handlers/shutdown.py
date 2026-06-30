@@ -5,10 +5,10 @@ import time
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from src.enums.telephony import CallStatusEnum, TwilioCallStatusEnum
+from src.enums.telephony import CallStatusEnum
 from src.handlers.call_helpers.constants import SHUTDOWN
-from src.infrastructure.twilio import get_twilio_client
 from src.models.call import Call
+from src.services.telephony_termination import terminate_call_leg
 
 logger = logging.getLogger(__name__)
 
@@ -38,12 +38,10 @@ class ShutdownManager:
             if not active_calls:
                 return 0
 
-            client = get_twilio_client()
             for call in active_calls:
                 try:
-                    if call.call_sid:
-                        logger.info(f"Force terminating Twilio call {call.call_sid}")
-                        await client.calls(call.call_sid).update_async(status=TwilioCallStatusEnum.COMPLETED)
+                    if call.call_sid and await terminate_call_leg(db, call):
+                        logger.info(f"Force terminated call {call.call_sid}")
                         terminated += 1
                 except Exception:
                     logger.exception(f"Error terminating call {call.id}")

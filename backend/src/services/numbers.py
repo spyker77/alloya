@@ -5,7 +5,9 @@ from src.enums.telephony import SipTransportEnum
 
 
 class NumberManagementError(Exception):
-    pass
+    def __init__(self, message: str = "", status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code  # provider HTTP status when the error came from a response, else None
 
 
 class SipTrunkInvalidError(NumberManagementError):
@@ -87,7 +89,7 @@ class RentalAttachSpec:
     country_code: str
     category_name: str
     region_id: str
-    regulation_address_id: str | None = None
+    number_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,20 @@ class AttachedRental:
     monthly_fee_minor: int
     setup_fee_minor: int = 0
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RentalQuote:
+    monthly_fee_minor: int
+    setup_fee_minor: int = 0
+
+
+@dataclass(frozen=True)
+class AvailableNumber:
+    number_code: str
+    e164_number: str
+    monthly_fee_minor: int
+    setup_fee_minor: int = 0
 
 
 class TelephonyNumberManager(Protocol):
@@ -112,8 +128,12 @@ class RentablePhoneNumberManager(Protocol):
 
     async def list_regions(self, country_code: str, category_name: str) -> list[RentalRegion]: ...
 
+    async def quote(self, spec: RentalAttachSpec) -> RentalQuote: ...
+
     async def attach(self, spec: RentalAttachSpec) -> AttachedRental: ...
 
     async def deactivate(self, attached: AttachedRental) -> None: ...
 
     async def list_owned(self) -> list[AttachedRental]: ...
+
+    async def list_available(self, spec: RentalAttachSpec, limit: int = 20) -> list[AvailableNumber]: ...

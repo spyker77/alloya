@@ -5,15 +5,18 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from src.dependencies import AssistantSvc, PhoneNumberSvc, WorkspaceAdmin, WorkspaceMember
 from src.schemas.phone_number import (
+    AvailableNumberResponse,
     BalanceRunwayResponse,
     ByocForwardingCreate,
     ByocSipCreate,
+    ExternalNumberCreate,
     PhoneNumberListResponse,
     PhoneNumberRentalRequest,
     PhoneNumberResponse,
     PhoneNumberUpdate,
     RentalCatalogResponse,
     RentalCategorySchema,
+    RentalQuoteResponse,
     RentalRegionSchema,
     SipPasswordRotate,
     SipTestResultSchema,
@@ -97,6 +100,62 @@ async def rental_regions(
     ]
 
 
+@router.get("/rental/quote")
+async def rental_quote(
+    ws: WorkspaceMember,
+    phone_service: PhoneNumberSvc,
+    country_code: str = Query(..., min_length=2, max_length=2),
+    category_name: str = Query(..., min_length=1, max_length=64),
+    region_id: str = Query(..., min_length=1, max_length=32),
+) -> RentalQuoteResponse:
+    """Точная цена аренды для выбранной категории и региона (ежемесячная плата и стоимость подключения)."""
+    try:
+        quote = await phone_service.quote_rental(country_code.upper(), category_name, region_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except RentalCategoryUnavailableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="В выбранной категории/регионе нет свободных номеров.",
+        ) from e
+    except UnsupportedCountryError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except NumberManagementError as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+    return RentalQuoteResponse(monthly_fee_minor=quote.monthly_fee_minor, setup_fee_minor=quote.setup_fee_minor)
+
+
+@router.get("/rental/numbers")
+async def rental_numbers(
+    ws: WorkspaceMember,
+    phone_service: PhoneNumberSvc,
+    country_code: str = Query(..., min_length=2, max_length=2),
+    category_name: str = Query(..., min_length=1, max_length=64),
+    region_id: str = Query(..., min_length=1, max_length=32),
+    limit: int = Query(20, ge=1, le=50),
+) -> list[AvailableNumberResponse]:
+    """Возвращает доступные к аренде номера выбранной категории и региона для выбора конкретного номера."""
+    try:
+        numbers = await phone_service.list_available_numbers(
+            country_code.upper(), category_name, region_id, limit=limit
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except UnsupportedCountryError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except NumberManagementError as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+    return [
+        AvailableNumberResponse(
+            id=n.number_code,
+            phone_number=n.e164_number,
+            monthly_fee_minor=n.monthly_fee_minor,
+            setup_fee_minor=n.setup_fee_minor,
+        )
+        for n in numbers
+    ]
+
+
 @router.post("/rental", status_code=status.HTTP_201_CREATED)
 async def rent_phone_number(
     data: PhoneNumberRentalRequest,
@@ -105,7 +164,7 @@ async def rent_phone_number(
     assistant_service: AssistantSvc,
 ) -> PhoneNumberResponse:
     """
-    Арендует новый номер у Voximplant и сразу списывает первую месячную плату
+    Арендует новый номер у оператора и сразу списывает первую месячную плату
     с баланса рабочего пространства. Минуты тарифа на аренду не расходуются —
     оплата только с баланса. При недостатке средств возвращается 402.
     """
@@ -119,7 +178,7 @@ async def rent_phone_number(
     except InsufficientBalanceError as e:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Недостаточно средств на балансе. Требуется: {e.required_minor} коп., доступно: {e.available_minor} коп.",
+            detail=f"Недостаточно средств. Нужно {e.required_minor / 100:.0f} ₽, на балансе {e.available_minor / 100:.0f} ₽. Пополните баланс.",
         ) from e
     except RentalCategoryUnavailableError as e:
         raise HTTPException(
@@ -154,7 +213,7 @@ async def attach_byoc_forwarding(
 ) -> PhoneNumberResponse:
     """
     Подключает существующий номер клиента через переадресацию: мы выдаём
-    номер-приёмник у Voximplant, клиент настраивает у своего оператора
+    номер-приёмник у оператора, клиент настраивает у своего оператора
     безусловную переадресацию (``**21*<номер-приёмник>#`` для МТС / Билайн /
     Мегафон / Tele2). Входящие звонки на маркетинговый номер начинают
     обрабатываться ассистентом. Исходящих с этого номера нет — он только
@@ -169,7 +228,7 @@ async def attach_byoc_forwarding(
     except InsufficientBalanceError as e:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Недостаточно средств на балансе. Требуется: {e.required_minor} коп., доступно: {e.available_minor} коп.",
+            detail=f"Недостаточно средств. Нужно {e.required_minor / 100:.0f} ₽, на балансе {e.available_minor / 100:.0f} ₽. Пополните баланс.",
         ) from e
     except RentalCategoryUnavailableError as e:
         raise HTTPException(
@@ -205,6 +264,24 @@ async def attach_byoc_sip(
     await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
     phone = await phone_service.attach_byoc_sip(data, ws.workspace_id)
     return phone
+
+
+@router.post("/byoc/external", status_code=status.HTTP_201_CREATED)
+async def register_external_number(
+    data: ExternalNumberCreate,
+    ws: WorkspaceMember,
+    phone_service: PhoneNumberSvc,
+    assistant_service: AssistantSvc,
+) -> PhoneNumberResponse:
+    """Регистрирует уже подключённый внешний номер для обработки входящих звонков ассистентом (без аренды)."""
+    if await phone_service.check_phone_number_exists(data.phone_number):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Номер телефона {data.phone_number} уже зарегистрирован",
+        )
+
+    await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
+    return await phone_service.register_external_number(data, ws.workspace_id)
 
 
 @router.post("/{phone_number_id}/retry")

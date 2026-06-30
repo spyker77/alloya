@@ -1,17 +1,10 @@
-# Manual end-to-end check of the YCLIENTS marketplace integration. See --help.
-
 import argparse
 import asyncio
 import os
 import re
 import sys
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import uuid4
-
-_BACKEND_ROOT = str(Path(__file__).resolve().parents[2])
-if _BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, _BACKEND_ROOT)
 
 
 def _section(title: str) -> None:
