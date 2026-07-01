@@ -16,7 +16,7 @@ dependencies = [
     "numpy==2.4.6",
     "soxr==1.1.0",
     "webrtc-noise-gain==1.3.0",
-    "sqlalchemy[postgresql_asyncpg,asyncio]==2.0.50",
+    "sqlalchemy[postgresql_asyncpg,asyncio]==2.0.51",
     "alembic==1.18.4",
     "pydantic[email]==2.13.4",
     "pydantic-settings==2.14.1",
