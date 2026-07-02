@@ -70,7 +70,6 @@ async def test_attach_byoc_forwarding_rejects_insufficient_balance_without_calli
     # Saga's Phase 1 catches insufficient balance during the pre-debit, before
     # any HTTP call. ``attach`` is never invoked, so no compensation is needed.
     assert manager.attach_calls == []
-    assert manager.deactivate_calls == []
     rows = (
         (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == workspace_id))).scalars().all()
     )
@@ -154,10 +153,9 @@ async def test_release_workspace_rented_phones_includes_byoc_forwarding(db_sessi
     released = await service.release_workspace_rented_phones(test_user.workspace_id)
 
     assert released == 2
-    assert len(manager.deactivate_calls) == 2
     await db_session.refresh(fwd)
     await db_session.refresh(rented)
     await db_session.refresh(byoc_sip)
-    assert fwd.status == PhoneNumberStatusEnum.RELEASED
-    assert rented.status == PhoneNumberStatusEnum.RELEASED
+    assert fwd.status == PhoneNumberStatusEnum.RELEASED  # tombstone; the receiver DID stays owned at the provider
+    assert rented.status == PhoneNumberStatusEnum.POOLED
     assert byoc_sip.status != PhoneNumberStatusEnum.RELEASED

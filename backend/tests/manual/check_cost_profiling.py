@@ -154,8 +154,8 @@ def compute_cost_breakdown(
     realtime_audio_usd = cost_details.get("price_audio_usd", 0)
     realtime_total_usd = cost_details.get("price_total_usd", 0)
 
-    # --- Telephony voice cost: prefer the app's RECONCILED cost event (real carrier price, provider-agnostic —
-    # Exolve OR Voximplant), recorded asynchronously by TelephonyCostService. Falls back to the Exolve outbound
+    # --- Telephony voice cost: prefer the app's RECONCILED cost event (real carrier price via Exolve),
+    # recorded asynchronously by TelephonyCostService. Falls back to the Exolve outbound
     # dial rate (exolve_call_cost_rub → USD) only when reconciliation hasn't run yet (the cost event appears
     # within a few hours of the call). ---
     telephony_voice_usd, telephony_voice_source, _ = _sum_cost_events(cost_events, "telephony_voice")

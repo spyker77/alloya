@@ -33,6 +33,8 @@
 	import {
 		TriangleAlert,
 		Cable,
+		Check,
+		Copy,
 		KeyRound,
 		Phone,
 		PhoneForwarded,
@@ -42,6 +44,7 @@
 		RotateCcw
 	} from 'lucide-svelte';
 	import { formatDate, getErrorMessage } from '$lib/utils';
+	import { COPY_FEEDBACK_DURATION_MS } from '$lib/constants';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import AddNumberWizard from './phone-numbers/AddNumberWizard.svelte';
@@ -61,6 +64,8 @@
 	let editingPhoneNumber = $state<PhoneNumber | null>(null);
 	let newPhoneFriendlyName = $state('');
 	let newPhoneAssistantId = $state<string>('');
+	let phoneCopied = $state(false);
+	let phoneCopyTimer: ReturnType<typeof setTimeout>;
 	// Per-row state — keyed by phone id, can't fit createResource's single boolean.
 	let isDeletingPhoneNumber = $state<string | null>(null);
 	let showDeletePhoneConfirm = $state<string | null>(null);
@@ -100,6 +105,18 @@
 		newPhoneAssistantId = '';
 	}
 
+	async function copyEditingPhoneNumber() {
+		if (!editingPhoneNumber) return;
+		try {
+			await navigator.clipboard.writeText(editingPhoneNumber.phone_number);
+			phoneCopied = true;
+			clearTimeout(phoneCopyTimer);
+			phoneCopyTimer = setTimeout(() => (phoneCopied = false), COPY_FEEDBACK_DURATION_MS);
+		} catch {
+			toast.error(m.settings_phone_copy_failed());
+		}
+	}
+
 	function handleWizardAttached(phone: PhoneNumber) {
 		phoneNumbers = [phone, ...phoneNumbers];
 		showAddWizard = false;
@@ -122,16 +139,19 @@
 		editingPhoneNumber = phone;
 		newPhoneFriendlyName = phone.friendly_name || '';
 		newPhoneAssistantId = phone.assistant_id || '';
+		clearTimeout(phoneCopyTimer);
+		phoneCopied = false;
 		showEditPhoneNumber = true;
 	}
+
+	$effect(() => () => clearTimeout(phoneCopyTimer));
 
 	const updateAction = createResource(
 		async () => {
 			if (!editingPhoneNumber) return;
 			const data: PhoneNumberUpdate = {
 				friendly_name: newPhoneFriendlyName || undefined,
-				assistant_id: newPhoneAssistantId || null,
-				capabilities: { voice: true, sms: false }
+				assistant_id: newPhoneAssistantId || null
 			};
 			const updated = await updatePhoneNumber({
 				path: { phone_number_id: editingPhoneNumber.id },
@@ -592,6 +612,8 @@
 		if (!open) {
 			editingPhoneNumber = null;
 			resetPhoneNumberForm();
+			clearTimeout(phoneCopyTimer);
+			phoneCopied = false;
 		}
 	}}
 >
@@ -599,7 +621,30 @@
 		<form onsubmit={handleUpdatePhoneNumber} class="space-y-6">
 			<div class="space-y-1">
 				<Label class="text-muted-foreground text-xs tracking-wide uppercase">{m.settings_phonenumber()}</Label>
-				<p class="font-mono text-lg">{editingPhoneNumber.phone_number}</p>
+				<div class="bg-muted border-border flex items-center justify-between gap-3 rounded-lg border p-3">
+					<button
+						type="button"
+						class="cursor-pointer"
+						onclick={copyEditingPhoneNumber}
+						title={m.settings_phone_copy_number()}
+					>
+						<code class="text-base font-semibold">{editingPhoneNumber.phone_number}</code>
+					</button>
+					<Button
+						variant="outline"
+						size="sm"
+						type="button"
+						onclick={copyEditingPhoneNumber}
+						aria-label={phoneCopied ? m.common_copied() : m.settings_phone_copy_number()}
+					>
+						{#if phoneCopied}
+							<Check class="h-4 w-4" strokeWidth={2} />
+							{m.common_copied()}
+						{:else}
+							<Copy class="h-4 w-4" strokeWidth={2} />
+						{/if}
+					</Button>
+				</div>
 			</div>
 
 			<div class="space-y-4">

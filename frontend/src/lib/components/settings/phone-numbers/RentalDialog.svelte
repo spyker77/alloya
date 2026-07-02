@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -203,6 +204,14 @@
 		onClose();
 	}
 
+	function goToTopup(e: MouseEvent) {
+		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+		e.preventDefault();
+		reset();
+		onClose();
+		goto('/dashboard/settings?tab=billing');
+	}
+
 	async function handleSubmit(e: Event) {
 		e.preventDefault();
 		if (!resolvedCategoryName || !regionId || !selectedCode || isSubmitting) return;
@@ -374,6 +383,7 @@
 						})}
 						<a
 							href="/dashboard/settings?tab=billing"
+							onclick={goToTopup}
 							class="text-primary font-medium underline-offset-2 hover:underline"
 						>
 							{m.settings_phonerental_topup()}

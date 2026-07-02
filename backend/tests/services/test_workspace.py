@@ -5,6 +5,8 @@ import pytest
 from sqlalchemy import delete, select
 
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.services.workspace import (
@@ -514,3 +516,43 @@ async def test_delete_workspace(create_test_user, db_session):
 
     ws = await db_session.execute(select(Workspace).where(Workspace.id == workspace_id))
     assert ws.scalar_one_or_none() is None
+
+
+async def test_delete_workspace_pools_rented_phones_before_cascade(
+    db_session,
+    create_test_user,
+    create_phone_number,
+):
+    workspace_service = WorkspaceService(db_session)
+    owner = await create_test_user()
+    workspace_id = owner.workspace_id
+    rented = await create_phone_number(
+        owner=owner,
+        phone_number="+74950000700",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        sip_provider_resource_id="74950000700",
+        country_code="RU",
+    )
+    forwarding = await create_phone_number(
+        owner=owner,
+        phone_number="+74950000701",
+        source=PhoneNumberSourceEnum.BYOC_FORWARDING,
+        sip_provider_resource_id="74950000701",
+        country_code="RU",
+        marketed_number="+74951234701",
+    )
+    await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == owner.user.id))
+    await db_session.commit()
+
+    success = await workspace_service.delete_workspace(workspace_id)
+
+    assert success is True
+    # The rented DID is pooled; the forwarding receiver tombstones — neither touches the provider.
+    pooled_row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == rented.id))).scalar_one_or_none()
+    assert pooled_row is not None  # survived the workspace cascade
+    assert pooled_row.status == PhoneNumberStatusEnum.POOLED
+    assert pooled_row.workspace_id is None
+    fwd_row = (
+        await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == forwarding.id))
+    ).scalar_one_or_none()
+    assert fwd_row is None  # RELEASED tombstone was cascaded away with the workspace

@@ -1,17 +1,11 @@
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from src.enums.telephony import SipTransportEnum
-
 
 class NumberManagementError(Exception):
     def __init__(self, message: str = "", status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code  # provider HTTP status when the error came from a response, else None
-
-
-class SipTrunkInvalidError(NumberManagementError):
-    pass
 
 
 class SipAuthenticationError(NumberManagementError):
@@ -38,27 +32,9 @@ class InsufficientBalanceError(Exception):
 
 
 @dataclass(frozen=True)
-class SipTrunkSpec:
-    sip_uri: str
-    transport: SipTransportEnum
-    e164_number: str
-    auth_username: str | None = None
-    auth_password: str | None = None
-    register_required: bool = True
-    outbound_proxy: str | None = None
-
-
-@dataclass(frozen=True)
-class AttachedSipTrunk:
-    provider_resource_id: str
-    extra: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
 class SipTestResult:
     succeeded: bool
     reason: str | None = None
-    latency_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -115,14 +91,6 @@ class AvailableNumber:
     setup_fee_minor: int = 0
 
 
-class TelephonyNumberManager(Protocol):
-    async def attach_byoc_sip(self, spec: SipTrunkSpec) -> AttachedSipTrunk: ...
-
-    async def detach_byoc_sip(self, attached: AttachedSipTrunk) -> None: ...
-
-    async def test_byoc_sip(self, attached: AttachedSipTrunk) -> SipTestResult: ...
-
-
 class RentablePhoneNumberManager(Protocol):
     async def list_catalog(self, country_code: str) -> RentalCatalog: ...
 
@@ -132,8 +100,6 @@ class RentablePhoneNumberManager(Protocol):
 
     async def attach(self, spec: RentalAttachSpec) -> AttachedRental: ...
 
-    async def deactivate(self, attached: AttachedRental) -> None: ...
-
-    async def list_owned(self) -> list[AttachedRental]: ...
+    async def ensure_forwarding(self, attached: AttachedRental) -> None: ...
 
     async def list_available(self, spec: RentalAttachSpec, limit: int = 20) -> list[AvailableNumber]: ...

@@ -215,6 +215,19 @@ async def can_workspace_rent_phones(workspace_id: UUID) -> tuple[bool, str]:
     return True, ""
 
 
+async def can_workspace_claim_pooled_phones(workspace_id: UUID) -> tuple[bool, str]:
+    async with db_context() as db:
+        result = await db.execute(select(Subscription).where(Subscription.workspace_id == workspace_id))
+        subscription = result.scalar_one_or_none()
+    if subscription is None:
+        return False, "Нет активной подписки"
+    if subscription.status == SubscriptionStatusEnum.CANCELLED:
+        return False, "Подписка отменена. Возобновите подписку, чтобы арендовать номера."
+    if subscription.status == SubscriptionStatusEnum.PAST_DUE:
+        return False, "Оплата подписки просрочена. Погасите задолженность, чтобы арендовать номера."
+    return True, ""
+
+
 async def can_workspace_make_calls(workspace_id: UUID) -> tuple[bool, str]:
     try:
         async with db_context() as db:

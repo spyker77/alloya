@@ -9,7 +9,7 @@ from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
-from src.infrastructure.numbers.factory import all_rental_managers, rental_provider_for
+from src.infrastructure.numbers.factory import rental_cost_source_for
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
@@ -20,9 +20,8 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-# Suspended phones held this long before we stop paying Voximplant for them
-# and release the row. Mirrors Voximplant's 30-day grace on unpaid numbers.
 PHONE_SUSPEND_GRACE_DAYS = 30
+PROVISIONING_GRACE_MINUTES = 15
 
 
 @broker.task(retry_on_error=True, max_retries=2)
@@ -163,6 +162,8 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
         if phone.status != PhoneNumberStatusEnum.ACTIVE:
             return {"status": "skipped", "reason": phone.status.value}
 
+        if phone.next_charged_at and phone.next_charged_at > utcnow():
+            return {"status": "already_charged"}  # anchor already advanced — broker redelivery
         if phone.last_charged_at and phone.last_charged_at >= utcnow() - timedelta(minutes=5):
             return {"status": "already_charged"}
 
@@ -189,7 +190,7 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
                     category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
                     amount_minor=fee,
                     currency=CurrencyEnum.RUB,
-                    source=rental_provider_for(phone.country_code).cost_source,
+                    source=rental_cost_source_for(phone.country_code),
                     detail={"phone_id": str(pid), "reason": "monthly_renewal"},
                 )
             )
@@ -235,9 +236,7 @@ async def charge_phone_renewals_task() -> dict[str, Any]:
 
 @broker.task(retry_on_error=True, max_retries=5)
 async def release_workspace_phones_task(workspace_id: str) -> dict[str, Any]:
-    # Idempotent: ``release_workspace_rented_phones`` swallows Voximplant
-    # "already deactivated" errors, so retries on transient failures are safe.
-    wid = UUID(workspace_id)
+    wid = UUID(workspace_id)  # pure DB status flips — idempotent, retries are safe
     async with db_context() as db:
         released = await PhoneNumberService(db).release_workspace_rented_phones(wid)
     logger.info(f"Released {released} phone(s) for cancelled workspace {wid}")
@@ -257,24 +256,8 @@ async def revive_workspace_suspended_phones_task(workspace_id: str) -> dict[str,
 @broker.task(schedule=[{"cron": "15 4 * * *"}])  # daily at 04:15 UTC, after the renewal sweep
 async def release_expired_suspended_phones_task() -> dict[str, Any]:
     try:
-        now = utcnow()
-        released = 0
-
         async with db_context() as db:
-            result = await db.execute(
-                select(PhoneNumber).where(
-                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                    PhoneNumber.status == PhoneNumberStatusEnum.SUSPENDED,
-                    PhoneNumber.suspended_until.isnot(None),
-                    PhoneNumber.suspended_until <= now,
-                )
-            )
-            phones = list(result.scalars().all())
-            service = PhoneNumberService(db)
-            for phone in phones:
-                deleted = await service.delete_phone_number(phone.id, phone.workspace_id)
-                if deleted:
-                    released += 1
+            released = await PhoneNumberService(db).release_expired_suspended_phones()
 
         logger.info(f"Released {released} expired-suspended phones")
         return {"status": "success", "released": released}
@@ -300,7 +283,6 @@ async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
                             PhoneNumberStatusEnum.ACTIVE,
                             PhoneNumberStatusEnum.SUSPENDED,
                             PhoneNumberStatusEnum.PROVISIONING,
-                            PhoneNumberStatusEnum.RELEASING,
                         ]
                     ),
                 )
@@ -323,16 +305,16 @@ async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
 @broker.task(schedule=[{"cron": "*/10 * * * *"}])  # every 10 minutes
 async def reconcile_provisioning_phones_task() -> dict[str, Any]:
     try:
-        cutoff = utcnow() - timedelta(minutes=5)
+        cutoff = utcnow() - timedelta(minutes=PROVISIONING_GRACE_MINUTES)
         compensated = 0
+        pooled = 0
 
         async with db_context() as db:
             result = await db.execute(
                 select(PhoneNumber).where(
                     PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
                     PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                    PhoneNumber.sip_provider_resource_id.is_(None),
-                    PhoneNumber.created_at <= cutoff,
+                    PhoneNumber.updated_at <= cutoff,  # inactivity grace, so in-flight claims/attaches aren't stolen
                 )
             )
             stuck = list(result.scalars().all())
@@ -348,12 +330,39 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                 )
                 event = refund_event.scalar_one_or_none()
                 refund_minor = event.amount_minor if event is not None else 0
-                await service._compensate_provisional_attach(
-                    phone.id,
-                    phone.workspace_id,
-                    refund_minor,
-                    rental_provider_for(phone.country_code).cost_source,
-                )
+                cost_source = rental_cost_source_for(phone.country_code)
+                if phone.sip_provider_resource_id:  # number was bought — keep it, refund the customer, pool the row
+                    locked = (
+                        await db.execute(select(PhoneNumber).where(PhoneNumber.id == phone.id).with_for_update())
+                    ).scalar_one_or_none()
+                    if locked is None or locked.status != PhoneNumberStatusEnum.PROVISIONING:
+                        await db.commit()  # finalized or compensated since the snapshot
+                        continue
+                    workspace_id = phone.workspace_id
+                    subscription = (
+                        await db.execute(
+                            select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
+                        )
+                    ).scalar_one_or_none()
+                    if subscription is not None and refund_minor:  # crashed pool claims have no debit to refund
+                        subscription.credit_balance += refund_minor
+                        subscription.period_debit_minor -= refund_minor
+                        db.add(
+                            CostEvent(
+                                workspace_id=workspace_id,
+                                category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
+                                amount_minor=-refund_minor,
+                                currency=CurrencyEnum.RUB,
+                                source=cost_source,
+                                detail={"phone_id": str(phone.id), "reason": "rental_attach_compensation"},
+                            )
+                        )
+                    phone.phone_number = f"+{phone.sip_provider_resource_id}"  # resource_id is the bare E.164
+                    service.pool_rented_phone(phone)
+                    await db.commit()
+                    pooled += 1
+                    continue
+                await service._compensate_provisional_attach(phone.id, phone.workspace_id, refund_minor, cost_source)
                 compensated += 1
 
             sip_failed = 0
@@ -372,9 +381,12 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
             if sip_failed:
                 await db.commit()
 
-        if compensated > 0 or sip_failed > 0:
-            logger.info(f"Compensated {compensated} stuck PROVISIONING phones; failed {sip_failed} stuck SIP rows")
-        return {"status": "success", "compensated": compensated, "sip_failed": sip_failed}
+        if compensated > 0 or pooled > 0 or sip_failed > 0:
+            logger.info(
+                f"Compensated {compensated} and pooled {pooled} stuck PROVISIONING phones; "
+                f"failed {sip_failed} stuck SIP rows"
+            )
+        return {"status": "success", "compensated": compensated, "pooled": pooled, "sip_failed": sip_failed}
     except Exception as e:
         logger.exception("Error in reconcile_provisioning_phones_task")
         return {"status": "error", "message": str(e)}
@@ -408,43 +420,4 @@ async def reconcile_pending_revives_task() -> dict[str, Any]:
         return {"status": "success", "revived_workspaces": revived_workspaces}
     except Exception as e:
         logger.exception("Error in reconcile_pending_revives_task")
-        return {"status": "error", "message": str(e)}
-
-
-@broker.task(schedule=[{"cron": "30 5 * * *"}])  # daily at 05:30 UTC
-async def reconcile_voximplant_orphans_task() -> dict[str, Any]:
-    try:
-        deactivated = 0
-        async with db_context() as db:
-            known = await db.execute(
-                select(PhoneNumber.sip_provider_resource_id).where(
-                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                    PhoneNumber.sip_provider_resource_id.is_not(None),
-                    PhoneNumber.status != PhoneNumberStatusEnum.RELEASED,
-                )
-            )
-            known_ids = {row[0] for row in known.all()}
-
-        for manager in all_rental_managers():
-            try:
-                owned = await manager.list_owned()
-            except Exception as e:
-                logger.warning(f"Orphan sweep: list_owned failed for {type(manager).__name__}: {e}")
-                continue
-            for attached in owned:
-                if attached.provider_resource_id in known_ids:
-                    continue
-                try:
-                    await manager.deactivate(attached)
-                except Exception as e:
-                    logger.warning(f"Failed to deactivate orphan number {attached.provider_resource_id}: {e}")
-                    continue
-                logger.warning(
-                    f"Deactivated orphan number {attached.provider_resource_id} ({attached.e164_number}) — no matching DB row"
-                )
-                deactivated += 1
-
-        return {"status": "success", "deactivated": deactivated}
-    except Exception as e:
-        logger.exception("Error in reconcile_voximplant_orphans_task")
         return {"status": "error", "message": str(e)}

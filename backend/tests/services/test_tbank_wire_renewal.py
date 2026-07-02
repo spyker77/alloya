@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
@@ -13,6 +14,7 @@ from src.enums.billing import (
 from src.models.billing import LegalEntityProfile, Subscription
 from src.services.payment_reconciler import PaymentReconciler
 from src.services.subscription_renewal import RETRY_DELAYS_DAYS, process_subscription_renewal, process_wire_renewal
+from src.taskiq.tasks.billing import release_workspace_phones_task
 from src.utils.time_utils import utcnow
 
 
@@ -436,7 +438,8 @@ async def test_wire_renewal_auto_cancels_after_retries_exhausted(
     sub.retry_count = len(RETRY_DELAYS_DAYS)
     await db_session.commit()
 
-    result = await process_subscription_renewal(str(sub.id))
+    with patch.object(release_workspace_phones_task, "kiq", new_callable=AsyncMock) as mock_kiq:
+        result = await process_subscription_renewal(str(sub.id))
 
     assert result["status"] == "failed"
     assert result["reason"] == "t_api_error"
@@ -445,6 +448,8 @@ async def test_wire_renewal_auto_cancels_after_retries_exhausted(
     assert sub.status == SubscriptionStatusEnum.CANCELLED
     assert sub.cancelled_at is not None
     assert sub.next_retry_at is None
+    # Wire auto-cancel releases rented numbers, matching the card path.
+    mock_kiq.assert_awaited_once_with(str(sub.workspace_id))
 
 
 async def test_wire_renewal_skips_when_invoice_already_in_flight(

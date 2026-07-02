@@ -173,10 +173,7 @@ helm_args_local = \
 	--set secrets.internalApiKey=-ybvc0tb7wEHP9Hsa-Pw_7uB-Me1Hxhs4tBNS1m37ZM \
 	--set secrets.integrationEncryptionKeyV1=Jl74bhX_ifwF34V36T-8TC6FkohV44pOq5S1-vOOSis \
 	--set secrets.yandexApiKey=local-placeholder \
-	--set secrets.yandexFolderId=local-placeholder \
-	--set secrets.voximplantAccountId=local-placeholder \
-	--set secrets.voximplantApiKeyId=local-placeholder \
-	--set secrets.voximplantRuleId=local-placeholder
+	--set secrets.yandexFolderId=local-placeholder
 
 k8s-prereqs:  ## Install Traefik (one-time per dev machine)
 	helm repo add traefik https://traefik.github.io/charts || true

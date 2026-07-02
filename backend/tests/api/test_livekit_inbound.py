@@ -4,15 +4,7 @@ from uuid import UUID
 
 from src.enums.telephony import CallStatusEnum, TelephonyProviderEnum
 from src.handlers.call_helpers.telephony import livekit_bridge as lb
-from src.handlers.call_helpers.telephony.factory import (
-    create_telephony_control,
-    create_telephony_provider,
-    create_telephony_webhook_adapter,
-)
-from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
-from src.handlers.call_helpers.telephony.livekit_provider import LiveKitProvider
 from src.handlers.call_helpers.telephony.livekit_signing import compute_signature
-from src.handlers.call_helpers.telephony.livekit_webhook import LiveKitWebhookAdapter
 
 _SECRET_PATH = "src.handlers.call_helpers.telephony.livekit_webhook.CONFIG.LIVEKIT_WEBHOOK_SECRET"
 
@@ -28,12 +20,6 @@ def _signed(secret: str, body: bytes, ts: str | None = None) -> dict:
         "X-Alloya-Timestamp": ts,
         "X-Alloya-Signature": compute_signature(secret, ts, body),
     }
-
-
-def test_factory_resolves_livekit():
-    assert isinstance(create_telephony_provider(TelephonyProviderEnum.LIVEKIT), LiveKitProvider)
-    assert isinstance(create_telephony_control(TelephonyProviderEnum.LIVEKIT), LiveKitControlClient)
-    assert isinstance(create_telephony_webhook_adapter(TelephonyProviderEnum.LIVEKIT), LiveKitWebhookAdapter)
 
 
 async def test_livekit_inbound_unsigned_returns_401_when_secret_configured(test_client, monkeypatch):
@@ -81,7 +67,7 @@ async def test_livekit_inbound_malformed_body_returns_400(test_client, monkeypat
     monkeypatch.setattr(_SECRET_PATH, secret)
     body = _body(caller="+79991234567", session_id="lk-room-2")  # missing 'called'
     response = await test_client.post("/webhook/call/attach", content=body, headers=_signed(secret, body))
-    assert response.status_code == 400  # passes auth, then fails validation (mirrors Voximplant)
+    assert response.status_code == 400  # passes auth, then fails validation
 
 
 async def test_livekit_inbound_success_returns_call_id_and_ws_url(

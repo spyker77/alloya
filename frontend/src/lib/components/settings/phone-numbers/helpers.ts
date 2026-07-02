@@ -1,7 +1,7 @@
 import type { PhoneNumberStatusEnum, PhoneNumberSourceEnum, PhoneNumberResponse } from '$lib/api/generated';
 import type { BadgeVariant } from '$lib/components/ui/badge';
 import type { IconComponent } from '$lib/types';
-import { Activity, TriangleAlert, CircleCheck, Clock, LoaderCircle, CircleX } from 'lucide-svelte';
+import { Activity, TriangleAlert, CircleCheck, LoaderCircle, CircleX } from 'lucide-svelte';
 import { formatNumber } from '$lib/utils';
 import * as m from '$lib/i18n/messages-dashboard';
 
@@ -19,14 +19,11 @@ export function statusPresentation(status: PhoneNumberStatusEnum): StatusPresent
 	switch (status) {
 		case 'active':
 			return { variant: 'success', icon: CircleCheck, animated: false };
-		case 'pending':
-			return { variant: 'secondary', icon: Clock, animated: false };
 		case 'provisioning':
 			return { variant: 'secondary', icon: LoaderCircle, animated: true };
 		case 'suspended':
 			return { variant: 'warning', icon: TriangleAlert, animated: false };
-		case 'releasing':
-			return { variant: 'secondary', icon: LoaderCircle, animated: true };
+		case 'pooled':
 		case 'released':
 			return { variant: 'outline', icon: CircleX, animated: false };
 		case 'failed':
@@ -40,7 +37,7 @@ export function statusPresentation(status: PhoneNumberStatusEnum): StatusPresent
 }
 
 export function isTransitioning(status: PhoneNumberStatusEnum): boolean {
-	return status === 'provisioning' || status === 'releasing';
+	return status === 'provisioning';
 }
 
 export function canRetest(phone: PhoneNumberResponse): boolean {
@@ -93,16 +90,11 @@ export interface ByocFormSnapshot {
 	sipUri: string;
 	username: string;
 	password: string;
-	requireRegister: boolean;
 }
 
 export function canSubmitByocForm(snapshot: ByocFormSnapshot): boolean {
 	if (validateE164(snapshot.phoneNumber) !== null) return false;
 	if (validateSipUri(snapshot.sipUri) !== null) return false;
-	// Auth pair coherence: if user provided one, they must provide both.
-	const hasUsername = snapshot.username.trim().length > 0;
-	const hasPassword = snapshot.password.length > 0;
-	if (hasUsername !== hasPassword) return false;
 	return true;
 }
 

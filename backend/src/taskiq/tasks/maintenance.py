@@ -10,19 +10,14 @@ from src.enums.telephony import (
     CallSessionStatusEnum,
     CallStatusEnum,
     EndCallReasonEnum,
-    PhoneNumberSourceEnum,
-    PhoneNumberStatusEnum,
 )
 from src.infrastructure.db import db_context
-from src.infrastructure.numbers.factory import get_number_manager
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.knowledge_document import KnowledgeDocument
-from src.models.phone_number import PhoneNumber
 from src.services.call_session import CallSessionService
 from src.services.knowledge import KnowledgeService
-from src.services.numbers import AttachedSipTrunk
 from src.services.retention import RetentionService
 from src.services.telephony_cost import TelephonyCostReconciler
 from src.taskiq import broker
@@ -155,61 +150,6 @@ async def reconcile_telephony_costs_task() -> dict[str, Any]:
     except Exception as e:
         logger.exception("Error reconciling telephony costs")
         return {"status": "error", "message": str(e)}
-
-
-@broker.task(schedule=[{"cron": "17 6 * * *"}])  # daily at 06:17 UTC
-async def healthcheck_byoc_sip_trunks_task() -> dict[str, Any]:
-    stats = {"checked": 0, "ok": 0, "failed": 0, "skipped": 0}
-
-    async with db_context() as db:
-        rows = await db.execute(
-            select(PhoneNumber)
-            .where(
-                PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
-                PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
-                PhoneNumber.sip_provider_resource_id.is_not(None),
-            )
-            .order_by(PhoneNumber.created_at)
-        )
-        phones = list(rows.scalars().all())
-
-        for phone in phones:
-            stats["checked"] += 1
-            try:
-                manager = get_number_manager(phone.phone_number)
-            except Exception as e:
-                logger.warning(f"BYOC healthcheck: cannot resolve manager for {phone.id}: {e}")
-                stats["skipped"] += 1
-                continue
-
-            try:
-                result = await manager.test_byoc_sip(
-                    AttachedSipTrunk(provider_resource_id=phone.sip_provider_resource_id or "")
-                )
-            except Exception as e:
-                logger.warning(f"BYOC healthcheck: provider call failed for {phone.id}: {e}")
-                stats["skipped"] += 1
-                continue
-
-            phone.last_test_at = utcnow()
-            phone.last_test_result = {
-                "succeeded": result.succeeded,
-                "reason": result.reason,
-                "latency_ms": result.latency_ms,
-            }
-            if result.succeeded:
-                stats["ok"] += 1
-            else:
-                stats["failed"] += 1
-                logger.warning(
-                    f"BYOC healthcheck: phone {phone.id} reports failed registration: {result.reason}",
-                )
-
-        await db.commit()
-
-    if stats["checked"]:
-        logger.info(f"BYOC SIP healthcheck: {stats}")
-    return stats
 
 
 @broker.task(schedule=[{"cron": "30 3 * * *"}])  # daily at 03:30 UTC

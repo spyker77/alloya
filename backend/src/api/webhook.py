@@ -6,18 +6,16 @@ from sqlalchemy import select
 
 from src.config import CONFIG
 from src.dependencies import CallSvc
-from src.enums.telephony import DEFAULT_TELEPHONY_PROVIDER, TelephonyProviderEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.telephony.base import TelephonyWebhookAdapter
-from src.handlers.call_helpers.telephony.factory import (
-    create_telephony_control,
-    create_telephony_provider,
-    create_telephony_webhook_adapter,
+from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
+from src.handlers.call_helpers.telephony.livekit_provider import LiveKitProvider
+from src.handlers.call_helpers.telephony.livekit_webhook import (
+    LiveKitWebhookAdapter,
+    disconnect_reason_to_end_reason,
 )
-from src.handlers.call_helpers.telephony.livekit_webhook import disconnect_reason_to_end_reason
 from src.infrastructure.db import db_context
 from src.models.call import Call
-from src.models.phone_number import PhoneNumber
 from src.schemas.call import AssistantConfig
 from src.security.jwt import create_stream_token, decode_stream_token
 from src.services.call import CallService
@@ -80,23 +78,12 @@ async def _handle_inbound_via_adapter(
     )
 
 
-@router.post("/call/scenario")
-async def handle_voximplant_scenario_inbound(request: Request, call_service: CallSvc) -> Response:
-    """Служебный вебхук приёма входящего звонка: создаёт запись звонка и подключает голосовой канал ассистента либо отклоняет вызов."""
-    # Additive-only field evolution: renaming caller/called/session_id/call_id/ws_url breaks deployed VoxEngine scenarios.
-    return await _handle_inbound_via_adapter(
-        request=request,
-        adapter=create_telephony_webhook_adapter(TelephonyProviderEnum.VOXIMPLANT),
-        call_service=call_service,
-    )
-
-
 @router.post("/call/attach")
 async def handle_bridge_attach(request: Request, call_service: CallSvc) -> Response:
     """Служебный вебхук приёма входящего звонка: создаёт запись звонка и подключает голосовой канал ассистента либо отклоняет вызов."""
     return await _handle_inbound_via_adapter(
         request=request,
-        adapter=create_telephony_webhook_adapter(TelephonyProviderEnum.LIVEKIT),
+        adapter=LiveKitWebhookAdapter(),
         call_service=call_service,
     )
 
@@ -104,7 +91,7 @@ async def handle_bridge_attach(request: Request, call_service: CallSvc) -> Respo
 @router.post("/call/disposition")
 async def handle_outbound_disposition(request: Request, call_service: CallSvc) -> Response:
     """Служебный вебхук результата исходящего звонка: фиксирует «не ответил/занято» и запускает автоперезвон при включённой настройке."""
-    adapter = create_telephony_webhook_adapter(TelephonyProviderEnum.LIVEKIT)
+    adapter = LiveKitWebhookAdapter()
     if not await adapter.verify_signature(request):
         logger.warning("Outbound-disposition webhook signature mismatch")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_webhook_signature")
@@ -141,16 +128,8 @@ async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
     live_manager = getattr(websocket.app.state, "live_manager", None)
 
     async with db_context() as db:
-        result = await db.execute(
-            select(Call, PhoneNumber.provider)
-            .outerjoin(PhoneNumber, Call.phone_number_id == PhoneNumber.id)
-            .where(Call.id == call_id)
-        )
-        row = result.one_or_none()
-        if row is None:
-            call, provider = None, None
-        else:
-            call, provider = row
+        result = await db.execute(select(Call).where(Call.id == call_id))
+        call = result.scalar_one_or_none()
 
     if not call:
         logger.error(f"Call {call_id} not found for media stream")
@@ -165,18 +144,13 @@ async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
     assistant_config = AssistantConfig(**call.assistant_config)
     logger.info(f"Starting WebSocket handler for call {call_id} with config: {assistant_config.name}")
 
-    # Fall back to our own media edge when the call has no resolvable provider (test/demo, null phone).
-    telephony_kind = provider or DEFAULT_TELEPHONY_PROVIDER
-    telephony = create_telephony_provider(telephony_kind)
-    telephony_control = create_telephony_control(telephony_kind)
-
     handler = CallWebSocketHandler(
         str(call_id),
         call,
         websocket,
         assistant_config,
-        telephony,
-        telephony_control,
+        LiveKitProvider(),
+        LiveKitControlClient(),
         live_manager,
     )
     await handler.handle_call()

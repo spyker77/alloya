@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, LargeBinary, String
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, LargeBinary, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -44,24 +44,22 @@ class PhoneNumber(AbstractBase):
         Enum(SipTransportEnum, native_enum=False, length=64),
         nullable=True,
     )
-    sip_register_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     sip_outbound_proxy: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sip_provider_resource_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
-
+    sip_inbound_trunk_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    sip_dispatch_rule_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_test_result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pooled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     monthly_fee_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-
-    # Rental billing anchors. NULL on BYOC rows — only ``provider_rented`` is
-    # debited from ``Subscription.credit_balance`` on a monthly cycle.
     next_charged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_charged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     suspended_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    workspace_id: Mapped[UUID] = mapped_column(
+    workspace_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     assistant_id: Mapped[UUID | None] = mapped_column(
@@ -69,5 +67,5 @@ class PhoneNumber(AbstractBase):
         nullable=True,
         index=True,
     )
-    workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="phone_numbers", lazy="raise")
+    workspace: Mapped["Workspace | None"] = relationship("Workspace", back_populates="phone_numbers", lazy="raise")
     assistant: Mapped["Assistant | None"] = relationship("Assistant", back_populates="phone_numbers", lazy="raise")

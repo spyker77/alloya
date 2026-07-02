@@ -2,25 +2,18 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from tests.conftest import FakeCrypto, FakeNumberManager, FakeRentalManager
+from tests.conftest import FakeCrypto, FakeSipTrunkManager
 
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum
 from src.schemas.phone_number import ByocSipCreate
-from src.services.numbers import (
-    AttachedSipTrunk,
-    NumberManagementError,
-    SipAuthenticationError,
-    SipReachabilityError,
-    SipTestResult,
-)
 from src.services.phone_number import PhoneNumberService, _country_code_for
 
 
-def _make_service(db_session, manager: FakeNumberManager) -> PhoneNumberService:
+def _make_service(db_session, sip_trunk_manager: FakeSipTrunkManager | None = None) -> PhoneNumberService:
     return PhoneNumberService(
         db_session,
-        number_manager_factory=lambda _e164: manager,
         crypto=FakeCrypto(),
+        sip_trunk_manager=sip_trunk_manager or FakeSipTrunkManager(),
     )
 
 
@@ -31,35 +24,106 @@ def _make_byoc_request(phone_number: str = "+74951234567", **overrides) -> ByocS
         "sip_transport": SipTransportEnum.UDP,
         "sip_username": "alloya-tenant",
         "sip_password": "hunter2",
-        "sip_register_required": True,
     }
     payload.update(overrides)
     return ByocSipCreate(**payload)
 
 
-async def test_attach_happy_path_persists_active_with_encrypted_password(db_session, test_user):
-    manager = FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-trunk-77"))
-    service = _make_service(db_session, manager)
+async def test_attach_happy_path_provisions_active_with_encrypted_password(db_session, test_user):
+    trunks = FakeSipTrunkManager()
+    service = _make_service(db_session, trunks)
 
     phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
 
+    # Attach provisions outbound + inbound LiveKit trunks, then lands ACTIVE.
     assert phone.status == PhoneNumberStatusEnum.ACTIVE
     assert phone.source == PhoneNumberSourceEnum.BYOC_SIP
-    assert phone.sip_provider_resource_id == "vox-trunk-77"
+    assert phone.sip_uri == "sip:trunk.mts.ru:5060"
+    assert phone.sip_username == "alloya-tenant"
     assert phone.sip_password_ciphertext == b"hunter2"
     assert phone.sip_password_version == 1
     assert phone.country_code == "RU"
 
-    spec = manager.attach_calls[0]
-    assert spec.sip_uri == "sip:trunk.mts.ru:5060"
-    assert spec.transport == SipTransportEnum.UDP
-    assert spec.auth_username == "alloya-tenant"
-    assert spec.auth_password == "hunter2"
+    # Outbound trunk: digest creds + DID, address parsed from the sip_uri.
+    assert len(trunks.outbound_calls) == 1
+    out = trunks.outbound_calls[0]
+    assert out["address"] == "trunk.mts.ru:5060"
+    assert out["transport"] == SipTransportEnum.UDP
+    assert out["numbers"] == [phone.phone_number]
+    assert out["username"] == "alloya-tenant"
+    assert out["password"] == "hunter2"
+
+    # Inbound trunk: DID-scoped, digest auth from the same creds.
+    assert len(trunks.inbound_calls) == 1
+    inb = trunks.inbound_calls[0]
+    assert inb["numbers"] == [phone.phone_number]
+    assert inb["auth_username"] == "alloya-tenant"
+    assert inb["auth_password"] == "hunter2"
+
+    # Both trunk ids are stored on the row.
+    assert phone.sip_provider_resource_id == "OT_1"
+    assert phone.sip_inbound_trunk_id == "IT_1"
+    assert phone.sip_dispatch_rule_id == "DR_1"
+
+    assert len(trunks.dispatch_calls) == 1  # a dispatch rule routes the inbound trunk to a room, else no agent
+    assert trunks.dispatch_calls[0]["inbound_trunk_id"] == "IT_1"
+
+
+async def test_attach_dispatch_failure_deletes_both_trunks(db_session, test_user):
+    trunks = FakeSipTrunkManager(dispatch_error=RuntimeError("livekit dispatch down"))
+    service = _make_service(db_session, trunks)
+
+    phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
+
+    assert phone.status == PhoneNumberStatusEnum.FAILED
+    assert set(trunks.deleted_ids) == {"OT_1", "IT_1"}  # neither trunk leaks when the dispatch rule can't be made
+    assert phone.sip_dispatch_rule_id is None
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    ["proxy.mts.ru:5061", "sip:proxy.mts.ru:5061"],  # UI collects scheme-less host:port; a scheme is also accepted
+    ids=["scheme-less", "scheme-ful"],
+)
+async def test_attach_outbound_proxy_overrides_invite_address(db_session, test_user, proxy):
+    trunks = FakeSipTrunkManager()
+    service = _make_service(db_session, trunks)
+
+    await service.attach_byoc_sip(_make_byoc_request(sip_outbound_proxy=proxy), test_user.workspace_id)
+
+    assert trunks.outbound_calls[0]["address"] == "proxy.mts.ru:5061"
+
+
+async def test_attach_provisioning_failure_marks_failed(db_session, test_user):
+    trunks = FakeSipTrunkManager(create_error=RuntimeError("livekit down"))
+    service = _make_service(db_session, trunks)
+
+    phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
+
+    assert phone.status == PhoneNumberStatusEnum.FAILED
+    assert phone.last_test_result["succeeded"] is False
+    assert phone.sip_provider_resource_id is None
+
+
+async def test_attach_inbound_failure_deletes_orphan_outbound_trunk(db_session, test_user):
+    class InboundFailingTrunks(FakeSipTrunkManager):
+        async def create_inbound_trunk(self, name, numbers, auth_username, auth_password) -> str:
+            raise RuntimeError("livekit inbound down")
+
+    trunks = InboundFailingTrunks()
+    service = _make_service(db_session, trunks)
+
+    phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
+
+    assert phone.status == PhoneNumberStatusEnum.FAILED
+    # The already-created outbound trunk is torn down instead of leaking in LiveKit.
+    assert trunks.deleted_ids == ["OT_1"]
+    assert phone.sip_provider_resource_id is None
 
 
 async def test_attach_no_password_skips_encryption(db_session, test_user):
-    manager = FakeNumberManager()
-    service = _make_service(db_session, manager)
+    trunks = FakeSipTrunkManager()
+    service = _make_service(db_session, trunks)
 
     phone = await service.attach_byoc_sip(
         _make_byoc_request(sip_password=None, sip_username=None),
@@ -69,42 +133,9 @@ async def test_attach_no_password_skips_encryption(db_session, test_user):
     assert phone.sip_password_ciphertext is None
     assert phone.sip_password_version is None
     assert phone.status == PhoneNumberStatusEnum.ACTIVE
-
-
-@pytest.mark.parametrize(
-    "manager_error,reason_substring",
-    [
-        (SipAuthenticationError("auth failure (code 401): Unauthorized"), "401"),
-        (SipReachabilityError("Cannot reach Voximplant API: timeout"), "timeout"),
-        (NumberManagementError("Voximplant rejected: account suspended"), "suspended"),
-    ],
-    ids=["auth-failure", "reachability-failure", "generic-provider-error"],
-)
-async def test_attach_provider_failure_lands_in_failed(db_session, test_user, manager_error, reason_substring):
-    manager = FakeNumberManager(attach=manager_error)
-    service = _make_service(db_session, manager)
-
-    phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
-
-    assert phone.status == PhoneNumberStatusEnum.FAILED
-    assert phone.sip_provider_resource_id is None
-    assert phone.last_test_result is not None
-    assert phone.last_test_result["succeeded"] is False
-    assert reason_substring.lower() in phone.last_test_result["reason"].lower()
-    assert phone.last_test_at is not None
-
-
-async def test_attach_unsupported_country_lands_in_failed(db_session, test_user):
-    # Use the real factory so the unsupported-country path is exercised.
-    service = PhoneNumberService(db_session, crypto=FakeCrypto())
-
-    phone = await service.attach_byoc_sip(
-        _make_byoc_request(phone_number="+442071234567"),
-        test_user.workspace_id,
-    )
-
-    assert phone.status == PhoneNumberStatusEnum.FAILED
-    assert "country" in phone.last_test_result["reason"].lower()
+    # No creds -> IP-auth trunk: username/password passed through as None.
+    assert trunks.outbound_calls[0]["username"] is None
+    assert trunks.outbound_calls[0]["password"] is None
 
 
 @pytest.mark.parametrize(
@@ -121,15 +152,17 @@ def test_country_code_for(phone_number, expected_country):
     assert _country_code_for(phone_number) == expected_country
 
 
-async def test_test_records_success_into_last_test_result(db_session, create_phone_number, test_user):
+async def test_test_reports_success_when_inbound_trunk_exists(db_session, create_phone_number, test_user):
     phone = await create_phone_number(
         phone_number="+74951230001",
         source=PhoneNumberSourceEnum.BYOC_SIP,
         status=PhoneNumberStatusEnum.ACTIVE,
-        sip_provider_resource_id="vox-resource-1",
+        sip_inbound_trunk_id="IT_seed",
+        sip_dispatch_rule_id="DR_seed",
     )
-    manager = FakeNumberManager(test_result=SipTestResult(succeeded=True, latency_ms=120))
-    service = _make_service(db_session, manager)
+    trunks = FakeSipTrunkManager()
+    trunks.existing_ids.update({"IT_seed", "DR_seed"})
+    service = _make_service(db_session, trunks)
 
     result = await service.test_byoc_sip(phone.id, test_user.workspace_id)
 
@@ -137,26 +170,40 @@ async def test_test_records_success_into_last_test_result(db_session, create_pho
     assert result.succeeded is True
     await db_session.refresh(phone)
     assert phone.last_test_result["succeeded"] is True
-    assert phone.last_test_result["latency_ms"] == 120
     assert phone.last_test_at is not None
 
 
-async def test_test_records_failure_with_reason(db_session, create_phone_number, test_user):
+async def test_test_reports_failure_when_inbound_trunk_missing(db_session, create_phone_number, test_user):
     phone = await create_phone_number(
         phone_number="+74951230002",
         source=PhoneNumberSourceEnum.BYOC_SIP,
         status=PhoneNumberStatusEnum.ACTIVE,
-        sip_provider_resource_id="vox-resource-2",
+        sip_inbound_trunk_id="IT_gone",
     )
-    manager = FakeNumberManager(test_result=SipTestResult(succeeded=False, reason="SIP 408: Timeout"))
-    service = _make_service(db_session, manager)
+    service = _make_service(db_session)  # fake has no seeded ids -> trunk "missing"
 
     result = await service.test_byoc_sip(phone.id, test_user.workspace_id)
 
     assert result is not None
     assert result.succeeded is False
-    await db_session.refresh(phone)
-    assert phone.last_test_result["reason"] == "SIP 408: Timeout"
+
+
+async def test_test_reports_failure_when_dispatch_rule_missing(db_session, create_phone_number, test_user):
+    phone = await create_phone_number(
+        phone_number="+74951230003",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_inbound_trunk_id="IT_live",
+        sip_dispatch_rule_id="DR_gone",
+    )
+    trunks = FakeSipTrunkManager()
+    trunks.existing_ids.add("IT_live")  # trunk live but dispatch rule gone -> inbound reaches no agent -> red
+    service = _make_service(db_session, trunks)
+
+    result = await service.test_byoc_sip(phone.id, test_user.workspace_id)
+
+    assert result is not None
+    assert result.succeeded is False
 
 
 @pytest.mark.parametrize(
@@ -169,54 +216,34 @@ async def test_test_records_failure_with_reason(db_session, create_phone_number,
 )
 async def test_test_returns_none_for_inapplicable_rows(db_session, create_phone_number, test_user, fixture_setup):
     phone = await create_phone_number(phone_number=f"+74951230{uuid4().int % 1000:03d}", **fixture_setup)
-    service = _make_service(db_session, FakeNumberManager())
+    service = _make_service(db_session)
 
     result = await service.test_byoc_sip(phone.id, test_user.workspace_id)
     assert result is None
 
 
 async def test_test_returns_none_for_missing_phone(db_session, test_user):
-    service = _make_service(db_session, FakeNumberManager())
+    service = _make_service(db_session)
     result = await service.test_byoc_sip(uuid4(), test_user.workspace_id)
     assert result is None
 
 
-async def test_test_returns_failure_for_unattached_byoc(db_session, create_phone_number, test_user):
-    phone = await create_phone_number(
-        phone_number="+74951230004",
-        source=PhoneNumberSourceEnum.BYOC_SIP,
-        status=PhoneNumberStatusEnum.PENDING,
-        sip_provider_resource_id=None,
-    )
-    service = _make_service(db_session, FakeNumberManager())
-
-    result = await service.test_byoc_sip(phone.id, test_user.workspace_id)
-    assert result is not None
-    assert result.succeeded is False
-    assert "not been attached" in (result.reason or "")
-
-
-async def test_delete_forwarding_releases_rented_receiver(db_session, create_phone_number, test_user):
+async def test_delete_forwarding_tombstones_rented_receiver(db_session, create_phone_number, test_user):
     phone = await create_phone_number(
         phone_number="+74951230006",
         source=PhoneNumberSourceEnum.BYOC_FORWARDING,
         status=PhoneNumberStatusEnum.ACTIVE,
-        sip_provider_resource_id="vox-receiver-6",
+        sip_provider_resource_id="rented-receiver-6",
         country_code="RU",
     )
-    rental_manager = FakeRentalManager()
-    service = PhoneNumberService(
-        db_session,
-        number_manager_factory=lambda _e164: FakeNumberManager(),
-        rental_manager_factory=lambda _cc: rental_manager,
-        crypto=FakeCrypto(),
-    )
+    service = PhoneNumberService(db_session, crypto=FakeCrypto())  # no rental manager — no provider call may happen
 
     deleted = await service.delete_phone_number(phone.id, test_user.workspace_id)
 
     assert deleted is True
-    assert len(rental_manager.deactivate_calls) == 1
-    assert rental_manager.deactivate_calls[0].provider_resource_id == "vox-receiver-6"
+    await db_session.refresh(phone)
+    assert phone.status == PhoneNumberStatusEnum.RELEASED  # tombstone; the receiver DID stays owned at the provider
+    assert phone.released_at is not None
 
 
 async def test_delete_blocked_while_rented_provisioning(db_session, create_phone_number, test_user):
@@ -226,7 +253,7 @@ async def test_delete_blocked_while_rented_provisioning(db_session, create_phone
         status=PhoneNumberStatusEnum.PROVISIONING,
         sip_provider_resource_id=None,
     )
-    service = _make_service(db_session, FakeNumberManager())
+    service = _make_service(db_session)
 
     with pytest.raises(ValueError):
         await service.delete_phone_number(phone.id, test_user.workspace_id)
@@ -239,71 +266,32 @@ async def test_delete_byoc_sip_allowed_during_provisioning(db_session, create_ph
         status=PhoneNumberStatusEnum.PROVISIONING,
         sip_provider_resource_id=None,
     )
-    service = _make_service(db_session, FakeNumberManager())
+    service = _make_service(db_session)
 
     assert await service.delete_phone_number(phone.id, test_user.workspace_id) is True
 
 
-async def test_delete_byoc_calls_detach(db_session, create_phone_number, test_user):
+async def test_delete_byoc_removes_row_and_deletes_trunks(db_session, create_phone_number, test_user):
     phone = await create_phone_number(
         phone_number="+74951230005",
         source=PhoneNumberSourceEnum.BYOC_SIP,
         status=PhoneNumberStatusEnum.ACTIVE,
-        sip_provider_resource_id="vox-resource-5",
+        sip_provider_resource_id="OT_del",
+        sip_inbound_trunk_id="IT_del",
+        sip_dispatch_rule_id="DR_del",
     )
-    manager = FakeNumberManager()
-    service = _make_service(db_session, manager)
+    trunks = FakeSipTrunkManager()
+    service = _make_service(db_session, trunks)
 
     deleted = await service.delete_phone_number(phone.id, test_user.workspace_id)
-
-    assert deleted is True
-    assert len(manager.detach_calls) == 1
-    assert manager.detach_calls[0].provider_resource_id == "vox-resource-5"
-
-
-@pytest.mark.parametrize(
-    "source,resource_id",
-    [
-        (PhoneNumberSourceEnum.PROVIDER_RENTED, None),
-        (PhoneNumberSourceEnum.BYOC_SIP, None),
-    ],
-    ids=["provider-rented", "byoc-without-resource-id"],
-)
-async def test_delete_skips_detach_when_not_applicable(db_session, create_phone_number, test_user, source, resource_id):
-    phone = await create_phone_number(
-        phone_number=f"+74951230{uuid4().int % 1000:03d}",
-        source=source,
-        status=PhoneNumberStatusEnum.ACTIVE,
-        sip_provider_resource_id=resource_id,
-    )
-    manager = FakeNumberManager()
-    service = _make_service(db_session, manager)
-
-    deleted = await service.delete_phone_number(phone.id, test_user.workspace_id)
-
-    assert deleted is True
-    assert manager.detach_calls == []
-
-
-async def test_delete_succeeds_when_detach_fails(db_session, create_phone_number, test_user, caplog):
-    phone = await create_phone_number(
-        phone_number="+74951230007",
-        source=PhoneNumberSourceEnum.BYOC_SIP,
-        status=PhoneNumberStatusEnum.ACTIVE,
-        sip_provider_resource_id="vox-stuck",
-    )
-    manager = FakeNumberManager(detach_error=NumberManagementError("Voximplant 503"))
-    service = _make_service(db_session, manager)
-
-    with caplog.at_level("WARNING"):
-        deleted = await service.delete_phone_number(phone.id, test_user.workspace_id)
 
     assert deleted is True
     assert await service.get_phone_number_by_id(phone.id, test_user.workspace_id) is None
-    assert any("detach failed" in r.message.lower() for r in caplog.records)
+    # Trunks + dispatch rule all torn down so nothing leaks in LiveKit.
+    assert set(trunks.deleted_ids) == {"OT_del", "IT_del", "DR_del"}
 
 
-async def test_retry_failed_row_to_active(db_session, create_phone_number, test_user):
+async def test_retry_failed_row_deletes_old_and_reprovisions(db_session, create_phone_number, test_user):
     phone = await create_phone_number(
         phone_number="+74951230020",
         source=PhoneNumberSourceEnum.BYOC_SIP,
@@ -313,71 +301,27 @@ async def test_retry_failed_row_to_active(db_session, create_phone_number, test_
         sip_username="u",
         sip_password_ciphertext=b"hunter2",
         sip_password_version=1,
-        sip_register_required=True,
+        sip_provider_resource_id="OT_old",
+        sip_inbound_trunk_id="IT_old",
+        sip_dispatch_rule_id="DR_old",
         last_test_result={"succeeded": False, "reason": "stale"},
     )
-    manager = FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-new-trunk-20"))
-    service = _make_service(db_session, manager)
+    trunks = FakeSipTrunkManager()
+    service = _make_service(db_session, trunks)
 
     result = await service.retry_attach_byoc_sip(phone.id, test_user.workspace_id)
 
     assert result is not None
     assert result.status == PhoneNumberStatusEnum.ACTIVE
-    assert result.sip_provider_resource_id == "vox-new-trunk-20"
     await db_session.refresh(result)
     assert result.last_test_result is None
-    assert manager.attach_calls[0].auth_password == "hunter2"
-
-
-async def test_retry_active_detaches_old_trunk_first(db_session, create_phone_number, test_user):
-    phone = await create_phone_number(
-        phone_number="+74951230021",
-        source=PhoneNumberSourceEnum.BYOC_SIP,
-        status=PhoneNumberStatusEnum.ACTIVE,
-        sip_uri="sip:trunk.example.com",
-        sip_transport=SipTransportEnum.UDP,
-        sip_provider_resource_id="vox-old-trunk-21",
-        sip_register_required=True,
-    )
-    manager = FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-new-trunk-21"))
-    service = _make_service(db_session, manager)
-
-    result = await service.retry_attach_byoc_sip(phone.id, test_user.workspace_id)
-
-    assert result is not None
-    assert result.sip_provider_resource_id == "vox-new-trunk-21"
-    assert len(manager.detach_calls) == 1
-    assert manager.detach_calls[0].provider_resource_id == "vox-old-trunk-21"
-
-
-@pytest.mark.parametrize(
-    "manager_error,reason_substring",
-    [
-        (SipAuthenticationError("Voximplant: 401 Unauthorized"), "401"),
-        (SipReachabilityError("dns failure"), "dns"),
-        (NumberManagementError("rejected"), "rejected"),
-    ],
-    ids=["auth", "reach", "generic"],
-)
-async def test_retry_provider_failure_lands_in_failed(
-    db_session, create_phone_number, test_user, manager_error, reason_substring
-):
-    phone = await create_phone_number(
-        phone_number=f"+74951230{uuid4().int % 1000:03d}",
-        source=PhoneNumberSourceEnum.BYOC_SIP,
-        status=PhoneNumberStatusEnum.FAILED,
-        sip_uri="sip:trunk.example.com",
-        sip_transport=SipTransportEnum.UDP,
-        sip_register_required=True,
-    )
-    manager = FakeNumberManager(attach=manager_error)
-    service = _make_service(db_session, manager)
-
-    result = await service.retry_attach_byoc_sip(phone.id, test_user.workspace_id)
-
-    assert result is not None
-    assert result.status == PhoneNumberStatusEnum.FAILED
-    assert reason_substring.lower() in result.last_test_result["reason"].lower()
+    # Old trunks + dispatch rule deleted, fresh set created and stored.
+    assert set(trunks.deleted_ids) == {"OT_old", "IT_old", "DR_old"}
+    assert len(trunks.outbound_calls) == 1
+    assert len(trunks.inbound_calls) == 1
+    assert result.sip_provider_resource_id == "OT_1"
+    assert result.sip_inbound_trunk_id == "IT_1"
+    assert result.sip_dispatch_rule_id == "DR_1"
 
 
 @pytest.mark.parametrize(
@@ -387,7 +331,7 @@ async def test_retry_provider_failure_lands_in_failed(
         # Incomplete BYOC row (no sip_uri or transport).
         {
             "source": PhoneNumberSourceEnum.BYOC_SIP,
-            "status": PhoneNumberStatusEnum.PENDING,
+            "status": PhoneNumberStatusEnum.FAILED,
             "sip_uri": None,
             "sip_transport": None,
         },
@@ -396,56 +340,13 @@ async def test_retry_provider_failure_lands_in_failed(
 )
 async def test_retry_returns_none_when_inapplicable(db_session, create_phone_number, test_user, fixture_setup):
     phone = await create_phone_number(phone_number=f"+74951230{uuid4().int % 1000:03d}", **fixture_setup)
-    service = _make_service(db_session, FakeNumberManager())
+    service = _make_service(db_session)
 
     result = await service.retry_attach_byoc_sip(phone.id, test_user.workspace_id)
     assert result is None
 
 
-async def test_retry_unsupported_country_lands_in_failed(db_session, create_phone_number, test_user):
-    phone = await create_phone_number(
-        phone_number="+442071234567",
-        source=PhoneNumberSourceEnum.BYOC_SIP,
-        status=PhoneNumberStatusEnum.FAILED,
-        sip_uri="sip:trunk.example.com",
-        sip_transport=SipTransportEnum.UDP,
-        sip_register_required=True,
-    )
-    service = PhoneNumberService(db_session, crypto=FakeCrypto())
-
-    result = await service.retry_attach_byoc_sip(phone.id, test_user.workspace_id)
-
-    assert result is not None
-    assert result.status == PhoneNumberStatusEnum.FAILED
-    assert "country" in result.last_test_result["reason"].lower()
-
-
-async def test_retry_swallows_old_detach_failure(db_session, create_phone_number, test_user, caplog):
-    phone = await create_phone_number(
-        phone_number="+74951230025",
-        source=PhoneNumberSourceEnum.BYOC_SIP,
-        status=PhoneNumberStatusEnum.ACTIVE,
-        sip_uri="sip:trunk.example.com",
-        sip_transport=SipTransportEnum.UDP,
-        sip_provider_resource_id="vox-stuck-old",
-        sip_register_required=True,
-    )
-    manager = FakeNumberManager(
-        attach=AttachedSipTrunk(provider_resource_id="vox-new"),
-        detach_error=NumberManagementError("Voximplant 503 on detach"),
-    )
-    service = _make_service(db_session, manager)
-
-    with caplog.at_level("WARNING"):
-        result = await service.retry_attach_byoc_sip(phone.id, test_user.workspace_id)
-
-    assert result is not None
-    assert result.status == PhoneNumberStatusEnum.ACTIVE
-    assert result.sip_provider_resource_id == "vox-new"
-    assert any("retry" in r.message.lower() and "detach" in r.message.lower() for r in caplog.records)
-
-
-async def test_rotate_password_persists_new_ciphertext_and_re_attaches(db_session, create_phone_number, test_user):
+async def test_rotate_password_persists_new_ciphertext_and_re_registers(db_session, create_phone_number, test_user):
     phone = await create_phone_number(
         phone_number="+74951230030",
         source=PhoneNumberSourceEnum.BYOC_SIP,
@@ -455,17 +356,13 @@ async def test_rotate_password_persists_new_ciphertext_and_re_attaches(db_sessio
         sip_username="u",
         sip_password_ciphertext=b"old-pass",
         sip_password_version=1,
-        sip_provider_resource_id="vox-old-30",
-        sip_register_required=True,
     )
-    manager = FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-new-30"))
-    service = _make_service(db_session, manager)
+    service = _make_service(db_session)
 
     result = await service.rotate_sip_password(phone.id, test_user.workspace_id, "fresh-pass")
 
     assert result is not None
     assert result.status == PhoneNumberStatusEnum.ACTIVE
-    assert manager.attach_calls[0].auth_password == "fresh-pass"
     assert phone.sip_password_ciphertext == b"fresh-pass"
     assert phone.sip_password_version == 1
 
@@ -479,11 +376,8 @@ async def test_rotate_password_empty_clears_credentials(db_session, create_phone
         sip_transport=SipTransportEnum.UDP,
         sip_password_ciphertext=b"old",
         sip_password_version=1,
-        sip_provider_resource_id="vox-old-31",
-        sip_register_required=True,
     )
-    manager = FakeNumberManager(attach=AttachedSipTrunk(provider_resource_id="vox-new-31"))
-    service = _make_service(db_session, manager)
+    service = _make_service(db_session)
 
     result = await service.rotate_sip_password(phone.id, test_user.workspace_id, "")
 
@@ -491,7 +385,6 @@ async def test_rotate_password_empty_clears_credentials(db_session, create_phone
     await db_session.refresh(result)
     assert result.sip_password_ciphertext is None
     assert result.sip_password_version is None
-    assert manager.attach_calls[0].auth_password is None
 
 
 async def test_rotate_password_returns_none_for_non_byoc(db_session, create_phone_number, test_user):
@@ -500,7 +393,7 @@ async def test_rotate_password_returns_none_for_non_byoc(db_session, create_phon
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
         status=PhoneNumberStatusEnum.ACTIVE,
     )
-    service = _make_service(db_session, FakeNumberManager())
+    service = _make_service(db_session)
 
     result = await service.rotate_sip_password(phone.id, test_user.workspace_id, "x")
     assert result is None

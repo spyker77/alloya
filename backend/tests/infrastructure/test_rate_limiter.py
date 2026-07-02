@@ -174,8 +174,6 @@ async def test_acquire_sets_fixed_bucket_ttl(clean_rate_limit_key, redis_client)
 
 
 def test_default_config_values():
-    assert RateLimitConfig.VOXIMPLANT_CALLS_PER_SECOND == 5.0
-    assert RateLimitConfig.VOXIMPLANT_BURST_CAPACITY == 10
     assert RateLimitConfig.LIVEKIT_CALLS_PER_SECOND == 3.0
     assert RateLimitConfig.LIVEKIT_BURST_CAPACITY == 5
     assert RateLimitConfig.LLM_BURST_CAPACITY == 10

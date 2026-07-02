@@ -30,21 +30,18 @@ class ShutdownManager:
             return result.scalar() or 0
 
     async def _terminate_all_calls(self) -> int:
-        terminated = 0
         async with self.session_maker() as db:
             result = await db.execute(select(Call).where(Call.status == CallStatusEnum.PROCESSING))
             active_calls = result.scalars().all()
 
-            if not active_calls:
-                return 0
-
-            for call in active_calls:
-                try:
-                    if call.call_sid and await terminate_call_leg(db, call):
-                        logger.info(f"Force terminated call {call.call_sid}")
-                        terminated += 1
-                except Exception:
-                    logger.exception(f"Error terminating call {call.id}")
+        terminated = 0
+        for call in active_calls:
+            try:
+                if call.call_sid and await terminate_call_leg(call):
+                    logger.info(f"Force terminated call {call.call_sid}")
+                    terminated += 1
+            except Exception:
+                logger.exception(f"Error terminating call {call.id}")
 
         return terminated
 

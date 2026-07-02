@@ -140,7 +140,7 @@ make k8s-down      # uninstall + delete namespace
    `docker exec ... ctr images import`. Docker Desktop's k8s is
    kind-based; without this step kubelet returns `ErrImageNeverPull`.
 3. Runs `helm upgrade --install` with `values.yaml` plus all local
-   overrides inline as `--set` flags. Provider keys (Yandex, Exolve, Voximplant,
+   overrides inline as `--set` flags. Provider keys (Yandex, Exolve,
    payment providers, …) are placeholders so the chart renders; features that
    need them stay off until you `make k8s-up` with real values from your
    shell environment.

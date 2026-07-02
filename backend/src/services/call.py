@@ -116,7 +116,7 @@ class CallService:
         return result.scalar_one_or_none()
 
     async def hangup_call(self, call: Call) -> HangupResponse:
-        terminated = await terminate_call_leg(self.db, call)
+        terminated = await terminate_call_leg(call)
         if not terminated:
             logger.warning(f"Provider did not confirm termination of call {call.call_sid}")
 

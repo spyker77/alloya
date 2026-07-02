@@ -64,7 +64,7 @@ export function createMockPhoneNumber(overrides: Partial<PhoneNumberResponse> = 
 		friendly_name: null,
 		workspace_id: nextId('workspace'),
 		assistant_id: null,
-		provider: 'voximplant',
+		provider: 'livekit',
 		provider_sid: null,
 		source: 'byoc_sip',
 		status: 'active',
@@ -78,7 +78,6 @@ export function createMockPhoneNumber(overrides: Partial<PhoneNumberResponse> = 
 		sip_uri: 'sip:trunk.mts.ru:5060',
 		sip_username: 'u',
 		sip_transport: 'udp',
-		sip_register_required: true,
 		sip_outbound_proxy: null,
 		is_active: true,
 		...overrides

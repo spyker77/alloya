@@ -1,5 +1,6 @@
 import logging
 from datetime import timedelta
+from typing import NamedTuple
 from uuid import UUID
 
 from sqlalchemy import select
@@ -7,9 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import DEFAULT_TELEPHONY_PROVIDER, CallStatusEnum, TelephonyProviderEnum
+from src.enums.telephony import (
+    DEFAULT_TELEPHONY_PROVIDER,
+    CallStatusEnum,
+    PhoneNumberSourceEnum,
+    TelephonyProviderEnum,
+)
 from src.infrastructure.db import db_context
-from src.infrastructure.numbers.factory import get_call_manager
 from src.models.call import Call
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
@@ -23,76 +28,51 @@ logger = logging.getLogger(__name__)
 EXOLVE_COST_SOURCE = "exolve"
 
 
+class PhoneRoute(NamedTuple):
+    provider: TelephonyProviderEnum
+    source: PhoneNumberSourceEnum | None  # None → platform-owned (test/demo), no phone row
+
+
 async def _resolve_providers(
     db: AsyncSession,
     phone_number_ids: list[UUID | None],
-) -> dict[UUID | None, TelephonyProviderEnum]:
+) -> dict[UUID | None, PhoneRoute]:
     # phone_number_id is None → platform-owned (test/demo) dialed over our own media edge; unknown IDs too.
-    result: dict[UUID | None, TelephonyProviderEnum] = {None: DEFAULT_TELEPHONY_PROVIDER}
+    result: dict[UUID | None, PhoneRoute] = {None: PhoneRoute(DEFAULT_TELEPHONY_PROVIDER, None)}
 
     unique_ids = {pid for pid in phone_number_ids if pid is not None}
     if not unique_ids:
         return result
 
-    rows = await db.execute(select(PhoneNumber.id, PhoneNumber.provider).where(PhoneNumber.id.in_(unique_ids)))
-    for pid, provider in rows.all():
-        result[pid] = provider or DEFAULT_TELEPHONY_PROVIDER
+    rows = await db.execute(
+        select(PhoneNumber.id, PhoneNumber.provider, PhoneNumber.source).where(PhoneNumber.id.in_(unique_ids))
+    )
+    for pid, provider, source in rows.all():
+        result[pid] = PhoneRoute(provider or DEFAULT_TELEPHONY_PROVIDER, source)
 
     missing = unique_ids - result.keys()
     if missing:
         logger.warning(f"PhoneNumber rows missing or lacking provider: {sorted(missing)}")
         for pid in missing:
-            result[pid] = DEFAULT_TELEPHONY_PROVIDER
+            result[pid] = PhoneRoute(DEFAULT_TELEPHONY_PROVIDER, None)
 
     return result
 
 
 async def _voice_cost(
     provider: TelephonyProviderEnum,
-    call_sid: str,
     called_number: str,
     duration_seconds: int,
 ) -> tuple[float | None, str, dict]:
-    if provider == TelephonyProviderEnum.LIVEKIT:
-        cost_rub = exolve_call_cost_rub(called_number, duration_seconds)
-        if cost_rub <= 0:
-            return None, EXOLVE_COST_SOURCE, {}
-        usd_to_rub = await get_usd_to_rub()
-        detail = {"called_number": called_number, "duration_s": duration_seconds, "cost_rub": cost_rub}
-        return cost_rub / usd_to_rub, EXOLVE_COST_SOURCE, detail
+    if provider != TelephonyProviderEnum.LIVEKIT:
+        raise ValueError(f"No voice-cost fetch for telephony provider {provider!r}")
 
-    price = await _fetch_voice_price(provider, call_sid)
-    return price, provider.value, {"call_sid": call_sid}
-
-
-async def _fetch_voice_price(provider: TelephonyProviderEnum, call_sid: str) -> float | None:
-    match provider:
-        case TelephonyProviderEnum.VOXIMPLANT:
-            return await _fetch_voximplant_call_price(call_sid)
-        case _:
-            raise ValueError(f"No voice-price fetch for telephony provider {provider!r}")
-
-
-async def _fetch_voximplant_call_price(call_sid: str) -> float | None:
-    try:
-        record = await get_call_manager().get_call_history(call_sid)
-    except Exception as e:
-        logger.warning(f"Voximplant GetCallHistory failed for sid={call_sid}: {e}")
-        return None
-
-    if record is None:
-        return None
-
-    cost = record.get("cost")
-    if cost is None:
-        return None
-
-    # VI cost is a numeric string in account currency (RUB). Sign is meaningless to us.
-    try:
-        return abs(float(cost))
-    except TypeError, ValueError:
-        logger.warning(f"Voximplant returned non-numeric cost for sid={call_sid}: {cost!r}")
-        return None
+    cost_rub = exolve_call_cost_rub(called_number, duration_seconds)
+    if cost_rub <= 0:
+        return None, EXOLVE_COST_SOURCE, {}
+    usd_to_rub = await get_usd_to_rub()
+    detail = {"called_number": called_number, "duration_s": duration_seconds, "cost_rub": cost_rub}
+    return cost_rub / usd_to_rub, EXOLVE_COST_SOURCE, detail
 
 
 class TelephonyCostReconciler:
@@ -140,7 +120,7 @@ class TelephonyCostReconciler:
             )
             result = await db.execute(query)
             calls = list(result.scalars().all())
-            providers = await _resolve_providers(db, [c.phone_number_id for c in calls])
+            routes = await _resolve_providers(db, [c.phone_number_id for c in calls])
             call_data = [
                 (
                     call.id,
@@ -148,14 +128,19 @@ class TelephonyCostReconciler:
                     call.call_sid,
                     call.called_number,
                     call.duration,
-                    providers[call.phone_number_id],
+                    routes[call.phone_number_id],
                 )
                 for call in calls
             ]
 
-        for call_id, workspace_id, call_sid, called_number, duration, provider in call_data:
+        for call_id, workspace_id, call_sid, called_number, duration, route in call_data:
             try:
-                amount_usd, source, detail = await _voice_cost(provider, call_sid, called_number, duration)
+                if route.source == PhoneNumberSourceEnum.BYOC_SIP:
+                    # The customer's own trunk carried the call — we owe Exolve nothing.
+                    stats["voice_skipped"] += 1
+                    continue
+
+                amount_usd, source, detail = await _voice_cost(route.provider, called_number, duration)
 
                 if amount_usd is None:
                     stats["voice_skipped"] += 1

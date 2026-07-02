@@ -8,7 +8,7 @@ from src.ai.models import Unit, price_usage
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
-from src.infrastructure.numbers.voximplant_rental_manager import MINOR_UNITS_PER_MAJOR, _major_to_minor
+from src.infrastructure.numbers.exolve_rental_manager import MINOR_UNITS_PER_MAJOR, _major_to_minor
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.services.billing import (
@@ -119,7 +119,7 @@ async def test_record_external_usd_telephony(test_user):
     await CostService.record_external_usd(
         test_user.workspace_id,
         CostCategoryEnum.TELEPHONY_VOICE,
-        "voximplant",
+        "exolve",
         0.042,
         detail={"call_sid": "CA123"},
     )
@@ -128,14 +128,14 @@ async def test_record_external_usd_telephony(test_user):
     assert event.category == CostCategoryEnum.TELEPHONY_VOICE
     assert event.amount_minor == round(0.042 * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
-    assert event.source == "voximplant"
+    assert event.source == "exolve"
     assert event.detail["call_sid"] == "CA123"
     assert event.detail["provider_cost_usd"] == 0.042
     assert event.detail["usd_to_rub"] == USD_TO_RUB
 
 
 async def test_record_external_usd_zero_amount_skipped(test_user):
-    await CostService.record_external_usd(test_user.workspace_id, CostCategoryEnum.TELEPHONY_SMS, "voximplant", 0.0)
+    await CostService.record_external_usd(test_user.workspace_id, CostCategoryEnum.TELEPHONY_SMS, "exolve", 0.0)
     assert await _count_cost_events() == 0
 
 
@@ -208,7 +208,7 @@ async def test_record_external_usd_error_logged_not_raised(monkeypatch, test_use
         await CostService.record_external_usd(
             test_user.workspace_id,
             CostCategoryEnum.TELEPHONY_VOICE,
-            "voximplant",
+            "exolve",
             0.05,
         )
     assert any("Failed to record" in r.message for r in caplog.records)

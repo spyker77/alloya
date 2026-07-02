@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
-from tests.conftest import FakeRentalManager
 
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
@@ -12,14 +11,12 @@ from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
-from src.services.numbers import AttachedRental
 from src.taskiq.tasks.billing import (
     PHONE_SUSPEND_GRACE_DAYS,
     charge_phone_renewals_task,
     process_phone_renewal_task,
     reconcile_pending_revives_task,
     reconcile_provisioning_phones_task,
-    reconcile_voximplant_orphans_task,
     release_expired_suspended_phones_task,
     release_workspace_phones_task,
 )
@@ -163,7 +160,12 @@ async def test_process_phone_renewal_skips_byoc_rows(db_session, test_user, crea
 
 @pytest.mark.parametrize(
     "status",
-    [PhoneNumberStatusEnum.SUSPENDED, PhoneNumberStatusEnum.RELEASED, PhoneNumberStatusEnum.FAILED],
+    [
+        PhoneNumberStatusEnum.SUSPENDED,
+        PhoneNumberStatusEnum.POOLED,
+        PhoneNumberStatusEnum.RELEASED,
+        PhoneNumberStatusEnum.FAILED,
+    ],
 )
 async def test_process_phone_renewal_skips_non_active(
     db_session,
@@ -184,6 +186,36 @@ async def test_process_phone_renewal_skips_non_active(
     result = await process_phone_renewal_task(str(phone.id))
 
     assert result["status"] == "skipped"
+
+
+async def test_process_phone_renewal_redelivery_after_heuristic_window_is_idempotent(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+):
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    phone = await create_phone_number(
+        phone_number="+74950000032",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        monthly_fee_minor=37_000,
+        next_charged_at=utcnow() - timedelta(hours=1),
+    )
+    await db_session.commit()
+
+    first = await process_phone_renewal_task(str(phone.id))
+    assert first["status"] == "renewed"
+
+    await db_session.execute(
+        update(PhoneNumber).where(PhoneNumber.id == phone.id).values(last_charged_at=utcnow() - timedelta(hours=2))
+    )
+    await db_session.commit()
+
+    second = await process_phone_renewal_task(str(phone.id))
+
+    assert second == {"status": "already_charged"}
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 100_000 - 37_000  # debited exactly once
 
 
 async def test_charge_phone_renewals_task_includes_byoc_forwarding(
@@ -245,22 +277,27 @@ async def test_process_phone_renewal_renews_byoc_forwarding(
     assert sub.credit_balance == 100_000 - 37_000
 
 
-async def test_release_expired_suspended_phones_releases_via_provider(
+async def test_release_expired_suspended_phones_pools_rented_and_releases_forwarding(
     db_session,
     test_user,
     create_phone_number,
-    monkeypatch,
 ):
-    fake = FakeRentalManager()
-    monkeypatch.setattr("src.services.phone_number.get_rental_manager", lambda _c: fake)
-
-    expired = await create_phone_number(
+    expired_rented = await create_phone_number(
         phone_number="+74950000060",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
         sip_provider_resource_id="vox-expired",
         status=PhoneNumberStatusEnum.SUSPENDED,
         suspended_until=utcnow() - timedelta(days=1),
         country_code="RU",
+    )
+    expired_fwd = await create_phone_number(
+        phone_number="+74950000065",
+        source=PhoneNumberSourceEnum.BYOC_FORWARDING,
+        sip_provider_resource_id="vox-fwd-expired",
+        status=PhoneNumberStatusEnum.SUSPENDED,
+        suspended_until=utcnow() - timedelta(days=1),
+        country_code="RU",
+        marketed_number="+74951234565",
     )
     fresh = await create_phone_number(
         phone_number="+74950000061",
@@ -275,27 +312,48 @@ async def test_release_expired_suspended_phones_releases_via_provider(
     result = await release_expired_suspended_phones_task()
 
     assert result["status"] == "success"
-    assert result["released"] == 1
-    rows = (
-        (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == test_user.workspace_id)))
-        .scalars()
-        .all()
+    assert result["released"] == 2
+    await db_session.refresh(expired_rented)
+    await db_session.refresh(expired_fwd)
+    await db_session.refresh(fresh)
+    assert expired_rented.status == PhoneNumberStatusEnum.POOLED
+    assert expired_rented.pooled_at is not None
+    assert expired_rented.workspace_id is None
+    assert expired_fwd.status == PhoneNumberStatusEnum.RELEASED
+    assert expired_fwd.released_at is not None
+    assert fresh.status == PhoneNumberStatusEnum.SUSPENDED
+
+
+async def test_release_expired_suspended_phones_skips_platform_number(
+    db_session,
+    test_user,
+    create_phone_number,
+    monkeypatch,
+):
+    monkeypatch.setattr("src.services.phone_number.CONFIG.PLATFORM_CALLER_ID", "+74950000063")
+
+    phone = await create_phone_number(
+        phone_number="+74950000063",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        sip_provider_resource_id="74950000063",
+        status=PhoneNumberStatusEnum.SUSPENDED,
+        suspended_until=utcnow() - timedelta(days=1),
+        country_code="RU",
     )
-    surviving_ids = {r.id for r in rows}
-    assert expired.id not in surviving_ids
-    assert fresh.id in surviving_ids
-    assert len(fake.deactivate_calls) == 1
+    await db_session.commit()
+
+    result = await release_expired_suspended_phones_task()
+
+    assert result["released"] == 0
+    await db_session.refresh(phone)
+    assert phone.status == PhoneNumberStatusEnum.SUSPENDED
 
 
 async def test_release_workspace_phones_task_releases_billable_only(
     db_session,
     test_user,
     create_phone_number,
-    monkeypatch,
 ):
-    fake = FakeRentalManager()
-    monkeypatch.setattr("src.services.phone_number.get_rental_manager", lambda _c: fake)
-
     rented = await create_phone_number(
         phone_number="+74950000200",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
@@ -323,11 +381,11 @@ async def test_release_workspace_phones_task_releases_billable_only(
     await db_session.refresh(rented)
     await db_session.refresh(fwd)
     await db_session.refresh(byoc_sip)
-    assert rented.status == PhoneNumberStatusEnum.RELEASED
-    assert fwd.status == PhoneNumberStatusEnum.RELEASED
+    assert rented.status == PhoneNumberStatusEnum.POOLED
+    assert rented.workspace_id is None
+    assert fwd.status == PhoneNumberStatusEnum.RELEASED  # tombstone only — no provider call exists anymore
     # BYOC SIP is the customer's own carrier — never released by saga.
     assert byoc_sip.status != PhoneNumberStatusEnum.RELEASED
-    assert len(fake.deactivate_calls) == 2
 
 
 async def test_reconcile_provisioning_phones_compensates_stuck_rows(
@@ -339,7 +397,7 @@ async def test_reconcile_provisioning_phones_compensates_stuck_rows(
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
     starting_balance = sub.credit_balance
 
-    # Stuck PROVISIONING phone: no resource_id, created >5 minutes ago.
+    # Stuck PROVISIONING phone: no resource_id, older than the 15-minute grace.
     stuck = await create_phone_number(
         phone_number="P-stuck0000000000001",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
@@ -347,7 +405,7 @@ async def test_reconcile_provisioning_phones_compensates_stuck_rows(
         sip_provider_resource_id=None,
         country_code="RU",
     )
-    stuck.created_at = utcnow() - timedelta(minutes=10)
+    stuck.created_at = stuck.updated_at = utcnow() - timedelta(minutes=20)
     sub.credit_balance -= 37_000  # mirror the Phase 1 debit
     db_session.add(
         CostEvent(
@@ -355,7 +413,7 @@ async def test_reconcile_provisioning_phones_compensates_stuck_rows(
             category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
             amount_minor=37_000,
             currency=CurrencyEnum.RUB,
-            source="voximplant",
+            source="legacy-provider",
             detail={"phone_id": str(stuck.id), "reason": "rental_attach_provisional"},
         )
     )
@@ -384,13 +442,106 @@ async def test_reconcile_provisioning_phones_compensates_stuck_rows(
     ).scalar_one()
     assert refreshed_sub.credit_balance == starting_balance
 
-    # RU/Exolve refund attributes to exolve, not the voximplant default — keeps per-provider reconciliation honest.
+    # RU/Exolve refund attributes to exolve, not the provisional seed source — keeps per-provider reconciliation honest.
     comp = (
         await db_session.execute(
             select(CostEvent).where(CostEvent.detail["reason"].astext == "rental_attach_compensation")
         )
     ).scalar_one()
     assert comp.source == "exolve"
+
+
+async def test_reconcile_provisioning_pools_stuck_row_with_bought_number(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+):
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
+    starting_balance = sub.credit_balance
+
+    # Stuck PROVISIONING row that already owns a provider number: pooled, never deleted at the carrier.
+    stuck = await create_phone_number(
+        phone_number="P-stuck0000000000002",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.PROVISIONING,
+        sip_provider_resource_id="79300655934",
+        country_code="RU",
+        monthly_fee_minor=21_000,
+    )
+    stuck.created_at = stuck.updated_at = utcnow() - timedelta(minutes=20)
+    sub.credit_balance -= 37_000  # mirror the Phase 1 debit
+    db_session.add(
+        CostEvent(
+            workspace_id=test_user.workspace_id,
+            category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
+            amount_minor=37_000,
+            currency=CurrencyEnum.RUB,
+            source="exolve",
+            detail={"phone_id": str(stuck.id), "reason": "rental_attach_provisional"},
+        )
+    )
+    await db_session.commit()
+
+    result = await reconcile_provisioning_phones_task()
+
+    assert result["status"] == "success"
+    assert result["pooled"] == 1
+    assert result["compensated"] == 0
+    await db_session.refresh(stuck)
+    assert stuck.status == PhoneNumberStatusEnum.POOLED
+    assert stuck.phone_number == "+79300655934"  # backfilled from the resource id
+    assert stuck.pooled_at is not None
+    assert stuck.workspace_id is None
+    assert stuck.assistant_id is None
+    assert stuck.sip_provider_resource_id == "79300655934"  # provider handle kept for the next claim
+
+    refreshed_sub = (
+        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert refreshed_sub.credit_balance == starting_balance  # customer refunded in full
+    comp = (
+        await db_session.execute(
+            select(CostEvent).where(CostEvent.detail["reason"].astext == "rental_attach_compensation")
+        )
+    ).scalar_one()
+    assert comp.amount_minor == -37_000
+
+
+async def test_reconcile_provisioning_repools_crashed_claim_without_refund(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+):
+    # A claim that crashed mid-forwarding: PROVISIONING + resource_id, real e164, NO provisional debit.
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
+    crashed = await create_phone_number(
+        phone_number="+74950009014",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.PROVISIONING,
+        sip_provider_resource_id="74950009014",
+        country_code="RU",
+        monthly_fee_minor=21_000,
+    )
+    crashed.created_at = crashed.updated_at = utcnow() - timedelta(minutes=20)
+    await db_session.commit()
+
+    result = await reconcile_provisioning_phones_task()
+
+    assert result["status"] == "success"
+    assert result["pooled"] == 1
+    await db_session.refresh(crashed)
+    assert crashed.status == PhoneNumberStatusEnum.POOLED
+    assert crashed.workspace_id is None
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 50_000  # nothing was debited, nothing to refund
+    comp = (
+        await db_session.execute(
+            select(CostEvent).where(CostEvent.detail["reason"].astext == "rental_attach_compensation")
+        )
+    ).scalar_one_or_none()
+    assert comp is None  # no zero-amount noise event
 
 
 async def test_reconcile_provisioning_never_deletes_byoc_sip(db_session, test_user, create_phone_number):
@@ -401,7 +552,7 @@ async def test_reconcile_provisioning_never_deletes_byoc_sip(db_session, test_us
         sip_provider_resource_id=None,
     )
     await db_session.execute(
-        update(PhoneNumber).where(PhoneNumber.id == stuck_sip.id).values(updated_at=utcnow() - timedelta(minutes=10))
+        update(PhoneNumber).where(PhoneNumber.id == stuck_sip.id).values(updated_at=utcnow() - timedelta(minutes=20))
     )
     await db_session.commit()
 
@@ -428,64 +579,6 @@ async def test_reconcile_provisioning_leaves_fresh_byoc_sip_alone(db_session, te
     assert result["sip_failed"] == 0
     await db_session.refresh(fresh_sip)
     assert fresh_sip.status == PhoneNumberStatusEnum.PROVISIONING
-
-
-async def test_reconcile_voximplant_orphans_deactivates_unknown_numbers(
-    db_session,
-    test_user,
-    create_phone_number,
-    monkeypatch,
-):
-    # We own ``vox-known``; the rest are orphans on the Voximplant side.
-    await create_phone_number(
-        phone_number="+74950000301",
-        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
-        sip_provider_resource_id="vox-known",
-        country_code="RU",
-    )
-    await db_session.commit()
-
-    fake = FakeRentalManager(
-        owned=[
-            AttachedRental(provider_resource_id="vox-known", e164_number="+74950000301", monthly_fee_minor=37_000),
-            AttachedRental(provider_resource_id="vox-orphan-1", e164_number="+74958887701", monthly_fee_minor=37_000),
-            AttachedRental(provider_resource_id="vox-orphan-2", e164_number="+74958887702", monthly_fee_minor=37_000),
-        ]
-    )
-    monkeypatch.setattr("src.taskiq.tasks.billing.all_rental_managers", lambda: [fake])
-
-    result = await reconcile_voximplant_orphans_task()
-
-    assert result == {"status": "success", "deactivated": 2}
-    deactivated_ids = {a.provider_resource_id for a in fake.deactivate_calls}
-    assert deactivated_ids == {"vox-orphan-1", "vox-orphan-2"}
-
-
-async def test_reconcile_voximplant_orphans_skips_when_all_known(
-    db_session,
-    test_user,
-    create_phone_number,
-    monkeypatch,
-):
-    await create_phone_number(
-        phone_number="+74950000302",
-        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
-        sip_provider_resource_id="vox-only-known",
-        country_code="RU",
-    )
-    await db_session.commit()
-
-    fake = FakeRentalManager(
-        owned=[
-            AttachedRental(provider_resource_id="vox-only-known", e164_number="+74950000302", monthly_fee_minor=37_000),
-        ]
-    )
-    monkeypatch.setattr("src.taskiq.tasks.billing.all_rental_managers", lambda: [fake])
-
-    result = await reconcile_voximplant_orphans_task()
-
-    assert result == {"status": "success", "deactivated": 0}
-    assert fake.deactivate_calls == []
 
 
 async def test_reconcile_pending_revives_task_revives_when_balance_covers_fee(
@@ -521,8 +614,6 @@ async def test_reconcile_pending_revives_task_skips_when_balance_too_low(
     create_subscription,
     create_phone_number,
 ):
-    # Balance > 0 but < monthly fee — workspace returned by the query but
-    # ``revive_suspended_phones`` declines to revive (returns 0).
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100)
     suspended = await create_phone_number(
         phone_number="+74950000402",
@@ -547,7 +638,6 @@ async def test_reconcile_pending_revives_task_no_op_when_no_suspended(
     create_subscription,
     create_phone_number,
 ):
-    # Workspaces with positive balance + only ACTIVE phones aren't touched.
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     await create_phone_number(
         phone_number="+74950000403",

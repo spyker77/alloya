@@ -13,8 +13,8 @@
 # Vector Store storage: free ("Не тарифицируется") — same source.
 # Telephony: RU = Exolve (МТС Exolve = АО «МТТ»), src/services/exolve_pricing.py.
 #   Outbound RU mobile/landline ₽/min rates are derived from that module (÷ FX).
-#   Voximplant retained only for KZ/BY context. Inbound per-minute + DID monthly
-#   rental are NOT in the codebase for Exolve → placeholders flagged below.
+#   Inbound per-minute + DID monthly rental are NOT in the codebase for Exolve →
+#   placeholders flagged below.
 # USD/RUB FX: CONFIG.USD_TO_RUB (default 77.0). Override via --fx.
 #
 # === Cost-model invariants ===============================================
@@ -100,9 +100,9 @@ class ProviderRates:
 
     RU outbound mobile/landline defaults are DERIVED from the real billing rates in
     src/services/exolve_pricing.py (RU_MOBILE / RU_LANDLINE_DEFAULT ₽/min ex-VAT, ÷ FX).
-    Voximplant is retained only for KZ/BY context (not RU). Inbound per-minute and DID
-    monthly rental are NOT in the codebase for Exolve → clearly-flagged placeholders;
-    verify against Exolve pricing before any strategic decision. Override via CLI.
+    Inbound per-minute and DID monthly rental are NOT in the codebase for Exolve →
+    clearly-flagged placeholders; verify against Exolve pricing before any strategic
+    decision. Override via CLI.
     """
 
     # PLACEHOLDER — Exolve inbound per-minute is NOT in the codebase.

@@ -1,6 +1,6 @@
 # Alloya Backend
 
-FastAPI backend for voice AI calls over self-hosted LiveKit + Exolve telephony (Exolve for RU; Voximplant for KZ/BY + the call manager) + Yandex AI Studio Realtime API.
+FastAPI backend for voice AI calls over self-hosted LiveKit + Exolve telephony (RU DIDs) + Yandex AI Studio Realtime API.
 
 ## Tech stack
 
@@ -50,9 +50,9 @@ uv lock                       # Update uv.lock after changes
 - `src/mcp_server.py` — Telephony MCP server (FastMCP) for external AI agents, mounted at `/mcp`; Bearer-token auth, workspace-scoped tools — `make_call`, `list_calls`, `get_call` (with optional transcript/recording), `list_assistants`
 - `src/api/` — REST and WebSocket endpoints (auth, assistants, calls, campaigns, knowledge, analytics, integrations, billing, phone numbers, webhooks)
 - `src/ai/` — PydanticAI agents (sentiment, mood, outcome) + tool definitions
-- `src/handlers/` — Call handlers (LiveKit primary for RU via Exolve SIP; Voximplant for KZ/BY via the call manager; behind a unified TelephonyProvider seam ↔ Yandex Realtime bridge)
+- `src/handlers/` — Call handlers (LiveKit media over Exolve SIP, behind a unified TelephonyProvider seam ↔ Yandex Realtime bridge)
 - `src/services/` — Business logic, one file per domain (assistants, billing, calls, campaigns, fx, integrations, invoices, knowledge, live, notifications, numbers, partner, payment, phone_number, subscription_renewal, telephony_cost, trial, user, workspace, …)
-- `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, MinIO storage, Yandex AI Studio, LiveKit, Exolve + Voximplant number managers under `numbers/`, payment providers under `payments/`)
+- `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, MinIO storage, Yandex AI Studio, LiveKit, Exolve number manager under `numbers/`, payment providers under `payments/`)
 - `src/taskiq/` — Background tasks and crons (renewals, reconcilers, webhooks, email)
 - `src/security/` — JWT, password hashing, request auth dependencies, destination allowlist, disposable-email screening
 
@@ -79,7 +79,7 @@ LiveKit is the carrier/media transport behind the `TelephonyProvider` seam (`src
 
 **Exolve account** — order the **SIP trunk** product (exolve.ru/products/sip), *not* a registration-based SIP account (static-IP, bidirectional). Buy a DID via the **Numbering API**. Do **not** use the Voice API (their TTS/IVR scenarios — replaced by `call.py`). The trunk authorizes by **IP** — register the cluster's stable public SIP IP with Exolve (no SIP login/password; those belong to the registration-based SIP ID, which we don't use). Collect: Exolve SIP server address, its signaling IP(s)/CIDR, the DID. Codec: G.711 A-law (PCMA).
 
-**Provision trunks** — automated + idempotent via [`provision.sh`](../deploy/livekit/) (run by `deploy.sh` after the stack is up; pinned `lk` CLI + `jq`), so a fresh VM or rebuild restores the trunks from code with no manual steps. It reconciles three objects matched by name: a **catch-all inbound trunk** (`numbers: ["*"]`, Exolve signaling IP in `allowed_addresses`), the **outbound trunk** (`exolve-outbound` → Exolve SIP server, `numbers: ["*"]` — IP-authorized, no `auth_username`/`password`), and an **individual dispatch rule** (one room per call). The trunk JSON lives in [`deploy/livekit/`](../deploy/livekit/); changing an existing object needs the old one deleted first (`lk sip` has no upsert).
+**Provision trunks** — automated + idempotent via [`provision.sh`](../deploy/livekit/) (run by `deploy.sh` after the stack is up; pinned `lk` CLI + `jq`), so a fresh VM or rebuild restores the trunks from code with no manual steps. It reconciles three objects matched by name: a **catch-all inbound trunk** (`numbers: []` — an empty array is LiveKit's catch-all; `["*"]` is a literal string, not a glob, and matches nothing — Exolve signaling IP in `allowed_addresses`), the **outbound trunk** (`exolve-outbound` → Exolve SIP server, `numbers: ["*"]` — IP-authorized, no `auth_username`/`password`), and an **individual dispatch rule** (one room per call). The trunk JSON lives in [`deploy/livekit/`](../deploy/livekit/); changing an existing object needs the old one deleted first (`lk sip` has no upsert).
 
 Outbound presents each tenant's own DID as caller-ID via the per-call `sip_number` — set the outbound trunk's `numbers` to `["*"]` so any owned DID works without per-DID trunk edits. Exolve honors a per-call caller-ID as long as it is a number in your Exolve application, so onboarding a customer number is just: own the DID in Exolve + `POST /phone-numbers/byoc/livekit` — no trunk reconfiguration.
 

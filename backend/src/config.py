@@ -20,17 +20,12 @@ class Config(BaseSettings):
     OPENROUTER_API_KEY: str = Field(default="")
     GOOGLE_API_KEY: str = Field(default="")
 
-    VOXIMPLANT_ACCOUNT_ID: str = Field(default="")
-    VOXIMPLANT_API_KEY_ID: str = Field(default="")
-    VOXIMPLANT_RULE_ID: str = Field(default="")
-    VOXIMPLANT_REGULATION_ADDRESS_ID: str = Field(default="")
-    VOXIMPLANT_WEBHOOK_SECRET: str = Field(default="")
-
     LIVEKIT_WEBHOOK_SECRET: str = Field(default="")
     LIVEKIT_API_URL: str = Field(default="")
     LIVEKIT_API_KEY: str = Field(default="")
     LIVEKIT_API_SECRET: str = Field(default="")
-    LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: str = Field(default="exolve-outbound")  # resolved at dial, survives re-provision
+    LIVEKIT_SIP_STATIC_IP: str = Field(default="")
+    LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: str = Field(default="exolve-outbound")
 
     EXOLVE_API_TOKEN: str = Field(default="")
     EXOLVE_ALLOW_NUMBER_PURCHASE: bool = Field(default=False)
@@ -41,8 +36,8 @@ class Config(BaseSettings):
     DOMAIN: str = Field(default="")
     PUBLIC_BASE_URL: str = Field(default="http://localhost:3000")
 
-    REGION: CountryCodeEnum = Field(default=CountryCodeEnum.RU)
     TIMEZONE: str = Field(default="Europe/Moscow")
+    REGION: CountryCodeEnum = Field(default=CountryCodeEnum.RU)
     DEFAULT_CURRENCY: CurrencyEnum = Field(default=CurrencyEnum.RUB)
     PUBLIC_LEGAL_ENTITY_NAME: str = Field(default="аллоя")
     PUBLIC_LEGAL_ENTITY_NAME_LATIN: str = Field(default="Alloya")

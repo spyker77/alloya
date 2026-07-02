@@ -1109,11 +1109,12 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
     default_assistant = assistants[0] if assistants else None
 
     by_name = {a.name: a for a in assistants}
-    # +79585559611 is the real МТС Exolve DID we own (mobile, carried over LiveKit); the other two are
-    # illustrative demo placeholders so the numbers list shows variety (city + 8-800).
+    # +79011297161 is the real МТС Exolve DID we own (mobile, carried over LiveKit; +79585559611 was
+    # lost to the orphan-sweep incident 2026-07-02). The other two are illustrative demo placeholders
+    # so the numbers list shows variety (city + 8-800).
     specs = [
         (
-            "+79585559611",
+            "+79011297161",
             "Мобильный номер — Exolve",
             TelephonyProviderEnum.LIVEKIT,
             21000,
@@ -1134,6 +1135,7 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
             by_name.get("Алексей из поддержки") or default_assistant,
         ),
     ]
+    real_dids = {"+79011297161"}  # only numbers we actually own at Exolve carry a resource id
     phones = []
     for number, name, provider, fee, assigned in specs:
         phone = PhoneNumber(
@@ -1147,6 +1149,7 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
             capabilities={"voice": True, "sms": False},
             monthly_fee_minor=fee,
             country_code="RU" if number.startswith("+7") else None,  # ISO code, matching _country_code_for
+            sip_provider_resource_id=number.lstrip("+") if number in real_dids else None,
         )
         session.add(phone)
         phones.append(phone)

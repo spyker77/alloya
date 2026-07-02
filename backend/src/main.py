@@ -38,7 +38,7 @@ from src.config import CONFIG
 from src.enums.common import EnvironmentEnum
 from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
-from src.infrastructure.numbers.factory import close_exolve_http_client, close_voximplant_http_client
+from src.infrastructure.numbers.factory import close_exolve_http_client
 from src.infrastructure.redis import close_redis_pool
 from src.infrastructure.sentry import init_sentry
 from src.infrastructure.storage import close_storage, init_storage
@@ -93,7 +93,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await live_manager.stop()
 
     await close_redis_pool()
-    await close_voximplant_http_client()
     await close_exolve_http_client()
     await close_storage()
 

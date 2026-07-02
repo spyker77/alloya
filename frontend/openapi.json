@@ -4786,81 +4786,6 @@
         }
       }
     },
-    "/api/phone-numbers/rental/quote": {
-      "get": {
-        "tags": [
-          "phone-numbers"
-        ],
-        "summary": "Rental Quote",
-        "description": "Точная цена аренды для выбранной категории и региона (ежемесячная плата и стоимость подключения).",
-        "operationId": "rental_quote",
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "country_code",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 2,
-              "maxLength": 2,
-              "title": "Country Code"
-            }
-          },
-          {
-            "name": "category_name",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 64,
-              "title": "Category Name"
-            }
-          },
-          {
-            "name": "region_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 32,
-              "title": "Region Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RentalQuoteResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/phone-numbers/rental/numbers": {
       "get": {
         "tags": [
@@ -5302,7 +5227,7 @@
           "phone-numbers"
         ],
         "summary": "Test Phone Number",
-        "description": "Перепроверяет статус SIP-регистрации для BYOC-номера. Не звонит реально —\nзапрашивает у провайдера текущее состояние. Результат также сохраняется\nв ``last_test_result``, чтобы интерфейс мог показать причину сбоя без\nповторного запроса.",
+        "description": "Проверяет, что SIP-транк BYOC-номера настроен корректно (проверка наличия\nконфигурации, без реального звонка). Результат сохраняется, чтобы интерфейс\nмог показать причину сбоя без повторного запроса.",
         "operationId": "test_phone_number",
         "security": [
           {
@@ -5529,7 +5454,7 @@
           "phone-numbers"
         ],
         "summary": "Delete Phone Number",
-        "description": "Освобождает номер (для BYOC SIP — отключает транк у провайдера) и удаляет локальную запись.\nПриём входящих звонков прекращается немедленно; исторические звонки сохраняются.",
+        "description": "Освобождает номер (для BYOC SIP — отключает транк у провайдера) и убирает его из списка.\nПриём входящих звонков прекращается немедленно; исторические звонки сохраняются.",
         "operationId": "delete_phone_number",
         "security": [
           {
@@ -9041,12 +8966,6 @@
             ],
             "title": "Sip Password",
             "description": "SIP auth password. Stored encrypted at rest."
-          },
-          "sip_register_required": {
-            "type": "boolean",
-            "title": "Sip Register Required",
-            "description": "True for register-style trunks (most carriers); False for static-peer trunks.",
-            "default": true
           },
           "sip_outbound_proxy": {
             "anyOf": [
@@ -13199,7 +13118,7 @@
             "maxLength": 2,
             "minLength": 2,
             "title": "Country Code",
-            "description": "ISO 3166-1 alpha-2 country code (RU/KZ/BY)"
+            "description": "ISO 3166-1 alpha-2 country code (RU)"
           },
           "category_name": {
             "type": "string",
@@ -13451,17 +13370,6 @@
               }
             ]
           },
-          "sip_register_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sip Register Required"
-          },
           "sip_outbound_proxy": {
             "anyOf": [
               {
@@ -13503,7 +13411,6 @@
           "sip_uri",
           "sip_username",
           "sip_transport",
-          "sip_register_required",
           "sip_outbound_proxy",
           "is_active"
         ],
@@ -13521,11 +13428,10 @@
       "PhoneNumberStatusEnum": {
         "type": "string",
         "enum": [
-          "pending",
           "provisioning",
           "active",
           "suspended",
-          "releasing",
+          "pooled",
           "released",
           "failed"
         ],
@@ -13821,24 +13727,6 @@
           "requires_regulation"
         ],
         "title": "RentalCategorySchema"
-      },
-      "RentalQuoteResponse": {
-        "properties": {
-          "monthly_fee_minor": {
-            "type": "integer",
-            "title": "Monthly Fee Minor"
-          },
-          "setup_fee_minor": {
-            "type": "integer",
-            "title": "Setup Fee Minor"
-          }
-        },
-        "type": "object",
-        "required": [
-          "monthly_fee_minor",
-          "setup_fee_minor"
-        ],
-        "title": "RentalQuoteResponse"
       },
       "RentalRegionSchema": {
         "properties": {
@@ -14177,17 +14065,6 @@
               }
             ],
             "title": "Reason"
-          },
-          "latency_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Latency Ms"
           }
         },
         "type": "object",
@@ -14957,7 +14834,6 @@
       "TelephonyProviderEnum": {
         "type": "string",
         "enum": [
-          "voximplant",
           "livekit"
         ],
         "title": "TelephonyProviderEnum"

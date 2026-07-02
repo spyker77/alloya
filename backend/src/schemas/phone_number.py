@@ -43,10 +43,6 @@ class ByocSipCreate(BaseModel):
         max_length=512,
         description="SIP auth password. Stored encrypted at rest.",
     )
-    sip_register_required: bool = Field(
-        True,
-        description="True for register-style trunks (most carriers); False for static-peer trunks.",
-    )
     sip_outbound_proxy: str | None = Field(
         None,
         max_length=255,
@@ -79,7 +75,6 @@ class PhoneNumberUpdate(BaseModel):
 class SipTestResultSchema(BaseModel):
     succeeded: bool
     reason: str | None = None
-    latency_ms: int | None = None
 
 
 class SipPasswordRotate(BaseModel):
@@ -88,7 +83,7 @@ class SipPasswordRotate(BaseModel):
 
 
 class PhoneNumberRentalRequest(BaseModel):
-    country_code: str = Field(..., min_length=2, max_length=2, description="ISO 3166-1 alpha-2 country code (RU/KZ/BY)")
+    country_code: str = Field(..., min_length=2, max_length=2, description="ISO 3166-1 alpha-2 country code (RU)")
     category_name: str = Field(
         ...,
         min_length=1,
@@ -146,11 +141,6 @@ class RentalCatalogResponse(BaseModel):
     categories: list[RentalCategorySchema]
 
 
-class RentalQuoteResponse(BaseModel):
-    monthly_fee_minor: int
-    setup_fee_minor: int
-
-
 class AvailableNumberResponse(BaseModel):
     id: str
     phone_number: str
@@ -184,7 +174,6 @@ class PhoneNumberResponse(BaseModel):
     sip_uri: str | None
     sip_username: str | None
     sip_transport: SipTransportEnum | None
-    sip_register_required: bool | None
     sip_outbound_proxy: str | None
 
     @computed_field

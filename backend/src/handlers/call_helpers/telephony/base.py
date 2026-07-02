@@ -29,7 +29,7 @@ class TelephonyControlClient(Protocol):
 class InboundCallWebhook:
     called: str  # E.164 destination number (our DID being dialed)
     caller: str  # E.164 ANI (originating caller)
-    session_id: str  # Provider-specific carrier session ID (Voximplant call ID, LiveKit room name, …)
+    session_id: str  # Provider-specific carrier session ID (LiveKit room name, …)
 
 
 class TelephonyWebhookAdapter(Protocol):

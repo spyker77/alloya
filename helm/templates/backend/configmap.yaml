@@ -38,4 +38,5 @@ data:
   LIVEKIT_API_URL: {{ .Values.livekit.apiUrl | quote }}
   LIVEKIT_API_KEY: {{ .Values.livekit.apiKeyId | quote }}
   LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: {{ .Values.livekit.sipOutboundTrunkName | quote }}
+  LIVEKIT_SIP_STATIC_IP: {{ .Values.livekit.sipStaticIp | quote }}
   EXOLVE_ALLOW_NUMBER_PURCHASE: {{ .Values.exolve.allowNumberPurchase | quote }}

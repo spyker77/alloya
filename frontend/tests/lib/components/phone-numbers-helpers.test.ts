@@ -18,20 +18,21 @@ import { createMockPhoneNumber as phoneFixture } from '../../setup';
 describe('statusPresentation', () => {
 	it('marks in-flight transitions as animated', () => {
 		expect(statusPresentation('provisioning').animated).toBe(true);
-		expect(statusPresentation('releasing').animated).toBe(true);
 	});
 
 	it('does not animate stable states', () => {
 		expect(statusPresentation('active').animated).toBe(false);
+		expect(statusPresentation('suspended').animated).toBe(false);
 		expect(statusPresentation('failed').animated).toBe(false);
+		expect(statusPresentation('pooled').animated).toBe(false);
 		expect(statusPresentation('released').animated).toBe(false);
-		expect(statusPresentation('pending').animated).toBe(false);
 	});
 
 	it('maps statuses to semantic variants', () => {
 		expect(statusPresentation('active').variant).toBe('success');
 		expect(statusPresentation('suspended').variant).toBe('warning');
 		expect(statusPresentation('failed').variant).toBe('error');
+		expect(statusPresentation('pooled').variant).toBe('outline');
 		expect(statusPresentation('released').variant).toBe('outline');
 	});
 });
@@ -39,11 +40,11 @@ describe('statusPresentation', () => {
 // -- isTransitioning ----------------------------------------------------- //
 
 describe('isTransitioning', () => {
-	it.each(['provisioning', 'releasing'] as const)('treats %s as in-flight', (s) => {
+	it.each(['provisioning'] as const)('treats %s as in-flight', (s) => {
 		expect(isTransitioning(s)).toBe(true);
 	});
 
-	it.each(['pending', 'active', 'released', 'failed'] as const)('treats %s as stable', (s) => {
+	it.each(['active', 'suspended', 'pooled', 'released', 'failed'] as const)('treats %s as stable', (s) => {
 		expect(isTransitioning(s)).toBe(false);
 	});
 });
@@ -61,15 +62,10 @@ describe('canRetest', () => {
 
 	it('blocks re-test while transitions are in flight', () => {
 		expect(canRetest(phoneFixture({ status: 'provisioning' }))).toBe(false);
-		expect(canRetest(phoneFixture({ status: 'releasing' }))).toBe(false);
 	});
 
 	it('blocks re-test for non-BYOC numbers — there is no trunk to test', () => {
 		expect(canRetest(phoneFixture({ source: 'provider_rented' }))).toBe(false);
-	});
-
-	it('blocks re-test for PENDING (initial attach not yet resolved)', () => {
-		expect(canRetest(phoneFixture({ status: 'pending' }))).toBe(false);
 	});
 });
 
@@ -103,7 +99,7 @@ describe('diagnosticReason', () => {
 
 	it('handles success result (no reason expected)', () => {
 		const phone = phoneFixture({
-			last_test_result: { succeeded: true, latency_ms: 42 } as never
+			last_test_result: { succeeded: true } as never
 		});
 		expect(diagnosticReason(phone)).toBeNull();
 	});
@@ -178,8 +174,7 @@ describe('canSubmitByocForm', () => {
 		phoneNumber: '+74951234567',
 		sipUri: 'sip:trunk.mts.ru:5060',
 		username: '',
-		password: '',
-		requireRegister: true
+		password: ''
 	};
 
 	it('accepts the minimum-valid IP-ACL form', () => {
@@ -190,12 +185,12 @@ describe('canSubmitByocForm', () => {
 		expect(canSubmitByocForm({ ...valid, username: 'u', password: 'p' })).toBe(true);
 	});
 
-	it('rejects when only username provided (auth pair must be coherent)', () => {
-		expect(canSubmitByocForm({ ...valid, username: 'u', password: '' })).toBe(false);
+	it('accepts when only username provided (username/password are optional)', () => {
+		expect(canSubmitByocForm({ ...valid, username: 'u', password: '' })).toBe(true);
 	});
 
-	it('rejects when only password provided', () => {
-		expect(canSubmitByocForm({ ...valid, username: '', password: 'p' })).toBe(false);
+	it('accepts when only password provided (username/password are optional)', () => {
+		expect(canSubmitByocForm({ ...valid, username: '', password: 'p' })).toBe(true);
 	});
 
 	it('rejects when phone number is missing', () => {

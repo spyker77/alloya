@@ -1,10 +1,12 @@
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
-from src.enums.telephony import PhoneNumberStatusEnum, PhoneUnavailableReasonEnum
-from src.schemas.phone_number import PhoneNumberUpdate
-from src.services.phone_number import PhoneNumberService
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, PhoneUnavailableReasonEnum
+from src.models.phone_number import PhoneNumber
+from src.schemas.phone_number import PhoneCapabilities, PhoneNumberUpdate
+from src.services.phone_number import PhoneNumberService, is_platform_number
 
 
 async def test_get_phone_number_by_id(db_session, create_phone_number, test_user):
@@ -112,6 +114,37 @@ async def test_update_phone_number_partial(db_session, create_phone_number, test
     assert updated.status == PhoneNumberStatusEnum.ACTIVE
 
 
+async def test_update_phone_number_capabilities_leaves_trunk_column_alone(db_session, create_phone_number, test_user):
+    phone_number_service = PhoneNumberService(db_session)
+    phone = await create_phone_number(
+        phone_number="+14155553003",
+        capabilities={"voice": True, "sms": False},
+        sip_inbound_trunk_id="IT_keep",
+    )
+
+    data = PhoneNumberUpdate(capabilities=PhoneCapabilities(voice=True, sms=True))
+    updated = await phone_number_service.update_phone_number(phone.id, data, test_user.workspace_id)
+
+    assert updated is not None
+    assert updated.capabilities == {"voice": True, "sms": True}
+    assert updated.sip_inbound_trunk_id == "IT_keep"
+
+
+async def test_update_phone_number_null_capabilities_is_a_noop(db_session, create_phone_number, test_user):
+    phone_number_service = PhoneNumberService(db_session)
+    phone = await create_phone_number(
+        phone_number="+14155553004",
+        capabilities={"voice": True, "sms": False},
+    )
+
+    data = PhoneNumberUpdate(friendly_name="Renamed", capabilities=None)
+    updated = await phone_number_service.update_phone_number(phone.id, data, test_user.workspace_id)
+
+    assert updated is not None
+    assert updated.friendly_name == "Renamed"
+    assert updated.capabilities == {"voice": True, "sms": False}
+
+
 async def test_update_phone_number_wrong_workspace(db_session, create_phone_number, create_test_user):
     phone_number_service = PhoneNumberService(db_session)
     user1 = await create_test_user()
@@ -133,9 +166,79 @@ async def test_delete_phone_number(db_session, create_phone_number, test_user):
 
     assert deleted is True
 
-    # Verify deleted.
+    # Rented rows become invisible tombstones: gone from customer reads, kept in the DB.
     result = await phone_number_service.get_phone_number_by_id(phone.id, test_user.workspace_id)
     assert result is None
+    row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == phone.id))).scalar_one()
+    assert row.status == PhoneNumberStatusEnum.RELEASED
+    assert row.released_at is not None
+
+
+async def test_delete_rented_phone_with_provider_handle_goes_to_pool(db_session, create_phone_number, test_user):
+    phone_number_service = PhoneNumberService(db_session)
+    phone = await create_phone_number(
+        phone_number="+74950004003",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        sip_provider_resource_id="74950004003",
+        country_code="RU",
+        friendly_name="Mine",
+    )
+
+    deleted = await phone_number_service.delete_phone_number(phone.id, test_user.workspace_id)
+
+    assert deleted is True
+    row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == phone.id))).scalar_one()
+    assert row.status == PhoneNumberStatusEnum.POOLED  # kept at the provider for reuse
+    assert row.pooled_at is not None
+    assert row.workspace_id is None
+    assert row.friendly_name is None
+    assert row.sip_provider_resource_id == "74950004003"
+
+
+async def test_delete_forwarding_phone_tombstones_without_provider_call(db_session, create_phone_number, test_user):
+    phone_number_service = PhoneNumberService(db_session)  # no rental manager wired — any provider call would blow up
+    phone = await create_phone_number(
+        phone_number="+74950004001",
+        source=PhoneNumberSourceEnum.BYOC_FORWARDING,
+        sip_provider_resource_id="74950004001",
+        country_code="RU",
+        marketed_number="+74951234401",
+    )
+
+    deleted = await phone_number_service.delete_phone_number(phone.id, test_user.workspace_id)
+
+    assert deleted is True
+    row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == phone.id))).scalar_one()
+    assert row.status == PhoneNumberStatusEnum.RELEASED  # tombstone; the DID stays owned at Exolve
+    assert row.released_at is not None
+    assert row.sip_provider_resource_id == "74950004001"
+
+
+async def test_delete_phone_number_refuses_platform_number(db_session, create_phone_number, test_user, monkeypatch):
+    monkeypatch.setattr("src.services.phone_number.CONFIG.PLATFORM_CALLER_ID", "+74950004002")
+    phone_number_service = PhoneNumberService(db_session)
+    phone = await create_phone_number(
+        phone_number="+74950004002",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        sip_provider_resource_id="74950004002",
+        country_code="RU",
+    )
+
+    with pytest.raises(ValueError, match="platform_number_protected"):
+        await phone_number_service.delete_phone_number(phone.id, test_user.workspace_id)
+
+    await db_session.refresh(phone)
+    assert phone.status == PhoneNumberStatusEnum.ACTIVE
+
+
+def test_is_platform_number_normalizes_and_ignores_empty(monkeypatch):
+    monkeypatch.setattr("src.services.phone_number.CONFIG.PLATFORM_CALLER_ID", "+79011297161")
+    assert is_platform_number("+79011297161") is True
+    assert is_platform_number("79011297161") is True
+    assert is_platform_number("+79011297162") is False
+    monkeypatch.setattr("src.services.phone_number.CONFIG.PLATFORM_CALLER_ID", "")
+    assert is_platform_number("+79011297161") is False
+    assert is_platform_number(None) is False
 
 
 async def test_delete_phone_number_wrong_workspace(db_session, create_phone_number, create_test_user):
@@ -196,6 +299,17 @@ async def test_list_phone_numbers_workspace_isolation(db_session, create_phone_n
 
     assert user1_total == 3
     assert user2_total == 2
+
+
+async def test_list_phone_numbers_excludes_released_tombstones(db_session, create_phone_number, test_user):
+    phone_number_service = PhoneNumberService(db_session)
+    await create_phone_number(phone_number="+14155558100")
+    await create_phone_number(phone_number="+14155558101", status=PhoneNumberStatusEnum.RELEASED)
+
+    phones, total = await phone_number_service.list_phone_numbers(test_user.workspace_id)
+
+    assert total == 1
+    assert phones[0].phone_number == "+14155558100"
 
 
 async def test_check_phone_number_exists(db_session, create_phone_number):

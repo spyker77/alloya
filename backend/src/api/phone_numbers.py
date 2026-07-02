@@ -16,7 +16,6 @@ from src.schemas.phone_number import (
     PhoneNumberUpdate,
     RentalCatalogResponse,
     RentalCategorySchema,
-    RentalQuoteResponse,
     RentalRegionSchema,
     SipPasswordRotate,
     SipTestResultSchema,
@@ -98,31 +97,6 @@ async def rental_regions(
         )
         for r in regions
     ]
-
-
-@router.get("/rental/quote")
-async def rental_quote(
-    ws: WorkspaceMember,
-    phone_service: PhoneNumberSvc,
-    country_code: str = Query(..., min_length=2, max_length=2),
-    category_name: str = Query(..., min_length=1, max_length=64),
-    region_id: str = Query(..., min_length=1, max_length=32),
-) -> RentalQuoteResponse:
-    """Точная цена аренды для выбранной категории и региона (ежемесячная плата и стоимость подключения)."""
-    try:
-        quote = await phone_service.quote_rental(country_code.upper(), category_name, region_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
-    except RentalCategoryUnavailableError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="В выбранной категории/регионе нет свободных номеров.",
-        ) from e
-    except UnsupportedCountryError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    except NumberManagementError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
-    return RentalQuoteResponse(monthly_fee_minor=quote.monthly_fee_minor, setup_fee_minor=quote.setup_fee_minor)
 
 
 @router.get("/rental/numbers")
@@ -333,23 +307,16 @@ async def test_phone_number(
     ws: WorkspaceMember,
     phone_service: PhoneNumberSvc,
 ) -> SipTestResultSchema:
-    """
-    Перепроверяет статус SIP-регистрации для BYOC-номера. Не звонит реально —
-    запрашивает у провайдера текущее состояние. Результат также сохраняется
-    в ``last_test_result``, чтобы интерфейс мог показать причину сбоя без
-    повторного запроса.
-    """
+    """Проверяет, что SIP-транк BYOC-номера настроен корректно (проверка наличия
+    конфигурации, без реального звонка). Результат сохраняется, чтобы интерфейс
+    мог показать причину сбоя без повторного запроса."""
     result = await phone_service.test_byoc_sip(phone_number_id, ws.workspace_id)
     if result is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Номер телефона не найден или не относится к BYOC SIP",
         )
-    return SipTestResultSchema(
-        succeeded=result.succeeded,
-        reason=result.reason,
-        latency_ms=result.latency_ms,
-    )
+    return SipTestResultSchema(succeeded=result.succeeded, reason=result.reason)
 
 
 @router.get("")
@@ -401,14 +368,18 @@ async def delete_phone_number(
     ws: WorkspaceAdmin,
     phone_service: PhoneNumberSvc,
 ) -> None:
-    """Освобождает номер (для BYOC SIP — отключает транк у провайдера) и удаляет локальную запись.
+    """Освобождает номер (для BYOC SIP — отключает транк у провайдера) и убирает его из списка.
     Приём входящих звонков прекращается немедленно; исторические звонки сохраняются."""
     try:
         deleted = await phone_service.delete_phone_number(phone_number_id, ws.workspace_id)
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Номер ещё подключается — подождите минуту и попробуйте снова",
-        ) from None
+    except ValueError as e:
+        detail = (
+            "Этот номер зарезервирован платформой и не может быть удалён"
+            if str(e) == "platform_number_protected"
+            else "Номер ещё подключается — подождите минуту и попробуйте снова"
+        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from None
+    except NumberManagementError as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Номер телефона не найден")

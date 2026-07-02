@@ -7,7 +7,7 @@ import orjson
 from fastapi import WebSocket
 from redis.asyncio import Redis
 from redis.asyncio.client import PubSub
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.config import CONFIG
 from src.enums.telephony import CallStatusEnum, EndCallReasonEnum, PhoneNumberStatusEnum
@@ -53,15 +53,25 @@ async def hangup_demo_call(call_id: UUID) -> None:
                 call.status = CallStatusEnum.CANCELLED
                 await db.commit()
                 logger.info(f"Demo call {call_id} cancelled (viewer disconnected)")
+                return
 
-            elif call.status == CallStatusEnum.PROCESSING and call.call_sid:
-                await terminate_call_leg(db, call)
+            if call.status != CallStatusEnum.PROCESSING or not call.call_sid:
+                return
 
-                call.status = CallStatusEnum.COMPLETED
-                call.ended_at = utcnow()
-                call.end_call_reason = EndCallReasonEnum.USER_HANGUP
-                await db.commit()
-                logger.info(f"Demo call {call_id} hung up (viewer disconnected)")
+        await terminate_call_leg(call)
+
+        async with db_context() as db:
+            await db.execute(
+                update(Call)
+                .where(Call.id == call_id)
+                .values(
+                    status=CallStatusEnum.COMPLETED,
+                    ended_at=utcnow(),
+                    end_call_reason=EndCallReasonEnum.USER_HANGUP,
+                )
+            )
+            await db.commit()
+            logger.info(f"Demo call {call_id} hung up (viewer disconnected)")
 
     except Exception as e:
         logger.warning(f"Error hanging up demo call {call_id}: {e}")

@@ -193,7 +193,8 @@ minio:
 livekit:
   enabled: false
   apiKeyId: alloya # LiveKit API key id (non-secret); signing secret is secrets.livekitApiSecret
-  sipOutboundTrunkName: "exolve-outbound" # backend resolves the outbound trunk by this name at dial (survives re-provision)
+  sipOutboundTrunkName: "exolve-outbound" # backend resolves the outbound trunk by this name at dial
+  sipStaticIp: "78.40.219.7" # livekit-sip public IP; Exolve forwards each rented DID's inbound here
   apiUrl:
     "" # ws/http URL the dispatcher uses to reach livekit-server; empty -> in-cluster service.
     # REQUIRED when server.inCluster=false — point at the external server (e.g. ws://<vm-vpc-ip>:7880).
@@ -249,11 +250,6 @@ secrets:
   yandexApiKey: ""
   yandexFolderId: ""
 
-  voximplantRegulationAddressId: ""
-  voximplantWebhookSecret: ""
-  voximplantAccountId: ""
-  voximplantApiKeyId: ""
-  voximplantRuleId: ""
   livekitApiSecret: ""
   livekitWebhookSecret: ""
   exolveApiToken: ""

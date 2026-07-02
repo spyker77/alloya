@@ -4,14 +4,17 @@ import pytest
 
 from src.infrastructure.numbers.exolve_rental_manager import ExolveRentalManager
 from src.services.numbers import (
-    AttachedRental,
     NumberManagementError,
     RentalAttachSpec,
     RentalCategoryUnavailableError,
 )
 
 _PURCHASE_FLAG = "src.infrastructure.numbers.exolve_rental_manager.CONFIG.EXOLVE_ALLOW_NUMBER_PURCHASE"
-_OWNED = AttachedRental(provider_resource_id="79991234567", e164_number="+79991234567", monthly_fee_minor=0)
+_STATIC_IP_CFG = "src.infrastructure.numbers.exolve_rental_manager.CONFIG.LIVEKIT_SIP_STATIC_IP"
+
+
+def _delete_awaits(api: MagicMock) -> list:
+    return [c for c in api.post_idempotent.await_args_list if c.args[0] == "v1/Delete"]
 
 
 def _api(**responses) -> MagicMock:
@@ -93,11 +96,13 @@ async def test_attach_is_gated_off_by_default(monkeypatch):
 
 async def test_attach_buys_when_enabled(monkeypatch):
     monkeypatch.setattr(_PURCHASE_FLAG, True)
+    monkeypatch.setattr(_STATIC_IP_CFG, "203.0.113.9")
     api = _api(
         **{
             "v1/GetFree": {"numbers": [{"number_code": "79300655934", "subscription_fee": 150, "install_fee": 590}]},
             "v1/Lock": {"Id": 1001884},
             "v1/Buy": {},
+            "v1/SetCallForwarding": {},
         }
     )
     attached = await _manager(api).attach(_SPEC)
@@ -117,6 +122,7 @@ async def test_attach_unavailable_when_no_free_numbers(monkeypatch):
 
 async def test_attach_buys_the_chosen_number(monkeypatch):
     monkeypatch.setattr(_PURCHASE_FLAG, True)
+    monkeypatch.setattr(_STATIC_IP_CFG, "203.0.113.9")
     api = _api(
         **{
             "v1/GetFree": {
@@ -127,6 +133,7 @@ async def test_attach_buys_the_chosen_number(monkeypatch):
             },
             "v1/Lock": {"Id": 1001884},
             "v1/Buy": {},
+            "v1/SetCallForwarding": {},
         }
     )
     spec = RentalAttachSpec(country_code="RU", category_name="1104:10000", region_id="10230", number_code="79300655999")
@@ -181,31 +188,67 @@ async def test_attach_buy_error_survives_unlock_failure(monkeypatch):
         await _manager(api).attach(_SPEC)
 
 
+async def test_attach_forwards_the_bought_did_to_livekit_sip(monkeypatch):
+    monkeypatch.setattr(_PURCHASE_FLAG, True)
+    monkeypatch.setattr(_STATIC_IP_CFG, "203.0.113.9")
+    api = _api(
+        **{
+            "v1/GetFree": {"numbers": [{"number_code": "79300655934", "subscription_fee": 150}]},
+            "v1/Lock": {"Id": 1001884},
+            "v1/Buy": {},
+            "v1/SetCallForwarding": {},
+        }
+    )
+    await _manager(api).attach(_SPEC)
+    # Every bought DID is auto-routed to livekit-sip — without this it's inbound-dead (SIP 603).
+    api.post_idempotent.assert_any_await(
+        "v1/SetCallForwarding",
+        {
+            "number_code": 79300655934,
+            "call_forwarding_type": 4,
+            "call_forwarding_static": {"static_ip": "203.0.113.9", "port": 5060, "timeout": 60, "did": 79300655934},
+        },
+    )
+
+
+async def test_attach_raises_without_delete_when_forwarding_fails(monkeypatch):
+    monkeypatch.setattr(_PURCHASE_FLAG, True)
+    monkeypatch.setattr(_STATIC_IP_CFG, "203.0.113.9")  # forwarding must be attempted for the failure path
+    api = MagicMock()
+    api.post_non_idempotent = AsyncMock(side_effect=lambda path, body: {"Id": 1001884} if path == "v1/Lock" else {})
+
+    async def _idem(path, body):
+        if path == "v1/GetFree":
+            return {"numbers": [{"number_code": "79300655934", "subscription_fee": 150}]}
+        if path == "v1/SetCallForwarding":
+            raise NumberManagementError("Exolve v1/SetCallForwarding client error: HTTP 400", status_code=400)
+        raise AssertionError(f"unexpected idempotent call: {path}")
+
+    api.post_idempotent = AsyncMock(side_effect=_idem)
+
+    with pytest.raises(NumberManagementError, match="SetCallForwarding"):
+        await _manager(api).attach(_SPEC)
+    # The bought-but-unrouted number stays owned at Exolve — the monthly manual report reconciles it.
+    assert _delete_awaits(api) == []
+
+
+async def test_attach_raises_without_delete_when_target_ip_unset(monkeypatch):
+    monkeypatch.setattr(_PURCHASE_FLAG, True)
+    monkeypatch.setattr(_STATIC_IP_CFG, "")  # misconfig: no SIP route target
+    api = _api(
+        **{
+            "v1/GetFree": {"numbers": [{"number_code": "79300655934", "subscription_fee": 150}]},
+            "v1/Lock": {"Id": 1001884},
+            "v1/Buy": {},
+        }
+    )
+    with pytest.raises(NumberManagementError, match="LIVEKIT_SIP_STATIC_IP"):
+        await _manager(api).attach(_SPEC)
+    assert _delete_awaits(api) == []  # bought number kept; nothing may ever call v1/Delete
+
+
 async def test_list_owned_maps_numbers():
     api = _api(**{"customer/v1/GetList": {"numbers": [{"number_name": "79991234567", "subscription_fee": "150"}]}})
     owned = await _manager(api).list_owned()
     assert owned[0].e164_number == "+79991234567"
     assert owned[0].monthly_fee_minor == 15000  # "150" RUB string -> kopecks
-
-
-async def test_deactivate_releases():
-    api = _api(**{"v1/Delete": {}})
-    await _manager(api).deactivate(_OWNED)
-    api.post_idempotent.assert_awaited()
-
-
-async def test_deactivate_swallows_404_regardless_of_body():
-    api = MagicMock()
-    api.post_idempotent = AsyncMock(
-        side_effect=NumberManagementError("Exolve v1/Delete client error: HTTP 404 номер не найден", status_code=404)
-    )
-    await _manager(api).deactivate(_OWNED)  # must NOT raise
-
-
-async def test_deactivate_reraises_transient_5xx():
-    api = MagicMock()
-    api.post_idempotent = AsyncMock(
-        side_effect=NumberManagementError("Exolve v1/Delete server error: HTTP 503", status_code=503)
-    )
-    with pytest.raises(NumberManagementError):
-        await _manager(api).deactivate(_OWNED)

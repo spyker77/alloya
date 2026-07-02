@@ -35,7 +35,6 @@
 | **Timeweb** (RU) | Инфраструктурный хостинг (Managed Kubernetes), Container Registry, управляемые PostgreSQL/Redis и объектное хранилище S3 (`s3.twcstorage.ru`) | Все данные в покое | TODO |
 | **Yandex AI Studio** (RU) | Голосовой AI (Realtime), транскрибация, анализ, поиск по базе знаний (Vector Store + file_search) | Аудио, транскрипты, резюме, документы базы знаний | TODO |
 | **МТС Exolve / АО «МТТ»** (RU) | Телефонная инфраструктура — номера РФ | Номера телефонов, аудио | TODO |
-| **Voximplant / ООО «Фастком»** (KZ/BY) | Телефонная инфраструктура — номера KZ/BY + call manager | Номера телефонов, аудио | TODO |
 | **CloudPayments** (RU) | Эквайринг карточных платежей | Маскированный PAN, BIN, контактные данные плательщика | TODO |
 | **bePaid** (Беларусь) | Эквайринг карточных платежей | Маскированный PAN, BIN, контактные данные плательщика | TODO |
 | **Точка** (АО «Точка») (RU) | Безналичные счета и СБП B2B (выставление и приём платежей юрлиц) — основной канал | Реквизиты юрлица (ИНН, ОГРН/ОГРНИП, р/с) | TODO |
@@ -46,14 +45,13 @@
 
 **Трансграничная передача (ст. 12 152-ФЗ):** Трансграничная передача персональных
 данных осуществляется в **Республику Беларусь** (bePaid — эквайринг карт).
-<!-- TODO (legal review): cross-border transfer to BY under 152-ФЗ requires consent + Roskomnadzor notification; confirm whether KZ/BY telephony via Voximplant (ООО «Фастком») adds a cross-border transfer — confirm wording with counsel -->
+<!-- TODO (legal review): cross-border transfer to BY under 152-ФЗ (bePaid card acquiring) requires consent + Roskomnadzor notification — confirm wording with counsel -->
 Передача ПДн в страны, не обеспечивающие адекватную защиту, допускается только при
 наличии письменного согласия субъекта или иных оснований, предусмотренных ст. 12 ч. 4 152-ФЗ.
 
 - [ ] Поручение Timeweb подписано
 - [ ] Поручение Yandex AI Studio подписано
 - [ ] Поручение МТС Exolve (АО «МТТ») подписано
-- [ ] Поручение Voximplant (ООО «Фастком») подписано
 - [ ] Поручение CloudPayments подписано
 - [ ] Поручение bePaid подписано
 - [ ] Поручения Точка / Т-Банк подписаны

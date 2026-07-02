@@ -1,6 +1,6 @@
 # Alloya
 
-AI-powered voice assistant platform on **self-hosted LiveKit + Exolve telephony** (Exolve DIDs for RU; Voximplant for KZ/BY rentals + the call manager) and the **Yandex AI Studio Realtime API**.
+AI-powered voice assistant platform on **self-hosted LiveKit + Exolve telephony** (Exolve DIDs for RU) and the **Yandex AI Studio Realtime API**.
 
 ## Features
 
@@ -108,7 +108,7 @@ make all        # Lint + test everything CI runs
 - **Frontend:** SvelteKit 2 + Svelte 5 (runes) + TypeScript + Tailwind CSS v4
 - **UI:** bits-ui v2, lucide-svelte, svelte-sonner
 - **AI Analysis:** Yandex AI Studio + PydanticAI agents for sentiment, mood curve, and outcome classification
-- **Voice:** self-hosted LiveKit + Exolve (Voximplant for KZ/BY) + Yandex AI Studio Realtime API
+- **Voice:** self-hosted LiveKit + Exolve + Yandex AI Studio Realtime API
 - **Storage:** managed S3-compatible object storage for recordings + uploaded knowledge files (MinIO locally)
 - **Knowledge:** Yandex AI Studio Vector Store + native file_search tool
 - **Agent integration:** MCP server (Model Context Protocol) via the `mcp` SDK / FastMCP, mounted at `/mcp`
@@ -147,7 +147,7 @@ All routes are under `/api/*`. Full docs at `http://localhost/docs`.
 - Compliance: `/api/compliance/{export,erase}` (152-ФЗ data-subject requests)
 - Integrations: `/api/integrations` (Integration Hub connections)
 - Live: `WS /api/live/ws`
-- Webhooks: `/api/webhook/*` (LiveKit / Exolve / Voximplant call events, payment provider, notification channel callbacks)
+- Webhooks: `/api/webhook/*` (LiveKit / Exolve call events, payment provider, notification channel callbacks)
 
 The **MCP server** (Model Context Protocol, for external AI agents) is mounted separately at `/mcp` — not under `/api`. Agents authenticate with a workspace API key as a Bearer token (`Authorization: Bearer …`) and call self-documenting tools (`make_call`, `list_calls`, `get_call` — with optional transcript/recording — and `list_assistants`); the public setup page is at `/mcp` (frontend). See `src/mcp_server.py`.
 
@@ -172,7 +172,7 @@ directions are supported.
 | ----------------- | ------------------ | ------------------------------- | ------- | -------- | ---------- |
 | `byoc_sip`        | Customer's carrier | SIP trunk creds                 | ✅      | ✅       | No         |
 | `byoc_forwarding` | Customer's carrier | Existing number + carrier `*21` | ✅      | ❌       | Yes        |
-| `provider_rented` | Customer (via us)  | Carrier DID — Exolve (RU) / Voximplant (KZ·BY) | ✅      | ✅       | Yes        |
+| `provider_rented` | Customer (via us)  | Carrier DID — Exolve (RU)       | ✅      | ✅       | Yes        |
 
 Picking: PBX/SIP-capable → BYOC SIP. Just a regular carrier number, want AI
 receptionist → BYOC FWD. No telephony at all → Rental.
@@ -182,13 +182,12 @@ receptionist → BYOC FWD. No telephony at all → Rental.
 billable rentals whose monthly debit failed; held 30 days at the provider
 before we release.
 
-**Carrier model — Exolve (RU) + Voximplant (KZ/BY + forwarding).** RU rented
-DIDs are provisioned via the Exolve Numbering API and carried over our self-
-hosted LiveKit edge. KZ/BY rentals and the `+7` forwarding receivers still sit
-on our single Voximplant master account (`Fastcom LLC` is the licensed RU
-operator under 126-ФЗ). Either way the customer never sees the carrier; KYC for
-the Voximplant master account is done once by us, and the resulting
-`regulation_address_id` is reused for every Voximplant number we attach.
+**Carrier model — Exolve (RU).** RU rented DIDs are provisioned via the Exolve
+Numbering API and carried over our self-hosted LiveKit edge; each rented DID's
+inbound is pointed at livekit-sip via Exolve `SetCallForwarding` at attach time.
+BYOC-SIP trunks are recorded against the LiveKit edge (SIP trunks are configured
+on the media VM), so the customer never sees a cloud provider. Exolve
+(АО «МТТ») is the licensed RU operator under 126-ФЗ.
 Trade-off: we own AUP / anti-spam responsibility for our numbers. Posture is
 "SaaS on a licensed operator", same as Smartcalls and similar RU voice-AI
 SaaS. The child-accounts pattern (each customer has their own VI sub-account,
@@ -243,10 +242,13 @@ receiver fee on top).
   hook expands once, not at each call site
 
 **Cancellation is a saga.** Subscription `status = CANCELLED` is durable
-before any provider call runs. A taskiq task (`release_workspace_phones_task`)
-deactivates the carrier's numbers on the customer's behalf with retry-on-error +
-exponential backoff. Each step is idempotent (the provider's deactivate returns
-"already released" as success), so retries are safe. No periodic
+first. A taskiq task (`release_workspace_phones_task`) then frees the
+customer's numbers with retry-on-error + exponential backoff: rented DIDs go
+back to the reuse pool and forwarding receivers become RELEASED tombstones —
+pure DB status flips, no carrier API calls. Numbers are never deleted at the
+carrier; the platform absorbs the small rolling fee and the manual monthly
+report (`backend/tests/manual/check_exolve_numbering.py`) reconciles truly
+stale inventory. Each step is idempotent, so retries are safe. No periodic
 reconciliation cron is needed for the happy path — the queue with at-least-
 once semantics is the durability layer.
 
@@ -269,8 +271,8 @@ billable rented numbers (PROVIDER_RENTED + BYOC_FORWARDING); BYOC SIP is
 untouched (customer's own carrier owns those).
 
 **Pass-through pricing**: rentals and forwarding receivers are charged at
-the carrier's wholesale rate (Exolve for RU rentals, Voximplant for KZ/BY +
-forwarding), **no markup**. The platform fee is what we make money on; the
+the carrier's wholesale rate (Exolve for RU rentals), **no markup**. The
+platform fee is what we make money on; the
 number is a pass-through enabler.
 
 **B2B payment rails — three of them, automated end-to-end:**
@@ -318,7 +320,7 @@ short-circuiting a legitimate fallback re-issue. See
   (caller-ID rewrite to a customer-owned number we don't subscribe to).
   Receptionist-only is intentional v1 scope
 - **No reseller / child-account path** for enterprise customers who want
-  their own Voximplant subscriber relationship. The Protocol pattern in
+  their own carrier subscriber relationship. The Protocol pattern in
   `services/numbers.py` would absorb it without architectural changes
 
 ### Region cells — single codebase, per-region deployment
@@ -415,18 +417,18 @@ eventual consistency, with no offsetting benefit at this team size:
 - Single deployment, single team — no independent release cadence to gain
 - Both domains are IO-bound on the same Postgres — no per-workload scaling win
 - The k8s autoscaler already replicates the monolith horizontally
-- The Protocol seams (`TelephonyNumberManager`, `RentablePhoneNumberManager`,
-  `VoximplantApi`) already give us swappable implementations and clean
+- The Protocol seams (`RentablePhoneNumberManager`, `TelephonyProvider`,
+  `ExolveApi`) already give us swappable implementations and clean
   domain boundaries without cross-network coupling
 
 The saga-and-reconcile pattern we DO use (`reconcile_*_task` crons) is
-reserved for boundaries we don't own — Voximplant, taskiq broker delivery,
+reserved for boundaries we don't own — Exolve, taskiq broker delivery,
 payment provider webhooks. Inside the system, atomic DB transactions stay
 atomic.
 
 When to revisit: a bounded context with truly disjoint data and a real
 independent-deploy or independent-scale need. Most likely candidate is the
-live call orchestration layer (Voximplant scenario + Yandex AI Studio
+live call orchestration layer (LiveKit media bridge + Yandex AI Studio
 Realtime WS loop) — stateful, scales differently, fails independently. Phone management
 and billing stay together regardless.
 

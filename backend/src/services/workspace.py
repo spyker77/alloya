@@ -22,6 +22,7 @@ from src.services.compliance import (
     collect_workspace_vector_store_ids,
     purge_workspace_external_data,
 )
+from src.services.phone_number import PhoneNumberService
 from src.utils.legal_forms import LEGAL_FORM_COUNTRY, derive_tax_id_kind
 from src.utils.time_utils import utcnow
 
@@ -79,6 +80,8 @@ class WorkspaceService:
         workspace = await self.get_workspace_by_id(workspace_id)
         if not workspace:
             return False
+
+        await PhoneNumberService(self.db).release_workspace_rented_phones(workspace_id)
 
         external_keys = await collect_workspace_storage_keys(self.db, workspace_id)
         vector_store_ids = await collect_workspace_vector_store_ids(self.db, workspace_id)

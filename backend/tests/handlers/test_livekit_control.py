@@ -71,7 +71,7 @@ def _via_transfer(client: LiveKitControlClient, room: str, to: str):
 
 
 def _via_dial_outbound(client: LiveKitControlClient, room: str, to: str):
-    return client.dial_outbound(room, to, "+74950001100")
+    return client.dial_outbound(room, to, "+74950001100", trunk_id=None)
 
 
 _DIAL_METHODS = [pytest.param(_via_transfer, id="transfer"), pytest.param(_via_dial_outbound, id="dial_outbound")]
@@ -99,7 +99,7 @@ async def test_dial_outbound_dials_callee_into_room(monkeypatch):
     client = LiveKitControlClient()
     monkeypatch.setattr(client, "_api", lambda: lk)
 
-    assert await client.dial_outbound("call-id-room", "+74951234567", "+74950001100") is True
+    assert await client.dial_outbound("call-id-room", "+74951234567", "+74950001100", trunk_id=None) is True
     req = lk.sip.create_sip_participant.await_args.args[0]
     assert req.sip_trunk_id == "ST_outbound"
     assert req.sip_call_to == "+74951234567"
@@ -141,13 +141,13 @@ async def test_dial_returns_false_on_error(monkeypatch, dial):
 async def test_initiate_livekit_call_returns_room_named_by_call_id(monkeypatch):
     job_id = uuid4()
     monkeypatch.setattr(LiveKitControlClient, "dial_outbound", AsyncMock(return_value=True))
-    assert await _initiate_livekit_call(job_id, "+74951234567", "+74950000000") == str(job_id)
+    assert await _initiate_livekit_call(job_id, "+74951234567", "+74950000000", None) == str(job_id)
 
 
 async def test_initiate_livekit_call_raises_when_origination_fails(monkeypatch):
     monkeypatch.setattr(LiveKitControlClient, "dial_outbound", AsyncMock(return_value=False))
     with pytest.raises(RuntimeError):
-        await _initiate_livekit_call(uuid4(), "+74951234567", "+74950000000")
+        await _initiate_livekit_call(uuid4(), "+74951234567", "+74950000000", None)
 
 
 @pytest.mark.parametrize("method", ["terminate_call", "transfer_call", "dial_outbound"])
@@ -164,7 +164,7 @@ async def test_dial_outbound_resolves_trunk_by_name(monkeypatch):
     client = LiveKitControlClient()
     monkeypatch.setattr(client, "_api", lambda: lk)
 
-    assert await client.dial_outbound("room-1", "+74951234567", "+74950001100") is True
+    assert await client.dial_outbound("room-1", "+74951234567", "+74950001100", trunk_id=None) is True
     assert lk.sip.create_sip_participant.await_args.args[0].sip_trunk_id == "ST_resolved"
 
 
@@ -175,8 +175,8 @@ async def test_dial_outbound_resolves_per_dial(monkeypatch):
     client = LiveKitControlClient()
     monkeypatch.setattr(client, "_api", lambda: lk)
 
-    await client.dial_outbound("room-1", "+74951234567", "+74950001100")
-    await client.dial_outbound("room-2", "+74951234567", "+74950001100")
+    await client.dial_outbound("room-1", "+74951234567", "+74950001100", trunk_id=None)
+    await client.dial_outbound("room-2", "+74951234567", "+74950001100", trunk_id=None)
     assert lk.sip.list_sip_outbound_trunk.await_count == 2  # resolved by name each dial — no cache to go stale
 
 
@@ -187,5 +187,28 @@ async def test_dial_outbound_no_trunk_matching_name(monkeypatch):
     client = LiveKitControlClient()
     monkeypatch.setattr(client, "_api", lambda: lk)
 
-    assert await client.dial_outbound("room-1", "+74951234567", "+74950001100") is False
+    assert await client.dial_outbound("room-1", "+74951234567", "+74950001100", trunk_id=None) is False
     lk.sip.create_sip_participant.assert_not_awaited()
+
+
+async def test_dial_outbound_with_explicit_trunk_skips_resolution(monkeypatch):
+    lk = _fake_lk()
+    client = LiveKitControlClient()
+    monkeypatch.setattr(client, "_api", lambda: lk)
+
+    assert await client.dial_outbound("room-9", "+74951234567", "+74950001100", trunk_id="OT_byoc") is True
+    lk.sip.list_sip_outbound_trunk.assert_not_called()
+    req = lk.sip.create_sip_participant.await_args.args[0]
+    assert req.sip_trunk_id == "OT_byoc"
+    assert req.sip_number == "+74950001100"
+
+
+async def test_transfer_always_uses_shared_trunk(monkeypatch):
+    lk = _fake_lk()
+    _resolvable(monkeypatch, lk)
+    client = LiveKitControlClient()
+    monkeypatch.setattr(client, "_api", lambda: lk)
+
+    assert await client.transfer_call("room-10", "+74951234567") is True
+    lk.sip.list_sip_outbound_trunk.assert_awaited_once()  # resolved by name, never per-phone
+    assert lk.sip.create_sip_participant.await_args.args[0].sip_trunk_id == "ST_outbound"

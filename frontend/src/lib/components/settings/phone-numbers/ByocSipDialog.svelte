@@ -17,7 +17,6 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { SwitchRow } from '$lib/components/ui/switch-row';
 	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
 	import { Cable, ShieldCheck } from 'lucide-svelte';
 	import { canSubmitByocForm, validateE164, validateSipUri } from './helpers';
@@ -39,7 +38,6 @@
 	let sipTransport = $state<SipTransportEnum>('udp');
 	let sipUsername = $state('');
 	let sipPassword = $state('');
-	let registerRequired = $state(true);
 	let outboundProxy = $state('');
 	let showAdvanced = $state(false);
 
@@ -66,8 +64,7 @@
 			phoneNumber,
 			sipUri,
 			username: sipUsername,
-			password: sipPassword,
-			requireRegister: registerRequired
+			password: sipPassword
 		})
 	);
 
@@ -79,7 +76,6 @@
 		sipTransport = 'udp';
 		sipUsername = '';
 		sipPassword = '';
-		registerRequired = true;
 		outboundProxy = '';
 		showAdvanced = false;
 		touched = { phoneNumber: false, sipUri: false };
@@ -106,7 +102,6 @@
 				sip_transport: sipTransport,
 				sip_username: sipUsername.trim() || undefined,
 				sip_password: sipPassword || undefined,
-				sip_register_required: registerRequired,
 				sip_outbound_proxy: outboundProxy.trim() || undefined,
 				friendly_name: friendlyName.trim() || undefined,
 				assistant_id: assistantId || undefined,
@@ -271,14 +266,6 @@
 					disabled={isSubmitting}
 				/>
 			</div>
-
-			<SwitchRow
-				bind:checked={registerRequired}
-				disabled={isSubmitting}
-				title={m.settings_phonebyoc_registerrequired()}
-				description={m.settings_phonebyoc_registerrequiredhint()}
-				variant="compact"
-			/>
 		</div>
 
 		<!-- Advanced (collapsed by default) -->

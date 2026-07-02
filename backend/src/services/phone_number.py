@@ -1,13 +1,15 @@
 import logging
 from dataclasses import asdict
 from datetime import timedelta
+from typing import NoReturn
 from uuid import UUID, uuid4
 
 import orjson
 from fastapi import Depends
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
@@ -17,8 +19,9 @@ from src.enums.telephony import (
     PhoneUnavailableReasonEnum,
     TelephonyProviderEnum,
 )
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager, parse_sip_address
 from src.infrastructure.db import get_db
-from src.infrastructure.numbers.factory import get_number_manager, get_rental_manager, rental_provider_for
+from src.infrastructure.numbers.factory import get_rental_manager, rental_cost_source_for
 from src.infrastructure.redis import redis_context
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.billing import Subscription
@@ -31,11 +34,10 @@ from src.schemas.phone_number import (
     PhoneNumberRentalRequest,
     PhoneNumberUpdate,
 )
-from src.services.billing import can_workspace_rent_phones
+from src.services.billing import can_workspace_claim_pooled_phones, can_workspace_rent_phones
 from src.services.live import publish_phone_status_changed
 from src.services.numbers import (
     AttachedRental,
-    AttachedSipTrunk,
     AvailableNumber,
     InsufficientBalanceError,
     NumberManagementError,
@@ -45,11 +47,7 @@ from src.services.numbers import (
     RentalCategory,
     RentalQuote,
     RentalRegion,
-    SipAuthenticationError,
-    SipReachabilityError,
     SipTestResult,
-    SipTrunkSpec,
-    TelephonyNumberManager,
     UnsupportedCountryError,
 )
 from src.utils.db_utils import paginate
@@ -57,21 +55,29 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
+# Quarantine window before a pooled number can be reclaimed by a new owner.
+PHONE_POOL_MIN_AGE_DAYS = 7
+
+
+def is_platform_number(phone_number: str | None) -> bool:
+    platform = CONFIG.PLATFORM_CALLER_ID.lstrip("+")
+    return bool(platform) and str(phone_number or "").lstrip("+") == platform
+
 
 class PhoneNumberService:
     def __init__(
         self,
         db: AsyncSession,
-        number_manager_factory: type | None = None,
         rental_manager_factory: type | None = None,
         crypto: IntegrationCrypto | None = None,
+        sip_trunk_manager: LiveKitSipTrunkManager | None = None,
     ):
         self.db = db
-        # Tests can inject stubs via the factory hooks; production resolves
+        # Tests can inject stubs via the factory hook; production resolves
         # real implementations from ``infrastructure.numbers.factory``.
-        self._number_manager_factory = number_manager_factory or get_number_manager
         self._rental_manager_factory = rental_manager_factory or get_rental_manager
         self._crypto = crypto
+        self._sip_trunk_manager = sip_trunk_manager or LiveKitSipTrunkManager()
 
     @property
     def crypto(self) -> IntegrationCrypto:
@@ -84,6 +90,7 @@ class PhoneNumberService:
             select(PhoneNumber).where(
                 PhoneNumber.id == phone_number_id,
                 PhoneNumber.workspace_id == workspace_id,
+                PhoneNumber.status != PhoneNumberStatusEnum.RELEASED,  # tombstones are invisible to customers
             )
         )
         return result.scalar_one_or_none()
@@ -108,7 +115,12 @@ class PhoneNumberService:
         page_size: int = 10,
     ) -> tuple[list[PhoneNumber], int]:
         query = (
-            select(PhoneNumber).where(PhoneNumber.workspace_id == workspace_id).order_by(PhoneNumber.created_at.desc())
+            select(PhoneNumber)
+            .where(
+                PhoneNumber.workspace_id == workspace_id,
+                PhoneNumber.status != PhoneNumberStatusEnum.RELEASED,
+            )
+            .order_by(PhoneNumber.created_at.desc())
         )
         return await paginate(self.db, query, page=page, page_size=page_size)
 
@@ -123,6 +135,8 @@ class PhoneNumberService:
             return None
 
         update_data = data.model_dump(exclude_unset=True)
+        if update_data.get("capabilities") is None:
+            update_data.pop("capabilities", None)  # explicit null must not wipe the stored JSON
         for key, value in update_data.items():
             setattr(phone, key, value)
 
@@ -161,62 +175,112 @@ class PhoneNumberService:
             workspace_id=workspace_id,
             assistant_id=data.assistant_id,
             friendly_name=data.friendly_name,
-            provider=TelephonyProviderEnum.VOXIMPLANT,
+            provider=TelephonyProviderEnum.LIVEKIT,
             capabilities=data.capabilities.model_dump(),
             source=PhoneNumberSourceEnum.BYOC_SIP,
-            status=PhoneNumberStatusEnum.PENDING,
+            status=PhoneNumberStatusEnum.PROVISIONING,
             country_code=country_code,
             sip_uri=data.sip_uri,
             sip_username=data.sip_username,
             sip_password_ciphertext=ciphertext,
             sip_password_version=version,
             sip_transport=data.sip_transport,
-            sip_register_required=data.sip_register_required,
             sip_outbound_proxy=data.sip_outbound_proxy,
         )
         self.db.add(phone)
         await self.db.commit()
         await self.db.refresh(phone)
-
-        phone.status = PhoneNumberStatusEnum.PROVISIONING
-        await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone.id, phone.status)
+        logger.info(f"BYOC SIP provisioning: phone={phone.id}")
 
-        try:
-            manager = self._resolve_manager(phone.phone_number)
-            attached = await manager.attach_byoc_sip(_spec_from_request(data))
-        except UnsupportedCountryError as e:
-            await self._mark_failed(phone, reason=f"Unsupported country: {e}")
-            return phone
-        except (SipAuthenticationError, SipReachabilityError, NumberManagementError) as e:
-            await self._mark_failed(phone, reason=str(e))
-            return phone
-
-        phone.sip_provider_resource_id = attached.provider_resource_id
-        phone.status = PhoneNumberStatusEnum.ACTIVE
-        await self.db.commit()
-        await publish_phone_status_changed(workspace_id, phone.id, phone.status)
-        logger.info(f"BYOC SIP attached: phone={phone.id}, resource_id={attached.provider_resource_id}")
+        await self._provision_byoc_trunks(phone, workspace_id)
         return phone
 
+    async def _provision_byoc_trunks(self, phone: PhoneNumber, workspace_id: UUID) -> None:
+        if not phone.sip_uri or not phone.sip_transport:
+            await self._mark_failed(phone, "Неполные параметры SIP-транка")
+            return
+
+        password = None
+        if phone.sip_password_ciphertext is not None and phone.sip_password_version is not None:
+            password = self.crypto.decrypt_string(phone.sip_password_ciphertext, phone.sip_password_version)
+
+        address = parse_sip_address(phone.sip_outbound_proxy or phone.sip_uri)  # proxy, when set, is the INVITE target
+        outbound_id: str | None = None
+        inbound_id: str | None = None
+        try:
+            outbound_id = await self._sip_trunk_manager.create_outbound_trunk(
+                name=f"byoc-out-{phone.id}",
+                address=address,
+                transport=phone.sip_transport,
+                numbers=[phone.phone_number],
+                username=phone.sip_username,
+                password=password,
+            )
+            inbound_id = await self._sip_trunk_manager.create_inbound_trunk(
+                name=f"byoc-in-{phone.id}",
+                numbers=[phone.phone_number],
+                auth_username=phone.sip_username,
+                auth_password=password,
+            )
+            dispatch_id = await self._sip_trunk_manager.create_dispatch_rule(
+                name=f"byoc-dispatch-{phone.id}",
+                inbound_trunk_id=inbound_id,
+            )
+        except Exception as e:
+            logger.warning(f"BYOC SIP trunk provisioning failed for phone {phone.id}: {e}")
+            for trunk_id in (outbound_id, inbound_id):  # don't leak a half-provisioned set
+                if trunk_id:
+                    await self._sip_trunk_manager.delete_trunk(trunk_id)
+            await self._mark_failed(phone, "Не удалось создать SIP-транк в LiveKit")
+            return
+
+        phone.sip_provider_resource_id = outbound_id
+        phone.sip_inbound_trunk_id = inbound_id
+        phone.sip_dispatch_rule_id = dispatch_id
+        phone.status = PhoneNumberStatusEnum.ACTIVE
+        phone.last_test_result = None
+        await self.db.commit()
+        await publish_phone_status_changed(workspace_id, phone.id, phone.status)
+        logger.info(f"BYOC SIP active: phone={phone.id} out={outbound_id} in={inbound_id} dispatch={dispatch_id}")
+
+    async def _mark_failed(self, phone: PhoneNumber, reason: str) -> None:
+        phone.status = PhoneNumberStatusEnum.FAILED
+        phone.last_test_at = utcnow()
+        phone.last_test_result = {"succeeded": False, "reason": reason}
+        await self.db.commit()
+        await publish_phone_status_changed(phone.workspace_id, phone.id, phone.status)
+        logger.info(f"BYOC SIP failed: phone={phone.id} reason={reason}")
+
+    async def _delete_byoc_trunks(self, phone: PhoneNumber) -> None:
+        if phone.sip_dispatch_rule_id:
+            await self._sip_trunk_manager.delete_dispatch_rule(phone.sip_dispatch_rule_id)
+        if phone.sip_provider_resource_id:
+            await self._sip_trunk_manager.delete_trunk(phone.sip_provider_resource_id)
+        if phone.sip_inbound_trunk_id:
+            await self._sip_trunk_manager.delete_trunk(phone.sip_inbound_trunk_id)
+
     async def test_byoc_sip(self, phone_number_id: UUID, workspace_id: UUID) -> SipTestResult | None:
-        # Caveat: result reflects Voximplant's *cached* registration state,
-        # not live SIP-server health. See VoximplantNumberManager.test_byoc_sip.
         phone = await self.get_phone_number_by_id(phone_number_id, workspace_id)
         if not phone or phone.source != PhoneNumberSourceEnum.BYOC_SIP:
             return None
-        if not phone.sip_provider_resource_id:
-            return SipTestResult(succeeded=False, reason="trunk has not been attached yet")
 
-        manager = self._resolve_manager(phone.phone_number)
-        result = await manager.test_byoc_sip(AttachedSipTrunk(provider_resource_id=phone.sip_provider_resource_id))
-
+        inbound_id = phone.sip_inbound_trunk_id
+        dispatch_id = phone.sip_dispatch_rule_id
+        exists = (
+            bool(inbound_id)
+            and bool(dispatch_id)
+            and await self._sip_trunk_manager.inbound_trunk_exists(inbound_id)
+            and await self._sip_trunk_manager.dispatch_rule_exists(dispatch_id)
+        )
+        result = SipTestResult(
+            succeeded=exists,
+            reason=(
+                "SIP-транк активен в LiveKit" if exists else "SIP-транк не найден в LiveKit — переподключите номер"
+            ),
+        )
         phone.last_test_at = utcnow()
-        phone.last_test_result = {
-            "succeeded": result.succeeded,
-            "reason": result.reason,
-            "latency_ms": result.latency_ms,
-        }
+        phone.last_test_result = {"succeeded": result.succeeded, "reason": result.reason}
         await self.db.commit()
         return result
 
@@ -227,55 +291,17 @@ class PhoneNumberService:
         if not phone.sip_uri or not phone.sip_transport:
             return None  # incomplete row — nothing to retry
 
-        # Decrypt the stored password (if any) so we can hand a real
-        # ``SipTrunkSpec`` to the manager.
-        sip_password: str | None = None
-        if phone.sip_password_ciphertext is not None and phone.sip_password_version is not None:
-            sip_password = self.crypto.decrypt_string(phone.sip_password_ciphertext, phone.sip_password_version)
-
-        # Detach any prior registration to avoid orphan trunks on the
-        # provider side. Idempotent per the manager contract.
-        if phone.sip_provider_resource_id:
-            try:
-                manager = self._resolve_manager(phone.phone_number)
-                await manager.detach_byoc_sip(AttachedSipTrunk(provider_resource_id=phone.sip_provider_resource_id))
-            except (NumberManagementError, UnsupportedCountryError) as e:
-                # Same posture as ``delete_phone_number`` — log and continue.
-                logger.warning(
-                    f"BYOC SIP retry: detach of old registration {phone.sip_provider_resource_id} failed: {e}; proceeding with re-attach",
-                )
-            phone.sip_provider_resource_id = None
-
+        await self._delete_byoc_trunks(phone)
+        phone.sip_provider_resource_id = None
+        phone.sip_inbound_trunk_id = None
+        phone.sip_dispatch_rule_id = None
         phone.status = PhoneNumberStatusEnum.PROVISIONING
         phone.last_test_result = None  # clear stale diagnostic
         await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone.id, phone.status)
 
-        spec = SipTrunkSpec(
-            sip_uri=phone.sip_uri,
-            transport=phone.sip_transport,
-            e164_number=phone.phone_number,
-            auth_username=phone.sip_username,
-            auth_password=sip_password,
-            register_required=phone.sip_register_required if phone.sip_register_required is not None else True,
-            outbound_proxy=phone.sip_outbound_proxy,
-        )
-
-        try:
-            manager = self._resolve_manager(phone.phone_number)
-            attached = await manager.attach_byoc_sip(spec)
-        except UnsupportedCountryError as e:
-            await self._mark_failed(phone, reason=f"Unsupported country: {e}")
-            return phone
-        except (SipAuthenticationError, SipReachabilityError, NumberManagementError) as e:
-            await self._mark_failed(phone, reason=str(e))
-            return phone
-
-        phone.sip_provider_resource_id = attached.provider_resource_id
-        phone.status = PhoneNumberStatusEnum.ACTIVE
-        await self.db.commit()
-        await publish_phone_status_changed(workspace_id, phone.id, phone.status)
-        logger.info(f"BYOC SIP retry succeeded: phone={phone.id}, resource_id={attached.provider_resource_id}")
+        await self._provision_byoc_trunks(phone, workspace_id)
+        logger.info(f"BYOC SIP re-provisioned: phone={phone.id} status={phone.status}")
         return phone
 
     async def rotate_sip_password(
@@ -295,36 +321,48 @@ class PhoneNumberService:
         logger.info(f"BYOC SIP password rotated for phone {phone.id}; re-attaching")
         return await self.retry_attach_byoc_sip(phone_number_id, workspace_id)
 
+    def pool_rented_phone(self, phone: PhoneNumber) -> None:
+        if is_platform_number(phone.phone_number):
+            raise ValueError("platform_number_protected")
+        phone.source = PhoneNumberSourceEnum.PROVIDER_RENTED  # pool inventory is uniform, whatever the row's past life
+        phone.status = PhoneNumberStatusEnum.POOLED
+        phone.pooled_at = utcnow()
+        phone.workspace_id = None
+        phone.assistant_id = None
+        phone.friendly_name = None
+        phone.marketed_number = None
+        phone.suspended_until = None
+        phone.last_charged_at = None
+        phone.next_charged_at = None
+
     async def delete_phone_number(self, phone_number_id: UUID, workspace_id: UUID) -> bool:
         phone = await self.get_phone_number_by_id(phone_number_id, workspace_id)
         if not phone:
             return False
 
+        if is_platform_number(phone.phone_number):
+            raise ValueError("platform_number_protected")
+
         if phone.status == PhoneNumberStatusEnum.PROVISIONING and phone.source in BILLABLE_RENTED_SOURCES:
             raise ValueError("provisioning_in_progress")
 
-        if phone.source == PhoneNumberSourceEnum.BYOC_SIP and phone.sip_provider_resource_id:
-            try:
-                manager = self._resolve_manager(phone.phone_number)
-                await manager.detach_byoc_sip(AttachedSipTrunk(provider_resource_id=phone.sip_provider_resource_id))
-            except (NumberManagementError, UnsupportedCountryError) as e:
-                logger.warning(
-                    f"BYOC SIP detach failed for phone {phone.id} (resource_id={phone.sip_provider_resource_id}): {e}",
-                )
-        elif phone.source in BILLABLE_RENTED_SOURCES and phone.sip_provider_resource_id:
-            try:
-                rental_mgr = self._resolve_rental_manager(phone.country_code)
-                await rental_mgr.deactivate(
-                    AttachedRental(
-                        provider_resource_id=phone.sip_provider_resource_id,
-                        e164_number=phone.phone_number,
-                        monthly_fee_minor=phone.monthly_fee_minor,
-                    )
-                )
-            except (NumberManagementError, UnsupportedCountryError) as e:
-                logger.warning(
-                    f"Rental deactivate failed for phone {phone.id} (resource_id={phone.sip_provider_resource_id}): {e}",
-                )
+        if phone.source == PhoneNumberSourceEnum.PROVIDER_RENTED and phone.sip_provider_resource_id:
+            self.pool_rented_phone(phone)
+            await self.db.commit()
+            await publish_phone_status_changed(workspace_id, phone.id, phone.status)
+            logger.info(f"Pooled phone number {phone.id}")
+            return True
+
+        if phone.source in BILLABLE_RENTED_SOURCES:
+            phone.status = PhoneNumberStatusEnum.RELEASED  # tombstone only — the number stays owned at Exolve
+            phone.released_at = utcnow()
+            await self.db.commit()
+            await publish_phone_status_changed(workspace_id, phone.id, phone.status)
+            logger.info(f"Released phone number {phone.id}")
+            return True
+
+        if phone.source == PhoneNumberSourceEnum.BYOC_SIP:
+            await self._delete_byoc_trunks(phone)  # best-effort; delete_trunk logs on error
 
         await self.db.delete(phone)
         await self.db.commit()
@@ -351,19 +389,8 @@ class PhoneNumberService:
             return None, PhoneUnavailableReasonEnum.NO_PHONES_CONFIGURED
         return phone, None
 
-    def _resolve_manager(self, e164_phone_number: str) -> TelephonyNumberManager:
-        return self._number_manager_factory(e164_phone_number)
-
     def _resolve_rental_manager(self, country_code: str | None) -> RentablePhoneNumberManager:
         return self._rental_manager_factory(country_code)
-
-    async def _mark_failed(self, phone: PhoneNumber, reason: str) -> None:
-        phone.status = PhoneNumberStatusEnum.FAILED
-        phone.last_test_at = utcnow()
-        phone.last_test_result = {"succeeded": False, "reason": reason}
-        await self.db.commit()
-        await publish_phone_status_changed(phone.workspace_id, phone.id, phone.status)
-        logger.warning(f"BYOC SIP attach failed for phone {phone.id}: {reason}")
 
     async def list_rental_catalog(self, country_code: str) -> RentalCatalog:
         cache_key = f"phone:rental:catalog:{country_code}"
@@ -416,7 +443,38 @@ class PhoneNumberService:
             raise ValueError(f"Region {region_id!r} not found in catalog for category {category_name!r}")
         manager = self._resolve_rental_manager(country_code)
         spec = RentalAttachSpec(country_code=country_code, category_name=category_name, region_id=region_id)
-        return await manager.list_available(spec, limit=limit)
+        provider_numbers = await manager.list_available(spec, limit=limit)
+        # Pooled numbers first: already ours, no setup fee, instant claim.
+        pooled = await self._list_claimable_pooled_numbers(country_code)
+        pooled_codes = {p.number_code for p in pooled}
+        return pooled + [n for n in provider_numbers if n.number_code not in pooled_codes]
+
+    def _pooled_eligible_query(self, country_code: str) -> Select:
+        quarantine_cutoff = utcnow() - timedelta(days=PHONE_POOL_MIN_AGE_DAYS)
+        return (
+            select(PhoneNumber)
+            .where(
+                PhoneNumber.status == PhoneNumberStatusEnum.POOLED,
+                PhoneNumber.country_code == country_code,
+                PhoneNumber.sip_provider_resource_id.is_not(None),
+                PhoneNumber.pooled_at.is_not(None),
+                PhoneNumber.pooled_at <= quarantine_cutoff,
+            )
+            .order_by(PhoneNumber.pooled_at.asc())
+        )
+
+    async def _list_claimable_pooled_numbers(self, country_code: str) -> list[AvailableNumber]:
+        result = await self.db.execute(self._pooled_eligible_query(country_code))
+        return [
+            AvailableNumber(
+                number_code=phone.sip_provider_resource_id,
+                e164_number=phone.phone_number,
+                monthly_fee_minor=phone.monthly_fee_minor,
+                setup_fee_minor=0,
+            )
+            for phone in result.scalars().all()
+            if not is_platform_number(phone.phone_number)
+        ]
 
     async def rent_phone_number(self, data: PhoneNumberRentalRequest, workspace_id: UUID) -> PhoneNumber:
         return await self._attach_and_bill_rented_number(
@@ -458,11 +516,31 @@ class PhoneNumberService:
         marketed_number: str | None,
         number_code: str | None = None,
     ) -> PhoneNumber:
-        ok, reason = await can_workspace_rent_phones(workspace_id)
-        if not ok:
-            raise PermissionError(reason)
+        can_rent, rent_reason = await can_workspace_rent_phones(workspace_id)
+        can_claim, claim_reason = await can_workspace_claim_pooled_phones(workspace_id)
+        if not can_claim:
+            raise PermissionError(claim_reason)
 
-        provider, cost_source = rental_provider_for(country_code)
+        cost_source = rental_cost_source_for(country_code)
+
+        # PHASE 0 — claim from the reclaim pool before buying anything new.
+        claimed = await self._claim_pooled_number(
+            workspace_id=workspace_id,
+            country_code=country_code,
+            source=source,
+            assistant_id=assistant_id,
+            friendly_name=friendly_name,
+            capabilities=capabilities,
+            marketed_number=marketed_number,
+            number_code=number_code,
+            cost_source=cost_source,
+        )
+        if claimed is not None:
+            return claimed
+
+        if not can_rent:  # trial may only claim from the pool, never buy new
+            raise PermissionError(rent_reason)
+
         quote = await self.quote_rental(country_code, category_name, region_id, number_code=number_code)
         expected_monthly = quote.monthly_fee_minor
         expected_setup = quote.setup_fee_minor
@@ -505,7 +583,7 @@ class PhoneNumberService:
             workspace_id=workspace_id,
             assistant_id=assistant_id,
             friendly_name=friendly_name,
-            provider=provider,
+            provider=TelephonyProviderEnum.LIVEKIT,
             capabilities=capabilities,
             source=source,
             status=PhoneNumberStatusEnum.PROVISIONING,
@@ -515,8 +593,6 @@ class PhoneNumberService:
         )
         self.db.add(phone)
         await self.db.commit()
-        # ``self.db`` connection is now back in the pool — Phase 2's HTTP call
-        # holds no DB resources.
 
         # PHASE 2 — Attach (HTTP only).
         manager = self._resolve_rental_manager(country_code)
@@ -532,16 +608,13 @@ class PhoneNumberService:
             await self._compensate_provisional_attach(phone_id, workspace_id, expected_total, cost_source)
             raise
 
-        # PHASE 3 — Finalize (atomic, local DB).
+        # PHASE 3 — Finalize (atomic, local DB): persist provider ids and flip ACTIVE
+        # in one commit so a crash never leaves a bought number without its resource id.
         now = utcnow()
         phone_result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
         finalized_phone = phone_result.scalar_one_or_none()
-        if finalized_phone is None:
-            try:
-                await manager.deactivate(attached)
-            except (NumberManagementError, UnsupportedCountryError) as e:
-                logger.warning(f"Failed to release orphan Voximplant number after reconcile race: {e}")
-            raise RuntimeError(f"Phone reservation {phone_id} was reconciled away before finalize")
+        if finalized_phone is None or finalized_phone.status != PhoneNumberStatusEnum.PROVISIONING:
+            await self._release_lost_reservation(attached, phone_id, workspace_id, expected_total, cost_source)
 
         finalized_phone.phone_number = attached.e164_number
         finalized_phone.sip_provider_resource_id = attached.provider_resource_id
@@ -550,7 +623,7 @@ class PhoneNumberService:
         finalized_phone.last_charged_at = now
         finalized_phone.next_charged_at = now + timedelta(days=30)
 
-        # Voximplant's quoted price can drift from our cached catalog. Adjust.
+        # The provider's quoted price can drift from our cached catalog. Adjust.
         actual_total = attached.monthly_fee_minor + attached.setup_fee_minor
         fee_delta = actual_total - expected_total
         if fee_delta != 0:
@@ -559,7 +632,7 @@ class PhoneNumberService:
             )
             subscription = sub_result.scalar_one_or_none()
             if subscription is not None:
-                # Negative ``fee_delta`` = Voximplant charged less; subtraction
+                # Negative ``fee_delta`` = provider charged less; subtraction
                 # of a negative is a refund. Positive = we owe more.
                 subscription.credit_balance -= fee_delta
                 subscription.period_debit_minor += fee_delta
@@ -583,6 +656,137 @@ class PhoneNumberService:
         await publish_phone_status_changed(workspace_id, phone_id, finalized_phone.status)
         logger.info(f"Attached {source.value} phone {finalized_phone.id} for workspace {workspace_id}")
         return finalized_phone
+
+    async def _claim_pooled_number(
+        self,
+        workspace_id: UUID,
+        country_code: str,
+        source: PhoneNumberSourceEnum,
+        assistant_id: UUID | None,
+        friendly_name: str | None,
+        capabilities: dict,
+        marketed_number: str | None,
+        number_code: str | None,
+        cost_source: str,
+    ) -> PhoneNumber | None:
+        query = self._pooled_eligible_query(country_code).with_for_update(skip_locked=True).limit(1)
+        if number_code is not None:
+            query = query.where(PhoneNumber.sip_provider_resource_id == number_code)
+        result = await self.db.execute(query)
+        phone = result.scalars().first()
+        if phone is None or is_platform_number(phone.phone_number):
+            await self.db.commit()
+            return None
+
+        fee = phone.monthly_fee_minor
+        balance = (
+            await self.db.execute(select(Subscription.credit_balance).where(Subscription.workspace_id == workspace_id))
+        ).scalar_one_or_none()
+        if balance is None:
+            raise PermissionError("No subscription found for workspace")
+        if balance < fee:
+            raise InsufficientBalanceError(required_minor=fee, available_minor=balance)
+
+        phone_id = phone.id
+        phone_country = phone.country_code
+        attached = AttachedRental(
+            provider_resource_id=phone.sip_provider_resource_id,
+            e164_number=phone.phone_number,
+            monthly_fee_minor=fee,
+        )
+        phone.workspace_id = workspace_id
+        phone.assistant_id = assistant_id
+        phone.friendly_name = friendly_name
+        phone.capabilities = capabilities
+        phone.marketed_number = marketed_number
+        phone.source = source
+        phone.status = PhoneNumberStatusEnum.PROVISIONING
+        phone.pooled_at = None
+        await self.db.commit()  # release the row lock before the provider call; reconciler re-pools on crash
+
+        try:
+            await self._resolve_rental_manager(phone_country).ensure_forwarding(attached)
+        except (NumberManagementError, UnsupportedCountryError) as e:
+            logger.warning(f"Pool-claim forwarding failed for phone {phone_id}; falling back to buy: {e}")
+            await self._repool_claim(phone_id)
+            return None
+
+        return await self._finalize_pool_claim(phone_id, workspace_id, fee, source, cost_source)
+
+    async def _repool_claim(self, phone_id: UUID) -> None:
+        result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
+        phone = result.scalar_one_or_none()
+        if phone is not None and phone.status == PhoneNumberStatusEnum.PROVISIONING:
+            self.pool_rented_phone(phone)  # nothing was debited — plain undo
+        await self.db.commit()
+
+    async def _finalize_pool_claim(
+        self,
+        phone_id: UUID,
+        workspace_id: UUID,
+        fee: int,
+        source: PhoneNumberSourceEnum,
+        cost_source: str,
+    ) -> PhoneNumber | None:
+        result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
+        phone = result.scalar_one_or_none()
+        if phone is None or phone.status != PhoneNumberStatusEnum.PROVISIONING or phone.workspace_id != workspace_id:
+            await self.db.commit()  # reconciler re-pooled it mid-claim; fall back to buy
+            return None
+
+        sub_result = await self.db.execute(
+            select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
+        )
+        subscription = sub_result.scalar_one_or_none()
+        if subscription is None or subscription.credit_balance < fee:
+            self.pool_rented_phone(phone)  # balance dropped during the provider call — undo, nothing debited
+            await self.db.commit()
+            if subscription is None:
+                raise PermissionError("No subscription found for workspace")
+            raise InsufficientBalanceError(required_minor=fee, available_minor=subscription.credit_balance)
+
+        now = utcnow()
+        subscription.credit_balance -= fee
+        subscription.period_debit_minor += fee
+        self.db.add(
+            CostEvent(
+                workspace_id=workspace_id,
+                category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
+                amount_minor=fee,
+                currency=CurrencyEnum.RUB,
+                source=cost_source,
+                detail={
+                    "phone_id": str(phone_id),
+                    "source": source.value,
+                    "monthly_fee_minor": fee,
+                    "setup_fee_minor": 0,
+                    "reason": "rental_attach_from_pool",
+                },
+            )
+        )
+        phone.status = PhoneNumberStatusEnum.ACTIVE
+        phone.released_at = None
+        phone.last_charged_at = now
+        phone.next_charged_at = now + timedelta(days=30)
+        await self.db.commit()
+        await publish_phone_status_changed(workspace_id, phone_id, phone.status)
+        logger.info(f"Claimed pooled phone {phone_id} for workspace {workspace_id} (no setup fee)")
+        return phone
+
+    async def _release_lost_reservation(
+        self,
+        attached: AttachedRental,
+        phone_id: UUID,
+        workspace_id: UUID,
+        refund_minor: int,
+        cost_source: str,
+    ) -> NoReturn:
+        await self._compensate_provisional_attach(phone_id, workspace_id, refund_minor, cost_source)
+        logger.warning(
+            f"Reservation {phone_id} was reconciled away before finalize; {attached.e164_number} stays owned "
+            f"at Exolve unreferenced — the monthly numbering report (check_exolve_numbering.py) will surface it"
+        )
+        raise RuntimeError(f"Phone reservation {phone_id} was reconciled away before finalize")
 
     async def _compensate_provisional_attach(
         self,
@@ -655,7 +859,7 @@ class PhoneNumberService:
                     category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
                     amount_minor=fee,
                     currency=CurrencyEnum.RUB,
-                    source=rental_provider_for(phone.country_code).cost_source,
+                    source=rental_cost_source_for(phone.country_code),
                     detail={"phone_id": str(phone.id), "reason": "revive_after_credit"},
                 )
             )
@@ -674,50 +878,74 @@ class PhoneNumberService:
         return revived
 
     async def release_workspace_rented_phones(self, workspace_id: UUID) -> int:
-        billable_sources = [
-            PhoneNumberSourceEnum.PROVIDER_RENTED,
-            PhoneNumberSourceEnum.BYOC_FORWARDING,
-        ]
         result = await self.db.execute(
-            select(PhoneNumber).where(
+            select(PhoneNumber)
+            .where(
                 PhoneNumber.workspace_id == workspace_id,
-                PhoneNumber.source.in_(billable_sources),
+                PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
                 PhoneNumber.status.in_(
                     [
                         PhoneNumberStatusEnum.ACTIVE,
                         PhoneNumberStatusEnum.SUSPENDED,
-                        PhoneNumberStatusEnum.PROVISIONING,
                     ]
                 ),
             )
+            .with_for_update()
         )
         phones = list(result.scalars().all())
         released_phones: list[PhoneNumber] = []
         for phone in phones:
-            if not phone.sip_provider_resource_id:
-                phone.status = PhoneNumberStatusEnum.RELEASED
+            if is_platform_number(phone.phone_number):
+                continue
+            if phone.source == PhoneNumberSourceEnum.PROVIDER_RENTED and phone.sip_provider_resource_id:
+                self.pool_rented_phone(phone)
+            else:
+                phone.status = PhoneNumberStatusEnum.RELEASED  # tombstone only — the number stays owned at Exolve
                 phone.released_at = utcnow()
-                released_phones.append(phone)
-                continue
-            try:
-                manager = self._resolve_rental_manager(phone.country_code)
-                await manager.deactivate(
-                    AttachedRental(
-                        provider_resource_id=phone.sip_provider_resource_id,
-                        e164_number=phone.phone_number,
-                        monthly_fee_minor=phone.monthly_fee_minor,
-                    )
-                )
-            except (NumberManagementError, UnsupportedCountryError) as e:
-                logger.warning(f"Subscription-cancel release failed for phone {phone.id}: {e}")
-                continue
-            phone.status = PhoneNumberStatusEnum.RELEASED
-            phone.released_at = utcnow()
             released_phones.append(phone)
         await self.db.commit()
         for phone in released_phones:
             await publish_phone_status_changed(workspace_id, phone.id, phone.status)
         return len(released_phones)
+
+    async def release_expired_suspended_phones(self) -> int:
+        now = utcnow()
+        result = await self.db.execute(
+            select(PhoneNumber.id).where(
+                PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
+                PhoneNumber.status == PhoneNumberStatusEnum.SUSPENDED,
+                PhoneNumber.suspended_until.isnot(None),
+                PhoneNumber.suspended_until <= now,
+            )
+        )
+        phone_ids = list(result.scalars().all())
+        released = 0
+        for pid in phone_ids:
+            locked = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == pid).with_for_update())
+            phone = locked.scalar_one_or_none()
+            if (
+                phone is None
+                or phone.status != PhoneNumberStatusEnum.SUSPENDED
+                or phone.suspended_until is None
+                or phone.suspended_until > now
+                or is_platform_number(phone.phone_number)
+            ):
+                await self.db.commit()
+                continue
+            if phone.source == PhoneNumberSourceEnum.PROVIDER_RENTED and phone.sip_provider_resource_id:
+                workspace_id = phone.workspace_id
+                self.pool_rented_phone(phone)
+                await self.db.commit()
+                await publish_phone_status_changed(workspace_id, pid, PhoneNumberStatusEnum.POOLED)
+                released += 1
+                continue
+            phone.status = PhoneNumberStatusEnum.RELEASED  # tombstone only — the number stays owned at Exolve
+            phone.released_at = utcnow()
+            workspace_id = phone.workspace_id
+            await self.db.commit()
+            await publish_phone_status_changed(workspace_id, pid, PhoneNumberStatusEnum.RELEASED)
+            released += 1
+        return released
 
 
 CATALOG_TTL_SECONDS = 3600
@@ -782,18 +1010,6 @@ def _country_code_for(e164_phone_number: str) -> str | None:
     if e164_phone_number.startswith("+7"):
         return "RU"
     return None
-
-
-def _spec_from_request(data: ByocSipCreate) -> SipTrunkSpec:
-    return SipTrunkSpec(
-        sip_uri=data.sip_uri,
-        transport=data.sip_transport,
-        e164_number=data.phone_number,
-        auth_username=data.sip_username,
-        auth_password=data.sip_password,
-        register_required=data.sip_register_required,
-        outbound_proxy=data.sip_outbound_proxy,
-    )
 
 
 async def get_phone_number_service(db: AsyncSession = Depends(get_db)) -> PhoneNumberService:

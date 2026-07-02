@@ -1092,9 +1092,6 @@ export const settings_phonebyoc_passwordplaceholder = (): string => '•••�
 export const settings_phonebyoc_phonenumber = (): string => 'Ваш существующий номер';
 export const settings_phonebyoc_phonenumberhint = (): string =>
 	'Тот же номер, который вы используете в рекламе и на сайте — мы свяжем его с ассистентом через SIP.';
-export const settings_phonebyoc_registerrequired = (): string => 'SIP-регистрация (REGISTER)';
-export const settings_phonebyoc_registerrequiredhint = (): string =>
-	'Большинство операторов требуют регистрации. Отключите для статичных пиров.';
 export const settings_phonebyoc_retest = (): string => 'Проверить';
 export const settings_phonebyoc_retesting = (): string => 'Проверка…';
 export const settings_phonebyoc_retry = (): string => 'Повторить';
@@ -1113,8 +1110,8 @@ export const settings_phonebyoc_sipurihint = (): string =>
 	'Адрес SIP-сервера в формате sip:host:port. У вашего оператора это указано в документации SIP-транка.';
 export const settings_phonebyoc_sipuriplaceholder = (): string => 'sip:trunk.mts.ru:5060';
 export const settings_phonebyoc_testfailed = (p: { reason: string | number }): string =>
-	`Проверка не прошла: ${p.reason}`;
-export const settings_phonebyoc_testsucceeded = (): string => 'Проверка пройдена';
+	`Проверка настроек не прошла: ${p.reason}`;
+export const settings_phonebyoc_testsucceeded = (): string => 'SIP-транк настроен';
 export const settings_phonebyoc_title = (): string => 'Подключить свой номер';
 export const settings_phonebyoc_transport = (): string => 'Транспорт';
 export const settings_phonebyoc_transporthint = (): string =>
@@ -1166,6 +1163,8 @@ export const settings_phonesource_cloud_short = (): string => 'Облако';
 export const settings_phonesource_cloud_full = (): string => 'Облачный номер';
 export const settings_phonefwd_attaching = (): string => 'Подключаем номер-приёмник…';
 export const settings_phonefwd_confirm = (p: { amount: string | number }): string => `Подключить за ${p.amount} ₽`;
+export const settings_phone_copy_failed = (): string => 'Не удалось скопировать номер';
+export const settings_phone_copy_number = (): string => 'Скопировать номер';
 export const settings_phonefwd_copied = (): string => 'Код скопирован';
 export const settings_phonefwd_copy_dialcode = (): string => 'Скопировать код';
 export const settings_phonefwd_copy_failed = (): string => 'Не удалось скопировать. Перепишите код вручную.';
@@ -1211,10 +1210,9 @@ export const settings_addnumber_back = (): string => 'Назад';
 export const settings_phonenumber_source = (): string => 'Источник';
 export const settings_phonenumber_status_active = (): string => 'Активен';
 export const settings_phonenumber_status_failed = (): string => 'Ошибка';
-export const settings_phonenumber_status_pending = (): string => 'В ожидании';
+export const settings_phonenumber_status_pooled = (): string => 'В общем пуле';
 export const settings_phonenumber_status_provisioning = (): string => 'Подключение';
 export const settings_phonenumber_status_released = (): string => 'Отключён';
-export const settings_phonenumber_status_releasing = (): string => 'Отключение';
 export const settings_phonenumber_status_suspended = (): string => 'Приостановлен';
 export const settings_phonenumbers = (): string => 'Номера';
 export const settings_phonenumbersdesc = (): string =>

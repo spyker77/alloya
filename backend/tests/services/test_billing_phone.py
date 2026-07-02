@@ -9,7 +9,12 @@ from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.billing import Subscription
 from src.models.call import Call
 from src.models.cost_event import CostEvent
-from src.services.billing import can_workspace_rent_phones, compute_balance_runway, debit_balance
+from src.services.billing import (
+    can_workspace_claim_pooled_phones,
+    can_workspace_rent_phones,
+    compute_balance_runway,
+    debit_balance,
+)
 from src.services.numbers import InsufficientBalanceError
 from src.taskiq.tasks.billing import revive_workspace_suspended_phones_task
 
@@ -196,6 +201,42 @@ async def test_can_workspace_rent_phones_subscription_status_gating(
 
     ok, _ = await can_workspace_rent_phones(test_user.workspace_id)
     assert ok is expected
+
+
+@pytest.mark.parametrize(
+    "status, expected",
+    [
+        (SubscriptionStatusEnum.ACTIVE, True),
+        (SubscriptionStatusEnum.TRIALING, True),
+        (SubscriptionStatusEnum.PAST_DUE, False),  # failing renewal must not acquire new billable inventory
+        (SubscriptionStatusEnum.CANCELLED, False),
+    ],
+)
+async def test_can_workspace_claim_pooled_phones_subscription_status_gating(
+    db_session,
+    test_user,
+    create_subscription,
+    status,
+    expected,
+):
+    await create_subscription(status=status)
+
+    ok, reason = await can_workspace_claim_pooled_phones(test_user.workspace_id)
+    assert ok is expected
+    if not expected:
+        assert reason
+
+
+async def test_can_workspace_claim_pooled_phones_past_due_reason_is_distinct(
+    db_session,
+    test_user,
+    create_subscription,
+):
+    await create_subscription(status=SubscriptionStatusEnum.PAST_DUE)
+
+    ok, reason = await can_workspace_claim_pooled_phones(test_user.workspace_id)
+    assert ok is False
+    assert "просрочена" in reason  # not the cancelled-subscription wording
 
 
 async def test_debit_balance_increments_period_debit_minor(db_session, test_user, create_subscription):

@@ -88,13 +88,11 @@ from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.services.live import LiveConnectionManager
 from src.services.numbers import (
     AttachedRental,
-    AttachedSipTrunk,
     AvailableNumber,
     RentalCatalog,
     RentalCategoryUnavailableError,
     RentalQuote,
     RentalRegion,
-    SipTestResult,
 )
 from src.services.plan_catalog import reconcile_plan_catalog
 from src.services.team import TeamService
@@ -1066,40 +1064,13 @@ def _phone_number_defaults(**overrides) -> dict:
     data = {
         "phone_number": f"+1415555{str(uuid4().int)[:4]}",
         "friendly_name": f"Test Number {uuid4()}",
-        "provider": TelephonyProviderEnum.VOXIMPLANT,
+        "provider": TelephonyProviderEnum.LIVEKIT,
         "capabilities": {"voice": True, "sms": False},
         "source": PhoneNumberSourceEnum.PROVIDER_RENTED,
         "status": PhoneNumberStatusEnum.ACTIVE,
     }
     data.update(overrides)
     return data
-
-
-class FakeNumberManager:
-    def __init__(self, attach=None, test_result=None, detach_error=None):
-        self._attach = attach
-        self._test = test_result
-        self._detach_error = detach_error
-        self.attach_calls: list = []
-        self.detach_calls: list = []
-        self.test_calls: list = []
-
-    async def attach_byoc_sip(self, spec):
-        self.attach_calls.append(spec)
-        if isinstance(self._attach, Exception):
-            raise self._attach
-        return self._attach if self._attach is not None else AttachedSipTrunk(provider_resource_id="stub-trunk-1")
-
-    async def detach_byoc_sip(self, attached):
-        self.detach_calls.append(attached)
-        if self._detach_error is not None:
-            raise self._detach_error
-
-    async def test_byoc_sip(self, attached):
-        self.test_calls.append(attached)
-        if isinstance(self._test, Exception):
-            raise self._test
-        return self._test if self._test is not None else SipTestResult(succeeded=True, latency_ms=42)
 
 
 class FakeCrypto:
@@ -1116,25 +1087,24 @@ class FakeRentalManager:
         catalog=None,
         regions=None,
         attach=None,
-        deactivate_error=None,
-        owned=None,
         quote=None,
         available=None,
+        ensure_forwarding_error=None,
+        ensure_forwarding_side_effect=None,
     ):
         self._catalog = catalog
         self._regions = regions
         self._attach = attach
-        self._deactivate_error = deactivate_error
-        self._owned = owned
         self._quote = quote
         self._available = available
+        self._ensure_forwarding_error = ensure_forwarding_error
+        self._ensure_forwarding_side_effect = ensure_forwarding_side_effect
         self.catalog_calls: list = []
         self.regions_calls: list = []
         self.attach_calls: list = []
-        self.deactivate_calls: list = []
-        self.list_owned_calls: int = 0
         self.quote_calls: list = []
         self.available_calls: list = []
+        self.ensure_forwarding_calls: list = []
 
     async def list_catalog(self, country_code):
         self.catalog_calls.append(country_code)
@@ -1201,14 +1171,79 @@ class FakeRentalManager:
             )
         )
 
-    async def deactivate(self, attached):
-        self.deactivate_calls.append(attached)
-        if self._deactivate_error is not None:
-            raise self._deactivate_error
+    async def ensure_forwarding(self, attached):
+        self.ensure_forwarding_calls.append(attached)
+        if self._ensure_forwarding_side_effect is not None:  # observe mid-claim DB state
+            await self._ensure_forwarding_side_effect()
+        if self._ensure_forwarding_error is not None:
+            raise self._ensure_forwarding_error
 
-    async def list_owned(self):
-        self.list_owned_calls += 1
-        return list(self._owned or [])
+
+class FakeSipTrunkManager:
+    def __init__(self, create_error=None, dispatch_error=None):
+        self._create_error = create_error
+        self._dispatch_error = dispatch_error
+        self.outbound_calls: list[dict] = []
+        self.inbound_calls: list[dict] = []
+        self.dispatch_calls: list[dict] = []
+        self.deleted_ids: list[str] = []
+        self.existing_ids: set[str] = set()
+
+    async def create_outbound_trunk(self, name, address, transport, numbers, username, password) -> str:
+        self.outbound_calls.append(
+            {
+                "name": name,
+                "address": address,
+                "transport": transport,
+                "numbers": numbers,
+                "username": username,
+                "password": password,
+            }
+        )
+        if self._create_error is not None:
+            raise self._create_error
+        trunk_id = f"OT_{len(self.outbound_calls)}"
+        self.existing_ids.add(trunk_id)
+        return trunk_id
+
+    async def create_inbound_trunk(self, name, numbers, auth_username, auth_password) -> str:
+        self.inbound_calls.append(
+            {
+                "name": name,
+                "numbers": numbers,
+                "auth_username": auth_username,
+                "auth_password": auth_password,
+            }
+        )
+        if self._create_error is not None:
+            raise self._create_error
+        trunk_id = f"IT_{len(self.inbound_calls)}"
+        self.existing_ids.add(trunk_id)
+        return trunk_id
+
+    async def create_dispatch_rule(self, name, inbound_trunk_id) -> str:
+        self.dispatch_calls.append({"name": name, "inbound_trunk_id": inbound_trunk_id})
+        if self._dispatch_error is not None:
+            raise self._dispatch_error
+        rule_id = f"DR_{len(self.dispatch_calls)}"
+        self.existing_ids.add(rule_id)
+        return rule_id
+
+    async def delete_dispatch_rule(self, rule_id) -> bool:
+        self.deleted_ids.append(rule_id)
+        self.existing_ids.discard(rule_id)
+        return True
+
+    async def delete_trunk(self, trunk_id) -> bool:
+        self.deleted_ids.append(trunk_id)
+        self.existing_ids.discard(trunk_id)
+        return True
+
+    async def inbound_trunk_exists(self, trunk_id) -> bool:
+        return trunk_id in self.existing_ids
+
+    async def dispatch_rule_exists(self, rule_id) -> bool:
+        return rule_id in self.existing_ids
 
 
 @pytest.fixture
@@ -1231,15 +1266,6 @@ async def test_phone_number(create_phone_number):
 
 
 @pytest.fixture
-def patch_number_manager(monkeypatch):
-    def _patch(manager):
-        monkeypatch.setattr("src.services.phone_number.get_number_manager", lambda _e: manager)
-        return manager
-
-    return _patch
-
-
-@pytest.fixture
 def patch_rental_manager(monkeypatch):
     def _patch(manager):
         monkeypatch.setattr("src.services.phone_number.get_rental_manager", lambda _c: manager)
@@ -1253,6 +1279,16 @@ def fake_crypto(monkeypatch):
     crypto = FakeCrypto()
     monkeypatch.setattr("src.services.phone_number.get_default_crypto", lambda: crypto)
     return crypto
+
+
+@pytest.fixture(autouse=True)
+def fake_sip_trunks(monkeypatch):
+    manager = FakeSipTrunkManager()
+    monkeypatch.setattr(
+        "src.services.phone_number.LiveKitSipTrunkManager",
+        lambda: manager,
+    )
+    return manager
 
 
 def _integration_fake_tool() -> ToolDefinition:

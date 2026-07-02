@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 MINOR_UNITS_PER_MAJOR = 100
 LOCK_SECONDS = 120  # Exolve reservation window (60-600); we Buy immediately after Lock
 BROWSE_LIMIT = 50  # max GetFree results for browse + to re-find a customer's pick at attach time
+FORWARDING_TYPE_STATIC_IP = 4  # Exolve call_forwarding_type: route a DID's inbound to a static SIP IP (livekit-sip)
+FORWARDING_TIMEOUT_SECONDS = 60  # seconds Exolve rings our trunk before giving up
+SIP_PORT = 5060  # port livekit-sip listens on (deploy/livekit/sip.yaml); Exolve forwards DIDs here — fixed, not per-env
 
 
 def _major_to_minor(value: Any) -> int:
@@ -155,6 +158,15 @@ class ExolveRentalManager:
             await self._unlock(number_code, reserve_uid)
             raise
 
+        try:
+            await self._set_call_forwarding(int(number_code))
+        except Exception:
+            logger.warning(
+                f"Exolve DID {number_code} bought but forwarding setup failed — owned at Exolve, unrouted; "
+                f"the monthly numbering report (tests/manual/check_exolve_numbering.py) will surface it"
+            )
+            raise
+
         return AttachedRental(
             provider_resource_id=str(number_code),
             e164_number=_e164(number_code),
@@ -164,22 +176,33 @@ class ExolveRentalManager:
         )
 
     async def _unlock(self, number_code: Any, reserve_uid: Any) -> None:
-        # Exolve names the reservation id `uid` here (it's `reserve_uid` on Buy, `Id` on Lock).
         try:
             await self._api.post_non_idempotent("v1/Unlock", {"number_code": int(number_code), "uid": int(reserve_uid)})
         except Exception:
             logger.warning(f"Exolve Unlock failed for {number_code} after a failed Buy; reservation will auto-expire")
 
-    async def deactivate(self, attached: AttachedRental) -> None:
-        try:
-            await self._api.post_idempotent(
-                "v1/Delete", {"number_code": int(str(attached.provider_resource_id).lstrip("+"))}
+    async def _set_call_forwarding(self, number_code: int) -> None:
+        if not CONFIG.LIVEKIT_SIP_STATIC_IP:
+            raise NumberManagementError(
+                f"LIVEKIT_SIP_STATIC_IP unset — refusing to leave Exolve DID {number_code} unrouted for inbound"
             )
-        except NumberManagementError as e:
-            if e.status_code == 404:  # already released — idempotent on 404, regardless of body text/locale
-                logger.info(f"Exolve number {attached.provider_resource_id} already released; treating as success")
-                return
-            raise  # transient 5xx etc. — let the daily orphan sweep retry rather than drop the number
+        await self._api.post_idempotent(
+            "v1/SetCallForwarding",
+            {
+                "number_code": number_code,
+                "call_forwarding_type": FORWARDING_TYPE_STATIC_IP,
+                "call_forwarding_static": {
+                    "static_ip": CONFIG.LIVEKIT_SIP_STATIC_IP,
+                    "port": SIP_PORT,
+                    "timeout": FORWARDING_TIMEOUT_SECONDS,
+                    "did": number_code,
+                },
+            },
+        )
+
+    async def ensure_forwarding(self, attached: AttachedRental) -> None:
+        # Re-points an already-owned DID (pool claim) at our SIP edge; idempotent.
+        await self._set_call_forwarding(int(str(attached.provider_resource_id).lstrip("+")))
 
     async def list_owned(self) -> list[AttachedRental]:
         data = await self._api.post_idempotent("customer/v1/GetList", {})  # customer-scoped: the purchased numbers

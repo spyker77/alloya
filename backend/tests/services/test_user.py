@@ -6,6 +6,8 @@ import pytest
 from sqlalchemy import delete, select
 
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.models.phone_number import PhoneNumber
 from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
@@ -270,6 +272,35 @@ async def test_delete_solo_owner_no_members_deletes_workspace(db_session, create
     # Verify workspace is gone.
     ws = await db_session.execute(select(Workspace).where(Workspace.id == workspace_id))
     assert ws.scalar_one_or_none() is None
+
+
+async def test_delete_solo_owner_pools_rented_phones_before_cascade(
+    db_session,
+    create_test_user,
+    create_phone_number,
+):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    workspace_id = user.workspace_id
+    rented = await create_phone_number(
+        owner=user,
+        phone_number="+74950000701",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        sip_provider_resource_id="74950000701",
+        country_code="RU",
+    )
+
+    result = await user_service.delete_user(user.user.id)
+
+    assert result.success is True
+    assert result.workspace_deleted is True
+    rows = (
+        (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == workspace_id))).scalars().all()
+    )
+    assert rows == []  # nothing left bound to the dead workspace
+    pooled = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == rented.id))).scalar_one()
+    assert pooled.status == PhoneNumberStatusEnum.POOLED  # survived the cascade for reuse
+    assert pooled.workspace_id is None
 
 
 async def test_delete_co_owner_retains_workspace(db_session, create_test_user, member_in_workspace):

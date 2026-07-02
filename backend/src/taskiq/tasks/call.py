@@ -7,19 +7,24 @@ from sqlalchemy.orm import joinedload
 
 from src.config import CONFIG
 from src.enums.campaign import CampaignStatusEnum
-from src.enums.telephony import DEFAULT_TELEPHONY_PROVIDER, CallStatusEnum, TelephonyProviderEnum
+from src.enums.telephony import (
+    DEFAULT_TELEPHONY_PROVIDER,
+    CallStatusEnum,
+    PhoneNumberSourceEnum,
+    TelephonyProviderEnum,
+)
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.infrastructure.db import db_context
-from src.infrastructure.numbers.factory import get_call_manager
 from src.infrastructure.rate_limiter import RateLimitConfig, RateLimiter
 from src.models.call import Call
 from src.models.campaign import Campaign
-from src.security.jwt import create_stream_token
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
 from src.taskiq import broker
 
 logger = logging.getLogger(__name__)
+
+BYOC_TRUNK_MISSING_ERROR = "У BYOC-номера нет исходящего SIP-транка — переподключите номер и повторите звонок"
 
 
 @broker.task
@@ -56,6 +61,8 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         called_number = call.called_number
         outgoing_number = call.outgoing_number
         provider = call.phone_number.provider if call.phone_number else DEFAULT_TELEPHONY_PROVIDER
+        phone_source = call.phone_number.source if call.phone_number else None
+        phone_trunk_id = call.phone_number.sip_provider_resource_id if call.phone_number else None
         workspace_id = call.workspace_id
         is_test_call = call.phone_number_id is None  # test calls use the platform number → billing-exempt
 
@@ -78,11 +85,15 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         rl_key, rl_rate, rl_capacity = RateLimitConfig.get_telephony_rate_limit(provider)
         await RateLimiter.wait_for_token(key=rl_key, rate=rl_rate, capacity=rl_capacity)
 
+        trunk_id: str | None = None
+        if phone_source == PhoneNumberSourceEnum.BYOC_SIP:
+            if not phone_trunk_id:
+                raise RuntimeError(BYOC_TRUNK_MISSING_ERROR)
+            trunk_id = phone_trunk_id
+
         match provider:
-            case TelephonyProviderEnum.VOXIMPLANT:
-                call_sid = await _initiate_voximplant_call(job_id, called_number, outgoing_number)
             case TelephonyProviderEnum.LIVEKIT:
-                call_sid = await _initiate_livekit_call(job_id, called_number, outgoing_number)
+                call_sid = await _initiate_livekit_call(job_id, called_number, outgoing_number, trunk_id)
             case _:
                 raise ValueError(f"No outbound origination wired for telephony provider {provider}")
 
@@ -114,34 +125,18 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         return {"status": CallStatusEnum.ERROR, "message": str(e)}
 
 
-async def _initiate_voximplant_call(job_id: UUID, called_number: str, outgoing_number: str) -> str:
-    token = create_stream_token(job_id)
-    ws_url = f"wss://{CONFIG.DOMAIN}/api/webhook/call/{job_id}/media-stream?token={token}"
-
-    result = await get_call_manager().start_outbound_call(
-        rule_id=CONFIG.VOXIMPLANT_RULE_ID,
-        called_number=called_number,
-        outgoing_number=outgoing_number,
-        call_id=str(job_id),
-        ws_url=ws_url,
-    )
-
-    # Voximplant returns media_session_access_url for HTTP control of the running scenario.
-    session_url = result.get("media_session_access_url", "")
-    session_id = result.get("result", session_url)
-    return str(session_id)
-
-
 async def _initiate_livekit_call(
     job_id: UUID,
     called_number: str,
     outgoing_number: str,
+    trunk_id: str | None,
 ) -> str:
     room_name = str(job_id)
     if not await LiveKitControlClient().dial_outbound(
         room_name=room_name,
         to_number=called_number,
         from_number=outgoing_number,
+        trunk_id=trunk_id,
     ):
         raise RuntimeError(f"LiveKit outbound origination failed for call {job_id}")
     return room_name

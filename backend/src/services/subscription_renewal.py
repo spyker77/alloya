@@ -166,6 +166,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
             )
             pdf_url = (new_payment.provider_data or {}).get("pdf_url")
     except ValueError as e:
+        wire_auto_cancelled = False
         async with db_context() as db:
             subscription = (
                 await db.execute(select(Subscription).where(Subscription.id == sub_id).with_for_update())
@@ -180,8 +181,11 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                 subscription.status = SubscriptionStatusEnum.CANCELLED
                 subscription.cancelled_at = utcnow()
                 subscription.next_retry_at = None
+                wire_auto_cancelled = True
                 logger.warning(f"Wire renewal {sub_id} auto-cancelled after {subscription.retry_count} attempts")
             await db.commit()
+        if wire_auto_cancelled:
+            await release_workspace_phones_task.kiq(str(workspace_id))  # matches the card-path cancel
         return {"status": "failed", "reason": "t_api_error", "error": str(e)}
 
     if invoice_number is None:

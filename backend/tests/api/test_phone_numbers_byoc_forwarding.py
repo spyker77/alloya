@@ -105,7 +105,7 @@ async def test_attach_403_when_subscription_status_blocks(
 
 async def test_attach_502_on_provider_failure(test_client, auth_headers, create_subscription, patch_rental_manager):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
-    patch_rental_manager(FakeRentalManager(attach=NumberManagementError("voximplant down")))
+    patch_rental_manager(FakeRentalManager(attach=NumberManagementError("provider down")))
 
     response = await test_client.post("/phone-numbers/byoc/forwarding", json=_payload(), headers=auth_headers)
 

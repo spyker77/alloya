@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -5,7 +6,7 @@ from sqlalchemy import select
 from tests.conftest import FakeRentalManager
 
 from src.enums.billing import SubscriptionStatusEnum
-from src.enums.telephony import PhoneNumberSourceEnum
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.phone_number import PhoneNumber
 from src.services.numbers import (
     AttachedRental,
@@ -14,10 +15,10 @@ from src.services.numbers import (
     RentalCatalog,
     RentalCategory,
     RentalCategoryUnavailableError,
-    RentalQuote,
     RentalRegion,
     UnsupportedCountryError,
 )
+from src.utils.time_utils import utcnow
 
 
 def _rental_payload(**overrides) -> dict[str, Any]:
@@ -59,38 +60,6 @@ async def test_catalog_returns_categories_in_kopecks(test_client, auth_headers, 
     assert body["categories"][0]["name"] == "RU MOBILE"
     assert body["categories"][0]["monthly_fee_minor"] == 37_000
     assert body["categories"][1]["setup_fee_minor"] == 336_500
-
-
-async def test_rental_quote_returns_exact_price(test_client, auth_headers, patch_rental_manager):
-    patch_rental_manager(
-        FakeRentalManager(
-            regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=0)],
-            quote=RentalQuote(monthly_fee_minor=42_000, setup_fee_minor=5_000),
-        )
-    )
-
-    response = await test_client.get(
-        "/phone-numbers/rental/quote",
-        params={"country_code": "RU", "category_name": "RU MOBILE", "region_id": "1"},
-        headers=auth_headers,
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["monthly_fee_minor"] == 42_000
-    assert body["setup_fee_minor"] == 5_000
-
-
-async def test_rental_quote_404_for_unknown_region(test_client, auth_headers, patch_rental_manager):
-    patch_rental_manager(FakeRentalManager(regions=[RentalRegion(region_id="99", name="Other", monthly_fee_minor=0)]))
-
-    response = await test_client.get(
-        "/phone-numbers/rental/quote",
-        params={"country_code": "RU", "category_name": "RU MOBILE", "region_id": "1"},
-        headers=auth_headers,
-    )
-
-    assert response.status_code == 404
 
 
 async def test_rental_numbers_returns_available_pool(test_client, auth_headers, patch_rental_manager):
@@ -137,7 +106,7 @@ async def test_rental_numbers_404_for_unknown_region(test_client, auth_headers, 
 async def test_catalog_502_on_provider_failure(test_client, auth_headers, patch_rental_manager):
     class _Boom:
         async def list_catalog(self, _c):
-            raise NumberManagementError("voximplant down")
+            raise NumberManagementError("provider down")
 
     patch_rental_manager(_Boom())
 
@@ -174,7 +143,7 @@ async def test_regions_400_on_unsupported_country(test_client, auth_headers, mon
 async def test_regions_502_on_provider_failure(test_client, auth_headers, patch_rental_manager):
     class _Boom:
         async def list_regions(self, _c, _cat):
-            raise NumberManagementError("voximplant down")
+            raise NumberManagementError("provider down")
 
     patch_rental_manager(_Boom())
 
@@ -322,7 +291,7 @@ async def test_rent_provider_errors_mapped_to_http_status(
     raised = (
         UnsupportedCountryError("No rental manager configured for country 'XX'")
         if exc == "unsupported_country"
-        else NumberManagementError("voximplant down")
+        else NumberManagementError("provider down")
     )
     stub = FakeRentalManager(attach=raised)
     monkeypatch.setattr("src.services.phone_number.get_rental_manager", lambda _c: stub)
@@ -390,3 +359,90 @@ async def test_balance_runway_sums_active_rented(test_client, auth_headers, crea
     assert body["balance_minor"] == 100_000
     assert body["monthly_burn_minor"] == 30_000
     assert body["months_remaining"] is not None
+
+
+async def test_rental_numbers_lists_pooled_first_with_zero_setup(
+    db_session,
+    test_client,
+    auth_headers,
+    create_phone_number,
+    patch_rental_manager,
+):
+    await create_phone_number(
+        phone_number="+74950009101",
+        workspace_id=None,
+        assistant_id=None,
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.POOLED,
+        pooled_at=utcnow() - timedelta(days=10),
+        sip_provider_resource_id="74950009101",
+        country_code="RU",
+        monthly_fee_minor=21_000,
+    )
+    patch_rental_manager(
+        FakeRentalManager(
+            regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=0)],
+            available=[
+                AvailableNumber(
+                    number_code="79001112233",
+                    e164_number="+79001112233",
+                    monthly_fee_minor=15_500,
+                    setup_fee_minor=60_000,
+                )
+            ],
+        )
+    )
+
+    response = await test_client.get(
+        "/phone-numbers/rental/numbers",
+        params={"country_code": "RU", "category_name": "RU MOBILE", "region_id": "1"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body) == 2
+    # The reclaimed number leads the list and carries no setup fee («0 ₽ подключение»).
+    assert body[0]["phone_number"] == "+74950009101"
+    assert body[0]["setup_fee_minor"] == 0
+    assert body[0]["monthly_fee_minor"] == 21_000
+    assert body[1]["phone_number"] == "+79001112233"
+
+
+async def test_rent_pooled_number_by_code_debits_monthly_only(
+    db_session,
+    test_client,
+    auth_headers,
+    test_user,
+    create_subscription,
+    create_phone_number,
+    patch_rental_manager,
+):
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    pooled = await create_phone_number(
+        phone_number="+74950009102",
+        workspace_id=None,
+        assistant_id=None,
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.POOLED,
+        pooled_at=utcnow() - timedelta(days=10),
+        sip_provider_resource_id="74950009102",
+        country_code="RU",
+        monthly_fee_minor=21_000,
+    )
+    manager = patch_rental_manager(FakeRentalManager())
+
+    response = await test_client.post(
+        "/phone-numbers/rental",
+        json=_rental_payload(number_code="74950009102"),
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["id"] == str(pooled.id)
+    assert body["phone_number"] == "+74950009102"
+    assert body["status"] == "active"
+    assert manager.attach_calls == []  # claimed, not bought
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 100_000 - 21_000  # monthly only, no setup fee

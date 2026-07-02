@@ -118,15 +118,9 @@ class RateLimiter:
 
 
 class RateLimitConfig:
-    VOXIMPLANT_CALLS_PER_SECOND = 5.0
-    VOXIMPLANT_BURST_CAPACITY = 10
     LIVEKIT_CALLS_PER_SECOND = 3.0
     LIVEKIT_BURST_CAPACITY = 5
     LLM_BURST_CAPACITY = 10
-
-    @staticmethod
-    def get_global_voximplant_rate_limit_key() -> str:
-        return "rate_limit:voximplant:global"
 
     @staticmethod
     def get_global_livekit_rate_limit_key() -> str:
@@ -135,12 +129,6 @@ class RateLimitConfig:
     @staticmethod
     def get_telephony_rate_limit(provider: TelephonyProviderEnum) -> tuple[str, float, int]:
         match provider:
-            case TelephonyProviderEnum.VOXIMPLANT:
-                return (
-                    RateLimitConfig.get_global_voximplant_rate_limit_key(),
-                    RateLimitConfig.VOXIMPLANT_CALLS_PER_SECOND,
-                    RateLimitConfig.VOXIMPLANT_BURST_CAPACITY,
-                )
             case TelephonyProviderEnum.LIVEKIT:
                 return (
                     RateLimitConfig.get_global_livekit_rate_limit_key(),

@@ -44,6 +44,14 @@ net.core.netdev_max_backlog = 16384
 EOF
 sysctl --system >/dev/null
 
+# The VM has IPv6 addresses assigned but no IPv6 route (Timeweb), so pion/livekit-sip spammed udp6
+# "network is unreachable" gathering IPv6 STUN + ICE candidates on every call. Disable IPv6 → IPv4-only media.
+cat > /etc/sysctl.d/91-disable-ipv6.conf <<'EOF'
+net.ipv6.conf.all.disable_ipv6 = 1
+net.ipv6.conf.default.disable_ipv6 = 1
+EOF
+sysctl --system >/dev/null
+
 # VPC interface for the in-cluster bridge/dispatcher to reach livekit-server. VM-SPECIFIC: verify the
 # interface name (eth1) + IP on a rebuild; if the VPC IP differs, also update livekit.yaml node_ip and
 # the cluster's livekit.apiUrl (ws://<vpc-ip>:7880).

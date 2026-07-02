@@ -87,6 +87,7 @@ class LiveKitControlClient:
         name: str,
         action: str,
         from_number: str | None,
+        trunk_id: str | None,
     ) -> bool:
         if bad := looks_like_bad_destination(to_number):
             logger.warning(f"Refusing LiveKit {action} to disallowed destination {to_number} ({bad})")
@@ -101,7 +102,7 @@ class LiveKitControlClient:
             "action": action,
         }
 
-        resolved = await self._resolve_outbound_trunk_id()
+        resolved = trunk_id if trunk_id is not None else await self._resolve_outbound_trunk_id()
         if not resolved:
             logger.warning(f"No outbound LiveKit trunk available, cannot {action}")
             return False
@@ -115,9 +116,10 @@ class LiveKitControlClient:
             name="Human agent",
             action="transfer",
             from_number=None,  # human transfer presents the trunk's default caller-ID
+            trunk_id=None,  # always the shared platform trunk
         )
 
-    async def dial_outbound(self, room_name: str, to_number: str, from_number: str) -> bool:
+    async def dial_outbound(self, room_name: str, to_number: str, from_number: str, trunk_id: str | None) -> bool:
         return await self._dial_sip_participant(
             room_name=room_name,
             to_number=to_number,
@@ -125,4 +127,5 @@ class LiveKitControlClient:
             name="alloya outbound",
             action="originate outbound call",
             from_number=from_number,
+            trunk_id=trunk_id,
         )

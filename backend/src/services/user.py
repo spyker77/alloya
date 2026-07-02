@@ -32,6 +32,7 @@ from src.services.compliance import (
     purge_workspace_external_data,
 )
 from src.services.consent import CURRENT_CONSENT_VERSION
+from src.services.phone_number import PhoneNumberService
 from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
 
@@ -288,6 +289,7 @@ class UserService:
                 return AccountDeletionResult(success=False, error="last_owner_with_members")
 
             if owner_count <= 1 and member_count <= 1:
+                await PhoneNumberService(self.db).release_workspace_rented_phones(workspace_id)
                 workspace = await self.db.get(Workspace, workspace_id)
                 external_keys = await collect_workspace_storage_keys(self.db, workspace_id)
                 vector_store_ids = await collect_workspace_vector_store_ids(self.db, workspace_id)

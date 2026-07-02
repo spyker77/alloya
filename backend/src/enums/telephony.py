@@ -2,7 +2,6 @@ from enum import StrEnum
 
 
 class TelephonyProviderEnum(StrEnum):
-    VOXIMPLANT = "voximplant"
     LIVEKIT = "livekit"
 
 
@@ -56,11 +55,10 @@ BILLABLE_RENTED_SOURCES = (
 
 
 class PhoneNumberStatusEnum(StrEnum):
-    PENDING = "pending"  # awaiting customer info or test
     PROVISIONING = "provisioning"  # we're calling the provider's API
     ACTIVE = "active"  # in service, can route calls
     SUSPENDED = "suspended"  # renewal failed; held during 30-day grace before release
-    RELEASING = "releasing"  # detach in flight
+    POOLED = "pooled"  # reclaimed into the platform pool (no workspace); claimable with no setup fee
     RELEASED = "released"  # detached / no longer billable
     FAILED = "failed"  # provider rejected; customer must fix and retry
 

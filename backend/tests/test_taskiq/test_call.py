@@ -1,9 +1,10 @@
 from unittest.mock import AsyncMock, patch
 
 from src.enums.campaign import CampaignStatusEnum
-from src.enums.telephony import CallStatusEnum
+from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum
+from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.services.call_session import CallSessionService
-from src.taskiq.tasks.call import process_call_task
+from src.taskiq.tasks.call import BYOC_TRUNK_MISSING_ERROR, process_call_task
 
 
 async def test_process_call_task_success(
@@ -13,12 +14,12 @@ async def test_process_call_task_success(
     create_phone_number,
     clean_global_rate_limit,
 ):
-    phone = await create_phone_number()  # provider defaults to VOXIMPLANT — exercises the Voximplant origination path
+    phone = await create_phone_number()  # provider defaults to LIVEKIT — exercises the LiveKit origination path
     call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
     await db_session.commit()
 
     with patch(
-        "src.taskiq.tasks.call._initiate_voximplant_call",
+        "src.taskiq.tasks.call._initiate_livekit_call",
         AsyncMock(return_value="CA1234567890"),
     ):
         result = await process_call_task(str(call.id))
@@ -51,7 +52,7 @@ async def test_process_call_task_with_pre_acquired_slot(
     await redis_client.sadd(f"phone:{phone.id}:calls", str(call.id))
 
     with patch(
-        "src.taskiq.tasks.call._initiate_voximplant_call",
+        "src.taskiq.tasks.call._initiate_livekit_call",
         AsyncMock(return_value="CA1234567890"),
     ):
         result = await process_call_task(str(call.id))
@@ -83,7 +84,7 @@ async def test_process_call_task_blocked_when_billing_inactive(
             "src.taskiq.tasks.call.can_workspace_make_calls",
             AsyncMock(return_value=(False, "no active subscription")),
         ),
-        patch("src.taskiq.tasks.call._initiate_voximplant_call", AsyncMock()) as mock_initiate,
+        patch("src.taskiq.tasks.call._initiate_livekit_call", AsyncMock()) as mock_initiate,
     ):
         result = await process_call_task(str(call.id))
 
@@ -138,3 +139,86 @@ async def test_process_call_task_requeues_when_campaign_paused(db_session, creat
     mock_gate.assert_not_called()
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.QUEUED
+
+
+async def test_process_call_task_byoc_sip_dials_through_own_trunk(
+    db_session,
+    test_user,
+    create_call,
+    create_phone_number,
+    clean_global_rate_limit,
+):
+    phone = await create_phone_number(
+        phone_number="+74951230500",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        sip_provider_resource_id="OT_byoc_500",
+    )
+    call = await create_call(
+        status=CallStatusEnum.QUEUED,
+        phone_number_id=phone.id,
+        outgoing_number="+74951230500",
+        called_number="+74951234567",
+    )
+    await db_session.commit()
+
+    with patch.object(LiveKitControlClient, "dial_outbound", AsyncMock(return_value=True)) as mock_dial:
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.PROCESSING
+    assert mock_dial.await_args.kwargs["trunk_id"] == "OT_byoc_500"  # the number's own LiveKit trunk
+
+
+async def test_process_call_task_rented_number_uses_shared_trunk(
+    db_session,
+    test_user,
+    create_call,
+    create_phone_number,
+    clean_global_rate_limit,
+):
+    phone = await create_phone_number(
+        phone_number="+74951230501",
+        sip_provider_resource_id="74951230501",  # rented rows carry the Exolve id, NOT a LiveKit trunk
+    )
+    call = await create_call(
+        status=CallStatusEnum.QUEUED,
+        phone_number_id=phone.id,
+        outgoing_number="+74951230501",
+        called_number="+74951234567",
+    )
+    await db_session.commit()
+
+    with patch.object(LiveKitControlClient, "dial_outbound", AsyncMock(return_value=True)) as mock_dial:
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.PROCESSING
+    assert mock_dial.await_args.kwargs["trunk_id"] is None  # shared platform trunk resolved by name
+
+
+async def test_process_call_task_byoc_sip_without_trunk_fails_loud(
+    db_session,
+    test_user,
+    create_call,
+    create_phone_number,
+    clean_global_rate_limit,
+):
+    phone = await create_phone_number(
+        phone_number="+74951230502",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        sip_provider_resource_id=None,
+    )
+    call = await create_call(
+        status=CallStatusEnum.QUEUED,
+        phone_number_id=phone.id,
+        outgoing_number="+74951230502",
+        called_number="+74951234567",
+    )
+    await db_session.commit()
+
+    with patch.object(LiveKitControlClient, "dial_outbound", AsyncMock(return_value=True)) as mock_dial:
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.ERROR
+    mock_dial.assert_not_awaited()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.ERROR
+    assert call.error == BYOC_TRUNK_MISSING_ERROR

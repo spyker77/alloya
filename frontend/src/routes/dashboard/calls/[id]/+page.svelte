@@ -243,7 +243,6 @@
 		try {
 			await navigator.clipboard.writeText(text);
 			copiedNumber = text;
-			toast.success(m.toasts_copied());
 			setTimeout(() => {
 				copiedNumber = null;
 			}, COPY_FEEDBACK_DURATION_MS);

@@ -59,7 +59,7 @@ async def main() -> None:
                         f"install_fee={n.get('install_fee')}  options={n.get('number_options')}"
                     )
 
-        owned = await _section("list_owned (purchased numbers) — expect +79585559611", mgr.list_owned())
+        owned = await _section("list_owned (purchased numbers) — expect our owned DIDs", mgr.list_owned())
         if owned is not None:
             for o in owned:
                 print(f"  {o.e164_number}  resource_id={o.provider_resource_id}  monthly_minor={o.monthly_fee_minor}")

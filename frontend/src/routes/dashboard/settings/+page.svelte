@@ -61,6 +61,12 @@
 
 	let activeTab = $state<Tab>(getInitialTab());
 
+	$effect(() => {
+		const param = page.url.searchParams.get('tab');
+		const target: Tab = param && VALID_TABS.includes(param as Tab) ? (param as Tab) : 'account';
+		if (target !== activeTab) activeTab = target; // follow external nav (e.g. a "top up" link from a dialog)
+	});
+
 	function switchTab(tab: Tab) {
 		if (tab === activeTab) return;
 		if (unsavedChanges.hasAny) {
