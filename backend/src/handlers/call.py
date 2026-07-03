@@ -7,10 +7,10 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import orjson
-import websockets
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
+from src.ai.agents.control_agent import ControlAction
 from src.ai.call_analyst import analyze_sentiment, classify_call_outcome
 from src.ai.models import DEFAULT_AGENT_MODEL, ModelProviderEnum, serialize_units
 from src.ai.prompt_assembler import prepend_handoff_preamble
@@ -22,16 +22,26 @@ from src.enums.telephony import (
     MessageRoleEnum,
 )
 from src.handlers.call_helpers.audio import CallRecorder
-from src.handlers.call_helpers.constants import REALTIME_WS, TIMEOUTS
+from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
-from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, supersedes_last_caller
+from src.handlers.call_helpers.messages import (
+    MessageBuilder,
+    MessageInput,
+    is_meaningful_transcript,
+    supersedes_last_caller,
+)
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
-from src.handlers.call_helpers.provider import build_ws_connection_params, get_provider
-from src.handlers.call_helpers.response_output import process_response_output
+from src.handlers.call_helpers.provider import (
+    build_ws_connection_params,
+    connect_realtime_ws,
+    get_provider,
+    is_recoverable_provider_error,
+)
+from src.handlers.call_helpers.response_output import dead_turn_recovery_command, process_response_output
 from src.handlers.call_helpers.session import CallSessionManager
 from src.handlers.call_helpers.state import (
     CallState,
@@ -123,6 +133,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self._routed_this_utterance = False
         self._inbound_drop_warned = False
         self._outbound_drop_warned = False
+        self._dead_turn_recovered = False
         self.turn = TurnEngine()
 
         self.tools_executor = CallToolsExecutor(self)
@@ -170,14 +181,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         try:
             ws_url, ws_headers = build_ws_connection_params(self.assistant_config.llm_model)
-            async with websockets.connect(
-                ws_url,
-                additional_headers=ws_headers,
-                open_timeout=REALTIME_WS.OPEN_TIMEOUT,
-                ping_interval=REALTIME_WS.PING_INTERVAL,
-                ping_timeout=REALTIME_WS.PING_TIMEOUT,
-                close_timeout=REALTIME_WS.CLOSE_TIMEOUT,
-            ) as provider_ws:
+            async with await connect_realtime_ws(ws_url, ws_headers) as provider_ws:
                 self.provider_ws = provider_ws
                 await self.initialize_session(provider_ws)
 
@@ -423,6 +427,9 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 if self.state.finalized or self.hangup_state.requested or self.hangup_state.closing:
                     break
 
+                if self.state.speech.user_speaking:
+                    continue  # never cut a caller mid-speech; max_call_length backstops a stale flag
+
                 elapsed_silence = time.monotonic() - self.state.speech.last_activity_monotonic
                 if elapsed_silence >= silence_timeout:
                     logger.info(
@@ -554,16 +561,21 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     async def _handle_transcription(self, response: dict[str, Any]) -> None:
         user_transcript = response.get("transcript")
-        if user_transcript:
-            logger.info(f"Call {self.call_id} - User transcript ({len(user_transcript)} chars)")
-            self.state.speech.last_transcript_monotonic = time.monotonic()
-            audio_offset = self.state.speech.last_speech_start_offset_ms
-            if audio_offset is None and self.recorder:
-                audio_offset = self.recorder.get_offset_ms()
-            await self.update_call_messages(
-                MessageBuilder.caller_message(user_transcript, audio_offset_ms=audio_offset)
-            )
-            self._launch_control_decision(list(self.state.messages))
+        if not user_transcript:
+            return
+        if not is_meaningful_transcript(user_transcript):
+            logger.info(f"Call {self.call_id} - Skipped junk transcript {user_transcript!r}")
+            return
+        logger.info(f"Call {self.call_id} - User transcript ({len(user_transcript)} chars)")
+        now = time.monotonic()
+        self.state.speech.last_transcript_monotonic = now
+        self.state.speech.last_activity_monotonic = now  # a mid-monologue prefix is activity for the silence monitor
+        self._dead_turn_recovered = False  # fresh caller turn → allow one silent-turn re-prompt
+        audio_offset = self.state.speech.last_speech_start_offset_ms
+        if audio_offset is None and self.recorder:
+            audio_offset = self.recorder.get_offset_ms()
+        await self.update_call_messages(MessageBuilder.caller_message(user_transcript, audio_offset_ms=audio_offset))
+        self._launch_control_decision(list(self.state.messages))
 
     async def _handle_response_done_event(self, response: dict[str, Any]) -> None:
         await self.handle_response_done(response)
@@ -609,27 +621,44 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
 
         error = response.get("error", response)
+        if is_recoverable_provider_error(error):
+            logger.warning(f"Call {self.call_id} - recoverable provider error, continuing: {error}")
+            # "Empty text" aborts the turn with NO response.done — re-prompt so the caller isn't left in silence.
+            if "Empty text" in str(error.get("message") if isinstance(error, dict) else error):
+                await self._maybe_recover_dead_turn(
+                    self.state.waiting_for_initial_greeting,
+                    produced=False,
+                    control_acted=False,
+                )
+            return
         logger.error(f"Call {self.call_id} - realtime provider error: {error}")
         await self.update_call_messages(MessageBuilder.system_message("Realtime provider error - ending call"))
         self.hangup_state.provider_error = True
         await self.request_hangup(mode=HangupMode.IMMEDIATE)
 
     async def handle_response_done(self, response: dict[str, Any]) -> None:
+        is_greeting = self.state.waiting_for_initial_greeting
+        produced = False
         try:
             output_items = response.get("response", {}).get("output", [])
-            full_text, citations = await process_response_output(
-                output_items, self.tools_executor.tool_names, self.handle_tool_call, log_id=f"Call {self.call_id}"
+            out = await process_response_output(
+                output_items,
+                self.tools_executor.tool_names,
+                self.handle_tool_call,
+                log_id=f"Call {self.call_id}",
             )
-            if full_text:
-                logger.info(f"Call {self.call_id} - Assistant response ({len(full_text)} chars)")
+            # A narrated (unexecuted) file_search leaves the caller with only a filler → re-prompt for a real answer.
+            produced = (bool(out.text) or out.dispatched_tool) and not out.narrated_search
+            if out.text:
+                logger.info(f"Call {self.call_id} - Assistant response ({len(out.text)} chars)")
                 audio_offset = self.state.response_start_offset_ms
                 if audio_offset is None and self.recorder:
                     audio_offset = self.recorder.get_offset_ms()
                 await self.update_call_messages(
                     MessageBuilder.assistant_message(
-                        full_text,
+                        out.text,
                         audio_offset_ms=audio_offset,
-                        citations=citations or None,
+                        citations=out.citations or None,
                     )
                 )
 
@@ -668,8 +697,27 @@ class CallWebSocketHandler(ControlPlaneMixin):
             self.turn.on_response_done()
 
         decision = await self._resolve_pending_control()
+        control_acted = decision is not None and decision.action != ControlAction.STAY
         if decision is not None and not self.hangup_state.requested and not self.state.finalized:
             await self._apply_control_decision(decision)
+
+        await self._maybe_recover_dead_turn(is_greeting, produced, control_acted)
+
+    async def _maybe_recover_dead_turn(self, is_greeting: bool, produced: bool, control_acted: bool) -> None:
+        if (
+            is_greeting
+            or produced
+            or control_acted
+            or self._dead_turn_recovered
+            or self.state.finalized
+            or self.hangup_state.requested
+            or self.state.speech.user_speaking
+            or self.provider_ws is None
+        ):
+            return
+        self._dead_turn_recovered = True
+        logger.warning(f"Call {self.call_id} - dead turn (no spoken answer), re-prompting for a direct reply")
+        await self.provider_ws.send(orjson.dumps(dead_turn_recovery_command()).decode())
 
     async def handle_tool_call(self, item: dict[str, Any]) -> None:
         await self.tools_executor.handle_tool_call(item)
@@ -733,6 +781,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 )
 
         if self.turn.begin_response(item_id):
+            self.state.speech.user_speaking = False  # new response → recover from a missing speech_stopped
             self.state.response_start_timestamp = self.state.latest_media_timestamp
             self.state.response_start_offset_ms = self.recorder.get_offset_ms() if self.recorder else None
             self.state.response_in_progress = True

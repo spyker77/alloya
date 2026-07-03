@@ -87,7 +87,7 @@ class PaymentService:
                         workspace_id=payment.workspace_id,
                         category=CostCategoryEnum.REFUND_CLAWBACK.value,
                         amount_minor=clawed,
-                        currency=CurrencyEnum.RUB,
+                        currency=CONFIG.DEFAULT_CURRENCY,
                         source="refund",
                         detail={"payment_id": str(payment.id), "provider_transaction_id": provider_transaction_id},
                     )

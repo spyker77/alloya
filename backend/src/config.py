@@ -16,6 +16,7 @@ class Config(BaseSettings):
     OPENAI_API_KEY: str = Field(default="")
     YANDEX_API_KEY: str = Field(default="")
     YANDEX_FOLDER_ID: str = Field(default="")
+    YANDEX_REALTIME_BASE_URL: str = Field(default="wss://ai.api.cloud.yandex.net")
     TIMEWEB_AI_API_KEY: str = Field(default="")
     OPENROUTER_API_KEY: str = Field(default="")
     GOOGLE_API_KEY: str = Field(default="")
@@ -34,6 +35,7 @@ class Config(BaseSettings):
 
     ALLOWED_ORIGINS: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
     DOMAIN: str = Field(default="")
+    MEDIA_STREAM_SCHEME: str = Field(default="wss")
     PUBLIC_BASE_URL: str = Field(default="http://localhost:3000")
 
     TIMEZONE: str = Field(default="Europe/Moscow")

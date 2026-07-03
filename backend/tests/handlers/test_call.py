@@ -158,6 +158,33 @@ async def test_response_done_structured_call_skips_leak_recovery():
     handler.handle_tool_call.assert_called_once()
 
 
+async def test_dead_turn_reprompts_for_direct_answer():
+    handler = _make_leak_handler()
+    handler.hangup_state = SimpleNamespace(requested=False)
+    handler.provider_ws = AsyncMock()
+    handler._dead_turn_recovered = False
+
+    await handler.handle_response_done({"response": {"output": []}})
+
+    handler.provider_ws.send.assert_awaited_once()
+    sent = orjson.loads(handler.provider_ws.send.await_args.args[0])
+    assert sent["type"] == "response.create"
+    assert sent["response"]["tool_choice"] == "none"
+
+
+async def test_empty_text_error_reprompts():
+    handler = _make_leak_handler()
+    handler.hangup_state = SimpleNamespace(requested=False)
+    handler.provider_ws = AsyncMock()
+    handler._dead_turn_recovered = False
+
+    await handler._handle_provider_error_event({"type": "error", "error": {"message": "INVALID_ARGUMENT: Empty text"}})
+
+    handler.provider_ws.send.assert_awaited_once()
+    sent = orjson.loads(handler.provider_ws.send.await_args.args[0])
+    assert sent["response"]["tool_choice"] == "none"
+
+
 def _make_error_handler() -> CallWebSocketHandler:
     handler = object.__new__(CallWebSocketHandler)
     handler.turn = TurnEngine()
@@ -188,6 +215,85 @@ async def test_provider_error_is_noop_when_already_winding_down():
 
     assert handler.hangup_state.provider_error is False
     handler.request_hangup.assert_not_called()
+
+
+async def test_recoverable_unoffered_tool_error_keeps_call_alive():
+    handler = _make_error_handler()
+
+    await handler._handle_provider_error_event(
+        {
+            "type": "error",
+            "error": {"message": "Model called unexpected tool file_search"},
+        }
+    )
+
+    assert handler.hangup_state.provider_error is False
+    handler.request_hangup.assert_not_called()
+
+
+async def test_recoverable_pending_tool_error_keeps_call_alive():
+    handler = _make_error_handler()
+
+    await handler._handle_provider_error_event(
+        {
+            "type": "error",
+            "error": {"message": "response rejected: WAITING_FOR_TOOL_RESULT"},
+        }
+    )
+
+    assert handler.hangup_state.provider_error is False
+    handler.request_hangup.assert_not_called()
+
+
+def _make_transcription_handler() -> CallWebSocketHandler:
+    handler = object.__new__(CallWebSocketHandler)
+    handler.turn = TurnEngine()
+    handler.call_id = "transcription"
+    handler.state = CallState()
+    handler.recorder = None
+    handler.update_call_messages = AsyncMock()
+    handler._launch_control_decision = MagicMock()
+    return handler
+
+
+async def test_junk_transcript_skipped_entirely():
+    handler = _make_transcription_handler()
+
+    await handler._handle_transcription({"transcript": "м"})
+
+    handler.update_call_messages.assert_not_called()
+    handler._launch_control_decision.assert_not_called()
+
+
+async def test_transcription_refreshes_silence_activity():
+    handler = _make_transcription_handler()
+    handler.state.speech.last_activity_monotonic = 0.0
+
+    await handler._handle_transcription({"transcript": "я ещё рассказываю свою историю"})
+
+    assert handler.state.speech.last_activity_monotonic > 0.0  # mid-monologue prefixes must feed the monitor
+
+
+async def test_silence_monitor_spares_speaking_caller(monkeypatch):
+    handler = _make_control_handler()
+    handler.assistant_config.silence_timeout_seconds = 10
+    handler.state.speech.user_speaking = True
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    ticks = [0]
+
+    async def fake_sleep(_seconds):
+        clock[0] += 100  # every check is way past the timeout — only the speaking guard can spare the call
+        ticks[0] += 1
+        if ticks[0] >= 3:
+            handler.state.finalized = True
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+
+    await handler._silence_monitor_loop()
+
+    handler.request_hangup.assert_not_called()
+    assert handler.hangup_state.silence_timeout is False
 
 
 async def test_provider_error_is_noop_when_finalized():
@@ -386,19 +492,76 @@ def _patch_load(monkeypatch, target) -> None:
     )
 
 
-async def test_control_decision_dispatches_route_end_escalate():
+async def test_control_decision_dispatches_route_and_escalate():
     handler = _make_control_handler()
     handler._apply_route = AsyncMock()
-    handler._apply_end = AsyncMock()
     handler._apply_escalate = AsyncMock()
     tm = TeammateRef(assistant_id=uuid4(), name="Tech", description="d")
 
     await handler._apply_control_decision(ControlOutcome(ControlAction.ROUTE, tm, None))
     handler._apply_route.assert_awaited_once_with(tm)
-    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
-    handler._apply_end.assert_awaited_once()
     await handler._apply_control_decision(ControlOutcome(ControlAction.ESCALATE, None, None))
     handler._apply_escalate.assert_awaited_once()
+
+
+async def test_control_end_confirms_before_hangup():
+    handler = _make_control_handler()
+    handler._apply_end = AsyncMock()
+    handler.state.speech.user_speaking = False
+    handler._last_control_caller_msg = "спасибо, до свидания"
+
+    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
+    handler._apply_end.assert_not_called()
+    assert handler._end_pending is True
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.call_args_list]
+    assert any(m.get("type") == "response.create" for m in sent)  # spoken re-prompt, not a silent hangup
+
+    handler._last_control_caller_msg = "нет, это всё"  # the caller's answer to the confirm question
+    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
+    handler._apply_end.assert_awaited_once()
+
+
+async def test_control_end_not_confirmed_by_same_utterance():
+    handler = _make_control_handler()
+    handler._apply_end = AsyncMock()
+    handler.state.speech.user_speaking = False
+    handler._last_control_caller_msg = "спасибо"
+
+    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
+    assert handler._end_pending is True
+
+    handler._last_control_caller_msg = "спасибо, до свидания"  # fuller prefix of the arming utterance
+    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
+    handler._apply_end.assert_not_called()
+    assert handler._end_pending is True  # still awaiting a genuinely new turn
+
+
+async def test_control_end_not_armed_when_confirm_undeliverable():
+    # Mirror of the route gate: if the confirm question can't be spoken (caller mid-utterance), defer entirely —
+    # arming without asking would let the next END hang up with no question ever heard.
+    handler = _make_control_handler()
+    handler._apply_end = AsyncMock()
+    handler.state.speech.user_speaking = True
+
+    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
+
+    assert handler._end_pending is False
+    handler._apply_end.assert_not_called()
+    handler.provider_ws.send.assert_not_called()
+
+
+async def test_control_end_confirmation_cancelled_by_live_turn():
+    handler = _make_control_handler()
+    handler._apply_end = AsyncMock()
+    handler._apply_route = AsyncMock()
+    handler.state.speech.user_speaking = False
+
+    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
+    assert handler._end_pending is True
+    await handler._apply_control_decision(ControlOutcome(ControlAction.STAY, None, None))
+    assert handler._end_pending is False
+    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
+    handler._apply_end.assert_not_called()
 
 
 async def test_control_decision_stay_is_noop():
@@ -426,7 +589,7 @@ async def test_control_route_swaps_and_drives_reply(monkeypatch):
     assert any(m.get("type") == "response.create" for m in sent)  # not mid-utterance → drive the reply
 
 
-async def test_control_route_skips_reply_when_caller_speaking(monkeypatch):
+async def test_control_route_deferred_entirely_when_caller_speaking(monkeypatch):
     handler = _make_control_handler()
     target = SimpleNamespace(team_id=handler.assistant_config.team_id, name="Tech", assistant_id=uuid4())
     _patch_load(monkeypatch, target)
@@ -434,8 +597,10 @@ async def test_control_route_skips_reply_when_caller_speaking(monkeypatch):
 
     await handler._apply_route(TeammateRef(assistant_id=target.assistant_id, name="Tech", description="d"))
 
-    handler.swap_active_assistant.assert_awaited_once_with(target)
-    handler.provider_ws.send.assert_not_called()  # let server VAD drive that turn
+    handler.swap_active_assistant.assert_not_called()
+    handler.provider_ws.send.assert_not_called()
+    assert handler.transfer_count == 0
+    assert handler._routed_this_utterance is False  # must re-decide once the utterance completes
 
 
 async def test_control_route_rejects_cross_team_target(monkeypatch):
@@ -625,6 +790,25 @@ async def test_telephony_drops_interrupted_response_audio():
     await handler.handle_audio_delta({"delta": audio, "item_id": "item_99"})
     handler.telephony.send_audio.assert_awaited_once()
     assert handler.turn.discarded_item_id is None
+
+
+async def test_new_response_recovers_stuck_user_speaking_telephony():
+    handler = object.__new__(CallWebSocketHandler)
+    handler.turn = TurnEngine()
+    handler.call_id = "test-stale-speaking"
+    handler.state = CallState()
+    handler.state.speech.user_speaking = True  # speech_stopped never arrived
+    handler.hangup_state = HangupState()
+    handler.websocket = SimpleNamespace()
+    handler.telephony = SimpleNamespace(send_audio=AsyncMock(return_value=True))
+    handler.recorder = None
+    handler.live_manager = None
+    handler.send_mark = AsyncMock()
+    audio = base64.b64encode(b"\xff" * 160).decode()
+
+    await handler.handle_audio_delta({"delta": audio, "item_id": "item_new"})
+
+    assert handler.state.speech.user_speaking is False
 
 
 def _make_lifecycle_handler(silence_timeout_seconds: float = 10, max_duration_seconds: float = 300):

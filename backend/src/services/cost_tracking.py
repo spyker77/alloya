@@ -6,8 +6,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from src.ai.models import Unit, price_usage, serialize_units
+from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
-from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
 from src.models.cost_event import CostEvent
 from src.services.fx import get_usd_to_rub
@@ -50,7 +50,7 @@ class CostService:
                 call_id=call_id,
                 category=category,
                 amount_minor=round(cost * usd_to_rub * 100),
-                currency=CurrencyEnum.RUB,
+                currency=CONFIG.DEFAULT_CURRENCY,
                 source=model,
                 detail=detail,
             )
@@ -108,7 +108,7 @@ class CostService:
                 call_id=call_id,
                 category=category,
                 amount_minor=round(amount_usd * usd_to_rub * 100),
-                currency=CurrencyEnum.RUB,
+                currency=CONFIG.DEFAULT_CURRENCY,
                 source=source,
                 detail=merged_detail,
             )

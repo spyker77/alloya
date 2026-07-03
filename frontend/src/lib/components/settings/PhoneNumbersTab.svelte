@@ -628,13 +628,14 @@
 						onclick={copyEditingPhoneNumber}
 						title={m.settings_phone_copy_number()}
 					>
-						<code class="text-base font-semibold">{editingPhoneNumber.phone_number}</code>
+						<span class="font-mono text-base font-medium">{editingPhoneNumber.phone_number}</span>
 					</button>
 					<Button
 						variant="outline"
 						size="sm"
 						type="button"
 						onclick={copyEditingPhoneNumber}
+						title={m.settings_phone_copy_number()}
 						aria-label={phoneCopied ? m.common_copied() : m.settings_phone_copy_number()}
 					>
 						{#if phoneCopied}

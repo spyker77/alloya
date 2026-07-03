@@ -12,6 +12,7 @@ from src.ai.tool_call_parsing import (
     extract_realtime_tool_leak,
     is_unoffered_tool_error,
     strip_code_fences,
+    strip_narrated_control_tags,
     strip_tool_result_tags,
     visible_prefix_len,
 )
@@ -92,6 +93,37 @@ def test_realtime_leak_bare_datetime_infers_schedule_callback():
     assert call.name == "schedule_callback"
     assert orjson.loads(call.arguments) == {"datetime": "2026-06-20T14:00:00"}
     assert extract_realtime_tool_leak(text, _NAMES)[1] is None
+
+
+def test_realtime_leak_bare_query_infers_file_search():
+    names = _NAMES | {"file_search"}
+    text = '{"query":"сервис аллоя возможности"}'
+    visible, call = extract_realtime_tool_leak(text, names)
+    assert call is not None
+    assert call.name == "file_search"
+    assert orjson.loads(call.arguments) == {"query": "сервис аллоя возможности"}
+    assert visible == ""
+    assert extract_realtime_tool_leak(text, _NAMES)[1] is None  # not recovered when file_search not offered
+
+
+def test_realtime_leak_bare_query_needs_exactly_one_string_arg():
+    names = _NAMES | {"file_search"}
+    assert extract_realtime_tool_leak('{"query":"x","k":1}', names)[1] is None  # extra keys → not the signature
+    assert extract_realtime_tool_leak('{"query":42}', names)[1] is None  # non-string query
+
+
+def test_strip_narrated_control_tags_removes_end_call_and_transfer():
+    assert (
+        strip_narrated_control_tags("Спасибо за обращение, всего доброго! <end_call></end_call>")
+        == "Спасибо за обращение, всего доброго!"
+    )
+    assert strip_narrated_control_tags("Соединяю вас <transfer_to_human>") == "Соединяю вас"
+
+
+def test_strip_narrated_control_tags_preserves_speech_and_non_control_tags():
+    assert strip_narrated_control_tags("Цена меньше <5 000 рублей") == "Цена меньше <5 000 рублей"  # not a tag
+    assert strip_narrated_control_tags("Обычный ответ без меток.") == "Обычный ответ без меток."
+    assert strip_narrated_control_tags("<file_search> открыт") == "<file_search> открыт"
 
 
 def test_realtime_leak_recovers_call_behind_fabricated_result():

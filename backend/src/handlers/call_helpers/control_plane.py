@@ -19,6 +19,17 @@ from src.services.cost_tracking import CostService
 
 logger = logging.getLogger(__name__)
 
+END_CONFIRM_INSTRUCTION = (
+    "Собеседник, похоже, прощается или разговор подходит к концу. Не прощайся и не завершай разговор — "
+    "вместо этого коротко и естественно спроси, нужна ли ещё помощь "
+    "(например: «Хорошо! Подскажите, могу ли ещё чем-то помочь?»). Скажи только это, одним коротким вопросом."
+)
+
+
+def _same_utterance(a: str | None, b: str | None) -> bool:
+    # Yandex re-emits one utterance as growing prefixes (and occasional exact duplicates).
+    return bool(a and b and (b.startswith(a) or a.startswith(b)))
+
 
 class ControlPlaneMixin:
     """Shared route/end/escalate control-plane lifecycle for the realtime handlers (browser + telephony).
@@ -37,6 +48,8 @@ class ControlPlaneMixin:
     _control_task: asyncio.Task[Any] | None
     _last_control_caller_msg: str | None
     _routed_this_utterance: bool
+    _end_pending: bool = False
+    _end_armed_msg: str | None = None  # the utterance that armed the confirm — it must not also "confirm" it
 
     def _launch_control_decision(self, messages: list[MessageInput]) -> None:
         # Route at most once per caller utterance. The realtime model streams ONE utterance as growing-prefix
@@ -92,14 +105,44 @@ class ControlPlaneMixin:
         self._control_task = None
 
     async def _apply_control_decision(self, decision: ControlOutcome) -> None:
+        if decision.action != ControlAction.END:
+            self._end_pending = False  # a live non-goodbye turn cancels a pending end-confirmation
+            self._end_armed_msg = None
         if decision.action == ControlAction.ROUTE and decision.target is not None:
             await self._apply_route(decision.target)
         elif decision.action == ControlAction.END:
-            await self._apply_end()
+            await self._apply_end_decision()
         elif decision.action == ControlAction.ESCALATE:
             await self._apply_escalate()
 
+    async def _apply_end_decision(self) -> None:
+        cur = self._last_control_caller_msg
+        if self._end_pending:
+            if _same_utterance(self._end_armed_msg, cur):
+                # A growing-prefix/duplicate re-decision of the SAME goodbye is not the caller's answer to the
+                # confirm question — keep waiting for a genuinely new turn.
+                logger.info(f"{self._cp_label} - END re-decided by the arming utterance — still awaiting confirmation")
+                return
+            await self._apply_end()  # caller confirmed after the re-prompt → really end
+            return
+        if not await self._confirm_before_end():  # a stray/bystander goodbye can't hang up — ask first
+            return  # confirm undeliverable (caller mid-utterance / no ws) — defer; the next transcript re-decides
+        self._end_pending = True
+        self._end_armed_msg = cur
+
+    async def _confirm_before_end(self) -> bool:
+        if self.provider_ws and not self._cp_caller_speaking:
+            logger.info(f'{self._cp_label} - CONTROL END → confirm ("нужна ли ещё помощь?") before hangup')
+            payload = {"type": "response.create", "response": {"instructions": END_CONFIRM_INSTRUCTION}}
+            await self.provider_ws.send(orjson.dumps(payload).decode())
+            return True
+        logger.info(f"{self._cp_label} - deferred end-confirmation (caller speaking / no ws)")
+        return False
+
     async def _apply_route(self, teammate: TeammateRef) -> None:
+        if self._cp_caller_speaking:
+            logger.info(f"{self._cp_label} - skipped route to {teammate.name} (caller mid-utterance)")
+            return
         if self.transfer_count >= MAX_TRANSFERS_PER_CALL:
             return
         async with db_context() as db:

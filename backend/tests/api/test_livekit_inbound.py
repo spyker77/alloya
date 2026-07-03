@@ -91,6 +91,25 @@ async def test_livekit_inbound_success_returns_call_id_and_ws_url(
     assert "?token=" in data["ws_url"]
 
 
+async def test_livekit_inbound_normalizes_called_without_plus(
+    test_client,
+    monkeypatch,
+    test_assistant,
+    create_phone_number,
+):
+    secret = "lk-secret"
+    monkeypatch.setattr(_SECRET_PATH, secret)
+    phone = await create_phone_number(assistant_id=test_assistant.id, provider=TelephonyProviderEnum.LIVEKIT)
+    bare = phone.phone_number.lstrip("+")
+    assert bare != phone.phone_number  # sanity: the fixture number is stored E.164 (+...)
+    body = _body(caller="79991234567", called=bare, session_id="lk-no-plus")
+
+    response = await test_client.post("/webhook/call/attach", content=body, headers=_signed(secret, body))
+
+    assert response.status_code == 200  # matched the +-stored phone despite the missing +
+    UUID(response.json()["call_id"])
+
+
 async def test_livekit_inbound_accepts_real_bridge_signature(
     test_client,
     monkeypatch,

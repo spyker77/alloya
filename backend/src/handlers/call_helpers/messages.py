@@ -12,6 +12,13 @@ class MessageInput:
     citations: list[dict] | None = None
 
 
+def is_meaningful_transcript(text: str) -> bool:
+    # Yandex STT emits truthy junk for non-speech sounds (' ', '…', 'м'); committing it pollutes the transcript,
+    # burns a control-plane run and can flip the END-confirm gate. Any digit is real (STT normalizes «пять» → '5');
+    # otherwise a real turn carries at least two letters.
+    return any(c.isdigit() for c in text) or sum(c.isalpha() for c in text) >= 2
+
+
 def supersedes_last_caller(last_msg, content: str) -> bool:
     return (
         last_msg is not None

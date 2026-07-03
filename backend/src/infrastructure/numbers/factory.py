@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from src.config import CONFIG
 from src.infrastructure.numbers.exolve_rental_manager import ExolveRentalManager
 from src.services.numbers import RentablePhoneNumberManager, UnsupportedCountryError
 
@@ -39,7 +40,8 @@ COUNTRY_RENTAL: dict[str, RentalRoute] = {
     "RU": RentalRoute(lambda: ExolveRentalManager(_exolve_http_client()), "exolve"),
 }
 
-DEFAULT_RENTAL_COUNTRY = "RU"  # a phone with no country_code (legacy/underived row) routes + bills at the RU rate
+
+DEFAULT_RENTAL_COUNTRY = CONFIG.REGION.value
 
 
 def get_rental_manager(country_code: str | None) -> RentablePhoneNumberManager:

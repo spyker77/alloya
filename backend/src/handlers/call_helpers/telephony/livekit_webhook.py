@@ -5,7 +5,7 @@ import time
 from fastapi import HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from livekit import rtc
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from src.config import CONFIG
 from src.enums.telephony import EndCallReasonEnum
@@ -34,12 +34,23 @@ def disconnect_reason_to_end_reason(reason: int | None) -> EndCallReasonEnum | N
     return None
 
 
+def _to_e164(value: str) -> str:
+    # LiveKit's To/From user can arrive without the leading + (Exolve sends "79011297161"); the DB stores E.164
+    # and the phone lookup is exact-match, so coerce a bare digit string to + form. Non-digit/empty pass through.
+    return f"+{value}" if value.isdigit() else value
+
+
 class LiveKitInboundRequest(BaseModel):
     # caller/called are required keys but may be empty on an outbound leg (the callee's SIP attributes can
     # be blank); resolution there is by session_id, not by number. A missing key still fails validation.
     caller: str = Field(..., description="E.164 ANI — from the SIP participant's sip.phoneNumber")
     called: str = Field(..., description="E.164 DID — from sip.trunkPhoneNumber")
     session_id: str = Field(min_length=1, description="LiveKit room name (the bridge echoes it in the WS 'start')")
+
+    @field_validator("caller", "called")
+    @classmethod
+    def _coerce_e164(cls, v: str) -> str:
+        return _to_e164(v)
 
 
 class LiveKitInboundResponse(BaseModel):

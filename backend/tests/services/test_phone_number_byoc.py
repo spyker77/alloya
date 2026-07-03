@@ -142,11 +142,12 @@ async def test_attach_no_password_skips_encryption(db_session, test_user):
     "phone_number,expected_country",
     [
         ("+74951234567", "RU"),
+        ("+77012345678", "KZ"),  # +7 7xx is Kazakhstan, no longer misfiled as RU
         ("+12025551234", None),
-        ("+375291234567", None),
+        ("+375291234567", "BY"),
         ("+442071234567", None),
     ],
-    ids=["ru", "us", "by", "uk"],
+    ids=["ru", "kz", "us", "by", "uk"],
 )
 def test_country_code_for(phone_number, expected_country):
     assert _country_code_for(phone_number) == expected_country

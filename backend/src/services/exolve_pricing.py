@@ -1,6 +1,9 @@
 import logging
 import math
 
+from src.enums.common import CountryCodeEnum
+from src.utils.phone_geo import country_for_e164
+
 logger = logging.getLogger(__name__)
 
 # ₽/min, VAT-inclusive (МТС Exolve VOIP tariff). Internal cost attribution (CostEvent), not customer
@@ -232,17 +235,20 @@ def _ru_landline_rate(digits: str) -> float:
 
 def _rate_rub_per_min(called_number: str) -> float:
     digits = called_number.lstrip("+")
-    if digits.startswith("375"):  # Belarus
-        return BY_MOBILE if digits.startswith(BY_MOBILE_PREFIXES) else BY_LANDLINE
-    if digits.startswith("7") and len(digits) >= 2:
-        second = digits[1]
-        if second == "9":  # RU mobile
-            return RU_MOBILE
-        if second == "7":  # Kazakhstan — RU never uses +7 7xx, so this is unambiguous
+    match country_for_e164(called_number):
+        case CountryCodeEnum.BY:
+            return BY_MOBILE if digits.startswith(BY_MOBILE_PREFIXES) else BY_LANDLINE
+        case CountryCodeEnum.KZ:  # +7 7[12]x = KZ fixed, rest of +7 7xx = KZ mobile
             return KZ_LANDLINE if digits[2:3] in KZ_FIXED_THIRD else KZ_MOBILE
-        if second == "8" and digits[2:3] == "0":  # +7 80x — special-services block (toll-free/premium), not geographic
-            logger.warning(f"Exolve pricing: +7 80x special-service range, not a normal destination: {called_number}")
+        case CountryCodeEnum.RU:
+            if digits[1:2] == "9":  # RU mobile
+                return RU_MOBILE
+            if digits[1:2] == "8" and digits[2:3] == "0":  # +7 80x special-services (toll-free/premium)
+                logger.warning(
+                    f"Exolve pricing: +7 80x special-service range, not a normal destination: {called_number}"
+                )
+                return 0.0
+            return _ru_landline_rate(digits)  # RU landline (+7 3/4/8xx geographic)
+        case _:
+            logger.warning(f"Exolve pricing: destination outside RU/KZ/BY allowlist: {called_number}")
             return 0.0
-        return _ru_landline_rate(digits)  # RU landline (+7 3/4/8xx geographic)
-    logger.warning(f"Exolve pricing: destination outside RU/KZ/BY allowlist: {called_number}")
-    return 0.0

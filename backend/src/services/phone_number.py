@@ -51,6 +51,7 @@ from src.services.numbers import (
     UnsupportedCountryError,
 )
 from src.utils.db_utils import paginate
+from src.utils.phone_geo import country_for_e164
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -1007,9 +1008,8 @@ async def _cache_store_regions(key: str, regions: list) -> None:
 
 
 def _country_code_for(e164_phone_number: str) -> str | None:
-    if e164_phone_number.startswith("+7"):
-        return "RU"
-    return None
+    country = country_for_e164(e164_phone_number)
+    return country.value if country else None
 
 
 async def get_phone_number_service(db: AsyncSession = Depends(get_db)) -> PhoneNumberService:

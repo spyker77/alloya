@@ -9,20 +9,31 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import orjson
-import websockets
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
+from src.ai.agents.control_agent import ControlAction
 from src.ai.models import ModelProviderEnum
 from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
-from src.handlers.call_helpers.constants import REALTIME_WS, TIMEOUTS, build_vad_config
+from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
-from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, supersedes_last_caller
-from src.handlers.call_helpers.provider import build_ws_connection_params, get_provider, send_tool_response
-from src.handlers.call_helpers.response_output import process_response_output
+from src.handlers.call_helpers.messages import (
+    MessageBuilder,
+    MessageInput,
+    is_meaningful_transcript,
+    supersedes_last_caller,
+)
+from src.handlers.call_helpers.provider import (
+    build_ws_connection_params,
+    connect_realtime_ws,
+    get_provider,
+    is_recoverable_provider_error,
+    send_tool_response,
+)
+from src.handlers.call_helpers.response_output import dead_turn_recovery_command, process_response_output
 from src.handlers.call_helpers.session import (
     BROWSER_AUDIO_FORMAT,
     build_openai_session_update,
@@ -75,6 +86,7 @@ class WebCallHandler(ControlPlaneMixin):
         self._control_task: asyncio.Task | None = None
         self._last_control_caller_msg: str | None = None
         self._routed_this_utterance = False
+        self._dead_turn_recovered = False  # one silent-turn re-prompt per caller turn
         self.turn = TurnEngine()
         self.tool_names: frozenset[str] = frozenset()  # names of the last-built tools (for leak recovery)
         self.dispatcher = ToolDispatcher(
@@ -91,14 +103,7 @@ class WebCallHandler(ControlPlaneMixin):
 
         try:
             ws_url, ws_headers = build_ws_connection_params(self.assistant_config.llm_model)
-            async with websockets.connect(
-                ws_url,
-                additional_headers=ws_headers,
-                open_timeout=REALTIME_WS.OPEN_TIMEOUT,
-                ping_interval=REALTIME_WS.PING_INTERVAL,
-                ping_timeout=REALTIME_WS.PING_TIMEOUT,
-                close_timeout=REALTIME_WS.CLOSE_TIMEOUT,
-            ) as provider_ws:
+            async with await connect_realtime_ws(ws_url, ws_headers) as provider_ws:
                 self.provider_ws = provider_ws
                 self.state.connected = True
 
@@ -247,6 +252,16 @@ class WebCallHandler(ControlPlaneMixin):
         event_type = response.get("type")
         match event_type:
             case "error":
+                err = response.get("error", response)
+                if is_recoverable_provider_error(err):
+                    logger.warning(f"Web call {self.session_id} - recoverable provider error, continuing: {response}")
+                    if "Empty text" in str(err.get("message") if isinstance(err, dict) else err):
+                        await self._maybe_recover_dead_turn(
+                            self.state.waiting_for_initial_greeting,
+                            produced=False,
+                            control_acted=False,
+                        )
+                    return
                 logger.error(f"Web call {self.session_id} - provider error: {response}")
                 await self.send_to_browser({"type": "error", "message": "Realtime provider error"})
                 self.state.finalized = True
@@ -257,10 +272,17 @@ class WebCallHandler(ControlPlaneMixin):
                     self.state.tokens.add_output_audio(len(base64.b64decode(response["delta"])), 24000)
                 for intent in self.turn.on_audio_delta(response.get("item_id"), response["delta"]):
                     if isinstance(intent, ForwardAudio):
+                        # Mirror telephony: only audio the caller actually receives counts as activity —
+                        # discarded barge-in tails / leak-suppressed audio must not reset the silence clock.
+                        self.state.last_activity_monotonic = time.monotonic()
                         await self.send_to_browser({"type": "audio", "audio": intent.delta})
             case "conversation.item.input_audio_transcription.completed":
                 transcript = response.get("transcript", "")
-                if transcript:
+                if transcript and not is_meaningful_transcript(transcript):
+                    logger.info(f"Web call {self.session_id} - Skipped junk transcript {transcript!r}")
+                elif transcript:
+                    self.state.last_activity_monotonic = time.monotonic()  # mid-monologue prefixes are activity
+                    self._dead_turn_recovered = False  # fresh caller turn → allow one silent-turn re-prompt
                     msgs = self.state.messages
                     if msgs and supersedes_last_caller(msgs[-1], transcript):
                         msgs[-1] = MessageBuilder.caller_message(transcript)  # collapse the growing-prefix partial
@@ -302,6 +324,8 @@ class WebCallHandler(ControlPlaneMixin):
                 await asyncio.sleep(TIMEOUTS.SILENCE_CHECK_INTERVAL)
                 if self.state.finalized:
                     break
+                if self.turn.caller_speaking:
+                    continue  # never cut a caller mid-speech; max_duration backstops a stale flag
                 if time.monotonic() - self.state.last_activity_monotonic >= silence_timeout:
                     await self._force_end("silence_timeout")
                     break
@@ -324,22 +348,24 @@ class WebCallHandler(ControlPlaneMixin):
         if usage:
             self.state.tokens.update_from_openai(usage, cached_inclusive=self.provider != ModelProviderEnum.YANDEX)
 
+        is_greeting = self.state.waiting_for_initial_greeting
         decision = await self._resolve_pending_control()
 
         output_items = response.get("response", {}).get("output", [])
-        full_text, _ = await process_response_output(
+        out = await process_response_output(
             output_items,
             self.tool_names,
             self._handle_tool_call,
             log_id=f"Web call {self.session_id}",
         )
 
-        if full_text:
-            self.state.messages.append(MessageBuilder.assistant_message(full_text))
-            await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": full_text})
+        if out.text:
+            self.state.messages.append(MessageBuilder.assistant_message(out.text))
+            await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": out.text})
 
         self.turn.on_response_done()
 
+        control_acted = decision is not None and decision.action != ControlAction.STAY
         if decision is not None and not self.state.finalized:
             await self._apply_control_decision(decision)
 
@@ -347,6 +373,25 @@ class WebCallHandler(ControlPlaneMixin):
         if self.state.waiting_for_initial_greeting:
             self.state.waiting_for_initial_greeting = False
             self.vad_enable_task = asyncio.create_task(self._delayed_enable_turn_detection())
+
+        # A narrated (unexecuted) file_search leaves the caller with only a filler → re-prompt for a real answer.
+        produced = (bool(out.text) or out.dispatched_tool) and not out.narrated_search
+        await self._maybe_recover_dead_turn(is_greeting, produced=produced, control_acted=control_acted)
+
+    async def _maybe_recover_dead_turn(self, is_greeting: bool, produced: bool, control_acted: bool) -> None:
+        if (
+            is_greeting
+            or produced
+            or control_acted
+            or self._dead_turn_recovered
+            or self.state.finalized
+            or self.turn.caller_speaking
+            or self.provider_ws is None
+        ):
+            return
+        self._dead_turn_recovered = True
+        logger.warning(f"Web call {self.session_id} - dead turn (no spoken answer), re-prompting for a direct reply")
+        await self.provider_ws.send(orjson.dumps(dead_turn_recovery_command()).decode())
 
     async def _handle_tool_call(self, item: dict) -> None:
         # Realtime API hangs without function_call_output + response.create.

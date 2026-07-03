@@ -49,6 +49,10 @@ def _stay(usage: RunUsage | None) -> ControlOutcome:
     return ControlOutcome(action=ControlAction.STAY, target=None, usage=usage)
 
 
+def _last_caller(messages: list[MessageInput]) -> str:
+    return next((m.content for m in reversed(messages) if m.speaker == SpeakerEnum.CALLER), "")
+
+
 async def decide_action(
     messages: list[MessageInput],
     teammates: list[TeammateRef],
@@ -97,7 +101,11 @@ async def decide_action(
     if d.action in (ControlAction.END, ControlAction.ESCALATE):
         if d.confidence < TERMINAL_MIN_CONFIDENCE:
             return _stay(result.usage)
-        logger.info(f"Control → {d.action.value.upper()} (conf={d.confidence:.2f}, {elapsed_ms:.0f}ms) {d.reason}")
+        last = _last_caller(convo)
+        logger.info(
+            f"Control → {d.action.value.upper()} (conf={d.confidence:.2f}, {elapsed_ms:.0f}ms) "
+            f"last={last[:80]!r} reason={d.reason}"
+        )
         return ControlOutcome(action=d.action, target=None, usage=result.usage)
 
     return _stay(result.usage)

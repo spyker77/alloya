@@ -6,8 +6,19 @@ from src.handlers.call_helpers.messages import (
     MessageBuilder,
     MessageInput,
     _rewind_offset,
+    is_meaningful_transcript,
     supersedes_last_caller,
 )
+
+
+@pytest.mark.parametrize("junk", ["", " ", "…", "м", "а", "?!", ". ."])
+def test_junk_transcripts_are_not_meaningful(junk):
+    assert is_meaningful_transcript(junk) is False
+
+
+@pytest.mark.parametrize("real", ["да", "нет", "ага", "всё", "хочу записаться", "55", "5"])
+def test_real_transcripts_are_meaningful(real):
+    assert is_meaningful_transcript(real) is True
 
 
 def test_message_input_creation():

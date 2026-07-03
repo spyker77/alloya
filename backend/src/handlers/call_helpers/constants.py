@@ -32,6 +32,8 @@ class RealtimeWsConstants:
     PING_INTERVAL: float = 20.0  # keepalive ping cadence
     PING_TIMEOUT: float = 20.0  # drop a wedged socket if no pong (≈40s worst-case detection)
     CLOSE_TIMEOUT: float = 5.0  # cap graceful-close wait
+    CONNECT_ATTEMPTS: int = 3  # session-open tries — the carrier leg is already answered and billing
+    CONNECT_RETRY_BACKOFF: float = 0.5  # seconds, linear per attempt
 
 
 @dataclass(frozen=True)

@@ -1,11 +1,13 @@
 import asyncio
 import base64
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 from sqlalchemy import select
 
+from src.ai.agents.control_agent import ControlAction
+from src.ai.control import ControlOutcome
 from src.ai.models import price_usage
 from src.enums.assistant import ModelProviderEnum
 from src.enums.billing import CostCategoryEnum
@@ -35,11 +37,131 @@ def _make_handler() -> WebCallHandler:
     handler._control_task = None
     handler._last_control_caller_msg = None
     handler._routed_this_utterance = False
+    handler._dead_turn_recovered = False
     handler.turn = TurnEngine()
     handler.assistant_config = SimpleNamespace(teammates=[])  # not a supervisor team
+    handler.provider_ws = AsyncMock()
     handler.send_to_browser = AsyncMock()
     handler._handle_tool_call = AsyncMock()
     return handler
+
+
+async def _run_response_done(handler, output: list[dict]) -> None:
+    await handler._handle_response_done({"response": {"output": output}})
+
+
+async def test_dead_turn_reprompts_for_direct_answer():
+    handler = _make_handler()
+    await _run_response_done(handler, [])
+
+    handler.provider_ws.send.assert_awaited_once()
+    sent = orjson.loads(handler.provider_ws.send.await_args.args[0])
+    assert sent["type"] == "response.create"
+    assert sent["response"]["tool_choice"] == "none"
+    assert handler._dead_turn_recovered is True
+
+
+async def test_dead_turn_recovers_at_most_once_per_caller_turn():
+    handler = _make_handler()
+    handler._dead_turn_recovered = True  # already recovered this caller turn
+    await _run_response_done(handler, [])
+    handler.provider_ws.send.assert_not_awaited()
+
+
+async def test_narrated_file_search_only_turn_is_dead_and_recovers():
+    handler = _make_handler()
+    handler.tool_names = frozenset({"file_search"})
+    await _run_response_done(handler, [{"content": [{"type": "output_text", "text": '{"query":"цены"}'}]}])
+
+    handler.provider_ws.send.assert_awaited_once()
+    handler._handle_tool_call.assert_not_awaited()  # server-side tool never dispatched
+
+
+async def test_real_tool_turn_does_not_reprompt():
+    handler = _make_handler()
+    await _run_response_done(
+        handler,
+        [
+            {
+                "type": "function_call",
+                "name": "end_call",
+                "call_id": "c",
+                "arguments": "{}",
+            },
+        ],
+    )
+    handler.provider_ws.send.assert_not_awaited()  # a real tool ran → not dead
+
+
+async def test_spoken_turn_does_not_reprompt():
+    handler = _make_handler()
+    await _run_response_done(handler, [{"content": [{"type": "output_audio", "transcript": "Чем помочь?"}]}])
+    handler.provider_ws.send.assert_not_awaited()  # the caller heard a reply
+
+
+async def test_narrated_file_search_reprompts_for_real_answer():
+    handler = _make_handler()
+    handler.tool_names = frozenset({"file_search"})
+    await _run_response_done(
+        handler,
+        [
+            {
+                "content": [
+                    {"type": "output_text", "text": 'Секунду, уточню.\n\n<file_search>{"query":"цены"}</file_search>'}
+                ]
+            }
+        ],
+    )
+    handler.provider_ws.send.assert_awaited_once()
+    sent = orjson.loads(handler.provider_ws.send.await_args.args[0])
+    assert sent["type"] == "response.create"
+    assert sent["response"]["tool_choice"] == "none"
+
+
+async def test_greeting_dead_turn_is_exempt():
+    handler = _make_handler()
+    handler.state.waiting_for_initial_greeting = True
+    handler._delayed_enable_turn_detection = AsyncMock()
+    await _run_response_done(handler, [])
+    handler.provider_ws.send.assert_not_awaited()  # greeting turn is never re-prompted
+
+
+async def test_empty_text_error_reprompts_for_direct_answer():
+    handler = _make_handler()
+    await handler._handle_openai_message(
+        {
+            "type": "error",
+            "error": {"message": "INVALID_ARGUMENT: Empty text, internal_id=x&client_request_id=undefined"},
+        }
+    )
+    handler.provider_ws.send.assert_awaited_once()
+    sent = orjson.loads(handler.provider_ws.send.await_args.args[0])
+    assert sent["type"] == "response.create"
+    assert sent["response"]["tool_choice"] == "none"
+
+
+async def test_other_recoverable_error_does_not_reprompt():
+    handler = _make_handler()
+    await handler._handle_openai_message(
+        {
+            "type": "error",
+            "error": {"message": "Model called unexpected tool file_search"},
+        }
+    )
+    handler.provider_ws.send.assert_not_awaited()
+
+
+async def test_dead_turn_yields_to_control_route():
+    handler = _make_handler()
+    handler._resolve_pending_control = AsyncMock(
+        return_value=ControlOutcome(action=ControlAction.ROUTE, target=SimpleNamespace(name="Продажи"), usage=None)
+    )
+    handler._apply_control_decision = AsyncMock()  # stand in for the real swap + post-swap response.create
+    await _run_response_done(handler, [])  # silent hand-off turn
+
+    handler._apply_control_decision.assert_awaited_once()
+    handler.provider_ws.send.assert_not_awaited()  # no colliding recovery re-prompt
+    assert handler._dead_turn_recovered is False
 
 
 async def test_text_leak_gates_audio():
@@ -178,6 +300,84 @@ async def test_idle_silence_timeout_ends_session(monkeypatch):
     assert any(
         c.args[0] == {"type": "call_ended", "reason": "silence_timeout"} for c in handler.send_to_browser.call_args_list
     )
+
+
+async def test_silence_monitor_spares_speaking_caller(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(teammates=[], silence_timeout_seconds=10)
+    handler.turn.on_speech_started()  # caller mid-utterance
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    ticks = [0]
+
+    async def fake_sleep(_seconds):
+        clock[0] += 100  # every check is way past the timeout — only the speaking guard can spare the call
+        ticks[0] += 1
+        if ticks[0] >= 3:
+            handler.state.finalized = True
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+
+    await handler._silence_monitor_loop()
+
+    assert not any(c.args[0].get("type") == "call_ended" for c in handler.send_to_browser.call_args_list)
+
+
+async def test_junk_transcript_not_committed():
+    handler = _make_handler()
+    handler._launch_control_decision = MagicMock()
+
+    await handler._handle_openai_message(
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "transcript": "м",
+        }
+    )
+
+    assert handler.state.messages == []
+    handler.send_to_browser.assert_not_called()
+    handler._launch_control_decision.assert_not_called()
+
+
+async def test_recoverable_provider_error_does_not_finalize():
+    handler = _make_handler()
+
+    await handler._handle_openai_message(
+        {
+            "type": "error",
+            "error": {"message": "Model called unexpected tool file_search"},
+        }
+    )
+
+    assert handler.state.finalized is False
+    handler.send_to_browser.assert_not_called()
+
+
+async def test_unknown_provider_error_still_finalizes():
+    handler = _make_handler()
+
+    await handler._handle_openai_message({"type": "error", "error": {"message": "internal server error"}})
+
+    assert handler.state.finalized is True
+
+
+async def test_assistant_audio_refreshes_silence_activity():
+    handler = _make_handler()
+    handler.state.last_activity_monotonic = 0.0
+
+    await handler._handle_openai_message({"type": "response.audio.delta", "delta": _AUDIO_CHUNK})
+
+    assert handler.state.last_activity_monotonic > 0.0
+
+
+async def test_suppressed_audio_does_not_refresh_silence_activity():
+    handler = _make_handler()
+    handler.state.last_activity_monotonic = 0.0
+    handler.turn.discarded_item_id = "item_1"  # a prior barge-in marked this response for dropping
+
+    await handler._handle_openai_message({"type": "response.audio.delta", "delta": _AUDIO_CHUNK, "item_id": "item_1"})
+
+    assert handler.state.last_activity_monotonic == 0.0
 
 
 async def test_max_duration_ends_session(monkeypatch):

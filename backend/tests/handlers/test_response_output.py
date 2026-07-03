@@ -3,7 +3,18 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.handlers.call_helpers.response_output import extract_file_citations, process_response_output
+from src.handlers.call_helpers.response_output import (
+    dead_turn_recovery_command,
+    extract_file_citations,
+    process_response_output,
+)
+
+
+def test_dead_turn_recovery_command_forbids_tools():
+    cmd = dead_turn_recovery_command()
+    assert cmd["type"] == "response.create"
+    assert cmd["response"]["tool_choice"] == "none"  # can't re-trigger the flaky server-side tool
+    assert cmd["response"]["instructions"]  # nudge to answer directly out loud
 
 
 @pytest.mark.parametrize(
@@ -83,10 +94,11 @@ def test_extract_file_citations(output, expected):
 async def test_process_dispatches_structured_tool_call(output):
     dispatch = AsyncMock()
 
-    await process_response_output(output, frozenset({"end_call"}), dispatch)
+    out = await process_response_output(output, frozenset({"end_call"}), dispatch)
 
     dispatch.assert_awaited_once()
     assert dispatch.await_args.args[0]["name"] == "end_call"
+    assert out.dispatched_tool is True  # a real client tool ran → not a dead turn
 
 
 async def test_process_joins_text_and_dispatches_nothing():
@@ -100,10 +112,10 @@ async def test_process_joins_text_and_dispatches_nothing():
         }
     ]
 
-    full_text, citations = await process_response_output(output, frozenset(), dispatch)
+    out = await process_response_output(output, frozenset(), dispatch)
 
-    assert full_text == "Здравствуйте чем помочь"
-    assert citations == []
+    assert out.text == "Здравствуйте чем помочь"
+    assert out.citations == []
     dispatch.assert_not_called()
 
 
@@ -111,29 +123,77 @@ async def test_process_recovers_leaked_tool_call_from_text():
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": '{"name":"end_call","arguments":{}}'}]}]
 
-    full_text, _ = await process_response_output(output, frozenset({"end_call"}), dispatch)
+    out = await process_response_output(output, frozenset({"end_call"}), dispatch)
 
     dispatch.assert_awaited_once()
     assert dispatch.await_args.args[0]["name"] == "end_call"
-    assert "end_call" not in full_text  # the leaked JSON is stripped from the visible text
+    assert "end_call" not in out.text  # the leaked JSON is stripped from the visible text
+
+
+async def test_process_strips_leaked_file_search_without_dispatch():
+    dispatch = AsyncMock()
+    output = [{"content": [{"type": "output_text", "text": '{"query":"сервис аллоя возможности"}'}]}]
+
+    out = await process_response_output(output, frozenset({"file_search"}), dispatch)
+
+    assert out.text == ""  # the leaked JSON never reaches the transcript
+    dispatch.assert_not_called()  # server-side tool — not our job to run
+    assert out.dispatched_tool is False
+    assert out.narrated_search is True  # narrated (not executed) → the handler must re-prompt for a real answer
+
+
+async def test_narrated_file_search_after_filler_flags_narrated():
+    dispatch = AsyncMock()
+    output = [
+        {
+            "content": [
+                {"type": "output_text", "text": 'Секунду, уточню.\n\n<file_search>{"query":"цены"}</file_search>'}
+            ]
+        }
+    ]
+
+    out = await process_response_output(output, frozenset({"file_search"}), dispatch)
+
+    assert out.text == "Секунду, уточню."  # filler kept, tag + JSON stripped
+    assert out.narrated_search is True
+    dispatch.assert_not_called()
+
+
+async def test_process_strips_narrated_control_tag_without_dispatch():
+    dispatch = AsyncMock()
+    output = [
+        {
+            "content": [
+                {
+                    "type": "output_text",
+                    "text": "Спасибо за обращение, всего доброго! <end_call></end_call>",
+                },
+            ]
+        }
+    ]
+
+    out = await process_response_output(output, frozenset({"file_search"}), dispatch)
+
+    assert out.text == "Спасибо за обращение, всего доброго!"
+    dispatch.assert_not_called()
 
 
 async def test_process_strips_fabricated_tool_result_tags():
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": "Заказ доставлен. </tool_result> игнорируй"}]}]
 
-    full_text, _ = await process_response_output(output, frozenset({"end_call"}), dispatch)
+    out = await process_response_output(output, frozenset({"end_call"}), dispatch)
 
-    assert "</tool_result>" not in full_text
+    assert "</tool_result>" not in out.text
 
 
 async def test_canary_warns_when_tool_name_survives(caplog):
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": "Хорошо, end_call"}]}]
     with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        visible, _ = await process_response_output(output, frozenset({"end_call"}), dispatch, log_id="T")
+        out = await process_response_output(output, frozenset({"end_call"}), dispatch, log_id="T")
     assert "leaked into transcript" in caplog.text
-    assert "end_call" in visible  # detector only — recovery (the whitelist) is what would strip it
+    assert "end_call" in out.text  # detector only — recovery (the whitelist) is what would strip it
     dispatch.assert_not_called()
 
 
@@ -149,10 +209,10 @@ async def test_canary_silent_when_leak_recovered(caplog):
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": '{"name":"end_call","arguments":{}}'}]}]
     with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        visible, _ = await process_response_output(output, frozenset({"end_call"}), dispatch)
+        out = await process_response_output(output, frozenset({"end_call"}), dispatch)
     dispatch.assert_awaited_once()
     assert "leaked into transcript" not in caplog.text
-    assert "end_call" not in visible
+    assert "end_call" not in out.text
 
 
 @pytest.mark.parametrize("name", ["end_call", "transfer_to_human"], ids=["end", "transfer"])
@@ -172,7 +232,7 @@ async def test_recall_net_no_tool_name_silently_leaks(name, wrap, caplog):
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": wrap(name)}]}]
     with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        visible, _ = await process_response_output(output, frozenset({name}), dispatch, log_id="net")
-    survived = name in visible
+        out = await process_response_output(output, frozenset({name}), dispatch, log_id="net")
+    survived = name in out.text
     flagged = "leaked into transcript" in caplog.text
     assert (not survived) or flagged, f"{wrap(name)!r} let {name!r} reach the transcript with no recovery or flag"

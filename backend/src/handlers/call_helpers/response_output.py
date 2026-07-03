@@ -1,9 +1,37 @@
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
-from src.ai.tool_call_parsing import extract_realtime_tool_leak, strip_tool_result_tags
+from src.ai.tool_call_parsing import (
+    FILE_SEARCH_TOOL_NAME,
+    extract_realtime_tool_leak,
+    strip_narrated_control_tags,
+    strip_tool_result_tags,
+)
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ResponseOutput:
+    text: str
+    citations: list[dict]
+    dispatched_tool: bool
+    narrated_search: bool
+
+
+DEAD_TURN_RECOVERY_INSTRUCTIONS = (
+    "Ответь на последний вопрос собеседника вслух, кратко, из того, что тебе уже известно. "
+    "НЕ ищи в базе знаний, НЕ вызывай инструменты, НЕ пиши теги, JSON или названия инструментов — "
+    "только живая речь. Если точных данных нет — коротко скажи, что уточнишь, и предложи менеджера."
+)
+
+
+def dead_turn_recovery_command() -> dict:
+    return {
+        "type": "response.create",
+        "response": {"tool_choice": "none", "instructions": DEAD_TURN_RECOVERY_INSTRUCTIONS},
+    }
 
 
 def extract_file_citations(output_items: list[dict]) -> list[dict]:
@@ -28,14 +56,22 @@ async def process_response_output(
     tool_names: frozenset[str],
     dispatch_tool_call: Callable[[dict], Awaitable[None]],
     log_id: str = "",
-) -> tuple[str, list[dict]]:
+) -> ResponseOutput:
     transcripts: list[str] = []
     had_structured_call = False
+    dispatched_real_tool = False
+
+    async def dispatch_unless_server_side(call: dict) -> None:
+        nonlocal dispatched_real_tool
+        if (call.get("name") or "") == FILE_SEARCH_TOOL_NAME:
+            return
+        dispatched_real_tool = True
+        await dispatch_tool_call(call)
 
     for item in output_items:
         if item.get("type") in ("function_call", "tool_call"):
             had_structured_call = True
-            await dispatch_tool_call(item)
+            await dispatch_unless_server_side(item)
 
         for content in item.get("content") or []:  # function_call items carry content=None, not absent
             ctype = content.get("type")
@@ -45,20 +81,28 @@ async def process_response_output(
                 transcripts.append(content["text"])
             elif ctype in ("tool_call", "function_call"):
                 had_structured_call = True
-                await dispatch_tool_call(content)
+                await dispatch_unless_server_side(content)
 
     citations = extract_file_citations(output_items)
     full_text = " ".join(t.strip() for t in transcripts if t and t.strip())
 
+    narrated_server_tool = False
     if not had_structured_call:
         visible, leaked = extract_realtime_tool_leak(full_text, tool_names)
         if leaked is not None:
             full_text = visible
-            logger.info(f"{log_id} - Recovered leaked tool call: {leaked.name}")
-            await dispatch_tool_call({"name": leaked.name, "arguments": leaked.arguments, "call_id": leaked.call_id})
+            if (leaked.name or "") == FILE_SEARCH_TOOL_NAME:
+                narrated_server_tool = True  # narrated, not executed — the caller got only a filler
+                logger.info(f"{log_id} - Stripped narrated file_search (search not executed)")
+            else:
+                logger.info(f"{log_id} - Recovered leaked tool call: {leaked.name}")
+                dispatched_real_tool = True
+                await dispatch_tool_call(
+                    {"name": leaked.name, "arguments": leaked.arguments, "call_id": leaked.call_id}
+                )
 
-    visible = strip_tool_result_tags(full_text)
+    visible = strip_narrated_control_tags(strip_tool_result_tags(full_text))
     leaked_names = [n for n in tool_names if n in visible]
     if leaked_names:
         logger.warning(f"{log_id} - tool name leaked into transcript (unrecovered): {sorted(leaked_names)}")
-    return visible, citations
+    return ResponseOutput(visible, citations, dispatched_real_tool, narrated_server_tool)

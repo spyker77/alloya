@@ -5,13 +5,15 @@ from uuid import uuid4
 
 import orjson
 
-from src.ai.tool_definitions import SCHEDULE_CALLBACK
+from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
 
 logger = logging.getLogger(__name__)
 
 INLINE_TOOL_CALL_MARKER = "[TOOL_CALL_START]"
 INLINE_TOOL_CALL_END = "[TOOL_CALL_END]"
 CODE_FENCE = "```"
+FILE_SEARCH_TOOL_NAME = "file_search"
+CONTROL_PLANE_TOOL_NAMES = frozenset({END_CALL.name, TRANSFER_TO_HUMAN.name, "transfer_to_assistant"})
 TOOL_RESULT_TAG_RE = re.compile(r"</?tool_result>", re.IGNORECASE)
 TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.IGNORECASE | re.DOTALL)
 NARRATED_TOOL_TAG_RE = re.compile(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*/?\s*>")
@@ -32,7 +34,8 @@ class RecoverableToolError(RuntimeError):
 
 
 def is_unoffered_tool_error(error_text: str) -> bool:
-    return "unexpected tool" in error_text.lower()
+    t = error_text.lower()
+    return "unexpected tool" in t or "unmatched tool call" in t
 
 
 @dataclass(frozen=True)
@@ -187,29 +190,35 @@ def _resolve_leaked_call(
         # Realtime model leaks schedule_callback as a bare `{"datetime":...}` (often inside a mistaken
         # <tool_result> wrapper) instead of emitting the call — recover it by its distinctive arg.
         return SCHEDULE_CALLBACK.name, obj, "bare_datetime"
+    if (
+        list(obj.keys()) == ["query"]
+        and isinstance(obj.get("query"), str)
+        and FILE_SEARCH_TOOL_NAME in known_tool_names
+    ):
+        # Same quirk for file_search — leaked as a bare `{"query":"..."}` instead of a structured call.
+        return FILE_SEARCH_TOOL_NAME, obj, "bare_query"
     return None, {}, None
 
 
 def _clean_visible(before: str, name: str) -> str:
-    # Strip the leaked machinery from the spoken/displayed prefix: any <tool_result> fence the model
-    # parroted, plus a trailing bare tool-name line (the `named_line` form).
+    # Strip the leaked machinery from the spoken/displayed prefix: <tool_result> fences, ANY stray narrated
+    # tag (`<file_search>`, the hallucinated `<tool_search>`, …), a parroted inline marker, and a trailing
+    # bare tool-name line (the `named_line` form) — the model wraps the call in shifting syntaxes.
     before = TOOL_RESULT_TAG_RE.sub("", before)
+    before = NARRATED_TOOL_TAG_RE.sub("", before)
+    before = before.split(INLINE_TOOL_CALL_MARKER)[0]
     lines = before.rstrip().splitlines()
     if lines and lines[-1].strip().lstrip("[").strip() == name:
         lines = lines[:-1]
     return "\n".join(lines).rstrip()
 
 
-def _find_narrated_tool_tag(text: str, known_tool_names: frozenset[str]) -> str | None:
-    for m in NARRATED_TOOL_TAG_RE.finditer(text):
-        if m.group(1) in known_tool_names:
-            return m.group(1)
-    return None
-
-
-def _strip_narrated_tool_tags(text: str, known_tool_names: frozenset[str]) -> str:
-    cleaned = NARRATED_TOOL_TAG_RE.sub(lambda m: "" if m.group(1) in known_tool_names else m.group(0), text)
-    return TOOL_RESULT_TAG_RE.sub("", cleaned).strip()
+def strip_narrated_control_tags(text: str) -> str:
+    if "<" not in text:
+        return text
+    return NARRATED_TOOL_TAG_RE.sub(
+        lambda m: "" if m.group(1) in CONTROL_PLANE_TOOL_NAMES else m.group(0), text
+    ).strip()
 
 
 def _classify_realtime_leak(
@@ -224,10 +233,10 @@ def _classify_realtime_leak(
     # *before* the real call, so we scan EVERY balanced object, not just the first, and recover the
     # first one that resolves to a known tool. Only resolves known names, so braces in natural speech
     # won't false-positive. Returns (visible_text, call_or_None, syntax_detail).
-    tag_name = _find_narrated_tool_tag(text, known_tool_names)
-    if tag_name is not None:
-        call = InlineToolCall(name=tag_name, call_id=f"inline-{uuid4().hex[:12]}", arguments="{}")
-        return _strip_narrated_tool_tags(text, known_tool_names), call, "narrated_tag"
+    for m in NARRATED_TOOL_TAG_RE.finditer(text):
+        if m.group(1) in known_tool_names:
+            call = InlineToolCall(name=m.group(1), call_id=f"inline-{uuid4().hex[:12]}", arguments="{}")
+            return _clean_visible(text[: m.start()], m.group(1)), call, "narrated_tag"
 
     objects = list(_iter_json_objects(text))
     if not objects:

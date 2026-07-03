@@ -69,6 +69,13 @@ export class PCMPlayer {
 		}
 	}
 
+	// Seconds of audio still scheduled to play (0 when idle) — lets callers wait out the tail (e.g. the
+	// spoken goodbye) before tearing the context down, instead of cutting it off.
+	get remainingPlaybackSeconds(): number {
+		if (!this.audioContext) return 0;
+		return Math.max(0, this.nextStartTime - this.audioContext.currentTime);
+	}
+
 	// Barge-in: halt playback immediately and drop any audio still scheduled ahead.
 	stop(): void {
 		for (const source of this.sources) {

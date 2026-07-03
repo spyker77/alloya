@@ -130,6 +130,21 @@ def test_token_usage_update_from_empty_response(empty_input):
     assert usage.input_text == 0
 
 
+def test_token_usage_update_survives_explicit_nulls():
+    usage = TokenUsage()
+
+    usage.update_from_openai(
+        {
+            "input_token_details": {"text_tokens": 100, "audio_tokens": None, "cached_tokens_details": None},
+            "output_token_details": None,
+        }
+    )
+
+    assert usage.input_text == 100
+    assert usage.input_audio == 0
+    assert usage.output_audio == 0
+
+
 def test_token_usage_update_accumulates():
     usage = TokenUsage()
 

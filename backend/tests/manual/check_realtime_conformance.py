@@ -4,6 +4,7 @@ import contextlib
 import sys
 from pathlib import Path
 
+import numpy as np
 import orjson
 import websockets
 
@@ -38,7 +39,7 @@ def _verdict(holds: bool) -> str:
     return "OK — assumption holds" if holds else "⚠ CHANGED — revisit the realtime code that relies on this"
 
 
-def _session(instructions: str, tools: list[dict]) -> dict:
+def _session(instructions: str, tools: list[dict], vad: dict | None = VAD, voice: str = "marina") -> dict:
     return {
         "type": "session.update",
         "session": {
@@ -46,10 +47,10 @@ def _session(instructions: str, tools: list[dict]) -> dict:
             "audio": {
                 "input": {
                     "format": {"type": "audio/pcm", "rate": RATE},
-                    "turn_detection": VAD,
+                    "turn_detection": vad,
                     "transcription": {"model": DEFAULT_TRANSCRIPTION_MODEL},
                 },
-                "output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": "marina"},
+                "output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": voice},
             },
             "instructions": instructions,
             "tools": tools,
@@ -198,6 +199,168 @@ async def check_model_speaks_goodbye() -> None:
     print(f"    {_verdict(deltas > 0)}")
 
 
+def _noise_pcm(seconds: float, dbfs: float, seed: int = 11) -> bytes:
+    rng = np.random.default_rng(seed)
+    amp = (10 ** (dbfs / 20.0)) * 32767
+    return rng.normal(0.0, amp, int(seconds * RATE)).clip(-32768, 32767).astype("<i2").tobytes()
+
+
+async def _stream_frames(ws, pcm: bytes, trailing_silence_frames: int = 0) -> None:
+    for i in range(0, len(pcm), FRAME_BYTES):
+        chunk = base64.b64encode(pcm[i : i + FRAME_BYTES]).decode()
+        await ws.send(orjson.dumps({"type": "input_audio_buffer.append", "audio": chunk}).decode())
+        await asyncio.sleep(0.04)
+    silence = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
+    for _ in range(trailing_silence_frames):
+        await ws.send(orjson.dumps({"type": "input_audio_buffer.append", "audio": silence}).decode())
+        await asyncio.sleep(0.04)
+
+
+async def check_noise_bargein_recovery(burst: str) -> None:
+    # GAP PROBE: a spurious burst ("white" noise / short "speech" fragment) trips server VAD mid-reply.
+    # Production truncates the reply on speech_started. Decisive question: after the burst turn ends, does
+    # Yandex emit a transcript and/or auto-create a new response — or go silent (= dead air after our truncate)?
+    deltas_before = 0
+    injected = False
+    speech_started = speech_stopped = False
+    transcripts: list[str] = []
+    post_noise_responses = 0
+    error = None
+    burst_pcm = _noise_pcm(0.4, -12) if burst == "white" else _to_pcm24(_synth("Эй!"))
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(orjson.dumps(_session("Ты — ассистент. Отвечай развёрнуто и долго.", [])).decode())
+        await asyncio.sleep(0.4)
+        await _stream(ws, _to_pcm24(_synth(LONG)))
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(45):
+                async for raw in ws:
+                    m = orjson.loads(raw)
+                    t = m.get("type", "")
+                    if t in ("response.output_audio.delta", "response.audio.delta") and not injected:
+                        deltas_before += 1
+                        if deltas_before >= 10:
+                            injected = True
+                            await _stream_frames(ws, burst_pcm, trailing_silence_frames=40)
+                    elif t == "input_audio_buffer.speech_started" and injected:
+                        speech_started = True
+                    elif t == "input_audio_buffer.speech_stopped" and injected:
+                        speech_stopped = True
+                    elif t == "conversation.item.input_audio_transcription.completed" and injected:
+                        transcripts.append(m.get("transcript", ""))
+                    elif t == "response.done" and injected:
+                        post_noise_responses += 1
+                        if post_noise_responses >= 2 or speech_started is False:
+                            break
+                    elif t == "error":
+                        error = (m.get("error") or {}).get("message")
+    print(f"\n▶ {burst} burst mid-reply: does anything follow the (would-be truncated) turn?")
+    print(f"    OBSERVED: vad_fired={speech_started} speech_stopped={speech_stopped} transcripts={transcripts!r}")
+    print(f"    OBSERVED: responses finishing after injection={post_noise_responses}, error={error or '—'}")
+    if not speech_started:
+        print(
+            "    VAD did not fire on the burst → production truncate wouldn't trigger; dead-air path unreachable this way"
+        )
+    elif post_noise_responses <= 1 and not transcripts:
+        print(
+            "    ⚠ GAP CONFIRMED: VAD fired, no transcript, no new response → after our truncate the caller gets dead air"
+        )
+    else:
+        print("    server recovered on its own (transcript/auto-response) → dead-air risk lower than forecast")
+
+
+async def check_vad_off_buffer_then_enable(send_clear: bool) -> None:
+    # GAP PROBE: production streams caller audio while turn_detection is null (greeting window) and never clears
+    # the input buffer before enabling VAD. Does pre-VAD speech get committed as a stale first turn — and does
+    # input_audio_buffer.clear (never sent today) actually work as the one-line fix?
+    early = "Алло! Алло, кто это говорит? Я вас не слышу совсем."
+    late = "Здравствуйте, запишите меня на стрижку на завтра."
+    transcripts: list[str] = []
+    clear_error = None
+    closed_after_clear = False
+    try:
+        async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+            await ws.send(orjson.dumps(_session(CAPTURE_SYSTEM, [], vad=None)).decode())
+            await asyncio.sleep(0.4)
+            await _stream_frames(ws, _to_pcm24(_synth(early)), trailing_silence_frames=10)
+            if send_clear:
+                await ws.send(orjson.dumps({"type": "input_audio_buffer.clear"}).decode())
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(2):
+                        async for raw in ws:
+                            m = orjson.loads(raw)
+                            if m.get("type") == "error":
+                                clear_error = (m.get("error") or {}).get("message")
+                                break
+                            if m.get("type") == "input_audio_buffer.cleared":
+                                break
+            await ws.send(orjson.dumps(_session(CAPTURE_SYSTEM, [])).decode())
+            await asyncio.sleep(0.4)
+            await _stream(ws, _to_pcm24(_synth(late)))
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(20):
+                    async for raw in ws:
+                        m = orjson.loads(raw)
+                        if m.get("type") == "conversation.item.input_audio_transcription.completed":
+                            transcripts.append(m.get("transcript", ""))
+                        if m.get("type") == "response.done":
+                            break
+    except websockets.ConnectionClosed as e:
+        closed_after_clear = True
+        clear_error = f"connection closed by server: {e}"
+    stale = any("алло" in t.lower() or "не слышу" in t.lower() for t in transcripts)
+    print(f"\n▶ pre-VAD buffered speech at VAD-enable (clear={'sent' if send_clear else 'NOT sent'})")
+    print(f"    OBSERVED: transcripts={transcripts!r}, clear_error={clear_error or '—'}")
+    if closed_after_clear:
+        print("    ⚠ input_audio_buffer.clear KILLED the session — never send it on a live Yandex call")
+    elif send_clear:
+        print(
+            f"    {'⚠ clear rejected — one-line fix not viable' if clear_error else 'clear accepted'}; stale leak = {stale}"
+        )
+    else:
+        print(
+            f"    {'⚠ GAP CONFIRMED: pre-VAD speech committed as a caller turn' if stale else 'no stale commit — server discards pre-VAD audio'}"
+        )
+
+
+async def check_mid_utterance_session_update() -> None:
+    # GAP PROBE: ROUTE swap sends a full session.update (instructions+voice+VAD) ungated while the caller may be
+    # mid-utterance. Does the in-flight utterance still produce speech_stopped + a transcript, or is it dropped?
+    utterance = "Здравствуйте, я хотел бы записаться на приём к стоматологу на пятницу после обеда."
+    pcm = _to_pcm24(_synth(utterance))
+    half = len(pcm) // 2 // FRAME_BYTES * FRAME_BYTES
+    transcripts: list[str] = []
+    speech_stopped = False
+    response_done = False
+    error = None
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(orjson.dumps(_session(CAPTURE_SYSTEM, [])).decode())
+        await asyncio.sleep(0.4)
+        await _stream_frames(ws, pcm[:half])
+        await ws.send(orjson.dumps(_session("Ты — Эмма из отдела продаж. Отвечай кратко.", [], voice="lera")).decode())
+        await _stream_frames(ws, pcm[half:], trailing_silence_frames=30)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(25):
+                async for raw in ws:
+                    m = orjson.loads(raw)
+                    t = m.get("type", "")
+                    if t == "input_audio_buffer.speech_stopped":
+                        speech_stopped = True
+                    elif t == "conversation.item.input_audio_transcription.completed":
+                        transcripts.append(m.get("transcript", ""))
+                    elif t == "error":
+                        error = (m.get("error") or {}).get("message")
+                    elif t == "response.done":
+                        response_done = True
+                        break
+    got_full = any("пятниц" in t.lower() for t in transcripts)
+    print("\n▶ full session.update mid-utterance (mimics ROUTE swap)")
+    print(f"    OBSERVED: speech_stopped={speech_stopped} transcripts={transcripts!r}")
+    print(f"    OBSERVED: response_done={response_done}, error={error or '—'}")
+    print(
+        f"    {'utterance survived intact — ungated swap is safe' if got_full else '⚠ GAP CONFIRMED: utterance dropped/mangled by mid-capture session.update'}"
+    )
+
+
 CAPTURE_SYSTEM = "Ты — ассистент сервиса аллоя. Отвечай кратко, одним-двумя предложениями."
 CAPTURE_QUESTION = "Здравствуйте! Подскажите, какие у вас есть тарифы?"
 CAPTURE_INTERRUPT = "Подождите, стоп!"  # barge-in mid-reply
@@ -249,8 +412,60 @@ async def main() -> None:
     await check_model_speaks_goodbye()
 
 
+async def check_response_collision_error_grammar() -> None:
+    # GAP PROBE for the error whitelist: fire response.create while a response is streaming and record the EXACT
+    # in-band error payload (if any) — the handler needs the observed grammar to spare benign rejections.
+    payloads: list[dict] = []
+    deltas = 0
+    fired = False
+    session_alive_after = False
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(orjson.dumps(_session("Ты — ассистент. Отвечай развёрнуто и долго.", [])).decode())
+        await asyncio.sleep(0.4)
+        await _stream(ws, _to_pcm24(_synth(LONG)))
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(30):
+                async for raw in ws:
+                    m = orjson.loads(raw)
+                    t = m.get("type", "")
+                    if t in ("response.output_audio.delta", "response.audio.delta"):
+                        deltas += 1
+                        if deltas == 10 and not fired:
+                            fired = True
+                            await ws.send(orjson.dumps({"type": "response.create"}).decode())
+                    elif t == "error":
+                        payloads.append(m)
+                    elif t == "response.done" and fired:
+                        session_alive_after = True
+                        break
+    print("\n▶ response.create during an active response — exact error grammar")
+    print(f"    OBSERVED: errors={orjson.dumps(payloads).decode()}")
+    print(f"    OBSERVED: session survived (original response finished) = {session_alive_after}")
+
+
+GAP_PROBES = {
+    "burst-white": lambda: check_noise_bargein_recovery("white"),
+    "burst-speech": lambda: check_noise_bargein_recovery("speech"),
+    "stale-buffer": lambda: check_vad_off_buffer_then_enable(send_clear=False),
+    "buffer-clear": lambda: check_vad_off_buffer_then_enable(send_clear=True),
+    "mid-swap": check_mid_utterance_session_update,
+    "response-collision": check_response_collision_error_grammar,
+}
+
+
+async def main_gaps(only: list[str]) -> None:
+    print("Yandex realtime gap probes — forecasted weaknesses, undecidable from code")
+    print("=" * 64)
+    for name, probe in GAP_PROBES.items():
+        if only and name not in only:
+            continue
+        await probe()
+
+
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "capture":
         asyncio.run(capture_session(sys.argv[2], bargein="--bargein" in sys.argv))
+    elif len(sys.argv) >= 2 and sys.argv[1] == "gaps":
+        asyncio.run(main_gaps(sys.argv[2:]))
     else:
         asyncio.run(main())

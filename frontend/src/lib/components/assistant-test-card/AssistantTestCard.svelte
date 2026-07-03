@@ -230,9 +230,15 @@
 				}
 				break;
 
-			case 'call_ended':
-				disconnect();
+			case 'call_ended': {
+				const drainMs = (player?.remainingPlaybackSeconds ?? 0) * 1000;
+				if (drainMs > 50) {
+					setTimeout(disconnect, drainMs + 150);
+				} else {
+					disconnect();
+				}
 				break;
+			}
 
 			case 'handoff':
 				if (data.assistant) {

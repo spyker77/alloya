@@ -27,7 +27,7 @@ router = APIRouter(prefix="/webhook", tags=["webhook"])
 def _media_stream_url(call_id: UUID, host: str) -> str:
     # HMAC token guards against UUID-knower attacks; providers don't sign media streams.
     token = create_stream_token(call_id)
-    return f"wss://{host}/api/webhook/call/{call_id}/media-stream?token={token}"
+    return f"{CONFIG.MEDIA_STREAM_SCHEME}://{host}/api/webhook/call/{call_id}/media-stream?token={token}"
 
 
 async def _handle_inbound_via_adapter(

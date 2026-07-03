@@ -208,14 +208,14 @@ class TokenUsage:
         # OpenAI includes cached in input counts; Yandex reports them exclusive. Normalize to inclusive.
         if not usage:
             return
-        input_details = usage.get("input_token_details", {})
-        output_details = usage.get("output_token_details", {})
-        cached_details = input_details.get("cached_tokens_details", {})
+        input_details = usage.get("input_token_details") or {}
+        output_details = usage.get("output_token_details") or {}
+        cached_details = input_details.get("cached_tokens_details") or {}
 
-        text = int(input_details.get("text_tokens", 0))
-        audio = int(input_details.get("audio_tokens", 0))
-        cached_text = int(cached_details.get("text_tokens", 0))
-        cached_audio = int(cached_details.get("audio_tokens", 0))
+        text = int(input_details.get("text_tokens") or 0)
+        audio = int(input_details.get("audio_tokens") or 0)
+        cached_text = int(cached_details.get("text_tokens") or 0)
+        cached_audio = int(cached_details.get("audio_tokens") or 0)
         if not cached_inclusive:
             text += cached_text
             audio += cached_audio
@@ -224,8 +224,8 @@ class TokenUsage:
         self.input_audio += audio
         self.cached_input_text += cached_text
         self.cached_input_audio += cached_audio
-        self.output_text += int(output_details.get("text_tokens", 0))
-        self.output_audio += int(output_details.get("audio_tokens", 0))
+        self.output_text += int(output_details.get("text_tokens") or 0)
+        self.output_audio += int(output_details.get("audio_tokens") or 0)
 
     def to_units(self) -> dict[Unit, float]:
         # Emit both audio tokens and seconds; rate book prices whichever it bills (no double-count).
