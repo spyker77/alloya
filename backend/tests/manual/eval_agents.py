@@ -1060,7 +1060,7 @@ async def main():
         "--model",
         default=None,
         help="Model id to test. Default: yandexgpt-5.1/latest (yandex), "
-        "openai/gpt-5.4 (openrouter), yandex/yandexgpt-pro-5.1 (timeweb), gemini-3.5-flash (google)",
+        "openai/gpt-5.6-sol (openrouter), yandex/yandexgpt-pro-5.1 (timeweb), gemini-3.5-flash (google)",
     )
     parser.add_argument(
         "--repeats",

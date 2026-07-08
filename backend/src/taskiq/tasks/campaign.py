@@ -2,11 +2,10 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import joinedload
 
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
-from src.enums.common import TaskSkipReasonEnum
 from src.enums.telephony import CallStatusEnum
 from src.infrastructure.db import db_context
 from src.models.call import Call
@@ -24,33 +23,28 @@ from src.utils.time_utils import is_within_calling_hours, utcnow
 logger = logging.getLogger(__name__)
 
 
-@broker.task(schedule=[{"cron": "* * * * *"}])  # every minute
+@broker.task(schedule=[{"interval": 10}])  # polling cadence only — the global token bucket paces actual dialing
 async def process_campaign_pending_calls_task() -> dict[str, Any]:
     async with db_context() as db:
         try:
+            call_ids_to_queue: list[UUID] = []
+
             result = await db.execute(
                 select(Campaign)
                 .join(Call, Campaign.id == Call.campaign_id)
                 .where(
                     Campaign.status == CampaignStatusEnum.RUNNING,
-                    Campaign.schedule_type == ScheduleTypeEnum.IMMEDIATE,
                     Call.status == CallStatusEnum.QUEUED,
                 )
                 .distinct()
                 .limit(10)
             )
             campaigns = list(result.scalars().all())
-
-            if not campaigns:
-                return {"processed": 0}
-
-            call_ids_to_queue: list[UUID] = []
             for campaign in campaigns:
                 if campaign.calling_hours and not is_within_calling_hours(campaign.calling_hours):
                     continue
-
-                # SKIP LOCKED prevents contention with other scheduler replicas:
-                # if another replica already locked these rows, skip them.
+                # Lock the rows so a concurrent promoter (the campaign-start task, or a slow tick overlapping
+                # the next) can't grab the same QUEUED calls and dial them twice; SKIP LOCKED keeps it non-blocking.
                 calls_result = await db.execute(
                     select(Call.id)
                     .where(Call.campaign_id == campaign.id, Call.status == CallStatusEnum.QUEUED)
@@ -59,12 +53,32 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
                 selected_ids = list(calls_result.scalars().all())
 
                 if selected_ids:
-                    # Transition QUEUED → PROCESSING before enqueuing to prevent
-                    # another scheduler replica from picking up the same calls.
+                    # Flip to PROCESSING before enqueuing so the concurrent promoter above can't re-pick them.
                     await db.execute(
                         update(Call).where(Call.id.in_(selected_ids)).values(status=CallStatusEnum.PROCESSING)
                     )
                     call_ids_to_queue.extend(selected_ids)
+
+            # Appointment flow: explicitly scheduled calls (callbacks, single scheduled dials, auto-retries)
+            # dial at their time regardless of campaign membership or calling hours. Campaign-flow picks above
+            # are already PROCESSING in this transaction, so the QUEUED filter can't double-select them.
+            # PAUSED campaigns hold theirs until resume (the worker would just requeue them each tick).
+            scheduled_result = await db.execute(
+                select(Call.id)
+                .outerjoin(Campaign, Campaign.id == Call.campaign_id)
+                .where(
+                    Call.status == CallStatusEnum.QUEUED,
+                    Call.schedule_type == ScheduleTypeEnum.SCHEDULED,
+                    or_(Call.campaign_id.is_(None), Campaign.status != CampaignStatusEnum.PAUSED),
+                )
+                .with_for_update(of=Call, skip_locked=True)
+            )
+            scheduled_ids = list(scheduled_result.scalars().all())
+            if scheduled_ids:
+                await db.execute(
+                    update(Call).where(Call.id.in_(scheduled_ids)).values(status=CallStatusEnum.PROCESSING)
+                )
+                call_ids_to_queue.extend(scheduled_ids)
 
             campaign_count = len(campaigns)
             await db.commit()
@@ -108,9 +122,8 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
             if not campaigns:
                 return {"processed": 0, "reason": "no_recurring_campaigns"}
 
-            total_queued = 0
             campaigns_triggered = 0
-            all_new_call_ids: list[UUID] = []
+            total_queued = 0
 
             for campaign in campaigns:
                 if not cron_matches_now(campaign.cron_expression, now):
@@ -154,7 +167,6 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                 )
                 already_created = set(existing_result.scalars().all())
 
-                new_call_ids: list[UUID] = []
                 for contact in campaign.call_list:
                     phone_number = contact.get("phone")
                     if not phone_number or phone_number in already_created:
@@ -176,93 +188,51 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                         call_variables=contact.get("variables", {}),
                     )
                     db.add(call)
-                    new_call_ids.append(call.id)
+                    total_queued += 1
                     # Backstop for campaigns stored before schema-level dedup: never dial one person twice.
                     already_created.add(phone_number)
 
-                await db.flush()
-                all_new_call_ids.extend(new_call_ids)
-
-            await db.commit()
+            await db.commit()  # calls land QUEUED; the pending-calls pacer promotes + paces them
 
         except Exception as e:
             logger.exception("Error processing recurring campaigns")
             return {"status": "error", "message": str(e)}
 
-    for call_id in all_new_call_ids:
-        try:
-            await process_call_task.kiq(str(call_id))
-            total_queued += 1
-        except Exception:
-            logger.exception(f"Failed to queue recurring campaign call {call_id}")
-
     if total_queued > 0:
-        logger.info(
-            f"RECURRING: Queued {total_queued} calls from {campaigns_triggered} campaigns "
-            f"(checked {len(campaigns)} total)"
-        )
+        logger.info(f"RECURRING: queued {total_queued} calls from {campaigns_triggered} campaigns")
 
     return {"queued": total_queued, "campaigns_triggered": campaigns_triggered, "campaigns_checked": len(campaigns)}
 
 
 @broker.task(schedule=[{"interval": 10}])  # every 10 seconds
 async def process_scheduled_calls_task() -> dict[str, Any]:
-    call_ids_to_queue: list[UUID] = []
-    campaigns_activated = 0
-
     async with db_context() as db:
         try:
             now = utcnow()
-
-            scheduled_campaigns = await db.execute(
-                select(Campaign).where(
-                    Campaign.status == CampaignStatusEnum.SCHEDULED,
-                    Campaign.scheduled_at <= now,
-                )
-            )
-            for campaign in scheduled_campaigns.scalars().all():
-                campaign.status = CampaignStatusEnum.RUNNING
-                campaigns_activated += 1
-                logger.info(f"Campaign {campaign.id} transitioned SCHEDULED -> RUNNING")
-
-            # SKIP LOCKED prevents contention with other scheduler replicas.
-            result = await db.execute(
-                select(Call.id)
-                .where(
-                    Call.status == CallStatusEnum.SCHEDULED,
-                    Call.schedule_type == ScheduleTypeEnum.SCHEDULED,
-                    Call.scheduled_at <= now,
-                )
-                .limit(50)
-                .with_for_update(skip_locked=True)
-            )
-            call_ids_to_queue = list(result.scalars().all())
-
-            # Mark as PROCESSING before enqueuing to prevent double-pickup.
-            if call_ids_to_queue:
+            campaigns_activated = (
                 await db.execute(
-                    update(Call).where(Call.id.in_(call_ids_to_queue)).values(status=CallStatusEnum.PROCESSING)
+                    update(Campaign)
+                    .where(Campaign.status == CampaignStatusEnum.SCHEDULED, Campaign.scheduled_at <= now)
+                    .values(status=CampaignStatusEnum.RUNNING)
                 )
-                logger.info(f"Found {len(call_ids_to_queue)} scheduled calls ready for processing")
-
+            ).rowcount
+            calls_activated = (
+                await db.execute(
+                    update(Call)
+                    .where(
+                        Call.status == CallStatusEnum.SCHEDULED,
+                        Call.schedule_type == ScheduleTypeEnum.SCHEDULED,
+                        Call.scheduled_at <= now,
+                    )
+                    .values(status=CallStatusEnum.QUEUED)
+                )
+            ).rowcount
             await db.commit()
-
         except Exception as e:
-            logger.exception("Error processing scheduled calls")
+            logger.exception("Error activating scheduled calls")
             return {"status": "error", "message": str(e)}
 
-    if not call_ids_to_queue:
-        return {"processed": 0, "campaigns_activated": campaigns_activated}
-
-    processed = 0
-    for cid in call_ids_to_queue:
-        try:
-            await process_call_task.kiq(str(cid))
-            processed += 1
-        except Exception:
-            logger.exception(f"Failed to queue scheduled call {cid}")
-
-    return {"processed": processed, "total_found": len(call_ids_to_queue), "campaigns_activated": campaigns_activated}
+    return {"campaigns_activated": campaigns_activated, "calls_activated": calls_activated}
 
 
 @broker.task
@@ -270,9 +240,7 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
     camp_id = UUID(campaign_id)
     logger.info(f"Processing campaign {camp_id}")
 
-    call_ids_to_queue: list[UUID] = []
     calls_created = 0
-    scheduled_only = False
 
     async with db_context() as db:
         try:
@@ -350,50 +318,14 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
                 # Backstop for campaigns stored before schema-level dedup: never dial one person twice.
                 already_called.add(phone_number)
 
-            await db.commit()
-
-            if campaign.schedule_type == ScheduleTypeEnum.IMMEDIATE:
-                if campaign.calling_hours and not is_within_calling_hours(campaign.calling_hours):
-                    logger.info(f"Campaign {camp_id}: outside calling hours, calls will be processed later")
-                    return {
-                        "status": "success",
-                        "calls_created": calls_created,
-                        "queued": 0,
-                        "reason": TaskSkipReasonEnum.OUTSIDE_CALLING_HOURS,
-                    }
-
-                result = await db.execute(
-                    select(Call.id)
-                    .where(Call.campaign_id == campaign.id, Call.status == CallStatusEnum.QUEUED)
-                    .with_for_update(skip_locked=True)
-                )
-                call_ids_to_queue = list(result.scalars().all())
-                if call_ids_to_queue:
-                    await db.execute(
-                        update(Call).where(Call.id.in_(call_ids_to_queue)).values(status=CallStatusEnum.PROCESSING)
-                    )
-                    await db.commit()
-            else:
-                scheduled_only = True
+            await db.commit()  # calls land QUEUED (or SCHEDULED); the pacer + activation task dial them
 
         except Exception as e:
             logger.exception(f"Error processing campaign {camp_id}")
             return {"status": "error", "message": str(e)}
 
-    if scheduled_only:
-        logger.info(f"Campaign {camp_id}: created {calls_created} calls (scheduled)")
-        return {"status": "success", "calls_created": calls_created}
-
-    queued = 0
-    for cid in call_ids_to_queue:
-        try:
-            await process_call_task.kiq(str(cid))
-            queued += 1
-        except Exception:
-            logger.exception(f"Failed to queue campaign call {cid}")
-
-    logger.info(f"Campaign {camp_id}: created {calls_created} calls, queued {queued}")
-    return {"status": "success", "calls_created": calls_created, "queued": queued}
+    logger.info(f"Campaign {camp_id}: created {calls_created} calls")
+    return {"status": "success", "calls_created": calls_created}
 
 
 @broker.task(schedule=[{"cron": "*/5 * * * *"}])  # every 5 minutes

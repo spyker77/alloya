@@ -6,22 +6,29 @@ import orjson
 import websockets
 from websockets.asyncio.client import ClientConnection
 
-from src.ai.models import MODEL_REGISTRY, ModelProviderEnum
 from src.ai.prompt_assembler import fence_tool_result
 from src.ai.tool_call_parsing import is_unoffered_tool_error
-from src.config import CONFIG
 from src.handlers.call_helpers.constants import REALTIME_WS
 
 logger = logging.getLogger(__name__)
 
 # Yandex realtime transiently rejects an empty model turn with "INVALID_ARGUMENT: Empty text" — a benign
 # server-side hiccup, not a protocol failure; dropping the turn and continuing beats hard-killing the session.
-RECOVERABLE_ERROR_MARKERS = ("WAITING_FOR_TOOL_RESULT", "Empty text")
+EMPTY_TEXT_MARKER = "Empty text"  # an empty model turn produced nothing → re-prompt for a real answer
+RECOVERABLE_ERROR_MARKERS = ("WAITING_FOR_TOOL_RESULT", EMPTY_TEXT_MARKER)
+
+
+def _error_text(error: Any) -> str:
+    return str(error.get("message") if isinstance(error, dict) and error.get("message") else error)
 
 
 def is_recoverable_provider_error(error: Any) -> bool:
-    text = str(error.get("message") if isinstance(error, dict) and error.get("message") else error)
+    text = _error_text(error)
     return is_unoffered_tool_error(text) or any(marker in text for marker in RECOVERABLE_ERROR_MARKERS)
+
+
+def recoverable_error_should_reprompt(error: Any) -> bool:
+    return EMPTY_TEXT_MARKER in _error_text(error)
 
 
 def _is_transient_connect_error(e: Exception) -> bool:
@@ -50,24 +57,6 @@ async def connect_realtime_ws(ws_url: str, ws_headers: dict) -> ClientConnection
             logger.warning(f"Realtime session open failed (attempt {attempt}/{REALTIME_WS.CONNECT_ATTEMPTS}): {e}")
             await asyncio.sleep(REALTIME_WS.CONNECT_RETRY_BACKOFF * attempt)
     raise RuntimeError("unreachable")
-
-
-def get_provider(llm_model: str) -> ModelProviderEnum:
-    spec = MODEL_REGISTRY.get(llm_model)
-    return spec.provider if spec else ModelProviderEnum.OPENAI
-
-
-def build_ws_connection_params(llm_model: str) -> tuple[str, dict]:
-    provider = get_provider(llm_model)
-
-    if provider == ModelProviderEnum.YANDEX:
-        # Native endpoint, not the /realtime/openai compat shim (shim verbalizes function calls).
-        model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{llm_model}/latest"
-        url = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model={model_uri}"
-        return url, {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
-
-    url = f"wss://api.openai.com/v1/realtime?model={llm_model}"
-    return url, {"Authorization": f"Bearer {CONFIG.OPENAI_API_KEY}"}
 
 
 async def send_tool_response(

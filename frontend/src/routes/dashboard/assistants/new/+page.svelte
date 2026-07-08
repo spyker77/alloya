@@ -6,7 +6,7 @@
 	import { dashboardRoleMessages } from '$lib/i18n/lookups-dashboard';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { createAssistant } from '$lib/api/generated';
+	import { createAssistant, uploadAvatar } from '$lib/api/generated';
 	import type {
 		AssistantCreate,
 		RoleDefinitionResponse as RoleDefinition,
@@ -15,23 +15,12 @@
 	} from '$lib/api/generated';
 
 	import { toast } from 'svelte-sonner';
-	import {
-		FlaskConical,
-		TrendingUp,
-		Smile,
-		ClipboardList,
-		Headphones,
-		Settings,
-		CalendarCheck,
-		Bell,
-		ShieldCheck,
-		Circle,
-		Check
-	} from 'lucide-svelte';
+	import { Check } from 'lucide-svelte';
+	import { getRoleByBackendKey } from '$lib/data/assistant-roles';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Avatar } from '$lib/components/ui/avatar';
+	import { AvatarStageField } from '$lib/components/ui/avatar';
 	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { AssistantForm } from '$lib/components/assistant-form';
 	import {
@@ -118,6 +107,9 @@
 		}
 	});
 
+	// Photo staged during hiring (no assistant id yet); uploaded right after create.
+	let stagedAvatar = $state<File | null>(null);
+
 	const createAction = createResource(
 		async () => {
 			const payload: AssistantCreate = {
@@ -151,7 +143,19 @@
 				enabled_mcp_connection_ids: selectedMcpConnectionIds
 			};
 
-			await createAssistant({ body: payload, throwOnError: true });
+			const created = await createAssistant({ body: payload, throwOnError: true });
+
+			if (stagedAvatar) {
+				try {
+					await uploadAvatar({
+						path: { assistant_id: created.id },
+						body: { file: stagedAvatar },
+						throwOnError: true
+					});
+				} catch {
+					toast.error(m.assistants_avatar_createuploadfailed());
+				}
+			}
 
 			toast.success(m.toasts_assistantcreated());
 			goto('/dashboard/assistants');
@@ -189,6 +193,7 @@
 		<CardContent>
 			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each roles as role (role.role)}
+					{@const RoleIcon = getRoleByBackendKey(role.role).icon}
 					<button
 						type="button"
 						onclick={() => applyRole(role)}
@@ -202,27 +207,7 @@
 								? 'bg-primary text-primary-foreground'
 								: 'bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary'}"
 						>
-							{#if role.icon === 'flask-conical' || role.icon === 'flask'}
-								<FlaskConical class="h-5 w-5" />
-							{:else if role.icon === 'trending-up'}
-								<TrendingUp class="h-5 w-5" />
-							{:else if role.icon === 'smile'}
-								<Smile class="h-5 w-5" />
-							{:else if role.icon === 'clipboard-list' || role.icon === 'clipboard'}
-								<ClipboardList class="h-5 w-5" />
-							{:else if role.icon === 'headphones' || role.icon === 'headset'}
-								<Headphones class="h-5 w-5" />
-							{:else if role.icon === 'settings'}
-								<Settings class="h-5 w-5" />
-							{:else if role.icon === 'calendar' || role.icon === 'calendar-check'}
-								<CalendarCheck class="h-5 w-5" />
-							{:else if role.icon === 'bell'}
-								<Bell class="h-5 w-5" />
-							{:else if role.icon === 'shield-check'}
-								<ShieldCheck class="h-5 w-5" />
-							{:else}
-								<Circle class="h-5 w-5" />
-							{/if}
+							<RoleIcon class="h-5 w-5" />
 						</div>
 						<h4 class="font-medium">{dashboardRoleMessages(role.role)?.name()}</h4>
 						<p class="text-muted-foreground mt-1 line-clamp-2 text-sm">
@@ -241,15 +226,13 @@
 	</Card>
 
 	<form onsubmit={handleSubmit} novalidate class="space-y-6">
-		<!--
-			Preview avatar for the hire flow. The identicon is seeded by the
-			in-progress name, so it mutates live as the operator types — the
-			"identity materializes as you fill out the profile" moment. After
-			save the detail page takes over with the same avatar (id-seeded)
-			and the upload controls.
-		-->
 		{#snippet profileSlot()}
-			<Avatar name={name || m.assistants_newassistant()} seed={name || 'alloya-new'} size="md" />
+			<AvatarStageField
+				name={name || m.assistants_newassistant()}
+				seed={name || 'alloya-new'}
+				size="lg"
+				bind:file={stagedAvatar}
+			/>
 		{/snippet}
 
 		<AssistantForm

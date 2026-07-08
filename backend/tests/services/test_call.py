@@ -15,7 +15,8 @@ from src.enums.telephony import (
     SentimentEnum,
 )
 from src.models.call import Call
-from src.services.call import CallService
+from src.schemas.call import TeammateRef
+from src.services.call import CallService, resolve_call_budget_seconds
 from src.utils.time_utils import utcnow
 
 
@@ -611,3 +612,79 @@ async def test_finalize_unanswered_error_reason_not_retried(db_session, test_use
     assert won is True
     retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
     assert len(retries) == 0  # ERROR is not a retryable reason
+
+
+async def test_budget_solo_uses_own_value(db_session, assistant_config_factory):
+    config = assistant_config_factory(max_duration_seconds=420, teammates=[])
+    assert await resolve_call_budget_seconds(db_session, config) == 420
+
+
+async def test_budget_team_sums_entry_plus_teammates(db_session, assistant_config_factory, create_assistant):
+    teammate_b = await create_assistant(max_duration_seconds=180)
+    teammate_c = await create_assistant(max_duration_seconds=600)
+    config = assistant_config_factory(
+        max_duration_seconds=300,
+        teammates=[
+            TeammateRef(assistant_id=teammate_b.id, name="B"),
+            TeammateRef(assistant_id=teammate_c.id, name="C"),
+        ],
+    )
+    # The whole team conversation gets entry + B + C, not just the entry's solo-sized 300.
+    assert await resolve_call_budget_seconds(db_session, config) == 300 + 180 + 600
+
+
+async def test_budget_ignores_missing_teammate(db_session, assistant_config_factory, create_assistant):
+    teammate_b = await create_assistant(max_duration_seconds=180)
+    config = assistant_config_factory(
+        max_duration_seconds=300,
+        teammates=[
+            TeammateRef(assistant_id=teammate_b.id, name="B"),
+            TeammateRef(assistant_id=uuid4(), name="deleted-ghost"),  # no such assistant row
+        ],
+    )
+    assert await resolve_call_budget_seconds(db_session, config) == 300 + 180  # ghost contributes 0
+
+
+async def test_budget_ignores_cross_workspace_teammate(
+    db_session,
+    assistant_config_factory,
+    create_assistant,
+    create_test_user,
+):
+    other = await create_test_user()
+    foreign = await create_assistant(owner=other, max_duration_seconds=999)  # another workspace
+    ours = await create_assistant(max_duration_seconds=180)
+    config = assistant_config_factory(
+        max_duration_seconds=300,
+        teammates=[
+            TeammateRef(assistant_id=ours.id, name="ours"),
+            TeammateRef(assistant_id=foreign.id, name="foreign"),
+        ],
+    )
+    # The workspace filter must exclude the foreign assistant — no cross-tenant budget bleed.
+    assert await resolve_call_budget_seconds(db_session, config) == 300 + 180
+
+
+async def test_budget_duplicate_teammate_refs_not_double_counted(
+    db_session,
+    assistant_config_factory,
+    create_assistant,
+):
+    teammate_b = await create_assistant(max_duration_seconds=180)
+    config = assistant_config_factory(
+        max_duration_seconds=300,
+        teammates=[
+            TeammateRef(assistant_id=teammate_b.id, name="B"),
+            TeammateRef(assistant_id=teammate_b.id, name="B-again"),  # same id twice
+        ],
+    )
+    assert await resolve_call_budget_seconds(db_session, config) == 300 + 180  # summed once, not twice
+
+
+async def test_budget_boundary_values(db_session, assistant_config_factory, create_assistant):
+    big = await create_assistant(max_duration_seconds=3600)  # schema max
+    config = assistant_config_factory(
+        max_duration_seconds=30,  # schema min
+        teammates=[TeammateRef(assistant_id=big.id, name="big")],
+    )
+    assert await resolve_call_budget_seconds(db_session, config) == 30 + 3600

@@ -14,8 +14,8 @@ from src.utils.time_utils import utcnow
 # Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
 USD_TO_RUB = 77.0
 
-_CHAT_MODEL = "gpt-5.4"  # input=2.50 USD/M, output=15.00 USD/M
-_REALTIME_MODEL = "gpt-realtime-2"  # OpenAI realtime (audio billed per token)
+_CHAT_MODEL = "gpt-5.6-sol"  # input=5.00 USD/M, output=30.00 USD/M
+_REALTIME_MODEL = "gpt-realtime-2.1"  # OpenAI realtime (audio billed per token)
 _YANDEX_REALTIME = "speech-realtime-260528"  # Yandex realtime (audio billed per second)
 
 
@@ -121,8 +121,8 @@ async def test_record_chat_completion_writes_per_category(category, create_call,
         output_tokens=500,
     )
 
-    # gpt-5.4: 1000 * 2.50/M + 500 * 15/M = 0.0025 + 0.0075 = 0.010 USD
-    expected_usd = 0.010
+    # gpt-5.6-sol: 1000 * 5.0/M + 500 * 30/M = 0.005 + 0.015 = 0.020 USD
+    expected_usd = 0.020
     result = await db_session.execute(
         select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == category)
     )

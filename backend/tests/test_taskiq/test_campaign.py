@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock, patch
 from sqlalchemy import select
 
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
-from src.enums.common import TaskSkipReasonEnum
 from src.enums.telephony import CallStatusEnum
 from src.models.call import Call
 from src.services.phone_number import PhoneNumberService
@@ -67,7 +66,6 @@ async def test_process_campaign_calls_task_outside_calling_hours(
 ):
     await create_phone_number(phone_number="+74155553333")
 
-    # Campaign with calling hours that exclude current time.
     campaign = await create_campaign(
         status=CampaignStatusEnum.RUNNING,
         call_list=[{"phone": "+75551111111"}],
@@ -75,16 +73,124 @@ async def test_process_campaign_calls_task_outside_calling_hours(
     )
     await db_session.commit()
 
-    with (
-        patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=False),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
-    ):
+    result = await process_campaign_calls_task(str(campaign.id))
+
+    # The producer creates the call regardless of hours; the pacer holds it until calling hours open.
+    assert result["status"] == "success"
+    assert result["calls_created"] == 1
+
+
+async def test_process_campaign_pending_calls_promotes_all_ready(db_session, create_campaign, create_call):
+    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING)
+    for _ in range(3):
+        await create_call(
+            campaign_id=campaign.id,
+            assistant_id=campaign.assistant_id,
+            status=CallStatusEnum.QUEUED,
+            schedule_type=ScheduleTypeEnum.IMMEDIATE,
+        )
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
+        result = await process_campaign_pending_calls_task()
 
-        result = await process_campaign_calls_task(str(campaign.id))
+    assert result["queued"] == 3
+    assert mock_call_task.kiq.await_count == 3
+    promoted = (
+        (
+            await db_session.execute(
+                select(Call).where(Call.campaign_id == campaign.id, Call.status == CallStatusEnum.PROCESSING)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(promoted) == 3
 
-    assert result["status"] == "success", f"Expected success but got: {result}"
-    assert result.get("reason") == TaskSkipReasonEnum.OUTSIDE_CALLING_HOURS
+
+async def test_process_campaign_pending_calls_promotes_recurring_campaign(db_session, create_campaign, create_call):
+    campaign = await create_campaign(
+        status=CampaignStatusEnum.RUNNING,
+        schedule_type=ScheduleTypeEnum.RECURRING,
+        cron_expression="* * * * *",
+    )
+    call = await create_call(
+        campaign_id=campaign.id,
+        assistant_id=campaign.assistant_id,
+        status=CallStatusEnum.QUEUED,
+        schedule_type=ScheduleTypeEnum.RECURRING,
+    )
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+        mock_call_task.kiq = AsyncMock()
+        result = await process_campaign_pending_calls_task()
+
+    assert result["queued"] == 1
+    mock_call_task.kiq.assert_awaited_once_with(str(call.id))
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.PROCESSING
+
+
+async def test_pacer_dials_campaignless_scheduled_call_after_activation(db_session, create_call):
+    call = await create_call(
+        status=CallStatusEnum.SCHEDULED,
+        schedule_type=ScheduleTypeEnum.SCHEDULED,
+        scheduled_at=utcnow() - timedelta(minutes=1),
+    )
+    await db_session.commit()
+
+    await process_scheduled_calls_task()
+
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+        mock_call_task.kiq = AsyncMock()
+        result = await process_campaign_pending_calls_task()
+
+    assert result["queued"] == 1
+    mock_call_task.kiq.assert_awaited_once_with(str(call.id))
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.PROCESSING
+
+
+async def test_pacer_dials_scheduled_retry_of_completed_campaign(db_session, create_campaign, create_call):
+    campaign = await create_campaign(status=CampaignStatusEnum.COMPLETED)
+    call = await create_call(
+        campaign_id=campaign.id,
+        assistant_id=campaign.assistant_id,
+        status=CallStatusEnum.QUEUED,
+        schedule_type=ScheduleTypeEnum.SCHEDULED,
+    )
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+        mock_call_task.kiq = AsyncMock()
+        result = await process_campaign_pending_calls_task()
+
+    assert result["queued"] == 1
+    mock_call_task.kiq.assert_awaited_once_with(str(call.id))
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.PROCESSING
+
+
+async def test_pacer_holds_paused_campaign_scheduled_call(db_session, create_campaign, create_call):
+    campaign = await create_campaign(status=CampaignStatusEnum.PAUSED)
+    call = await create_call(
+        campaign_id=campaign.id,
+        assistant_id=campaign.assistant_id,
+        status=CallStatusEnum.QUEUED,
+        schedule_type=ScheduleTypeEnum.SCHEDULED,
+    )
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+        mock_call_task.kiq = AsyncMock()
+        result = await process_campaign_pending_calls_task()
+
+    assert result["queued"] == 0
+    mock_call_task.kiq.assert_not_called()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.QUEUED  # waits for resume
 
 
 async def test_check_campaign_completion_task_ignores_non_running_campaigns(db_session, create_campaign):
@@ -168,11 +274,10 @@ async def test_check_campaign_completion_task_skips_recurring_campaigns(db_sessi
 async def test_process_scheduled_calls_task_no_calls(db_session):
     result = await process_scheduled_calls_task()
 
-    assert result["processed"] == 0
+    assert result["calls_activated"] == 0
 
 
-async def test_process_scheduled_calls_task_queues_ready_calls(db_session, create_call):
-    # Create a scheduled call that's ready (scheduled_at in the past).
+async def test_process_scheduled_calls_task_activates_ready_calls(db_session, create_call):
     scheduled_time = utcnow() - timedelta(minutes=2)
     call = await create_call(
         status=CallStatusEnum.SCHEDULED,
@@ -181,17 +286,14 @@ async def test_process_scheduled_calls_task_queues_ready_calls(db_session, creat
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
-        mock_call_task.kiq = AsyncMock()
+    result = await process_scheduled_calls_task()
 
-        result = await process_scheduled_calls_task()
-
-    assert result["processed"] == 1
-    mock_call_task.kiq.assert_called_once_with(str(call.id))
+    assert result["calls_activated"] == 1
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.QUEUED
 
 
-async def test_process_scheduled_calls_task_processes_old_calls(db_session, create_call):
-    # Old scheduled calls should still be processed (no grace period cutoff).
+async def test_process_scheduled_calls_task_activates_old_calls(db_session, create_call):
     scheduled_time = utcnow() - timedelta(minutes=10)
     call = await create_call(
         status=CallStatusEnum.SCHEDULED,
@@ -200,39 +302,34 @@ async def test_process_scheduled_calls_task_processes_old_calls(db_session, crea
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
-        mock_call_task.kiq = AsyncMock()
+    result = await process_scheduled_calls_task()
 
-        result = await process_scheduled_calls_task()
-
-    assert result["processed"] == 1
-    mock_call_task.kiq.assert_called_once()
-    assert str(call.id) in str(mock_call_task.kiq.call_args)
+    assert result["calls_activated"] == 1
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.QUEUED
 
 
 async def test_process_scheduled_calls_task_ignores_future_calls(db_session, create_call):
-    # Create a scheduled call that's in the future.
     scheduled_time = utcnow() + timedelta(minutes=30)
-    await create_call(
+    call = await create_call(
         status=CallStatusEnum.SCHEDULED,
         schedule_type=ScheduleTypeEnum.SCHEDULED,
         scheduled_at=scheduled_time,
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
-        mock_call_task.kiq = AsyncMock()
+    result = await process_scheduled_calls_task()
 
-        result = await process_scheduled_calls_task()
-
-    assert result["processed"] == 0
-    mock_call_task.kiq.assert_not_called()
+    assert result["calls_activated"] == 0
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.SCHEDULED  # not due yet
 
 
 async def test_process_campaign_pending_calls_task_no_campaigns(db_session):
     result = await process_campaign_pending_calls_task()
 
-    assert result["processed"] == 0
+    assert result["queued"] == 0
+    assert result["campaigns_checked"] == 0
 
 
 async def test_process_campaign_pending_calls_task_queues_calls(db_session, create_campaign, create_call):
@@ -330,7 +427,6 @@ async def test_process_campaign_calls_task_skip_missing_phone_field(
 
     assert result["status"] == "success"
     assert result["calls_created"] == 2  # only 2 calls created, 1 skipped
-    assert mock_call_task.kiq.call_count == 2
 
 
 async def test_process_campaign_calls_task_dedupes_in_list_duplicates(
@@ -362,7 +458,6 @@ async def test_process_campaign_calls_task_dedupes_in_list_duplicates(
 
     assert result["status"] == "success"
     assert result["calls_created"] == 2
-    assert mock_call_task.kiq.call_count == 2
 
 
 async def test_process_campaign_calls_task_skip_blocked_destination(
@@ -394,7 +489,6 @@ async def test_process_campaign_calls_task_skip_blocked_destination(
 
     assert result["status"] == "success"
     assert result["calls_created"] == 1
-    assert mock_call_task.kiq.call_count == 1
 
 
 async def test_process_campaign_calls_task_skip_duplicate_calls(
@@ -427,7 +521,6 @@ async def test_process_campaign_calls_task_skip_duplicate_calls(
 
     assert result["status"] == "success"
     assert result["calls_created"] == 1  # only 1 new call, 1 skipped (duplicate)
-    assert mock_call_task.kiq.call_count == 1
 
 
 async def test_process_campaign_calls_task_outside_calling_hours_scheduled(
@@ -518,7 +611,6 @@ async def test_process_recurring_campaigns_task_creates_calls_when_cron_matches(
     # Should create and queue 2 calls (one per contact).
     assert result["queued"] == 2
     assert result["campaigns_triggered"] == 1
-    assert mock_call_task.kiq.call_count == 2
 
 
 async def test_process_recurring_campaigns_task_dedupes_in_list_duplicates(
@@ -546,7 +638,6 @@ async def test_process_recurring_campaigns_task_dedupes_in_list_duplicates(
         result = await process_recurring_campaigns_task()
 
     assert result["queued"] == 2
-    assert mock_call_task.kiq.call_count == 2
 
 
 async def test_process_recurring_campaigns_task_creates_new_calls_each_trigger(
@@ -589,7 +680,6 @@ async def test_process_recurring_campaigns_task_creates_new_calls_each_trigger(
         # Second trigger should create a new call.
         result2 = await process_recurring_campaigns_task()
         assert result2["queued"] == 1
-        assert mock_call_task.kiq.call_count == 2  # total across both triggers
 
 
 async def test_process_recurring_campaigns_task_respects_calling_hours(
@@ -705,54 +795,6 @@ async def test_process_recurring_campaigns_task_contact_missing_phone(
     # Campaign triggered, but no calls queued (contacts have no phone).
     assert result["campaigns_triggered"] == 1
     assert result["queued"] == 0
-
-
-async def test_process_recurring_campaigns_task_queue_failure(
-    db_session,
-    create_campaign,
-    test_user,
-    caplog,
-    create_phone_number,
-):
-    await create_phone_number(phone_number="+74155559906")
-
-    await create_campaign(
-        status=CampaignStatusEnum.RUNNING,
-        schedule_type=ScheduleTypeEnum.RECURRING,
-        cron_expression="* * * * *",
-        call_list=[{"phone": "+75551111111"}],
-    )
-    await db_session.commit()
-
-    with (
-        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
-    ):
-        mock_call_task.kiq = AsyncMock(side_effect=Exception("Broker down"))
-
-        result = await process_recurring_campaigns_task()
-
-    assert result["queued"] == 0
-    assert "Failed to queue recurring campaign call" in caplog.text
-
-
-async def test_process_scheduled_calls_task_queue_failure(db_session, create_call, caplog):
-    scheduled_time = utcnow() - timedelta(minutes=2)
-    await create_call(
-        status=CallStatusEnum.SCHEDULED,
-        schedule_type=ScheduleTypeEnum.SCHEDULED,
-        scheduled_at=scheduled_time,
-    )
-    await db_session.commit()
-
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
-        mock_call_task.kiq = AsyncMock(side_effect=Exception("Queue full"))
-
-        result = await process_scheduled_calls_task()
-
-    assert result["processed"] == 0
-    assert result["total_found"] == 1
-    assert "Failed to queue scheduled call" in caplog.text
 
 
 async def test_process_campaign_calls_task_scheduled_type(db_session, test_user, create_campaign, create_phone_number):

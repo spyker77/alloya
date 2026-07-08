@@ -18,6 +18,7 @@ from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
 from src.security.phone import E164_PATTERN
 from src.utils.cron_utils import CronExpression
+from src.utils.phone import normalize_to_e164
 
 
 class CallingHours(BaseModel):
@@ -41,6 +42,11 @@ class CampaignContact(BaseModel):
     phone: str = Field(..., min_length=8, max_length=16, pattern=E164_PATTERN)
     name: str | None = Field(None, description="Contact name")
     variables: dict[str, Any] | None = Field(None, description="Template variables for this contact")
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def _normalize_phone(cls, v: Any) -> Any:
+        return normalize_to_e164(v) if isinstance(v, str) else v
 
 
 # A duplicate number in one upload would dial the same person twice — keep the first occurrence.

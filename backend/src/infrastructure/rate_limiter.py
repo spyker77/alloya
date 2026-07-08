@@ -79,7 +79,7 @@ class RateLimiter:
             return (True, 0.0)
 
     @staticmethod
-    async def wait_for_token(key: str, rate: float, capacity: int, timeout: float = 30.0) -> None:
+    async def wait_for_token(key: str, rate: float, capacity: int, timeout: float) -> None:
         deadline = time.monotonic() + timeout
         while True:
             allowed, retry_after = await RateLimiter.acquire(key, rate, capacity)

@@ -29,13 +29,13 @@ class CallLifecycleManager:
         )
         self.handler.tasks.hangup_playback = asyncio.create_task(self.wait_for_playback_then_hangup())
 
-    async def wait_for_playback_then_hangup(self) -> None:
+    async def drain_playback(self) -> None:
         try:
             deadline = time.monotonic() + TIMEOUTS.HANGUP_GRACE_PERIOD
 
-            # Polling mark_queue (mutated by external websocket handler) against a deadline —
+            # Polling marks_pending (mutated by external websocket handler) against a deadline —
             # asyncio.Event would need refactor of the producer; polling is the right shape here.
-            while self.handler.state.mark_queue and time.monotonic() < deadline:
+            while self.handler.state.marks_pending and time.monotonic() < deadline:
                 await asyncio.sleep(TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL)
 
             while (
@@ -43,7 +43,10 @@ class CallLifecycleManager:
             ) < TIMEOUTS.AUDIO_DRAIN_GRACE and time.monotonic() < deadline:
                 await asyncio.sleep(TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL)
         except Exception as e:
-            logger.warning(f"Hangup grace poll failed for call {self.handler.call_id}: {e}")
+            logger.warning(f"Playback drain poll failed for call {self.handler.call_id}: {e}")
+
+    async def wait_for_playback_then_hangup(self) -> None:
+        await self.drain_playback()
 
         logger.info(f"Hangup timeout reached for call {self.handler.call_id}, proceeding with termination")
 
@@ -95,9 +98,8 @@ class CallLifecycleManager:
 
         return success
 
-    async def enforce_max_call_length(self):
+    async def enforce_max_call_length(self, max_seconds: int):
         try:
-            max_seconds = self.handler.assistant_config.max_duration_seconds
             await asyncio.sleep(max_seconds)
 
             if not self.handler.state.finalized:

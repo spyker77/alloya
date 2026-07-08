@@ -112,6 +112,28 @@ def test_realtime_leak_bare_query_needs_exactly_one_string_arg():
     assert extract_realtime_tool_leak('{"query":42}', names)[1] is None  # non-string query
 
 
+def test_realtime_leak_narrated_query_tag_under_invented_name():
+    names = _NAMES | {"file_search"}  # KB attached → a query= tag under any invented name is a narrated search
+    text = 'минутку <tool_search query="информация о возможностях сервиса аллоя">'
+    visible, call = extract_realtime_tool_leak(text, names)
+    assert call is not None and call.name == "file_search"
+    assert visible == "минутку"
+    assert contains_realtime_tool_leak(text, names)  # → the audio gate fires on this too
+
+
+def test_narrated_query_tag_not_recovered_without_file_search():
+    text = 'добавьте поле <input query="телефон"> на страницу'
+    assert extract_realtime_tool_leak(text, _NAMES)[1] is None
+    assert not contains_realtime_tool_leak(text, _NAMES)
+
+
+def test_narrated_query_tag_ignores_natural_angle_brackets():
+    names = _NAMES | {"file_search"}  # even with search offered, non-tag angle brackets are natural speech
+    assert extract_realtime_tool_leak("Цена меньше <5 000 рублей за штуку", names)[1] is None
+    assert extract_realtime_tool_leak("<b>обычный ответ</b>", names)[1] is None
+    assert not contains_realtime_tool_leak("Цена меньше <5 000 рублей за штуку", names)
+
+
 def test_strip_narrated_control_tags_removes_end_call_and_transfer():
     assert (
         strip_narrated_control_tags("Спасибо за обращение, всего доброго! <end_call></end_call>")

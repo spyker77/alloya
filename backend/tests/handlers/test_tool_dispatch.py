@@ -1,9 +1,16 @@
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
 
-from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL, TRANSFER_TO_HUMAN
+from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
+from src.ai.tool_definitions import (
+    END_CALL,
+    SCHEDULE_CALLBACK,
+    SEND_NOTIFICATION_EMAIL,
+    TRANSFER_TO_HUMAN,
+)
 from src.enums.assistant import BuiltinToolEnum
 from src.enums.common import LanguageEnum
 from src.enums.integration import IntegrationProviderEnum
@@ -16,11 +23,40 @@ DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 
 @pytest.mark.parametrize("fmt", ["realtime", "responses"])
 async def test_build_tools_excludes_control_flow_tools(tool_dispatcher, fmt):
-    # The control plane owns end/escalate — the realtime model is never offered these.
     tools = await tool_dispatcher.build_tools(fmt, include_followup_tools=True)
     tool_names = [t.get("name") for t in tools]
     assert END_CALL.name not in tool_names
     assert TRANSFER_TO_HUMAN.name not in tool_names
+
+
+async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_config_factory):
+    all_builtins = list(BuiltinToolEnum)
+    config = assistant_config_factory(enabled_builtin_tools=all_builtins)
+    ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
+    with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
+        mock_get.return_value = MagicMock()
+        offered = {
+            t.get("name") for t in await ToolDispatcher(ctx=ctx).build_tools("realtime", include_followup_tools=True)
+        }
+
+    prompt = assemble_system_prompt(
+        "Ты — помощник.",
+        all_builtins,
+        has_knowledge_base=False,
+        custom_tools=None,
+        mode=PromptModeEnum.VOICE,
+        voice="marina",
+        team_members=None,
+        now=datetime(2026, 7, 10, 12, 0, tzinfo=UTC),
+    )
+
+    # Any builtin/control-flow tool the prompt NAMES must be one the model actually has.
+    for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
+        if f"`{tool_def.name}`" in prompt or f"**{tool_def.name}**" in prompt:
+            assert tool_def.name in offered, f"prompt names {tool_def.name!r} but build_tools never offers it"
+    # ...and the control-flow tools the control plane owns must appear in NEITHER surface.
+    assert {END_CALL.name, TRANSFER_TO_HUMAN.name}.isdisjoint(offered)
+    assert END_CALL.name not in prompt and TRANSFER_TO_HUMAN.name not in prompt
 
 
 @pytest.mark.parametrize("fmt", ["realtime", "responses"])

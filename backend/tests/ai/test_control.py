@@ -6,10 +6,24 @@ import pytest
 
 from src.ai import control
 from src.ai.agents.control_agent import ControlAction, ControlDecision
-from src.ai.control import decide_action
+from src.ai.control import ControlOutcome, decide_action
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
+
+
+@pytest.mark.parametrize(
+    ("action", "acted"),
+    [
+        (ControlAction.STAY, False),
+        (ControlAction.ROUTE, True),
+        (ControlAction.END, True),
+        (ControlAction.ESCALATE, True),
+    ],
+)
+def test_control_outcome_acted(action, acted):
+    assert ControlOutcome(action=action, target=None, usage=None).acted is acted
+
 
 SALES = TeammateRef(assistant_id=uuid4(), name="Эмма из продаж", description="покупка, цены, тарифы")
 TECH = TeammateRef(assistant_id=uuid4(), name="Техподдержка", description="ошибки, настройка")

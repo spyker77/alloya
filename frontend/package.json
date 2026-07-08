@@ -64,8 +64,6 @@
 		"cookie": "0.7.2"
 	},
 	"dependencies": {
-		"@dicebear/collection": "9.4.2",
-		"@dicebear/core": "9.4.2",
 		"@fontsource-variable/jetbrains-mono": "5.2.8",
 		"@fontsource-variable/onest": "5.2.11",
 		"@fontsource-variable/unbounded": "5.2.8",

@@ -104,7 +104,7 @@ async def test_wait_for_token_returns_immediately_when_available(clean_rate_limi
     key = clean_rate_limit_key("test:rate_limit:wait_immediate")
 
     start = time.time()
-    await RateLimiter.wait_for_token(key, rate=1.0, capacity=1)
+    await RateLimiter.wait_for_token(key, rate=1.0, capacity=1, timeout=5.0)
     elapsed = time.time() - start
 
     assert elapsed < 0.5  # Should be nearly instant.
@@ -118,7 +118,7 @@ async def test_wait_for_token_waits_for_refill(clean_rate_limit_key):
 
     # Wait for token - should wait ~1 second.
     start = time.time()
-    await RateLimiter.wait_for_token(key, rate=1.0, capacity=1)
+    await RateLimiter.wait_for_token(key, rate=1.0, capacity=1, timeout=5.0)
     elapsed = time.time() - start
 
     assert 0.9 < elapsed < 2.0  # Should wait approximately 1 second.
@@ -201,7 +201,7 @@ async def test_waiters_eventually_succeed(clean_rate_limit_key):
 
     # Wait for token - should succeed after ~0.5 second.
     start = time.time()
-    await RateLimiter.wait_for_token(key, rate=2.0, capacity=1)
+    await RateLimiter.wait_for_token(key, rate=2.0, capacity=1, timeout=5.0)
     elapsed = time.time() - start
 
     # Should have waited for refill.
@@ -245,7 +245,7 @@ async def test_concurrent_wait_for_token_serializes_properly(clean_rate_limit_ke
 
     # Launch 3 concurrent waiters.
     start = time.time()
-    tasks = [RateLimiter.wait_for_token(key, rate=2.0, capacity=1) for _ in range(3)]
+    tasks = [RateLimiter.wait_for_token(key, rate=2.0, capacity=1, timeout=5.0) for _ in range(3)]
     await asyncio.gather(*tasks)
     elapsed = time.time() - start
 

@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic_ai import RunContext
+from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.outcome_agent import OutcomeDeps, OutcomeResult, build_instructions, outcome_agent
 from src.ai.agents.sentiment_agent import SentimentResult, sentiment_agent
@@ -78,7 +79,8 @@ async def test_classify_call_outcome_with_conversation_uses_llm(monkeypatch):
             summary="Клиент подтвердил заказ и оплатит при получении",
             confidence=0.85,
             extracted_data={"product": "widget"},
-        )
+        ),
+        usage=RunUsage(input_tokens=120, output_tokens=45),
     )
     monkeypatch.setattr(outcome_agent, "run", AsyncMock(return_value=mock_result))
 
@@ -98,7 +100,8 @@ async def test_classify_call_outcome_with_conversation_uses_llm(monkeypatch):
     assert result.outcome.confidence == 0.85
     assert result.outcome.summary == "Клиент подтвердил заказ и оплатит при получении"
     assert result.outcome.extracted_data == {"product": "widget"}
-    assert result.usage is not None  # LLM path returns usage
+    assert result.usage.input_tokens == 120  # the LLM run's usage is threaded through (→ billing)
+    assert result.usage.output_tokens == 45
 
 
 @pytest.mark.parametrize("error", [Exception("API Error"), TimeoutError()], ids=["generic_exception", "timeout"])
@@ -189,7 +192,7 @@ async def test_analyze_sentiment_successful(monkeypatch):
     )
     mock_result = MagicMock()
     mock_result.output = mock_output
-    mock_result.usage.return_value = MagicMock(input_tokens=200, output_tokens=80)
+    mock_result.usage = RunUsage(input_tokens=200, output_tokens=80)  # attribute, not a call — src reads result.usage
     monkeypatch.setattr(sentiment_agent, "run", AsyncMock(return_value=mock_result))
 
     messages = [
@@ -203,7 +206,7 @@ async def test_analyze_sentiment_successful(monkeypatch):
     assert result.result.sentiment == SentimentEnum.POSITIVE
     assert result.result.sentiment_score == 0.8
     assert result.result.summary == "Customer asked about menu and was satisfied."
-    assert result.usage is not None
+    assert result.usage.input_tokens == 200 and result.usage.output_tokens == 80
 
 
 @pytest.mark.parametrize("error", [Exception("API Error"), TimeoutError()], ids=["generic_exception", "timeout"])

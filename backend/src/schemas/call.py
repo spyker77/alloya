@@ -180,14 +180,14 @@ class CallResponse(BaseModel):
         tl = self.cost_details.get("turn_latency")
         if not tl or not tl.get("turn_count"):
             return None
-        pipeline = tl.get("pipeline")
-        if not pipeline:
+        inference = tl.get("inference")
+        if not inference:
             return None
         return LatencyResponse(
-            median_ms=pipeline["median"],
-            avg_ms=pipeline["mean"],
-            min_ms=pipeline["min"],
-            max_ms=pipeline["max"],
+            median_ms=inference["median"],
+            avg_ms=inference["mean"],
+            min_ms=inference["min"],
+            max_ms=inference["max"],
             turn_count=tl["turn_count"],
         )
 

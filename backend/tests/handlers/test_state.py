@@ -5,7 +5,6 @@ import pytest
 from src.ai.models import Unit, price_usage, serialize_units
 from src.handlers.call_helpers.state import (
     CallState,
-    HangupState,
     TaskState,
     TokenUsage,
     TurnLatency,
@@ -33,29 +32,6 @@ def test_call_state_mutation():
     assert state.latest_media_timestamp == 1000
     assert state.finalized is True
     assert state.call_start_time == now
-
-
-def test_hangup_state_retry_logic():
-    state = HangupState(max_attempts=3)
-
-    assert state.can_retry() is True
-
-    state.increment_attempts()
-    state.increment_attempts()
-    assert state.attempts == 2
-    assert state.can_retry() is True
-
-    state.increment_attempts()
-    assert state.can_retry() is False
-
-
-def test_hangup_state_reset():
-    state = HangupState()
-    state.requested = True
-
-    state.reset_for_retry()
-
-    assert state.requested is False
 
 
 def test_task_state_cancel_all_with_no_tasks():
@@ -221,7 +197,7 @@ def test_to_units_priced_by_openai_matches_legacy_formula():
         output_text=800,
         output_audio=4000,
     )
-    cost = price_usage("gpt-realtime-2", usage.to_units())
+    cost = price_usage("gpt-realtime-2.1", usage.to_units())
 
     expected_text = (400 * 4.0 + 600 * 0.40 + 800 * 24.0) / 1_000_000
     expected_audio = (3000 * 32.0 + 2000 * 0.40 + 4000 * 64.0) / 1_000_000
@@ -253,7 +229,7 @@ def test_yandex_session_priced_additively_from_to_units():
 def test_to_units_priced_model_specific():
     usage = TokenUsage(input_text=1000, input_audio=5000, output_text=800, output_audio=4000)
 
-    total_openai = price_usage("gpt-realtime-2", usage.to_units())
+    total_openai = price_usage("gpt-realtime-2.1", usage.to_units())
     total_yandex = price_usage("speech-realtime-260528", usage.to_units())
 
     # Same usage prices differently per model (Yandex bills audio per second, not per token).
@@ -270,8 +246,8 @@ def test_price_usage_unknown_model_raises_from_to_units():
 def test_chat_only_model_prices_only_text_units():
     # A non-realtime model has no audio rates → audio facts cost nothing (no crash).
     usage = TokenUsage(input_text=100, input_audio=500, output_text=50, output_audio=400)
-    cost = price_usage("gpt-5.4", usage.to_units())
-    assert cost == pytest.approx((100 * 2.50 + 50 * 15.0) / 1_000_000)
+    cost = price_usage("gpt-5.6-sol", usage.to_units())
+    assert cost == pytest.approx((100 * 5.0 + 50 * 30.0) / 1_000_000)
 
 
 def test_to_units_large_token_counts():
@@ -281,7 +257,7 @@ def test_to_units_large_token_counts():
         output_text=10**12,
         output_audio=10**12,
     )
-    total = price_usage("gpt-realtime-2", usage.to_units())
+    total = price_usage("gpt-realtime-2.1", usage.to_units())
 
     assert isinstance(total, float)
     assert total > 1_000_000
@@ -309,7 +285,7 @@ def test_to_units_floors_cached_exceeding_total():
     assert units[Unit.INPUT_TEXT_TOKEN] == 0
     assert units[Unit.CACHED_INPUT_TEXT_TOKEN] == 200
     assert units[Unit.INPUT_AUDIO_TOKEN] == 0
-    assert price_usage("gpt-realtime-2", units) >= 0
+    assert price_usage("gpt-realtime-2.1", units) >= 0
 
 
 def test_empty_tracker_summary():
@@ -322,95 +298,70 @@ def test_empty_tracker_summary():
     assert summary["vad"]["median"] == 0.0
 
 
-def test_mark_media_updates_timestamp():
-    tracker = TurnLatencyTracker()
-    tracker.mark_media_received(100.0)
-    assert tracker._last_media_monotonic == 100.0
-
-    tracker.mark_media_received(100.5)
-    assert tracker._last_media_monotonic == 100.5
-
-
 def test_mark_speech_stopped_captures_pending():
     tracker = TurnLatencyTracker()
-    tracker.mark_media_received(100.0)
     tracker.mark_speech_stopped(100.2)
 
     assert tracker._pending_speech_stop == 100.2
-    assert tracker._pending_last_media == 100.0
 
 
 def test_single_turn_measurement():
-    tracker = TurnLatencyTracker()
+    tracker = TurnLatencyTracker(vad_window_ms=200.0)  # configured VAD silence window
 
-    tracker.mark_media_received(1.000)
-    tracker.mark_speech_stopped(1.200)  # VAD fires 200ms after last media
+    tracker.mark_speech_stopped(1.200)  # VAD endpoint detected
     turn = tracker.mark_first_audio_delta(1.500)  # inference takes 300ms
 
     assert turn is not None
     assert isinstance(turn, TurnLatency)
     assert turn.turn_index == 0
-    assert turn.vad_ms == pytest.approx(200.0, abs=0.1)
-    assert turn.inference_ms == pytest.approx(300.0, abs=0.1)
-    assert turn.pipeline_ms == pytest.approx(500.0, abs=0.1)
+    assert turn.vad_ms == pytest.approx(200.0, abs=0.1)  # from config, not measured per-turn
+    assert turn.inference_ms == pytest.approx(300.0, abs=0.1)  # speech_stopped → first audio
+    assert turn.pipeline_ms == pytest.approx(500.0, abs=0.1)  # full perceived = vad + inference
 
 
 def test_pipeline_equals_vad_plus_inference():
-    tracker = TurnLatencyTracker()
-    tracker.mark_media_received(10.0)
+    tracker = TurnLatencyTracker(vad_window_ms=700.0)
     tracker.mark_speech_stopped(10.1)
     turn = tracker.mark_first_audio_delta(10.4)
 
     assert turn.pipeline_ms == pytest.approx(turn.vad_ms + turn.inference_ms, abs=0.2)
 
 
-def test_audio_delta_without_speech_stop_creates_turn():
-    tracker = TurnLatencyTracker()
-    tracker.mark_media_received(1.0)
+def test_audio_delta_without_speech_stop_is_skipped():
+    tracker = TurnLatencyTracker(vad_window_ms=200.0)
     result = tracker.mark_first_audio_delta(1.5)
 
-    assert result is not None
-    assert result.pipeline_ms == 500.0
-    assert result.vad_ms == 0.0
-    assert result.inference_ms == 500.0
-
-
-def test_audio_delta_without_any_media_returns_none():
-    tracker = TurnLatencyTracker()
-    result = tracker.mark_first_audio_delta(1.5)
     assert result is None
+    assert tracker.turns == []
 
 
-def test_no_media_before_speech_stop():
-    tracker = TurnLatencyTracker()
-    # mark_media_received never called → _last_media_monotonic = None
-    tracker.mark_speech_stopped(1.0)
-    turn = tracker.mark_first_audio_delta(1.3)
+def test_unpaired_turns_excluded_from_median():
+    tracker = TurnLatencyTracker(vad_window_ms=500.0)
+    assert tracker.mark_first_audio_delta(0.02) is None  # greeting, no speech_stopped → skipped
+    for base in (1.0, 2.0):  # two real turns, ~320ms inference each
+        tracker.mark_speech_stopped(base + 0.02)
+        assert tracker.mark_first_audio_delta(base + 0.34) is not None
 
-    # No media anchor → no turn.
-    assert turn is None
+    summary = tracker.to_summary()
+    assert summary["turn_count"] == 2  # greeting excluded
+    assert summary["inference"]["median"] == pytest.approx(320.0, abs=1.0)  # real inference, not ~17ms
+    assert summary["pipeline"]["median"] == pytest.approx(820.0, abs=1.0)  # perceived = 500 VAD + 320 inference
 
 
 def test_pending_consumed_after_audio_delta():
     tracker = TurnLatencyTracker()
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio_delta(1.4)
 
     assert tracker._pending_speech_stop is None
-    assert tracker._pending_last_media is None
 
 
 def test_multiple_turns_accumulate():
     tracker = TurnLatencyTracker()
 
-    # Turn 0
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio_delta(1.4)
 
-    # Turn 1
-    tracker.mark_media_received(2.0)
     tracker.mark_speech_stopped(2.2)
     tracker.mark_first_audio_delta(2.7)
 
@@ -424,7 +375,6 @@ def test_turn_indices_sequential():
 
     for i in range(5):
         base = float(i * 2)
-        tracker.mark_media_received(base)
         tracker.mark_speech_stopped(base + 0.1)
         tracker.mark_first_audio_delta(base + 0.3)
 
@@ -434,7 +384,6 @@ def test_turn_indices_sequential():
 
 def test_summary_single_turn():
     tracker = TurnLatencyTracker()
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio_delta(1.4)
 
@@ -449,12 +398,10 @@ def test_summary_multiple_turns_statistics():
     tracker = TurnLatencyTracker()
 
     # Turn 0: inference = 200ms.
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio_delta(1.3)
 
     # Turn 1: inference = 400ms.
-    tracker.mark_media_received(2.0)
     tracker.mark_speech_stopped(2.1)
     tracker.mark_first_audio_delta(2.5)
 
@@ -470,7 +417,6 @@ def test_summary_multiple_turns_statistics():
 def test_summary_consistent_shape():
     empty_summary = TurnLatencyTracker().to_summary()
     tracker = TurnLatencyTracker()
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio_delta(1.3)
     filled_summary = tracker.to_summary()
@@ -509,7 +455,6 @@ def test_empty_stats_shape():
 
 def test_latency_values_rounded_to_one_decimal():
     tracker = TurnLatencyTracker()
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1234)
     turn = tracker.mark_first_audio_delta(1.4567)
 
@@ -521,7 +466,6 @@ def test_latency_values_rounded_to_one_decimal():
 def test_tool_timings_record_during_inflight_turn():
     tracker = TurnLatencyTracker()
     # Simulate speech stopped (in-flight turn 0).
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1)
 
     timing = {"tool": "search_knowledge", "total_ms": 150.0}
@@ -535,12 +479,10 @@ def test_tool_timings_keyed_by_turn_index():
     tracker = TurnLatencyTracker()
 
     # Complete turn 0 without tools.
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio_delta(1.4)
 
     # Start turn 1, record tool timing before it completes.
-    tracker.mark_media_received(2.0)
     tracker.mark_speech_stopped(2.1)
     timing = {"tool": "search_knowledge", "total_ms": 200.0}
     tracker.record_tool_timing(timing)
@@ -552,7 +494,6 @@ def test_tool_timings_keyed_by_turn_index():
 
 def test_tool_timings_included_in_summary():
     tracker = TurnLatencyTracker()
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1)
     tracker.record_tool_timing({"tool": "search_knowledge", "total_ms": 100.0})
     tracker.mark_first_audio_delta(1.5)
@@ -564,7 +505,6 @@ def test_tool_timings_included_in_summary():
 
 def test_tool_timings_omitted_from_summary_when_empty():
     tracker = TurnLatencyTracker()
-    tracker.mark_media_received(1.0)
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio_delta(1.4)
 

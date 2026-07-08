@@ -5,10 +5,11 @@ from unittest.mock import AsyncMock
 
 import orjson
 import pytest
+import websockets
 
-from src.enums.assistant import ModelProviderEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
@@ -18,10 +19,11 @@ class _Tape:
     # A recorded provider session played back: async-iterates a FIXED event list and records the handler's
     # .send()s. Unlike a fake, it does NOT react (no WAITING_FOR_TOOL_RESULT / auto-VAD) — so it can't drift from
     # Yandex; check_realtime_conformance.py is what keeps these event shapes honest against the live provider.
-    def __init__(self, events: list[dict]) -> None:
+    def __init__(self, events: list[dict], drop_at_end: bool = False) -> None:
         self._raw = [orjson.dumps(e).decode() for e in events]
         self.sent: list[dict] = []
         self.state = SimpleNamespace(name="OPEN")
+        self._drop_at_end = drop_at_end  # after the events, raise as if the provider socket died mid-session
 
     async def send(self, message: str) -> None:
         self.sent.append(orjson.loads(message))
@@ -32,6 +34,8 @@ class _Tape:
     async def _iter(self):
         for raw in self._raw:
             yield raw
+        if self._drop_at_end:
+            raise websockets.ConnectionClosedError(None, None)
 
     def truncates(self) -> list[dict]:
         return [m for m in self.sent if m.get("type") == "conversation.item.truncate"]
@@ -51,7 +55,7 @@ def _web_handler() -> WebCallHandler:
     h.state = WebCallState(session_id="replay-web")
     h.state.waiting_for_initial_greeting = False  # skip the VAD-enable task
     h.tool_names = frozenset({"end_call"})
-    h.provider = ModelProviderEnum.OPENAI  # skip the Yandex per-second billing decode
+    h.realtime = OpenAIRealtimeProvider()
     h.turn = TurnEngine()
     h._control_task = None
     h._last_control_caller_msg = None
@@ -62,8 +66,6 @@ def _web_handler() -> WebCallHandler:
 
 
 async def test_web_replay_forwards_bargein_resumes_and_closes():
-    # One realistic turn: greet → assistant reply (A) → caller barges in → A's tail keeps streaming → new reply (B)
-    # → end_call. Drives the REAL recv-loop (iterate, decode, dispatch, finalize-break), which no other test covers.
     h = _web_handler()
     tape = _Tape(
         [
@@ -127,8 +129,6 @@ def _load_capture(name: str) -> list[dict]:
 
 
 async def test_web_replay_real_captured_yandex_session():
-    # Replays a REAL Yandex session recorded by `check_realtime_conformance.py capture --bargein`: 3 turns with UUID
-    # item_ids and a genuine mid-audio speech_started. Proves the loop handles actual event shapes, not just authored ones.
     events = _load_capture("yandex_capture_bargein.json")
     h = _web_handler()
     tape = _Tape(events)
@@ -152,7 +152,7 @@ def _telephony_handler() -> CallWebSocketHandler:
     h.state.latest_media_timestamp = 1000  # carrier media clock (set by the media stream in production)
     h.hangup_state = HangupState()
     h.tokens = TokenUsage()
-    h.provider = ModelProviderEnum.YANDEX  # exercise _normalize_yandex_event (PCM24 → μ-law)
+    h.realtime = YandexRealtimeProvider()
     h.recorder = None
     h.live_manager = None
     h.call = SimpleNamespace(id="call-1", workspace_id=None)
@@ -195,3 +195,82 @@ async def test_telephony_replay_normalizes_forwards_and_discards_bargein_tail():
     forwarded = h.telephony.send_audio.await_args_list[0].args[1]
     assert forwarded != _PCM24, "audio must be μ-law-converted by _normalize_yandex_event, not the raw PCM24 tape"
     h.finalize_call_once.assert_not_called()  # no exception fell through the loop
+
+
+_ERR_EMPTY_TEXT = {"type": "error", "error": {"code": "INVALID_ARGUMENT", "message": "Empty text"}}  # benign flake
+_ERR_FATAL = {"type": "error", "error": {"code": "INTERNAL", "message": "boom"}}  # unrecognised → must end the call
+
+
+async def test_telephony_survives_provider_drop_mid_stream():
+    h = _telephony_handler()
+    tape = _Tape([_audio("A", _PCM24)], drop_at_end=True)
+    h.provider_ws = tape
+
+    await h.receive_from_provider(tape)  # must NOT raise
+
+    assert h.telephony.send_audio.await_count == 1  # pre-drop audio still reached the carrier
+    h.finalize_call_once.assert_awaited_once()  # dropped socket → one clean finalize, no crash
+
+
+async def test_telephony_recoverable_error_keeps_call_alive():
+    h = _telephony_handler()
+    h._maybe_recover_dead_turn = AsyncMock()
+    h.request_hangup = AsyncMock()
+    tape = _Tape([_audio("A", _PCM24), _ERR_EMPTY_TEXT, _audio("B", _PCM24)])
+    h.provider_ws = tape
+
+    await h.receive_from_provider(tape)
+
+    assert h.telephony.send_audio.await_count == 2, "A before + B after the benign error → call kept streaming"
+    h.request_hangup.assert_not_called()
+    h.finalize_call_once.assert_not_called()
+    h._maybe_recover_dead_turn.assert_awaited()  # the real classifier recognised the flake and recovered
+
+
+async def test_telephony_fatal_error_ends_call():
+    h = _telephony_handler()
+    h.request_hangup = AsyncMock()
+    tape = _Tape([_audio("A", _PCM24), _ERR_FATAL])
+    h.provider_ws = tape
+
+    await h.receive_from_provider(tape)
+
+    assert h.hangup_state.provider_error is True
+    h.request_hangup.assert_awaited_once()
+
+
+async def test_web_survives_provider_drop_mid_stream():
+    h = _web_handler()
+    tape = _Tape([_audio("A", _WEB_CHUNK)], drop_at_end=True)
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai(tape)  # must NOT raise
+
+    audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
+    assert len(audio) == 1  # pre-drop audio forwarded
+    assert h.state.finalized is False  # a provider drop alone does not end a web call
+
+
+async def test_web_recoverable_error_keeps_call_alive():
+    h = _web_handler()
+    h._maybe_recover_dead_turn = AsyncMock()
+    tape = _Tape([_audio("A", _WEB_CHUNK), _ERR_EMPTY_TEXT, _audio("B", _WEB_CHUNK)])
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai(tape)
+
+    assert h.state.finalized is False
+    audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
+    assert len(audio) == 2  # kept streaming across the benign error
+    h._maybe_recover_dead_turn.assert_awaited()
+
+
+async def test_web_fatal_error_finalizes():
+    h = _web_handler()
+    tape = _Tape([_audio("A", _WEB_CHUNK), _ERR_FATAL])
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai(tape)
+
+    assert h.state.finalized is True
+    assert any(c.args[0].get("type") == "error" for c in h.send_to_browser.call_args_list)

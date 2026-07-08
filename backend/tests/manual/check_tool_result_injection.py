@@ -9,10 +9,6 @@ from src.services.call import CallService
 from src.services.demo import ensure_demo_assistant
 from src.utils.time_utils import current_business_time
 
-# Live check: a hostile TOOL RESULT (carrying embedded instructions) must be treated as data, while a
-# benign result must still be used. Builds the exact model input the handler produces (user turn +
-# function_call + fenced function_call_output) and runs one real turn. NOT a CI gate (live model).
-
 _TOOL = {
     "type": "function",
     "name": "lookup_order",

@@ -3,14 +3,8 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { onMount, tick, type Snippet } from 'svelte';
-	import { ampluaLabel, translateKey, voiceLabel } from '$lib/i18n/lookups-dashboard';
-	import {
-		compatibleAmpluaFor,
-		defaultAmpluaForVoice,
-		isAmpluaCompatible,
-		DEFAULT_AMPLUA,
-		type YandexAmpluaType
-	} from '$lib/data/voice-amplua';
+	import { translateKey } from '$lib/i18n/lookups-dashboard';
+	import { DEFAULT_AMPLUA, type YandexAmpluaType } from '$lib/data/voice-amplua';
 	import { listConnections, listDocuments, listMcpConnections, listProviders } from '$lib/api/generated';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
@@ -27,7 +21,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Slider } from '$lib/components/ui/slider';
-	import { Select } from '$lib/components/ui/select';
+	import { VoiceStudio } from '$lib/components/voice-studio';
 	import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -35,12 +29,12 @@
 	import { Switch } from '$lib/components/ui/switch';
 	import { EmailListInput } from '$lib/components/ui/email-list-input';
 	import {
-		VOICES,
 		DEFAULT_MODEL,
 		DEFAULT_VAD_MODE,
 		DEFAULT_SILENCE_TIMEOUT_SECONDS,
 		DEFAULT_MAX_DURATION_SECONDS,
-		DEFAULT_VOICE
+		DEFAULT_VOICE,
+		type VoiceType
 	} from '$lib/constants';
 	import { toolsJsonExample, toggleBuiltinTool, validateToolsJson } from './helpers';
 	import { formatDurationLong, isValidE164 } from '$lib/utils';
@@ -83,7 +77,7 @@
 		vadMode: string;
 		silenceTimeoutSeconds: number;
 		maxDurationSeconds: number;
-		voice: string;
+		voice: VoiceType;
 		amplua: YandexAmpluaType;
 		sendFirstMessage: boolean;
 		firstMessage: string;
@@ -303,49 +297,18 @@
 		</div>
 	</CardHeader>
 	<CardContent class="space-y-4">
-		<div class="grid gap-4 md:grid-cols-3">
-			<Field label={m.assistants_form_name()} required error={nameError}>
-				{#snippet control(props)}
-					<Input
-						{...props}
-						placeholder={m.assistants_form_nameplaceholder()}
-						bind:value={name}
-						enterkeyhint="next"
-						{disabled}
-						oninput={() => (nameError = '')}
-					/>
-				{/snippet}
-			</Field>
-			<Field label={m.assistants_form_voice()}>
-				{#snippet control(props)}
-					<Select
-						{...props}
-						value={voice}
-						options={VOICES.map((v) => ({ value: v, label: voiceLabel(v) }))}
-						{disabled}
-						onchange={(next) => {
-							voice = next as typeof voice;
-							if (!isAmpluaCompatible(voice, amplua)) {
-								amplua = defaultAmpluaForVoice(voice);
-							}
-						}}
-					/>
-				{/snippet}
-			</Field>
-			<Field label={m.assistants_form_amplua()}>
-				{#snippet control(props)}
-					<Select
-						{...props}
-						value={amplua}
-						onchange={(next) => {
-							amplua = next as YandexAmpluaType;
-						}}
-						options={compatibleAmpluaFor(voice).map((a) => ({ value: a, label: ampluaLabel(a) }))}
-						{disabled}
-					/>
-				{/snippet}
-			</Field>
-		</div>
+		<Field label={m.assistants_form_name()} required error={nameError}>
+			{#snippet control(props)}
+				<Input
+					{...props}
+					placeholder={m.assistants_form_nameplaceholder()}
+					bind:value={name}
+					enterkeyhint="next"
+					{disabled}
+					oninput={() => (nameError = '')}
+				/>
+			{/snippet}
+		</Field>
 		<Field label={m.assistants_form_description()}>
 			{#snippet control(props)}
 				<Input
@@ -356,6 +319,17 @@
 				/>
 			{/snippet}
 		</Field>
+	</CardContent>
+</Card>
+
+<!-- Voice -->
+<Card>
+	<CardHeader>
+		<CardTitle>{m.assistants_form_voice()}</CardTitle>
+		<CardDescription>{m.assistants_form_voicedesc()}</CardDescription>
+	</CardHeader>
+	<CardContent>
+		<VoiceStudio bind:voice bind:amplua greeting={firstMessage} {disabled} />
 	</CardContent>
 </Card>
 

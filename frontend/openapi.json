@@ -2782,6 +2782,77 @@
         }
       }
     },
+    "/api/voices/samples/{voice}/{amplua}": {
+      "get": {
+        "tags": [
+          "voices"
+        ],
+        "summary": "Voice Sample",
+        "description": "MP3-озвучка фразы (по умолчанию — приветствие) выбранным голосом и амплуа —\nчтобы прослушать, как ассистент звучит именно на ваших словах.",
+        "operationId": "voice_sample",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "voice",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/YandexVoiceEnum"
+            }
+          },
+          {
+            "name": "amplua",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/YandexAmpluaEnum"
+            }
+          },
+          {
+            "name": "text",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 250,
+              "default": "Здравствуйте! Спасибо, что позвонили. Подскажите, чем я могу вам помочь?",
+              "title": "Text"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "audio/mpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/teams": {
       "post": {
         "tags": [

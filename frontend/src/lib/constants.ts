@@ -241,6 +241,19 @@ export const VOICES = [
 ] as const;
 export type VoiceType = (typeof VOICES)[number];
 
+// Gender split (mirrors the backend catalog) — groups the voice gallery.
+export const FEMININE_VOICES: readonly VoiceType[] = [
+	'marina',
+	'dasha',
+	'alena',
+	'jane',
+	'julia',
+	'lera',
+	'masha',
+	'omazh'
+] as const;
+export const MASCULINE_VOICES: readonly VoiceType[] = ['ermil', 'zahar', 'alexander', 'kirill', 'anton'] as const;
+
 export const STATUS_PRIORITY: Record<string, number> = {
 	[CallStatus.COMPLETED]: 1,
 	[CallStatus.PROCESSING]: 2,

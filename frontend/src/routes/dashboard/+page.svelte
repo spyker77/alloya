@@ -20,7 +20,16 @@
 	import { CallChart } from '$lib/components/ui/chart';
 	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
 	import { StatCard } from '$lib/components/ui/stat-card';
-	import { formatCostMinor, formatDate, formatDateISO, formatDuration, formatNumber } from '$lib/utils';
+	import {
+		formatCostMinor,
+		formatDate,
+		formatDateISO,
+		formatDuration,
+		formatDurationLong,
+		formatNumber
+	} from '$lib/utils';
+	import { auth } from '$lib/stores/auth.svelte';
+	import { plural } from '$lib/i18n/plural';
 	import {
 		getStatusBadgeVariant,
 		CallDirection,
@@ -53,13 +62,75 @@
 	let activePhoneCount = $derived(phoneNumbers.filter((p) => p.status === 'active').length);
 	let suspendedPhoneCount = $derived(phoneNumbers.filter((p) => p.status === 'suspended').length);
 
-	onMount(() =>
-		liveWebSocket.on('phone_status_changed', (event) => {
+	// Situational greeting. Everything below is resolved client-side (viewer's local hour, not the workspace
+	// timezone; localStorage for the "returning" + one-time "first call" signals), so SSR and the first client
+	// render agree on the neutral time-of-day line and there's no hydration flip.
+	let localHour = $state<number | null>(null);
+	let isReturningToday = $state(false); // visited again the same calendar day
+	let celebrateFirstCall = $state(false); // the workspace's first-ever answered call, shown once
+
+	const firstName = $derived((auth.state.user?.name ?? '').trim().split(/\s+/)[0] ?? '');
+
+	// morning/day/evening → a nominative greeting word; null = late night (no natural nominative night greeting in RU).
+	function timeGreetingWord(hour: number | null): string | null {
+		if (hour === null || (hour >= 12 && hour < 18)) return m.dashboard_greeting_day();
+		if (hour >= 5 && hour < 12) return m.dashboard_greeting_morning();
+		if (hour >= 18 && hour < 23) return m.dashboard_greeting_evening();
+		return null;
+	}
+
+	// Priority: milestone > onboarding > returning-today > time-of-day. Each line is tied to a real state, so the
+	// variety comes from the situation (and stays true), not from random cleverness.
+	const greeting = $derived.by(() => {
+		if (celebrateFirstCall)
+			return firstName
+				? m.dashboard_greeting_firstcall_named({ name: firstName })
+				: m.dashboard_greeting_firstcall_plain();
+		if (totalAssistants === 0)
+			return firstName ? m.dashboard_greeting_newuser_named({ name: firstName }) : m.dashboard_greeting_newuser_plain();
+		if (isReturningToday)
+			return firstName
+				? m.dashboard_greeting_returning_named({ name: firstName })
+				: m.dashboard_greeting_returning_plain();
+		const word = timeGreetingWord(localHour);
+		if (word === null)
+			return firstName
+				? m.dashboard_greeting_latenight_named({ name: firstName })
+				: m.dashboard_greeting_latenight_plain();
+		return firstName
+			? m.dashboard_greeting_named({ greeting: word, name: firstName })
+			: m.dashboard_greeting_plain({ greeting: word });
+	});
+
+	// Outcome-framed subtitle from real metrics (reacts to the period selector); onboarding + warm zero-states.
+	const summaryLine = $derived.by(() => {
+		if (totalAssistants === 0) return m.dashboard_summary_newuser();
+		const answered = summary?.completed_calls ?? 0;
+		if (answered <= 0) return m.dashboard_summary_empty();
+		const calls = `${formatNumber(answered)} ${plural(answered, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонков' })}`;
+		const minutes = Math.max(1, Math.round((summary?.total_duration ?? 0) / 60)); // whole minutes — seconds are noise in a headline
+		return m.dashboard_summary_active({ calls, duration: formatDurationLong(minutes * 60) });
+	});
+
+	onMount(() => {
+		localHour = new Date().getHours();
+		try {
+			const today = new Date().toDateString();
+			isReturningToday = localStorage.getItem('alloya:dash:lastVisit') === today;
+			localStorage.setItem('alloya:dash:lastVisit', today);
+			if ((summary?.total_calls ?? 0) > 0) {
+				celebrateFirstCall = localStorage.getItem('alloya:dash:firstCall') !== '1';
+				localStorage.setItem('alloya:dash:firstCall', '1');
+			}
+		} catch {
+			// storage disabled (private mode) — greeting just falls back to the time-of-day line, no harm
+		}
+		return liveWebSocket.on('phone_status_changed', (event) => {
 			phoneNumbers = phoneNumbers.map((p) =>
 				p.id === event.phone_id ? { ...p, status: event.status as PhoneNumberStatusEnum } : p
 			);
-		})
-	);
+		});
+	});
 
 	const periodSegments = $derived([
 		{ id: 'week', label: m.dashboard_period_week() },
@@ -118,7 +189,7 @@
 
 <div class="space-y-6">
 	<!-- Page-level period selector drives all data below — stat cards, KPI row, and chart stay in sync. -->
-	<PageHeader title={m.dashboard_title()} description={m.dashboard_subtitle()}>
+	<PageHeader title={greeting} description={summaryLine}>
 		{#snippet actions()}
 			<SegmentedControl
 				segments={periodSegments}

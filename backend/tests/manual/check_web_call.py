@@ -118,6 +118,7 @@ async def run_session(
         "session_id": None, "greeting": None, "user_tx": None, "response": None,
         "audio_bytes": 0, "error": None, "tools": [], "call_ended": None,
         "greeting_ms": None, "first_audio_ms": None, "response_ms": None, "user_speaking": 0,
+        "assistant_lines": [],
     }  # fmt: skip
     greeting_done = asyncio.Event()
     response_after_audio = asyncio.Event()
@@ -140,6 +141,8 @@ async def run_session(
                         speaker, text = msg.get("speaker"), msg.get("text", "")
                         print(f"  [{speaker}] {text}")
                         if speaker == "assistant":
+                            # (line text, audio bytes so far) — for the shown==spoken fidelity check below.
+                            result["assistant_lines"].append((text, result["audio_bytes"]))
                             if result["greeting"] is None:
                                 result["greeting"] = text
                                 result["greeting_ms"] = (time.monotonic() - connect_at) * 1000
@@ -224,7 +227,20 @@ async def run_session(
     )
     print(f"  stt reply latency  : {stt_str}  (audio sent→response)")
 
+    # Fidelity: an assistant line with no new audio since the previous one was shown but never spoken.
+    silent_lines, watermark = [], 0
+    for line_text, line_watermark in result["assistant_lines"]:
+        if line_watermark <= watermark:
+            silent_lines.append(line_text)
+        watermark = line_watermark
+    if silent_lines:
+        print("  ✗ FIDELITY: assistant transcript shown but NEVER spoken (no audio):")
+        for t in silent_lines:
+            print(f"      · {t!r}")
+
     if result["error"]:
+        return False
+    if silent_lines:
         return False
     if expect_barge_in:
         # ≥2 means VAD registered both the first utterance and the interrupt streamed over the reply.
@@ -236,7 +252,7 @@ async def run_session(
         return False
     if expect_close:
         reason = result["call_ended"]
-        if reason == "assistant_request":  # the control-plane close path (web_call _apply_end); NOT idle/timeout
+        if reason == "assistant_request":  # the control-plane close path (web_call _cp_apply_end); NOT idle/timeout
             print(f"  ✓ control plane closed the call (reason={reason})")
             return True
         if reason:

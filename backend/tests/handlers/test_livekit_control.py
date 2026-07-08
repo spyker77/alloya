@@ -150,11 +150,6 @@ async def test_initiate_livekit_call_raises_when_origination_fails(monkeypatch):
         await _initiate_livekit_call(uuid4(), "+74951234567", "+74950000000", None)
 
 
-@pytest.mark.parametrize("method", ["terminate_call", "transfer_call", "dial_outbound"])
-def test_methods_exist(method):
-    assert hasattr(LiveKitControlClient(), method)
-
-
 async def test_dial_outbound_resolves_trunk_by_name(monkeypatch):
     monkeypatch.setattr(_TRUNK_NAME, "exolve-outbound")
     lk = _fake_lk()

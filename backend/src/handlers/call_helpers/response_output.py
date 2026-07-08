@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from src.ai.tool_call_parsing import (
     FILE_SEARCH_TOOL_NAME,
     extract_realtime_tool_leak,
+    strip_code_fences,
     strip_narrated_control_tags,
     strip_tool_result_tags,
 )
@@ -19,11 +20,18 @@ class ResponseOutput:
     dispatched_tool: bool
     narrated_search: bool
 
+    def committable_text(self, audio_forwarded: bool) -> str:
+        return self.text if audio_forwarded else ""
+
+    def produced_real_turn(self, audio_forwarded: bool) -> bool:
+        return (audio_forwarded or self.dispatched_tool) and not self.narrated_search
+
 
 DEAD_TURN_RECOVERY_INSTRUCTIONS = (
-    "Ответь на последний вопрос собеседника вслух, кратко, из того, что тебе уже известно. "
-    "НЕ ищи в базе знаний, НЕ вызывай инструменты, НЕ пиши теги, JSON или названия инструментов — "
-    "только живая речь. Если точных данных нет — коротко скажи, что уточнишь, и предложи менеджера."
+    "Продолжи разговор вслух — коротко и живой речью. Если последняя реплика собеседника непонятна, "
+    "слишком коротка или не закончена (например «а что», «ну», «и?»), дружелюбно переспроси, что именно "
+    "его интересует. Если вопрос ясен — ответь кратко тем, что уже знаешь. НЕ ищи в базе знаний, НЕ вызывай "
+    "инструменты, НЕ пиши теги, JSON или названия инструментов. Не обещай передать вопрос менеджеру или перезвонить."
 )
 
 
@@ -101,7 +109,7 @@ async def process_response_output(
                     {"name": leaked.name, "arguments": leaked.arguments, "call_id": leaked.call_id}
                 )
 
-    visible = strip_narrated_control_tags(strip_tool_result_tags(full_text))
+    visible = strip_narrated_control_tags(strip_tool_result_tags(strip_code_fences(full_text)))
     leaked_names = [n for n in tool_names if n in visible]
     if leaked_names:
         logger.warning(f"{log_id} - tool name leaked into transcript (unrecovered): {sorted(leaked_names)}")

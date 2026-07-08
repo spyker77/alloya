@@ -200,17 +200,28 @@ async def setup_plan_catalog():
 
 
 @pytest.fixture
-async def db_session():
+async def db_connection():
     async with engine.connect() as connection:
         await connection.begin()
-        async with AsyncSession(
-            bind=connection,
-            join_transaction_mode="create_savepoint",
-            autoflush=False,
-            expire_on_commit=False,
-        ) as session:
-            yield session
-        await connection.rollback()
+        try:
+            yield connection
+        finally:
+            await connection.rollback()
+
+
+def _rolled_back_session(connection) -> AsyncSession:
+    return AsyncSession(
+        bind=connection,
+        join_transaction_mode="create_savepoint",
+        autoflush=False,
+        expire_on_commit=False,
+    )
+
+
+@pytest.fixture
+async def db_session(db_connection):
+    async with _rolled_back_session(db_connection) as session:
+        yield session
 
 
 @pytest.fixture(autouse=True)
@@ -228,6 +239,17 @@ async def _override_db(db_session, monkeypatch):
     app.dependency_overrides[get_db] = _dep_override
     yield
     app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture
+async def fresh_session_db(_override_db, db_connection, monkeypatch):
+    @asynccontextmanager
+    async def _fresh_session():
+        async with _rolled_back_session(db_connection) as session:
+            yield session
+
+    monkeypatch.setattr("src.infrastructure.db.async_session_maker", _fresh_session)
+    yield
 
 
 @pytest.fixture
@@ -438,7 +460,7 @@ def _assistant_defaults(**overrides) -> dict:
         "system_prompt": "You are a helpful AI assistant with full context.",
         "language": LanguageEnum.EN.value,
         "voice": OpenAIVoiceEnum.ALLOY.value,
-        "llm_model": "gpt-realtime-2",
+        "llm_model": "gpt-realtime-2.1",
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is being recorded for quality assurance.",
@@ -470,7 +492,7 @@ def assistant_config_factory(test_user):
             "raw_system_prompt": "You are a helpful assistant.",
             "language": LanguageEnum.EN,
             "voice": OpenAIVoiceEnum.ALLOY,
-            "llm_model": "gpt-realtime-2",
+            "llm_model": "gpt-realtime-2.1",
             "enabled_builtin_tools": [],
             "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST,
             "max_duration_seconds": 300,
@@ -524,7 +546,7 @@ async def create_call(db_session, test_user):
                 "workspace_id": str(target_user.workspace_id),
                 "name": "Test Assistant",
                 "voice": OpenAIVoiceEnum.ALLOY.value,
-                "llm_model": "gpt-realtime-2",
+                "llm_model": "gpt-realtime-2.1",
                 "system_prompt": "You are a helpful assistant.",
                 "raw_system_prompt": "You are a helpful assistant.",
                 "language": LanguageEnum.EN.value,

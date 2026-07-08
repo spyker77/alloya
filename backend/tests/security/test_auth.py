@@ -229,11 +229,11 @@ async def test_authenticate_websocket_empty_subprotocols(mock_websocket):
 
 
 async def test_accept_websocket_echoes_non_token_protocol(mock_websocket):
-    mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}some_jwt", "alloya.v1"]}
+    mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}some_jwt", "custom.proto"]}
 
     await accept_websocket_with_protocol(mock_websocket)
 
-    mock_websocket.accept.assert_awaited_once_with(subprotocol="alloya.v1")
+    mock_websocket.accept.assert_awaited_once_with(subprotocol="custom.proto")
 
 
 async def test_accept_websocket_defaults_to_app_protocol(mock_websocket):

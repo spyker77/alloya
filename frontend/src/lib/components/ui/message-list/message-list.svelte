@@ -50,6 +50,11 @@
 		return userHasScrolledUp;
 	}
 
+	// A cleared list (e.g. "Начать заново") has nothing to scroll to → drop the stale scrolled-up state.
+	$effect(() => {
+		if (messages.length === 0) userHasScrolledUp = false;
+	});
+
 	// Auto-scroll only if user hasn't manually scrolled up.
 	$effect(() => {
 		if (messages.length > 0 && !userHasScrolledUp && container) {

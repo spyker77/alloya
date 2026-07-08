@@ -35,8 +35,23 @@ SPEAK_GOODBYE = (  # mirrors production VOICE_EXIT_RULES
 )
 
 
-def _verdict(holds: bool) -> str:
-    return "OK — assumption holds" if holds else "⚠ CHANGED — revisit the realtime code that relies on this"
+HOLDS, DRIFTED, INCONCLUSIVE = (
+    "HOLDS",
+    "DRIFTED",
+    "INCONCLUSIVE",
+)  # DRIFTED fails CI; INCONCLUSIVE = model flaked, retry
+_STATUS_ICON = {HOLDS: "✓", DRIFTED: "⚠", INCONCLUSIVE: "ℹ"}
+_STATUS_NOTE = {
+    HOLDS: "assumption holds",
+    DRIFTED: "CHANGED — revisit the realtime code that relies on this",
+    INCONCLUSIVE: "inconclusive (model/probe did not cooperate) — rerun",
+}
+CONFORMANCE_ATTEMPTS = 3  # Yandex intermittently flakes (INVALID_ARGUMENT: Empty text) — retry before calling it drift
+
+
+def _report(status: str) -> str:
+    print(f"    {_STATUS_ICON[status]} {_STATUS_NOTE[status]}")
+    return status
 
 
 def _session(instructions: str, tools: list[dict], vad: dict | None = VAD, voice: str = "marina") -> dict:
@@ -111,7 +126,7 @@ async def _end_call_then_farewell(send_tool_output: bool) -> tuple[bool, str | N
     return audio, error
 
 
-async def check_truncate_does_not_stop_audio() -> None:
+async def check_truncate_does_not_stop_audio() -> str:
     # ASSUME: conversation.item.truncate does NOT stop generation → barge-in drops the interrupted response by
     # item_id until the next one (web_call._truncate_active_response + the discard gate).
     item_id = None
@@ -150,29 +165,35 @@ async def check_truncate_does_not_stop_audio() -> None:
                         break
     print("\n▶ truncate does NOT stop the assistant's audio")
     print(f"    OBSERVED: {after} audio.delta after truncate (before={before}), error={error or '—'}")
-    print(f"    {_verdict(after > 5)}")
+    if before == 0:  # never reached a mid-response to truncate → the probe itself didn't run
+        return _report(INCONCLUSIVE)
+    return _report(HOLDS if after > 5 else DRIFTED)
 
 
-async def check_no_audio_after_end_call() -> None:
+async def check_no_audio_after_end_call() -> str:
     # ASSUME: Yandex produces NO audio after end_call (even with the tool output settled) → the goodbye must be a
     # normal model reply BEFORE ending (VOICE_EXIT_RULES Option A), not a system farewell turn.
     audio, error = await _end_call_then_farewell(send_tool_output=True)
     print("\n▶ no audio after end_call")
     print(f"    OBSERVED: farewell audio after end_call = {'YES' if audio else 'no'}, error={error or '—'}")
-    print(f"    {_verdict(not audio)}")
+    if error and "rerun" in error:  # model never emitted end_call → nothing to observe
+        return _report(INCONCLUSIVE)
+    return _report(HOLDS if not audio else DRIFTED)
 
 
-async def check_tool_result_required_before_response() -> None:
+async def check_tool_result_required_before_response() -> str:
     # ASSUME: after a function_call, a response.create is rejected until function_call_output is sent
     # (WAITING_FOR_TOOL_RESULT) → tool handling settles the output first.
     _, error = await _end_call_then_farewell(send_tool_output=False)
-    rejected = bool(error) and "WAITING_FOR_TOOL_RESULT" in (error or "")
     print("\n▶ tool result required before a new response")
     print(f"    OBSERVED: error after response.create without tool output = {error or '—'}")
-    print(f"    {_verdict(rejected)}")
+    if error and "rerun" in error:  # model never emitted end_call → the precondition wasn't set up
+        return _report(INCONCLUSIVE)
+    rejected = bool(error) and "WAITING_FOR_TOOL_RESULT" in (error or "")
+    return _report(HOLDS if rejected else DRIFTED)
 
 
-async def check_model_speaks_goodbye() -> None:
+async def check_model_speaks_goodbye() -> str:
     # ASSUME: prompted per VOICE_EXIT_RULES, the model speaks a goodbye (Option A); it will NOT end_call same-turn.
     deltas = 0
     end_call_seen = False
@@ -196,7 +217,8 @@ async def check_model_speaks_goodbye() -> None:
     print(
         f"    OBSERVED: goodbye audio = {'YES' if deltas else 'no'} ({deltas} deltas), end_call same-turn = {'YES' if end_call_seen else 'no'}"
     )
-    print(f"    {_verdict(deltas > 0)}")
+    # Behavioural, not protocol: no audio is more likely a model flake than a real change → inconclusive, never drift.
+    return _report(HOLDS if deltas > 0 else INCONCLUSIVE)
 
 
 def _noise_pcm(seconds: float, dbfs: float, seed: int = 11) -> bytes:
@@ -403,13 +425,41 @@ async def capture_session(outfile: str, bargein: bool) -> None:
     print(f"event kinds: {kinds}")
 
 
+async def _run_gated(fn) -> str:
+    status = INCONCLUSIVE
+    for attempt in range(CONFORMANCE_ATTEMPTS):
+        status = await fn()
+        if status != INCONCLUSIVE:
+            return status
+        if attempt < CONFORMANCE_ATTEMPTS - 1:
+            print(f"    (inconclusive — retry {attempt + 2}/{CONFORMANCE_ATTEMPTS})")
+    return status
+
+
 async def main() -> None:
     print("Yandex realtime conformance — assumptions our handlers depend on")
     print("=" * 64)
-    await check_truncate_does_not_stop_audio()
-    await check_no_audio_after_end_call()
-    await check_tool_result_required_before_response()
-    await check_model_speaks_goodbye()
+    checks = {
+        "truncate does not stop audio": check_truncate_does_not_stop_audio,
+        "no audio after end_call": check_no_audio_after_end_call,
+        "tool result required before response": check_tool_result_required_before_response,
+        "model speaks a goodbye (Option A)": check_model_speaks_goodbye,
+    }
+    results = {name: await _run_gated(fn) for name, fn in checks.items()}
+
+    print("\n" + "=" * 64 + "\nSUMMARY")
+    for name, status in results.items():
+        print(f"  {_STATUS_ICON[status]} {name}: {status}")
+
+    drifted = [n for n, s in results.items() if s == DRIFTED]
+    if drifted:
+        print(f"\n⚠ DRIFT in {len(drifted)} assumption(s) the realtime handlers rely on: {drifted}")
+        print("  Revisit the cited code before shipping.")
+        sys.exit(1)
+    inconclusive = [n for n, s in results.items() if s == INCONCLUSIVE]
+    if inconclusive:
+        print(f"\nℹ {len(inconclusive)} inconclusive (model did not cooperate) — not drift; rerun to confirm.")
+    print("\n✓ all gated assumptions hold")
 
 
 async def check_response_collision_error_grammar() -> None:

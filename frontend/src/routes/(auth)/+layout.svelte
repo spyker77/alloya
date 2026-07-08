@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { Card } from '$lib/components/ui/card';
-	import VoiceOrb from '$lib/components/website/VoiceOrb.svelte';
+	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
 	import { captureFirstTouch } from '$lib/utils/attribution';
 
 	let { children } = $props();

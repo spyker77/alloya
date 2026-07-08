@@ -1,10 +1,10 @@
 from unittest.mock import AsyncMock, patch
 
-from src.enums.campaign import CampaignStatusEnum
+from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.services.call_session import CallSessionService
-from src.taskiq.tasks.call import BYOC_TRUNK_MISSING_ERROR, process_call_task
+from src.taskiq.tasks.call import BYOC_TRUNK_MISSING_ERROR, _requeue_rate_limited, process_call_task
 
 
 async def test_process_call_task_success(
@@ -139,6 +139,136 @@ async def test_process_call_task_requeues_when_campaign_paused(db_session, creat
     mock_gate.assert_not_called()
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.QUEUED
+
+
+async def test_process_call_task_requeues_immediate_call_on_rate_limit_timeout(
+    db_session,
+    create_call,
+    create_phone_number,
+    create_campaign,
+):
+    phone = await create_phone_number()
+    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING)
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        phone_number_id=phone.id,
+        campaign_id=campaign.id,
+        schedule_type=ScheduleTypeEnum.IMMEDIATE,
+    )
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock(return_value=(True, None))),
+        patch("src.taskiq.tasks.call.RateLimiter.wait_for_token", AsyncMock(side_effect=TimeoutError("no token"))),
+        patch("src.taskiq.tasks.call._initiate_livekit_call", AsyncMock()) as mock_dial,
+    ):
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.QUEUED  # requeued for the next dial tick, not dropped
+    mock_dial.assert_not_called()  # never originated
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.QUEUED
+
+
+async def test_process_call_task_requeues_recurring_campaign_call_on_rate_limit_timeout(
+    db_session,
+    create_call,
+    create_phone_number,
+    create_campaign,
+):
+    phone = await create_phone_number()
+    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING)
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        phone_number_id=phone.id,
+        campaign_id=campaign.id,
+        schedule_type=ScheduleTypeEnum.RECURRING,
+    )
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock(return_value=(True, None))),
+        patch("src.taskiq.tasks.call.RateLimiter.wait_for_token", AsyncMock(side_effect=TimeoutError("no token"))),
+        patch("src.taskiq.tasks.call._initiate_livekit_call", AsyncMock()) as mock_dial,
+    ):
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.QUEUED
+    mock_dial.assert_not_called()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.QUEUED
+
+
+async def test_requeue_rate_limited_cancels_when_campaign_stopped_mid_wait(
+    db_session,
+    create_call,
+    create_campaign,
+):
+    campaign = await create_campaign(status=CampaignStatusEnum.STOPPED)
+    call = await create_call(
+        campaign_id=campaign.id,
+        status=CallStatusEnum.PROCESSING,
+        schedule_type=ScheduleTypeEnum.IMMEDIATE,
+    )
+    await db_session.commit()
+
+    result = await _requeue_rate_limited(call.id)
+
+    assert result["status"] == CallStatusEnum.CANCELLED
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.CANCELLED
+
+
+async def test_process_call_task_requeues_campaignless_scheduled_on_rate_limit_timeout(
+    db_session,
+    create_call,
+    create_phone_number,
+):
+    phone = await create_phone_number()
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        phone_number_id=phone.id,
+        schedule_type=ScheduleTypeEnum.SCHEDULED,
+    )
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock(return_value=(True, None))),
+        patch("src.taskiq.tasks.call.RateLimiter.wait_for_token", AsyncMock(side_effect=TimeoutError("no token"))),
+        patch("src.taskiq.tasks.call._initiate_livekit_call", AsyncMock()) as mock_dial,
+    ):
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.QUEUED
+    mock_dial.assert_not_called()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.QUEUED
+
+
+async def test_process_call_task_errors_non_campaign_call_on_rate_limit_timeout(
+    db_session,
+    create_call,
+    create_phone_number,
+):
+    phone = await create_phone_number()
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        phone_number_id=phone.id,
+        schedule_type=ScheduleTypeEnum.IMMEDIATE,
+    )
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock(return_value=(True, None))),
+        patch("src.taskiq.tasks.call.RateLimiter.wait_for_token", AsyncMock(side_effect=TimeoutError("no token"))),
+        patch("src.taskiq.tasks.call._initiate_livekit_call", AsyncMock()) as mock_dial,
+    ):
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.ERROR
+    mock_dial.assert_not_called()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.ERROR
 
 
 async def test_process_call_task_byoc_sip_dials_through_own_trunk(

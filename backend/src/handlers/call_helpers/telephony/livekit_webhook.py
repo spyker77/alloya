@@ -16,6 +16,7 @@ from src.handlers.call_helpers.telephony.livekit_signing import (
     TIMESTAMP_HEADER,
     compute_signature,
 )
+from src.utils.phone import normalize_to_e164
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +36,7 @@ def disconnect_reason_to_end_reason(reason: int | None) -> EndCallReasonEnum | N
 
 
 def _to_e164(value: str) -> str:
-    # LiveKit's To/From user can arrive without the leading + (Exolve sends "79011297161"); the DB stores E.164
-    # and the phone lookup is exact-match, so coerce a bare digit string to + form. Non-digit/empty pass through.
-    return f"+{value}" if value.isdigit() else value
+    return normalize_to_e164(value) or value
 
 
 class LiveKitInboundRequest(BaseModel):

@@ -1,15 +1,12 @@
 <!--
   Voice orb: WebGL fragment shader (FBM noise + domain warping) painting a
-  primary↔accent blob with a soft outer aura. Used as the brand-ambient
-  layer behind immersive heroes (home, vertical landings, auth).
+  magenta↔violet blob with a soft outer aura — the brand-ambient layer behind
+  immersive heroes (home, vertical landings, auth) and the Voice Studio.
 
-  Pure ambient: a slow-breathing field of FBM noise that evolves over time.
-  No pointer tracking — the orb is mood lighting, not interactive UI. Falls
-  back to a CSS gradient blob if WebGL init fails. Honours
-  `prefers-reduced-motion` by freezing the noise displacement.
-
-  `amplitude` (0..1) is reserved for future audio coupling — pass a real
-  envelope from `LiveDemoCall` and the blob will pulse with the voice.
+  Pure ambient brand mark: a slow-breathing FBM field, identical everywhere.
+  `amplitude` (0..1) swells the blob to a real audio envelope (voice preview /
+  future demo call). Falls back to a CSS gradient blob if WebGL init fails.
+  Honours `prefers-reduced-motion` by freezing the noise displacement.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -20,9 +17,10 @@
 	interface Props {
 		class?: string;
 		amplitude?: number;
+		scale?: number;
 	}
 
-	let { class: className, amplitude = 0 }: Props = $props();
+	let { class: className, amplitude = 0, scale = 1 }: Props = $props();
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let wrapper: HTMLDivElement | undefined = $state();
@@ -49,6 +47,7 @@
 		uniform vec3  uAccent;
 		uniform float uAmplitude;
 		uniform float uReduced;
+		uniform float uScale;
 
 		varying vec2 vUv;
 
@@ -95,6 +94,7 @@
 			vec2 uv = vUv * 2.0 - 1.0;
 			float aspect = uResolution.x / uResolution.y;
 			uv.x *= aspect;
+			uv /= uScale;  // <1 shrinks the orb, leaving margin so the aura fades before the canvas edge
 
 			// Freeze time when the user prefers reduced motion.
 			float t = mix(uTime, 0.0, uReduced);
@@ -109,8 +109,8 @@
 			// Noise field — drives colour mix and subtle radius modulation.
 			float n = fbm(q * 1.0 + t * 0.10);
 
-			// Blob mask — much larger now so it reads as ambient atmosphere
-			// filling the hero, not a discrete ball with shading.
+			// Blob mask — large so it reads as ambient atmosphere, not a discrete
+			// ball. uAmplitude swells it to a real audio envelope on preview.
 			float r = length(uv);
 			float blobR = 1.05
 			            + 0.03 * sin(t * 1.4)
@@ -119,13 +119,10 @@
 			float blob = smoothstep(blobR, blobR - 0.55, r);
 
 			// Colour: noise-driven mix biased toward primary so the orb reads
-			// warm magenta-dominant rather than averaging into cold grey-violet
-			// (cap accent contribution at 65%).
+			// warm magenta-dominant rather than averaging into cold grey-violet.
 			float mixT = smoothstep(-0.5, 0.5, n) * 0.65;
 			vec3 col = mix(uPrimary, uAccent, mixT);
-			// Lift brightest noise zones toward white for a luminous "glow"
-			// feel — fights the desaturation that low-alpha blending causes
-			// over dark backgrounds.
+			// Lift brightest noise zones toward white for a luminous "glow" feel.
 			col = mix(col, vec3(1.0), 0.18);
 
 			// Outer aura — soft halo beyond the core, also primary-leaning.
@@ -134,8 +131,6 @@
 			auraCol = mix(auraCol, vec3(1.0), 0.10);
 
 			vec3 finalCol = col * blob + auraCol * aura * (1.0 - blob);
-			// Peak 0.55 brings back enough brand chroma to read as magenta
-			// glow over dark backgrounds without dominating headline text.
 			float alpha = clamp(blob * 0.55 + aura * 0.3, 0.0, 1.0);
 
 			gl_FragColor = vec4(finalCol, alpha);
@@ -219,7 +214,8 @@
 				uPrimary: { value: new Vec3(colors.primary[0], colors.primary[1], colors.primary[2]) },
 				uAccent: { value: new Vec3(colors.accent[0], colors.accent[1], colors.accent[2]) },
 				uAmplitude: { value: 0 },
-				uReduced: { value: reduceMotion ? 1 : 0 }
+				uReduced: { value: reduceMotion ? 1 : 0 },
+				uScale: { value: scale }
 			},
 			transparent: true
 		});
@@ -259,19 +255,12 @@
 		const loop = (now: number) => {
 			raf = requestAnimationFrame(loop);
 			const t = (now - start) / 1000;
-			// Speech-like envelope built from three layers for an alive feel:
-			//   1. baseline — continuous pulse fast enough to register on a
-			//      first glance (no frozen moments)
-			//   2. gate — frequent bursts of "speaking" at incommensurate
-			//      frequencies so the rhythm never repeats predictably
-			//   3. syllables — fast amplitude variation inside each burst
-			// External `amplitude` overrides when louder (future audio coupling).
+			// Idle breath, overridden by a real audio envelope when a voice plays.
 			const baseline = reduceMotion ? 0 : 0.1 + 0.1 * Math.sin(t * 2.5);
 			const gate = reduceMotion ? 0 : Math.max(0, Math.sin(t * 0.9) * Math.sin(t * 1.3) * 2.0);
 			const syllables = (Math.sin(t * 4.5) * 0.5 + 0.5) * (Math.sin(t * 7.0) * 0.5 + 0.5);
 			const speech = baseline + gate * (0.3 + 0.4 * syllables);
-			const target = Math.max(speech, amplitude);
-			amp += (target - amp) * 0.35;
+			amp += (Math.max(speech, amplitude) - amp) * 0.35;
 			program.uniforms.uTime.value = t;
 			program.uniforms.uAmplitude.value = amp;
 			renderer.render({ scene: mesh });

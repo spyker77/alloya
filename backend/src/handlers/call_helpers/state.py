@@ -1,6 +1,5 @@
 import asyncio
 import statistics
-from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -18,58 +17,39 @@ class HangupMode(StrEnum):
 @dataclass
 class TurnLatency:
     turn_index: int
-    last_media_at: float  # monotonic: last inbound media frame before speech_stopped
-    speech_stopped_at: float  # monotonic: OpenAI fires speech_stopped
+    speech_stopped_at: float  # monotonic: server VAD detected end-of-turn (fires silence_duration after the last word)
     first_audio_at: float  # monotonic: first audio_delta received & sent to the caller
-    vad_ms: float  # last_media → speech_stopped
-    inference_ms: float  # speech_stopped → first audio_delta
-    pipeline_ms: float  # last_media → first audio_delta (full server-side)
+    vad_ms: float  # caller's last word → endpoint detected = the configured VAD silence window
+    inference_ms: float  # speech_stopped → first audio_delta (model + TTS)
+    pipeline_ms: float  # full caller-perceived latency = vad + inference
 
 
 @dataclass
 class TurnLatencyTracker:
     turns: list[TurnLatency] = field(default_factory=list)
     tool_timings: dict[int, dict] = field(default_factory=dict)  # keyed by turn index
+    vad_window_ms: float = 0.0  # configured VAD silence_duration; set by the handler from the active VAD preset
     _pending_speech_stop: float | None = None  # monotonic ts of last speech_stopped
-    _pending_last_media: float | None = None  # monotonic ts of last media frame before speech_stopped
-    _last_media_monotonic: float | None = None  # continuously updated on every media frame
-
-    def mark_media_received(self, mono_now: float) -> None:
-        self._last_media_monotonic = mono_now
 
     def mark_speech_stopped(self, mono_now: float) -> None:
         self._pending_speech_stop = mono_now
-        self._pending_last_media = self._last_media_monotonic  # snapshot the last media frame
 
     def mark_first_audio_delta(self, mono_now: float) -> TurnLatency | None:
-        if self._pending_speech_stop is not None and self._pending_last_media is not None:
-            speech_stop: float = self._pending_speech_stop
-            last_media: float = self._pending_last_media
-            has_speech_stop = True
-        elif self._last_media_monotonic is not None:
-            speech_stop = mono_now
-            last_media = self._last_media_monotonic
-            has_speech_stop = False
-        else:
-            # Need at least one media frame to anchor the measurement.
+        if self._pending_speech_stop is None:
             return None
+        speech_stop = self._pending_speech_stop
+        self._pending_speech_stop = None
 
-        pipeline_ms = (mono_now - last_media) * 1000.0
-        vad_ms = (speech_stop - last_media) * 1000.0 if has_speech_stop else 0.0
-        inference_ms = (mono_now - speech_stop) * 1000.0 if has_speech_stop else pipeline_ms
-
+        inference_ms = (mono_now - speech_stop) * 1000.0
         turn = TurnLatency(
             turn_index=len(self.turns),
-            last_media_at=last_media,
             speech_stopped_at=speech_stop,
             first_audio_at=mono_now,
-            vad_ms=round(vad_ms, 1),
+            vad_ms=round(self.vad_window_ms, 1),
             inference_ms=round(inference_ms, 1),
-            pipeline_ms=round(pipeline_ms, 1),
+            pipeline_ms=round(self.vad_window_ms + inference_ms, 1),
         )
         self.turns.append(turn)
-        self._pending_speech_stop = None
-        self._pending_last_media = None
         return turn
 
     def record_tool_timing(self, timing: dict) -> None:
@@ -113,28 +93,33 @@ class TurnLatencyTracker:
 @dataclass
 class SpeechState:
     user_speaking: bool = False
-    last_speech_start_monotonic: float = 0.0
     last_speech_start_offset_ms: int | None = None
     last_speech_end_monotonic: float = 0.0
-    last_transcript_monotonic: float = 0.0
     last_activity_monotonic: float = 0.0
+
+
+def _idle_response_event() -> asyncio.Event:
+    event = asyncio.Event()
+    event.set()  # idle default = no response in flight; begin_response clears it, response.done sets it again
+    return event
 
 
 @dataclass
 class CallState:
     latest_media_timestamp: int = 0  # most recent telephony media timestamp
-    mark_queue: deque[str] = field(default_factory=deque)  # marks for tracking audio playback
+    marks_pending: int = 0  # outstanding carrier playback marks, echoed back one-per-frame via _handle_mark_event
     response_start_timestamp: int | None = None  # when assistant response started (media ts, for truncation)
     response_start_offset_ms: int | None = None  # recording offset when assistant started speaking
     call_start_time: datetime | None = None
     call_end_time: datetime | None = None
     finalized: bool = False
-    messages: list[MessageInput] = field(default_factory=list)  # conversation history
+    messages: list[MessageInput] = field(default_factory=list)
     waiting_for_initial_greeting: bool = False
     speech: SpeechState = field(default_factory=SpeechState)
     turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
-    response_in_progress: bool = False  # true when waiting for response.done
-    pending_response_event: asyncio.Event = field(default_factory=asyncio.Event)  # signaled when response.done arrives
+    pending_response_event: asyncio.Event = field(default_factory=_idle_response_event)
+    last_response_heard: bool = False
+    last_running_cost_monotonic: float = 0.0  # throttles the live-cost broadcast (recomputed at most every N s)
 
 
 @dataclass
@@ -147,15 +132,6 @@ class HangupState:
     last_audio_out_monotonic: float = 0.0
     silence_timeout: bool = False
     provider_error: bool = False
-
-    def increment_attempts(self) -> None:
-        self.attempts += 1
-
-    def can_retry(self) -> bool:
-        return self.attempts < self.max_attempts
-
-    def reset_for_retry(self) -> None:
-        self.requested = False
 
 
 @dataclass

@@ -17,6 +17,7 @@ CONTROL_PLANE_TOOL_NAMES = frozenset({END_CALL.name, TRANSFER_TO_HUMAN.name, "tr
 TOOL_RESULT_TAG_RE = re.compile(r"</?tool_result>", re.IGNORECASE)
 TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.IGNORECASE | re.DOTALL)
 NARRATED_TOOL_TAG_RE = re.compile(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*/?\s*>")
+NARRATED_QUERY_TAG_RE = re.compile(r"<[^<>]*?\bquery\s*=[^<>]*>", re.IGNORECASE)
 
 
 # TODO(yandex-quirk): the text→tool-call recovery in this module exists only because Yandex realtime
@@ -239,24 +240,29 @@ def _classify_realtime_leak(
             return _clean_visible(text[: m.start()], m.group(1)), call, "narrated_tag"
 
     objects = list(_iter_json_objects(text))
-    if not objects:
-        return text, None, None
-    first_start = objects[0][1]
-    prev_end = 0
-    for blob, start, end in objects:
-        try:
-            obj = orjson.loads(blob)
-        except orjson.JSONDecodeError:
+    if objects:
+        first_start = objects[0][1]
+        prev_end = 0
+        for blob, start, end in objects:
+            try:
+                obj = orjson.loads(blob)
+            except orjson.JSONDecodeError:
+                prev_end = end
+                continue
+            if isinstance(obj, dict):
+                name, args, detail = _resolve_leaked_call(obj, text[prev_end:start], known_tool_names)
+                if name and name in known_tool_names:
+                    call = InlineToolCall(
+                        name=name, call_id=f"inline-{uuid4().hex[:12]}", arguments=orjson.dumps(args).decode()
+                    )
+                    return _clean_visible(text[:first_start], name), call, detail
             prev_end = end
-            continue
-        if isinstance(obj, dict):
-            name, args, detail = _resolve_leaked_call(obj, text[prev_end:start], known_tool_names)
-            if name and name in known_tool_names:
-                call = InlineToolCall(
-                    name=name, call_id=f"inline-{uuid4().hex[:12]}", arguments=orjson.dumps(args).decode()
-                )
-                return _clean_visible(text[:first_start], name), call, detail
-        prev_end = end
+
+    # Only when file_search is offered: a query= tag is a narrated search call there, but for a KB-less
+    # assistant the same shape is legit dictated markup (e.g. <input query="телефон">) — muting it kills a real turn.
+    if FILE_SEARCH_TOOL_NAME in known_tool_names and NARRATED_QUERY_TAG_RE.search(text):
+        call = InlineToolCall(name=FILE_SEARCH_TOOL_NAME, call_id=f"inline-{uuid4().hex[:12]}", arguments="{}")
+        return _clean_visible(NARRATED_QUERY_TAG_RE.sub("", text), FILE_SEARCH_TOOL_NAME), call, "narrated_arg_tag"
 
     return text, None, None
 
@@ -264,7 +270,9 @@ def _classify_realtime_leak(
 def extract_realtime_tool_leak(text: str, known_tool_names: frozenset[str]) -> tuple[str, InlineToolCall | None]:
     visible, call, detail = _classify_realtime_leak(text, known_tool_names)
     if call is not None:
-        record_leak("narrated_tag" if detail == "narrated_tag" else "narrated_json", detail=detail)
+        record_leak(
+            "narrated_tag" if detail in ("narrated_tag", "narrated_arg_tag") else "narrated_json", detail=detail
+        )
     return visible, call
 
 

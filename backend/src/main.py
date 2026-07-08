@@ -32,6 +32,7 @@ from src.api.roles import router as roles_router
 from src.api.teams import router as teams_router
 from src.api.testing import router as testing_router
 from src.api.users import router as users_router
+from src.api.voices import router as voices_router
 from src.api.webhook import router as webhook_router
 from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
@@ -142,6 +143,7 @@ api_router.include_router(users_router)
 api_router.include_router(workspaces_router)
 api_router.include_router(campaigns_router)
 api_router.include_router(assistants_router)
+api_router.include_router(voices_router)
 api_router.include_router(teams_router)
 api_router.include_router(roles_router)
 api_router.include_router(calls_router)

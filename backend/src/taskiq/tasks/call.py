@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from src.config import CONFIG
-from src.enums.campaign import CampaignStatusEnum
+from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import (
     DEFAULT_TELEPHONY_PROVIDER,
     CallStatusEnum,
@@ -25,6 +25,7 @@ from src.taskiq import broker
 logger = logging.getLogger(__name__)
 
 BYOC_TRUNK_MISSING_ERROR = "У BYOC-номера нет исходящего SIP-транка — переподключите номер и повторите звонок"
+TOKEN_WAIT_SECONDS = 30.0  # max time a dial blocks for a global origination token before requeuing
 
 
 @broker.task
@@ -83,7 +84,10 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
 
     try:
         rl_key, rl_rate, rl_capacity = RateLimitConfig.get_telephony_rate_limit(provider)
-        await RateLimiter.wait_for_token(key=rl_key, rate=rl_rate, capacity=rl_capacity)
+        try:
+            await RateLimiter.wait_for_token(key=rl_key, rate=rl_rate, capacity=rl_capacity, timeout=TOKEN_WAIT_SECONDS)
+        except TimeoutError:
+            return await _requeue_rate_limited(job_id)  # no origination slot before deadline → retry, don't drop
 
         trunk_id: str | None = None
         if phone_source == PhoneNumberSourceEnum.BYOC_SIP:
@@ -123,6 +127,32 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
             logger.exception("Failed to update call status")
 
         return {"status": CallStatusEnum.ERROR, "message": str(e)}
+
+
+async def _requeue_rate_limited(job_id: UUID) -> dict[str, Any]:
+    async with db_context() as db:
+        call = (await db.execute(select(Call).where(Call.id == job_id))).scalar_one_or_none()
+        if call is None or call.status != CallStatusEnum.PROCESSING:
+            return {"status": CallStatusEnum.CANCELLED, "message": "call no longer processing"}
+        if call.campaign_id is not None:
+            campaign_status = (
+                await db.execute(select(Campaign.status).where(Campaign.id == call.campaign_id))
+            ).scalar_one_or_none()
+            if campaign_status == CampaignStatusEnum.STOPPED:
+                call.status = CallStatusEnum.CANCELLED
+                await db.commit()
+                logger.info(f"Call {job_id} rate-limited — cancelled (campaign stopped)")
+                return {"status": CallStatusEnum.CANCELLED, "message": "Кампания остановлена"}
+        if call.campaign_id is not None or call.schedule_type == ScheduleTypeEnum.SCHEDULED:
+            call.status = CallStatusEnum.QUEUED
+            await db.commit()
+            logger.info(f"Call {job_id} rate-limited — requeued for the next dial tick")
+            return {"status": CallStatusEnum.QUEUED, "message": "rate-limited, requeued"}
+        call.status = CallStatusEnum.ERROR
+        call.error = "rate limit: no origination slot before deadline"
+        await db.commit()
+        logger.warning(f"Call {job_id} rate-limited with no requeue path — marked ERROR")
+        return {"status": CallStatusEnum.ERROR, "message": "rate limit"}
 
 
 async def _initiate_livekit_call(

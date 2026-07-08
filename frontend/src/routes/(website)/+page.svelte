@@ -22,7 +22,7 @@
 	import LifecycleSection from '$lib/components/website/LifecycleSection.svelte';
 	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
 
-	import VoiceOrb from '$lib/components/website/VoiceOrb.svelte';
+	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import TrustBar from '$lib/components/website/TrustBar.svelte';
 	import HeroSection from '$lib/components/website/HeroSection.svelte';

@@ -7,9 +7,7 @@ from src.ai.prompt_assembler import (
     KNOWLEDGE_BASE_HINT,
     TOOL_RESULT_CLOSE,
     TOOL_RESULT_OPEN,
-    TRANSFER_RULES,
     TTS_FORMAT_RULES,
-    VOICE_EXIT_RULES,
     PromptModeEnum,
     _build_current_moment,
     assemble_system_prompt,
@@ -119,8 +117,6 @@ def test_voice_rules_constants_have_required_sections():
         assert section in CONVERSATIONAL_RULES
     for section in ("### Как говорить", "### Как произносить"):
         assert section in TTS_FORMAT_RULES
-    assert "Завершение разговора" in VOICE_EXIT_RULES
-    assert "Перевод на оператора" in TRANSFER_RULES
 
 
 def test_callback_not_in_conversational_or_tts_blocks():
@@ -128,7 +124,7 @@ def test_callback_not_in_conversational_or_tts_blocks():
     assert "обратн" not in TTS_FORMAT_RULES.lower()
 
 
-def test_transfer_section_included_when_enabled():
+def test_no_model_driven_end_or_transfer_even_when_enabled():
     result = _assemble(
         "Hello.",
         [BuiltinToolEnum.TRANSFER],
@@ -137,8 +133,10 @@ def test_transfer_section_included_when_enabled():
         mode=PromptModeEnum.VOICE,
         voice="marina",
     )
-    assert "Перевод на оператора" in result
-    assert "`transfer_to_human`" in result
+    assert "Перевод на оператора" not in result  # no model-driven transfer instruction
+    assert "`transfer_to_human`" not in result
+    assert "`end_call`" not in result
+    assert "Завершение разговора" not in result  # no model-driven goodbye/end instruction
 
 
 @pytest.mark.parametrize("tools", [[], [BuiltinToolEnum.SCHEDULE_CALLBACK], [BuiltinToolEnum.SEND_NOTIFICATION_EMAIL]])
@@ -157,7 +155,6 @@ def test_transfer_section_omitted_when_not_enabled(tools):
 @pytest.mark.parametrize(
     ("tool", "tool_def"),
     [
-        (BuiltinToolEnum.TRANSFER, TRANSFER_TO_HUMAN),
         (BuiltinToolEnum.SCHEDULE_CALLBACK, SCHEDULE_CALLBACK),
         (BuiltinToolEnum.SEND_NOTIFICATION_EMAIL, SEND_NOTIFICATION_EMAIL),
     ],
@@ -178,7 +175,6 @@ def test_builtin_tool_declared_when_enabled(tool, tool_def):
 @pytest.mark.parametrize(
     ("tool", "tool_def"),
     [
-        (BuiltinToolEnum.TRANSFER, TRANSFER_TO_HUMAN),
         (BuiltinToolEnum.SCHEDULE_CALLBACK, SCHEDULE_CALLBACK),
         (BuiltinToolEnum.SEND_NOTIFICATION_EMAIL, SEND_NOTIFICATION_EMAIL),
     ],
@@ -205,7 +201,7 @@ def test_all_builtin_tools_declared_together():
         mode=PromptModeEnum.VOICE,
         voice="marina",
     )
-    assert f"**{TRANSFER_TO_HUMAN.name}**" in result
+    assert f"**{TRANSFER_TO_HUMAN.name}**" not in result  # control plane escalates for every call; model never gets it
     assert f"**{SCHEDULE_CALLBACK.name}**" in result
     assert f"**{SEND_NOTIFICATION_EMAIL.name}**" in result
 
@@ -386,8 +382,6 @@ def test_text_mode_keeps_conversational_drops_voice_only():
     assert "## Базовые правила общения" in text
     assert "## Правила речи" in voice
     assert "## Правила речи" not in text
-    assert "Завершение разговора" in voice
-    assert "Завершение разговора" not in text
     assert len(text) < len(voice)
     assert "`file_search`" in text
 
@@ -419,9 +413,9 @@ def test_full_assembly_with_all_features():
 
     assert "## Базовые правила общения" in result
     assert "## Правила речи" in result
-    assert "Перевод на оператора" in result
+    assert "Перевод на оператора" not in result  # control plane escalates; model isn't told to transfer
     assert "## Доступные возможности" in result
-    assert f"**{TRANSFER_TO_HUMAN.name}**" in result
+    assert f"**{TRANSFER_TO_HUMAN.name}**" not in result
     assert f"**{SCHEDULE_CALLBACK.name}**" in result
     assert KNOWLEDGE_BASE_HINT in result
     assert "**lookup_order**" in result

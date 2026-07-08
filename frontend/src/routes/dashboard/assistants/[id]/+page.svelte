@@ -54,7 +54,8 @@
 		coerceVoice,
 		PERIOD_DAYS,
 		LEGACY_PERIOD_GRANULARITY,
-		type LegacyChartPeriod
+		type LegacyChartPeriod,
+		type VoiceType
 	} from '$lib/constants';
 	import {
 		DEFAULT_AMPLUA,
@@ -209,7 +210,7 @@
 	let vadMode = $state(DEFAULT_VAD_MODE);
 	let silenceTimeoutSeconds = $state(DEFAULT_SILENCE_TIMEOUT_SECONDS);
 	let maxDurationSeconds = $state(DEFAULT_MAX_DURATION_SECONDS);
-	let voice = $state<Assistant['voice']>(DEFAULT_VOICE);
+	let voice = $state<VoiceType>(DEFAULT_VOICE); // always coerceVoice()'d from the API on load
 	let amplua = $state<YandexAmpluaType>(DEFAULT_AMPLUA);
 	let language = $state<Assistant['language']>('ru');
 	let sendFirstMessage = $state(true);
@@ -553,12 +554,6 @@
 			</div>
 		{:else if assistant}
 			<form onsubmit={handleSubmit} novalidate class="space-y-6">
-				<!--
-					``profileSlot`` hands AssistantForm the live avatar + upload
-					controls. The detail page embeds ``AvatarUpload`` directly
-					(avatar + upload/delete buttons + hint); the create page
-					embeds a read-only preview seeded by the in-progress name.
-				-->
 				{#snippet profileSlot()}
 					{#if assistant}
 						<AvatarUpload

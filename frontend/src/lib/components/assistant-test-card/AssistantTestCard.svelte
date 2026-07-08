@@ -20,7 +20,7 @@
 	import { MessageList } from '$lib/components/ui/message-list';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
 	import { Alert } from '$lib/components/ui/alert';
-	import { Phone, Mic, Globe, CircleAlert, ArrowRightLeft } from 'lucide-svelte';
+	import { Phone, Mic, Globe, CircleAlert, CircleCheck, ArrowRightLeft } from 'lucide-svelte';
 
 	interface Props {
 		assistantId: string;
@@ -42,6 +42,7 @@
 	let isConnected = $state(false);
 	let isConnecting = $state(false);
 	let wasDisconnectedUnexpectedly = $state(false);
+	let conversationEnded = $state(false);
 	let disconnectReason = $state<string | null>(null);
 	let micError = $state<string | null>(null);
 	let userInitiatedDisconnect = false;
@@ -107,6 +108,7 @@
 		isConnecting = true;
 		userInitiatedDisconnect = false;
 		wasDisconnectedUnexpectedly = false;
+		conversationEnded = false;
 		disconnectReason = null;
 		micError = null;
 
@@ -218,7 +220,11 @@
 				break;
 
 			case 'audio':
-				if (data.audio && !isUserSpeaking) {
+				if (!data.audio) break;
+				if (data.injected) {
+					isUserSpeaking = false;
+					player?.play(data.audio);
+				} else if (!isUserSpeaking) {
 					player?.play(data.audio);
 				}
 				break;
@@ -231,6 +237,7 @@
 				break;
 
 			case 'call_ended': {
+				conversationEnded = true;
 				const drainMs = (player?.remainingPlaybackSeconds ?? 0) * 1000;
 				if (drainMs > 50) {
 					setTimeout(disconnect, drainMs + 150);
@@ -369,6 +376,21 @@
 			</form>
 		{:else}
 			<!-- Voice (browser) tab -->
+
+			<!-- Conversation ended by the assistant (silence timeout / end_call) — distinct from an unexpected drop -->
+			{#if conversationEnded && !isConnected && !isConnecting}
+				<Alert variant="info" class="mb-4">
+					<div class="flex items-center justify-between gap-3">
+						<div class="flex items-center gap-2">
+							<CircleCheck class="text-info h-5 w-5 shrink-0" />
+							<span class="text-sm">{m.playground_sessionended()}</span>
+						</div>
+						<Button size="sm" variant="outline" onclick={clearAndRestart}>
+							{m.playground_newsession()}
+						</Button>
+					</div>
+				</Alert>
+			{/if}
 
 			<!-- Disconnection banner -->
 			{#if wasDisconnectedUnexpectedly && !isConnected && !isConnecting}

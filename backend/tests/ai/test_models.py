@@ -40,18 +40,18 @@ def test_registry_chat_models_have_positive_input_price():
 
 
 def test_price_usage_sums_line_items():
-    cost = price_usage("gpt-5.4", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100})
-    assert cost == pytest.approx((500 * 2.50 + 100 * 15.0) / _PER_M)
+    cost = price_usage("gpt-5.6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100})
+    assert cost == pytest.approx((500 * 5.0 + 100 * 30.0) / _PER_M)
 
 
 def test_price_usage_ignores_units_a_model_does_not_bill():
-    # gpt-5.4 has no audio rates → audio units cost nothing (no crash, no charge).
-    cost = price_usage("gpt-5.4", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_AUDIO_SECOND: 999})
-    assert cost == pytest.approx(500 * 2.50 / _PER_M)
+    # gpt-5.6-sol has no audio rates → audio units cost nothing (no crash, no charge).
+    cost = price_usage("gpt-5.6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_AUDIO_SECOND: 999})
+    assert cost == pytest.approx(500 * 5.0 / _PER_M)
 
 
 def test_price_usage_empty_units_is_zero():
-    assert price_usage("gpt-5.4", {}) == 0.0
+    assert price_usage("gpt-5.6-sol", {}) == 0.0
 
 
 def test_price_usage_unknown_model_raises():
@@ -80,7 +80,7 @@ def test_yandex_realtime_bills_text_tokens_and_audio_seconds():
     "model,unbilled_unit",
     [
         ("speech-realtime-260528", Unit.OUTPUT_AUDIO_TOKEN),  # Yandex bills audio per second, not per token
-        ("gpt-realtime-2", Unit.OUTPUT_AUDIO_SECOND),  # OpenAI bills audio per token, not per second
+        ("gpt-realtime-2.1", Unit.OUTPUT_AUDIO_SECOND),  # OpenAI bills audio per token, not per second
     ],
 )
 def test_realtime_model_ignores_unbilled_audio_unit(model, unbilled_unit):

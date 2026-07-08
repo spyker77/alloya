@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';
-	import VoiceOrb from '$lib/components/website/VoiceOrb.svelte';
+	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
 
 	let isRetrying = $state(false);
 

@@ -48,6 +48,7 @@ class TurnEngine:
         self.discarded_item_id: str | None = None
         self.response_start_monotonic: float | None = None
         self.response_audio_bytes = 0
+        self.audio_forwarded = False
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
         self.leak_guard.feed_text_delta(delta, tool_names)
@@ -79,6 +80,7 @@ class TurnEngine:
             self.response_start_monotonic = self._now()
             self.response_audio_bytes = 0
         self.response_audio_bytes += _decoded_len(delta)
+        self.audio_forwarded = True
         return [ForwardAudio(delta)]
 
     def on_speech_started(self) -> list[Intent]:
@@ -96,6 +98,7 @@ class TurnEngine:
 
     def on_response_done(self) -> None:
         self.leak_guard.reset()
+        self.audio_forwarded = False
 
     def _now(self) -> float:
         return self._clock() if self._clock is not None else time.monotonic()

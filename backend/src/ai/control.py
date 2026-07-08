@@ -25,6 +25,10 @@ class ControlOutcome:
     target: TeammateRef | None
     usage: RunUsage | None
 
+    @property
+    def acted(self) -> bool:
+        return self.action != ControlAction.STAY
+
 
 def _format_transcript(messages: list[MessageInput]) -> str:
     lines: list[str] = []

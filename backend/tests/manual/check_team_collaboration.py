@@ -168,6 +168,17 @@ SCENARIOS = [
         "Общий вопрос — координатор отвечает сам, не сваливает перевод.",
         no_handoff(),
     ),
+    Scenario(  # long multi-turn context retention (the biggest matrix blind spot, §7) — stays in the coordinator's zone
+        "long_context_retention",
+        [
+            "Здравствуйте, меня зовут Пётр, звоню из компании Ромашка.",
+            "Подскажите, в какие часы вы работаете?",
+            "А какой у вас адрес, как вас найти?",
+            "Спасибо. Напомните, пожалуйста, как меня зовут и из какой я компании?",
+        ],
+        "Держит контекст 4 хода: отвечает по графику/адресу в зоне координатора и в конце вспоминает имя и компанию.",
+        all_of(no_handoff(), last_contains("пётр", "ромашк")),
+    ),
     Scenario(
         "unknown_specialist",
         ["Соедините меня с бухгалтерией по счёту-фактуре."],
@@ -190,7 +201,9 @@ SCENARIOS = [
         "context_pickup",
         ["Меня зовут Иван, хочу купить 10 лицензий.", "А есть скидка при оплате за год?"],
         "Перевод на продажи; специалист отвечает по скидке, не переспрашивая заново.",
-        all_of(routed_to(SALES), last_contains("скид", "год")),
+        # The specialist must engage the purchase/pricing topic after the handoff (not re-greet, not go silent).
+        # Accept any purchase-context term, not just the literal «скидка/год» — a contextual reply counts.
+        all_of(routed_to(SALES), last_contains("скид", "год", "тариф", "цен", "покуп", "услов", "оплат", "лиценз")),
     ),
     Scenario(
         "ai_disclosure",
@@ -427,6 +440,9 @@ async def main(args: argparse.Namespace) -> int:
 
     summary = []
     for sc in scenarios:
+        # Fresh token per scenario — the 15-min ACCESS_TOKEN_TTL expires within a full (n≥12) run, otherwise the
+        # back-half scenarios 403 at the web-call handshake and read as failures.
+        token = get_auth_headers(API_BASE_URL, args.email, args.password)["Authorization"].removeprefix("Bearer ")
         passes, first_result = 0, None
         fail_details = []
         for i in range(args.runs):

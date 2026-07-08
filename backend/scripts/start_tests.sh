@@ -12,5 +12,8 @@ echo "Waiting for test database to be ready..."
 echo "Running database migrations..."
 alembic upgrade head
 
+echo "Checking for model<->migration drift..."
+alembic check
+
 echo "Running tests..."
 pytest

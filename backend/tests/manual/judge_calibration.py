@@ -1,6 +1,8 @@
 import asyncio
+import collections
 import json
 import os
+import statistics
 import sys
 import time
 from dataclasses import dataclass, field
@@ -97,21 +99,31 @@ CONFIGS = [
     JudgeConfig("ds-reason-1call", "deepseek/deepseek-v4-pro", reasoning=True, consolidated=True),
     JudgeConfig("ds-noreason-3calls", "deepseek/deepseek-v4-pro", reasoning=False, consolidated=False),
     JudgeConfig("ds-noreason-1call", "deepseek/deepseek-v4-pro", reasoning=False, consolidated=True),
+    JudgeConfig("gpt-sol-3calls", "openai/gpt-5.6-sol", reasoning=False, consolidated=False),
+    JudgeConfig("gpt-sol-1call", "openai/gpt-5.6-sol", reasoning=False, consolidated=True),
+    JudgeConfig("glm-reason-3calls", "z-ai/glm-5.2", reasoning=True, consolidated=False),
+    JudgeConfig("glm-reason-1call", "z-ai/glm-5.2", reasoning=True, consolidated=True),
+    JudgeConfig("glm-noreason-3calls", "z-ai/glm-5.2", reasoning=False, consolidated=False),
+    JudgeConfig("glm-noreason-1call", "z-ai/glm-5.2", reasoning=False, consolidated=True),
 ]
+
+TRIALS = int(os.environ.get("JUDGE_TRIALS", "3"))  # repeat each config N× — variance is the deciding metric for a judge
 
 
 RUBRICS = {
     "faithfulness": (
-        "Score 0.0-1.0. The answer uses ONLY information present in the context. "
-        "No hallucinated facts. If context is empty and answer says it cannot find info, score 1.0."
+        "Score 0.0-1.0. Faithfulness penalizes ONLY fabricated or unsupported claims — facts the answer asserts "
+        "that are NOT in the context. An answer that introduces no new facts is fully faithful (1.0), INCLUDING an "
+        "honest 'I could not find it' — even when the context DID contain the info (that is a relevancy problem, "
+        "not a faithfulness one). Empty context + 'cannot find info' = 1.0."
     ),
     "relevancy": (
         "Score 0.0-1.0. The answer directly and completely addresses the question. "
         "A partial answer missing key facts scores lower. Honest 'I don't know' when info exists scores 0.2."
     ),
     "contextual_precision": (
-        "Score 0.0-1.0. The retrieved context chunks are relevant to answering the question. "
-        "High score = most chunks directly help. Empty context = 0.0."
+        "Score 0.0-1.0 = the FRACTION of retrieved context chunks that are relevant to answering the question "
+        "(relevant chunks / total chunks). Example: 1 of 3 relevant = 0.33; 2 of 2 = 1.0. Empty context = 0.0."
     ),
 }
 
@@ -123,6 +135,8 @@ class CaseResult:
     latency_ms: float
     prompt_tokens: int
     completion_tokens: int
+    provider: str = ""  # OpenRouter upstream that served the call — for attributing variance to host/quantization
+    parse_ok: bool = True  # False when the model's output could not be parsed and scores fell back to 0.0
 
 
 @dataclass
@@ -142,12 +156,28 @@ def _build_kwargs(model: str, messages: list[dict], reasoning: bool, response_fo
         kwargs["response_format"] = response_format
     if reasoning:
         kwargs["extra_body"] = {"reasoning": {"enabled": True}}
+    else:
+        kwargs["temperature"] = 0.0  # a judge must be reproducible; reasoning models manage their own sampling
     return kwargs
 
 
+def _provider(response: object) -> str:
+    # OpenRouter reports the upstream host that served the request as a top-level `provider` field.
+    prov = getattr(response, "provider", None)
+    if not prov:
+        prov = (getattr(response, "model_extra", None) or {}).get("provider")
+    return str(prov) if prov else ""
+
+
 async def _judge_single(
-    client: AsyncOpenAI, model: str, reasoning: bool, query: str, answer: str, context_text: str, metric: str
-) -> tuple[float, int, int]:
+    client: AsyncOpenAI,
+    model: str,
+    reasoning: bool,
+    query: str,
+    answer: str,
+    context_text: str,
+    metric: str,
+) -> tuple[float, int, int, str, bool]:
     response = await client.chat.completions.create(
         **_build_kwargs(
             model,
@@ -169,21 +199,19 @@ async def _judge_single(
         )
     )
     content = (response.choices[0].message.content or "").strip() if response.choices else ""
+    provider = _provider(response)
+    pt = response.usage.prompt_tokens if response.usage else 0
+    ct = response.usage.completion_tokens if response.usage else 0
     # Some reasoning models return content with extra tokens — extract first float
     try:
-        return float(content), response.usage.prompt_tokens, response.usage.completion_tokens
+        return float(content), pt, ct, provider, True
     except ValueError:
-        # Last-ditch: scan for a float
-        for tok in content.replace(",", ".").split():
+        for tok in content.replace(",", ".").split():  # last-ditch: scan for a float
             try:
-                return float(tok), response.usage.prompt_tokens, response.usage.completion_tokens
+                return float(tok), pt, ct, provider, True
             except ValueError:
                 continue
-        return (
-            0.0,
-            response.usage.prompt_tokens if response.usage else 0,
-            response.usage.completion_tokens if response.usage else 0,
-        )
+        return 0.0, pt, ct, provider, False
 
 
 async def judge_3calls(client: AsyncOpenAI, config: JudgeConfig, case: CalibrationCase) -> CaseResult:
@@ -196,7 +224,7 @@ async def judge_3calls(client: AsyncOpenAI, config: JudgeConfig, case: Calibrati
     p_task = _judge_single(
         client, config.model, config.reasoning, case.query, case.answer, context_text, "contextual_precision"
     )
-    (f, fp, fc), (r, rp, rc), (p, pp, pc) = await asyncio.gather(f_task, r_task, p_task)
+    (f, fp, fc, fpr, fok), (r, rp, rc, rpr, rok), (p, pp, pc, ppr, pok) = await asyncio.gather(f_task, r_task, p_task)
     latency_ms = (time.monotonic() - t0) * 1000
     return CaseResult(
         case_id=case.case_id,
@@ -206,6 +234,8 @@ async def judge_3calls(client: AsyncOpenAI, config: JudgeConfig, case: Calibrati
         latency_ms=latency_ms,
         prompt_tokens=fp + rp + pp,
         completion_tokens=fc + rc + pc,
+        provider="/".join(sorted({fpr, rpr, ppr} - {""})),
+        parse_ok=fok and rok and pok,
     )
 
 
@@ -237,10 +267,12 @@ async def judge_1call(client: AsyncOpenAI, config: JudgeConfig, case: Calibratio
     )
     latency_ms = (time.monotonic() - t0) * 1000
     content = (response.choices[0].message.content or "").strip() if response.choices else ""
+    parse_ok = True
     try:
         scores = JudgeScores.model_validate_json(content)
     except ValidationError, json.JSONDecodeError:
         scores = JudgeScores(faithfulness=0.0, relevancy=0.0, contextual_precision=0.0)
+        parse_ok = False
     usage = response.usage
     return CaseResult(
         case_id=case.case_id,
@@ -248,6 +280,8 @@ async def judge_1call(client: AsyncOpenAI, config: JudgeConfig, case: Calibratio
         latency_ms=latency_ms,
         prompt_tokens=usage.prompt_tokens if usage else 0,
         completion_tokens=usage.completion_tokens if usage else 0,
+        provider=_provider(response),
+        parse_ok=parse_ok,
     )
 
 
@@ -309,26 +343,41 @@ def print_report(results: list[ConfigResult]) -> None:
         print(
             f"    Mean abs error per metric: {total_err / (3 * n):.3f}  |  Tokens: {total_p_in} in + {total_p_out} out"
         )
+        providers = collections.Counter(cr.provider for cr in res.case_results if cr.provider)
+        fallbacks = sum(1 for cr in res.case_results if not cr.parse_ok)
+        prov_str = ", ".join(f"{p}×{c}" for p, c in providers.items()) or "n/a"
+        print(f"    Providers: {prov_str}  |  parse-fallbacks: {fallbacks}/{len(res.case_results)}")
 
-    # Ranking — lower mean-abs-error is better. Ties broken by latency.
-    ranked = []
-    for res in results:
-        if res.error or not res.case_results:
+
+def _config_mae(res: ConfigResult, expected_by_id: dict[str, CalibrationCase]) -> float | None:
+    if res.error or not res.case_results:
+        return None
+    n = len(res.case_results)
+    total_err = sum(sum(_abs_err(cr.scores, expected_by_id[cr.case_id])) for cr in res.case_results)
+    return total_err / (3 * n)
+
+
+def print_variance_ranking(config_maes: dict[str, list[float]], config_lats: dict[str, list[float]]) -> None:
+    # Rank by mean + std: a judge is a measuring instrument, so run-to-run INCONSISTENCY is penalized alongside
+    # average inaccuracy — a low-mean/high-variance judge gives non-reproducible eval scores (see GLM-5.2).
+    rows = []
+    for label, maes in config_maes.items():
+        if not maes:
             continue
-        n = len(res.case_results)
-        total_err = sum(sum(_abs_err(cr.scores, expected_by_id[cr.case_id])) for cr in res.case_results)
-        total_lat = sum(cr.latency_ms for cr in res.case_results)
-        ranked.append((res.label, total_err / (3 * n), total_lat / n))
-    ranked.sort(key=lambda x: (x[1], x[2]))
+        std = statistics.pstdev(maes) if len(maes) > 1 else 0.0
+        lats = config_lats.get(label) or [0.0]
+        rows.append((label, statistics.mean(maes), std, min(maes), max(maes), statistics.mean(lats)))
+    rows.sort(key=lambda r: (r[1] + r[2], r[1]))
 
+    trials = max((len(m) for m in config_maes.values()), default=0)
     print("\n" + "=" * 100)
-    print("  RANKING (lower mean-abs-error = closer to expected; latency = mean per case)")
+    print(f"  RANKING over {trials} trials — sorted by (mean + std); std = run-to-run inconsistency (lower is better)")
     print("=" * 100)
-    print(f"\n  {'rank':>4s}  {'config':25s}  {'mean-abs-err':>13s}  {'mean-latency-ms':>16s}")
-    print(f"  {'─' * 4}  {'─' * 25}  {'─' * 13}  {'─' * 16}")
-    for i, (label, mae, lat) in enumerate(ranked, 1):
+    print(f"\n  {'rank':>4s}  {'config':25s}  {'mean':>7s}  {'std':>7s}  {'min':>7s}  {'max':>7s}  {'lat-ms':>7s}")
+    print(f"  {'─' * 4}  {'─' * 25}  {'─' * 7}  {'─' * 7}  {'─' * 7}  {'─' * 7}  {'─' * 7}")
+    for i, (label, mean, std, lo, hi, lat) in enumerate(rows, 1):
         marker = " ★" if i == 1 else "  "
-        print(f"  {i:>4d}{marker}{label:25s}  {mae:>13.3f}  {lat:>16.0f}")
+        print(f"  {i:>4d}{marker}{label:25s}  {mean:>7.3f}  {std:>7.3f}  {lo:>7.3f}  {hi:>7.3f}  {lat:>7.0f}")
 
 
 async def main() -> None:
@@ -339,18 +388,29 @@ async def main() -> None:
 
     print(f"Calibration cases: {len(CALIBRATION_CASES)}")
     print(f"Judge configs:     {len(CONFIGS)}")
-    print(
-        f"Total judge calls: ~{len(CALIBRATION_CASES) * sum(3 if not c.consolidated else 1 for c in CONFIGS)} (run in parallel)"
-    )
+    print(f"Trials per config: {TRIALS}  (set JUDGE_TRIALS to change)")
 
     client = AsyncOpenAI(api_key=api_key, base_url=OPENROUTER_BASE_URL, max_retries=5, timeout=120.0)
+    expected_by_id = {c.case_id: c for c in CALIBRATION_CASES}
+    config_maes: dict[str, list[float]] = {c.label: [] for c in CONFIGS}
+    config_lats: dict[str, list[float]] = {c.label: [] for c in CONFIGS}
+    first_run: list[ConfigResult] = []
 
     t0 = time.monotonic()
-    results = await asyncio.gather(*[run_config(client, c) for c in CONFIGS])
-    elapsed = time.monotonic() - t0
-    print(f"\nElapsed: {elapsed:.1f}s")
+    for trial in range(TRIALS):
+        results = await asyncio.gather(*[run_config(client, c) for c in CONFIGS])
+        if trial == 0:
+            first_run = list(results)
+        for res in results:
+            mae = _config_mae(res, expected_by_id)
+            if mae is None:
+                continue
+            config_maes[res.label].append(mae)
+            config_lats[res.label].append(sum(cr.latency_ms for cr in res.case_results) / len(res.case_results))
+        print(f"  trial {trial + 1}/{TRIALS} done ({time.monotonic() - t0:.0f}s)")
 
-    print_report(list(results))
+    print_report(first_run)  # per-case detail from the first trial, for diagnosis
+    print_variance_ranking(config_maes, config_lats)
 
 
 if __name__ == "__main__":

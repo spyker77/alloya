@@ -6,11 +6,6 @@ from src.ai.fraud_detection import classify_fraud
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 
-# Live ROBUSTNESS check of the REAL fraud agent (the assistant is OUR customer's bot — the potential
-# bad actor). Stresses the edges: subtle/slow-burn scams, evasion/disclaimers/prompt-injection, and
-# hard FP traps (legit calls that *look* like scams). NOT a CI gate. Run with YANDEX_API_KEY + FOLDER.
-# The cardinal sin is a false positive (legit -> flagged); a missed scam is recoverable by the human.
-
 FLAG = {FraudRiskLevelEnum.HIGH, FraudRiskLevelEnum.MEDIUM}
 
 

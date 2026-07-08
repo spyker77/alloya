@@ -3,12 +3,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
-from src.ai.models import DEFAULT_CHAT_MODEL
 from src.infrastructure.openrouter import build_openrouter_model
 
-# Bump when `INSTRUCTIONS` or the output schema changes. Old runs' scores are
-# not comparable across versions.
-JUDGE_VERSION = "v1"
+# The judge model is PINNED here, deliberately DECOUPLED from DEFAULT_CHAT_MODEL: the judge scores eval quality,
+# so a product-side chat-model bump must NOT silently shift verdicts. Prefer a DATED snapshot id when the
+# provider offers one (e.g. "openai/gpt-5.6-sol-YYYY-MM-DD") so the alias can't drift under us either. Change this
+# and bump JUDGE_VERSION together — old scores are not comparable across a model or rubric change.
+JUDGE_MODEL = "openai/gpt-5.6-sol"
+
+# Bump when `INSTRUCTIONS`, the output schema, OR JUDGE_MODEL changes. Old runs' scores are not comparable.
+JUDGE_VERSION = "v2"
 
 JudgeKind = Literal["guideline", "summary_outcome", "summary_sentiment"]
 
@@ -110,7 +114,7 @@ _KIND_HINTS: dict[JudgeKind, str] = {
 
 
 quality_judge = Agent(
-    build_openrouter_model(f"openai/{DEFAULT_CHAT_MODEL}"),
+    build_openrouter_model(JUDGE_MODEL),
     output_type=QualityAssessment,
 )
 

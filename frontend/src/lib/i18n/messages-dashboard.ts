@@ -21,6 +21,8 @@ export const assistants_analytics_recentcallsempty = (): string => 'У этог�
 export const assistants_analytics_sentiment = (): string => 'Настроение';
 export const assistants_analytics_title = (): string => 'Обзор эффективности';
 export const assistants_analytics_titledesc = (): string => 'Ключевые показатели этого ассистента.';
+export const assistants_avatar_createuploadfailed = (): string =>
+	'Ассистент создан, но фото не удалось загрузить. Добавьте его на странице ассистента.';
 export const assistants_avatar_remove = (): string => 'Удалить фото';
 export const assistants_avatar_removed = (): string => 'Фото удалено.';
 export const assistants_avatar_removefailed = (): string => 'Не удалось удалить фото.';
@@ -50,7 +52,6 @@ export const assistants_filters_searchplaceholder = (): string => 'Поиск п
 export const assistants_form_advancedoptions = (): string => 'Дополнительно';
 export const assistants_form_advancedoptionsdesc = (): string =>
 	'Тонкая настройка поведения и возможностей ассистента.';
-export const assistants_form_amplua = (): string => 'Амплуа';
 export const assistants_form_amplua_evil = (): string => 'Раздражённое';
 export const assistants_form_amplua_friendly = (): string => 'Дружелюбное';
 export const assistants_form_amplua_good = (): string => 'Радостное';
@@ -133,12 +134,21 @@ export const assistants_form_transcriptemailsdesc = (): string =>
 export const assistants_form_transferenable = (): string => 'Разрешить перевод звонка';
 export const assistants_form_transfertool = (): string => 'Перевод звонка';
 export const assistants_form_transfertooldesc = (): string =>
-	'Разрешить ассистенту переводить звонки на живого оператора.';
+	'Разрешить ассистенту переводить звонок на живого оператора.';
 export const assistants_form_vadmode = (): string => 'Темп ответа';
 export const assistants_form_vadmode_high = (): string => 'Отзывчивый';
 export const assistants_form_vadmode_low = (): string => 'Терпеливый';
 export const assistants_form_vadmode_medium = (): string => 'Сбалансированный';
 export const assistants_form_voice = (): string => 'Голос';
+export const assistants_form_voicedesc = (): string => 'Как ваш ассистент звучит.';
+export const assistants_voicestudio_caption = (): string => 'Ассистент произнесёт:';
+export const assistants_voicestudio_error = (): string => 'Не получилось воспроизвести голос. Попробуйте снова.';
+export const assistants_voicestudio_feminine = (): string => 'Женские';
+export const assistants_voicestudio_masculine = (): string => 'Мужские';
+export const assistants_voicestudio_persona = (): string => 'Амплуа';
+export const assistants_voicestudio_phraselabel = (): string => 'Что скажет ассистент';
+export const assistants_voicestudio_phraseplaceholder = (): string => 'Например: Здравствуйте! Чем могу помочь?';
+export const assistants_voicestudio_play = (p: { name: string }): string => `Прослушать голос ${p.name}`;
 export const assistants_knowledge_description = (): string =>
 	'Выберите файлы, которые ассистент сможет использовать во время звонков.';
 export const assistants_knowledge_manage = (): string => 'Управлять базой знаний';
@@ -584,7 +594,26 @@ export const dashboard_sentimentdesc = (): string => 'Тональность р�
 export const dashboard_sentimentnegative = (): string => 'Негативное';
 export const dashboard_sentimentneutral = (): string => 'Нейтральное';
 export const dashboard_sentimentpositive = (): string => 'Позитивное';
-export const dashboard_subtitle = (): string => 'Как работают ваши ИИ-ассистенты.';
+export const dashboard_greeting_morning = (): string => 'Доброе утро';
+export const dashboard_greeting_day = (): string => 'Добрый день';
+export const dashboard_greeting_evening = (): string => 'Добрый вечер';
+export const dashboard_greeting_named = (p: { greeting: string; name: string }): string =>
+	`${p.greeting}, ${p.name} 👋`;
+export const dashboard_greeting_plain = (p: { greeting: string }): string => `${p.greeting} 👋`;
+export const dashboard_greeting_latenight_named = (p: { name: string }): string => `Работаете допоздна, ${p.name}? 👋`;
+export const dashboard_greeting_latenight_plain = (): string => 'Работаете допоздна? 👋';
+export const dashboard_greeting_firstcall_named = (p: { name: string }): string =>
+	`${p.name}, ваш первый звонок принят! 🎉`;
+export const dashboard_greeting_firstcall_plain = (): string => 'Ваш первый звонок принят! 🎉';
+export const dashboard_greeting_newuser_named = (p: { name: string }): string => `Добро пожаловать, ${p.name}! 👋`;
+export const dashboard_greeting_newuser_plain = (): string => 'Добро пожаловать! 👋';
+export const dashboard_greeting_returning_named = (p: { name: string }): string => `С возвращением, ${p.name} 👋`;
+export const dashboard_greeting_returning_plain = (): string => 'С возвращением 👋';
+export const dashboard_summary_active = (p: { calls: string; duration: string }): string =>
+	`Ваши ассистенты приняли ${p.calls} и провели ${p.duration} на телефоне вместо вас.`;
+export const dashboard_summary_empty = (): string => 'Ассистенты на связи и готовы принимать звонки.';
+export const dashboard_summary_newuser = (): string =>
+	'Создайте первого ИИ-ассистента — и он начнёт принимать звонки за вас.';
 export const dashboard_successrate = (): string => 'Процент успеха';
 export const dashboard_suspendedphones_title = (p: { count: number }): string =>
 	plural(p.count, {
@@ -754,22 +783,22 @@ export const notifications_channel_max_name = (): string => 'MAX';
 export const notifications_channel_telegram_description = (): string =>
 	'Получайте уведомления в Telegram через бота аллоя.';
 export const notifications_channel_telegram_name = (): string => 'Telegram';
-export const playground_authexpired = (): string => 'Сессия истекла';
-export const playground_connecting = (): string => 'Подключение...';
-export const playground_connectionerror = (): string => 'Ошибка подключения';
-export const playground_connectionlost = (): string => 'Соединение потеряно';
+export const playground_authexpired = (): string => 'Нужно войти заново';
+export const playground_connecting = (): string => 'Соединяем…';
+export const playground_connectionerror = (): string => 'Не получилось соединиться';
+export const playground_connectionlost = (): string => 'Связь прервалась';
 export const playground_handoff = (p: { name: string }): string => `Передано специалисту: ${p.name}`;
 export const playground_listening = (): string => 'Слушаю... Говорите в микрофон';
 export const playground_micdenied = (): string =>
 	'Нет доступа к микрофону. Разрешите доступ в браузере и попробуйте снова.';
 export const playground_micerror = (): string =>
-	'Не удалось включить микрофон. Проверьте устройство и попробуйте снова.';
+	'Не получилось включить микрофон. Проверьте устройство и попробуйте снова.';
 export const playground_micnotfound = (): string => 'Микрофон не найден. Подключите микрофон и попробуйте снова.';
 export const playground_micretry = (): string => 'Попробовать снова';
-export const playground_newsession = (): string => 'Новая сессия';
-export const playground_reconnect = (): string => 'Переподключиться';
-export const playground_sessiondisconnected = (): string => 'Сессия отключена';
-export const playground_sessionended = (): string => 'Сессия завершена';
+export const playground_newsession = (): string => 'Начать заново';
+export const playground_reconnect = (): string => 'Продолжить';
+export const playground_sessiondisconnected = (): string => 'Разговор прерван';
+export const playground_sessionended = (): string => 'Разговор завершён';
 export const playground_startwebcall = (): string => 'Начните разговор с ассистентом';
 export const playground_webcall = (): string => 'Браузер';
 export const settings_account = (): string => 'Профиль';

@@ -226,10 +226,10 @@ async def test_get_call_with_latency(test_client, auth_headers, create_call, db_
     data = response.json()
     latency = data["latency"]
     assert latency is not None
-    assert latency["median_ms"] == 450.0
-    assert latency["avg_ms"] == 512.3
-    assert latency["min_ms"] == 320.1
-    assert latency["max_ms"] == 890.5
+    assert latency["median_ms"] == 400.0
+    assert latency["avg_ms"] == 450.0
+    assert latency["min_ms"] == 280.0
+    assert latency["max_ms"] == 800.0
     assert latency["turn_count"] == 4
 
 
@@ -279,7 +279,7 @@ async def test_get_call_includes_latency(test_client, auth_headers, create_call,
     response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
 
     assert response.status_code == 200
-    assert response.json()["latency"]["median_ms"] == 400.0
+    assert response.json()["latency"]["median_ms"] == 350.0  # inference median (platform response latency)
 
 
 async def test_list_calls_is_lean(test_client, auth_headers, create_call, db_session):

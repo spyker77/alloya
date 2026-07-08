@@ -34,6 +34,7 @@ from src.services.call_session import CallSessionService
 from src.services.phone_number import PhoneNumberService
 from src.services.telephony_termination import terminate_call_leg
 from src.utils.db_utils import paginate
+from src.utils.phone import normalize_to_e164
 from src.utils.time_utils import current_business_time, utcnow
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,19 @@ class InboundCallResult:
     call: Call | None = None
     error_code: InboundCallErrorEnum | None = None
     error_message: str | None = None
+
+
+async def resolve_call_budget_seconds(db: AsyncSession, config: AssistantConfig) -> int:
+    if not config.teammates:
+        return config.max_duration_seconds
+    teammate_ids = [t.assistant_id for t in config.teammates]
+    teammate_total = await db.scalar(
+        select(func.coalesce(func.sum(Assistant.max_duration_seconds), 0)).where(
+            Assistant.id.in_(teammate_ids),
+            Assistant.workspace_id == config.workspace_id,
+        )
+    )
+    return config.max_duration_seconds + int(teammate_total or 0)
 
 
 class CallService:
@@ -166,8 +180,8 @@ class CallService:
             schedule_type = ScheduleTypeEnum.SCHEDULED if scheduled_at else ScheduleTypeEnum.IMMEDIATE
         return Call(
             direction=CallDirectionEnum.OUTGOING,
-            called_number=called_number,
-            outgoing_number=outgoing_number,
+            called_number=normalize_to_e164(called_number),
+            outgoing_number=normalize_to_e164(outgoing_number),
             assistant_id=assistant_id,
             team_id=team_id,
             assistant_config=assistant_config,
@@ -290,8 +304,8 @@ class CallService:
 
         call = Call(
             direction=CallDirectionEnum.INCOMING,
-            called_number=called_number,
-            outgoing_number=calling_number,
+            called_number=normalize_to_e164(called_number),
+            outgoing_number=normalize_to_e164(calling_number),
             assistant_id=assistant_id,
             team_id=assistant_config.team_id,
             assistant_config=assistant_config.model_dump(mode="json"),

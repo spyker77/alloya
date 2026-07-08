@@ -31,9 +31,9 @@ class ModelSpec:
 
 
 MODEL_REGISTRY: dict[str, ModelSpec] = {
-    "gpt-realtime-2": ModelSpec(
-        id="gpt-realtime-2",
-        display_name="GPT Realtime 2",
+    "gpt-realtime-2.1": ModelSpec(
+        id="gpt-realtime-2.1",
+        display_name="GPT Realtime 2.1",
         provider=ModelProviderEnum.OPENAI,
         rpm=200,
         rates={
@@ -60,12 +60,12 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         },
         voices=tuple(YandexVoiceEnum),
     ),
-    "gpt-5.4": ModelSpec(
-        id="gpt-5.4",
-        display_name="GPT-5.4",
+    "gpt-5.6-sol": ModelSpec(
+        id="gpt-5.6-sol",
+        display_name="GPT-5.6 Sol",
         provider=ModelProviderEnum.OPENAI,
         rpm=500,
-        rates={Unit.INPUT_TEXT_TOKEN: 2.50 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 15.0 / PER_M},
+        rates={Unit.INPUT_TEXT_TOKEN: 5.0 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 30.0 / PER_M},
     ),
     "yandexgpt-5.1": ModelSpec(
         id="yandexgpt-5.1",
@@ -91,13 +91,13 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
     ),
 }
 
-DEFAULT_CHAT_MODEL = "gpt-5.4"
+DEFAULT_CHAT_MODEL = "gpt-5.6-sol"
 DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
 DEFAULT_REALTIME_MODEL = "speech-realtime-260528"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
-    "gpt-realtime-2": "gpt-5.4",
+    "gpt-realtime-2.1": "gpt-5.6-sol",
     "speech-realtime-260528": "aliceai-llm-flash",
 }
 

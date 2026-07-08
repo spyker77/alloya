@@ -1,13 +1,33 @@
 import logging
+import re
 from unittest.mock import AsyncMock
 
 import pytest
 
 from src.handlers.call_helpers.response_output import (
+    ResponseOutput,
     dead_turn_recovery_command,
     extract_file_citations,
     process_response_output,
 )
+
+
+def test_committable_text_reflects_what_was_heard():
+    heard = ResponseOutput("Здравствуйте", [], False, narrated_search=False)
+    assert heard.committable_text(audio_forwarded=True) == "Здравствуйте"
+    assert heard.committable_text(audio_forwarded=False) == ""  # produced text but nothing heard → never shown
+    narrated = ResponseOutput("Минутку, уточню.", [], False, narrated_search=True)
+    assert narrated.committable_text(audio_forwarded=True) == "Минутку, уточню."  # spoken filler → record it
+    assert narrated.committable_text(audio_forwarded=False) == ""  # muted filler → not shown
+
+
+def test_produced_real_turn():
+    heard = ResponseOutput("Здравствуйте", [], False, narrated_search=False)
+    assert heard.produced_real_turn(audio_forwarded=True) is True  # caller heard an answer
+    assert heard.produced_real_turn(audio_forwarded=False) is False
+    assert ResponseOutput("", [], True, narrated_search=False).produced_real_turn(False) is True  # a real tool ran
+    assert ResponseOutput("Секунду.", [], False, narrated_search=True).produced_real_turn(True) is False  # heard filler
+    assert ResponseOutput("", [], False, narrated_search=False).produced_real_turn(False) is False  # nothing
 
 
 def test_dead_turn_recovery_command_forbids_tools():
@@ -236,3 +256,47 @@ async def test_recall_net_no_tool_name_silently_leaks(name, wrap, caplog):
     survived = name in out.text
     flagged = "leaked into transcript" in caplog.text
     assert (not survived) or flagged, f"{wrap(name)!r} let {name!r} reach the transcript with no recovery or flag"
+
+
+_GRID_OFFERED = frozenset({"end_call", "transfer_to_assistant", "file_search", "schedule_callback"})
+_MACHINERY_RE = re.compile(r"<\s*/?\s*[A-Za-z]|[{}]|```|\[TOOL_CALL")
+_WRAPS = {"bare": "%s", "prefix": "Минутку. %s", "suffix": "%s Готово."}
+
+_SANITIZED = [
+    ('{"name":"%s","arguments":{}}', ("end_call", "transfer_to_assistant", "file_search")),
+    ("<%s>", ("end_call", "transfer_to_assistant", "file_search")),
+    ('<%s query="возможности">', ("file_search", "tool_search", "поиск_по_базе")),  # query attr → any name
+    ('```json\n{"name":"%s"}\n```', ("end_call", "file_search")),
+]
+_NAME_AGNOSTIC = [
+    '{"query":"возможности сервиса"}',
+    '{"datetime":"2026-07-09T10:00:00"}',
+    '<tool_result>{"status":"success"}</tool_result>',
+]
+
+
+async def _committable(leak: str) -> str:
+    output = [{"content": [{"type": "output_text", "text": leak}]}]
+    return (await process_response_output(output, _GRID_OFFERED, AsyncMock())).committable_text(audio_forwarded=True)
+
+
+def _machinery(text: str) -> list[str]:
+    return ([text] if _MACHINERY_RE.search(text) else []) + [n for n in _GRID_OFFERED if n in text]
+
+
+@pytest.mark.parametrize("wrap", list(_WRAPS))
+@pytest.mark.parametrize("leak", [tmpl % n for tmpl, names in _SANITIZED for n in names])
+async def test_grid_no_machinery_survives(leak, wrap):
+    assert not _machinery(await _committable(_WRAPS[wrap] % leak))
+
+
+@pytest.mark.parametrize("wrap", list(_WRAPS))
+@pytest.mark.parametrize("leak", _NAME_AGNOSTIC)
+async def test_grid_name_agnostic_leaks_sanitized(leak, wrap):
+    assert not _machinery(await _committable(_WRAPS[wrap] % leak))
+
+
+@pytest.mark.xfail(reason="invented-name JSON envelope / bare tag aren't stripped when unrecoverable", strict=True)
+@pytest.mark.parametrize("leak", ['{"name":"tool_search","arguments":{}}', "<tool_search>"])
+async def test_grid_invented_name_without_query_known_gap(leak):
+    assert not _machinery(await _committable(f"Минутку. {leak}"))

@@ -11,6 +11,7 @@ export interface PlaygroundMessage {
 	text?: string;
 	content?: string;
 	audio?: string;
+	injected?: boolean;
 	message?: string;
 	name?: string;
 	reason?: string;

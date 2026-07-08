@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -37,7 +36,7 @@ from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.schemas.call import AssistantConfig
 from src.schemas.playground import ChatMessage
 from src.services.cost_tracking import CostService
-from src.utils.time_utils import current_business_time, utcnow
+from src.utils.time_utils import current_business_time
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +54,6 @@ RETRYABLE_ERRORS = (APITimeoutError, APIConnectionError, InternalServerError)
 class ChatState:
     session_id: str
     messages: list[ChatMessage] = field(default_factory=list)
-    start_time: datetime | None = None
-    connected: bool = False
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_cached_tokens: int = 0
@@ -91,8 +88,6 @@ class ChatPlaygroundHandler:
 
     async def handle_session(self) -> None:
         logger.info(f"Starting chat session {self.session_id}")
-        self.state.start_time = utcnow()
-        self.state.connected = True
         await self.dispatcher.check_knowledge()
 
         self._system_instructions = assemble_system_prompt(
@@ -137,7 +132,6 @@ class ChatPlaygroundHandler:
             logger.exception(f"Error in chat session {self.session_id}")
             await self.send_to_browser({"type": "error", "message": "An unexpected error occurred. Please try again."})
         finally:
-            self.state.connected = False
             await self._record_session_cost()
             logger.info(f"Chat session {self.session_id} ended")
 

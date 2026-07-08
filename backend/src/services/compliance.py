@@ -17,6 +17,7 @@ from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.user import ProcessingInfo
+from src.utils.phone import normalize_to_e164
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,9 @@ class ComplianceService:
 
     @staticmethod
     def _phone_number_filter(phone: str):
-        # Outbound: subject is called_number. Inbound: subject is outgoing_number.
+        # Outbound: subject is called_number. Inbound: subject is outgoing_number. Normalize the query
+        # side so a caller stored under one format variant still matches (rows are normalized on write).
+        phone = normalize_to_e164(phone)
         return or_(
             and_(Call.direction == CallDirectionEnum.OUTGOING, Call.called_number == phone),
             and_(Call.direction == CallDirectionEnum.INCOMING, Call.outgoing_number == phone),
@@ -152,13 +155,16 @@ class ComplianceService:
         campaigns_result = await self.db.execute(select(Campaign).where(Campaign.workspace_id == workspace_id))
         campaigns = list(campaigns_result.scalars().all())
 
+        phone = normalize_to_e164(phone)
         scrubbed_count = 0
         for campaign in campaigns:
             if not campaign.call_list:
                 continue
 
             original_len = len(campaign.call_list)
-            filtered = [contact for contact in campaign.call_list if contact.get("phone") != phone]
+            filtered = [
+                contact for contact in campaign.call_list if normalize_to_e164(contact.get("phone") or "") != phone
+            ]
 
             if len(filtered) < original_len:
                 campaign.call_list = filtered

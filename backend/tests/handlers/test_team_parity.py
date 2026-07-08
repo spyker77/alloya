@@ -1,0 +1,358 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import orjson
+import pytest
+
+from src.enums.assistant import OpenAIVoiceEnum
+from src.enums.common import LanguageEnum
+from src.handlers.call import CallWebSocketHandler
+from src.handlers.call_helpers import control_plane as control_plane_module
+from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
+from src.handlers.call_helpers.messages import MessageBuilder
+from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
+from src.handlers.call_helpers.turn_engine import TurnEngine
+from src.handlers.web_call import WebCallHandler, WebCallState
+from src.schemas.call import AssistantConfig, TeammateRef
+
+WORKSPACE = uuid4()
+TEAM = uuid4()
+FOREIGN_TEAM = uuid4()
+A_ID, B_ID, C_ID, D_ID = uuid4(), uuid4(), uuid4(), uuid4()
+
+
+def _cfg(name: str, assistant_id, team_id, teammates=()) -> AssistantConfig:
+    return AssistantConfig(
+        workspace_id=WORKSPACE,
+        assistant_id=assistant_id,
+        team_id=team_id,
+        name=name,
+        system_prompt=f"Ты — {name}.",
+        raw_system_prompt=f"Ты — {name}.",
+        language=LanguageEnum.RU,
+        voice=OpenAIVoiceEnum.ALLOY,
+        llm_model="gpt-realtime-2.1",
+        teammates=list(teammates),
+    )
+
+
+B_REF = TeammateRef(assistant_id=B_ID, name="Техподдержка", description="технические вопросы")
+C_REF = TeammateRef(assistant_id=C_ID, name="Чужой", description="из другой команды")
+D_REF = TeammateRef(assistant_id=D_ID, name="Продажи", description="тарифы и оплата")
+COORDINATOR = _cfg("Координатор", A_ID, TEAM, teammates=[B_REF, D_REF])
+SPECIALIST = _cfg("Техподдержка", B_ID, TEAM, teammates=[D_REF])  # same team → routable, can route onward
+SALES = _cfg("Продажи", D_ID, TEAM)  # a THIRD same-team specialist, for multi-hop chains
+FOREIGN = _cfg("Чужой", C_ID, FOREIGN_TEAM)  # different team → must be rejected
+_CONFIG_BY_ID = {B_ID: SPECIALIST, C_ID: FOREIGN, D_ID: SALES}
+
+
+@pytest.fixture(autouse=True)
+def _patch_swap_leaves(monkeypatch):
+    # _apply_route loads the target through CallService inside a db_context; return our in-memory roster instead.
+    async def _load(assistant_id, workspace_id):
+        return _CONFIG_BY_ID.get(assistant_id)
+
+    monkeypatch.setattr(
+        control_plane_module,
+        "CallService",
+        lambda db: SimpleNamespace(load_assistant_config=AsyncMock(side_effect=_load)),
+    )
+    monkeypatch.setattr("src.handlers.call.persist_call_record", AsyncMock())  # telephony config-history db write
+
+
+class TeamLeg:
+    """A real handler + a uniform probe over its handoff-facing surfaces, so one spec reads identically on both."""
+
+    def __init__(self, name: str, handler) -> None:
+        self.name = name
+        self.h = handler
+
+    @property
+    def active_name(self) -> str:
+        return self.h.assistant_config.name
+
+    @property
+    def transfer_count(self) -> int:
+        return self.h.transfer_count
+
+    @property
+    def routed_this_utterance(self) -> bool:
+        return self.h._routed_this_utterance
+
+    @property
+    def ended(self) -> bool:
+        return self.h.state.finalized
+
+    def set_caller_speaking(self, v: bool) -> None:
+        if self.name == "telephony":
+            self.h.state.speech.user_speaking = v
+        else:
+            self.h.turn.caller_speaking = v
+
+    def message_count(self) -> int:
+        return len(self.h.state.messages)
+
+    def handoff_announced(self) -> bool:
+        if self.name == "web":  # web pushes a {"type":"handoff"} event to the browser UI
+            return any(
+                c.args and isinstance(c.args[0], dict) and c.args[0].get("type") == "handoff"
+                for c in self.h.send_to_browser.call_args_list
+            )
+        return any(  # telephony records a "Передано специалисту: …" system line in the transcript
+            c.args and "Передано специалисту" in getattr(c.args[0], "content", "")
+            for c in self.h.update_call_messages.call_args_list
+        )
+
+    def reply_driven(self) -> bool:  # the post-swap response.create that makes the new assistant answer
+        return any(
+            c.args and orjson.loads(c.args[0]).get("type") == "response.create"
+            for c in self.h.provider_ws.send.call_args_list
+        )
+
+    async def route(self, teammate: TeammateRef) -> None:  # the control plane classified the turn as ROUTE
+        await self.h._apply_route(teammate)
+
+    @property
+    def reply_pending(self) -> bool:  # the specialist reply is deferred, awaiting the swap's session.updated ack
+        return self.h._pending_post_swap_reply
+
+    async def session_updated(self) -> None:  # the provider confirms the swap's session.update was applied
+        if self.name == "telephony":
+            await self.h._handle_session_debug_event({"type": "session.updated"})
+        else:
+            await self.h._handle_openai_message({"type": "session.updated"})
+
+    def seed_history(self) -> None:  # a caller question + the coordinator's reply already in the transcript
+        self.h.state.messages.append(MessageBuilder.caller_message("хочу узнать про скидку на годовой тариф"))
+        self.h.state.messages.append(MessageBuilder.assistant_message("секунду, подключаю специалиста"))
+
+
+def _telephony_leg() -> TeamLeg:
+    h = object.__new__(CallWebSocketHandler)
+    h.call_id = "team-tel"
+    h.turn = TurnEngine()
+    h.turn.discarded_item_id = None
+    h.state = CallState()
+    h.state.latest_media_timestamp = 1000
+    h.hangup_state = HangupState()
+    h.tokens = TokenUsage()
+    h.realtime = YandexRealtimeProvider()
+    h.recorder = None
+    h.live_manager = None
+    h.assistant_config = COORDINATOR
+    h.active_assistant_id = A_ID
+    h.transfer_count = 0
+    h._control_task = None
+    h._last_control_caller_msg = None
+    h._routed_this_utterance = False
+    h._dead_turn_recovered = False
+    h.websocket = AsyncMock()
+    h.provider_ws = AsyncMock()
+    h.call = SimpleNamespace(
+        id=uuid4(),
+        workspace_id=WORKSPACE,
+        currency="RUB",
+        call_variables=None,
+        assistant_id=A_ID,
+        assistant_config={"name": "Координатор"},
+        started_at=None,
+        assistant_config_history=None,
+    )
+    h.update_call_messages = AsyncMock()
+    h.session_manager = SimpleNamespace(enable_turn_detection=AsyncMock())  # the network session.update push
+    h.tools_executor = SimpleNamespace(tool_names=frozenset(), dispatcher=object())
+    h.lifecycle_manager = SimpleNamespace(drain_playback=AsyncMock())
+    return TeamLeg("telephony", h)
+
+
+def _web_leg() -> TeamLeg:
+    h = object.__new__(WebCallHandler)
+    h.session_id = "team-web"
+    h.state = WebCallState(session_id="team-web")
+    h.turn = TurnEngine()
+    h.realtime = OpenAIRealtimeProvider()
+    h.assistant_config = COORDINATOR
+    h.assistant_id = A_ID
+    h.transfer_count = 0
+    h._control_task = None
+    h._last_control_caller_msg = None
+    h._routed_this_utterance = False
+    h._dead_turn_recovered = False
+    h.provider_ws = AsyncMock()
+    h.send_to_browser = AsyncMock()
+    h._enable_turn_detection = AsyncMock()  # the network session.update push
+    return TeamLeg("web", h)
+
+
+LEGS = [_web_leg, _telephony_leg]
+LEG_IDS = ["web", "telephony"]
+
+
+# 1. single handoff A→B: the swap actually happens, is announced, and the new assistant is driven to answer
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_single_handoff_swaps_announces_and_drives_reply(make_leg):
+    leg = make_leg()
+
+    await leg.route(B_REF)
+
+    assert leg.active_name == "Техподдержка"  # the active assistant is now the specialist (REAL swap ran)
+    assert leg.transfer_count == 1
+    assert leg.handoff_announced() is True  # web browser event / telephony transcript line
+    assert leg.routed_this_utterance is True  # loop guard armed for the rest of this utterance
+    assert leg.reply_driven() is False  # the reply is DEFERRED — not raced against the swap's session.update
+    assert leg.reply_pending is True
+
+    await leg.session_updated()  # provider ACKs the new session → NOW drive the specialist's first reply
+    assert leg.reply_driven() is True
+    assert leg.reply_pending is False
+
+
+# 2. a target on ANOTHER team is rejected — never swap to someone outside the roster
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_cross_team_target_rejected(make_leg):
+    leg = make_leg()
+
+    await leg.route(C_REF)  # C belongs to FOREIGN_TEAM
+
+    assert leg.active_name == "Координатор"  # no swap
+    assert leg.transfer_count == 0
+    assert leg.handoff_announced() is False
+
+
+# 3. transfer budget exhausted → the route is dropped, but the caller is NOT stranded: the call sticks with A
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_budget_exhausted_sticks_with_current_assistant(make_leg):
+    leg = make_leg()
+    leg.h.transfer_count = MAX_TRANSFERS_PER_CALL  # cap already hit
+
+    await leg.route(B_REF)
+
+    assert leg.active_name == "Координатор"  # no swap
+    assert leg.transfer_count == MAX_TRANSFERS_PER_CALL  # unchanged
+    assert leg.ended is False  # graceful stickiness, not a dead/stranded call
+
+
+# 4. a route classified while the caller is mid-utterance defers entirely (re-decided once they stop)
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_route_deferred_while_caller_speaking(make_leg):
+    leg = make_leg()
+    leg.set_caller_speaking(True)
+
+    await leg.route(B_REF)
+
+    assert leg.active_name == "Координатор"  # no swap over a talking caller
+    assert leg.transfer_count == 0
+    assert leg.reply_driven() is False
+    assert leg.routed_this_utterance is False  # must re-decide once the utterance completes
+
+
+# 5. one transfer per utterance: after a swap, a growing-prefix increment of the SAME utterance can't re-route
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_one_transfer_per_utterance(make_leg):
+    leg = make_leg()
+    await leg.route(B_REF)
+    assert leg.routed_this_utterance is True
+
+    leg.h._last_control_caller_msg = "переведите на"
+    leg.h._launch_control_decision([MessageBuilder.caller_message("переведите на техподдержку пожалуйста")])
+    assert leg.h._control_task is None  # same utterance, already routed → no second decision launched
+
+    leg.h._launch_control_decision([MessageBuilder.caller_message("а ещё вопрос по оплате")])
+    assert leg.routed_this_utterance is False  # a genuinely new utterance re-opens routing
+    assert leg.h._control_task is not None
+    leg.h._cancel_pending_control()  # neutralized decide_action would return STAY; don't leak the task
+
+
+# 6. the current assistant's audio is drained BEFORE the voice/prompt swaps (no clipped "connecting you…" line)
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_drains_playback_before_swap(make_leg):
+    leg = make_leg()
+    order: list[str] = []
+    leg.h._cp_drain_playback = AsyncMock(side_effect=lambda: order.append("drain"))
+    leg.h._cp_swap = AsyncMock(side_effect=lambda cfg: order.append("swap"))
+
+    await leg.route(B_REF)
+
+    assert order == ["drain", "swap"]
+
+
+# 7. conversation history is carried across the swap — the specialist inherits the caller's already-asked question
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_history_preserved_across_swap(make_leg):
+    leg = make_leg()
+    leg.seed_history()
+    before = leg.message_count()
+
+    await leg.route(B_REF)
+
+    assert leg.active_name == "Техподдержка"
+    assert leg.message_count() >= before  # the swap never WIPES the transcript (new assistant has context)
+    assert leg.h.state.messages[0].content == "хочу узнать про скидку на годовой тариф"
+
+
+# 8. if the caller STARTS speaking during the drain, the swap still lands but the forced reply is skipped
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_post_swap_reply_skipped_when_caller_speaks_during_drain(make_leg):
+    leg = make_leg()
+
+    async def _drain_then_caller_speaks() -> None:
+        leg.set_caller_speaking(True)  # caller barges in while the coordinator's line drains
+
+    leg.h._cp_drain_playback = AsyncMock(side_effect=_drain_then_caller_speaks)
+
+    await leg.route(B_REF)
+    await leg.session_updated()  # even once the session is acked, the caller is now speaking → suppress the reply
+
+    assert leg.active_name == "Техподдержка"  # the swap still happened (caller wasn't speaking at the entry gate)
+    assert leg.reply_pending is False  # never armed — caller was already speaking when the swap completed
+    assert leg.reply_driven() is False  # ...and no forced response.create (server VAD owns the turn)
+
+
+# 8b. a handoff re-arms the caller-turn state: idle clock reset + dead-turn recovery re-armed for the specialist
+# (found in the live eval: without this, the idle nudge collided with the swap and the specialist's dropped first
+# reply couldn't recover → caller heard silence after "соединяю со специалистом")
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_handoff_rearms_idle_and_dead_turn_recovery(make_leg):
+    leg = make_leg()
+    leg.h._idle_reengaged = True  # coordinator had already fired its idle check-in
+    leg.h._dead_turn_recovered = True  # ...and already spent its one dead-turn recovery
+
+    await leg.route(B_REF)
+
+    assert leg.active_name == "Техподдержка"
+    assert leg.h._idle_reengaged is False  # specialist gets a fresh idle window (no nudge colliding with the swap)
+    assert leg.h._dead_turn_recovered is False  # specialist's dropped first reply can be re-prompted
+
+
+# 9. multi-hop chain A→B→C: a specialist can hand ONWARD to a third same-team teammate
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_multi_hop_chain(make_leg):
+    leg = make_leg()
+
+    await leg.route(B_REF)  # coordinator → техподдержка
+    assert leg.active_name == "Техподдержка"
+
+    await leg.route(D_REF)  # техподдержка → продажи (onward, still same team)
+
+    assert leg.active_name == "Продажи"
+    assert leg.transfer_count == 2  # two hops counted
+
+
+# 10. the transfer cap holds across a real chain: the 4th hop is refused, call sticks with the 3rd assistant
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_transfer_cap_holds_across_a_chain(make_leg):
+    leg = make_leg()
+
+    await leg.route(B_REF)  # hop 1 → Техподдержка
+    await leg.route(D_REF)  # hop 2 → Продажи
+    await leg.route(B_REF)  # hop 3 → Техподдержка (cap reached)
+    assert leg.transfer_count == MAX_TRANSFERS_PER_CALL
+    assert leg.active_name == "Техподдержка"
+
+    await leg.route(D_REF)  # hop 4 → refused
+
+    assert leg.transfer_count == MAX_TRANSFERS_PER_CALL  # not incremented past the cap
+    assert leg.active_name == "Техподдержка"  # still the 3rd assistant — no runaway ping-pong
+    assert leg.ended is False

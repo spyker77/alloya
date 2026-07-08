@@ -1,7 +1,7 @@
 import asyncio
 import base64
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import orjson
 from sqlalchemy import select
@@ -9,9 +9,13 @@ from sqlalchemy import select
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.models import price_usage
+from src.ai.tool_definitions import END_CALL
 from src.enums.assistant import ModelProviderEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.constants import TIMEOUTS
+from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.cost_event import CostEvent
@@ -34,6 +38,7 @@ def _make_handler() -> WebCallHandler:
     handler.state = WebCallState(session_id="leak-web")
     handler.tool_names = frozenset({"transfer_to_assistant", "end_call"})
     handler.provider = ModelProviderEnum.OPENAI  # skip Yandex per-second audio billing branch
+    handler.realtime = OpenAIRealtimeProvider()
     handler._control_task = None
     handler._last_control_caller_msg = None
     handler._routed_this_utterance = False
@@ -68,6 +73,113 @@ async def test_dead_turn_recovers_at_most_once_per_caller_turn():
     handler.provider_ws.send.assert_not_awaited()
 
 
+async def test_idle_reengage_nudges_within_window_web():
+    handler = _make_handler()
+    handler._cp_play_reengagement = AsyncMock()
+
+    await handler._maybe_idle_reengage(elapsed_silence=20, silence_timeout=30)  # >= the check-in at timeout-LEAD (20)
+
+    handler._cp_play_reengagement.assert_awaited_once_with(IDLE_REENGAGE_LINE)
+    assert handler._idle_reengaged is True
+
+
+async def test_idle_reengage_spares_speaking_caller_web():
+    handler = _make_handler()
+    handler.turn.caller_speaking = True
+    handler._cp_play_reengagement = AsyncMock()
+
+    await handler._maybe_idle_reengage(22, 30)
+
+    handler._cp_play_reengagement.assert_not_awaited()
+
+
+async def test_idle_reengage_skipped_when_timeout_too_short_web():
+    handler = _make_handler()
+    handler._cp_play_reengagement = AsyncMock()
+
+    await handler._maybe_idle_reengage(11, 12)  # 12-10=2 < IDLE_REENGAGE_MIN_SILENCE (8)
+
+    handler._cp_play_reengagement.assert_not_awaited()
+
+
+async def test_web_injected_audio_is_marked(monkeypatch):
+    handler = _make_handler()
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())  # skip the echo-tail wait
+
+    await handler._cp_play_pcm(b"\x00\x00" * 240, 24000)
+
+    audio = [
+        c.args[0]
+        for c in handler.send_to_browser.call_args_list
+        if isinstance(c.args[0], dict) and c.args[0].get("type") == "audio"
+    ]
+    # The browser must play injected lines (nudge/goodbye) past a stale barge-in flag → they carry injected=True.
+    assert audio and all(m.get("injected") is True for m in audio)
+
+
+async def test_web_drops_own_nudge_echo_during_playback():
+    handler = _make_handler()
+    handler.state.last_activity_monotonic = 100.0
+    handler.state.messages = []
+    handler._idle_reengaged = True
+    handler._idle_nudge_in_flight = True
+    handler.send_to_browser = AsyncMock()
+
+    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
+    await handler._handle_openai_message(
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "transcript": "вы всё ещё на связи",
+        }
+    )
+
+    assert handler.state.last_activity_monotonic == 100.0  # clock not reset → hangup still progresses
+    assert handler._idle_reengaged is True  # check-in not re-armed by the echo
+    assert handler.state.messages == []  # echo not committed as a caller turn
+    assert handler.turn.caller_speaking is False
+
+
+async def test_web_cp_play_pcm_sends_whole_clip_and_holds_guard(monkeypatch):
+    handler = _make_handler()
+    handler.send_to_browser = AsyncMock()
+    flags: list[tuple[float, bool]] = []
+
+    async def rec_sleep(seconds):
+        flags.append((seconds, handler._idle_nudge_in_flight))
+
+    monkeypatch.setattr("asyncio.sleep", rec_sleep)
+
+    await handler._cp_play_pcm(b"\x00\x00" * 200, 24000)
+
+    handler.send_to_browser.assert_awaited_once()  # whole clip in one send, not metered frames
+    assert len(flags) == 1 and flags[0][1] is True  # guard up across the single playback+tail sleep
+    assert flags[0][0] >= TIMEOUTS.IDLE_ECHO_TAIL  # covers the clip duration plus the echo tail
+    assert handler._idle_nudge_in_flight is False
+
+
+async def test_web_silence_monitor_nudges_then_ends_if_unanswered(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(silence_timeout_seconds=30, teammates=[])
+    handler._cp_play_reengagement = AsyncMock()
+    handler._force_end = AsyncMock()
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    steps = iter([13.0, 21.0, 31.0])  # before the check-in (20), past the check-in, then past the hangup (30)
+
+    async def fake_sleep(_seconds):
+        clock[0] = next(steps, clock[0] + 100)
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+
+    await handler._silence_monitor_loop()
+
+    assert handler._cp_play_reengagement.await_args_list == [
+        call(IDLE_REENGAGE_LINE),
+        call(IDLE_FAREWELL_LINE),
+    ]
+    handler._force_end.assert_awaited_once_with("silence_timeout")
+
+
 async def test_narrated_file_search_only_turn_is_dead_and_recovers():
     handler = _make_handler()
     handler.tool_names = frozenset({"file_search"})
@@ -95,8 +207,11 @@ async def test_real_tool_turn_does_not_reprompt():
 
 async def test_spoken_turn_does_not_reprompt():
     handler = _make_handler()
+    handler.turn.audio_forwarded = True  # a real spoken turn delivered audio to the caller
     await _run_response_done(handler, [{"content": [{"type": "output_audio", "transcript": "Чем помочь?"}]}])
     handler.provider_ws.send.assert_not_awaited()  # the caller heard a reply
+    handler.send_to_browser.assert_any_call({"type": "transcript", "speaker": "assistant", "text": "Чем помочь?"})
+    assert len(handler.state.messages) == 1
 
 
 async def test_narrated_file_search_reprompts_for_real_answer():
@@ -116,6 +231,49 @@ async def test_narrated_file_search_reprompts_for_real_answer():
     sent = orjson.loads(handler.provider_ws.send.await_args.args[0])
     assert sent["type"] == "response.create"
     assert sent["response"]["tool_choice"] == "none"
+
+    # The un-spoken filler must NOT reach the transcript — only recovery's real answer will.
+    assert not any(
+        c.args[0].get("type") == "transcript" and c.args[0].get("speaker") == "assistant"
+        for c in handler.send_to_browser.call_args_list
+    )
+    assert handler.state.messages == []
+
+
+async def test_narrated_filler_committed_when_actually_spoken():
+    handler = _make_handler()
+    handler.tool_names = frozenset({"file_search"})
+    await handler._handle_openai_message(
+        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "r1"}
+    )
+    assert handler.turn.audio_forwarded is True
+    await _run_response_done(
+        handler,
+        [
+            {
+                "content": [
+                    {"type": "output_text", "text": 'Минутку, уточню.\n\n<file_search>{"query":"x"}</file_search>'}
+                ]
+            }
+        ],
+    )
+    handler.send_to_browser.assert_any_call({"type": "transcript", "speaker": "assistant", "text": "Минутку, уточню."})
+    handler.provider_ws.send.assert_awaited_once()  # dead-turn recovery still fires for the real answer
+
+
+async def test_narrated_query_tag_under_invented_name_is_dead_turn():
+    handler = _make_handler()
+    handler.tool_names = frozenset({"file_search"})  # KB attached → the invented-name query tag is a narrated search
+    await _run_response_done(
+        handler,
+        [{"content": [{"type": "output_text", "text": 'минутку <tool_search query="возможности сервиса">'}]}],
+    )
+    handler.provider_ws.send.assert_awaited_once()  # dead-turn recovery re-prompts for a real answer
+    assert handler.state.messages == []
+    assert not any(
+        c.args[0].get("type") == "transcript" and c.args[0].get("speaker") == "assistant"
+        for c in handler.send_to_browser.call_args_list
+    )
 
 
 async def test_greeting_dead_turn_is_exempt():
@@ -382,10 +540,9 @@ async def test_suppressed_audio_does_not_refresh_silence_activity():
 
 async def test_max_duration_ends_session(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], max_duration_seconds=300)
     monkeypatch.setattr("asyncio.sleep", AsyncMock())  # don't actually wait out the cap
 
-    await handler._max_duration_loop()
+    await handler._max_duration_loop(300)
 
     assert handler.state.finalized is True
     assert any(
@@ -480,6 +637,19 @@ async def test_web_transcription_keeps_distinct_utterances():
     assert caller == ["привет я не знаю", "спасибо, всё"]
 
 
+async def test_web_transcription_dedups_exact_duplicate():
+    handler = _make_handler()
+    handler._launch_control_decision = MagicMock()
+    for _ in range(2):
+        await handler._handle_openai_message(
+            {"type": "conversation.item.input_audio_transcription.completed", "transcript": "хочу записаться"}
+        )
+    caller = [m for m in handler.state.messages if m.speaker == SpeakerEnum.CALLER]
+    assert len(caller) == 1 and caller[0].content == "хочу записаться"
+    handler.send_to_browser.assert_awaited_once()  # not echoed to the browser twice
+    handler._launch_control_decision.assert_called_once()  # not re-decided on the duplicate
+
+
 async def test_response_audio_bytes_tracks_current_response():
     handler = _make_handler()
     handler.provider_ws = AsyncMock()
@@ -514,13 +684,35 @@ async def test_end_drains_goodbye_audio_before_call_ended(monkeypatch):
     handler.turn.response_start_monotonic = 99.5
     handler.turn.response_audio_bytes = int(2.0 * 24000 * 2)
 
-    await handler._apply_end()
+    await handler._cp_apply_end()
 
     assert slept and slept[0] >= 1.5  # waited out the remaining playback before ending
     assert any(
         c.args[0] == {"type": "call_ended", "reason": "assistant_request"}
         for c in handler.send_to_browser.call_args_list
     )
+    assert handler.state.finalized is True
+
+
+async def test_end_call_tool_also_drains_goodbye_before_call_ended(monkeypatch):
+    handler = _make_handler()
+    clock = [100.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    slept: list[float] = []
+
+    async def fake_sleep(seconds):
+        assert not any(c.args[0].get("type") == "call_ended" for c in handler.send_to_browser.call_args_list)
+        slept.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+    handler.turn.response_start_monotonic = 99.5
+    handler.turn.response_audio_bytes = int(2.0 * 24000 * 2)
+
+    # _make_handler stubs _handle_tool_call with a mock; call the real method to exercise the END_CALL path.
+    await WebCallHandler._handle_tool_call(handler, {"name": END_CALL.name, "call_id": "c1", "arguments": "{}"})
+
+    assert slept and slept[0] >= 1.5  # drained before ending
     assert handler.state.finalized is True
 
 
@@ -537,7 +729,7 @@ async def test_end_does_not_wait_when_goodbye_already_played(monkeypatch):
     handler.turn.response_start_monotonic = 90.0  # response started 10s ago
     handler.turn.response_audio_bytes = int(1.0 * 24000 * 2)  # only 1s of audio — long since played
 
-    await handler._apply_end()
+    await handler._cp_apply_end()
 
     assert slept == []  # nothing left to play → no drain wait
     assert handler.state.finalized is True

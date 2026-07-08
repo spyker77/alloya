@@ -16,7 +16,12 @@ class CallTimeouts:
     END_CALL_SPEECH_GRACE: float = 3.0  # additional wait after speech stops
     END_CALL_MAX_WAIT: float = 10.0  # cap total wait for end_call grace
     END_CALL_POLL_INTERVAL: float = 0.1  # polling interval during end_call grace
-    SILENCE_CHECK_INTERVAL: float = 5.0  # how often to check for silence timeout
+    SILENCE_CHECK_INTERVAL: float = 2.0  # how often to check for silence
+    IDLE_REENGAGE_LEAD: float = 10.0  # the single check-in lands this long before the silence hangup
+    IDLE_REENGAGE_MIN_SILENCE: float = 8.0  # skip the check-in if the timeout is too short to leave room for it
+    IDLE_ECHO_TAIL: float = 0.6  # keep the self-speech echo guard up this long after an injected nudge/goodbye ends
+    POST_SWAP_ACK_TIMEOUT: float = 1.5  # fire the specialist's first reply anyway if the swap's session.updated is slow
+    RUNNING_COST_BROADCAST_INTERVAL: float = 15.0  # throttle the per-turn live-cost recompute+broadcast
     MASTER_FAILSAFE_BUFFER: int = 30  # extra seconds for emergency kill
     HANGUP_RETRY_DELAY: float = 2.0  # delay between hangup retries
     SESSION_INIT_WAIT: float = 0.2  # wait for session init before sending messages

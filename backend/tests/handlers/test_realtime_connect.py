@@ -9,15 +9,16 @@ from src.config import CONFIG
 from src.handlers.call_helpers import provider as provider_module
 from src.handlers.call_helpers.constants import REALTIME_WS
 from src.handlers.call_helpers.provider import (
-    build_ws_connection_params,
     connect_realtime_ws,
     is_recoverable_provider_error,
+    recoverable_error_should_reprompt,
 )
+from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 
 
 def test_yandex_realtime_url_honors_config_base(monkeypatch):
     monkeypatch.setattr(CONFIG, "YANDEX_REALTIME_BASE_URL", "ws://127.0.0.1:9101")
-    url, headers = build_ws_connection_params(DEFAULT_REALTIME_MODEL)
+    url, headers = get_realtime_provider(DEFAULT_REALTIME_MODEL).connection_params(DEFAULT_REALTIME_MODEL)
     assert url.startswith("ws://127.0.0.1:9101/v1/realtime?model=gpt://")
     assert headers["Authorization"].startswith("Api-Key ")
 
@@ -119,3 +120,18 @@ def test_observed_benign_grammars_are_recoverable(message):
 @pytest.mark.parametrize("error", [{"message": "internal server error"}, {}, {"code": "boom"}])
 def test_unknown_errors_stay_fatal(error):
     assert is_recoverable_provider_error(error) is False
+
+
+@pytest.mark.parametrize(
+    ("message", "recoverable", "reprompt"),
+    [
+        ("INVALID_ARGUMENT: Empty text, internal_id=a06cfe9a", True, True),  # empty model turn → re-prompt
+        ("response.create rejected: WAITING_FOR_TOOL_RESULT", True, False),  # in-flow → recover, DON'T re-prompt
+        ("Model called unexpected tool file_search", True, False),  # unoffered tool → recover, DON'T re-prompt
+        ("internal server error", False, False),  # fatal → neither
+    ],
+)
+def test_only_empty_text_triggers_a_reprompt(message, recoverable, reprompt):
+    err = {"message": message}
+    assert is_recoverable_provider_error(err) is recoverable
+    assert recoverable_error_should_reprompt(err) is reprompt  # grammar lives once in provider.py, not the mixin

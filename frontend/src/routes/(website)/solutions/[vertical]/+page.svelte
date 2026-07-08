@@ -12,7 +12,7 @@
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import IndustryStatBar from '$lib/components/website/IndustryStatBar.svelte';
 	import VerticalLossCalculator from '$lib/components/website/VerticalLossCalculator.svelte';
-	import VoiceOrb from '$lib/components/website/VoiceOrb.svelte';
+	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
 
 	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
