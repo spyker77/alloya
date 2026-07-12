@@ -53,7 +53,6 @@ from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import EventDispatcher, OpenAIEventDispatcher
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
-from src.handlers.chat_playground import ChatPlaygroundHandler
 from src.infrastructure.db import engine, get_db
 from src.infrastructure.payments.factory import create_payment_provider
 from src.infrastructure.payments.tbank_business import TBankBusinessProvider
@@ -691,16 +690,6 @@ def event_dispatcher():
 @pytest.fixture
 def openai_dispatcher():
     return OpenAIEventDispatcher()
-
-
-@pytest.fixture
-def playground_handler(mock_websocket, assistant_config_factory):
-    return ChatPlaygroundHandler(
-        websocket=mock_websocket,
-        assistant_config=assistant_config_factory(),
-        user_id=uuid4(),
-        assistant_id=uuid4(),
-    )
 
 
 @pytest.fixture

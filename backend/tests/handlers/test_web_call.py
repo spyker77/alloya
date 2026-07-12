@@ -10,11 +10,13 @@ from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.models import price_usage
 from src.ai.tool_definitions import END_CALL
-from src.enums.assistant import ModelProviderEnum
+from src.enums.assistant import ModelProviderEnum, VadModeEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers.constants import TIMEOUTS
-from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.constants import MAX_SESSION_RECONNECTS, TIMEOUTS
+from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE, RECONNECT_BRIDGE_LINE
+from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.provider import GREETING_INSTRUCTION_PREFIX
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
@@ -733,3 +735,243 @@ async def test_end_does_not_wait_when_goodbye_already_played(monkeypatch):
 
     assert slept == []  # nothing left to play → no drain wait
     assert handler.state.finalized is True
+
+
+def _empty_text_error() -> dict:
+    return {"message": "INVALID_ARGUMENT: Empty text", "type": "server_error", "code": None}
+
+
+async def test_first_empty_text_reprompts_not_reconnect():
+    handler = _make_handler()
+    handler._maybe_recover_dead_turn = AsyncMock()
+
+    handled = await handler._recover_if_recoverable_error(_empty_text_error())
+
+    assert handled is True  # absorbed, call continues
+    assert handler._empty_text_streak == 1
+    assert handler._reconnect_requested is False
+    handler._maybe_recover_dead_turn.assert_awaited_once()  # a single in-session re-prompt is still tried first
+
+
+async def test_stuck_empty_text_ends_when_leg_cannot_reconnect(monkeypatch):
+    monkeypatch.setattr(WebCallHandler, "_cp_can_reconnect", property(lambda self: False))
+    handler = _make_handler()
+    handler._maybe_recover_dead_turn = AsyncMock()
+
+    await handler._recover_if_recoverable_error(_empty_text_error())  # streak 1 → re-prompt
+    handled = await handler._recover_if_recoverable_error(_empty_text_error())  # streak 2 → escalate
+
+    assert handler._empty_text_streak == 2
+    assert handler._reconnect_requested is False
+    assert handled is False  # → error handler ends the call
+
+
+async def test_stuck_empty_text_requests_reconnect_when_leg_can(monkeypatch):
+    monkeypatch.setattr(type(_make_handler()), "_cp_can_reconnect", property(lambda self: True))
+    handler = _make_handler()
+    handler._maybe_recover_dead_turn = AsyncMock()
+
+    await handler._recover_if_recoverable_error(_empty_text_error())  # streak 1 → re-prompt
+    handled = await handler._recover_if_recoverable_error(_empty_text_error())  # streak 2 → reconnect
+
+    assert handled is True
+    assert handler._reconnect_requested is True
+
+
+async def test_reconnect_capped_then_ends(monkeypatch):
+    monkeypatch.setattr(type(_make_handler()), "_cp_can_reconnect", property(lambda self: True))
+    handler = _make_handler()
+    handler._maybe_recover_dead_turn = AsyncMock()
+    handler._reconnect_count = MAX_SESSION_RECONNECTS  # cap already spent
+
+    await handler._recover_if_recoverable_error(_empty_text_error())
+    handled = await handler._recover_if_recoverable_error(_empty_text_error())
+
+    assert handler._reconnect_requested is False
+    assert handled is False  # cap exhausted → ends instead of another reconnect
+
+
+async def test_produced_turn_resets_empty_text_streak():
+    handler = _make_handler()
+    handler._maybe_recover_dead_turn = AsyncMock()
+    handler._resolve_pending_control = AsyncMock(return_value=None)
+
+    await handler._recover_if_recoverable_error(_empty_text_error())
+    assert handler._empty_text_streak == 1
+
+    await handler._cp_apply_control_tail(is_greeting=False, produced=True)
+    assert handler._empty_text_streak == 0  # the session answered → streak cleared
+
+
+def test_reconnect_summary_preserves_context_and_pending_turn():
+    handler = _make_handler()
+    handler.state.messages = [
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="привет"),
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Чем могу помочь?"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),
+    ]
+
+    summary = handler._build_reconnect_summary()
+    assert "Ассистент: Чем могу помочь?" in summary
+    assert "Клиент: расскажи о сервисе" in summary
+
+    sm = handler.reconnect_system_message("BASE PROMPT")
+    assert sm.startswith("BASE PROMPT")  # base preserved
+    assert "НЕ здоровайся заново" in sm  # resume, don't re-greet
+    assert "Клиент: расскажи о сервисе" in sm  # context carried
+    assert handler._cp_pending_caller_text() == "расскажи о сервисе"  # the unanswered turn to re-drive
+
+
+def test_pending_caller_none_when_assistant_answered_last():
+    handler = _make_handler()
+    handler.state.messages = [
+        MessageInput(speaker=SpeakerEnum.CALLER, content="привет"),
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
+    ]
+    assert handler._cp_pending_caller_text() is None
+
+
+async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(
+        teammates=[],
+        llm_model="speech-realtime-260528",
+        vad_mode=VadModeEnum.MEDIUM,
+    )
+    handler.system_message = "BASE PROMPT"
+    handler.state.messages = [
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),  # unanswered → must be re-driven
+    ]
+    handler.state.waiting_for_initial_greeting = True  # must be cleared (no re-greeting)
+    handler._cp_play_reengagement = AsyncMock()
+    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    old_ws = handler.provider_ws
+    new_ws = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+
+    await handler._cp_reconnect_session()
+
+    handler._cp_play_reengagement.assert_awaited_once_with(RECONNECT_BRIDGE_LINE)  # gap bridged
+    assert handler._reconnect_count == 1 and handler._reconnect_requested is False and handler._empty_text_streak == 0
+    old_ws.close.assert_awaited_once()  # dead socket closed
+    assert handler.provider_ws is new_ws  # fresh socket adopted
+    assert handler.state.waiting_for_initial_greeting is False  # greeting suppressed
+
+    augmented = handler._build_session_update.await_args.args[2]  # config re-sent with summary-augmented prompt
+    assert augmented.startswith("BASE PROMPT")
+    assert "НЕ здоровайся заново" in augmented and "расскажи о сервисе" in augmented
+
+    sent = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
+    types = [s["type"] for s in sent]
+    assert "session.update" in types  # config on the new socket
+    assert "conversation.item.create" in types and "response.create" in types  # pending turn re-driven
+    assert not any(GREETING_INSTRUCTION_PREFIX.strip() in orjson.dumps(s).decode() for s in sent)
+
+
+async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(
+        teammates=[],
+        llm_model="speech-realtime-260528",
+        vad_mode=VadModeEnum.MEDIUM,
+    )
+    handler.system_message = "BASE"
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!")]  # nothing pending
+    handler._cp_play_reengagement = AsyncMock()
+    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    new_ws = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+
+    await handler._cp_reconnect_session()
+
+    types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
+    assert "session.update" in types
+    assert "conversation.item.create" not in types  # no pending caller turn → nothing re-driven
+
+
+async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(
+        teammates=[],
+        llm_model="speech-realtime-260528",
+        vad_mode=VadModeEnum.MEDIUM,
+        voice=YandexVoiceEnum.LERA,
+        amplua=YandexAmpluaEnum.FRIENDLY,
+    )
+    handler.system_message = "BASE PROMPT"
+    handler.state.messages = [
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),  # MUST be re-driven, not the bridge
+    ]
+    handler.state.waiting_for_initial_greeting = True
+    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    handler._cp_play_pcm = AsyncMock()  # swallow audio egress; keep the REAL persist so the bridge line lands
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.synthesize_speech",
+        AsyncMock(return_value=b"\x00\x00"),
+    )
+    new_ws = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+
+    await handler._cp_reconnect_session()
+
+    assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)  # the buggy path was truly exercised
+    driven = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
+    item = next(m for m in driven if m["type"] == "conversation.item.create")
+    assert item["item"]["content"][0]["text"] == "расскажи о сервисе"  # the caller turn, not the bridge line
+    assert any(m["type"] == "response.create" for m in driven)  # and the model was asked to answer it
+
+
+async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m", vad_mode=VadModeEnum.MEDIUM)
+    handler.system_message = "BASE"
+    handler.state.messages = []
+    handler._cp_play_reengagement = AsyncMock()
+    handler._cp_send_reconnect_config = AsyncMock(side_effect=RuntimeError("socket died on config"))
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.connect_realtime_ws",
+        AsyncMock(return_value=AsyncMock()),
+    )
+
+    await handler._cp_reconnect_session()  # must NOT raise
+
+    assert handler.state.finalized is True  # post-reopen failure routed to graceful end
+    assert handler.provider_ws is None  # never published → audio can't flow to a broken session
+
+
+async def test_web_reconnect_drops_stale_control_state(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m", vad_mode=VadModeEnum.MEDIUM)
+    handler.system_message = "BASE"
+    handler.state.messages = []
+    handler._cp_play_reengagement = AsyncMock()
+    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    handler._pending_post_swap_reply = True
+    handler._last_control_caller_msg = "старый вопрос"
+    handler._routed_this_utterance = True
+    cancelled = asyncio.Event()
+
+    async def _stale():
+        try:
+            await asyncio.Event().wait()  # blocks until cancelled → proves the in-flight decision was killed
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    handler._control_task = asyncio.ensure_future(_stale())
+    await asyncio.sleep(0)  # let the stale task start
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.connect_realtime_ws",
+        AsyncMock(return_value=AsyncMock()),
+    )
+
+    await handler._cp_reconnect_session()
+    await asyncio.sleep(0)  # let the cancellation propagate
+
+    assert cancelled.is_set()  # the dead-session control decision was actually cancelled
+    assert handler._control_task is None  # ...and cleared, so it can't resolve on the fresh session
+    assert handler._pending_post_swap_reply is False
+    assert handler._last_control_caller_msg is None and handler._routed_this_utterance is False

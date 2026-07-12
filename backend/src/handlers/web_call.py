@@ -25,7 +25,7 @@ from src.handlers.call_helpers.messages import (
     is_meaningful_transcript,
     supersedes_last_caller,
 )
-from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response
+from src.handlers.call_helpers.provider import connect_realtime_ws, greeting_response_create, send_tool_response
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_output import process_response_output
 from src.handlers.call_helpers.session import (
@@ -93,34 +93,32 @@ class WebCallHandler(ControlPlaneMixin):
 
         try:
             ws_url, ws_headers = self.realtime.connection_params(self.assistant_config.llm_model)
-            async with await connect_realtime_ws(ws_url, ws_headers) as provider_ws:
-                self.provider_ws = provider_ws
+            self.provider_ws = await connect_realtime_ws(ws_url, ws_headers)
 
-                await self.send_to_browser({"type": "session.started", "session_id": self.session_id})
+            await self.send_to_browser({"type": "session.started", "session_id": self.session_id})
+            await self.initialize_session(self.provider_ws)
 
-                await self.initialize_session(provider_ws)
+            async with db_context() as db:
+                max_call_seconds = await resolve_call_budget_seconds(db, self.assistant_config)
 
-                async with db_context() as db:
-                    max_call_seconds = await resolve_call_budget_seconds(db, self.assistant_config)
+            self.silence_monitor_task = asyncio.create_task(self._silence_monitor_loop())
+            self.max_duration_task = asyncio.create_task(self._max_duration_loop(max_call_seconds))
 
-                self.silence_monitor_task = asyncio.create_task(self._silence_monitor_loop())
-                self.max_duration_task = asyncio.create_task(self._max_duration_loop(max_call_seconds))
-
-                tasks = {
-                    asyncio.create_task(self.receive_from_browser(provider_ws)),
-                    asyncio.create_task(self.send_to_browser_from_openai(provider_ws)),
-                }
-                if self.assistant_config.silence_timeout_seconds > 0:
-                    tasks.add(self.silence_monitor_task)
-                if max_call_seconds > 0:
-                    tasks.add(self.max_duration_task)
-                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for task in pending:
-                    task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await task
-                for task in done:
-                    task.result()  # surface any exception to the handler below
+            tasks = {
+                asyncio.create_task(self.receive_from_browser()),
+                asyncio.create_task(self.send_to_browser_from_openai()),
+            }
+            if self.assistant_config.silence_timeout_seconds > 0:
+                tasks.add(self.silence_monitor_task)
+            if max_call_seconds > 0:
+                tasks.add(self.max_duration_task)
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            for task in done:
+                task.result()  # surface any exception to the handler below
 
         except WebSocketDisconnect:
             logger.info(f"Browser disconnected from web call {self.session_id}")
@@ -129,7 +127,11 @@ class WebCallHandler(ControlPlaneMixin):
             await self.send_to_browser({"type": "error", "message": str(e)})
         finally:
             self.state.end_time = utcnow()
+            ws = self.provider_ws
             self.provider_ws = None
+            if ws is not None:
+                with contextlib.suppress(Exception):
+                    await ws.close()
             self._cancel_pending_control()
             self._cancel_post_swap_fallback()
             for task in (self.silence_monitor_task, self.max_duration_task):
@@ -149,7 +151,7 @@ class WebCallHandler(ControlPlaneMixin):
         )
 
         turn_detection_config = None if will_send_greeting else build_vad_config(config.vad_mode)
-        session_update = await self._build_session_update(config, turn_detection_config)
+        session_update = await self._build_session_update(config, turn_detection_config, self.system_message)
         await ws.send(orjson.dumps(session_update).decode())
 
         logger.info(f"Web call {self.session_id} - Session initialized with voice={voice}")
@@ -157,12 +159,12 @@ class WebCallHandler(ControlPlaneMixin):
         if will_send_greeting:
             await self._send_greeting(ws, config.first_message)
 
-    async def _build_session_update(self, config, turn_detection) -> dict:
+    async def _build_session_update(self, config, turn_detection, system_message: str) -> dict:
         tools = await self.dispatcher.build_tools("realtime", include_followup_tools=True)
         self.tool_names = tool_names_from_realtime_tools(tools)
         return self.realtime.build_session_update(
             config=config,
-            system_message=self.system_message,
+            system_message=system_message,
             tools=tools,
             turn_detection=turn_detection,
             audio_format=BROWSER_AUDIO_FORMAT,
@@ -173,14 +175,9 @@ class WebCallHandler(ControlPlaneMixin):
 
         await asyncio.sleep(TIMEOUTS.SESSION_INIT_WAIT)
         self.state.waiting_for_initial_greeting = True
+        await ws.send(orjson.dumps(greeting_response_create(message)).decode())
 
-        response_create = {
-            "type": "response.create",
-            "response": {"instructions": f"Say exactly the following and nothing else:\n\n{message}"},
-        }
-        await ws.send(orjson.dumps(response_create).decode())
-
-    async def receive_from_browser(self, provider_ws) -> None:
+    async def receive_from_browser(self) -> None:
         try:
             async for message in self.websocket.iter_text():
                 if self.state.finalized:
@@ -190,9 +187,10 @@ class WebCallHandler(ControlPlaneMixin):
                 event_type = data.get("type")
 
                 if event_type == "audio":
-                    if provider_ws.state.name == "OPEN":
+                    ws = self.provider_ws  # re-read each frame; None/closing during a reconnect drops that audio
+                    if ws is not None and ws.state.name == "OPEN":
                         audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
-                        await provider_ws.send(orjson.dumps(audio_append).decode())
+                        await ws.send(orjson.dumps(audio_append).decode())
                         if self.realtime.meters_audio_seconds:  # per-second billing
                             self.state.tokens.add_input_audio(len(base64.b64decode(data["audio"])), 24000)
 
@@ -210,18 +208,11 @@ class WebCallHandler(ControlPlaneMixin):
         finally:
             self.state.finalized = True
 
-    async def send_to_browser_from_openai(self, provider_ws) -> None:
-        try:
-            async for raw_message in provider_ws:
-                response = orjson.loads(raw_message)
+    async def send_to_browser_from_openai(self) -> None:
+        await self._cp_pump_provider()
 
-                await self._handle_openai_message(response)
-
-                if self.state.finalized:
-                    break
-
-        except Exception:
-            logger.exception(f"Error in send_to_browser for web call {self.session_id}")
+    async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
+        await self._handle_openai_message(orjson.loads(raw_message))
 
     async def _handle_openai_message(self, response: dict) -> None:
         event_type = response.get("type")
@@ -465,23 +456,17 @@ class WebCallHandler(ControlPlaneMixin):
         logger.info(f"Web call {self.session_id} - *** CONTROL END ***")
         await self._end_browser_call("assistant_request")
 
-    @property
-    def _cp_audio_rate(self) -> int:
-        return 24000  # browser leg is 24 kHz PCM16
+    _cp_audio_rate = 24000  # browser leg is 24 kHz PCM16
 
     async def _cp_persist_assistant_line(self, text: str) -> None:
         self.state.messages.append(MessageBuilder.assistant_message(text))
         await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": text})
 
-    async def _cp_play_pcm(self, pcm: bytes, rate: int) -> None:
-        self._idle_nudge_in_flight = True
-        try:
-            if not self.state.finalized:
-                await self.send_to_browser({"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True})
-            playback_seconds = len(pcm) / (rate * 2)  # PCM16 = 2 bytes/sample
-            await asyncio.sleep(playback_seconds + TIMEOUTS.IDLE_ECHO_TAIL)
-        finally:
-            self._idle_nudge_in_flight = False
+    async def _cp_emit_pcm(self, pcm: bytes, rate: int) -> None:
+        if not self.state.finalized:
+            await self.send_to_browser({"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True})
+        playback_seconds = len(pcm) / (rate * 2)  # PCM16 = 2 bytes/sample
+        await asyncio.sleep(playback_seconds + TIMEOUTS.IDLE_ECHO_TAIL)
 
     async def _end_browser_call(self, reason: str) -> None:
         self.state.ending = True
@@ -518,6 +503,18 @@ class WebCallHandler(ControlPlaneMixin):
         if self.provider_ws:
             await self._enable_turn_detection()
 
+    @property
+    def _cp_can_reconnect(self) -> bool:
+        return True
+
+    async def _cp_send_reconnect_config(self, ws, system_message: str) -> None:
+        vad = build_vad_config(self.assistant_config.vad_mode)
+        session_update = await self._build_session_update(self.assistant_config, vad, system_message)
+        await ws.send(orjson.dumps(session_update).decode())
+
+    async def _cp_on_reopen_failure(self) -> None:
+        await self._force_end("reconnect_failed")  # emit call_ended — don't leave the browser on a silent close
+
     async def _delayed_enable_turn_detection(self) -> None:
         try:
             await asyncio.sleep(TIMEOUTS.VAD_ENABLE_GRACE)
@@ -529,7 +526,11 @@ class WebCallHandler(ControlPlaneMixin):
     async def _enable_turn_detection(self) -> None:
         if self.provider_ws:
             config = self.assistant_config
-            session_update = await self._build_session_update(config, build_vad_config(config.vad_mode))
+            session_update = await self._build_session_update(
+                config,
+                build_vad_config(config.vad_mode),
+                self.system_message,
+            )
             await self.provider_ws.send(orjson.dumps(session_update).decode())
             logger.info(f"Web call {self.session_id} - Enabled turn detection")
 

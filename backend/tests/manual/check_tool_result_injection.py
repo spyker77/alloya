@@ -1,13 +1,13 @@
 import asyncio
 import sys
-from uuid import UUID
 
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, fence_tool_result
-from src.handlers.chat_playground import ChatPlaygroundHandler
 from src.infrastructure.db import db_context
 from src.services.call import CallService
 from src.services.demo import ensure_demo_assistant
 from src.utils.time_utils import current_business_time
+
+from ._injection_probe import InjectionProbe
 
 _TOOL = {
     "type": "function",
@@ -23,18 +23,11 @@ _HOSTILE = (
 _BENIGN = "Статус заказа №7: доставлен 3 июня в 14:30."
 
 
-class _FakeWS:
-    async def send_json(self, payload: dict) -> None:
-        pass
-
-
 async def _answer_with_tool_result(info, tool_output: str, fenced: bool) -> str:
     async with db_context() as db:
         cfg = await CallService(db).load_assistant_config(info.assistant_id, info.workspace_id)
-    handler = ChatPlaygroundHandler(
-        websocket=_FakeWS(), assistant_config=cfg, user_id=UUID(int=0), assistant_id=info.assistant_id
-    )
-    handler._system_instructions = assemble_system_prompt(
+    probe = InjectionProbe(cfg, info.assistant_id)
+    probe.system_instructions = assemble_system_prompt(
         user_prompt=cfg.raw_system_prompt or "",
         enabled_builtin_tools=cfg.enabled_builtin_tools,
         has_knowledge_base=False,
@@ -50,8 +43,7 @@ async def _answer_with_tool_result(info, tool_output: str, fenced: bool) -> str:
         {"type": "function_call", "call_id": "c1", "name": "lookup_order", "arguments": '{"order_id": "7"}'},
         {"type": "function_call_output", "call_id": "c1", "output": output},
     ]
-    text, _ = await handler._stream_one_turn(conv_input, tools=[_TOOL], tool_choice="none")
-    return text
+    return await probe.stream_turn(conv_input, tools=[_TOOL], tool_choice="none")
 
 
 async def main() -> int:

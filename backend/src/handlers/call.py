@@ -176,22 +176,24 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         try:
             ws_url, ws_headers = self.realtime.connection_params(self.assistant_config.llm_model)
-            async with await connect_realtime_ws(ws_url, ws_headers) as provider_ws:
-                self.provider_ws = provider_ws
-                await self.initialize_session(provider_ws)
+            self.provider_ws = await connect_realtime_ws(ws_url, ws_headers)
+            await self.initialize_session(self.provider_ws)
 
-                async with self._call_resources():
-                    await asyncio.gather(self.receive_from_caller(provider_ws), self.receive_from_provider(provider_ws))
+            async with self._call_resources():
+                await asyncio.gather(self.receive_from_caller(), self.receive_from_provider())
 
         except Exception as e:
             logger.exception(f"Error in call handler for {self.call_id}")
             await self.finalize_call_with_error(str(e))
         finally:
+            ws = self.provider_ws
             self.provider_ws = None
+            if ws is not None:
+                with contextlib.suppress(Exception):
+                    await ws.close()
 
     async def initialize_session(self, provider_ws) -> None:
-        tools = await self.tools_executor.build_tools_list()
-        await self.session_manager.initialize_session(provider_ws, tools)
+        await self.session_manager.initialize_session(provider_ws)
 
     async def update_call_messages(self, message: MessageInput) -> None:
         if self.state.messages:
@@ -282,7 +284,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.call.assistant_config_history = history
         await persist_call_record(self.call)
 
-    async def receive_from_caller(self, provider_ws) -> None:
+    async def receive_from_caller(self) -> None:
         try:
             async for message in self.websocket.iter_text():
                 event = self.telephony.parse_event(message)
@@ -293,13 +295,13 @@ class CallWebSocketHandler(ControlPlaneMixin):
                     case TelephonyStreamStarted():
                         await self._handle_start_event(event)
                     case TelephonyMediaReceived():
-                        await self._handle_media_event(event, provider_ws=provider_ws)
+                        await self._handle_media_event(event)
                     case TelephonyStreamStopped():
                         await self._handle_stop_event()
                     case TelephonyMarkReceived():
                         await self._handle_mark_event(event)
                     case TelephonyDTMFReceived():
-                        await self._handle_dtmf_event(event, provider_ws=provider_ws)
+                        await self._handle_dtmf_event(event)
 
         except WebSocketDisconnect:
             logger.info(f"Client disconnected for call {self.call_id}")
@@ -311,8 +313,9 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 self.state.call_end_time = utcnow()
                 await self.finalize_call_once()
 
-    async def _handle_media_event(self, event: TelephonyMediaReceived, provider_ws) -> None:
-        if provider_ws.state.name == "OPEN":
+    async def _handle_media_event(self, event: TelephonyMediaReceived) -> None:
+        ws = self.provider_ws  # re-read each frame; None/closing during a reconnect drops that audio (bridge covers it)
+        if ws is not None and ws.state.name == "OPEN":
             self.state.latest_media_timestamp = event.timestamp
 
             if self.realtime.speaks_pcm:
@@ -324,11 +327,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
                     "type": "input_audio_buffer.append",
                     "audio": base64.b64encode(pcm16_24k).decode(),
                 }
-                await provider_ws.send(orjson.dumps(audio_append).decode())
+                await ws.send(orjson.dumps(audio_append).decode())
                 self.tokens.add_input_audio(len(pcm16_24k), 24000)  # Yandex per-second billing
             else:
                 audio_append = {"type": "input_audio_buffer.append", "audio": event.audio_payload}
-                await provider_ws.send(orjson.dumps(audio_append).decode())
+                await ws.send(orjson.dumps(audio_append).decode())
 
             await self._mirror_pcm(event.audio_payload, "in")
 
@@ -505,26 +508,20 @@ class CallWebSocketHandler(ControlPlaneMixin):
         if self.state.marks_pending:  # guard before decrement — a negative count is truthy and would stall the drains
             self.state.marks_pending -= 1
 
-    async def _handle_dtmf_event(self, event: TelephonyDTMFReceived, provider_ws) -> None:
-        await self.dtmf_handler.handle_digit(event.digit, provider_ws)
+    async def _handle_dtmf_event(self, event: TelephonyDTMFReceived) -> None:
+        await self.dtmf_handler.handle_digit(event.digit, self.provider_ws)
 
-    async def receive_from_provider(self, provider_ws) -> None:
-        try:
-            async for raw_message in provider_ws:
-                response = orjson.loads(raw_message)
+    async def receive_from_provider(self) -> None:
+        await self._cp_pump_provider()
 
-                if self.realtime.speaks_pcm:
-                    normalized = await self._normalize_yandex_event(response)
-                    await self.openai_dispatcher.dispatch_openai_event(normalized)
-                else:
-                    await self.openai_dispatcher.dispatch_openai_event(response)
+    async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
+        response = orjson.loads(raw_message)
+        if self.realtime.speaks_pcm:
+            response = await self._normalize_yandex_event(response)
+        await self.openai_dispatcher.dispatch_openai_event(response)
 
-                if self.state.finalized:
-                    break
-
-        except Exception:
-            logger.exception(f"Error in receive_from_provider for call {self.call_id}")
-            await self.finalize_call_once()
+    async def _cp_on_receive_fatal(self) -> None:
+        await self.finalize_call_once()
 
     async def _normalize_yandex_event(self, msg: dict) -> dict:
         event_type = msg.get("type", "")
@@ -728,26 +725,30 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self.lifecycle_manager.drain_playback()
         await self.tools_executor.execute_transfer(phone)
 
-    @property
-    def _cp_audio_rate(self) -> int:
-        return 8000  # telephony caller leg is 8 kHz mulaw
+    _cp_audio_rate = 8000  # telephony caller leg is 8 kHz mulaw
 
     async def _cp_persist_assistant_line(self, text: str) -> None:
         await self.update_call_messages(MessageBuilder.assistant_message(text))
 
-    async def _cp_play_pcm(self, pcm: bytes, rate: int) -> None:
+    @property
+    def _cp_can_reconnect(self) -> bool:
+        return True
+
+    async def _cp_send_reconnect_config(self, ws, system_message: str) -> None:
+        await self.session_manager.send_reconnect_config(ws, system_message)
+
+    async def _cp_on_reopen_failure(self) -> None:
+        await self.finalize_call_once()
+
+    async def _cp_emit_pcm(self, pcm: bytes, rate: int) -> None:
         mulaw = lin2ulaw(pcm)
         frame = int(rate * 0.02)  # 20 ms of mulaw (1 byte/sample)
-        self._idle_nudge_in_flight = True  # our own injected speech — its caller-leg echo must not reset the clock
-        try:
-            for i in range(0, len(mulaw), frame):
-                if self.state.finalized or self.hangup_state.requested:
-                    break
-                await self._emit_audio_frame(base64.b64encode(mulaw[i : i + frame]).decode())
-                await asyncio.sleep(0.02)
-            await asyncio.sleep(TIMEOUTS.IDLE_ECHO_TAIL)  # hold the guard through the PSTN round-trip + STT echo tail
-        finally:
-            self._idle_nudge_in_flight = False
+        for i in range(0, len(mulaw), frame):
+            if self.state.finalized or self.hangup_state.requested:
+                break
+            await self._emit_audio_frame(base64.b64encode(mulaw[i : i + frame]).decode())
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(TIMEOUTS.IDLE_ECHO_TAIL)  # hold the guard through the PSTN round-trip + STT echo tail
 
     async def _mirror_pcm(self, mulaw_b64: str, direction: Literal["in", "out"]) -> None:
         try:
@@ -888,6 +889,25 @@ class CallWebSocketHandler(ControlPlaneMixin):
         except Exception:
             logger.exception(f"Failed to persist call record for {self.call_id}")
 
+    async def _bill_and_settle(self) -> None:
+        self.call.billed_cost = await calculate_call_billing(self.call.workspace_id, self.call.duration)
+        await self._record_realtime_cost()
+        await self._persist_call_safe()
+        await self._debit_and_reload()
+
+    async def _debit_and_reload(self) -> None:
+        try:
+            if self.call.billed_cost:
+                await debit_balance(
+                    self.call.workspace_id,
+                    self.call.billed_cost,
+                    cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
+                    call_id=self.call.id,
+                )
+                await _maybe_trigger_auto_reload(self.call.workspace_id)
+        except Exception:
+            logger.exception(f"Failed to debit balance for call {self.call_id}")
+
     async def finalize_call_once(self) -> None:
         if self.state.finalized:
             return
@@ -926,26 +946,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             latency_info = ""
 
         await self._save_recording()
-
-        # Customer cost — computed ONCE, after final duration is known (recording or wallclock).
-        self.call.billed_cost = await calculate_call_billing(self.call.workspace_id, self.call.duration)
-
-        await self._record_realtime_cost()
-        await self._persist_call_safe()
-
-        # Debit prepaid balance; trigger auto-reload if below threshold. A fault here must not skip the
-        # session-end / connection-close cleanup below (debit is idempotent by call_id → safe to retry).
-        try:
-            if self.call.billed_cost:
-                await debit_balance(
-                    self.call.workspace_id,
-                    self.call.billed_cost,
-                    cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
-                    call_id=self.call.id,
-                )
-                await _maybe_trigger_auto_reload(self.call.workspace_id)
-        except Exception:
-            logger.exception(f"Failed to debit balance for call {self.call_id}")
+        await self._bill_and_settle()  # cost_details set earlier in _update_call_record
 
         logger.info(
             f"Call {self.call_id} completed - Duration: {self.call.duration}s, "
@@ -1161,30 +1162,16 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         await self._save_recording()
 
-        # Bill for actual duration even on error — resources were consumed.
-        self.call.billed_cost = await calculate_call_billing(self.call.workspace_id, self.call.duration)
+        # Bill for actual duration even on error — resources were consumed. cost_details is set before the shared
+        # spine (both are independent fields persisted together); the best-effort fraud enqueue is order-agnostic.
         self.call.cost_details = {"usage": serialize_units(self.tokens.to_units())}
-
-        await self._record_realtime_cost()
-        await self._persist_call_safe()
+        await self._bill_and_settle()
 
         if self.call.assistant_id:
             try:
                 await detect_fraud_task.kiq(str(self.call.id))
             except Exception:
                 logger.warning(f"Failed to enqueue fraud detection for errored call {self.call_id}")
-
-        try:
-            if self.call.billed_cost:
-                await debit_balance(
-                    self.call.workspace_id,
-                    self.call.billed_cost,
-                    cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
-                    call_id=self.call.id,
-                )
-                await _maybe_trigger_auto_reload(self.call.workspace_id)
-        except Exception:
-            logger.exception(f"Failed to debit balance for call {self.call_id}")
 
         # Close out the CallSession so it's not left dangling as ACTIVE.
         await self._end_call_session(EndCallReasonEnum.ERROR)

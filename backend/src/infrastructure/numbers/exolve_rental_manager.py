@@ -163,7 +163,7 @@ class ExolveRentalManager:
         except Exception:
             logger.warning(
                 f"Exolve DID {number_code} bought but forwarding setup failed — owned at Exolve, unrouted; "
-                f"the monthly numbering report (tests/manual/check_exolve_numbering.py) will surface it"
+                f"the Exolve dashboard's owned-numbers list will surface it"
             )
             raise
 

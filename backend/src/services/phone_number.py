@@ -785,7 +785,7 @@ class PhoneNumberService:
         await self._compensate_provisional_attach(phone_id, workspace_id, refund_minor, cost_source)
         logger.warning(
             f"Reservation {phone_id} was reconciled away before finalize; {attached.e164_number} stays owned "
-            f"at Exolve unreferenced — the monthly numbering report (check_exolve_numbering.py) will surface it"
+            f"at Exolve unreferenced — the Exolve dashboard's owned-numbers list will surface it"
         )
         raise RuntimeError(f"Phone reservation {phone_id} was reconciled away before finalize")
 

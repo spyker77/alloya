@@ -3,6 +3,9 @@ from dataclasses import dataclass
 from src.enums.assistant import VadModeEnum
 
 MAX_TRANSFERS_PER_CALL = 3
+MAX_SESSION_RECONNECTS = 1  # cap mid-call realtime reconnects; past this, end the call gracefully
+RECONNECT_SUMMARY_TURNS = 6  # recent caller/assistant turns folded into the resume prompt so the model doesn't restart
+EMPTY_TEXT_RECONNECT_THRESHOLD = 2
 
 
 @dataclass(frozen=True)

@@ -13,13 +13,13 @@ from sqlalchemy.orm import undefer
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.models import Unit, price_usage
-from src.enums.assistant import ModelProviderEnum
+from src.enums.assistant import ModelProviderEnum, VadModeEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import CallStatusEnum, EndCallReasonEnum, SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import TIMEOUTS
-from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE, RECONNECT_BRIDGE_LINE
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
@@ -1379,7 +1379,8 @@ async def test_receive_from_provider_finalizes_on_stream_error():
             raise RuntimeError("provider stream died")
             yield  # unreachable; makes this an async generator
 
-    await handler.receive_from_provider(_BoomTape())
+    handler.provider_ws = _BoomTape()
+    await handler.receive_from_provider()
 
     handler.finalize_call_once.assert_awaited_once()  # a mid-stream crash must finalize the call
 
@@ -1722,3 +1723,139 @@ async def test_finalize_persist_fault_does_not_skip_recording_or_cleanup(monkeyp
     handler._save_recording.assert_awaited_once()  # recording NOT skipped by the persist fault
     handler._end_call_session.assert_awaited_once()  # session cleanup NOT skipped
     handler._close_connections.assert_awaited_once()
+
+
+async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
+    handler = object.__new__(CallWebSocketHandler)
+    handler.turn = TurnEngine()
+    handler.call_id = "test-recon"
+    handler.state = CallState()
+    handler.state.messages = [
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),  # unanswered → must be re-driven
+    ]
+    handler.state.waiting_for_initial_greeting = True  # must be cleared
+    handler.hangup_state = HangupState()
+    handler.system_message = "BASE PROMPT"
+    handler.assistant_config = SimpleNamespace(
+        teammates=[],
+        llm_model="speech-realtime-260528",
+        vad_mode=VadModeEnum.MEDIUM,
+    )
+    handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
+    handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock())
+    handler._cp_play_reengagement = AsyncMock()
+    handler.finalize_call_once = AsyncMock()
+    old_ws = AsyncMock()
+    handler.provider_ws = old_ws
+    new_ws = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+
+    await handler._cp_reconnect_session()
+
+    handler._cp_play_reengagement.assert_awaited_once_with(RECONNECT_BRIDGE_LINE)  # bridged on the carrier leg
+    assert handler._reconnect_count == 1 and handler._reconnect_requested is False and handler._empty_text_streak == 0
+    old_ws.close.assert_awaited_once()
+    assert handler.provider_ws is new_ws
+    assert handler.state.waiting_for_initial_greeting is False  # no re-greeting
+    handler.finalize_call_once.assert_not_awaited()  # reconnect succeeded, call not ended
+
+    handler.session_manager.send_reconnect_config.assert_awaited_once()
+    augmented = handler.session_manager.send_reconnect_config.await_args.args[1]
+    assert augmented.startswith("BASE PROMPT")
+    assert "НЕ здоровайся заново" in augmented and "расскажи о сервисе" in augmented  # summary carried
+
+    types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
+    assert "conversation.item.create" in types and "response.create" in types  # pending turn re-driven
+
+
+async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
+    handler = object.__new__(CallWebSocketHandler)
+    handler.turn = TurnEngine()
+    handler.call_id = "test-recon-fail"
+    handler.state = CallState()
+    handler.state.messages = []
+    handler.hangup_state = HangupState()
+    handler.system_message = "BASE"
+    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m", vad_mode=VadModeEnum.MEDIUM)
+    handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
+    handler._cp_play_reengagement = AsyncMock()
+    handler.finalize_call_once = AsyncMock()
+    handler.provider_ws = AsyncMock()
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(side_effect=RuntimeError("no session"))
+    )
+
+    await handler._cp_reconnect_session()
+
+    handler.finalize_call_once.assert_awaited_once()  # reopen failed → end gracefully, not hang
+
+
+async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_line(monkeypatch):
+    handler = object.__new__(CallWebSocketHandler)
+    handler.turn = TurnEngine()
+    handler.call_id = "recon-p0"
+    handler.state = CallState()
+    handler.state.messages = [
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),
+    ]
+    handler.state.waiting_for_initial_greeting = True
+    handler.hangup_state = HangupState()
+    handler.system_message = "BASE PROMPT"
+    handler.assistant_config = SimpleNamespace(
+        teammates=[],
+        llm_model="m",
+        vad_mode=VadModeEnum.MEDIUM,
+        voice=YandexVoiceEnum.LERA,
+        amplua=YandexAmpluaEnum.FRIENDLY,
+    )
+    handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
+    handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock())
+    handler.finalize_call_once = AsyncMock()
+    handler._cp_play_pcm = AsyncMock()  # swallow audio egress
+
+    async def _persist(text):  # faithfully lands the bridge line in state.messages, no DB
+        handler.state.messages.append(MessageInput(speaker=SpeakerEnum.ASSISTANT, content=text))
+
+    handler._cp_persist_assistant_line = _persist
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.synthesize_speech",
+        AsyncMock(return_value=b"\x00\x00"),
+    )
+    new_ws = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+    handler.provider_ws = AsyncMock()
+
+    await handler._cp_reconnect_session()
+
+    assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)  # bridge really persisted
+    driven = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
+    item = next(m for m in driven if m["type"] == "conversation.item.create")
+    assert item["item"]["content"][0]["text"] == "расскажи о сервисе"  # real caller turn re-driven, not the bridge
+    assert any(m["type"] == "response.create" for m in driven)
+
+
+async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
+    handler = object.__new__(CallWebSocketHandler)
+    handler.turn = TurnEngine()
+    handler.call_id = "recon-cfgfail"
+    handler.state = CallState()
+    handler.state.messages = []
+    handler.hangup_state = HangupState()
+    handler.system_message = "BASE"
+    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m", vad_mode=VadModeEnum.MEDIUM)
+    handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
+    handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock(side_effect=RuntimeError("socket died")))
+    handler._cp_play_reengagement = AsyncMock()
+    handler.finalize_call_once = AsyncMock()
+    handler.provider_ws = AsyncMock()
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.connect_realtime_ws",
+        AsyncMock(return_value=AsyncMock()),
+    )
+
+    await handler._cp_reconnect_session()  # must NOT raise
+
+    handler.finalize_call_once.assert_awaited_once()  # post-reopen config failure → graceful end
+    assert handler.provider_ws is None  # never published

@@ -246,9 +246,9 @@ first. A taskiq task (`release_workspace_phones_task`) then frees the
 customer's numbers with retry-on-error + exponential backoff: rented DIDs go
 back to the reuse pool and forwarding receivers become RELEASED tombstones —
 pure DB status flips, no carrier API calls. Numbers are never deleted at the
-carrier; the platform absorbs the small rolling fee and the manual monthly
-report (`backend/tests/manual/check_exolve_numbering.py`) reconciles truly
-stale inventory. Each step is idempotent, so retries are safe. No periodic
+carrier; the platform absorbs the small rolling fee and truly stale
+inventory is reconciled manually via the Exolve dashboard. Each step is
+idempotent, so retries are safe. No periodic
 reconciliation cron is needed for the happy path — the queue with at-least-
 once semantics is the durability layer.
 

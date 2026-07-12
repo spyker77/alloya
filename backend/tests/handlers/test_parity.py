@@ -3,16 +3,20 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import orjson
 import pytest
 
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
-from src.enums.assistant import VadModeEnum
+from src.enums.assistant import VadModeEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.control_plane import GOODBYE_LINE, IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.provider import GREETING_INSTRUCTION_PREFIX
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.session import CallSessionManager
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
@@ -140,6 +144,23 @@ class ParityLeg:
         else:
             self.h.hangup_state.requested = True
 
+    def reconnect_sent(self) -> list[dict]:  # everything the fresh socket received during the reconnect
+        return [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.await_args_list]
+
+
+def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
+    h = leg.h
+    h.assistant_config.llm_model = "m"
+    h.assistant_config.vad_mode = VadModeEnum.MEDIUM
+    h.realtime.connection_params = lambda _m: ("ws://fake", {})
+    h._cp_play_reengagement = AsyncMock()  # bridge covered by dedicated tests; here we verify config-on-wire
+    if leg.name == "web":
+        h.dispatcher = SimpleNamespace(build_tools=AsyncMock(return_value=[]))
+    else:
+        h.tools_executor = SimpleNamespace(build_tools_list=AsyncMock(return_value=[]))
+        h.session_manager = CallSessionManager(h)
+    return leg
+
 
 def _web_leg() -> ParityLeg:
     h = object.__new__(WebCallHandler)
@@ -158,8 +179,8 @@ def _web_leg() -> ParityLeg:
         workspace_id=None,
         name="Parity",
         description=None,
-        voice="marina",
-        amplua="neutral",
+        voice=YandexVoiceEnum.MARINA,
+        amplua=YandexAmpluaEnum.NEUTRAL,
     )
     h.provider_ws = AsyncMock()
     h.send_to_browser = AsyncMock()
@@ -186,8 +207,8 @@ def _telephony_leg() -> ParityLeg:
         teammates=[],
         name="Parity",
         description=None,
-        voice="marina",
-        amplua="neutral",
+        voice=YandexVoiceEnum.MARINA,
+        amplua=YandexAmpluaEnum.NEUTRAL,
         vad_mode=VadModeEnum.MEDIUM,
     )
     h._control_task = None
@@ -364,3 +385,29 @@ async def test_parity_control_acted_suppresses_dead_turn_recovery(make_leg):
 
     leg.h._apply_control_decision.assert_awaited_once()  # the ROUTE was applied
     assert leg.recovery_fired() is False  # ...and control_acted suppressed the re-prompt (no dead-air double-drive)
+
+
+# 9. a mid-call reconnect resumes WITHOUT re-greeting, config really on the fresh socket — identical on both legs
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monkeypatch):
+    leg = _wire_reconnect(make_leg())
+    leg.h.system_message = "BASE PROMPT"
+    leg.h.state.waiting_for_initial_greeting = True
+    leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе")]
+    fresh = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=fresh))
+
+    await leg.h._cp_reconnect_session()
+
+    assert leg.h.provider_ws is fresh and leg.h._reconnect_count == 1
+    assert leg.h.state.waiting_for_initial_greeting is False  # no re-greeting on resume
+    sent = leg.reconnect_sent()
+    types = [m["type"] for m in sent]
+    assert "session.update" in types  # config REALLY reached the fresh socket (real build path, not a mocked delegate)
+    cfg = next(m for m in sent if m["type"] == "session.update")["session"]
+    assert cfg["instructions"].startswith("BASE PROMPT") and "НЕ здоровайся заново" in cfg["instructions"]
+    assert cfg["audio"]["input"]["turn_detection"] is not None  # VAD on immediately
+    assert "conversation.item.create" in types and "response.create" in types  # pending caller turn re-driven
+    driven = next(m for m in sent if m["type"] == "conversation.item.create")
+    assert driven["item"]["content"][0]["text"] == "расскажи о сервисе"  # the real caller turn, uniform on both legs
+    assert not any(GREETING_INSTRUCTION_PREFIX.strip() in orjson.dumps(m).decode() for m in sent)

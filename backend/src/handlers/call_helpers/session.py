@@ -7,6 +7,7 @@ import orjson
 from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL
 from src.enums.assistant import FirstMessageModeEnum
 from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
+from src.handlers.call_helpers.provider import greeting_response_create
 from src.utils.text_utils import substitute_variables
 
 logger = logging.getLogger(__name__)
@@ -90,20 +91,23 @@ class CallSessionManager:
             return f"{consent} {greeting}"
         return consent or greeting
 
-    async def initialize_session(self, ws, tools: list) -> None:
-        config = self.handler.assistant_config
-        initial_message = self._build_initial_message(config)
-        # Disable VAD while the assistant speaks first (consent and/or greeting).
-        turn_detection = None if initial_message else build_vad_config(config.vad_mode)
+    async def push_session_update(self, ws, turn_detection: dict | None, system_message: str) -> None:
+        tools = await self.handler.tools_executor.build_tools_list()
         session_update = self.handler.realtime.build_session_update(
-            config=config,
-            system_message=self.handler.system_message,
+            config=self.handler.assistant_config,
+            system_message=system_message,
             tools=tools,
             turn_detection=turn_detection,
             audio_format=TELEPHONY_AUDIO_FORMAT,
         )
         await ws.send(orjson.dumps(session_update).decode())
 
+    async def initialize_session(self, ws) -> None:
+        config = self.handler.assistant_config
+        initial_message = self._build_initial_message(config)
+        # Disable VAD while the assistant speaks first (consent and/or greeting).
+        turn_detection = None if initial_message else build_vad_config(config.vad_mode)
+        await self.push_session_update(ws, turn_detection, self.handler.system_message)
         if initial_message:
             await self._send_initial_message(ws, initial_message)
 
@@ -112,12 +116,7 @@ class CallSessionManager:
 
         await asyncio.sleep(TIMEOUTS.SESSION_INIT_WAIT)
         self.handler.state.waiting_for_initial_greeting = True
-
-        response_create = {
-            "type": "response.create",
-            "response": {"instructions": f"Say exactly the following and nothing else:\n\n{message}"},
-        }
-        await ws.send(orjson.dumps(response_create).decode())
+        await ws.send(orjson.dumps(greeting_response_create(message)).decode())
 
     async def wait_for_greeting_playback_then_enable_vad(self) -> None:
         try:
@@ -139,13 +138,9 @@ class CallSessionManager:
 
     async def enable_turn_detection(self, ws) -> None:
         logger.info(f"Enabling turn detection for call {self.handler.call_id}")
-        config = self.handler.assistant_config
-        tools = await self.handler.tools_executor.build_tools_list()
-        session_update = self.handler.realtime.build_session_update(
-            config=config,
-            system_message=self.handler.system_message,
-            tools=tools,
-            turn_detection=build_vad_config(config.vad_mode),
-            audio_format=TELEPHONY_AUDIO_FORMAT,
-        )
-        await ws.send(orjson.dumps(session_update).decode())
+        vad = build_vad_config(self.handler.assistant_config.vad_mode)
+        await self.push_session_update(ws, vad, self.handler.system_message)
+
+    async def send_reconnect_config(self, ws, system_message: str) -> None:
+        vad = build_vad_config(self.handler.assistant_config.vad_mode)
+        await self.push_session_update(ws, vad, system_message)

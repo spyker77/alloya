@@ -7,8 +7,11 @@ import orjson
 import pytest
 import websockets
 
+from src.enums.assistant import VadModeEnum
+from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.turn_engine import TurnEngine
@@ -89,7 +92,7 @@ async def test_web_replay_forwards_bargein_resumes_and_closes():
     )
     h.provider_ws = tape
 
-    await h.send_to_browser_from_openai(tape)
+    await h.send_to_browser_from_openai()
 
     audio = [c.args[0]["audio"] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
     assert len(audio) == 3, f"expected 2×A + 1×B forwarded (tail + post-finalize dropped), got {len(audio)}"
@@ -114,7 +117,7 @@ async def test_web_replay_resumes_after_dropped_speech_stopped():
     )
     h.provider_ws = tape
 
-    await h.send_to_browser_from_openai(tape)
+    await h.send_to_browser_from_openai()
 
     audio = [c.args[0]["audio"] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
     assert len(audio) == 2, f"A + recovered B (A-tail dropped); got {len(audio)} — latch not cleared on the new item"
@@ -134,7 +137,7 @@ async def test_web_replay_real_captured_yandex_session():
     tape = _Tape(events)
     h.provider_ws = tape
 
-    await h.send_to_browser_from_openai(tape)
+    await h.send_to_browser_from_openai()
 
     sent = [c.args[0] for c in h.send_to_browser.call_args_list]
     assert any(m.get("type") == "audio" for m in sent), "must forward real Yandex audio deltas"
@@ -187,7 +190,7 @@ async def test_telephony_replay_normalizes_forwards_and_discards_bargein_tail():
     )
     h.provider_ws = tape
 
-    await h.receive_from_provider(tape)
+    await h.receive_from_provider()
 
     assert h.telephony.send_audio.await_count == 2, "A + resumed B forwarded; the barge-in tail dropped"
     assert tape.truncates() and tape.truncates()[0]["item_id"] == "A"
@@ -206,7 +209,7 @@ async def test_telephony_survives_provider_drop_mid_stream():
     tape = _Tape([_audio("A", _PCM24)], drop_at_end=True)
     h.provider_ws = tape
 
-    await h.receive_from_provider(tape)  # must NOT raise
+    await h.receive_from_provider()  # must NOT raise
 
     assert h.telephony.send_audio.await_count == 1  # pre-drop audio still reached the carrier
     h.finalize_call_once.assert_awaited_once()  # dropped socket → one clean finalize, no crash
@@ -219,7 +222,7 @@ async def test_telephony_recoverable_error_keeps_call_alive():
     tape = _Tape([_audio("A", _PCM24), _ERR_EMPTY_TEXT, _audio("B", _PCM24)])
     h.provider_ws = tape
 
-    await h.receive_from_provider(tape)
+    await h.receive_from_provider()
 
     assert h.telephony.send_audio.await_count == 2, "A before + B after the benign error → call kept streaming"
     h.request_hangup.assert_not_called()
@@ -233,7 +236,7 @@ async def test_telephony_fatal_error_ends_call():
     tape = _Tape([_audio("A", _PCM24), _ERR_FATAL])
     h.provider_ws = tape
 
-    await h.receive_from_provider(tape)
+    await h.receive_from_provider()
 
     assert h.hangup_state.provider_error is True
     h.request_hangup.assert_awaited_once()
@@ -244,7 +247,7 @@ async def test_web_survives_provider_drop_mid_stream():
     tape = _Tape([_audio("A", _WEB_CHUNK)], drop_at_end=True)
     h.provider_ws = tape
 
-    await h.send_to_browser_from_openai(tape)  # must NOT raise
+    await h.send_to_browser_from_openai()  # must NOT raise
 
     audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
     assert len(audio) == 1  # pre-drop audio forwarded
@@ -257,7 +260,7 @@ async def test_web_recoverable_error_keeps_call_alive():
     tape = _Tape([_audio("A", _WEB_CHUNK), _ERR_EMPTY_TEXT, _audio("B", _WEB_CHUNK)])
     h.provider_ws = tape
 
-    await h.send_to_browser_from_openai(tape)
+    await h.send_to_browser_from_openai()
 
     assert h.state.finalized is False
     audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
@@ -270,7 +273,62 @@ async def test_web_fatal_error_finalizes():
     tape = _Tape([_audio("A", _WEB_CHUNK), _ERR_FATAL])
     h.provider_ws = tape
 
-    await h.send_to_browser_from_openai(tape)
+    await h.send_to_browser_from_openai()
 
     assert h.state.finalized is True
     assert any(c.args[0].get("type") == "error" for c in h.send_to_browser.call_args_list)
+
+
+async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
+    h = _telephony_handler()
+    h._cp_play_reengagement = AsyncMock()  # bridge audio covered by dedicated tests; focus is the outer-while resume
+    h.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock())
+    h.assistant_config = SimpleNamespace(
+        teammates=[],
+        name="Replay",
+        description=None,
+        vad_mode=VadModeEnum.MEDIUM,
+        llm_model="m",
+    )
+    h.realtime.connection_params = lambda _m: ("ws://fake", {})
+    h.system_message = "BASE"
+    h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе")]
+
+    fresh = _Tape([_audio("B", _PCM24)])  # the reconnected session streams a real answer
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=fresh))
+    h.provider_ws = _Tape([_ERR_EMPTY_TEXT, _ERR_EMPTY_TEXT])  # streak reaches 2 → reconnect requested
+
+    await h.receive_from_provider()
+
+    assert h.provider_ws is fresh  # the loop rebound to the reconnected socket and resumed on it
+    assert h._reconnect_count == 1
+    assert h.telephony.send_audio.await_count == 1  # audio from the FRESH session was forwarded
+    h.finalize_call_once.assert_not_called()  # clean resume, no error finalize
+
+
+async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
+    h = _web_handler()
+    h._cp_play_reengagement = AsyncMock()
+    h._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    h.assistant_config = SimpleNamespace(
+        teammates=[],
+        workspace_id=None,
+        name="Replay",
+        description=None,
+        vad_mode=VadModeEnum.MEDIUM,
+        llm_model="m",
+    )
+    h.realtime.connection_params = lambda _m: ("ws://fake", {})
+    h.system_message = "BASE"
+    h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе")]
+
+    fresh = _Tape([_audio("B", _WEB_CHUNK)])
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=fresh))
+    h.provider_ws = _Tape([_ERR_EMPTY_TEXT, _ERR_EMPTY_TEXT])
+
+    await h.send_to_browser_from_openai()
+
+    assert h.provider_ws is fresh and h._reconnect_count == 1
+    audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
+    assert len(audio) == 1  # audio from the reconnected session forwarded (resumed)
+    assert h.state.finalized is False  # clean resume, not ended
