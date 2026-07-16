@@ -19,16 +19,13 @@ class TurnLatency:
     turn_index: int
     speech_stopped_at: float  # monotonic: server VAD detected end-of-turn (fires silence_duration after the last word)
     first_audio_at: float  # monotonic: first audio_delta received & sent to the caller
-    vad_ms: float  # caller's last word → endpoint detected = the configured VAD silence window
-    inference_ms: float  # speech_stopped → first audio_delta (model + TTS)
-    pipeline_ms: float  # full caller-perceived latency = vad + inference
+    inference_ms: float  # speech_stopped → first audio_delta (model + TTS) — the ONLY measured turn latency
 
 
 @dataclass
 class TurnLatencyTracker:
     turns: list[TurnLatency] = field(default_factory=list)
     tool_timings: dict[int, dict] = field(default_factory=dict)  # keyed by turn index
-    vad_window_ms: float = 0.0  # configured VAD silence_duration; set by the handler from the active VAD preset
     _pending_speech_stop: float | None = None  # monotonic ts of last speech_stopped
 
     def mark_speech_stopped(self, mono_now: float) -> None:
@@ -45,9 +42,7 @@ class TurnLatencyTracker:
             turn_index=len(self.turns),
             speech_stopped_at=speech_stop,
             first_audio_at=mono_now,
-            vad_ms=round(self.vad_window_ms, 1),
             inference_ms=round(inference_ms, 1),
-            pipeline_ms=round(self.vad_window_ms + inference_ms, 1),
         )
         self.turns.append(turn)
         return turn
@@ -75,15 +70,11 @@ class TurnLatencyTracker:
         base: dict = {
             "turn_count": 0,
             "inference": self._empty_stats(),
-            "pipeline": self._empty_stats(),
-            "vad": self._empty_stats(),
         }
         if self.turns:
             base = {
                 "turn_count": len(self.turns),
                 "inference": self._stats([t.inference_ms for t in self.turns]),
-                "pipeline": self._stats([t.pipeline_ms for t in self.turns]),
-                "vad": self._stats([t.vad_ms for t in self.turns]),
             }
         if self.tool_timings:
             base["tool_timings"] = self.tool_timings

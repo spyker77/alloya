@@ -20,7 +20,6 @@
 	import { Field } from '$lib/components/ui/field';
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
-	import { Slider } from '$lib/components/ui/slider';
 	import { VoiceStudio } from '$lib/components/voice-studio';
 	import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -28,16 +27,9 @@
 
 	import { Switch } from '$lib/components/ui/switch';
 	import { EmailListInput } from '$lib/components/ui/email-list-input';
-	import {
-		DEFAULT_MODEL,
-		DEFAULT_VAD_MODE,
-		DEFAULT_SILENCE_TIMEOUT_SECONDS,
-		DEFAULT_MAX_DURATION_SECONDS,
-		DEFAULT_VOICE,
-		type VoiceType
-	} from '$lib/constants';
+	import { DEFAULT_MODEL, DEFAULT_VOICE, type VoiceType } from '$lib/constants';
 	import { toolsJsonExample, toggleBuiltinTool, validateToolsJson } from './helpers';
-	import { formatDurationLong, isValidE164 } from '$lib/utils';
+	import { isValidE164 } from '$lib/utils';
 	import { Plus, FileText, ChevronDown, Check, Plug, Server } from 'lucide-svelte';
 
 	let {
@@ -45,9 +37,6 @@
 		description = $bindable(''),
 		systemPrompt = $bindable(''),
 		llmModel = $bindable(DEFAULT_MODEL),
-		vadMode = $bindable(DEFAULT_VAD_MODE),
-		silenceTimeoutSeconds = $bindable(DEFAULT_SILENCE_TIMEOUT_SECONDS),
-		maxDurationSeconds = $bindable(DEFAULT_MAX_DURATION_SECONDS),
 		voice = $bindable(DEFAULT_VOICE),
 		amplua = $bindable<YandexAmpluaType>(DEFAULT_AMPLUA),
 		sendFirstMessage = $bindable(true),
@@ -74,9 +63,6 @@
 		description: string;
 		systemPrompt: string;
 		llmModel: string;
-		vadMode: string;
-		silenceTimeoutSeconds: number;
-		maxDurationSeconds: number;
 		voice: VoiceType;
 		amplua: YandexAmpluaType;
 		sendFirstMessage: boolean;
@@ -698,49 +684,6 @@
 				helpText={m.assistants_form_transcriptemailhelp()}
 				{disabled}
 			/>
-		</CardContent>
-	</Card>
-
-	<!-- Call Behavior -->
-	<Card>
-		<CardHeader>
-			<CardTitle>{m.assistants_form_callbehavior()}</CardTitle>
-			<CardDescription>{m.assistants_form_callbehaviordesc()}</CardDescription>
-		</CardHeader>
-		<CardContent>
-			<div class="grid gap-4 md:grid-cols-3">
-				<div class="space-y-2">
-					<Label for="vadMode">{m.assistants_form_vadmode()}</Label>
-					<Slider
-						id="vadMode"
-						min={0}
-						max={2}
-						step={1}
-						value={vadMode === 'high' ? 2 : vadMode === 'medium' ? 1 : 0}
-						onchange={(v) => {
-							vadMode = v === 2 ? 'high' : v === 1 ? 'medium' : 'low';
-						}}
-						{disabled}
-					/>
-					<div class="text-muted-foreground flex justify-between text-xs">
-						<span class={vadMode === 'low' ? 'text-primary' : ''}>{m.assistants_form_vadmode_low()}</span>
-						<span class={vadMode === 'medium' ? 'text-primary' : ''}>{m.assistants_form_vadmode_medium()}</span>
-						<span class={vadMode === 'high' ? 'text-primary' : ''}>{m.assistants_form_vadmode_high()}</span>
-					</div>
-				</div>
-				<div class="space-y-2">
-					<Label for="silenceTimeout"
-						>{m.assistants_form_silencetimeout()}: {formatDurationLong(silenceTimeoutSeconds)}</Label
-					>
-					<Slider id="silenceTimeout" min={5} max={120} step={5} bind:value={silenceTimeoutSeconds} {disabled} />
-					<p class="text-muted-foreground text-xs">{m.assistants_form_silencetimeoutdesc()}</p>
-				</div>
-				<div class="space-y-2">
-					<Label for="maxDuration">{m.assistants_form_maxduration()}: {formatDurationLong(maxDurationSeconds)}</Label>
-					<Slider id="maxDuration" min={60} max={1800} step={60} bind:value={maxDurationSeconds} {disabled} />
-					<p class="text-muted-foreground text-xs">{m.assistants_form_maxdurationdesc()}</p>
-				</div>
-			</div>
 		</CardContent>
 	</Card>
 

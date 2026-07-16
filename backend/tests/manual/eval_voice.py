@@ -13,15 +13,16 @@ from pydantic_evals.evaluators import LLMJudge
 
 from src.config import CONFIG
 
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from .eval_conversations import (
+from ._conversation_spec import (
     _JUDGE_MODEL,
     API_BASE_URL,
     APP_SUBPROTOCOL,
     END,
+    SCENARIOS,
     TOKEN_SUBPROTOCOL_PREFIX,
     ConvResult,
     Phrases,
+    SpokeAloud,
     ToolArgs,
     ToolsFired,
     _all_passed,
@@ -29,9 +30,7 @@ from .eval_conversations import (
     _print_rates,
     _setup_assistant,
 )
-from .eval_conversations import SCENARIOS as TEXT_SCENARIOS
-
-SCENARIOS = TEXT_SCENARIOS  # reuse the exact scenario set
+from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
 
 # Audio plumbing — caller turns are synthesized with Yandex SpeechKit (RU-resident) and streamed
 # as PCM16 24kHz, the rate the web-call session expects (mirrors check_web_call.py).
@@ -102,7 +101,7 @@ async def _run_conversation_audio(token: str, assistant_id: str, persona: str) -
     transcript: list[dict] = []
     tools: list[str] = []
     tool_args: dict[str, str] = {}
-    state = {"ended": False, "error": None}
+    state = {"ended": False, "error": None, "audio_bytes": 0}
     new_assistant = asyncio.Event()
 
     async with websockets.connect(ws_url, subprotocols=subprotocols, max_size=None) as ws:
@@ -111,6 +110,10 @@ async def _run_conversation_audio(token: str, assistant_id: str, persona: str) -
             async for raw in ws:
                 msg = json.loads(raw)
                 match msg.get("type"):
+                    case "audio":
+                        # Transcripts alone can't tell a working call from a silent one: a run with perfect text and
+                        # zero TTS bytes is the worst bug a voice product has, and it would score 100% green.
+                        state["audio_bytes"] += len(base64.b64decode(msg.get("audio", "")))
                     case "transcript":
                         # Only the assistant's turns feed the persona + scoring; we already know what
                         # the caller "said" (we synthesized it), so the server's user-STT is skipped.
@@ -182,7 +185,13 @@ async def _run_conversation_audio(token: str, assistant_id: str, persona: str) -
     # Assistant turns drive must_say / judge; "(caller)" lines are our intended text (pre-STT).
     assistant_text = " ".join(m["text"] for m in transcript if m["role"] == "assistant")
     dialogue = "\n".join(f"{m['role']}: {m['text']}" for m in transcript)
-    return ConvResult(dialogue=dialogue, assistant_text=assistant_text, tools=tools, tool_args=tool_args)
+    return ConvResult(
+        dialogue=dialogue,
+        assistant_text=assistant_text,
+        tools=tools,
+        tool_args=tool_args,
+        audio_bytes=state["audio_bytes"],
+    )
 
 
 def _make_task(base_url: str, auth: dict):
@@ -207,7 +216,7 @@ def _build_dataset(only: list[str]) -> Dataset:
             continue
         evaluators = (LLMJudge(rubric=s.expect.goal, model=_JUDGE_MODEL),) if s.expect.goal else ()
         cases.append(Case(name=s.name, inputs=s, metadata=s.expect, evaluators=evaluators))
-    return Dataset(name="alloya-voice", cases=cases, evaluators=[ToolsFired(), Phrases(), ToolArgs()])
+    return Dataset(name="alloya-voice", cases=cases, evaluators=[ToolsFired(), Phrases(), ToolArgs(), SpokeAloud()])
 
 
 async def main_async(only: list[str], repeat: int) -> int:

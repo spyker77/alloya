@@ -16,7 +16,7 @@ from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.ai.tool_definitions import END_CALL, TRANSFER_TO_HUMAN
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
-from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.messages import (
     MessageBuilder,
@@ -34,9 +34,7 @@ from src.handlers.call_helpers.session import (
 from src.handlers.call_helpers.state import TokenUsage
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, tool_names_from_realtime_tools
 from src.handlers.call_helpers.turn_engine import ForwardAudio, TruncateResponse, TurnEngine, truncate_command
-from src.infrastructure.db import db_context
 from src.schemas.call import AssistantConfig
-from src.services.call import resolve_call_budget_seconds
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
 
@@ -98,20 +96,15 @@ class WebCallHandler(ControlPlaneMixin):
             await self.send_to_browser({"type": "session.started", "session_id": self.session_id})
             await self.initialize_session(self.provider_ws)
 
-            async with db_context() as db:
-                max_call_seconds = await resolve_call_budget_seconds(db, self.assistant_config)
-
             self.silence_monitor_task = asyncio.create_task(self._silence_monitor_loop())
-            self.max_duration_task = asyncio.create_task(self._max_duration_loop(max_call_seconds))
+            self.max_duration_task = asyncio.create_task(self._max_duration_loop(LIMITS.MAX_CALL_LENGTH))
 
             tasks = {
                 asyncio.create_task(self.receive_from_browser()),
                 asyncio.create_task(self.send_to_browser_from_openai()),
             }
-            if self.assistant_config.silence_timeout_seconds > 0:
-                tasks.add(self.silence_monitor_task)
-            if max_call_seconds > 0:
-                tasks.add(self.max_duration_task)
+            tasks.add(self.silence_monitor_task)
+            tasks.add(self.max_duration_task)
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
@@ -150,7 +143,7 @@ class WebCallHandler(ControlPlaneMixin):
             config.first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST and config.first_message
         )
 
-        turn_detection_config = None if will_send_greeting else build_vad_config(config.vad_mode)
+        turn_detection_config = None if will_send_greeting else build_vad_config()
         session_update = await self._build_session_update(config, turn_detection_config, self.system_message)
         await ws.send(orjson.dumps(session_update).decode())
 
@@ -284,10 +277,8 @@ class WebCallHandler(ControlPlaneMixin):
             await self.send_to_browser({"type": "call_ended", "reason": reason})
 
     async def _silence_monitor_loop(self) -> None:
-        # Mirror of telephony's silence monitor: end the call after silence_timeout_seconds of no caller activity.
-        silence_timeout = self.assistant_config.silence_timeout_seconds
-        if silence_timeout <= 0:
-            return
+        # Mirror of telephony's silence monitor: end the call after LIMITS.SILENCE_TIMEOUT of no caller activity.
+        silence_timeout = LIMITS.SILENCE_TIMEOUT
         self._cp_mark_activity()
         try:
             while not self.state.finalized:
@@ -296,6 +287,8 @@ class WebCallHandler(ControlPlaneMixin):
                     break
                 if self.turn.caller_speaking:
                     continue  # never cut a caller mid-speech; max_duration backstops a stale flag
+                if self.turn.remaining_playback_ms() > 0:
+                    continue
                 elapsed_silence = time.monotonic() - self.state.last_activity_monotonic
                 if elapsed_silence >= silence_timeout:
                     await self._cp_speak_farewell()
@@ -306,7 +299,7 @@ class WebCallHandler(ControlPlaneMixin):
             pass
 
     async def _max_duration_loop(self, max_duration: int) -> None:
-        # Mirror of telephony's max-call-length cap: hard limit on the whole session (team = summed budget).
+        # Mirror of telephony's runaway backstop: one flat cap for the whole session, teams included.
         if max_duration <= 0:
             return
         try:
@@ -499,7 +492,7 @@ class WebCallHandler(ControlPlaneMixin):
         return True
 
     async def _cp_send_reconnect_config(self, ws, system_message: str) -> None:
-        vad = build_vad_config(self.assistant_config.vad_mode)
+        vad = build_vad_config()
         session_update = await self._build_session_update(self.assistant_config, vad, system_message)
         await ws.send(orjson.dumps(session_update).decode())
 
@@ -519,7 +512,7 @@ class WebCallHandler(ControlPlaneMixin):
             config = self.assistant_config
             session_update = await self._build_session_update(
                 config,
-                build_vad_config(config.vad_mode),
+                build_vad_config(),
                 self.system_message,
             )
             await self.provider_ws.send(orjson.dumps(session_update).decode())

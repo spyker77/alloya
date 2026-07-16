@@ -9,19 +9,20 @@ from pydantic_evals.evaluators import LLMJudge
 from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.services.demo import DEMO_ASSISTANT_AMPLUA, DEMO_ASSISTANT_VOICE
 
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from .eval_conversations import (
+from ._conversation_spec import (
     _JUDGE_MODEL,
     API_BASE_URL,
     Expect,
     Phrases,
     Scenario,
+    SpokeAloud,
     ToolArgs,
     ToolsFired,
     _all_passed,
     _print_rates,
     _setup_assistant,
 )
+from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
 from .eval_voice import _run_conversation_audio
 
 KB_PATH = Path(__file__).resolve().parents[3] / "about-alloya.md"  # repo root (backend/tests/manual → up 3)
@@ -227,7 +228,7 @@ def _build_dataset(scenarios: list[Scenario], only: list[str]) -> Dataset:
             continue
         evaluators = (LLMJudge(rubric=s.expect.goal, model=_JUDGE_MODEL),) if s.expect.goal else ()
         cases.append(Case(name=s.name, inputs=s, metadata=s.expect, evaluators=evaluators))
-    return Dataset(name="alloya-faq", cases=cases, evaluators=[ToolsFired(), Phrases(), ToolArgs()])
+    return Dataset(name="alloya-faq", cases=cases, evaluators=[ToolsFired(), Phrases(), ToolArgs(), SpokeAloud()])
 
 
 async def main_async(mode: str, only: list[str], repeat: int) -> int:

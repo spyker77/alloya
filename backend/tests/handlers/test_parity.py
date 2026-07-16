@@ -11,7 +11,7 @@ from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.agents.email_compose_agent import ComposedEmail
 from src.ai.agents.message_extract_agent import CapturedMessage
 from src.ai.control import ControlOutcome
-from src.enums.assistant import VadModeEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
@@ -173,7 +173,6 @@ class ParityLeg:
 def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     h = leg.h
     h.assistant_config.llm_model = "m"
-    h.assistant_config.vad_mode = VadModeEnum.MEDIUM
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
     h._cp_play_reengagement = AsyncMock()  # bridge covered by dedicated tests; here we verify config-on-wire
     if leg.name == "web":
@@ -231,7 +230,6 @@ def _telephony_leg() -> ParityLeg:
         description=None,
         voice=YandexVoiceEnum.MARINA,
         amplua=YandexAmpluaEnum.NEUTRAL,
-        vad_mode=VadModeEnum.MEDIUM,
     )
     h._control_task = None
     h._last_control_caller_msg = None

@@ -7534,20 +7534,6 @@
             "type": "string",
             "title": "Llm Model"
           },
-          "vad_mode": {
-            "$ref": "#/components/schemas/VadModeEnum",
-            "default": "medium"
-          },
-          "silence_timeout_seconds": {
-            "type": "integer",
-            "title": "Silence Timeout Seconds",
-            "default": 30
-          },
-          "max_duration_seconds": {
-            "type": "integer",
-            "title": "Max Duration Seconds",
-            "default": 300
-          },
           "enabled_builtin_tools": {
             "items": {
               "type": "string"
@@ -7737,27 +7723,6 @@
             "type": "string",
             "title": "Llm Model",
             "description": "Realtime model identifier from the model registry"
-          },
-          "vad_mode": {
-            "$ref": "#/components/schemas/VadModeEnum",
-            "description": "Turn detection responsiveness: low (patient), medium (balanced), high (responsive)",
-            "default": "medium"
-          },
-          "silence_timeout_seconds": {
-            "type": "integer",
-            "maximum": 120.0,
-            "minimum": 5.0,
-            "title": "Silence Timeout Seconds",
-            "description": "Hang up after X seconds of silence",
-            "default": 30
-          },
-          "max_duration_seconds": {
-            "type": "integer",
-            "maximum": 3600.0,
-            "minimum": 30.0,
-            "title": "Max Duration Seconds",
-            "description": "Max call duration in seconds",
-            "default": 300
           },
           "first_message": {
             "anyOf": [
@@ -8112,17 +8077,6 @@
             "type": "string",
             "title": "Llm Model"
           },
-          "vad_mode": {
-            "$ref": "#/components/schemas/VadModeEnum"
-          },
-          "silence_timeout_seconds": {
-            "type": "integer",
-            "title": "Silence Timeout Seconds"
-          },
-          "max_duration_seconds": {
-            "type": "integer",
-            "title": "Max Duration Seconds"
-          },
           "first_message": {
             "anyOf": [
               {
@@ -8296,9 +8250,6 @@
           "voice",
           "amplua",
           "llm_model",
-          "vad_mode",
-          "silence_timeout_seconds",
-          "max_duration_seconds",
           "first_message",
           "first_message_mode",
           "tools",
@@ -8402,42 +8353,6 @@
               }
             ],
             "title": "Llm Model"
-          },
-          "vad_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VadModeEnum"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "silence_timeout_seconds": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 120.0,
-                "minimum": 5.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Silence Timeout Seconds"
-          },
-          "max_duration_seconds": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 3600.0,
-                "minimum": 30.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Duration Seconds"
           },
           "first_message": {
             "anyOf": [
@@ -13946,17 +13861,6 @@
             "type": "array",
             "title": "Default Enabled Builtin Tools"
           },
-          "default_vad_mode": {
-            "$ref": "#/components/schemas/VadModeEnum"
-          },
-          "default_silence_timeout_seconds": {
-            "type": "integer",
-            "title": "Default Silence Timeout Seconds"
-          },
-          "default_max_duration_seconds": {
-            "type": "integer",
-            "title": "Default Max Duration Seconds"
-          },
           "default_auto_retry_enabled": {
             "type": "boolean",
             "title": "Default Auto Retry Enabled"
@@ -13984,9 +13888,6 @@
           "default_amplua",
           "default_language",
           "default_enabled_builtin_tools",
-          "default_vad_mode",
-          "default_silence_timeout_seconds",
-          "default_max_duration_seconds",
           "default_auto_retry_enabled",
           "default_max_retry_attempts",
           "default_retry_delay_minutes"
@@ -15112,15 +15013,6 @@
         },
         "type": "object",
         "title": "UserUpdate"
-      },
-      "VadModeEnum": {
-        "type": "string",
-        "enum": [
-          "low",
-          "medium",
-          "high"
-        ],
-        "title": "VadModeEnum"
       },
       "ValidationError": {
         "properties": {

@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
-from src.enums.assistant import AgentRoleEnum, VadModeEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.assistant import AgentRoleEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.common import LanguageEnum, WorkspaceRoleEnum
 from src.infrastructure.db import db_context
 from src.models.assistant import Assistant
@@ -98,9 +98,6 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                     voice=DEMO_ASSISTANT_VOICE,
                     amplua=DEMO_ASSISTANT_AMPLUA,
                     language=LanguageEnum.RU,
-                    vad_mode=VadModeEnum.MEDIUM,
-                    silence_timeout_seconds=30,
-                    max_duration_seconds=180,
                     first_message_mode=config.default_first_message_mode.value,
                     first_message=config.default_first_message,
                     role_type=AgentRoleEnum.SUPPORT_AGENT,

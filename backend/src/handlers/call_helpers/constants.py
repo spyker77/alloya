@@ -1,7 +1,5 @@
 from dataclasses import dataclass
 
-from src.enums.assistant import VadModeEnum
-
 MAX_TRANSFERS_PER_CALL = 3
 MAX_SESSION_RECONNECTS = 1  # cap mid-call realtime reconnects; past this, end the call gracefully
 RECONNECT_SUMMARY_TURNS = 6  # recent caller/assistant turns folded into the resume prompt so the model doesn't restart
@@ -72,7 +70,8 @@ class AnalysisTimeouts:
 @dataclass(frozen=True)
 class CallLimits:
     MAX_HANGUP_ATTEMPTS: int = 3
-    DEFAULT_MAX_CALL_LENGTH: int = 300  # 5 minutes
+    MAX_CALL_LENGTH: int = 900
+    SILENCE_TIMEOUT: int = 30
 
 
 @dataclass(frozen=True)
@@ -97,22 +96,13 @@ DTMF = DTMFConstants()
 SHUTDOWN = ShutdownConstants()
 
 
-SERVER_VAD_PRESETS: dict[VadModeEnum, dict] = {
-    VadModeEnum.LOW: {"type": "server_vad", "threshold": 0.6, "prefix_padding_ms": 300, "silence_duration_ms": 900},
-    VadModeEnum.MEDIUM: {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 700},
-    VadModeEnum.HIGH: {"type": "server_vad", "threshold": 0.35, "prefix_padding_ms": 300, "silence_duration_ms": 500},
-}
-
-# OpenAI semantic_vad: eagerness maps directly to VadModeEnum values.
-SEMANTIC_VAD_PRESETS: dict[VadModeEnum, dict] = {
-    VadModeEnum.LOW: {"type": "semantic_vad", "eagerness": "low"},
-    VadModeEnum.MEDIUM: {"type": "semantic_vad", "eagerness": "medium"},
-    VadModeEnum.HIGH: {"type": "semantic_vad", "eagerness": "high"},
-}
-
-# Active preset — swap to SEMANTIC_VAD_PRESETS to switch VAD mode.
-VAD_PRESETS = SERVER_VAD_PRESETS
+CALL_VAD_SILENCE_MS = 700
 
 
-def build_vad_config(vad_mode: VadModeEnum) -> dict:
-    return VAD_PRESETS[vad_mode]
+def build_vad_config() -> dict:
+    return {
+        "type": "server_vad",
+        "threshold": 0.5,
+        "prefix_padding_ms": 300,
+        "silence_duration_ms": CALL_VAD_SILENCE_MS,
+    }

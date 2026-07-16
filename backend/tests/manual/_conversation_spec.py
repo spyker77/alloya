@@ -1,5 +1,4 @@
 import asyncio
-import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -130,6 +129,7 @@ class ConvResult:
     assistant_text: str  # joined assistant turns — what the phrase evaluators match
     tools: list[str]  # tool names that fired, in order
     tool_args: dict[str, str] = field(default_factory=dict)  # tool → raw args JSON (last call), for arg checks
+    audio_bytes: int = 0  # assistant TTS actually emitted — a text-only scorer cannot see a SILENT call
 
 
 SCENARIOS: list[Scenario] = [
@@ -411,6 +411,17 @@ class Phrases(Evaluator):
 
 
 @dataclass
+class SpokeAloud(Evaluator):
+    """Assert the assistant actually EMITTED VOICE. A text-only scorer passes a silent call 100% green — perfect
+    transcripts, zero TTS bytes — which for a voice product is the worst failure there is."""
+
+    def evaluate(self, ctx: EvaluatorContext) -> dict[str, bool]:
+        if not ctx.output.assistant_text:
+            return {}  # nothing was said at all — the phrase/tool evaluators own that verdict
+        return {"spoke_aloud": ctx.output.audio_bytes > 0}
+
+
+@dataclass
 class ToolArgs(Evaluator):
     """Assert a tool fired with expected substrings in its arguments (e.g. a booking datetime)."""
 
@@ -441,15 +452,3 @@ def _print_rates(report) -> None:
         p, n = sum(oks), len(oks)
         flag = "✅" if p == n else ("⚠️ " if p else "❌")
         print(f"  {flag} {name}: {p}/{n}")
-
-
-def main() -> None:
-    # The text chat playground (/api/playground/chat) was removed — the product is voice-only, and the chat
-    # proxy model diverged from the real voice model anyway. This module now serves only as the shared
-    # scenario/helper library for eval_voice.py (the voice behavioral eval). Run that instead.
-    print("Text chat playground removed — run the voice eval: python tests/manual/eval_voice.py")
-    sys.exit(2)
-
-
-if __name__ == "__main__":
-    main()

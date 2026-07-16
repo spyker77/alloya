@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VadModeEnum, VoiceEnum, YandexAmpluaEnum
+from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VoiceEnum, YandexAmpluaEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
 from src.enums.telephony import (
     CallDirectionEnum,
@@ -34,9 +34,6 @@ class AssistantConfig(BaseModel):
     voice: VoiceEnum
     amplua: YandexAmpluaEnum = YandexAmpluaEnum.NEUTRAL
     llm_model: str
-    vad_mode: VadModeEnum = VadModeEnum.MEDIUM
-    silence_timeout_seconds: int = 30
-    max_duration_seconds: int = 300
     enabled_builtin_tools: list[str] = Field(default_factory=list)
     first_message_mode: FirstMessageModeEnum = FirstMessageModeEnum.USER_SPEAKS_FIRST
     first_message: str | None = None

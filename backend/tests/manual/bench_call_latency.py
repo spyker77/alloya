@@ -32,12 +32,8 @@ DEFAULT_MODELS = [DEFAULT_REALTIME_MODEL]  # the production Yandex realtime mode
 DEFAULT_ROUNDS = 10
 
 # Competitor benchmark thresholds (milliseconds).
-THRESHOLD_EXCELLENT = 500  # <500ms = competitive with best in class
-THRESHOLD_GOOD = 800  # <800ms = good for production
-THRESHOLD_ACCEPTABLE = 1200  # <1200ms = acceptable, noticeable delay
 # >1200ms = poor, clearly noticeable lag
 
-NETWORK_OVERHEAD_RANGE = (100, 200)
 
 # Knowledge document used for "with tools" scenario.
 DOC_PATH = Path(__file__).parent.parent / "restaurant_knowledge.md"
@@ -55,8 +51,6 @@ NO_TOOLS_RESTAURANT = {
     ),
     "voice": "marin",
     "language": "ru",
-    "silence_timeout_seconds": 30,
-    "max_duration_seconds": 90,
     "first_message": "Здравствуйте, ресторан слушает! Чем могу помочь?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -76,8 +70,6 @@ NO_TOOLS_CALLER = {
     ),
     "voice": "cedar",
     "language": "ru",
-    "silence_timeout_seconds": 30,
-    "max_duration_seconds": 90,
     "first_message_mode": "user-speaks-first",
     "enabled_builtin_tools": [],
     "recording_enabled": True,
@@ -98,8 +90,6 @@ WITH_TOOLS_RESTAURANT = {
     ),
     "voice": "marin",
     "language": "ru",
-    "silence_timeout_seconds": 30,
-    "max_duration_seconds": 120,
     "first_message": "«Золотой олень», добрый день! Чем могу помочь?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -119,8 +109,6 @@ WITH_TOOLS_CALLER = {
     ),
     "voice": "cedar",
     "language": "ru",
-    "silence_timeout_seconds": 30,
-    "max_duration_seconds": 120,
     "first_message_mode": "user-speaks-first",
     "enabled_builtin_tools": [],
     "recording_enabled": True,
@@ -189,17 +177,6 @@ def ci95(values: list[float]) -> tuple[float, float]:
     return m - t * se, m + t * se
 
 
-def grade_latency(ms: float) -> str:
-    if ms <= THRESHOLD_EXCELLENT:
-        return "A  (< 500ms — competitive)"
-    elif ms <= THRESHOLD_GOOD:
-        return "B  (< 800ms — good)"
-    elif ms <= THRESHOLD_ACCEPTABLE:
-        return "C  (< 1200ms — acceptable)"
-    else:
-        return "D  (> 1200ms — poor)"
-
-
 def run_round(
     base_url: str,
     auth_headers: dict,
@@ -266,31 +243,20 @@ def run_round(
         return None
 
     n = latency["turn_count"]
-    pipeline = latency.get("pipeline", {})
     inference = latency.get("inference", {})
-    vad = latency.get("vad", {})
     tool_timings = latency.get("tool_timings", {})
 
-    # Print per-turn detail.
-    p_vals = pipeline.get("values_ms", [])
     i_vals = inference.get("values_ms", [])
-    v_vals = vad.get("values_ms", [])
 
-    print(f"\n  ⏱️  Turn Latency ({n} turns):")
-    print(f"  {'Turn':<6} {'Pipeline':>10} {'Frame Gap':>10} {'Inference':>10}")
-    print(f"  {'─' * 40}")
+    print(f"\n  ⏱️  Inference ({n} turns):")
+    print(f"  {'Turn':<6} {'Inference':>10}")
+    print(f"  {'─' * 20}")
     for t in range(n):
-        p = p_vals[t] if t < len(p_vals) else 0
-        v = v_vals[t] if t < len(v_vals) else 0
         i = i_vals[t] if t < len(i_vals) else 0
         cold = " ←cold" if t == 0 else ""
-        print(f"  {t:<6} {p:>9.1f}ms {v:>9.1f}ms {i:>9.1f}ms{cold}")
-    print(f"  {'─' * 40}")
-    print(
-        f"  Median {pipeline.get('median', 0):>9.1f}ms"
-        f" {vad.get('median', 0):>9.1f}ms"
-        f" {inference.get('median', 0):>9.1f}ms"
-    )
+        print(f"  {t:<6} {i:>9.1f}ms{cold}")
+    print(f"  {'─' * 20}")
+    print(f"  Median {inference.get('median', 0):>9.1f}ms")
 
     # Print tool timing breakdown if available.
     if tool_timings:
@@ -308,12 +274,8 @@ def run_round(
     return {
         "call_id": target_call_id,
         "turn_count": n,
-        "pipeline_values": p_vals,
         "inference_values": i_vals,
-        "vad_values": v_vals,
-        "pipeline_stats": pipeline,
         "inference_stats": inference,
-        "vad_stats": vad,
         "tool_timings": tool_timings,
         "timestamp": ts,
     }
@@ -411,19 +373,19 @@ def print_methodology():
     print(_hline("-"))
     print(_row(""))
     print(_row("What is measured (server-side, monotonic clock):"))
-    print(_row("  • pipeline_ms:  last LiveKit media frame → first AI audio sent back to LiveKit"))
-    print(_row("  • frame_gap:    last media frame → Yandex speech_stopped event (20ms frame granularity)"))
     print(_row("  • inference_ms: speech_stopped → first response audio delta (LLM + TTS)"))
+    print(_row("    The ONLY measured turn latency — it is what prod displays as «Задержка»."))
     print(_row(""))
-    print(_row("What is NOT measured (estimated):"))
-    print(_row(f"  • Network overhead: ~{NETWORK_OVERHEAD_RANGE[0]}–{NETWORK_OVERHEAD_RANGE[1]}ms"))
-    print(_row("    (Exolve carrier + LiveKit media edge + audio buffer + jitter)"))
-    print(_row("  • User-perceived latency ≈ pipeline_ms + network overhead"))
+    print(_row("What this rig CANNOT measure:"))
+    print(_row("  • Felt latency (caller's last word → first audio). The server never learns when the caller"))
+    print(_row("    stopped talking, only when Yandex says so. Add the VAD window and you get an estimate, not"))
+    print(_row("    a measurement — the endpoint fires 542–1019ms on a 700ms window (measured 2026-07-16)."))
+    print(_row("    Measure it where the caller audio is ours: probe_yandex_endpointing --sweep (~840ms @ 700)."))
+    print(_row("  • Network overhead (Exolve carrier + LiveKit media edge + buffer + jitter)."))
     print(_row(""))
     print(_row("Environment:"))
     print(_row("  • AI-to-AI loopback calls via LiveKit + Exolve (not human callers)"))
     print(_row("  • Backend and the LiveKit media edge in the same region"))
-    print(_row("  • Frame Gap reflects 20ms PCM frame timing, not true VAD processing time"))
     print(_row(""))
     print(_row("Caveats:"))
     print(_row("  • Turn 0 (cold start) typically has higher latency — reported separately"))
@@ -454,138 +416,68 @@ def print_latency_report(
                 continue
 
             # Aggregate all turn values across rounds.
-            all_pipeline: list[float] = []
             all_inference: list[float] = []
-            all_vad: list[float] = []
-            cold_pipeline: list[float] = []  # turn 0 only
-            warm_pipeline: list[float] = []  # turn 1+
+            cold_inference: list[float] = []  # turn 0 only
+            warm_inference: list[float] = []  # turn 1+
             all_tool_timings: list[dict] = []
 
             for r in rounds:
-                p_vals = r["pipeline_values"]
                 i_vals = r["inference_values"]
-                v_vals = r["vad_values"]
-                all_pipeline.extend(p_vals)
                 all_inference.extend(i_vals)
-                all_vad.extend(v_vals)
-
-                # Cold/warm split.
-                if p_vals:
-                    cold_pipeline.append(p_vals[0])
-                    warm_pipeline.extend(p_vals[1:])
-
-                # Collect tool timings.
+                if i_vals:
+                    cold_inference.append(i_vals[0])
+                    warm_inference.extend(i_vals[1:])
                 all_tool_timings.extend(r.get("tool_timings", {}).values())
 
-            total_turns = len(all_pipeline)
+            total_turns = len(all_inference)
             n_rounds = len(rounds)
 
             print(_row(f"  {scenario} ({n_rounds} rounds, {total_turns} turns total)"))
             print(_row(""))
 
-            # Pipeline latency breakdown.
-            print(_row(f"  {'':20} {'Pipeline':>10} {'Frame Gap':>10} {'Inference':>10}"))
-            print(_row(f"  {'':20} {'─' * 10} {'─' * 10} {'─' * 10}"))
+            print(_row(f"  {'':20} {'Inference':>10}"))
+            print(_row(f"  {'':20} {'─' * 10}"))
 
-            def _stat_row(label, p_vals, v_vals, i_vals, fn):
-                p = fn(p_vals) if p_vals else 0
-                v = fn(v_vals) if v_vals else 0
+            def _stat_row(label, i_vals, fn):
                 i = fn(i_vals) if i_vals else 0
-                print(_row(f"  {label:<20} {p:>9.0f}ms {v:>9.0f}ms {i:>9.0f}ms"))
+                print(_row(f"  {label:<20} {i:>9.0f}ms"))
 
-            _stat_row("Min", all_pipeline, all_vad, all_inference, min)
-            _stat_row(
-                "P25",
-                all_pipeline,
-                all_vad,
-                all_inference,
-                lambda v: pctl(v, 25),
-            )
-            _stat_row(
-                "Median (P50)",
-                all_pipeline,
-                all_vad,
-                all_inference,
-                lambda v: pctl(v, 50),
-            )
-            _stat_row(
-                "Mean",
-                all_pipeline,
-                all_vad,
-                all_inference,
-                lambda v: statistics.mean(v),
-            )
-            _stat_row(
-                "P75",
-                all_pipeline,
-                all_vad,
-                all_inference,
-                lambda v: pctl(v, 75),
-            )
-            _stat_row(
-                "P90",
-                all_pipeline,
-                all_vad,
-                all_inference,
-                lambda v: pctl(v, 90),
-            )
-            _stat_row(
-                "P95",
-                all_pipeline,
-                all_vad,
-                all_inference,
-                lambda v: pctl(v, 95),
-            )
-            _stat_row(
-                "P99",
-                all_pipeline,
-                all_vad,
-                all_inference,
-                lambda v: pctl(v, 99),
-            )
-            _stat_row("Max", all_pipeline, all_vad, all_inference, max)
+            _stat_row("Min", all_inference, min)
+            _stat_row("P25", all_inference, lambda v: pctl(v, 25))
+            _stat_row("Median (P50)", all_inference, lambda v: pctl(v, 50))
+            _stat_row("Mean", all_inference, lambda v: statistics.mean(v))
+            _stat_row("P75", all_inference, lambda v: pctl(v, 75))
+            _stat_row("P90", all_inference, lambda v: pctl(v, 90))
+            _stat_row("P95", all_inference, lambda v: pctl(v, 95))
+            _stat_row("P99", all_inference, lambda v: pctl(v, 99))
+            _stat_row("Max", all_inference, max)
 
-            if len(all_pipeline) >= 2:
-                std = statistics.stdev(all_pipeline)
+            if len(all_inference) >= 2:
+                std = statistics.stdev(all_inference)
                 print(_row(f"  {'Std Dev':<20} {std:>9.0f}ms"))
 
             # 95% CI on mean.
-            if len(all_pipeline) >= 2:
-                ci_lo, ci_hi = ci95(all_pipeline)
+            if len(all_inference) >= 2:
+                ci_lo, ci_hi = ci95(all_inference)
                 print(_row(f"  {'95% CI (mean)':<20} [{ci_lo:>.0f}ms, {ci_hi:>.0f}ms]"))
 
             print(_row(""))
 
             # Cold-start vs warm split.
             print(_row("  COLD START (Turn 0) vs WARM (Turn 1+):"))
-            if cold_pipeline:
-                cold_med = pctl(cold_pipeline, 50)
-                print(_row(f"    Cold start (n={len(cold_pipeline)}):  median={cold_med:.0f}ms"))
-            if warm_pipeline:
-                warm_med = pctl(warm_pipeline, 50)
-                warm_p95 = pctl(warm_pipeline, 95)
-                print(_row(f"    Warm turns (n={len(warm_pipeline)}):  median={warm_med:.0f}ms  P95={warm_p95:.0f}ms"))
+            if cold_inference:
+                cold_med = pctl(cold_inference, 50)
+                print(_row(f"    Cold start (n={len(cold_inference)}):  median={cold_med:.0f}ms"))
+            if warm_inference:
+                warm_med = pctl(warm_inference, 50)
+                warm_p95 = pctl(warm_inference, 95)
+                print(_row(f"    Warm turns (n={len(warm_inference)}):  median={warm_med:.0f}ms  P95={warm_p95:.0f}ms"))
             print(_row(""))
 
-            # Perceived latency estimate.
-            median_pipeline = pctl(all_pipeline, 50)
-            perceived_lo = median_pipeline + NETWORK_OVERHEAD_RANGE[0]
-            perceived_hi = median_pipeline + NETWORK_OVERHEAD_RANGE[1]
-            print(_row("  PERCEIVED LATENCY (estimated):"))
-            print(
-                _row(
-                    f"    Server pipeline median: {median_pipeline:.0f}ms"
-                    f"  + network ~{NETWORK_OVERHEAD_RANGE[0]}–{NETWORK_OVERHEAD_RANGE[1]}ms"
-                    f"  ≈ {perceived_lo:.0f}–{perceived_hi:.0f}ms"
-                )
-            )
-            print(_row(""))
-
-            # Grade.
-            p95_pipeline = pctl(all_pipeline, 95)
-
-            print(_row(f"  Median grade:  {grade_latency(median_pipeline)}"))
-            print(_row(f"  P95 grade:     {grade_latency(p95_pipeline)}"))
+            # Felt latency (caller's last word → first audio) is NOT derivable here: the server never learns
+            # when the caller stopped talking, only when Yandex says so. Measure it where the caller audio is ours:
+            #   python -m tests.manual.probe_yandex_endpointing --sweep 900 700 500
+            print(_row("  FELT LATENCY: not measurable from this rig — see probe_yandex_endpointing --sweep"))
             print(_row(""))
 
             # Tool timing breakdown.
@@ -617,108 +509,37 @@ def print_latency_report(
             print(_row(f"  {model}: Need both scenarios for comparison"))
             continue
 
-        nt_pipeline: list[float] = []
-        wt_pipeline: list[float] = []
         nt_inference: list[float] = []
         wt_inference: list[float] = []
         for r in no_tools:
-            nt_pipeline.extend(r["pipeline_values"])
             nt_inference.extend(r["inference_values"])
         for r in with_tools:
-            wt_pipeline.extend(r["pipeline_values"])
             wt_inference.extend(r["inference_values"])
 
-        nt_median = pctl(nt_pipeline, 50)
-        wt_median = pctl(wt_pipeline, 50)
-        nt_p95 = pctl(nt_pipeline, 95)
-        wt_p95 = pctl(wt_pipeline, 95)
-        nt_inf_med = pctl(nt_inference, 50)
-        wt_inf_med = pctl(wt_inference, 50)
-
-        overhead_median = wt_median - nt_median
-        overhead_p95 = wt_p95 - nt_p95
-        overhead_inference = wt_inf_med - nt_inf_med
+        nt_med, wt_med = pctl(nt_inference, 50), pctl(wt_inference, 50)
+        nt_p95, wt_p95 = pctl(nt_inference, 95), pctl(wt_inference, 95)
 
         print(_row(f"  {model}:"))
         print(
             _row(
-                f"    Pipeline median:  No Tools={nt_median:.0f}ms"
-                f"  With Tools={wt_median:.0f}ms"
-                f"  Δ={overhead_median:+.0f}ms"
+                f"    Inference median: No Tools={nt_med:.0f}ms  With Tools={wt_med:.0f}ms  Δ={wt_med - nt_med:+.0f}ms"
             )
         )
         print(
-            _row(f"    Pipeline P95:     No Tools={nt_p95:.0f}ms  With Tools={wt_p95:.0f}ms  Δ={overhead_p95:+.0f}ms")
-        )
-        print(
             _row(
-                f"    Inference median: No Tools={nt_inf_med:.0f}ms"
-                f"  With Tools={wt_inf_med:.0f}ms"
-                f"  Δ={overhead_inference:+.0f}ms"
+                f"    Inference P95:    No Tools={nt_p95:.0f}ms  With Tools={wt_p95:.0f}ms  Δ={wt_p95 - nt_p95:+.0f}ms"
             )
         )
         print(_row(""))
 
-    # Competitive benchmark.
-    print(_hline())
-    print(f"|{'COMPETITIVE BENCHMARK':^{W}}|")
-    print(_hline())
-    print(_row("  Thresholds:  A = <500ms (best-in-class)  B = <800ms  C = <1200ms  D = >1200ms"))
-    print(_row("  Competitors: Synthflow ~600ms, Bland AI ~500ms, Vapi ~800ms (claimed)"))
-    print(_row("  NOTE: Competitor figures are self-reported and may use different methodology"))
-    print(_row(""))
-
-    for model, scenarios in all_results.items():
-        for scenario, rounds in scenarios.items():
-            if not rounds:
-                continue
-            all_pipeline: list[float] = []
-            for r in rounds:
-                all_pipeline.extend(r["pipeline_values"])
-            if not all_pipeline:
-                continue
-
-            med = pctl(all_pipeline, 50)
-            p95 = pctl(all_pipeline, 95)
-            print(_row(f"  {model} / {scenario}:"))
-            print(_row(f"    Median: {med:.0f}ms  → {grade_latency(med)}"))
-            print(_row(f"    P95:    {p95:.0f}ms  → {grade_latency(p95)}"))
-
-    print(_row(""))
-
-    # Sub-1-second claim validation.
-    print(_hline())
-    print(f"|{'SUB-1-SECOND CLAIM VALIDATION':^{W}}|")
-    print(_hline())
-
-    for model, scenarios in all_results.items():
-        for scenario, rounds in scenarios.items():
-            if not rounds:
-                continue
-            all_pipeline = []
-            for r in rounds:
-                all_pipeline.extend(r["pipeline_values"])
-            if not all_pipeline:
-                continue
-
-            under_1s = sum(1 for v in all_pipeline if v < 1000)
-            total = len(all_pipeline)
-            pct_under = under_1s / total * 100
-
-            med = pctl(all_pipeline, 50)
-            p95 = pctl(all_pipeline, 95)
-
-            if pct_under >= 90:
-                status = "✅ CLAIM VALID"
-            elif pct_under >= 70:
-                status = "⚠️  CLAIM WEAK"
-            else:
-                status = "❌ CLAIM INVALID"
-
-            print(_row(f"  {model} / {scenario}:"))
-            print(_row(f"    {under_1s}/{total} turns under 1s ({pct_under:.0f}%)  →  {status}"))
-            print(_row(f"    Median={med:.0f}ms  P95={p95:.0f}ms"))
-
+    # COMPETITIVE BENCHMARK and SUB-1-SECOND CLAIM VALIDATION lived here and were DELETED 2026-07-16, not
+    # rewritten. Both graded `pipeline_ms`, which was never measured: state.py computed it as the CONFIGURED vad
+    # window + inference, so its "Frame Gap" column was a constant with stdev 0 and an A grade (<500ms) was
+    # arithmetically impossible against a 700ms floor. Competitor figures (Synthflow ~600ms, Bland ~500ms, Vapi
+    # ~800ms) are END-TO-END felt latency — and felt latency is NOT derivable from this rig, because the server
+    # never learns when the caller stopped talking, only when Yandex says so. Measure it where the caller audio is
+    # ours, then compare:  python -m tests.manual.probe_yandex_endpointing --sweep 900 700 500
+    # (measured 2026-07-16: ~840ms felt at the shipped 700ms window).
     print(_row(""))
     print(_hline())
     print()
@@ -753,12 +574,6 @@ def main():
         default=os.environ.get("DATABASE_URL", DEFAULT_DB_URL),
         help="Database URL",
     )
-    parser.add_argument(
-        "--vad-mode",
-        nargs="+",
-        default=["medium"],
-        help="VAD modes to benchmark: low, medium, high (default: medium)",
-    )
     parser.add_argument("--email", help="User email (default: demo user)")
     parser.add_argument("--password", help="User password")
     args = parser.parse_args()
@@ -770,13 +585,6 @@ def main():
     run_no_tools = "both" in args.scenarios or "no-tools" in args.scenarios
     run_with_tools = "both" in args.scenarios or "with-tools" in args.scenarios
 
-    vad_modes = args.vad_mode
-    valid_vad_modes = {"low", "medium", "high"}
-    for vm in vad_modes:
-        if vm not in valid_vad_modes:
-            print(f"ERROR: Unknown vad-mode '{vm}'. Available: {sorted(valid_vad_modes)}")
-            sys.exit(1)
-
     ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     print("=" * 70)
@@ -784,7 +592,6 @@ def main():
     print("=" * 70)
     print(f"  Started:   {ts}")
     print(f"  Models:    {', '.join(args.models)}")
-    print(f"  VAD modes: {', '.join(vad_modes)}")
     print(f"  Rounds:    {args.rounds} per scenario")
     scenarios_label = ""
     if run_no_tools:
@@ -816,50 +623,46 @@ def main():
     all_results: dict[str, dict[str, list[dict]]] = {}
 
     for model in args.models:
-        for vad_mode in vad_modes:
-            # Key combines model + vad_mode when testing multiple VAD modes.
-            result_key = f"{model} ({vad_mode})" if len(vad_modes) > 1 else model
-            all_results[result_key] = {}
+        result_key = model
+        all_results[result_key] = {}
 
-            if run_no_tools:
-                no_tools_cfg = dict(NO_TOOLS_RESTAURANT)
-                no_tools_cfg["vad_mode"] = vad_mode
-                results = run_scenario(
-                    API_BASE_URL,
-                    auth_headers,
-                    "No Tools",
-                    no_tools_cfg,
-                    NO_TOOLS_CALLER,
-                    model,
-                    args.rounds,
-                    db_url,
-                )
-                all_results[result_key]["No Tools"] = results
-
-                if run_with_tools:
-                    print("\n  Waiting 10s between scenarios...")
-                    time.sleep(10)
+        if run_no_tools:
+            no_tools_cfg = dict(NO_TOOLS_RESTAURANT)
+            results = run_scenario(
+                API_BASE_URL,
+                auth_headers,
+                "No Tools",
+                no_tools_cfg,
+                NO_TOOLS_CALLER,
+                model,
+                args.rounds,
+                db_url,
+            )
+            all_results[result_key]["No Tools"] = results
 
             if run_with_tools:
-                with_tools_cfg = dict(WITH_TOOLS_RESTAURANT)
-                with_tools_cfg["vad_mode"] = vad_mode
-                results = run_scenario(
-                    API_BASE_URL,
-                    auth_headers,
-                    "With Tools",
-                    with_tools_cfg,
-                    WITH_TOOLS_CALLER,
-                    model,
-                    args.rounds,
-                    db_url,
-                    doc_id=doc_id,
-                )
-                all_results[result_key]["With Tools"] = results
-
-            is_last = model == args.models[-1] and vad_mode == vad_modes[-1]
-            if not is_last:
-                print("\n  Waiting 10s before next config...")
+                print("\n  Waiting 10s between scenarios...")
                 time.sleep(10)
+
+        if run_with_tools:
+            with_tools_cfg = dict(WITH_TOOLS_RESTAURANT)
+            results = run_scenario(
+                API_BASE_URL,
+                auth_headers,
+                "With Tools",
+                with_tools_cfg,
+                WITH_TOOLS_CALLER,
+                model,
+                args.rounds,
+                db_url,
+                doc_id=doc_id,
+            )
+            all_results[result_key]["With Tools"] = results
+
+        is_last = model == args.models[-1]
+        if not is_last:
+            print("\n  Waiting 10s before next config...")
+            time.sleep(10)
 
     # Report.
     print_latency_report(all_results)

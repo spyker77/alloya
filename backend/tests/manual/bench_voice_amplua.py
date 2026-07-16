@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import base64
 import json
+import struct
 import sys
 import time
 import wave
@@ -18,6 +19,21 @@ PROMPT_TEXT = "Скажи одно предложение: «Добро пожа
 OUT_DIR = Path("/tmp/yandex_voice_amplua")
 RATE = 24000
 TIMEOUT = 30.0
+
+
+def _spectral_proxy(pcm: bytes, rate: int) -> dict:
+    samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+    if len(samples) < 100:
+        return {"lo_rms": 0, "hi_rms": 0, "hi_lo_ratio": 0}
+    low = [(samples[i] + samples[i + 1]) // 2 for i in range(0, len(samples) - 1, 2)]
+    high = [(samples[i] - samples[i + 1]) // 2 for i in range(0, len(samples) - 1, 2)]
+    lo_rms = (sum(s * s for s in low) / len(low)) ** 0.5
+    hi_rms = (sum(s * s for s in high) / len(high)) ** 0.5
+    return {
+        "lo_rms": round(lo_rms),
+        "hi_rms": round(hi_rms),
+        "hi_lo_ratio": round(hi_rms / lo_rms, 3) if lo_rms else 0,
+    }
 
 
 async def probe(voice: str, amplua: str) -> dict:
@@ -91,6 +107,9 @@ async def probe(voice: str, amplua: str) -> dict:
         "stream_ms": round(stream_ms, 0) if stream_ms is not None else None,
     }
 
+    if pcm_bytes:
+        result["spectral"] = _spectral_proxy(pcm_bytes, RATE)
+
     if pcm_bytes and not error_msg:
         path = OUT_DIR / f"{voice}_{amplua}.wav"
         with wave.open(str(path), "wb") as wav:
@@ -123,7 +142,9 @@ async def main(args: argparse.Namespace) -> int:
                 print(f"  ❌ {res['error']}")
             else:
                 ttf = f"{res['ttf_ms']:.0f}" if res["ttf_ms"] is not None else "—"
-                print(f"  ✓ {res['bytes']} bytes  {res['duration_s']}s  ttf={ttf}ms  → {res.get('wav_path')}")
+                sp = res.get("spectral", {})
+                band = f"  hi/lo={sp.get('hi_lo_ratio')}" if sp else ""
+                print(f"  ✓ {res['bytes']} bytes  {res['duration_s']}s  ttf={ttf}ms{band}  → {res.get('wav_path')}")
 
     print("\n=== Summary")
     failed = [r for r in results if r["error"]]

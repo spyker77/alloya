@@ -47,7 +47,6 @@ async def test_ensure_demo_assistant_creates_from_scratch(db_session):
         )
     ).scalar_one()
     assert assistant.language == LanguageEnum.RU
-    assert assistant.max_duration_seconds == 180
     assert assistant.recording_enabled is False
     assert assistant.role_type == AgentRoleEnum.SUPPORT_AGENT
 

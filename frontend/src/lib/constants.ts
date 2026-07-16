@@ -272,13 +272,7 @@ export function validateCron(expression: string): boolean {
 
 export const COMPLETED_CALL_REMOVAL_DELAY_MS = 60000;
 
-import type { VadModeEnum, LanguageEnum } from '$lib/api/generated';
-
-export const DEFAULT_VAD_MODE: VadModeEnum = 'medium';
-
-export const DEFAULT_SILENCE_TIMEOUT_SECONDS = 30;
-
-export const DEFAULT_MAX_DURATION_SECONDS = 300;
+import type { LanguageEnum } from '$lib/api/generated';
 
 export const DEFAULT_VOICE: VoiceType = 'marina';
 

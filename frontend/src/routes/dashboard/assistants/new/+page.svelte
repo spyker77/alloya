@@ -23,16 +23,7 @@
 	import { AvatarStageField } from '$lib/components/ui/avatar';
 	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { AssistantForm } from '$lib/components/assistant-form';
-	import {
-		FirstMessageMode,
-		DEFAULT_VAD_MODE,
-		DEFAULT_SILENCE_TIMEOUT_SECONDS,
-		DEFAULT_MAX_DURATION_SECONDS,
-		DEFAULT_VOICE,
-		DEFAULT_MODEL,
-		DEFAULT_LANGUAGE,
-		coerceVoice
-	} from '$lib/constants';
+	import { FirstMessageMode, DEFAULT_VOICE, DEFAULT_MODEL, DEFAULT_LANGUAGE, coerceVoice } from '$lib/constants';
 	import {
 		DEFAULT_AMPLUA,
 		defaultAmpluaForVoice,
@@ -48,9 +39,6 @@
 	let description = $state('');
 	let systemPrompt = $state('');
 	let llmModel = $state(DEFAULT_MODEL);
-	let vadMode = $state(DEFAULT_VAD_MODE);
-	let silenceTimeoutSeconds = $state(DEFAULT_SILENCE_TIMEOUT_SECONDS);
-	let maxDurationSeconds = $state(DEFAULT_MAX_DURATION_SECONDS);
 	let voice = $state(DEFAULT_VOICE);
 	let amplua = $state<YandexAmpluaType>(DEFAULT_AMPLUA);
 	let language = $state(DEFAULT_LANGUAGE);
@@ -91,9 +79,6 @@
 		amplua = isAmpluaCompatible(voice, proposedAmplua) ? proposedAmplua : defaultAmpluaForVoice(voice);
 
 		enabledBuiltinTools = role.default_enabled_builtin_tools || [];
-		vadMode = role.default_vad_mode ?? DEFAULT_VAD_MODE;
-		silenceTimeoutSeconds = role.default_silence_timeout_seconds ?? DEFAULT_SILENCE_TIMEOUT_SECONDS;
-		maxDurationSeconds = role.default_max_duration_seconds ?? DEFAULT_MAX_DURATION_SECONDS;
 
 		autoRetryEnabled = role.default_auto_retry_enabled ?? false;
 		autoRetryMaxAttempts = role.default_max_retry_attempts ?? 3;
@@ -117,9 +102,6 @@
 				description: description || null,
 				system_prompt: systemPrompt,
 				llm_model: llmModel,
-				vad_mode: vadMode,
-				silence_timeout_seconds: silenceTimeoutSeconds,
-				max_duration_seconds: maxDurationSeconds,
 				voice,
 				amplua,
 				language,
@@ -241,9 +223,6 @@
 			bind:description
 			bind:systemPrompt
 			bind:llmModel
-			bind:vadMode
-			bind:silenceTimeoutSeconds
-			bind:maxDurationSeconds
 			bind:voice
 			bind:amplua
 			bind:sendFirstMessage

@@ -294,8 +294,8 @@ def test_empty_tracker_summary():
 
     assert summary["turn_count"] == 0
     assert summary["inference"]["values_ms"] == []
-    assert summary["pipeline"]["mean"] == 0.0
-    assert summary["vad"]["median"] == 0.0
+    assert summary["inference"]["mean"] == 0.0
+    assert summary["inference"]["median"] == 0.0
 
 
 def test_mark_speech_stopped_captures_pending():
@@ -306,7 +306,7 @@ def test_mark_speech_stopped_captures_pending():
 
 
 def test_single_turn_measurement():
-    tracker = TurnLatencyTracker(vad_window_ms=200.0)  # configured VAD silence window
+    tracker = TurnLatencyTracker()
 
     tracker.mark_speech_stopped(1.200)  # VAD endpoint detected
     turn = tracker.mark_first_audio_delta(1.500)  # inference takes 300ms
@@ -314,21 +314,11 @@ def test_single_turn_measurement():
     assert turn is not None
     assert isinstance(turn, TurnLatency)
     assert turn.turn_index == 0
-    assert turn.vad_ms == pytest.approx(200.0, abs=0.1)  # from config, not measured per-turn
     assert turn.inference_ms == pytest.approx(300.0, abs=0.1)  # speech_stopped → first audio
-    assert turn.pipeline_ms == pytest.approx(500.0, abs=0.1)  # full perceived = vad + inference
-
-
-def test_pipeline_equals_vad_plus_inference():
-    tracker = TurnLatencyTracker(vad_window_ms=700.0)
-    tracker.mark_speech_stopped(10.1)
-    turn = tracker.mark_first_audio_delta(10.4)
-
-    assert turn.pipeline_ms == pytest.approx(turn.vad_ms + turn.inference_ms, abs=0.2)
 
 
 def test_audio_delta_without_speech_stop_is_skipped():
-    tracker = TurnLatencyTracker(vad_window_ms=200.0)
+    tracker = TurnLatencyTracker()
     result = tracker.mark_first_audio_delta(1.5)
 
     assert result is None
@@ -336,7 +326,7 @@ def test_audio_delta_without_speech_stop_is_skipped():
 
 
 def test_unpaired_turns_excluded_from_median():
-    tracker = TurnLatencyTracker(vad_window_ms=500.0)
+    tracker = TurnLatencyTracker()
     assert tracker.mark_first_audio_delta(0.02) is None  # greeting, no speech_stopped → skipped
     for base in (1.0, 2.0):  # two real turns, ~320ms inference each
         tracker.mark_speech_stopped(base + 0.02)
@@ -345,7 +335,6 @@ def test_unpaired_turns_excluded_from_median():
     summary = tracker.to_summary()
     assert summary["turn_count"] == 2  # greeting excluded
     assert summary["inference"]["median"] == pytest.approx(320.0, abs=1.0)  # real inference, not ~17ms
-    assert summary["pipeline"]["median"] == pytest.approx(820.0, abs=1.0)  # perceived = 500 VAD + 320 inference
 
 
 def test_pending_consumed_after_audio_delta():
@@ -422,10 +411,10 @@ def test_summary_consistent_shape():
     filled_summary = tracker.to_summary()
 
     # Both must have the core keys (tool_timings only present when non-empty).
-    core_keys = {"turn_count", "inference", "pipeline", "vad"}
+    core_keys = {"turn_count", "inference"}
     assert core_keys.issubset(set(empty_summary.keys()))
     assert core_keys.issubset(set(filled_summary.keys()))
-    for category in ["inference", "pipeline", "vad"]:
+    for category in ["inference"]:
         assert set(empty_summary[category].keys()) == set(filled_summary[category].keys())
 
 
@@ -457,10 +446,7 @@ def test_latency_values_rounded_to_one_decimal():
     tracker = TurnLatencyTracker()
     tracker.mark_speech_stopped(1.1234)
     turn = tracker.mark_first_audio_delta(1.4567)
-
-    assert turn.vad_ms == round(turn.vad_ms, 1)
     assert turn.inference_ms == round(turn.inference_ms, 1)
-    assert turn.pipeline_ms == round(turn.pipeline_ms, 1)
 
 
 def test_tool_timings_record_during_inflight_turn():

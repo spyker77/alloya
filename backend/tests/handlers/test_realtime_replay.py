@@ -7,7 +7,6 @@ import orjson
 import pytest
 import websockets
 
-from src.enums.assistant import VadModeEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
@@ -287,7 +286,6 @@ async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
         teammates=[],
         name="Replay",
         description=None,
-        vad_mode=VadModeEnum.MEDIUM,
         llm_model="m",
     )
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
@@ -315,7 +313,6 @@ async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
         workspace_id=None,
         name="Replay",
         description=None,
-        vad_mode=VadModeEnum.MEDIUM,
         llm_model="m",
     )
     h.realtime.connection_params = lambda _m: ("ws://fake", {})

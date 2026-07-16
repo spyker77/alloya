@@ -494,7 +494,6 @@ def assistant_config_factory(test_user):
             "llm_model": "gpt-realtime-2.1",
             "enabled_builtin_tools": [],
             "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST,
-            "max_duration_seconds": 300,
         }
         data.update(overrides)
         return AssistantConfig(**data)

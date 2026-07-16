@@ -106,7 +106,7 @@ class CallSessionManager:
         config = self.handler.assistant_config
         initial_message = self._build_initial_message(config)
         # Disable VAD while the assistant speaks first (consent and/or greeting).
-        turn_detection = None if initial_message else build_vad_config(config.vad_mode)
+        turn_detection = None if initial_message else build_vad_config()
         await self.push_session_update(ws, turn_detection, self.handler.system_message)
         if initial_message:
             await self._send_initial_message(ws, initial_message)
@@ -138,9 +138,9 @@ class CallSessionManager:
 
     async def enable_turn_detection(self, ws) -> None:
         logger.info(f"Enabling turn detection for call {self.handler.call_id}")
-        vad = build_vad_config(self.handler.assistant_config.vad_mode)
+        vad = build_vad_config()
         await self.push_session_update(ws, vad, self.handler.system_message)
 
     async def send_reconnect_config(self, ws, system_message: str) -> None:
-        vad = build_vad_config(self.handler.assistant_config.vad_mode)
+        vad = build_vad_config()
         await self.push_session_update(ws, vad, system_message)

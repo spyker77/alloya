@@ -8,7 +8,6 @@ from src.enums.assistant import (
     AgentRoleEnum,
     BuiltinToolEnum,
     FirstMessageModeEnum,
-    VadModeEnum,
     YandexAmpluaEnum,
 )
 from src.enums.assistant import (
@@ -162,9 +161,6 @@ class RoleDefinitionResponse(BaseModel):
     default_amplua: YandexAmpluaEnum
     default_language: LanguageEnum
     default_enabled_builtin_tools: list[BuiltinToolEnum]
-    default_vad_mode: VadModeEnum
-    default_silence_timeout_seconds: int
-    default_max_duration_seconds: int
     default_auto_retry_enabled: bool
     default_max_retry_attempts: int
     default_retry_delay_minutes: int

@@ -25,7 +25,7 @@ from src.enums.telephony import (
     MessageRoleEnum,
 )
 from src.handlers.call_helpers.audio import CallRecorder
-from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
@@ -81,7 +81,6 @@ from src.schemas.live_events import (
     LiveWhisperSentEvent,
 )
 from src.services.billing import calculate_call_billing, debit_balance
-from src.services.call import resolve_call_budget_seconds
 from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, CallSessionService
 from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
@@ -258,7 +257,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.realtime = get_realtime_provider(target_config.llm_model)
         self.active_assistant_id = target_config.assistant_id
         self.tools_executor.dispatcher = None
-        self.state.turn_latency.vad_window_ms = build_vad_config(target_config.vad_mode).get("silence_duration_ms", 0.0)
 
         await self._record_config_segment(target_config)
         await self.update_call_messages(MessageBuilder.system_message(f"Передано специалисту: {target_config.name}"))
@@ -341,9 +339,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def _handle_start_event(self, event: TelephonyStreamStarted) -> None:
         self.state.call_start_time = utcnow()
         logger.info(f"Telephony stream started for call {self.call_id}: stream_id={event.stream_id}")
-        self.state.turn_latency.vad_window_ms = build_vad_config(self.assistant_config.vad_mode).get(
-            "silence_duration_ms", 0.0
-        )
 
         self.call.status = CallStatusEnum.PROCESSING
         self.call.started_at = self.state.call_start_time
@@ -380,14 +375,13 @@ class CallWebSocketHandler(ControlPlaneMixin):
         except Exception:
             logger.warning(f"Failed to broadcast call started for {self.call_id}")
 
-        async with db_context() as db:
-            max_call_seconds = await resolve_call_budget_seconds(db, self.assistant_config)
-
-        self.tasks.call_timeout = asyncio.create_task(self.lifecycle_manager.enforce_max_call_length(max_call_seconds))
+        self.tasks.call_timeout = asyncio.create_task(
+            self.lifecycle_manager.enforce_max_call_length(LIMITS.MAX_CALL_LENGTH)
+        )
         self.tasks.silence_monitor = asyncio.create_task(self._silence_monitor_loop())
         self.tasks.whisper_listener = asyncio.create_task(self._whisper_listener_loop())
 
-        failsafe_delay = max_call_seconds + TIMEOUTS.MASTER_FAILSAFE_BUFFER
+        failsafe_delay = LIMITS.MAX_CALL_LENGTH + TIMEOUTS.MASTER_FAILSAFE_BUFFER
         self.tasks.master_failsafe = asyncio.create_task(
             self.lifecycle_manager.master_failsafe_termination(failsafe_delay)
         )
@@ -409,9 +403,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     async def _silence_monitor_loop(self) -> None:
         try:
-            silence_timeout = self.assistant_config.silence_timeout_seconds
-            if silence_timeout <= 0:
-                return
+            silence_timeout = LIMITS.SILENCE_TIMEOUT
 
             self._cp_mark_activity()
 
@@ -1003,13 +995,9 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         latency_summary = self.state.turn_latency.to_summary()
         if latency_summary.get("turn_count"):
-            p = latency_summary["pipeline"]
             i = latency_summary["inference"]
-            v = latency_summary["vad"]
             latency_info = (
-                f", Pipeline: median={p['median']}ms mean={p['mean']}ms "
-                f"(VAD median={v['median']}ms + inference median={i['median']}ms) "
-                f"[{latency_summary['turn_count']} turns]"
+                f", Inference: median={i['median']}ms mean={i['mean']}ms [{latency_summary['turn_count']} turns]"
             )
         else:
             latency_info = ""
@@ -1038,7 +1026,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return EndCallReasonEnum.SILENCE_TIMEOUT
         if self.hangup_state.requested:
             return EndCallReasonEnum.ASSISTANT_REQUEST
-        if duration >= (self.assistant_config.max_duration_seconds - 1):
+        if duration >= (LIMITS.MAX_CALL_LENGTH - 1):
             return EndCallReasonEnum.MAX_DURATION_REACHED
         return EndCallReasonEnum.USER_HANGUP
 

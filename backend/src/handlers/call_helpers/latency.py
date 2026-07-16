@@ -23,8 +23,4 @@ class CallLatencyObserver:
                 turn = self._tracker.mark_first_audio_delta(mono_now)
                 if turn:
                     record_turn(turn)
-                    logger.info(
-                        f"Call {self._call_id} - Turn {turn.turn_index}: "
-                        f"pipeline={turn.pipeline_ms}ms "
-                        f"(VAD={turn.vad_ms}ms + inference={turn.inference_ms}ms)"
-                    )
+                    logger.info(f"Call {self._call_id} - Turn {turn.turn_index}: inference={turn.inference_ms}ms")

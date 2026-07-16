@@ -10,7 +10,6 @@ from src.enums.assistant import (
     AgentRoleEnum,
     BuiltinToolEnum,
     FirstMessageModeEnum,
-    VadModeEnum,
     VoiceEnum,
     YandexAmpluaEnum,
     YandexVoiceEnum,
@@ -46,12 +45,6 @@ class AssistantCreate(BaseModel):
         description="Yandex voice persona (амплуа); must be compatible with the selected voice.",
     )
     llm_model: str = Field(..., description="Realtime model identifier from the model registry")
-    vad_mode: VadModeEnum = Field(
-        default=VadModeEnum.MEDIUM,
-        description="Turn detection responsiveness: low (patient), medium (balanced), high (responsive)",
-    )
-    silence_timeout_seconds: int = Field(default=30, ge=5, le=120, description="Hang up after X seconds of silence")
-    max_duration_seconds: int = Field(default=300, ge=30, le=3600, description="Max call duration in seconds")
     first_message: str | None = Field(None, description="AI speaks first with this message")
     first_message_mode: FirstMessageModeEnum = Field(
         ...,
@@ -162,9 +155,6 @@ class AssistantUpdate(BaseModel):
     voice: VoiceEnum | None = None
     amplua: YandexAmpluaEnum | None = None
     llm_model: str | None = None
-    vad_mode: VadModeEnum | None = None
-    silence_timeout_seconds: int | None = Field(None, ge=5, le=120)
-    max_duration_seconds: int | None = Field(None, ge=30, le=3600)
     first_message: str | None = None
     first_message_mode: FirstMessageModeEnum | None = None
     tools: list[dict] | None = None
@@ -235,9 +225,6 @@ class AssistantResponse(BaseModel):
     voice: VoiceEnum
     amplua: YandexAmpluaEnum
     llm_model: str
-    vad_mode: VadModeEnum
-    silence_timeout_seconds: int
-    max_duration_seconds: int
     first_message: str | None
     first_message_mode: FirstMessageModeEnum
     tools: list[dict]

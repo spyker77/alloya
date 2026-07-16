@@ -35,13 +35,10 @@ UNDER_TEST = {
     "voice": "marin",
     "language": "ru",
     "llm_model": DEFAULT_REALTIME_MODEL,
-    "silence_timeout_seconds": 30,
-    "max_duration_seconds": 120,
     "first_message": "Клиника «Улыбка», здравствуйте! Чем могу помочь?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
     "recording_enabled": False,
-    "vad_mode": "medium",
 }
 
 
@@ -55,12 +52,9 @@ def _caller(prompt: str) -> dict:
         "voice": "cedar",
         "language": "ru",
         "llm_model": DEFAULT_REALTIME_MODEL,
-        "silence_timeout_seconds": 30,
-        "max_duration_seconds": 120,
         "first_message_mode": "user-speaks-first",  # wait for the clinic to greet, then react
         "enabled_builtin_tools": [],
         "recording_enabled": False,
-        "vad_mode": "medium",
     }
 
 

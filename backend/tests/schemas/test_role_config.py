@@ -87,16 +87,6 @@ def test_role_tools_are_valid_enum_values(role):
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
-def test_role_duration_and_timeouts_positive(role):
-    cfg = ROLE_CONFIGS[role]
-    assert cfg.default_silence_timeout_seconds > 0
-    assert cfg.default_max_duration_seconds > 0
-    # Max call duration must exceed silence timeout (otherwise silence timeout
-    # can never fire before the hard cap).
-    assert cfg.default_max_duration_seconds > cfg.default_silence_timeout_seconds
-
-
-@pytest.mark.parametrize("role", list(AgentRoleEnum))
 def test_role_default_amplua_compatible_with_default_voice(role):
     cfg = ROLE_CONFIGS[role]
     assert isinstance(cfg.default_voice, YandexVoiceEnum), (

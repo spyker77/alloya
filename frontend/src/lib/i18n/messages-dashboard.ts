@@ -63,8 +63,6 @@ export const assistants_form_autoretrydesc = (): string =>
 	'Автоматически перезванивать, если абонент не ответил или занят.';
 export const assistants_form_basicinfo = (): string => 'Об ассистенте';
 export const assistants_form_basicinfodesc = (): string => 'Личность и характер ассистента.';
-export const assistants_form_callbehavior = (): string => 'Стиль общения';
-export const assistants_form_callbehaviordesc = (): string => 'Поведение во время звонка.';
 export const assistants_form_consentmessagerequired = (): string =>
 	'Введите сообщение о согласии на запись или отключите запись разговора.';
 export const assistants_form_customtools = (): string => 'Дополнительные навыки';
@@ -96,8 +94,6 @@ export const assistants_form_mcpserversmanage = (): string => 'Управлят�
 export const assistants_form_mcpserversnone = (): string => 'MCP-серверы пока не подключены.';
 export const assistants_form_mcpserverstitle = (): string => 'MCP-серверы';
 export const assistants_form_mcpserversuseall = (): string => 'Использовать все доступные MCP-серверы';
-export const assistants_form_maxduration = (): string => 'Длительность';
-export const assistants_form_maxdurationdesc = (): string => 'Максимальная длительность звонка.';
 export const assistants_form_message = (): string => 'Сообщение';
 export const assistants_form_name = (): string => 'Имя';
 export const assistants_form_nameplaceholder = (): string => 'например, Алекс из поддержки';
@@ -114,8 +110,6 @@ export const assistants_form_selfimprovedesc = (): string =>
 	'Ассистент учится на каждом звонке и автоматически улучшает своё поведение. Отключено по умолчанию.';
 export const assistants_form_selfimproveenabled = (): string => 'Включить самообучение';
 export const assistants_form_sendfirstmessage = (): string => 'Начать звонок с приветствия';
-export const assistants_form_silencetimeout = (): string => 'Терпение';
-export const assistants_form_silencetimeoutdesc = (): string => 'Время ожидания до завершения тихого звонка.';
 export const assistants_form_systemprompt = (): string => 'Инструкции';
 export const assistants_form_systempromptdesc = (): string => 'Как ваш ассистент должен себя вести.';
 export const assistants_form_systempromptplaceholder = (): string =>
@@ -135,10 +129,6 @@ export const assistants_form_transferenable = (): string => 'Разрешить 
 export const assistants_form_transfertool = (): string => 'Перевод звонка';
 export const assistants_form_transfertooldesc = (): string =>
 	'Разрешить ассистенту переводить звонок на живого оператора.';
-export const assistants_form_vadmode = (): string => 'Темп ответа';
-export const assistants_form_vadmode_high = (): string => 'Отзывчивый';
-export const assistants_form_vadmode_low = (): string => 'Терпеливый';
-export const assistants_form_vadmode_medium = (): string => 'Сбалансированный';
 export const assistants_form_voice = (): string => 'Голос';
 export const assistants_form_voicedesc = (): string => 'Как ваш ассистент звучит.';
 export const assistants_voicestudio_caption = (): string => 'Ассистент произнесёт:';

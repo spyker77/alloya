@@ -87,12 +87,6 @@ def default_amplua_for_voice(voice: YandexVoiceEnum) -> YandexAmpluaEnum:
 VoiceEnum = OpenAIVoiceEnum | YandexVoiceEnum
 
 
-class VadModeEnum(StrEnum):
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-
-
 class BuiltinToolEnum(StrEnum):
     TRANSFER = "transfer"
     SCHEDULE_CALLBACK = "schedule_callback"

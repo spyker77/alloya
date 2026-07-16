@@ -3,11 +3,9 @@ import pytest
 from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.state import TurnLatencyTracker
 
-VAD_WINDOW_MS = 200.0  # stand-in for the configured VAD silence_duration
-
 
 def _make_tracker_and_observer() -> tuple[TurnLatencyTracker, CallLatencyObserver]:
-    tracker = TurnLatencyTracker(vad_window_ms=VAD_WINDOW_MS)
+    tracker = TurnLatencyTracker()
     return tracker, CallLatencyObserver(tracker, call_id="test-call")
 
 
@@ -25,9 +23,7 @@ async def test_audio_delta_records_perceived_latency():
 
     assert len(tracker.turns) == 1
     assert tracker.turns[0].turn_index == 0
-    assert tracker.turns[0].vad_ms == pytest.approx(200.0, abs=0.1)  # configured VAD window
     assert tracker.turns[0].inference_ms == pytest.approx(300.0, abs=0.1)  # speech_stopped → first audio
-    assert tracker.turns[0].pipeline_ms == pytest.approx(500.0, abs=0.1)  # full perceived = vad + inference
 
 
 async def test_first_delta_gating_same_item_id():
@@ -70,7 +66,6 @@ async def test_greeting_then_real_turn_excludes_greeting():
 
     assert len(tracker.turns) == 1
     assert tracker.turns[0].inference_ms == pytest.approx(320.0, abs=1.0)
-    assert tracker.turns[0].pipeline_ms == pytest.approx(520.0, abs=1.0)  # 200 VAD + 320 inference
 
 
 async def test_observer_ignores_unknown_openai_events():
@@ -102,7 +97,7 @@ async def test_full_multi_turn_flow():
     await observer.on_openai_event("response.output_audio.delta", {"item_id": "resp_1"}, 16.5)
 
     assert len(tracker.turns) == 2
-    assert tracker.turns[0].pipeline_ms < tracker.turns[1].pipeline_ms  # same VAD window, longer inference
+    assert tracker.turns[0].inference_ms < tracker.turns[1].inference_ms  # longer inference on turn 2
 
 
 async def test_vad_window_defaults_to_zero_pipeline_equals_inference():
@@ -110,6 +105,3 @@ async def test_vad_window_defaults_to_zero_pipeline_equals_inference():
     observer = CallLatencyObserver(tracker, call_id="test-call")
     await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 1.0)
     await observer.on_openai_event("response.output_audio.delta", {"item_id": "r"}, 1.3)
-
-    assert tracker.turns[0].vad_ms == 0.0
-    assert tracker.turns[0].pipeline_ms == pytest.approx(tracker.turns[0].inference_ms, abs=0.1)

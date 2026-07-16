@@ -13,7 +13,7 @@ from sqlalchemy.orm import undefer
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.models import Unit, price_usage
-from src.enums.assistant import ModelProviderEnum, VadModeEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.assistant import ModelProviderEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import CallStatusEnum, EndCallReasonEnum, SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
@@ -301,7 +301,7 @@ def _make_error_handler() -> CallWebSocketHandler:
     handler.call_id = "test-provider-error"
     handler.state = CallState()
     handler.hangup_state = HangupState()
-    handler.assistant_config = SimpleNamespace(max_duration_seconds=300)
+    handler.assistant_config = SimpleNamespace()
     handler.update_call_messages = AsyncMock()
     handler.request_hangup = AsyncMock()
     return handler
@@ -386,7 +386,6 @@ async def test_transcription_refreshes_silence_activity():
 
 async def test_silence_monitor_spares_speaking_caller(monkeypatch):
     handler = _make_control_handler()
-    handler.assistant_config.silence_timeout_seconds = 10
     handler.state.speech.user_speaking = True
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -976,18 +975,14 @@ async def test_new_response_recovers_stuck_user_speaking_telephony():
     assert handler.state.speech.user_speaking is False
 
 
-def _make_lifecycle_handler(silence_timeout_seconds: float = 10, max_duration_seconds: float = 300):
+def _make_lifecycle_handler():
     handler = object.__new__(CallWebSocketHandler)
     handler.turn = TurnEngine()
     handler.call_id = "test-lifecycle"
     handler.state = CallState()
     handler.hangup_state = HangupState()
     handler.tasks = TaskState()
-    handler.assistant_config = SimpleNamespace(
-        silence_timeout_seconds=silence_timeout_seconds,
-        max_duration_seconds=max_duration_seconds,
-        teammates=[],
-    )
+    handler.assistant_config = SimpleNamespace(teammates=[])
     handler.call = SimpleNamespace(call_sid="CA_test")
     handler.telephony_control = AsyncMock()
     handler.provider_ws = AsyncMock()
@@ -998,7 +993,7 @@ def _make_lifecycle_handler(silence_timeout_seconds: float = 10, max_duration_se
 
 
 async def test_silence_monitor_ends_call_on_timeout(monkeypatch):
-    handler = _make_lifecycle_handler(silence_timeout_seconds=10)
+    handler = _make_lifecycle_handler()
     handler.request_hangup = AsyncMock()
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -1014,17 +1009,8 @@ async def test_silence_monitor_ends_call_on_timeout(monkeypatch):
     handler.request_hangup.assert_awaited_once_with(mode=HangupMode.IMMEDIATE)
 
 
-async def test_silence_monitor_disabled_returns_immediately():
-    handler = _make_lifecycle_handler(silence_timeout_seconds=0)
-    handler.request_hangup = AsyncMock()
-
-    await handler._silence_monitor_loop()
-
-    handler.request_hangup.assert_not_called()
-
-
 async def test_silence_monitor_skips_when_closing(monkeypatch):
-    handler = _make_lifecycle_handler(silence_timeout_seconds=10)
+    handler = _make_lifecycle_handler()
     handler.hangup_state.closing = True
     handler.request_hangup = AsyncMock()
     clock = [0.0]
@@ -1042,7 +1028,7 @@ async def test_silence_monitor_skips_when_closing(monkeypatch):
 
 
 async def test_idle_reengage_single_checkin():
-    handler = _make_lifecycle_handler(silence_timeout_seconds=30)
+    handler = _make_lifecycle_handler()
     handler._cp_play_reengagement = AsyncMock()
 
     await handler._maybe_idle_reengage(elapsed_silence=20, silence_timeout=30)  # >= T-LEAD (20) → the check-in
@@ -1052,7 +1038,7 @@ async def test_idle_reengage_single_checkin():
 
 
 async def test_idle_reengage_silent_before_threshold():
-    handler = _make_lifecycle_handler(silence_timeout_seconds=30)
+    handler = _make_lifecycle_handler()
     handler._cp_play_reengagement = AsyncMock()
 
     await handler._maybe_idle_reengage(elapsed_silence=19, silence_timeout=30)  # below T-LEAD (20) → not yet
@@ -1062,7 +1048,7 @@ async def test_idle_reengage_silent_before_threshold():
 
 
 async def test_idle_reengage_fires_once_then_stops():
-    handler = _make_lifecycle_handler(silence_timeout_seconds=30)
+    handler = _make_lifecycle_handler()
     handler._cp_play_reengagement = AsyncMock()
 
     await handler._maybe_idle_reengage(20, 30)  # the check-in (>= T-LEAD = 20)
@@ -1074,7 +1060,7 @@ async def test_idle_reengage_fires_once_then_stops():
 
 
 async def test_idle_reengage_spares_speaking_caller():
-    handler = _make_lifecycle_handler(silence_timeout_seconds=30)
+    handler = _make_lifecycle_handler()
     handler.state.speech.user_speaking = True
     handler._cp_play_reengagement = AsyncMock()
 
@@ -1085,7 +1071,7 @@ async def test_idle_reengage_spares_speaking_caller():
 
 async def test_idle_reengage_skipped_when_timeout_too_short():
     # T=12: the check-in would land at 2s (12 - LEAD 10), below the MIN_SILENCE floor → skip; goodbye only
-    handler = _make_lifecycle_handler(silence_timeout_seconds=12)
+    handler = _make_lifecycle_handler()
     handler._cp_play_reengagement = AsyncMock()
 
     await handler._maybe_idle_reengage(elapsed_silence=11, silence_timeout=12)
@@ -1095,7 +1081,7 @@ async def test_idle_reengage_skipped_when_timeout_too_short():
 
 
 async def _idle_schedule(silence_timeout: float) -> list[tuple[int, str]]:
-    handler = _make_lifecycle_handler(silence_timeout_seconds=silence_timeout)
+    handler = _make_lifecycle_handler()
     handler._cp_play_reengagement = AsyncMock()
     fired: list[tuple[int, str]] = []
     seen = 0
@@ -1123,7 +1109,7 @@ async def test_idle_checkin_schedule_across_patience(timeout, expected):
 
 
 async def test_telephony_drops_own_nudge_echo_during_playback():
-    handler = _make_lifecycle_handler(silence_timeout_seconds=30)
+    handler = _make_lifecycle_handler()
     handler.state.speech.last_activity_monotonic = 100.0
     handler._idle_reengaged = True
     handler._idle_nudge_in_flight = True
@@ -1244,7 +1230,7 @@ async def test_nudge_audio_does_not_reset_the_silence_clock():
 
 
 async def test_silence_monitor_nudges_then_hangs_up_if_unanswered(monkeypatch):
-    handler = _make_lifecycle_handler(silence_timeout_seconds=30)
+    handler = _make_lifecycle_handler()
     handler.request_hangup = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
     clock = [0.0]
@@ -1368,7 +1354,7 @@ def test_user_recently_spoke_branches(monkeypatch):
 
 
 async def test_enforce_max_call_length_terminates_and_finalizes(monkeypatch):
-    handler = _make_lifecycle_handler(max_duration_seconds=300)
+    handler = _make_lifecycle_handler()
     handler.finalize_call_once = AsyncMock()
     handler.lifecycle_manager.terminate_call = AsyncMock(return_value=True)
     handler.lifecycle_manager.close_connections = AsyncMock()
@@ -1381,7 +1367,7 @@ async def test_enforce_max_call_length_terminates_and_finalizes(monkeypatch):
 
 
 async def test_enforce_max_call_length_skips_when_already_finalized(monkeypatch):
-    handler = _make_lifecycle_handler(max_duration_seconds=300)
+    handler = _make_lifecycle_handler()
     handler.state.finalized = True
     handler.finalize_call_once = AsyncMock()
     handler.lifecycle_manager.terminate_call = AsyncMock(return_value=True)
@@ -1768,7 +1754,6 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
     handler.assistant_config = SimpleNamespace(
         teammates=[],
         llm_model="speech-realtime-260528",
-        vad_mode=VadModeEnum.MEDIUM,
     )
     handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
     handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock())
@@ -1805,7 +1790,7 @@ async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
     handler.state.messages = []
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
-    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m", vad_mode=VadModeEnum.MEDIUM)
+    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m")
     handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
@@ -1834,7 +1819,6 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     handler.assistant_config = SimpleNamespace(
         teammates=[],
         llm_model="m",
-        vad_mode=VadModeEnum.MEDIUM,
         voice=YandexVoiceEnum.LERA,
         amplua=YandexAmpluaEnum.FRIENDLY,
     )
@@ -1872,7 +1856,7 @@ async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypa
     handler.state.messages = []
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
-    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m", vad_mode=VadModeEnum.MEDIUM)
+    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m")
     handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
     handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock(side_effect=RuntimeError("socket died")))
     handler._cp_play_reengagement = AsyncMock()

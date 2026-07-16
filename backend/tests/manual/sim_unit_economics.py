@@ -607,7 +607,7 @@ def sensitivity_grid(
                 customer_price_vat_included=scenario.customer_price_vat_included,
             )
             pl = compute_monthly_pl(plan, scen, shape_at_dur, rates, fx_usd_to_rub, mix=mix, use_byoc=use_byoc)
-            row[f"absorb_{int(absorb)}"] = pl.margin_pct
+            row[f"absorb_{int(absorb)}"] = pl.gross_margin_pct  # §6.1.1 floor is on GROSS margin
         rows.append(row)
     return rows
 

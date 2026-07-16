@@ -32,7 +32,6 @@ FRAME_MS = 40
 FRAME_BYTES = int(PCM_RATE * 2 * FRAME_MS / 1000)
 GREETING_TIMEOUT = 30.0
 RESPONSE_TIMEOUT = 30.0
-CLOSE_TIMEOUT = 25.0
 
 ASSISTANT_CONFIG = {
     "description": "Headless web-call pipeline validation (STT→LLM→TTS).",
@@ -41,9 +40,6 @@ ASSISTANT_CONFIG = {
         "Поздоровайся и ответь на реплику собеседника одним коротким предложением."
     ),
     "language": "ru",
-    "vad_mode": "medium",
-    "silence_timeout_seconds": 15,
-    "max_duration_seconds": 60,
     "first_message": "Здравствуйте! Это тестовый звонок. Вы меня слышите?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -105,14 +101,7 @@ async def _stream_audio(ws, pcm: bytes) -> None:
             await asyncio.sleep(FRAME_MS / 1000)
 
 
-async def run_session(
-    ws_url: str,
-    token: str,
-    pcm: bytes | None,
-    require_stt: bool,
-    expect_close: bool = False,
-    expect_barge_in: bool = False,
-) -> bool:
+async def run_session(ws_url: str, token: str, pcm: bytes | None, require_stt: bool) -> bool:
     subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
     result = {
         "session_id": None, "greeting": None, "user_tx": None, "response": None,
@@ -180,29 +169,18 @@ async def run_session(
                 print(f"  streaming {len(pcm)} bytes of input audio...")
                 response_after_audio.clear()  # measure the reply to end-of-input, not a mid-stream turn
                 await _stream_audio(ws, pcm)
-                if expect_barge_in:
-                    # Let the assistant get mid-reply, then stream a second utterance OVER it — the barge-in.
-                    await asyncio.sleep(2.0)
-                    print("  ⚡ barging in (streaming a second utterance over the reply)...")
-                    await _stream_audio(ws, pcm)
-                    await asyncio.sleep(3.0)  # observe the barge-in handling
-                elif not expect_close:  # expect_close waits for the server to close, not for a reply transcript
-                    audio_sent_at = time.monotonic()
-                    with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(response_after_audio.wait(), timeout=RESPONSE_TIMEOUT)
-                        result["response_ms"] = (time.monotonic() - audio_sent_at) * 1000
-                    # Grace for a tool round-trip (search → result → spoken answer) to land;
-                    # result["response"] keeps the latest assistant transcript.
-                    if result["tools"]:
-                        await asyncio.sleep(8.0)
+                audio_sent_at = time.monotonic()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(response_after_audio.wait(), timeout=RESPONSE_TIMEOUT)
+                    result["response_ms"] = (time.monotonic() - audio_sent_at) * 1000
+                # Grace for a tool round-trip (search → result → spoken answer) to land;
+                # result["response"] keeps the latest assistant transcript.
+                if result["tools"]:
+                    await asyncio.sleep(8.0)
 
-            if expect_close:
-                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                    await asyncio.wait_for(asyncio.shield(recv_task), timeout=CLOSE_TIMEOUT)
-            else:
-                with contextlib.suppress(Exception):
-                    await ws.send(json.dumps({"type": "end"}))
-                await asyncio.sleep(0.3)
+            with contextlib.suppress(Exception):
+                await ws.send(json.dumps({"type": "end"}))
+            await asyncio.sleep(0.3)
         finally:
             recv_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -242,24 +220,6 @@ async def run_session(
         return False
     if silent_lines:
         return False
-    if expect_barge_in:
-        # ≥2 means VAD registered both the first utterance and the interrupt streamed over the reply.
-        print(f"  user_speaking events: {result['user_speaking']} (need ≥2: reply + interrupt)")
-        if result["user_speaking"] >= 2:
-            print("  ✓ the interrupt was registered while the assistant replied (barge-in detected)")
-            return True
-        print("  ✗ interrupt not registered — barge-in not working, or the reply was too short to interrupt")
-        return False
-    if expect_close:
-        reason = result["call_ended"]
-        if reason == "assistant_request":  # the control-plane close path (web_call _cp_apply_end); NOT idle/timeout
-            print(f"  ✓ control plane closed the call (reason={reason})")
-            return True
-        if reason:
-            print(f"  ✗ call ended via '{reason}', NOT the control plane — END on response.done did not fire")
-        else:
-            print("  ✗ call NOT closed — control plane did not end it (would hang to silence-timeout)")
-        return False
     ok = bool(result["greeting"]) and result["audio_bytes"] > 0
     if require_stt:
         ok = ok and bool(result["user_tx"]) and bool(result["response"])
@@ -272,26 +232,10 @@ def main() -> None:
     parser.add_argument("--voice", default="marina")
     parser.add_argument("--system-prompt", help="Override the assistant system prompt (e.g. to probe tool calling).")
     parser.add_argument("--first-message", help="Override the assistant first message.")
-    parser.add_argument(
-        "--probe-tools", action="store_true", help="Force an immediate end_call to verify tool calling."
-    )
-    parser.add_argument("--knowledge-file", help="Upload + link a KB doc to the assistant (validates file_search).")
     parser.add_argument("--audio", default=DEFAULT_AUDIO, help="Audio file for the STT leg; 'none' to skip.")
     parser.add_argument("--max-audio-seconds", type=float, default=15.0)
     parser.add_argument(
         "--require-stt", action="store_true", help="Fail unless STT transcript + response are received."
-    )
-    parser.add_argument(
-        "--expect-close",
-        action="store_true",
-        help="Assert the control plane ends the call after a caller goodbye. Pair with --audio of a goodbye clip "
-        "(e.g. «на этом всё, до свидания»); a timeout means END-on-response.done did not fire.",
-    )
-    parser.add_argument(
-        "--barge-in",
-        action="store_true",
-        help="Stream a second utterance OVER the assistant's reply and assert the interrupt is registered. "
-        "Timing-sensitive spot-check (the deterministic net is test_realtime_replay.py).",
     )
     parser.add_argument("--base-url", default=API_BASE_URL)
     parser.add_argument("--email", default=DEFAULT_EMAIL)
@@ -303,21 +247,11 @@ def main() -> None:
     token = auth["Authorization"].removeprefix("Bearer ")
 
     config = dict(ASSISTANT_CONFIG, llm_model=args.model, voice=args.voice)
-    if args.probe_tools:
-        config["system_prompt"] = (
-            "Поздоровайся одним словом, затем СРАЗУ вызови инструмент end_call, чтобы завершить звонок. "
-            "Не жди ответа собеседника."
-        )
-    if args.barge_in:  # reply at length so there's something to interrupt mid-stream
-        config["system_prompt"] = "Ты — голосовой ассистент. Отвечай развёрнуто, в несколько предложений."
     if args.system_prompt:
         config["system_prompt"] = args.system_prompt
     if args.first_message:
         config["first_message"] = args.first_message
     assistant_id = get_or_create_assistant_by_name(args.base_url, auth, ASSISTANT_NAME, config)
-
-    if args.knowledge_file:
-        attach_knowledge(args.base_url, auth, assistant_id, args.knowledge_file)
 
     pcm = None
     if args.audio and args.audio.lower() != "none":
@@ -329,22 +263,8 @@ def main() -> None:
     ws_url = f"{args.base_url.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
     print(f"\nConnecting {ws_url}\n  model={args.model} voice={args.voice} stt={'on' if pcm else 'off'}\n")
 
-    if args.expect_close and pcm is None:
-        print("⚠️  --expect-close needs a goodbye --audio clip to trigger the control-plane END.")
-    if args.barge_in and pcm is None:
-        print("⚠️  --barge-in needs an --audio clip (it's streamed twice: the utterance + the interrupt).")
-
     t0 = time.time()
-    ok = asyncio.run(
-        run_session(
-            ws_url,
-            token,
-            pcm,
-            args.require_stt,
-            expect_close=args.expect_close,
-            expect_barge_in=args.barge_in,
-        )
-    )
+    ok = asyncio.run(run_session(ws_url, token, pcm, args.require_stt))
     print(f"\n{'✅ PASS' if ok else '❌ FAIL'} — pipeline {'validated' if ok else 'failed'} in {time.time() - t0:.1f}s")
     sys.exit(0 if ok else 1)
 

@@ -1,10 +1,10 @@
 from uuid import UUID
 
-from sqlalchemy import Column, Enum, ForeignKey, Index, Integer, String, Table, Text
+from sqlalchemy import Column, Enum, ForeignKey, Index, String, Table, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VadModeEnum, YandexAmpluaEnum
+from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, YandexAmpluaEnum
 from src.enums.common import LanguageEnum
 from src.models._base import AbstractBase, Base
 
@@ -26,13 +26,6 @@ class Assistant(AbstractBase):
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
     llm_model: Mapped[str] = mapped_column(String(100), nullable=False)
-    vad_mode: Mapped[VadModeEnum] = mapped_column(
-        Enum(VadModeEnum, native_enum=False, length=64),
-        nullable=False,
-        default=VadModeEnum.MEDIUM,
-    )
-    silence_timeout_seconds: Mapped[int] = mapped_column(Integer, default=30)
-    max_duration_seconds: Mapped[int] = mapped_column(Integer, default=300)
     voice: Mapped[str] = mapped_column(String(100), nullable=False)
     amplua: Mapped[YandexAmpluaEnum] = mapped_column(
         Enum(YandexAmpluaEnum, native_enum=False, length=64),

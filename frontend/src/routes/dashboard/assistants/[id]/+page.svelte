@@ -47,9 +47,6 @@
 		STATUS_PRIORITY,
 		CallDirection,
 		FirstMessageMode,
-		DEFAULT_VAD_MODE,
-		DEFAULT_SILENCE_TIMEOUT_SECONDS,
-		DEFAULT_MAX_DURATION_SECONDS,
 		DEFAULT_VOICE,
 		coerceVoice,
 		PERIOD_DAYS,
@@ -207,9 +204,6 @@
 	let description = $state('');
 	let systemPrompt = $state('');
 	let llmModel = $state('');
-	let vadMode = $state(DEFAULT_VAD_MODE);
-	let silenceTimeoutSeconds = $state(DEFAULT_SILENCE_TIMEOUT_SECONDS);
-	let maxDurationSeconds = $state(DEFAULT_MAX_DURATION_SECONDS);
 	let voice = $state<VoiceType>(DEFAULT_VOICE); // always coerceVoice()'d from the API on load
 	let amplua = $state<YandexAmpluaType>(DEFAULT_AMPLUA);
 	let language = $state<Assistant['language']>('ru');
@@ -241,9 +235,6 @@
 		description: string;
 		systemPrompt: string;
 		llmModel: string;
-		vadMode: string;
-		silenceTimeoutSeconds: number;
-		maxDurationSeconds: number;
 		voice: string;
 		amplua: YandexAmpluaType;
 		language: string;
@@ -270,9 +261,6 @@
 			description,
 			systemPrompt,
 			llmModel,
-			vadMode,
-			silenceTimeoutSeconds,
-			maxDurationSeconds,
 			voice,
 			amplua,
 			language,
@@ -307,9 +295,6 @@
 		description = assistantData.description || '';
 		systemPrompt = assistantData.system_prompt;
 		llmModel = assistantData.llm_model;
-		vadMode = assistantData.vad_mode ?? DEFAULT_VAD_MODE;
-		silenceTimeoutSeconds = assistantData.silence_timeout_seconds ?? DEFAULT_SILENCE_TIMEOUT_SECONDS;
-		maxDurationSeconds = assistantData.max_duration_seconds ?? DEFAULT_MAX_DURATION_SECONDS;
 		voice = coerceVoice(assistantData.voice);
 		// Legacy rows may hold an amplua incompatible with their current voice — fall back to default.
 		amplua = isAmpluaCompatible(voice, assistantData.amplua) ? assistantData.amplua : defaultAmpluaForVoice(voice);
@@ -350,9 +335,6 @@
 				description: description || null,
 				system_prompt: systemPrompt,
 				llm_model: llmModel,
-				vad_mode: vadMode,
-				silence_timeout_seconds: silenceTimeoutSeconds,
-				max_duration_seconds: maxDurationSeconds,
 				voice,
 				amplua,
 				language,
@@ -571,9 +553,6 @@
 					bind:description
 					bind:systemPrompt
 					bind:llmModel
-					bind:vadMode
-					bind:silenceTimeoutSeconds
-					bind:maxDurationSeconds
 					bind:voice
 					bind:amplua
 					bind:sendFirstMessage

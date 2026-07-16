@@ -66,19 +66,6 @@ class InboundCallResult:
     error_message: str | None = None
 
 
-async def resolve_call_budget_seconds(db: AsyncSession, config: AssistantConfig) -> int:
-    if not config.teammates:
-        return config.max_duration_seconds
-    teammate_ids = [t.assistant_id for t in config.teammates]
-    teammate_total = await db.scalar(
-        select(func.coalesce(func.sum(Assistant.max_duration_seconds), 0)).where(
-            Assistant.id.in_(teammate_ids),
-            Assistant.workspace_id == config.workspace_id,
-        )
-    )
-    return config.max_duration_seconds + int(teammate_total or 0)
-
-
 class CallService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -616,12 +603,9 @@ class CallService:
             voice=assistant.voice,
             amplua=assistant.amplua,
             llm_model=assistant.llm_model,
-            vad_mode=assistant.vad_mode,
-            silence_timeout_seconds=assistant.silence_timeout_seconds,
             enabled_builtin_tools=assistant.enabled_builtin_tools,
             first_message_mode=assistant.first_message_mode,
             first_message=assistant.first_message,
-            max_duration_seconds=assistant.max_duration_seconds,
             recording_enabled=assistant.recording_enabled,
             recording_consent_message=assistant.recording_consent_message,
             role_type=assistant.role_type,
