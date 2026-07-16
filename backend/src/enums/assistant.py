@@ -97,6 +97,7 @@ class BuiltinToolEnum(StrEnum):
     TRANSFER = "transfer"
     SCHEDULE_CALLBACK = "schedule_callback"
     SEND_NOTIFICATION_EMAIL = "send_notification_email"
+    TAKE_MESSAGE = "take_message"
 
 
 class FirstMessageModeEnum(StrEnum):

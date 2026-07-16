@@ -40,6 +40,7 @@
 	import { Alert } from '$lib/components/ui/alert';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { TitleFlourish } from '$lib/utils/title-flourish.svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 	import { Phone, CircleCheck, Clock, CreditCard, Users, CircleAlert, Send, Inbox, TriangleAlert } from 'lucide-svelte';
 
@@ -112,8 +113,14 @@
 		return m.dashboard_summary_active({ calls, duration: formatDurationLong(minutes * 60) });
 	});
 
+	const flourish = new TitleFlourish();
+	let flourishStarted = $state(false);
+	let greetingHeight = $state(0); // measured wrapped-greeting height, so the header settles to the title without a jump
+	const displayTitle = $derived(flourishStarted ? flourish.text : greeting); // live greeting until flourish begins on mount
+
 	onMount(() => {
 		localHour = new Date().getHours();
+		let flourishSeen = false;
 		try {
 			const today = new Date().toDateString();
 			isReturningToday = localStorage.getItem('alloya:dash:lastVisit') === today;
@@ -122,14 +129,25 @@
 				celebrateFirstCall = localStorage.getItem('alloya:dash:firstCall') !== '1';
 				localStorage.setItem('alloya:dash:firstCall', '1');
 			}
+			flourishSeen = sessionStorage.getItem('alloya:dash:flourished') === '1'; // play once per tab session, not every in-session nav
+			sessionStorage.setItem('alloya:dash:flourished', '1');
 		} catch {
 			// storage disabled (private mode) — greeting just falls back to the time-of-day line, no harm
 		}
-		return liveWebSocket.on('phone_status_changed', (event) => {
+		if (flourishSeen) flourish.settle(m.dashboard_title());
+		else flourish.begin(greeting, m.dashboard_title());
+		flourishStarted = true;
+
+		const offPhoneStatus = liveWebSocket.on('phone_status_changed', (event) => {
 			phoneNumbers = phoneNumbers.map((p) =>
 				p.id === event.phone_id ? { ...p, status: event.status as PhoneNumberStatusEnum } : p
 			);
 		});
+
+		return () => {
+			flourish.stop();
+			offPhoneStatus();
+		};
 	});
 
 	const periodSegments = $derived([
@@ -189,7 +207,27 @@
 
 <div class="space-y-6">
 	<!-- Page-level period selector drives all data below — stat cards, KPI row, and chart stay in sync. -->
-	<PageHeader title={greeting} description={summaryLine}>
+	<PageHeader title={m.dashboard_title()} description={summaryLine}>
+		{#snippet titleContent()}
+			<!-- Sizer measures the wrapped greeting height; min-block-size transitions it down to the title height at the
+			     end so a 2-line mobile greeting settles smoothly to «Сводка» instead of jumping the page in one frame. -->
+			<span
+				class="grid transition-[min-block-size] duration-300 ease-out"
+				style:min-block-size="{flourish.running ? greetingHeight : 0}px"
+			>
+				{#if flourish.running}
+					<span bind:clientHeight={greetingHeight} class="invisible col-start-1 row-start-1" aria-hidden="true"
+						>{greeting}</span
+					>
+				{/if}
+				<span class="col-start-1 row-start-1"
+					>{displayTitle}{#if flourish.caret}<span
+							class="bg-primary/70 animate-caret-blink ml-1 inline-block h-[0.8em] w-[3px] translate-y-[0.06em] rounded-full"
+							aria-hidden="true"
+						></span>{/if}</span
+				>
+			</span>
+		{/snippet}
 		{#snippet actions()}
 			<SegmentedControl
 				segments={periodSegments}

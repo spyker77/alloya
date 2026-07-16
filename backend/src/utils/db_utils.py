@@ -1,7 +1,13 @@
 from typing import Any
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+
+def local_ts(column: ColumnElement, tz: str) -> ColumnElement:
+    # A timestamptz column AT TIME ZONE tz → the LOCAL wall-clock (a naive timestamp), so day/hour buckets and
+    # local-day range filters land on the local calendar, not UTC. `tz` explicit → per-workspace tz is a param later.
+    return func.timezone(tz, column)
 
 
 async def paginate(

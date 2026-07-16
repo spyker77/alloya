@@ -13,7 +13,7 @@ from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
 from src.ai.prompt_assembler import prepend_handoff_preamble
-from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
+from src.ai.tool_definitions import END_CALL, TRANSFER_TO_HUMAN
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
@@ -38,7 +38,7 @@ from src.infrastructure.db import db_context
 from src.schemas.call import AssistantConfig
 from src.services.call import resolve_call_budget_seconds
 from src.services.cost_tracking import CostService
-from src.utils.time_utils import from_iso, utcnow
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +160,7 @@ class WebCallHandler(ControlPlaneMixin):
             await self._send_greeting(ws, config.first_message)
 
     async def _build_session_update(self, config, turn_detection, system_message: str) -> dict:
-        tools = await self.dispatcher.build_tools("realtime", include_followup_tools=True)
+        tools = await self.dispatcher.build_tools("realtime")
         self.tool_names = tool_names_from_realtime_tools(tools)
         return self.realtime.build_session_update(
             config=config,
@@ -330,6 +330,8 @@ class WebCallHandler(ControlPlaneMixin):
             log_id=f"Web call {self.session_id}",
         )
 
+        # Resolve the KB-recovery query BEFORE we append the model's turn below (so the caller's question is "pending").
+        kb_query = self._cp_kb_recovery_query(out.narrated_search)
         heard = self.turn.audio_forwarded
         committable = out.committable_text(heard)
         if committable:
@@ -345,7 +347,7 @@ class WebCallHandler(ControlPlaneMixin):
             self.state.waiting_for_initial_greeting = False
             self.vad_enable_task = asyncio.create_task(self._delayed_enable_turn_detection())
 
-        await self._cp_apply_control_tail(is_greeting, produced=out.produced_real_turn(heard))
+        await self._cp_apply_control_tail(is_greeting, produced=out.produced_real_turn(heard), kb_query=kb_query)
 
     async def _handle_tool_call(self, item: dict) -> None:
         # Realtime API hangs without function_call_output + response.create.
@@ -367,18 +369,6 @@ class WebCallHandler(ControlPlaneMixin):
             case END_CALL.name:
                 await self._end_browser_call("assistant_request")
                 await self._send_tool_response(call_id, tool_name, '{"status": "call_ended"}')
-
-            case SCHEDULE_CALLBACK.name:
-                output = self._dryrun_schedule_callback(args.get("datetime"))
-                await self.send_to_browser(
-                    {
-                        "type": "tool_call",
-                        "name": tool_name,
-                        "message": "schedule_callback (playground dry-run)",
-                        "arguments": args_raw if isinstance(args_raw, str) else orjson.dumps(args).decode(),
-                    }
-                )
-                await self._send_tool_response(call_id, tool_name, output)
 
             case _:
                 # Integration Hub tools first — workspace-scoped providers.
@@ -407,18 +397,6 @@ class WebCallHandler(ControlPlaneMixin):
                         }
                     ).decode()
                     await self._send_tool_response(call_id, tool_name, output)
-
-    def _dryrun_schedule_callback(self, dt_str: str | None) -> str:
-        # Mirrors tools.py _handle_schedule_callback's validation + success message, minus the DB write.
-        if not dt_str:
-            return "Не указаны дата и время обратного звонка."
-        try:
-            dt = from_iso(dt_str)
-        except ValueError:
-            return f"Неверный формат даты и времени: {dt_str}. Используйте формат ISO 8601."
-        if dt <= utcnow():
-            return "Время обратного звонка должно быть в будущем."
-        return f"Обратный звонок успешно запланирован на {dt.strftime('%Y-%m-%d %H:%M')}."
 
     async def _send_tool_response(self, call_id: str | None, tool_name: str, output: str) -> None:
         await send_tool_response(
@@ -458,6 +436,18 @@ class WebCallHandler(ControlPlaneMixin):
 
     _cp_audio_rate = 24000  # browser leg is 24 kHz PCM16
 
+    @property
+    def _cp_vector_store_id(self) -> str | None:
+        return getattr(getattr(self, "dispatcher", None), "vector_store_id", None)
+
+    async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool:
+        logger.info(f"Web call {self.session_id} - schedule_callback dry-run for {callback_dt:%Y-%m-%d %H:%M}")
+        return True
+
+    async def _cp_send_captured_message(self, summary: str, caller_name: str | None) -> bool:
+        logger.info(f"Web call {self.session_id} - take_message dry-run: {summary[:60]!r}")
+        return True
+
     async def _cp_persist_assistant_line(self, text: str) -> None:
         self.state.messages.append(MessageBuilder.assistant_message(text))
         await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": text})
@@ -486,6 +476,7 @@ class WebCallHandler(ControlPlaneMixin):
     async def _cp_apply_escalate(self) -> None:
         logger.info(f"Web call {self.session_id} - *** CONTROL ESCALATE ***")
         await self.send_to_browser({"type": "tool_call", "name": TRANSFER_TO_HUMAN.name, "message": "escalation"})
+        await self._end_browser_call("escalation")
 
     async def _swap_active_assistant(self, target_config: AssistantConfig) -> None:
         # Re-point per-assistant surfaces and push a fresh session.update on the same WebSocket.

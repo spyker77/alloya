@@ -38,32 +38,25 @@
 		return new CalendarDateTime(t.year, t.month, t.day, 0, 0);
 	});
 
-	// Convert ISO string → CalendarDateTime for bits-ui.
+	// Stored UTC instant → the viewer's LOCAL wall-clock for display (local getters, not UTC).
 	// Handles "2026-02-15T09:00", "2026-02-15T09:00:00Z", "2026-02-15T09:00:00+00:00".
 	function parseValue(iso: string): CalendarDateTime | undefined {
 		if (!iso) return undefined;
 		try {
 			const d = new Date(iso);
 			if (isNaN(d.getTime())) return undefined;
-			return new CalendarDateTime(
-				d.getUTCFullYear(),
-				d.getUTCMonth() + 1,
-				d.getUTCDate(),
-				d.getUTCHours(),
-				d.getUTCMinutes()
-			);
+			return new CalendarDateTime(d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes());
 		} catch {
 			return undefined;
 		}
 	}
 
-	// Convert CalendarDateTime → ISO string with UTC timezone suffix for the form.
-	// The picker operates in local time but the backend expects UTC-tagged strings.
+	// The viewer's LOCAL wall-clock pick → a real UTC instant (offset applied via Date), so the backend gets an
+	// aware instant — never a bare local time mislabelled 'Z'. new Date(y,m,d,…) interprets the parts as local.
 	function toISOString(date: DateValue): string {
 		if (!date) return '';
 		const d = date as CalendarDateTime;
-		const pad = (n: number) => String(n).padStart(2, '0');
-		return `${d.year}-${pad(d.month)}-${pad(d.day)}T${pad(d.hour)}:${pad(d.minute)}:00Z`;
+		return new Date(d.year, d.month - 1, d.day, d.hour, d.minute).toISOString();
 	}
 
 	const dateValue = $derived(parseValue(value));

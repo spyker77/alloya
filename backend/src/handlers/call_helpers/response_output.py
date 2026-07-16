@@ -100,8 +100,8 @@ async def process_response_output(
         if leaked is not None:
             full_text = visible
             if (leaked.name or "") == FILE_SEARCH_TOOL_NAME:
-                narrated_server_tool = True  # narrated, not executed — the caller got only a filler
-                logger.info(f"{log_id} - Stripped narrated file_search (search not executed)")
+                narrated_server_tool = True  # narrated, not executed by Yandex — off-band retrieval answers it
+                logger.info(f"{log_id} - Narrated file_search (not executed) → off-band retrieval")
             else:
                 logger.info(f"{log_id} - Recovered leaked tool call: {leaked.name}")
                 dispatched_real_tool = True

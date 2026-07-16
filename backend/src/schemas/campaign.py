@@ -2,7 +2,7 @@ from datetime import datetime, time
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from src.enums.assistant import (
     AgentRoleEnum,
@@ -68,7 +68,7 @@ class CampaignCreate(BaseModel):
         default=ScheduleTypeEnum.IMMEDIATE,
         description="How to schedule the campaign",
     )
-    scheduled_at: datetime | None = Field(None, description="When to start (for scheduled campaigns)")
+    scheduled_at: AwareDatetime | None = Field(None, description="When to start (for scheduled campaigns)")
     cron_expression: CronExpression = Field(
         None,
         description="Cron expression for recurring campaigns",
@@ -91,7 +91,7 @@ class CampaignUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
     schedule_type: ScheduleTypeEnum | None = None
-    scheduled_at: datetime | None = None
+    scheduled_at: AwareDatetime | None = None
     cron_expression: CronExpression = None
 
     call_list: list[CampaignContact] | None = Field(None, max_length=MAX_CALL_LIST_CONTACTS)

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -14,6 +14,7 @@ from src.taskiq.tasks.email import (
     send_password_reset_email_task,
     send_transcript_email_task,
 )
+from src.utils.time_utils import current_business_time
 
 
 async def test_send_transcript_email_task_success(db_session, test_user, create_call):
@@ -160,7 +161,6 @@ async def test_send_invitation_email_task_outcomes(mock_return, mock_side_effect
 
 
 async def test_send_daily_digest_task_no_calls(db_session, test_user):
-    # Don't create any calls, so digest should skip.
     result = await send_daily_digest_task(str(test_user.workspace_id), to_emails=["user@example.com"])
 
     assert result["status"] == "skipped"
@@ -168,14 +168,12 @@ async def test_send_daily_digest_task_no_calls(db_session, test_user):
 
 
 async def test_send_daily_digest_task_send_failure(db_session, test_user, create_call):
-    # We need to mock the date to make the call appear as "yesterday".
     with (
         patch("src.taskiq.tasks.email.send_daily_digest_email") as mock_send,
-        patch("src.taskiq.tasks.email.utcnow") as mock_utcnow,
+        patch("src.taskiq.tasks.email.current_business_time") as mock_now,
     ):
         mock_send.return_value = False
-        # Make today() return tomorrow so our call appears as yesterday.
-        mock_utcnow.return_value = datetime.now(UTC) + timedelta(days=1)
+        mock_now.return_value = current_business_time() + timedelta(days=1)
 
         # Create a call (will be dated today which is mocked "yesterday").
         await create_call(status=CallStatusEnum.COMPLETED)
@@ -187,13 +185,14 @@ async def test_send_daily_digest_task_send_failure(db_session, test_user, create
 
 
 async def test_send_daily_digest_task_email_sent_successfully(db_session, test_user, create_call):
-    # Mock date to make call appear as yesterday.
     with (
         patch("src.taskiq.tasks.email.send_daily_digest_email") as mock_send,
-        patch("src.taskiq.tasks.email.utcnow") as mock_utcnow,
+        patch("src.taskiq.tasks.email.current_business_time") as mock_now,
     ):
         mock_send.return_value = True
-        mock_utcnow.return_value = datetime.now(UTC) + timedelta(days=1)
+        # Advance the LOCAL business clock one day so a call created now buckets as "yesterday";
+        # deriving from the real local clock keeps the call's local date and `yesterday` in lockstep.
+        mock_now.return_value = current_business_time() + timedelta(days=1)
 
         # Create a call dated "yesterday".
         await create_call(status=CallStatusEnum.COMPLETED, duration=120)
@@ -210,10 +209,12 @@ async def test_send_daily_digest_task_email_sent_successfully(db_session, test_u
 async def test_send_daily_digest_task_exception(db_session, test_user, create_call):
     with (
         patch("src.taskiq.tasks.email.send_daily_digest_email") as mock_send,
-        patch("src.taskiq.tasks.email.utcnow") as mock_utcnow,
+        patch("src.taskiq.tasks.email.current_business_time") as mock_now,
     ):
         mock_send.side_effect = Exception("Resend API error")
-        mock_utcnow.return_value = datetime.now(UTC) + timedelta(days=1)
+        # Advance the LOCAL business clock one day so a call created now buckets as "yesterday";
+        # deriving from the real local clock keeps the call's local date and `yesterday` in lockstep.
+        mock_now.return_value = current_business_time() + timedelta(days=1)
 
         await create_call(status=CallStatusEnum.COMPLETED, duration=60)
         await db_session.commit()

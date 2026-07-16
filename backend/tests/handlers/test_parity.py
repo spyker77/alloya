@@ -6,13 +6,31 @@ from uuid import uuid4
 import orjson
 import pytest
 
-from src.ai.agents.control_agent import ControlAction
+from src.ai.agents.callback_extract_agent import ExtractedCallback
+from src.ai.agents.control_agent import ControlAction, SideActionEnum
+from src.ai.agents.email_compose_agent import ComposedEmail
+from src.ai.agents.message_extract_agent import CapturedMessage
 from src.ai.control import ControlOutcome
 from src.enums.assistant import VadModeEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
-from src.handlers.call_helpers.control_plane import GOODBYE_LINE, IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
+from src.handlers.call_helpers.control_plane import (
+    CALLBACK_SCHEDULED_LINE,
+    CALLBACK_UNAVAILABLE_LINE,
+    EMAIL_FILLER_LINE,
+    EMAIL_SENT_LINE,
+    EMAIL_UNAVAILABLE_LINE,
+    GOODBYE_LINE,
+    IDLE_FAREWELL_LINE,
+    IDLE_REENGAGE_LINE,
+    KB_FILLER_LINE,
+    TAKE_MESSAGE_SENT_LINE,
+    TAKE_MESSAGE_UNAVAILABLE_LINE,
+)
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.knowledge_retrieval import KbRetrieval
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.provider import GREETING_INSTRUCTION_PREFIX
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
@@ -134,6 +152,10 @@ class ParityLeg:
             await self.h._handle_response_done({"response": {"output": output_items}})
         else:
             await self.h.handle_response_done({"response": {"output": output_items}})
+
+    async def recoverable_error(self, *, file_search_attempted: bool) -> bool:
+        self.h.turn.leak_guard.file_search_narrated = file_search_attempted
+        return await self.h._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
 
     async def apply_end(self) -> None:  # the control plane classified the caller's goodbye as END
         await self.h._apply_end_decision()
@@ -411,3 +433,683 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
     driven = next(m for m in sent if m["type"] == "conversation.item.create")
     assert driven["item"]["content"][0]["text"] == "расскажи о сервисе"  # the real caller turn, uniform on both legs
     assert not any(GREETING_INSTRUCTION_PREFIX.strip() in orjson.dumps(m).decode() for m in sent)
+
+
+def _stub_kb_retrieval(monkeypatch) -> None:
+    async def _retrieve(query, store_id, model):
+        return KbRetrieval(answer=f"grounded:{query}", input_tokens=8, output_tokens=4)
+
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.retrieve_kb_answer", _retrieve)
+
+
+def _attach_kb(leg: ParityLeg) -> ParityLeg:
+    store = SimpleNamespace(vector_store_id="vs-parity")
+    leg.h.assistant_config.llm_model = "speech-realtime-260528"
+    leg.h.assistant_config.workspace_id = None
+    if leg.name == "web":
+        leg.h.tool_names = frozenset({"file_search"})
+        leg.h.dispatcher = store
+    else:
+        leg.h.tools_executor = SimpleNamespace(tool_names=frozenset({"file_search"}), dispatcher=store)
+    leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько стоит минута")]
+    return leg
+
+
+def _stub_email_compose(monkeypatch, composed: ComposedEmail):
+    kiq = AsyncMock()
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.email_compose_agent.run",
+        AsyncMock(return_value=SimpleNamespace(output=composed, usage=None)),
+    )
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.send_notification_email_task.kiq", kiq)
+    return kiq
+
+
+def _attach_email(leg: ParityLeg) -> ParityLeg:
+    leg.h.assistant_config.system_prompt = "Салон «Локон». Стрижка 1500 рублей."
+    leg.h.assistant_config.workspace_id = None
+    leg.h.assistant_config.enabled_builtin_tools = ["send_notification_email"]
+    leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="пришлите на ivan@example.com прайс")]
+    return leg
+
+
+def _stub_callback_extract(monkeypatch, extracted: ExtractedCallback):
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.callback_extract_agent.run",
+        AsyncMock(return_value=SimpleNamespace(output=extracted, usage=None)),
+    )
+
+
+def _attach_callback(leg: ParityLeg, create_ok: bool = True) -> ParityLeg:
+    leg.h.assistant_config.workspace_id = None
+    leg.h.assistant_config.enabled_builtin_tools = ["schedule_callback"]
+    leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="перезвоните завтра в 15:00")]
+    leg.h._cp_create_callback = AsyncMock(return_value=create_ok)
+    return leg
+
+
+def _committed_actions(leg: ParityLeg) -> set[SideActionEnum]:
+    return {action for action, _ in leg.h._completed_side_actions}
+
+
+def _stub_message_extract(monkeypatch, captured: CapturedMessage):
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.message_extract_agent.run",
+        AsyncMock(return_value=SimpleNamespace(output=captured, usage=None)),
+    )
+
+
+def _attach_message(leg: ParityLeg, send_ok: bool = True) -> ParityLeg:
+    leg.h.assistant_config.workspace_id = None
+    leg.h.assistant_config.enabled_builtin_tools = ["take_message"]
+    leg.h.state.messages = [
+        MessageInput(
+            speaker=SpeakerEnum.CALLER,
+            content="передайте, что интересует свадебный пакет",
+        )
+    ]
+    leg.h._cp_send_captured_message = AsyncMock(return_value=send_ok)
+    return leg
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_kb_turn_retrieves_off_band(monkeypatch, make_leg):
+    _stub_kb_retrieval(monkeypatch)
+    leg = _attach_kb(make_leg())
+
+    await leg.response_done([{"content": [{"type": "output_text", "text": '{"query":"тарифы"}'}]}], heard=False)
+
+    lines = leg.assistant_lines()
+    assert KB_FILLER_LINE in lines  # a filler is spoken while retrieval runs
+    assert any(ln.startswith("grounded:сколько стоит минута") for ln in lines)
+    assert leg.recovery_fired() is False  # the off-band answer REPLACES the dead-turn re-prompt (no provider_ws drive)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_control_route_takes_precedence_over_kb(monkeypatch, make_leg):
+    _stub_kb_retrieval(monkeypatch)
+    leg = _attach_kb(make_leg())
+    leg.h._apply_control_decision = AsyncMock()
+
+    async def _route():
+        return ControlOutcome(
+            ControlAction.ROUTE,
+            TeammateRef(assistant_id=uuid4(), name="Sales", description="d"),
+            None,
+        )
+
+    leg.h._control_task = asyncio.ensure_future(_route())
+    await leg.response_done([{"content": [{"type": "output_text", "text": '{"query":"тарифы"}'}]}], heard=False)
+
+    leg.h._apply_control_decision.assert_awaited_once()  # the ROUTE applied
+    assert leg.assistant_lines() == []  # ...and NO competing off-band KB answer from the current store
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_empty_text_after_file_search_retrieves(monkeypatch, make_leg):
+    _stub_kb_retrieval(monkeypatch)
+    leg = _attach_kb(make_leg())
+
+    handled = await leg.recoverable_error(file_search_attempted=True)  # a silent file_search turn crashed
+
+    assert handled is True
+    assert any(ln.startswith("grounded:сколько стоит минута") for ln in leg.assistant_lines())  # answered off-band
+    assert leg.recovery_fired() is False  # not a re-prompt
+    assert leg.h._empty_text_streak == 0  # a file_search crash is not a session wedge → reconnect ladder untouched
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_empty_text_flake_without_file_search_reprompts(monkeypatch, make_leg):
+    _stub_kb_retrieval(monkeypatch)
+    leg = _attach_kb(make_leg())
+
+    handled = await leg.recoverable_error(file_search_attempted=False)  # a generic Yandex "Empty text" flake
+
+    assert handled is True
+    assert leg.assistant_lines() == []  # NO off-band answer on a non-file_search turn
+    assert leg.recovery_fired() is True  # the legacy dead-turn re-prompt
+    assert leg.h._empty_text_streak == 1  # the sticky-loop reconnect ladder stays intact
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_off_band(monkeypatch, make_leg):
+    kiq = _stub_email_compose(
+        monkeypatch,
+        ComposedEmail(
+            should_send=True,
+            email="ivan@example.com",
+            subject="Услуги",
+            body="Стрижка 1500.",
+        ),
+    )
+    leg = _attach_email(make_leg())
+
+    ok = await leg.h._cp_send_email()  # the control plane detected an email intent → execute off-band, in-call
+
+    assert ok is True
+    kiq.assert_awaited_once_with("ivan@example.com", "Услуги", "Стрижка 1500.")  # the send actually fired
+    lines = leg.assistant_lines()
+    assert EMAIL_FILLER_LINE in lines and EMAIL_SENT_LINE in lines  # filler covers latency, then a truthful confirm
+    assert SideActionEnum.SEND_EMAIL in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_deduped_once_per_call(monkeypatch, make_leg):
+    kiq = _stub_email_compose(
+        monkeypatch,
+        ComposedEmail(
+            should_send=True,
+            email="ivan@example.com",
+            subject="s",
+            body="b",
+        ),
+    )
+    leg = _attach_email(make_leg())
+
+    await leg.h._cp_send_email()
+    kiq.reset_mock()
+    ok = await leg.h._cp_send_email()  # control plane re-flags while the request is in view → must not re-send
+
+    assert ok is False
+    kiq.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_skips_without_address(monkeypatch, make_leg):
+    kiq = _stub_email_compose(monkeypatch, ComposedEmail(should_send=True, email=None, subject="s", body="b"))
+    leg = _attach_email(make_leg())
+
+    ok = await leg.h._cp_send_email()  # composer is the real gate: no valid address → truthful terminal line, no send
+
+    assert ok is True  # spoke a truthful line (so the dead-turn path doesn't re-prompt on top of the filler)
+    kiq.assert_not_awaited()
+    assert SideActionEnum.SEND_EMAIL not in _committed_actions(leg)
+    lines = leg.assistant_lines()
+    assert EMAIL_SENT_LINE not in lines and EMAIL_UNAVAILABLE_LINE in lines
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_skips_malformed_address(monkeypatch, make_leg):
+    kiq = _stub_email_compose(monkeypatch, ComposedEmail(should_send=True, email="ivan@example", subject="s", body="b"))
+    leg = _attach_email(make_leg())
+
+    ok = await leg.h._cp_send_email()
+
+    assert ok is True
+    kiq.assert_not_awaited()
+    assert SideActionEnum.SEND_EMAIL not in _committed_actions(leg)
+    lines = leg.assistant_lines()
+    assert EMAIL_SENT_LINE not in lines and EMAIL_UNAVAILABLE_LINE in lines
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_normalizes_address_before_send(monkeypatch, make_leg):
+    kiq = _stub_email_compose(
+        monkeypatch,
+        ComposedEmail(
+            should_send=True,
+            email=" Ivan@Example.COM ",
+            subject="s",
+            body="b",
+        ),
+    )
+    leg = _attach_email(make_leg())
+
+    ok = await leg.h._cp_send_email()
+
+    assert ok is True
+    kiq.assert_awaited_once()
+    assert kiq.await_args.args[0] == "Ivan@example.com"  # stripped + domain-lowercased, not the raw transcription
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_control_tail_triggers_email(monkeypatch, make_leg):
+    kiq = _stub_email_compose(
+        monkeypatch,
+        ComposedEmail(
+            should_send=True,
+            email="ivan@example.com",
+            subject="s",
+            body="b",
+        ),
+    )
+    leg = _attach_email(make_leg())
+
+    async def _decision():
+        return ControlOutcome(action=ControlAction.STAY, target=None, usage=None, actions=[SideActionEnum.SEND_EMAIL])
+
+    leg.h._control_task = asyncio.create_task(_decision())
+    await leg.h._cp_apply_control_tail(is_greeting=False, produced=False, kb_query=None)
+
+    kiq.assert_awaited_once()  # a send_email decision drives the off-band send through the shared control tail
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_records_cost(monkeypatch, make_leg):
+    recorded = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_chat_completion", recorded)
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.send_notification_email_task.kiq", AsyncMock())
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.email_compose_agent.run",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                output=ComposedEmail(should_send=True, email="a@b.com", subject="s", body="b"),
+                usage=SimpleNamespace(input_tokens=20, output_tokens=10),
+            )
+        ),
+    )
+    leg = _attach_email(make_leg())
+
+    await leg.h._cp_send_email()
+
+    recorded.assert_awaited_once()  # the extra compose call is metered, like KB retrieval and the control plane
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_skips_without_transcript(monkeypatch, make_leg):
+    kiq = _stub_email_compose(monkeypatch, ComposedEmail(should_send=True, email="a@b.com", subject="s", body="b"))
+    leg = _attach_email(make_leg())
+    leg.h.state.messages = []  # nothing to compose from → skip before spending a compose call
+
+    ok = await leg.h._cp_send_email()
+
+    assert ok is False
+    kiq.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_compose_failure_is_safe(monkeypatch, make_leg):
+    kiq = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.send_notification_email_task.kiq", kiq)
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.email_compose_agent.run",
+        AsyncMock(side_effect=RuntimeError("down")),
+    )
+    leg = _attach_email(make_leg())
+
+    ok = await leg.h._cp_send_email()  # a compose crash must degrade to a truthful no-send, never raise or send garbage
+
+    assert ok is True  # spoke the truthful terminal line
+    kiq.assert_not_awaited()
+    assert SideActionEnum.SEND_EMAIL not in _committed_actions(leg)
+    assert EMAIL_SENT_LINE not in leg.assistant_lines()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_enqueue_failure_is_not_confirmed(monkeypatch, make_leg):
+    kiq = AsyncMock(side_effect=RuntimeError("broker down"))
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.send_notification_email_task.kiq", kiq)
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.email_compose_agent.run",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                output=ComposedEmail(should_send=True, email="a@b.com", subject="s", body="b"), usage=None
+            )
+        ),
+    )
+    leg = _attach_email(make_leg())
+
+    ok = await leg.h._cp_send_email()  # a broker failure must NEVER be confirmed as sent — the false-confirm we killed
+
+    assert ok is True  # spoke a truthful «не получилось» line, not a false confirmation
+    lines = leg.assistant_lines()
+    assert EMAIL_SENT_LINE not in lines and EMAIL_UNAVAILABLE_LINE in lines
+    assert SideActionEnum.SEND_EMAIL not in _committed_actions(leg)  # not latched → a later turn can retry
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_skips_when_tool_not_enabled(monkeypatch, make_leg):
+    kiq = _stub_email_compose(monkeypatch, ComposedEmail(should_send=True, email="a@b.com", subject="s", body="b"))
+    leg = _attach_email(make_leg())
+    leg.h.assistant_config.enabled_builtin_tools = []  # workspace never enabled email → control plane must not send
+
+    ok = await leg.h._cp_send_email()
+
+    assert ok is False
+    kiq.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_schedule_callback_off_band(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00", notes="обсудить запись"))
+    leg = _attach_callback(make_leg())
+
+    ok = await leg.h._cp_schedule_callback()  # control plane detected a callback intent → execute off-band, in-call
+
+    assert ok is True
+    leg.h._cp_create_callback.assert_awaited_once()  # the callback was actually created (per-leg seam)
+    assert CALLBACK_SCHEDULED_LINE in leg.assistant_lines()  # truthful confirm only after creation
+    assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_schedule_callback_no_time_is_not_confirmed(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso=None))  # extractor found no usable time
+    leg = _attach_callback(make_leg())
+
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is True  # spoke a truthful terminal line, not a false "scheduled"
+    leg.h._cp_create_callback.assert_not_awaited()
+    lines = leg.assistant_lines()
+    assert CALLBACK_SCHEDULED_LINE not in lines and CALLBACK_UNAVAILABLE_LINE in lines
+    assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_schedule_callback_past_time_is_rejected(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2000-01-01T10:00:00"))  # in the past
+    leg = _attach_callback(make_leg())
+
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is True and CALLBACK_UNAVAILABLE_LINE in leg.assistant_lines()
+    leg.h._cp_create_callback.assert_not_awaited()  # parse_local_future_iso rejects a past datetime before creation
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_schedule_callback_creation_failure_is_not_confirmed(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
+    leg = _attach_callback(make_leg(), create_ok=False)  # the per-leg create failed
+
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is True  # truthful terminal line, never a false "scheduled"
+    lines = leg.assistant_lines()
+    assert CALLBACK_SCHEDULED_LINE not in lines and CALLBACK_UNAVAILABLE_LINE in lines
+    assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_schedule_callback_deduped_once_per_call(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
+    leg = _attach_callback(make_leg())
+
+    await leg.h._cp_schedule_callback()
+    leg.h._cp_create_callback.reset_mock()
+    ok = await leg.h._cp_schedule_callback()  # control re-flags while the request is in view → must not re-create
+
+    assert ok is False
+    leg.h._cp_create_callback.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_email_correction_resends_to_new_address(monkeypatch, make_leg):
+    kiq = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.send_notification_email_task.kiq", kiq)
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.email_compose_agent.run",
+        AsyncMock(
+            side_effect=[
+                SimpleNamespace(
+                    output=ComposedEmail(should_send=True, email="ivan@example.com", subject="s", body="b"),
+                    usage=None,
+                ),
+                SimpleNamespace(
+                    output=ComposedEmail(should_send=True, email="igor@example.com", subject="s", body="b"),
+                    usage=None,
+                ),
+            ]
+        ),
+    )
+    leg = _attach_email(make_leg())
+
+    await leg.h._cp_send_email()  # first confirmed address
+    ok = await leg.h._cp_send_email()  # caller CORRECTED the address → the new one must send, not be dropped
+
+    assert ok is True
+    assert kiq.await_args_list[-1].args[0] == "igor@example.com"  # the corrected address actually went out
+    assert SideActionEnum.SEND_EMAIL in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_schedule_callback_correction_reschedules(monkeypatch, make_leg):
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.callback_extract_agent.run",
+        AsyncMock(
+            side_effect=[
+                SimpleNamespace(output=ExtractedCallback(datetime_iso="2099-01-02T15:00:00"), usage=None),
+                SimpleNamespace(output=ExtractedCallback(datetime_iso="2099-01-02T17:00:00"), usage=None),
+            ]
+        ),
+    )
+    leg = _attach_callback(make_leg())
+
+    await leg.h._cp_schedule_callback()  # first confirmed time
+    ok = await leg.h._cp_schedule_callback()  # caller CORRECTED the time → re-create, not drop
+
+    assert ok is True
+    assert leg.h._cp_create_callback.await_count == 2  # the corrected time was actually scheduled
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_unconfirmed_action_is_not_committed(monkeypatch, make_leg):
+    kiq = _stub_email_compose(
+        monkeypatch,
+        ComposedEmail(
+            should_send=True,
+            email="ivan@example.com",
+            subject="s",
+            body="b",
+        ),
+    )
+    leg = _attach_email(make_leg())
+
+    async def _decision():
+        return ControlOutcome(action=ControlAction.STAY, target=None, usage=None, actions=[])
+
+    leg.h._control_task = asyncio.create_task(_decision())
+    await leg.h._cp_apply_control_tail(is_greeting=False, produced=True, kb_query=None)
+
+    kiq.assert_not_awaited()  # nothing confirmed → nothing sent
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_take_message_records_cost_as_message_extract(monkeypatch, make_leg):
+    recorded = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_chat_completion", recorded)
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.message_extract_agent.run",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                output=CapturedMessage(should_capture=True, summary="свадебный пакет", caller_name="Иван"),
+                usage=SimpleNamespace(input_tokens=15, output_tokens=8),
+            )
+        ),
+    )
+    leg = _attach_message(make_leg())
+
+    await leg.h._cp_take_message()
+
+    recorded.assert_awaited_once()
+    # The extractor is its own agent — its cost must NOT be booked as EMAIL_COMPOSE (the copy-paste it came from).
+    assert recorded.await_args.args[2] is CostCategoryEnum.MESSAGE_EXTRACT
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_take_message_off_band(monkeypatch, make_leg):
+    _stub_message_extract(
+        monkeypatch,
+        CapturedMessage(
+            should_capture=True,
+            summary="свадебный пакет",
+            caller_name="Иван",
+        ),
+    )
+    leg = _attach_message(make_leg())
+
+    ok = await leg.h._cp_take_message()  # control plane detected a message intent → summarise + notify off-band
+
+    assert ok is True
+    leg.h._cp_send_captured_message.assert_awaited_once_with("свадебный пакет", "Иван")  # per-leg send fired
+    assert TAKE_MESSAGE_SENT_LINE in leg.assistant_lines()  # truthful confirm only after the send
+    assert SideActionEnum.TAKE_MESSAGE in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_take_message_no_content_is_not_confirmed(monkeypatch, make_leg):
+    _stub_message_extract(monkeypatch, CapturedMessage(should_capture=False))  # extractor found no real message
+    leg = _attach_message(make_leg())
+
+    ok = await leg.h._cp_take_message()
+
+    assert ok is True  # spoke a truthful terminal line, not a false "передал"
+    leg.h._cp_send_captured_message.assert_not_awaited()
+    lines = leg.assistant_lines()
+    assert TAKE_MESSAGE_SENT_LINE not in lines and TAKE_MESSAGE_UNAVAILABLE_LINE in lines
+    assert SideActionEnum.TAKE_MESSAGE not in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_take_message_send_failure_is_not_confirmed(monkeypatch, make_leg):
+    _stub_message_extract(monkeypatch, CapturedMessage(should_capture=True, summary="свадебный пакет"))
+    leg = _attach_message(make_leg(), send_ok=False)  # the per-leg send failed (e.g. no recipients configured)
+
+    ok = await leg.h._cp_take_message()
+
+    assert ok is True and TAKE_MESSAGE_UNAVAILABLE_LINE in leg.assistant_lines()  # never a false "передал"
+    assert SideActionEnum.TAKE_MESSAGE not in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_take_message_deduped_once_per_call(monkeypatch, make_leg):
+    _stub_message_extract(monkeypatch, CapturedMessage(should_capture=True, summary="свадебный пакет"))
+    leg = _attach_message(make_leg())
+
+    await leg.h._cp_take_message()
+    leg.h._cp_send_captured_message.reset_mock()
+    ok = await leg.h._cp_take_message()  # control re-flags the same message → must not double-notify
+
+    assert ok is False
+    leg.h._cp_send_captured_message.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_take_message_skips_when_tool_not_enabled(monkeypatch, make_leg):
+    _stub_message_extract(monkeypatch, CapturedMessage(should_capture=True, summary="свадебный пакет"))
+    leg = _attach_message(make_leg())
+    leg.h.assistant_config.enabled_builtin_tools = []  # never enabled → control plane must not capture
+
+    ok = await leg.h._cp_take_message()
+
+    assert ok is False
+    leg.h._cp_send_captured_message.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_schedule_callback_skips_when_tool_not_enabled(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
+    leg = _attach_callback(make_leg())
+    leg.h.assistant_config.enabled_builtin_tools = []  # never enabled → control plane must not schedule
+
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is False
+    leg.h._cp_create_callback.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_control_tail_dispatches_multiple_side_actions(monkeypatch, make_leg):
+    kiq = _stub_email_compose(monkeypatch, ComposedEmail(should_send=True, email="a@b.com", subject="s", body="b"))
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
+    leg = _attach_email(make_leg())
+    leg.h.assistant_config.enabled_builtin_tools = ["send_notification_email", "schedule_callback"]
+    create = AsyncMock(return_value=True)
+    leg.h._cp_create_callback = create
+
+    async def _decision():
+        return ControlOutcome(
+            action=ControlAction.STAY,
+            target=None,
+            usage=None,
+            actions=[SideActionEnum.SEND_EMAIL, SideActionEnum.SCHEDULE_CALLBACK],
+        )
+
+    leg.h._control_task = asyncio.create_task(_decision())
+    await leg.h._cp_apply_control_tail(is_greeting=False, produced=False, kb_query=None)
+
+    kiq.assert_awaited_once()  # both side-actions on one turn fire through the shared registry
+    create.assert_awaited_once()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_side_action_does_not_starve_same_turn_kb(monkeypatch, make_leg):
+    _stub_kb_retrieval(monkeypatch)
+    kiq = _stub_email_compose(monkeypatch, ComposedEmail(should_send=True, email="a@b.com", subject="s", body="b"))
+    leg = _attach_kb(_attach_email(make_leg()))
+    leg.h.assistant_config.enabled_builtin_tools = ["send_notification_email"]
+
+    async def _decision():
+        return ControlOutcome(action=ControlAction.STAY, target=None, usage=None, actions=[SideActionEnum.SEND_EMAIL])
+
+    leg.h._control_task = asyncio.create_task(_decision())
+    await leg.h._cp_apply_control_tail(is_greeting=False, produced=False, kb_query="тарифы")
+
+    kiq.assert_awaited_once()  # the email side-action fired
+    assert any(ln.startswith("grounded:тарифы") for ln in leg.assistant_lines())  # ...AND the KB read was answered
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_end_with_pending_action_commits_before_hangup(monkeypatch, make_leg):
+    kiq = _stub_email_compose(monkeypatch, ComposedEmail(should_send=True, email="a@b.com", subject="s", body="b"))
+    leg = _attach_email(make_leg())
+
+    async def _decision():
+        return ControlOutcome(ControlAction.END, None, None, actions=[SideActionEnum.SEND_EMAIL])
+
+    leg.h._control_task = asyncio.ensure_future(_decision())
+    await leg.h._cp_apply_control_tail(is_greeting=False, produced=True, kb_query=None)
+
+    kiq.assert_awaited_once()  # the email committed...
+    assert SideActionEnum.SEND_EMAIL in _committed_actions(leg)
+    assert leg.ended() is True  # ...and the call still ended (side-actions run before the flow action in the tail)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_kb_action_route_interleaved_in_one_turn(monkeypatch, make_leg):
+    _stub_kb_retrieval(monkeypatch)
+    kiq = _stub_email_compose(monkeypatch, ComposedEmail(should_send=True, email="a@b.com", subject="s", body="b"))
+    leg = _attach_kb(_attach_email(make_leg()))
+    leg.h._apply_control_decision = AsyncMock()  # don't drive a real swap; just assert the flow action was reached
+
+    async def _decision():
+        return ControlOutcome(
+            ControlAction.ROUTE,
+            TeammateRef(assistant_id=uuid4(), name="Sales", description="d"),
+            None,
+            actions=[SideActionEnum.SEND_EMAIL],
+        )
+
+    leg.h._control_task = asyncio.ensure_future(_decision())
+    await leg.h._cp_apply_control_tail(is_greeting=False, produced=True, kb_query="тарифы")
+
+    kiq.assert_awaited_once()
+    leg.h._apply_control_decision.assert_awaited_once()
+    assert not any(ln.startswith("grounded:") for ln in leg.assistant_lines())
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_confirmed_action_fires_even_if_caller_barges_in(monkeypatch, make_leg):
+    kiq = _stub_email_compose(monkeypatch, ComposedEmail(should_send=True, email="a@b.com", subject="s", body="b"))
+    leg = _attach_email(make_leg())
+    leg.set_caller_speaking(True)
+
+    async def _decision():
+        return ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SEND_EMAIL])
+
+    leg.h._control_task = asyncio.ensure_future(_decision())
+    await leg.h._cp_apply_control_tail(is_greeting=False, produced=True, kb_query=None)
+
+    kiq.assert_awaited_once()  # pins the contract: a confirmed irreversible action is not vetoed by a barge-in
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_routing_is_capped_no_runaway_handoffs(make_leg):
+    leg = make_leg()
+    leg.h._cp_swap = AsyncMock()
+    leg.h.transfer_count = MAX_TRANSFERS_PER_CALL  # already at the ceiling
+
+    await leg.h._apply_route(TeammateRef(assistant_id=uuid4(), name="Sales", description="d"))
+
+    leg.h._cp_swap.assert_not_awaited()  # the cap blocks the next hop before any swap/DB work
+    assert leg.h.transfer_count == MAX_TRANSFERS_PER_CALL  # unchanged

@@ -569,6 +569,7 @@
 	--animate-faq-slide-down: faq-slide-down var(--motion-slow) cubic-bezier(0.16, 1, 0.3, 1);
 	--animate-faq-slide-up: faq-slide-up var(--motion-slow) cubic-bezier(0.16, 1, 0.3, 1);
 	--animate-text-reveal-wipe: text-reveal-wipe 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+	--animate-caret-blink: caret-blink 1s step-end infinite;
 }
 
 @keyframes accordion-down {
@@ -595,6 +596,16 @@
 	}
 	to {
 		opacity: 1;
+	}
+}
+
+@keyframes caret-blink {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0;
 	}
 }
 

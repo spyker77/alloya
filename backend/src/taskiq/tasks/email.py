@@ -3,6 +3,7 @@ from datetime import timedelta
 from html import escape as html_escape
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
@@ -15,6 +16,8 @@ from src.infrastructure.storage import get_file_url
 from src.models.call import Call
 from src.models.workspace import Workspace
 from src.services.email import (
+    RU_MONTHS_GENITIVE,
+    send_call_message_notification,
     send_contact_form_notification,
     send_daily_digest_email,
     send_erasure_confirmation_email,
@@ -24,7 +27,8 @@ from src.services.email import (
     send_transcript_email,
 )
 from src.taskiq import broker
-from src.utils.time_utils import from_iso, utcnow
+from src.utils.db_utils import local_ts
+from src.utils.time_utils import current_business_time, from_iso
 
 logger = logging.getLogger(__name__)
 
@@ -227,14 +231,14 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
             return {"status": "error", "message": "Рабочее пространство не найдено"}
 
         workspace_name = workspace.name
-        yesterday = utcnow().date() - timedelta(days=1)
+        yesterday = current_business_time().date() - timedelta(days=1)  # LOCAL «yesterday», not UTC
 
         result = await db.execute(
             select(Call)
             .options(joinedload(Call.assistant))
             .where(
                 Call.workspace_id == ws_id,
-                func.date(Call.created_at) == yesterday,
+                func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) == yesterday,  # bucket on the LOCAL day
                 Call.status == CallStatusEnum.COMPLETED,
             )
             .order_by(Call.created_at.desc())
@@ -258,7 +262,7 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
             {
                 "phone_number": c.called_number,
                 "assistant_name": c.assistant.name if c.assistant else "Unknown",
-                "time": c.created_at.strftime("%I:%M %p"),
+                "time": c.created_at.astimezone(ZoneInfo(CONFIG.TIMEZONE)).strftime("%H:%M"),
                 "duration": c.duration or 0,
                 "sentiment": c.sentiment.value if c.sentiment else None,
             }
@@ -272,7 +276,7 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
         success = await send_daily_digest_email(
             to_emails=to_emails,
             workspace_name=workspace_name,
-            date_range=yesterday.strftime("%B %d, %Y"),
+            date_range=f"{yesterday.day} {RU_MONTHS_GENITIVE[yesterday.month - 1]} {yesterday.year}",  # RU, not English
             total_calls=total_calls,
             total_duration=total_duration,
             avg_duration=avg_duration,
@@ -318,4 +322,22 @@ async def send_notification_email_task(to: str, subject: str, body: str) -> dict
 
     except Exception as e:
         logger.exception("Error sending notification email")
+        return {"status": "error", "message": str(e)}
+
+
+@broker.task
+async def send_call_message_task(
+    to_emails: list[str],
+    summary: str,
+    caller_name: str | None,
+    caller_contact: str | None,
+    assistant_name: str,
+) -> dict[str, Any]:
+    try:
+        success = await send_call_message_notification(to_emails, summary, caller_name, caller_contact, assistant_name)
+        status = "sent" if success else "failed"
+        logger.info(f"Call message notification {status} to {len(to_emails)} recipient(s)")
+        return {"status": status}
+    except Exception as e:
+        logger.exception("Error sending call message notification")
         return {"status": "error", "message": str(e)}

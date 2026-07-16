@@ -6,6 +6,7 @@ from fastapi import Depends
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import get_db
@@ -21,7 +22,8 @@ from src.schemas.analytics import (
     GranularityEnum,
     SentimentBreakdown,
 )
-from src.utils.time_utils import utcnow
+from src.utils.db_utils import local_ts
+from src.utils.time_utils import current_business_time
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +68,9 @@ class AnalyticsService:
         ).where(Call.workspace_id == workspace_id)
 
         if start_date:
-            query = query.where(func.date(Call.created_at) >= start_date)
+            query = query.where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) >= start_date)
         if end_date:
-            query = query.where(func.date(Call.created_at) <= end_date)
+            query = query.where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) <= end_date)
         if assistant_id:
             query = query.where(Call.assistant_id == assistant_id)
 
@@ -110,7 +112,7 @@ class AnalyticsService:
         buckets = self._generate_date_buckets(start_date, end_date, granularity)
 
         date_format = self._get_date_format(granularity)
-        period_expr = func.to_char(Call.created_at, date_format).label("period")
+        period_expr = func.to_char(local_ts(Call.created_at, CONFIG.TIMEZONE), date_format).label("period")
 
         query = (
             select(
@@ -122,8 +124,8 @@ class AnalyticsService:
                 func.coalesce(func.sum(Call.billed_cost), 0).label("cost"),
             )
             .where(Call.workspace_id == workspace_id)
-            .where(func.date(Call.created_at) >= start_date)
-            .where(func.date(Call.created_at) <= end_date)
+            .where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) >= start_date)
+            .where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) <= end_date)
             .group_by(period_expr)
             .order_by(period_expr)
         )
@@ -169,7 +171,7 @@ class AnalyticsService:
         end_date: date | None = None,
     ) -> AnalyticsAssistantsResponse:
         if not end_date:
-            end_date = utcnow().date()
+            end_date = current_business_time().date()  # anchor the default range on the LOCAL calendar
         if not start_date:
             start_date = end_date - timedelta(days=30)
 
@@ -186,8 +188,8 @@ class AnalyticsService:
             )
             .join(Call, Call.assistant_id == Assistant.id)
             .where(Assistant.workspace_id == workspace_id)
-            .where(func.date(Call.created_at) >= start_date)
-            .where(func.date(Call.created_at) <= end_date)
+            .where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) >= start_date)
+            .where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) <= end_date)
             .group_by(Assistant.id, Assistant.name)
             .order_by(func.count(Call.id).desc())
         )

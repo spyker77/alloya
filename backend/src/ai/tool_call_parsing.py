@@ -5,15 +5,24 @@ from uuid import uuid4
 
 import orjson
 
-from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
+from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL, TRANSFER_TO_HUMAN
 
 logger = logging.getLogger(__name__)
 
+CODE_FENCE = "```"
 INLINE_TOOL_CALL_MARKER = "[TOOL_CALL_START]"
 INLINE_TOOL_CALL_END = "[TOOL_CALL_END]"
-CODE_FENCE = "```"
 FILE_SEARCH_TOOL_NAME = "file_search"
-CONTROL_PLANE_TOOL_NAMES = frozenset({END_CALL.name, TRANSFER_TO_HUMAN.name, "transfer_to_assistant"})
+TRANSFER_TO_ASSISTANT_TOOL_NAME = "transfer_to_assistant"
+CONTROL_PLANE_TOOL_NAMES = frozenset(
+    {
+        END_CALL.name,
+        TRANSFER_TO_HUMAN.name,
+        SEND_NOTIFICATION_EMAIL.name,
+        SCHEDULE_CALLBACK.name,
+        TRANSFER_TO_ASSISTANT_TOOL_NAME,
+    }
+)
 TOOL_RESULT_TAG_RE = re.compile(r"</?tool_result>", re.IGNORECASE)
 TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.IGNORECASE | re.DOTALL)
 NARRATED_TOOL_TAG_RE = re.compile(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*/?\s*>")
@@ -187,10 +196,6 @@ def _resolve_leaked_call(
     last_line = lines[-1].strip().lstrip("[").strip() if lines else ""
     if last_line in known_tool_names:
         return last_line, obj, "named_line"
-    if "datetime" in obj and SCHEDULE_CALLBACK.name in known_tool_names:
-        # Realtime model leaks schedule_callback as a bare `{"datetime":...}` (often inside a mistaken
-        # <tool_result> wrapper) instead of emitting the call — recover it by its distinctive arg.
-        return SCHEDULE_CALLBACK.name, obj, "bare_datetime"
     if (
         list(obj.keys()) == ["query"]
         and isinstance(obj.get("query"), str)
@@ -286,16 +291,21 @@ def contains_realtime_tool_leak(text: str, known_tool_names: frozenset[str]) -> 
 class RealtimeLeakGuard:
     buffer: str = ""
     suppress_audio: bool = False
+    file_search_narrated: bool = False
 
     def feed_text_delta(self, delta: str, tool_names: frozenset[str]) -> None:
         self.buffer += delta
+        if self.suppress_audio and self.file_search_narrated:
+            return  # both flags latched — nothing left to detect
+        _, leaked, _ = _classify_realtime_leak(self.buffer, tool_names)
         if not self.suppress_audio and (
-            contains_realtime_tool_leak(self.buffer, tool_names)
-            or contains_code_fence(self.buffer)
-            or contains_tool_result_tag(self.buffer)
+            leaked is not None or contains_code_fence(self.buffer) or contains_tool_result_tag(self.buffer)
         ):
             self.suppress_audio = True
+        if leaked is not None and (leaked.name or "") == FILE_SEARCH_TOOL_NAME:
+            self.file_search_narrated = True
 
     def reset(self) -> None:
         self.buffer = ""
         self.suppress_audio = False
+        self.file_search_narrated = False

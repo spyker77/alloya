@@ -14,7 +14,7 @@ async def test_team_gets_no_control_tools(assistant_config_factory):
         teammates=[TeammateRef(assistant_id=uuid4(), name="Designer", description="d")],
         enabled_builtin_tools=[BuiltinToolEnum.TRANSFER],
     )
-    tools = await _dispatcher(config).build_tools("realtime", include_followup_tools=True)
+    tools = await _dispatcher(config).build_tools("realtime")
     names = {t.get("name") for t in tools}
     assert "transfer_to_assistant" not in names
     assert "end_call" not in names

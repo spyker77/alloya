@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { formatFileSize } from '$lib/utils';
+import { formatFileSize, toGraphemes } from '$lib/utils';
 
 describe('formatFileSize', () => {
 	it.each([
@@ -15,5 +15,28 @@ describe('formatFileSize', () => {
 		[2.5 * 1024 * 1024 * 1024, '2.5 GB']
 	])('formatFileSize(%d) → %s', (bytes, expected) => {
 		expect(formatFileSize(bytes)).toBe(expected);
+	});
+});
+
+describe('toGraphemes', () => {
+	it('splits plain text one character per element', () => {
+		expect(toGraphemes('Сводка')).toEqual(['С', 'в', 'о', 'д', 'к', 'а']);
+	});
+
+	it('keeps a surrogate-pair emoji as one element', () => {
+		expect(toGraphemes('a👋b')).toEqual(['a', '👋', 'b']);
+	});
+
+	it('keeps a skin-tone (modifier) emoji as one grapheme, unlike a code-point split', () => {
+		expect(toGraphemes('👋🏽')).toEqual(['👋🏽']); // wave + skin-tone modifier = 2 code points, 1 cluster
+		expect(Array.from('👋🏽').length).toBe(2); // the old code-point split it wrongly deleted in two steps
+	});
+
+	it('keeps a ZWJ family emoji as one grapheme', () => {
+		expect(toGraphemes('👨‍👩‍👧')).toHaveLength(1);
+	});
+
+	it('returns an empty array for an empty string', () => {
+		expect(toGraphemes('')).toEqual([]);
 	});
 });

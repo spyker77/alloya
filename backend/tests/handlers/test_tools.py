@@ -1,5 +1,6 @@
 from datetime import timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 import pytest
@@ -7,6 +8,7 @@ from sqlalchemy import select
 
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
+from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.state import HangupMode
 from src.models.call import Call as CallModel
 from src.utils.time_utils import utcnow
@@ -240,91 +242,28 @@ async def test_integration_tool_none_output_falls_through_to_custom(call_tools_e
     mock_dispatcher.execute_custom_tool.assert_called_once()
 
 
-async def test_send_notification_email_queues_task(call_tools_executor):
-    executor, _ = call_tools_executor()
-    item = {
-        "name": "send_notification_email",
-        "arguments": {"to": "client@example.com", "subject": "Подтверждение", "body": "Детали записи"},
-        "call_id": "c1",
-    }
-
-    with patch("src.handlers.call_helpers.tools.send_notification_email_task") as mock_task:
-        mock_task.kiq = AsyncMock()
-        await executor.handle_tool_call(item)
-
-    mock_task.kiq.assert_called_once_with("client@example.com", "Подтверждение", "Детали записи")
-
-
-async def test_send_notification_email_missing_fields_skips(call_tools_executor):
-    executor, _ = call_tools_executor()
-    item = {
-        "name": "send_notification_email",
-        "arguments": {"to": "client@example.com", "subject": "Hi"},  # body missing
-        "call_id": "c1",
-    }
-
-    with patch("src.handlers.call_helpers.tools.send_notification_email_task") as mock_task:
-        mock_task.kiq = AsyncMock()
-        await executor.handle_tool_call(item)
-
-    mock_task.kiq.assert_not_called()
-
-
-async def test_send_notification_email_logs_tool_call_and_result_messages(call_tools_executor):
-    executor, handler = call_tools_executor()
-    item = {
-        "name": "send_notification_email",
-        "arguments": {"to": "client@example.com", "subject": "Hi", "body": "Hello"},
-        "call_id": "c1",
-    }
-
-    with patch("src.handlers.call_helpers.tools.send_notification_email_task") as mock_task:
-        mock_task.kiq = AsyncMock()
-        await executor.handle_tool_call(item)
-
-    messages = [c[0][0] for c in handler.update_call_messages.call_args_list]
-    speakers = [m.speaker for m in messages]
-    assert SpeakerEnum.TOOL_CALL in speakers
-    # The result message encodes the confirmation string that went to the AI.
-    contents = "\n".join(m.content for m in messages)
-    assert "client@example.com" in contents
-
-
-async def test_schedule_callback_creates_scheduled_call(call_tools_executor, db_session, create_call, test_user):
+async def test_cp_create_callback_creates_scheduled_call(db_session, create_call, test_user):
     parent_call = await create_call(owner=test_user, direction=CallDirectionEnum.OUTGOING)
     await db_session.commit()
 
-    executor, _ = call_tools_executor(workspace_id=test_user.workspace_id)
-    executor.handler.call = parent_call  # swap MagicMock for real ORM row
+    handler = object.__new__(CallWebSocketHandler)
+    handler.call, handler.call_id = parent_call, "test-call-id"
+    future = (utcnow() + timedelta(hours=2)).replace(microsecond=0)
 
-    future = (utcnow() + timedelta(hours=2)).replace(microsecond=0).isoformat()
-    item = {
-        "name": "schedule_callback",
-        "arguments": {"datetime": future, "notes": "follow up on pricing"},
-        "call_id": "c1",
-    }
+    ok = await handler._cp_create_callback(future, notes="follow up on pricing")
 
-    await executor.handle_tool_call(item)
-
+    assert ok is True
     result = await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
     callback = result.scalar_one()
     assert callback.status == CallStatusEnum.SCHEDULED
     assert callback.schedule_type == ScheduleTypeEnum.SCHEDULED
     assert callback.direction == CallDirectionEnum.OUTGOING
     assert callback.retry_count == 0
-    assert callback.scheduled_at.isoformat().startswith(future.split("+")[0].split(".")[0])
-    # Notes are propagated via call_variables so the scheduled assistant has
-    # context on why the callback was requested.
+    assert callback.scheduled_at.replace(tzinfo=None) == future.replace(tzinfo=None)  # the exact time is persisted
     assert (callback.call_variables or {}).get("callback_notes") == "follow up on pricing"
 
 
-async def test_schedule_callback_swaps_numbers_for_inbound_parent(
-    call_tools_executor,
-    db_session,
-    create_call,
-    test_user,
-):
-    # For inbound calls, the callback should dial back the original caller.
+async def test_cp_create_callback_swaps_numbers_for_inbound_parent(db_session, create_call, test_user):
     parent_call = await create_call(
         owner=test_user,
         direction=CallDirectionEnum.INCOMING,
@@ -333,51 +272,42 @@ async def test_schedule_callback_swaps_numbers_for_inbound_parent(
     )
     await db_session.commit()
 
-    executor, _ = call_tools_executor(workspace_id=test_user.workspace_id)
-    executor.handler.call = parent_call
+    handler = object.__new__(CallWebSocketHandler)
+    handler.call, handler.call_id = parent_call, "test-call-id"
 
-    future = (utcnow() + timedelta(hours=1)).replace(microsecond=0).isoformat()
-    item = {"name": "schedule_callback", "arguments": {"datetime": future}, "call_id": "c1"}
+    ok = await handler._cp_create_callback((utcnow() + timedelta(hours=1)).replace(microsecond=0), notes=None)
 
-    await executor.handle_tool_call(item)
-
+    assert ok is True
     result = await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
     callback = result.scalar_one()
-    # Direction-swap: original caller becomes callee on the follow-up outbound.
-    assert callback.called_number == "+70000000002"
+    assert callback.called_number == "+70000000002"  # original caller becomes callee on the follow-up outbound
     assert callback.outgoing_number == "+70000000001"
 
 
-async def test_schedule_callback_rejects_past_datetime(call_tools_executor, db_session, create_call, test_user):
-    parent_call = await create_call(owner=test_user)
-    await db_session.commit()
+async def test_cp_send_captured_message_enqueues_to_recipients(monkeypatch):
+    handler = object.__new__(CallWebSocketHandler)
+    handler.call_id = "c1"
+    handler.assistant_config = SimpleNamespace(transcript_email_recipients=["ops@salon.ru"], name="Регистратура")
+    handler.call = SimpleNamespace(
+        direction=CallDirectionEnum.INCOMING,
+        outgoing_number="+79990001122",
+        called_number="+70000000001",
+    )
+    kiq = AsyncMock()
+    monkeypatch.setattr("src.handlers.call.send_call_message_task.kiq", kiq)
 
-    executor, _ = call_tools_executor(workspace_id=test_user.workspace_id)
-    executor.handler.call = parent_call
+    ok = await handler._cp_send_captured_message("свадебный пакет", "Иван")
 
-    past = (utcnow() - timedelta(hours=1)).isoformat()
-    item = {"name": "schedule_callback", "arguments": {"datetime": past}, "call_id": "c1"}
-
-    await executor.handle_tool_call(item)
-
-    result = await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
-    assert result.scalar_one_or_none() is None
+    assert ok is True
+    # Notified the configured recipients with the caller's number (inbound → the caller is outgoing_number).
+    kiq.assert_awaited_once_with(["ops@salon.ru"], "свадебный пакет", "Иван", "+79990001122", "Регистратура")
 
 
-async def test_schedule_callback_rejects_invalid_format(call_tools_executor, db_session, create_call, test_user):
-    parent_call = await create_call(owner=test_user)
-    await db_session.commit()
+async def test_cp_send_captured_message_no_recipients_returns_false():
+    handler = object.__new__(CallWebSocketHandler)
+    handler.call_id = "c1"
+    handler.assistant_config = SimpleNamespace(transcript_email_recipients=[], name="Регистратура")
 
-    executor, _ = call_tools_executor(workspace_id=test_user.workspace_id)
-    executor.handler.call = parent_call
+    ok = await handler._cp_send_captured_message("свадебный пакет", None)
 
-    item = {
-        "name": "schedule_callback",
-        "arguments": {"datetime": "next Tuesday at 3pm"},  # not ISO 8601
-        "call_id": "c1",
-    }
-
-    await executor.handle_tool_call(item)
-
-    result = await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
-    assert result.scalar_one_or_none() is None
+    assert ok is False  # nowhere to send → not confirmed (the control plane speaks the truthful unavailable line)

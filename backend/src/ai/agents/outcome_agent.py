@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
+from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.enums.telephony import CallOutcomeEnum
 from src.infrastructure.yandex import build_default_agent_model
 
@@ -95,6 +96,7 @@ promised_payment_amount, booking_id и т. п. Если извлекать не�
 существительных вместо глаголов («для получения подтверждения» → «чтобы \
 подтвердить»). Короткая активная фраза почти всегда лучше длинной пассивной.\
 """
+INSTRUCTIONS = f"{INSTRUCTIONS}\n\n{TRANSCRIPT_INJECTION_GUARD}"
 
 
 outcome_agent = Agent(

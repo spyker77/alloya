@@ -565,11 +565,13 @@ class CallService:
         if my_team_id is None:
             return []
         result = await self.db.execute(
-            select(Assistant.id, Assistant.name, Assistant.description).where(
+            select(Assistant.id, Assistant.name, Assistant.description)
+            .where(
                 Assistant.team_id == my_team_id,
                 Assistant.id != assistant_id,
                 Assistant.workspace_id == workspace_id,
             )
+            .order_by(Assistant.name, Assistant.id)
         )
         return [TeammateRef(assistant_id=row.id, name=row.name, description=row.description) for row in result.all()]
 

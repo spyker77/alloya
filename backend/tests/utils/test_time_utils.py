@@ -1,7 +1,27 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
-from src.utils.time_utils import is_within_calling_hours, utcnow, utcnow_iso
+from src.utils.time_utils import is_within_calling_hours, parse_local_future_iso, utcnow, utcnow_iso
+
+
+def test_parse_local_future_iso_accepts_aware_future():
+    future = (utcnow() + timedelta(hours=1)).replace(microsecond=0)  # aware UTC
+    assert parse_local_future_iso(future.isoformat(), "Europe/Moscow") == future  # aware input keeps its instant
+
+
+def test_parse_local_future_iso_rejects_past():
+    assert parse_local_future_iso((utcnow() - timedelta(hours=1)).isoformat(), "Europe/Moscow") is None
+
+
+def test_parse_local_future_iso_rejects_invalid_and_empty():
+    assert parse_local_future_iso("next Tuesday at 3pm", "Europe/Moscow") is None
+    assert parse_local_future_iso("", "Europe/Moscow") is None
+    assert parse_local_future_iso(None, "Europe/Moscow") is None
+
+
+def test_parse_local_future_iso_naive_is_local_not_utc():
+    assert parse_local_future_iso("2099-06-15T15:00:00", "Europe/Moscow") == datetime(2099, 6, 15, 12, 0, tzinfo=UTC)
+    assert parse_local_future_iso("2099-06-15T15:00:00", "UTC") == datetime(2099, 6, 15, 15, 0, tzinfo=UTC)
 
 
 def test_utcnow_returns_aware_datetime():
@@ -55,7 +75,7 @@ def test_is_within_calling_hours_within_hours():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is True
 
@@ -71,7 +91,7 @@ def test_is_within_calling_hours_outside_hours_too_early():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is False
 
@@ -87,7 +107,7 @@ def test_is_within_calling_hours_outside_hours_too_late():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is False
 
@@ -103,7 +123,7 @@ def test_is_within_calling_hours_wrong_day():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is False
 
@@ -119,7 +139,7 @@ def test_is_within_calling_hours_weekend_allowed():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is True
 
@@ -135,7 +155,7 @@ def test_is_within_calling_hours_at_exact_start():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is True
 
@@ -151,7 +171,7 @@ def test_is_within_calling_hours_at_exact_end():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is True
 
@@ -167,7 +187,7 @@ def test_is_within_calling_hours_all_days():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is True
 
@@ -183,7 +203,7 @@ def test_is_within_calling_hours_narrow_window():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is True
 
@@ -199,6 +219,22 @@ def test_is_within_calling_hours_just_outside_window():
     }
 
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours)
+        result = is_within_calling_hours(calling_hours, "UTC")
 
     assert result is False
+
+
+def test_is_within_calling_hours_window_evaluated_in_local_tz():
+    mock_time = datetime(2025, 1, 15, 7, 0, 0, tzinfo=UTC)  # Wednesday
+    calling_hours = {"start": "09:00", "end": "18:00", "days": [1, 2, 3, 4, 5]}
+    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
+        assert is_within_calling_hours(calling_hours, "Europe/Moscow") is True
+        assert is_within_calling_hours(calling_hours, "UTC") is False  # the old UTC-clock behaviour, now wrong
+
+
+def test_is_within_calling_hours_weekday_gate_uses_local_day():
+    mock_time = datetime(2025, 1, 17, 22, 0, 0, tzinfo=UTC)  # Friday 22:00 UTC
+    calling_hours = {"start": "00:00", "end": "23:59", "days": [1, 2, 3, 4, 5]}
+    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
+        assert is_within_calling_hours(calling_hours, "Europe/Moscow") is False  # Saturday locally
+        assert is_within_calling_hours(calling_hours, "UTC") is True  # Friday on the UTC clock — the old bug

@@ -39,7 +39,7 @@ async def test_create_campaign_with_calling_hours_round_trips(db_session, test_u
 
     reloaded = (await db_session.execute(select(Campaign).where(Campaign.id == campaign.id))).scalar_one()
     assert isinstance(reloaded.calling_hours["start"], str)  # JSON-safe string, not a time object
-    assert is_within_calling_hours(reloaded.calling_hours) is True  # 00:00–23:59 every day → always open
+    assert is_within_calling_hours(reloaded.calling_hours, "UTC") is True  # 00:00–23:59 every day → always open
 
 
 async def test_update_campaign_calling_hours_round_trips(db_session, test_user, create_campaign):

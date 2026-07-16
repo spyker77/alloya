@@ -2,7 +2,7 @@
 	import * as m from '$lib/i18n/messages-website';
 	import { cn, formatCostMajor } from '$lib/utils';
 	import Slider from '$lib/components/ui/slider/slider.svelte';
-	import { countUp } from './count-up.svelte';
+	import { countUp } from '$lib/utils/count-up.svelte';
 	import {
 		PARTNER_TIERS,
 		PARTNER_PROJECTOR_RANGE as RANGE,

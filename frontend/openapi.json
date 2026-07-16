@@ -8919,7 +8919,8 @@
         "enum": [
           "transfer",
           "schedule_callback",
-          "send_notification_email"
+          "send_notification_email",
+          "take_message"
         ],
         "title": "BuiltinToolEnum"
       },

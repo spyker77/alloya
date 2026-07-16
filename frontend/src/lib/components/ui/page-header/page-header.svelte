@@ -11,6 +11,7 @@
 		description?: string;
 		class?: string;
 		leading?: Snippet;
+		titleContent?: Snippet;
 		titleExtra?: Snippet;
 		descriptionExtra?: Snippet;
 		actions?: Snippet;
@@ -22,6 +23,7 @@
 		description,
 		class: className,
 		leading,
+		titleContent,
 		titleExtra,
 		descriptionExtra,
 		actions
@@ -40,7 +42,13 @@
 		{/if}
 		<div>
 			<div class="flex items-center gap-3">
-				<h1 class="text-3xl font-bold tracking-tight text-balance">{title}</h1>
+				<h1 class="text-3xl font-bold tracking-tight text-balance" aria-label={titleContent ? title : undefined}>
+					{#if titleContent}
+						<span aria-hidden="true">{@render titleContent()}</span>
+					{:else}
+						{title}
+					{/if}
+				</h1>
 				{#if titleExtra}
 					{@render titleExtra()}
 				{/if}

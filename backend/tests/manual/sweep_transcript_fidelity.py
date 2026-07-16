@@ -82,9 +82,13 @@ async def main() -> None:
     async with db_context() as db:
         cfg = await CallService(db).load_assistant_config(demo.assistant_id, demo.workspace_id)
     dispatcher = ToolDispatcher(
-        ctx=ToolContext(assistant_config=cfg, assistant_id=demo.assistant_id, session_id="sweep")
+        ctx=ToolContext(
+            assistant_config=cfg,
+            assistant_id=demo.assistant_id,
+            session_id="sweep",
+        )
     )
-    tools = await dispatcher.build_tools("realtime", include_followup_tools=True)
+    tools = await dispatcher.build_tools("realtime")
     tool_names = frozenset(t["name"] for t in tools if t.get("name"))
     url, headers = get_realtime_provider(DEFAULT_REALTIME_MODEL).connection_params(DEFAULT_REALTIME_MODEL)
 

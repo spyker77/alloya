@@ -551,7 +551,7 @@ export const dashboard_error_count = (p: { count: number }): string =>
 		many: `${p.count} ошибок`,
 		other: `${p.count} ошибок`
 	});
-export const dashboard_errorrate = (): string => 'Процент ошибок';
+export const dashboard_errorrate = (): string => 'Проблемы';
 export const dashboard_failedcalls = (p: { count: number }): string =>
 	plural(p.count, {
 		one: `${p.count} неуспешный звонок`,
@@ -559,7 +559,7 @@ export const dashboard_failedcalls = (p: { count: number }): string =>
 		many: `${p.count} неуспешных звонков`,
 		other: `${p.count} неуспешных звонков`
 	});
-export const dashboard_activephones = (): string => 'Активные номера';
+export const dashboard_activephones = (): string => 'Номера';
 export const dashboard_makefirstcall = (): string => 'Совершите первый звонок';
 export const dashboard_manageassistants = (): string => 'Управление ассистентами →';
 export const dashboard_managephones = (): string => 'Управление номерами →';

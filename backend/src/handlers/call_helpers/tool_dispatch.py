@@ -5,11 +5,6 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from src.ai.tool_definitions import (
-    SCHEDULE_CALLBACK,
-    SEND_NOTIFICATION_EMAIL,
-)
-from src.enums.assistant import BuiltinToolEnum
 from src.enums.integration import IntegrationStatusEnum
 from src.infrastructure.db import db_context
 from src.integrations import registry as integration_registry
@@ -76,24 +71,15 @@ class ToolDispatcher:
         # Mirror build_tools' gate so the prompt hint never tells the model to call an unattached file_search.
         return self.has_knowledge and self.vector_store_id is not None
 
-    async def build_tools(self, fmt: ToolFormat, include_followup_tools: bool = False) -> list[dict]:
+    async def build_tools(self, fmt: ToolFormat) -> list[dict]:
         config = self.ctx.assistant_config
-        # The control plane owns control flow (end / escalate / route) for every call; the realtime model is
-        # never offered end_call or transfer_to_human — it narrates them unreliably.
         tools: list[dict] = []
-
-        if include_followup_tools:
-            enabled = config.enabled_builtin_tools
-            if BuiltinToolEnum.SCHEDULE_CALLBACK in enabled:
-                tools.append(_to_realtime(SCHEDULE_CALLBACK))
-            if BuiltinToolEnum.SEND_NOTIFICATION_EMAIL in enabled:
-                tools.append(_to_realtime(SEND_NOTIFICATION_EMAIL))
 
         if await self.check_knowledge() and self.vector_store_id:
             tools.append(
-                _file_search_realtime(self.vector_store_id)
+                file_search_realtime(self.vector_store_id)
                 if fmt == "realtime"
-                else _file_search_responses(self.vector_store_id)
+                else file_search_responses(self.vector_store_id)
             )
 
         for tool in config.tools:
@@ -277,12 +263,12 @@ def _to_realtime(tool_def) -> dict:
     return tool_def.to_realtime_format()
 
 
-def _file_search_realtime(store_id: str) -> dict:
+def file_search_realtime(store_id: str) -> dict:
     # Yandex quirk: `description` carries the vector_store_id for this special tool.
     return {"type": "function", "name": FILE_SEARCH_TOOL_NAME, "description": store_id, "parameters": {}}
 
 
-def _file_search_responses(store_id: str) -> dict:
+def file_search_responses(store_id: str) -> dict:
     return {
         "type": FILE_SEARCH_TOOL_NAME,
         "vector_store_ids": [store_id],

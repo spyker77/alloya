@@ -6,6 +6,8 @@ import pytest
 from src.enums.telephony import SentimentEnum, SpeakerEnum
 from src.services.email import (
     _format_duration,
+    _format_ru_datetime,
+    send_call_message_notification,
     send_contact_form_notification,
     send_daily_digest_email,
     send_erasure_confirmation_email,
@@ -208,6 +210,12 @@ def test_format_duration_minutes():
     assert _format_duration(125) == "2 мин 5 с"
     assert _format_duration(3600) == "60 мин"
     assert _format_duration(3665) == "61 мин 5 с"
+
+
+def test_format_ru_datetime_localizes_to_edge_tz():
+    dt = datetime(2026, 7, 15, 15, 0, tzinfo=UTC)
+    assert "18:00" in _format_ru_datetime(dt, "Europe/Moscow")
+    assert "15:00" in _format_ru_datetime(dt, "UTC")
 
 
 async def test_transcript_filters_out_tool_and_system_messages(mock_send_email):
@@ -533,3 +541,37 @@ async def test_send_contact_form_notification_escapes_html_in_body(mock_send_ema
     assert "<b>Mallory</b>" not in html
     # Escaped body still gets its newline turned into <br>.
     assert "<br>second line" in html
+
+
+async def test_send_call_message_notification_no_recipients(mock_send_email):
+    ok = await send_call_message_notification([], "сводка", "Иван", "+79990000000", "Ассистент")
+    assert ok is False
+    mock_send_email.assert_not_called()
+
+
+async def test_send_call_message_notification_escapes_and_renders(mock_send_email):
+    await send_call_message_notification(
+        to_emails=["ops@alloya.ru"],
+        summary="строка1\n<script>alert(1)</script>",
+        caller_name="Иван <b>",
+        caller_contact="+7999",
+        assistant_name="Ассистент & Co",
+    )
+
+    mock_send_email.assert_called_once()
+    html = mock_send_email.call_args.kwargs["html"]
+    assert "<script>" not in html  # caller-supplied HTML is escaped, never rendered
+    assert "&lt;script&gt;" in html
+    assert "<br>" in html  # the summary newline becomes a line break
+    assert "Иван &lt;b&gt;" in html  # caller name escaped
+    assert "&amp;" in html  # assistant name escaped
+    assert "+7999" in html  # contact rendered
+
+
+async def test_send_call_message_notification_anonymous_and_no_contact(mock_send_email):
+    await send_call_message_notification(["ops@alloya.ru"], "сводка", None, None, "Ассистент")
+
+    mock_send_email.assert_called_once()
+    kwargs = mock_send_email.call_args.kwargs
+    assert "Собеседник" in kwargs["subject"]  # anonymous caller falls back
+    assert "Контакт" not in kwargs["html"]  # no contact line when caller_contact is None

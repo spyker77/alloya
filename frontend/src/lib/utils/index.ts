@@ -26,6 +26,7 @@ export {
 	formatDurationLong,
 	formatRelativeTime,
 	formatFileSize,
+	toGraphemes,
 	type DateFormatStyle
 } from './format';
 

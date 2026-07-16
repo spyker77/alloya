@@ -2,13 +2,19 @@ import asyncio
 import contextlib
 import logging
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import Any
 
 import orjson
 
-from src.ai.agents.control_agent import ControlAction
+from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback, callback_extract_agent
+from src.ai.agents.control_agent import ControlAction, SideActionEnum
+from src.ai.agents.email_compose_agent import ComposedEmail, ComposeDeps, email_compose_agent
+from src.ai.agents.message_extract_agent import CapturedMessage, message_extract_agent
 from src.ai.control import ControlOutcome, decide_action
-from src.ai.models import DEFAULT_AGENT_MODEL
+from src.ai.models import DEFAULT_AGENT_MODEL, get_chat_model
+from src.config import CONFIG
+from src.enums.assistant import BuiltinToolEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.constants import (
@@ -18,6 +24,7 @@ from src.handlers.call_helpers.constants import (
     RECONNECT_SUMMARY_TURNS,
     TIMEOUTS,
 )
+from src.handlers.call_helpers.knowledge_retrieval import retrieve_kb_answer
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.provider import (
     connect_realtime_ws,
@@ -31,12 +38,30 @@ from src.infrastructure.speechkit import synthesize_speech
 from src.schemas.call import AssistantConfig, TeammateRef
 from src.services.call import CallService
 from src.services.cost_tracking import CostService
+from src.services.email import normalize_email_address
+from src.taskiq.tasks.email import send_notification_email_task
+from src.utils.time_utils import current_business_time, parse_local_future_iso
 
 logger = logging.getLogger(__name__)
 
 GOODBYE_LINE = "Спасибо за обращение, всего доброго!"  # injected (SpeechKit) when the caller ends the call
+ESCALATE_LINE = "Секунду, соединяю вас с оператором, оставайтесь на линии."  # announced before an escalate transfer
 IDLE_REENGAGE_LINE = "Вы всё ещё на связи? Могу ли чем-то помочь?"  # single check-in a LEAD before the hangup
 IDLE_FAREWELL_LINE = "Не слышу вас — если что, перезвоните. Всего доброго!"  # spoken before the silence hangup; neutral on WHY it's quiet
+KB_FILLER_LINE = "Секунду, посмотрю."  # spoken WHILE off-band KB retrieval runs, so a KB turn isn't dead air
+KB_UNAVAILABLE_LINE = "Уточню это и вернусь к вам."  # spoken if off-band KB retrieval fails, so the turn isn't dead
+EMAIL_FILLER_LINE = "Секунду, подготовлю письмо."  # spoken WHILE the email is composed off-band (overlaps compose)
+EMAIL_SENT_LINE = "Готово, отправляю письмо на указанный адрес."  # true at ENQUEUE time
+EMAIL_UNAVAILABLE_LINE = "Не получилось отправить письмо, уточните, пожалуйста, адрес."  # no address / enqueue failed
+EMAIL_COMPOSE_DEADLINE = 6.0  # hard cap on the off-band compose so a send never hangs the call (matches the KB budget)
+CALLBACK_FILLER_LINE = "Секунду, оформлю обратный звонок."  # spoken WHILE the datetime is extracted off-band
+CALLBACK_SCHEDULED_LINE = "Готово, перезвоним вам в назначенное время."  # spoken only after the callback is created
+CALLBACK_UNAVAILABLE_LINE = "Не получилось записать звонок, уточните, пожалуйста, дату и время."  # no valid time
+CALLBACK_EXTRACT_DEADLINE = 6.0  # hard cap on the off-band datetime extraction (matches the KB/email budget)
+TAKE_MESSAGE_FILLER_LINE = "Секунду, запишу ваше сообщение."  # spoken WHILE the message is summarised off-band
+TAKE_MESSAGE_SENT_LINE = "Готово, передам ваше сообщение сотрудникам."  # spoken only after the message is sent
+TAKE_MESSAGE_UNAVAILABLE_LINE = "Не получилось записать сообщение, попробуйте ещё раз."  # no message / send failed
+TAKE_MESSAGE_EXTRACT_DEADLINE = 6.0  # hard cap on the off-band message extraction (matches the KB/email budget)
 RECONNECT_BRIDGE_LINE = "Секунду, восстанавливаю связь."  # SpeechKit-injected while a fresh Yandex session opens
 RECONNECT_SUMMARY_PREAMBLE = (  # folded into the reconnected session's system prompt to resume WITHOUT re-greeting
     "Связь с моделью на секунду прервалась и восстановлена. НЕ здоровайся заново, не представляйся и не упоминай "
@@ -47,6 +72,19 @@ RECONNECT_SUMMARY_PREAMBLE = (  # folded into the reconnected session's system p
 class ControlPlaneMixin(ABC):
     """Shared realtime-event core for the browser + telephony handlers: route/end/escalate control plane
     plus the recovery paths that used to be maintained twice (dead-turn re-prompt, recoverable errors).
+
+    Why here and not as model tools: the Yandex realtime model can't be trusted to call tools reliably or be steered
+    (forced tool_choice / response.create ignored, input_audio_buffer.clear kills the session), so end/route/escalate,
+    the builtin writes, and KB retrieval run off-band instead. This is a COMPENSATION layer with a REVISIT TRIGGER —
+    if realtime tool-calling becomes reliable + steerable, some of it (the KB search-decision first) can move back
+    on-model. Treat these as deliberate trade-offs, not quirks.
+
+    Action behavioral contract — every off-band action here obeys it; reversibility tiers the confirmation style:
+    - P1 commit-on-settle: hold the caller's LATEST value, commit once they've settled — never the first mention.
+    - P2 read-back before irreversible writes; reversible actions (route soft-swap, KB read) get implicit grounding.
+    - P3 two-stage ack: an instant filler ack (heard, not done) then a firm confirmation — never a silent gap.
+    - P4 one confirmation per action: the control plane speaks it, so the model must not also claim it did it.
+    - P5 settle keys off the control classifier + defer-if-speaking, not a fixed timer.
     """
 
     assistant_config: AssistantConfig
@@ -56,24 +94,22 @@ class ControlPlaneMixin(ABC):
     system_message: str
     turn: TurnEngine
     transfer_count: int = 0
-    _cp_label: str  # leg-provided data (not behavior): log prefix, cost/DB call id, and the leg's audio sample rate
+    _cp_label: str
     _cp_cost_call_id: Any
     _cp_audio_rate: int
     _dead_turn_recovered: bool = False
     _control_task: asyncio.Task[Any] | None = None
     _last_control_caller_msg: str | None = None
     _routed_this_utterance: bool = False
-    _idle_reengaged: bool = False  # True once the single silence check-in fired; reset on a genuine caller turn
+    _idle_reengaged: bool = False
     _idle_nudge_in_flight: bool = False
-    _pending_post_swap_reply: bool = False  # drive the specialist's first reply on the swap's session.updated ack
+    _completed_side_actions: frozenset[tuple[SideActionEnum, str]] = frozenset()
+    _pending_post_swap_reply: bool = False
     _post_swap_fallback_task: asyncio.Task[Any] | None = None
-    _empty_text_streak: int = 0  # consecutive Yandex "Empty text" errors; reset on any produced turn
-    _reconnect_count: int = 0  # mid-call session reconnects performed so far (capped by MAX_SESSION_RECONNECTS)
-    _reconnect_requested: bool = False  # set by the error path; the receive loop performs the reconnect between frames
+    _empty_text_streak: int = 0
+    _reconnect_count: int = 0
+    _reconnect_requested: bool = False
 
-    # Host-handler contract — the per-leg hooks the shared control plane calls. Declared abstract so a forgotten
-    # implementation fails at CONSTRUCTION (object.__new__ raises on a leftover abstractmethod), not on a rare
-    # runtime branch. _cp_ending is NOT abstract — it has a default below (telephony overrides it).
     @property
     @abstractmethod
     def _cp_caller_speaking(self) -> bool: ...
@@ -101,6 +137,16 @@ class ControlPlaneMixin(ABC):
 
     @abstractmethod
     async def _cp_dispatch_provider_event(self, raw_message: str) -> None: ...
+
+    @property
+    @abstractmethod
+    def _cp_vector_store_id(self) -> str | None: ...
+
+    @abstractmethod
+    async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool: ...
+
+    @abstractmethod
+    async def _cp_send_captured_message(self, summary: str, caller_name: str | None) -> bool: ...
 
     @property
     def _cp_ending(self) -> bool:
@@ -208,7 +254,14 @@ class ControlPlaneMixin(ABC):
         self._cp_mark_activity()
         self._idle_reengaged = False
 
-    async def _maybe_recover_dead_turn(self, is_greeting: bool, produced: bool, control_acted: bool) -> None:
+    async def _maybe_recover_dead_turn(
+        self,
+        is_greeting: bool,
+        produced: bool,
+        control_acted: bool,
+        kb_query: str | None,
+        side_acted: bool = False,
+    ) -> None:
         if (
             is_greeting
             or produced
@@ -219,6 +272,12 @@ class ControlPlaneMixin(ABC):
         ):
             return
         self._dead_turn_recovered = True
+        if kb_query is not None:
+            logger.warning(f"{self._cp_label} - KB turn unanswered by the model → off-band retrieval for {kb_query!r}")
+            if await self._cp_retrieve_and_speak_kb(kb_query):
+                return
+        elif side_acted:
+            return  # a side-action already spoke this turn → not a dead turn, no re-prompt
         logger.warning(f"{self._cp_label} - dead turn (no spoken answer), re-prompting for a direct reply")
         await self.provider_ws.send(orjson.dumps(dead_turn_recovery_command()).decode())
 
@@ -248,31 +307,195 @@ class ControlPlaneMixin(ABC):
         finally:
             self._idle_nudge_in_flight = False
 
-    async def _cp_play_reengagement(self, text: str) -> None:
+    async def _cp_play_reengagement(self, text: str) -> bool:
         try:
             voice = getattr(self.assistant_config.voice, "value", self.assistant_config.voice)
             amplua = getattr(self.assistant_config.amplua, "value", self.assistant_config.amplua)
             pcm = await synthesize_speech(text, voice, amplua, sample_rate=self._cp_audio_rate)
         except Exception:
-            logger.exception(f"{self._cp_label} - idle re-engagement synth failed")
-            return  # nothing was spoken → don't leave a phantom transcript line the caller never heard
+            logger.exception(f"{self._cp_label} - injected-line synth failed")
+            return False  # nothing was spoken → don't leave a phantom transcript line the caller never heard
         await self._cp_persist_assistant_line(text)
         await self._cp_play_pcm(pcm, self._cp_audio_rate)
+        return True
+
+    def _cp_kb_recovery_query(self, attempted_file_search: bool) -> str | None:
+        if not attempted_file_search or not self._cp_vector_store_id:
+            return None
+        return self._cp_pending_caller_text()
+
+    async def _cp_retrieve_and_speak_kb(self, query: str) -> bool:
+        vector_store_id = self._cp_vector_store_id
+        retrieval = (
+            asyncio.create_task(retrieve_kb_answer(query, vector_store_id, self.assistant_config.llm_model))
+            if vector_store_id
+            else None
+        )
+        await self._cp_play_reengagement(KB_FILLER_LINE)  # spoken while retrieval runs in parallel
+        result = await retrieval if retrieval is not None else None
+        if result is not None and (result.input_tokens or result.output_tokens):
+            with contextlib.suppress(Exception):
+                await CostService.record_chat_completion(
+                    self.assistant_config.workspace_id,
+                    self._cp_cost_call_id,
+                    CostCategoryEnum.KB_RETRIEVAL,
+                    get_chat_model(self.assistant_config.llm_model),
+                    result.input_tokens,
+                    result.output_tokens,
+                )
+        answer = result.answer if result is not None else None
+        return await self._cp_play_reengagement(answer or KB_UNAVAILABLE_LINE)
+
+    async def _cp_send_email(self) -> bool:
+        if BuiltinToolEnum.SEND_NOTIFICATION_EMAIL not in self.assistant_config.enabled_builtin_tools:
+            return False
+        transcript = self._build_transcript_tail()
+        if not transcript:
+            return False
+        compose_task = asyncio.create_task(self._cp_compose_email(transcript))  # overlap compose with the filler
+        await self._cp_play_reengagement(EMAIL_FILLER_LINE)
+        composed = await compose_task
+        address = None
+        if composed is not None and composed.should_send and composed.email:
+            address = normalize_email_address(composed.email)
+        if address is None:
+            return await self._cp_play_reengagement(EMAIL_UNAVAILABLE_LINE)
+        if self._side_action_committed(SideActionEnum.SEND_EMAIL, address):
+            return False  # this exact address was already sent + confirmed — never re-send or re-announce
+        try:
+            await send_notification_email_task.kiq(address, composed.subject or "", composed.body or "")
+        except Exception:
+            logger.exception(f"{self._cp_label} - email enqueue failed")
+            return await self._cp_play_reengagement(EMAIL_UNAVAILABLE_LINE)
+        self._mark_side_action_committed(SideActionEnum.SEND_EMAIL, address)
+        return await self._cp_play_reengagement(EMAIL_SENT_LINE)  # truthful: the send is enqueued
+
+    async def _cp_compose_email(self, transcript: str) -> ComposedEmail | None:
+        try:
+            async with asyncio.timeout(EMAIL_COMPOSE_DEADLINE):
+                result = await email_compose_agent.run(
+                    f"Расшифровка звонка:\n\n{transcript}",
+                    deps=ComposeDeps(business_context=self.assistant_config.system_prompt),
+                )
+        except Exception:
+            logger.exception(f"{self._cp_label} - email compose failed")
+            return None
+        if result.usage is not None:
+            with contextlib.suppress(Exception):
+                await CostService.record_chat_completion(
+                    self.assistant_config.workspace_id,
+                    self._cp_cost_call_id,
+                    CostCategoryEnum.EMAIL_COMPOSE,
+                    DEFAULT_AGENT_MODEL,
+                    result.usage.input_tokens or 0,
+                    result.usage.output_tokens or 0,
+                )
+        return result.output
+
+    async def _cp_schedule_callback(self) -> bool:
+        # Off-band write action, in-call: extract the datetime deterministically and create the callback — never
+        # trusting the realtime model to fire the tool. Mirrors _cp_send_email; the extractor is the real gate.
+        if BuiltinToolEnum.SCHEDULE_CALLBACK not in self.assistant_config.enabled_builtin_tools:
+            return False
+        transcript = self._build_transcript_tail()
+        if not transcript:
+            return False
+        extract_task = asyncio.create_task(self._cp_extract_callback_time(transcript))  # overlap with the filler
+        await self._cp_play_reengagement(CALLBACK_FILLER_LINE)
+        extracted = await extract_task
+        # The caller speaks a LOCAL time; localize→UTC at this ingest edge (never via from_iso's machine-UTC default).
+        callback_dt = parse_local_future_iso(extracted.datetime_iso, CONFIG.TIMEZONE) if extracted is not None else None
+        if callback_dt is None:
+            return await self._cp_play_reengagement(CALLBACK_UNAVAILABLE_LINE)
+        if self._side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, callback_dt.isoformat()):
+            return False  # this exact time was already scheduled + confirmed — don't book a duplicate callback
+        if not await self._cp_create_callback(callback_dt, extracted.notes):
+            return await self._cp_play_reengagement(CALLBACK_UNAVAILABLE_LINE)
+        self._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, callback_dt.isoformat())
+        return await self._cp_play_reengagement(CALLBACK_SCHEDULED_LINE)
+
+    async def _cp_take_message(self) -> bool:
+        if BuiltinToolEnum.TAKE_MESSAGE not in self.assistant_config.enabled_builtin_tools:
+            return False
+        transcript = self._build_transcript_tail()
+        if not transcript:
+            return False
+        extract_task = asyncio.create_task(self._cp_extract_message(transcript))  # overlap with the filler
+        await self._cp_play_reengagement(TAKE_MESSAGE_FILLER_LINE)
+        captured = await extract_task
+        if captured is None or not captured.should_capture or not captured.summary:
+            return await self._cp_play_reengagement(TAKE_MESSAGE_UNAVAILABLE_LINE)
+        if self._side_action_committed(SideActionEnum.TAKE_MESSAGE, captured.summary):
+            return False  # this exact message was already passed on — don't double-notify
+        if not await self._cp_send_captured_message(captured.summary, captured.caller_name):
+            return await self._cp_play_reengagement(TAKE_MESSAGE_UNAVAILABLE_LINE)
+        self._mark_side_action_committed(SideActionEnum.TAKE_MESSAGE, captured.summary)
+        return await self._cp_play_reengagement(TAKE_MESSAGE_SENT_LINE)
+
+    async def _cp_extract_message(self, transcript: str) -> CapturedMessage | None:
+        try:
+            async with asyncio.timeout(TAKE_MESSAGE_EXTRACT_DEADLINE):
+                result = await message_extract_agent.run(f"Расшифровка звонка:\n\n{transcript}")
+        except Exception:
+            logger.exception(f"{self._cp_label} - message extraction failed")
+            return None
+        if result.usage is not None:
+            with contextlib.suppress(Exception):
+                await CostService.record_chat_completion(
+                    self.assistant_config.workspace_id,
+                    self._cp_cost_call_id,
+                    CostCategoryEnum.MESSAGE_EXTRACT,
+                    DEFAULT_AGENT_MODEL,
+                    result.usage.input_tokens or 0,
+                    result.usage.output_tokens or 0,
+                )
+        return result.output
+
+    def _side_action_committed(self, action: SideActionEnum, value: str) -> bool:
+        return (action, value) in self._completed_side_actions
+
+    def _mark_side_action_committed(self, action: SideActionEnum, value: str) -> None:
+        self._completed_side_actions = self._completed_side_actions | {(action, value)}
+
+    async def _cp_extract_callback_time(self, transcript: str) -> ExtractedCallback | None:
+        try:
+            async with asyncio.timeout(CALLBACK_EXTRACT_DEADLINE):
+                result = await callback_extract_agent.run(
+                    f"Расшифровка звонка:\n\n{transcript}",
+                    deps=CallbackDeps(current_time=current_business_time()),  # anchor the extractor in LOCAL time
+                )
+        except Exception:
+            logger.exception(f"{self._cp_label} - callback time extraction failed")
+            return None
+        if result.usage is not None:
+            with contextlib.suppress(Exception):
+                await CostService.record_chat_completion(
+                    self.assistant_config.workspace_id,
+                    self._cp_cost_call_id,
+                    CostCategoryEnum.TIME_PARSING,
+                    DEFAULT_AGENT_MODEL,
+                    result.usage.input_tokens or 0,
+                    result.usage.output_tokens or 0,
+                )
+        return result.output
 
     async def _recover_if_recoverable_error(self, error: Any) -> bool:
         if not is_recoverable_provider_error(error):
             return False
         if recoverable_error_should_reprompt(error):  # Yandex "Empty text"
-            self._empty_text_streak += 1
-            if self._empty_text_streak >= EMPTY_TEXT_RECONNECT_THRESHOLD:
-                return await self._escalate_empty_text_loop(error)
-            logger.warning(
-                f"{self._cp_label} - recoverable empty-text (streak {self._empty_text_streak}), re-prompting"
-            )
-            await self._maybe_recover_dead_turn(
-                self.state.waiting_for_initial_greeting,
-                produced=False,
-                control_acted=False,
+            attempted_file_search = self.turn.leak_guard.file_search_narrated
+            self.turn.leak_guard.reset()  # clear the crashed response's signal so the next turn starts fresh
+            kb_query = self._cp_kb_recovery_query(attempted_file_search)
+            if kb_query is None:
+                # Not a file_search crash → the sticky-empty-text ladder is intact: re-prompt now, reconnect at the cap.
+                self._empty_text_streak += 1
+                if self._empty_text_streak >= EMPTY_TEXT_RECONNECT_THRESHOLD:
+                    return await self._escalate_empty_text_loop(error)
+                logger.warning(
+                    f"{self._cp_label} - recoverable empty-text (streak {self._empty_text_streak}), re-prompting"
+                )
+            await self._cp_apply_control_tail(
+                self.state.waiting_for_initial_greeting, produced=False, kb_query=kb_query
             )
             return True
         logger.warning(f"{self._cp_label} - recoverable provider error, continuing: {error}")
@@ -291,7 +514,6 @@ class ControlPlaneMixin(ABC):
         return False
 
     def _cp_pending_caller_text(self) -> str | None:
-        # Latest caller utterance still awaiting an answer (re-driven after a reconnect); None if the assistant spoke last.
         for msg in reversed(self.state.messages):
             if msg.speaker == SpeakerEnum.CALLER:
                 return msg.content
@@ -299,14 +521,14 @@ class ControlPlaneMixin(ABC):
                 return None
         return None
 
-    def _build_reconnect_summary(self) -> str:
-        # Deterministic (no LLM) tail summary. Assistant history can't be replayed as WS items (Yandex rejects them),
-        # so it rides in the system prompt instead — see reconnect_system_message.
+    def _build_transcript_tail(self, turns: int = RECONNECT_SUMMARY_TURNS) -> str:
         tail = [m for m in self.state.messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
         return "\n".join(
-            f"{'Клиент' if m.speaker == SpeakerEnum.CALLER else 'Ассистент'}: {m.content}"
-            for m in tail[-RECONNECT_SUMMARY_TURNS:]
+            f"{'Клиент' if m.speaker == SpeakerEnum.CALLER else 'Ассистент'}: {m.content}" for m in tail[-turns:]
         )
+
+    def _build_reconnect_summary(self) -> str:
+        return self._build_transcript_tail()
 
     def reconnect_system_message(self, base_system_message: str) -> str:
         summary = self._build_reconnect_summary()
@@ -374,14 +596,26 @@ class ControlPlaneMixin(ABC):
         self._last_control_caller_msg = None
         self._routed_this_utterance = False
 
-    async def _cp_apply_control_tail(self, is_greeting: bool, produced: bool) -> None:
+    async def _cp_apply_control_tail(self, is_greeting: bool, produced: bool, kb_query: str | None) -> None:
         if produced:
             self._empty_text_streak = 0  # the session answered → not stuck
         decision = await self._resolve_pending_control()
         control_acted = decision is not None and decision.acted
+        acted_side = False
+        for action in decision.actions if decision is not None else []:
+            if not self.state.finalized:
+                acted_side = await self._cp_dispatch_side_action(action) or acted_side
         if decision is not None and not self.state.finalized and not self._cp_ending:
             await self._apply_control_decision(decision)
-        await self._maybe_recover_dead_turn(is_greeting, produced, control_acted)
+        await self._maybe_recover_dead_turn(is_greeting, produced, control_acted, kb_query, side_acted=acted_side)
+
+    async def _cp_dispatch_side_action(self, action: SideActionEnum) -> bool:
+        executor = {
+            SideActionEnum.SEND_EMAIL: self._cp_send_email,
+            SideActionEnum.SCHEDULE_CALLBACK: self._cp_schedule_callback,
+            SideActionEnum.TAKE_MESSAGE: self._cp_take_message,
+        }.get(action)
+        return await executor() if executor else False
 
     async def _apply_control_decision(self, decision: ControlOutcome) -> None:
         if decision.action == ControlAction.ROUTE and decision.target is not None:
@@ -389,7 +623,7 @@ class ControlPlaneMixin(ABC):
         elif decision.action == ControlAction.END:
             await self._apply_end_decision()
         elif decision.action == ControlAction.ESCALATE:
-            await self._cp_apply_escalate()
+            await self._apply_escalate_decision()
 
     async def _apply_end_decision(self) -> None:
         if self.state.finalized or self._cp_ending:
@@ -401,6 +635,19 @@ class ControlPlaneMixin(ABC):
         if self.provider_ws is not None and not self.state.last_response_heard:
             await self._cp_play_reengagement(GOODBYE_LINE)
         await self._cp_apply_end()
+
+    async def _apply_escalate_decision(self) -> None:
+        # Mirror _apply_end_decision, but ALWAYS announce: the model is told nothing about transfers, so unlike a
+        # goodbye it never says this itself — no last_response_heard gate, or an escalate becomes a silent yank.
+        if self.state.finalized or self._cp_ending:
+            return
+        if self._cp_caller_speaking:
+            logger.info(f"{self._cp_label} - deferred ESCALATE (caller mid-utterance)")
+            return
+        logger.info(f"{self._cp_label} - CONTROL ESCALATE → announce + transfer")
+        if self.provider_ws is not None:
+            await self._cp_play_reengagement(ESCALATE_LINE)
+        await self._cp_apply_escalate()
 
     async def _apply_route(self, teammate: TeammateRef) -> None:
         if self._cp_caller_speaking:

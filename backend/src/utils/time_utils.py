@@ -28,8 +28,27 @@ def from_iso(value: str) -> datetime:
     return parsed
 
 
-def is_within_calling_hours(calling_hours: dict) -> bool:
-    now = utcnow()
+def parse_local_future_iso(value: str | None, tz: str) -> datetime | None:
+    # A human-named time (spoken by a caller / picked in the UI) where a NAIVE ISO means LOCAL `tz`, not UTC.
+    # Localize naive→tz, normalize→UTC, and return only if strictly in the future. Use ONLY at human-time ingest
+    # edges; from_iso keeps its naive→UTC default for genuine machine-UTC ISO. `tz` is explicit so a future
+    # per-workspace/per-caller timezone is a parameter change, not a rewrite.
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=ZoneInfo(tz))
+    parsed = parsed.astimezone(UTC)
+    return parsed if parsed > utcnow() else None
+
+
+def is_within_calling_hours(calling_hours: dict, tz: str) -> bool:
+    # Business hours are LOCAL — evaluate the window (and the weekday gate) on the caller's local clock, not UTC.
+    # `tz` is explicit so a future per-campaign/per-workspace timezone is a parameter change, not a rewrite.
+    now = utcnow().astimezone(ZoneInfo(tz))
 
     if now.isoweekday() not in calling_hours["days"]:
         return False

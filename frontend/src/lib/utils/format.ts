@@ -240,3 +240,13 @@ export function formatFileSize(bytes: number): string {
 	if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 	return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
+
+const GRAPHEME_SEGMENTER =
+	typeof Intl !== 'undefined' && 'Segmenter' in Intl
+		? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+		: null;
+
+export function toGraphemes(value: string): string[] {
+	if (!GRAPHEME_SEGMENTER) return Array.from(value); // degrade to code-point split rather than throw where Segmenter is absent
+	return Array.from(GRAPHEME_SEGMENTER.segment(value), (s) => s.segment);
+}

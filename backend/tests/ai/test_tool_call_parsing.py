@@ -85,16 +85,6 @@ def test_visible_prefix_holds_back_lone_bracket_or_brace():
     assert visible_prefix_len('итог {"x":1} конец') == len("итог ")
 
 
-def test_realtime_leak_bare_datetime_infers_schedule_callback():
-    names = _NAMES | {"schedule_callback"}
-    text = 'Перезвоню вам завтра.\n\n{"datetime":"2026-06-20T14:00:00"}'
-    _, call = extract_realtime_tool_leak(text, names)
-    assert call is not None
-    assert call.name == "schedule_callback"
-    assert orjson.loads(call.arguments) == {"datetime": "2026-06-20T14:00:00"}
-    assert extract_realtime_tool_leak(text, _NAMES)[1] is None
-
-
 def test_realtime_leak_bare_query_infers_file_search():
     names = _NAMES | {"file_search"}
     text = '{"query":"сервис аллоя возможности"}'
@@ -140,6 +130,7 @@ def test_strip_narrated_control_tags_removes_end_call_and_transfer():
         == "Спасибо за обращение, всего доброго!"
     )
     assert strip_narrated_control_tags("Соединяю вас <transfer_to_human>") == "Соединяю вас"
+    assert strip_narrated_control_tags("Готово <send_notification_email>") == "Готово"
 
 
 def test_strip_narrated_control_tags_preserves_speech_and_non_control_tags():
@@ -192,6 +183,34 @@ def test_leak_guard_suppresses_on_fabricated_tool_result_tag():
     for delta in ["Переключу вас на продажи.", "\n\n<tool_result>", '{"status":"success"}', "</tool_result>"]:
         guard.feed_text_delta(delta, _NAMES)
     assert guard.suppress_audio is True
+    assert guard.file_search_narrated is False  # a <tool_result> fence is NOT a file_search attempt
+
+
+def test_leak_guard_flags_file_search_specifically():
+    names = _NAMES | {"file_search"}
+    guard = RealtimeLeakGuard()
+    for delta in [" Секунду.", ' {"query":"тарифы"}']:  # a narrated file_search (bare query, KB attached)
+        guard.feed_text_delta(delta, names)
+    assert guard.suppress_audio is True
+    assert guard.file_search_narrated is True  # the empty-text crash path relies on THIS to know it was file_search
+
+
+def test_leak_guard_non_file_search_leak_does_not_set_file_search_flag():
+    names = _NAMES | {"file_search"}  # KB attached, but the model narrated a DIFFERENT tool
+    guard = RealtimeLeakGuard()
+    for delta in ["transfer_to_assistant", '\n{"target":"Техподдержка"}']:
+        guard.feed_text_delta(delta, names)
+    assert guard.suppress_audio is True  # audio still gated — it's a leak
+    assert guard.file_search_narrated is False  # ...but a transfer leak must NOT be mistaken for a KB turn
+
+
+def test_leak_guard_reset_clears_file_search_flag():
+    names = _NAMES | {"file_search"}
+    guard = RealtimeLeakGuard()
+    guard.feed_text_delta('{"query":"цены"}', names)
+    assert guard.file_search_narrated is True
+    guard.reset()
+    assert guard.suppress_audio is False and guard.file_search_narrated is False
 
 
 def test_realtime_leak_name_line_plus_json():

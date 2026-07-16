@@ -22,11 +22,11 @@ DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 
 
 @pytest.mark.parametrize("fmt", ["realtime", "responses"])
-async def test_build_tools_excludes_control_flow_tools(tool_dispatcher, fmt):
-    tools = await tool_dispatcher.build_tools(fmt, include_followup_tools=True)
+async def test_build_tools_excludes_all_control_and_action_tools(tool_dispatcher, fmt):
+    tools = await tool_dispatcher.build_tools(fmt)
     tool_names = [t.get("name") for t in tools]
-    assert END_CALL.name not in tool_names
-    assert TRANSFER_TO_HUMAN.name not in tool_names
+    for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
+        assert tool_def.name not in tool_names
 
 
 async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_config_factory):
@@ -35,9 +35,7 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
     ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
     with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
         mock_get.return_value = MagicMock()
-        offered = {
-            t.get("name") for t in await ToolDispatcher(ctx=ctx).build_tools("realtime", include_followup_tools=True)
-        }
+        offered = {t.get("name") for t in await ToolDispatcher(ctx=ctx).build_tools("realtime")}
 
     prompt = assemble_system_prompt(
         "Ты — помощник.",
@@ -50,56 +48,14 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
         now=datetime(2026, 7, 10, 12, 0, tzinfo=UTC),
     )
 
-    # Any builtin/control-flow tool the prompt NAMES must be one the model actually has.
+    # Any builtin/control tool the prompt NAMES must be one the model actually has.
     for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
         if f"`{tool_def.name}`" in prompt or f"**{tool_def.name}**" in prompt:
             assert tool_def.name in offered, f"prompt names {tool_def.name!r} but build_tools never offers it"
-    # ...and the control-flow tools the control plane owns must appear in NEITHER surface.
-    assert {END_CALL.name, TRANSFER_TO_HUMAN.name}.isdisjoint(offered)
+    # ...and every control/action tool the control plane owns must appear in NEITHER surface.
+    owned = {END_CALL.name, TRANSFER_TO_HUMAN.name, SCHEDULE_CALLBACK.name, SEND_NOTIFICATION_EMAIL.name}
+    assert owned.isdisjoint(offered)
     assert END_CALL.name not in prompt and TRANSFER_TO_HUMAN.name not in prompt
-
-
-@pytest.mark.parametrize("fmt", ["realtime", "responses"])
-async def test_build_tools_flat_function_shape(assistant_config_factory, fmt):
-    # Realtime and Responses both use the flat function-tool wire shape.
-    config = assistant_config_factory(enabled_builtin_tools=[BuiltinToolEnum.SCHEDULE_CALLBACK])
-    ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
-    with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
-        mock_get.return_value = MagicMock()
-        d = ToolDispatcher(ctx=ctx)
-    tools = await d.build_tools(fmt, include_followup_tools=True)
-    cb = next(t for t in tools if t.get("name") == SCHEDULE_CALLBACK.name)
-    assert cb["type"] == "function"
-    assert "description" in cb
-    assert "parameters" in cb
-
-
-@pytest.mark.parametrize(
-    "include_followup,expected_present",
-    [
-        (False, False),
-        (True, True),
-    ],
-    ids=["excluded_by_default", "included_when_requested"],
-)
-async def test_build_tools_followup_tools(assistant_config_factory, include_followup, expected_present):
-    config = assistant_config_factory(
-        enabled_builtin_tools=[
-            BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.SCHEDULE_CALLBACK,
-            BuiltinToolEnum.SEND_NOTIFICATION_EMAIL,
-        ]
-    )
-    ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
-    with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
-        mock_get.return_value = MagicMock()
-        d = ToolDispatcher(ctx=ctx)
-    tools = await d.build_tools("realtime", include_followup_tools=include_followup)
-    tool_names = [t.get("name") for t in tools]
-    for tool_def in (SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
-        assert (tool_def.name in tool_names) is expected_present
-    # transfer_to_human is the control plane's escalate path — never offered to the model.
-    assert TRANSFER_TO_HUMAN.name not in tool_names
 
 
 async def test_build_tools_no_knowledge_no_file_search(tool_dispatcher):

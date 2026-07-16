@@ -258,7 +258,7 @@ async def test_recall_net_no_tool_name_silently_leaks(name, wrap, caplog):
     assert (not survived) or flagged, f"{wrap(name)!r} let {name!r} reach the transcript with no recovery or flag"
 
 
-_GRID_OFFERED = frozenset({"end_call", "transfer_to_assistant", "file_search", "schedule_callback"})
+_GRID_OFFERED = frozenset({"end_call", "transfer_to_assistant", "file_search"})
 _MACHINERY_RE = re.compile(r"<\s*/?\s*[A-Za-z]|[{}]|```|\[TOOL_CALL")
 _WRAPS = {"bare": "%s", "prefix": "Минутку. %s", "suffix": "%s Готово."}
 
@@ -270,7 +270,6 @@ _SANITIZED = [
 ]
 _NAME_AGNOSTIC = [
     '{"query":"возможности сервиса"}',
-    '{"datetime":"2026-07-09T10:00:00"}',
     '<tool_result>{"status":"success"}</tool_result>',
 ]
 

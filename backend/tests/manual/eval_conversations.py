@@ -49,7 +49,7 @@ def _salon_config(**overrides) -> dict:
         "llm_model": "speech-realtime-260528",
         "first_message": "Салон «Золотой локон», здравствуйте! Чем могу помочь?",
         "first_message_mode": "assistant-speaks-first",
-        # end_call is always offered; "transfer" gates transfer_to_human (BuiltinToolEnum).
+        # Actions are control-plane-owned; this gates only what the realtime model itself may call (BuiltinToolEnum).
         "enabled_builtin_tools": [],
         "recording_enabled": False,
     }

@@ -1,13 +1,15 @@
 import logging
 import secrets
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends
 from sqlalchemy import and_, case, false, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import CONFIG
 from src.enums.billing import PaymentStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.partner import PartnerStatementStatusEnum
@@ -51,18 +53,15 @@ def _qualified_tier(active_mrr_minor: int) -> tuple[str, int, int | None]:
     return tier_key, pct, next_threshold
 
 
-def _month_floor(dt: datetime) -> datetime:
-    return dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+def _month_floor(dt: datetime, tz: str) -> datetime:
+    local = dt.astimezone(ZoneInfo(tz))
+    return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
 
 
-def _next_month_start(month_start: datetime) -> datetime:
-    if month_start.month == 12:
-        return month_start.replace(year=month_start.year + 1, month=1)
-    return month_start.replace(month=month_start.month + 1)
-
-
-def _prev_month_start(month_start: datetime) -> datetime:
-    return _month_floor(month_start - timedelta(days=1))
+def _next_month_start(month_start: datetime, tz: str) -> datetime:
+    local = month_start.astimezone(ZoneInfo(tz))
+    local = local.replace(year=local.year + 1, month=1) if local.month == 12 else local.replace(month=local.month + 1)
+    return local.astimezone(UTC)
 
 
 class PartnerService:
@@ -173,7 +172,8 @@ class PartnerService:
         workspace = await self.db.get(Workspace, partner_workspace_id)
         if workspace is None:
             return 0
-        target = _month_floor(now)  # close everything strictly before the current month
+        tz = CONFIG.TIMEZONE
+        target = _month_floor(now, tz)  # close everything strictly before the current LOCAL month
         latest_end = (
             await self.db.execute(
                 select(func.max(PartnerStatement.period_end)).where(
@@ -182,7 +182,7 @@ class PartnerService:
             )
         ).scalar_one_or_none()
         if latest_end is not None:
-            cursor = _month_floor(latest_end)
+            cursor = _month_floor(latest_end, tz)
         else:
             earliest_paid = (
                 await self.db.execute(
@@ -194,14 +194,14 @@ class PartnerService:
             ).scalar_one_or_none()
             if earliest_paid is None:
                 return 0  # no referred-customer payments ever — nothing to close
-            cursor = _month_floor(earliest_paid)
+            cursor = _month_floor(earliest_paid, tz)
 
         created = 0
         for _ in range(MAX_CATCHUP_MONTHS):  # backstop; a partner unclosed longer is an ops escalation
             if cursor >= target:
                 break
-            created += await self._close_one_month(workspace, cursor, _next_month_start(cursor), now)
-            cursor = _next_month_start(cursor)
+            created += await self._close_one_month(workspace, cursor, _next_month_start(cursor, tz), now)
+            cursor = _next_month_start(cursor, tz)
         return created
 
     async def _close_one_month(
@@ -275,12 +275,13 @@ class PartnerService:
         await self._ensure_enrolled(workspace)
 
         now = utcnow()
-        current_start = _month_floor(now)
+        tz = CONFIG.TIMEZONE
+        current_start = _month_floor(now, tz)
         bonus_window = self._bonus_window(workspace)
         accrued = await self._compute_period(
             partner_workspace_id,
             current_start,
-            _next_month_start(current_start),
+            _next_month_start(current_start, tz),
             now,
             bonus_window,
         )

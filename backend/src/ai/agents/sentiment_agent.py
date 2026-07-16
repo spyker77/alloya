@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
+from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.enums.telephony import SentimentEnum
 from src.infrastructure.yandex import build_default_agent_model
 
@@ -66,6 +67,7 @@ INSTRUCTIONS = """\
 страдательного залога («было передано» → «передали»), отглагольных \
 существительных вместо глаголов («для получения подтверждения» → «чтобы \
 подтвердить»). Короткая активная фраза почти всегда лучше длинной пассивной."""
+INSTRUCTIONS = f"{INSTRUCTIONS}\n\n{TRANSCRIPT_INJECTION_GUARD}"
 
 
 sentiment_agent = Agent(

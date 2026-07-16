@@ -7,7 +7,7 @@
 	import Slider from '$lib/components/ui/slider/slider.svelte';
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
-	import { countUp } from './count-up.svelte';
+	import { countUp } from '$lib/utils/count-up.svelte';
 
 	interface Props {
 		isAnnual: boolean;

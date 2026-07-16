@@ -1,10 +1,11 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
+from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum, PaymentProviderEnum, PaymentStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.partner import PartnerStatementStatusEnum
@@ -18,13 +19,17 @@ from src.services.partner import (
     PartnerService,
     _commission,
     _month_floor,
-    _prev_month_start,
+    _next_month_start,
     _qualified_tier,
 )
 from src.services.payment import PaymentService
 from src.services.user import UserService
 from src.taskiq.tasks.billing import close_partner_statements_task
 from src.utils.time_utils import utcnow
+
+
+def _prev_month_start(month_start: datetime, tz: str) -> datetime:
+    return _month_floor(month_start - timedelta(days=1), tz)
 
 
 @pytest.mark.parametrize(
@@ -73,6 +78,18 @@ def test_qualified_tier_next_threshold():
     assert _qualified_tier(0)[2] == 100_000_00  # consultant -> integrator
     assert _qualified_tier(100_000_00)[2] == 1_000_000_00  # integrator -> strategist
     assert _qualified_tier(1_000_000_00)[2] is None  # top tier
+
+
+def test_month_floor_uses_local_month_boundary():
+    dt = datetime(2026, 7, 31, 22, 0, tzinfo=UTC)
+    assert _month_floor(dt, "Europe/Moscow") == datetime(2026, 7, 31, 21, 0, tzinfo=UTC)  # 2026-08-01 00:00 MSK
+    assert _month_floor(dt, "UTC") == datetime(2026, 7, 1, 0, 0, tzinfo=UTC)  # the old UTC-month behavior
+
+
+def test_next_month_start_increments_local_month_not_utc():
+    mar_start = _month_floor(datetime(2026, 3, 15, 12, 0, tzinfo=UTC), "Europe/Moscow")
+    assert mar_start == datetime(2026, 2, 28, 21, 0, tzinfo=UTC)  # 2026-03-01 00:00 MSK, UTC .month is February
+    assert _next_month_start(mar_start, "Europe/Moscow") == datetime(2026, 3, 31, 21, 0, tzinfo=UTC)  # 2026-04-01 MSK
 
 
 async def _make_workspace(
@@ -184,8 +201,8 @@ async def test_starter_bonus_straddle_split(db_session):
         created_at=utcnow() - timedelta(days=300),
     )
     svc = PartnerService(db_session)
-    prior_start = _prev_month_start(_month_floor(utcnow()))
-    prior_end = _month_floor(utcnow())
+    prior_start = _prev_month_start(_month_floor(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE)
+    prior_end = _month_floor(utcnow(), CONFIG.TIMEZONE)
     await _add_payment(db_session, client.id, 50_000, paid_at=prior_start + timedelta(days=2))  # in bonus window
     await _add_payment(db_session, client.id, 50_000, paid_at=prior_start + timedelta(days=20))  # after window
     bonus_window = (prior_start, prior_start + timedelta(days=10))
@@ -263,7 +280,7 @@ async def test_tier_crossing_to_integrator_in_accrued(db_session):
 async def test_month_boundary_splits_periods(db_session):
     partner = await _make_workspace(db_session, "PartnerBound", enrolled_days_ago=200)
     co = await _make_workspace(db_session, "BoundCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
-    cur = _month_floor(utcnow())
+    cur = _month_floor(utcnow(), CONFIG.TIMEZONE)
     await _add_payment(db_session, co.id, 100_000, paid_at=cur - timedelta(seconds=1))  # last second of prior month
     await _add_payment(db_session, co.id, 200_000, paid_at=cur + timedelta(seconds=1))  # first second of current month
     svc = PartnerService(db_session)
@@ -282,7 +299,7 @@ async def test_monthly_close_is_immutable_and_idempotent(db_session):
         partner_id=partner.id,
         created_at=utcnow() - timedelta(days=200),
     )
-    prior_payment_date = _prev_month_start(_month_floor(utcnow())) + timedelta(days=5)
+    prior_payment_date = _prev_month_start(_month_floor(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE) + timedelta(days=5)
     await _add_payment(db_session, referred.id, 100_000, paid_at=prior_payment_date)
 
     svc = PartnerService(db_session)
@@ -307,13 +324,18 @@ async def test_get_stats_never_writes_statements(db_session):
     # The monthly close task owns statement creation; the read path must stay a pure read.
     partner = await _make_workspace(db_session, "PartnerRead", enrolled_days_ago=200)
     co = await _make_workspace(db_session, "ReadCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
-    await _add_payment(db_session, co.id, 100_000, paid_at=_prev_month_start(_month_floor(utcnow())))
+    await _add_payment(
+        db_session,
+        co.id,
+        100_000,
+        paid_at=_prev_month_start(_month_floor(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE),
+    )
     stats = await PartnerService(db_session).get_stats(partner.id)
     assert stats.statements == []  # prior month has commission, but only the close task may freeze it
 
 
 async def test_close_partner_statements_task_covers_all_partners(db_session):
-    prior_date = _prev_month_start(_month_floor(utcnow())) + timedelta(days=3)
+    prior_date = _prev_month_start(_month_floor(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE) + timedelta(days=3)
     for name in ("TaskP1", "TaskP2"):
         partner = await _make_workspace(db_session, name, enrolled_days_ago=200)
         client = await _make_workspace(
@@ -330,7 +352,7 @@ async def test_close_partner_statements_task_covers_all_partners(db_session):
 
 
 async def test_close_partner_statements_task_one_failure_does_not_stop_others(db_session, monkeypatch):
-    prior_date = _prev_month_start(_month_floor(utcnow())) + timedelta(days=3)
+    prior_date = _prev_month_start(_month_floor(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE) + timedelta(days=3)
     partners = []
     for name in ("FailP1", "FailP2"):
         partner = await _make_workspace(db_session, name, enrolled_days_ago=200)
@@ -390,9 +412,9 @@ async def test_close_catches_up_missed_months(db_session):
         partner_id=partner.id,
         created_at=utcnow() - timedelta(days=200),
     )
-    cur = _month_floor(utcnow())
-    m1 = _prev_month_start(cur)  # prior month
-    m2 = _prev_month_start(m1)  # two months ago — its close was "missed"
+    cur = _month_floor(utcnow(), CONFIG.TIMEZONE)
+    m1 = _prev_month_start(cur, CONFIG.TIMEZONE)  # prior month
+    m2 = _prev_month_start(m1, CONFIG.TIMEZONE)  # two months ago — its close was "missed"
     await _add_payment(db_session, co.id, 100_000, paid_at=m2 + timedelta(days=2))
     await _add_payment(db_session, co.id, 200_000, paid_at=m1 + timedelta(days=2))
 
@@ -410,7 +432,7 @@ async def test_mark_statement_paid_rejects_out_of_range(db_session):
         db_session,
         co.id,
         100_000,
-        paid_at=_prev_month_start(_month_floor(utcnow())) + timedelta(days=3),
+        paid_at=_prev_month_start(_month_floor(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE) + timedelta(days=3),
     )
     svc = PartnerService(db_session)
     await svc.close_prior_month(partner.id)

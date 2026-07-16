@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
+from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum
 from src.infrastructure.yandex import build_default_agent_model
@@ -152,6 +153,7 @@ INSTRUCTIONS = """\
 Приведи конкретный обмен из 1–3 реплик, который подтолкнул к рекомендации. До 500 \
 символов.
 """
+INSTRUCTIONS = f"{INSTRUCTIONS}\n\n{TRANSCRIPT_INJECTION_GUARD}"
 
 
 reflection_agent = Agent(

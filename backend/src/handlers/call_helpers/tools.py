@@ -4,20 +4,13 @@ import orjson
 
 from src.ai.tool_definitions import (
     END_CALL,
-    SCHEDULE_CALLBACK,
-    SEND_NOTIFICATION_EMAIL,
     TRANSFER_TO_HUMAN,
 )
-from src.enums.campaign import ScheduleTypeEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
+from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import send_tool_response
 from src.handlers.call_helpers.state import HangupMode
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, tool_names_from_realtime_tools
-from src.infrastructure.db import db_context
-from src.models.call import Call
-from src.taskiq.tasks.email import send_notification_email_task
-from src.utils.time_utils import from_iso, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +34,7 @@ class CallToolsExecutor:
         return self.dispatcher
 
     async def build_tools_list(self) -> list:
-        tools = await self._ensure_dispatcher().build_tools("realtime", include_followup_tools=True)
+        tools = await self._ensure_dispatcher().build_tools("realtime")
         self.tool_names = tool_names_from_realtime_tools(tools)
         return tools
 
@@ -85,28 +78,6 @@ class CallToolsExecutor:
                     await self.handler.update_call_messages(
                         MessageBuilder.transfer_failed_message("Номер для переадресации не настроен.")
                     )
-                return
-
-            if name == SCHEDULE_CALLBACK.name:
-                callback_dt = args.get("datetime")
-                if callback_dt:
-                    logger.info(f"Call {self.handler.call_id} - *** SCHEDULE_CALLBACK: {callback_dt} ***")
-                    tool_call_id = item.get("call_id") or item.get("id")
-                    output = await self._handle_schedule_callback(callback_dt, args.get("notes"))
-                    await self.handler.update_call_messages(MessageBuilder.tool_result_message(name, output))
-                    await self._send_tool_response(tool_call_id, name, output)
-                return
-
-            if name == SEND_NOTIFICATION_EMAIL.name:
-                to_email = args.get("to")
-                subject = args.get("subject")
-                body = args.get("body")
-                if to_email and subject and body:
-                    logger.info(f"Call {self.handler.call_id} - *** SEND_NOTIFICATION_EMAIL to {to_email} ***")
-                    tool_call_id = item.get("call_id") or item.get("id")
-                    output = await self._handle_send_notification_email(to_email, subject, body)
-                    await self.handler.update_call_messages(MessageBuilder.tool_result_message(name, output))
-                    await self._send_tool_response(tool_call_id, name, output)
                 return
 
             # Integration Hub tools dispatch before falling through to custom HTTP tools.
@@ -159,74 +130,6 @@ class CallToolsExecutor:
         except Exception as e:
             logger.exception(f"Error transferring call {self.handler.call_id}")
             await self.handler.update_call_messages(MessageBuilder.transfer_failed_message(str(e)))
-
-    async def _handle_schedule_callback(self, callback_datetime_str: str, notes: str | None) -> str:
-        # Mirrors OutcomeRouter._action_schedule_callback, but triggered in-call
-        # by the AI rather than post-call by the outcome router.
-        try:
-            try:
-                callback_dt = from_iso(callback_datetime_str)
-            except ValueError:
-                return f"Неверный формат даты и времени: {callback_datetime_str}. Используйте формат ISO 8601."
-
-            if callback_dt <= utcnow():
-                return "Время обратного звонка должно быть в будущем."
-
-            call = self.handler.call
-
-            # Inbound: swap numbers so the follow-up dials the original caller.
-            if call.direction == CallDirectionEnum.INCOMING:
-                called_number = call.outgoing_number
-                outgoing_number = call.called_number
-            else:
-                called_number = call.called_number
-                outgoing_number = call.outgoing_number
-
-            # Propagate notes via call_variables (never mutate the parent's in place).
-            variables = dict(call.call_variables or {})
-            if notes:
-                variables["callback_notes"] = notes
-
-            async with db_context() as db:
-                callback_call = Call(
-                    direction=CallDirectionEnum.OUTGOING,
-                    called_number=called_number,
-                    outgoing_number=outgoing_number,
-                    workspace_id=call.workspace_id,
-                    assistant_id=call.assistant_id,
-                    team_id=call.team_id,
-                    assistant_config=call.assistant_config,
-                    campaign_id=call.campaign_id,
-                    call_variables=variables,
-                    parent_call_id=call.id,
-                    retry_count=0,
-                    phone_number_id=call.phone_number_id,
-                    schedule_type=ScheduleTypeEnum.SCHEDULED,
-                    scheduled_at=callback_dt,
-                    status=CallStatusEnum.SCHEDULED,
-                    currency=call.currency,
-                )
-                db.add(callback_call)
-                await db.commit()
-
-            formatted = callback_dt.strftime("%Y-%m-%d %H:%M")
-            logger.info(f"Call {self.handler.call_id} - Callback scheduled for {formatted}")
-            return f"Обратный звонок успешно запланирован на {formatted}."
-
-        except Exception as e:
-            logger.exception(f"Call {self.handler.call_id} - Failed to schedule callback")
-            return f"Не удалось запланировать обратный звонок: {e}"
-
-    async def _handle_send_notification_email(self, to: str, subject: str, body: str) -> str:
-        # Non-blocking: enqueues via TaskIQ so the caller experiences no silence during delivery.
-        try:
-            await send_notification_email_task.kiq(to, subject, body)
-            logger.info(f"Call {self.handler.call_id} - Notification email queued for {to}")
-            return f"Письмо скоро будет отправлено на {to}."
-
-        except Exception as e:
-            logger.exception(f"Call {self.handler.call_id} - Failed to queue notification email")
-            return f"Не удалось отправить письмо: {e}"
 
     async def _handle_custom_tool(self, name: str, tool_call_id: str | None, args: dict):
         dispatcher = self._ensure_dispatcher()

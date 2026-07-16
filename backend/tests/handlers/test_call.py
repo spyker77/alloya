@@ -609,12 +609,40 @@ async def test_control_decision_dispatches_route_and_escalate():
     handler = _make_control_handler()
     handler._apply_route = AsyncMock()
     handler._cp_apply_escalate = AsyncMock()
+    handler._cp_play_reengagement = AsyncMock()
     tm = TeammateRef(assistant_id=uuid4(), name="Tech", description="d")
 
     await handler._apply_control_decision(ControlOutcome(ControlAction.ROUTE, tm, None))
     handler._apply_route.assert_awaited_once_with(tm)
     await handler._apply_control_decision(ControlOutcome(ControlAction.ESCALATE, None, None))
     handler._cp_apply_escalate.assert_awaited_once()
+
+
+async def test_control_escalate_announces_before_transfer():
+    handler = _make_control_handler()
+    handler.state.finalized = False
+    handler.state.speech.user_speaking = False
+    handler._cp_apply_escalate = AsyncMock()
+    handler._cp_play_reengagement = AsyncMock()
+
+    await handler._apply_escalate_decision()
+
+    # The model is told nothing about transfers, so the control plane must announce it — never a silent yank.
+    handler._cp_play_reengagement.assert_awaited_once_with(control_plane_module.ESCALATE_LINE)
+    handler._cp_apply_escalate.assert_awaited_once()
+
+
+async def test_control_escalate_deferred_while_caller_speaking():
+    handler = _make_control_handler()
+    handler.state.finalized = False
+    handler.state.speech.user_speaking = True  # caller mid-utterance — don't yank them to a human
+    handler._cp_apply_escalate = AsyncMock()
+    handler._cp_play_reengagement = AsyncMock()
+
+    await handler._apply_escalate_decision()
+
+    handler._cp_apply_escalate.assert_not_awaited()
+    handler._cp_play_reengagement.assert_not_awaited()
 
 
 async def test_control_end_hangs_up_directly_with_a_clean_goodbye():

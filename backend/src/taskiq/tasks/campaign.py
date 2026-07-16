@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import joinedload
 
+from src.config import CONFIG
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum
 from src.infrastructure.db import db_context
@@ -18,7 +19,7 @@ from src.services.phone_number import PhoneNumberService
 from src.taskiq import broker
 from src.taskiq.tasks.call import process_call_task
 from src.utils.cron_utils import cron_matches_now
-from src.utils.time_utils import is_within_calling_hours, utcnow
+from src.utils.time_utils import current_business_time, is_within_calling_hours, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
             )
             campaigns = list(result.scalars().all())
             for campaign in campaigns:
-                if campaign.calling_hours and not is_within_calling_hours(campaign.calling_hours):
+                if campaign.calling_hours and not is_within_calling_hours(campaign.calling_hours, CONFIG.TIMEZONE):
                     continue
                 # Lock the rows so a concurrent promoter (the campaign-start task, or a slow tick overlapping
                 # the next) can't grab the same QUEUED calls and dial them twice; SKIP LOCKED keeps it non-blocking.
@@ -126,10 +127,10 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
             total_queued = 0
 
             for campaign in campaigns:
-                if not cron_matches_now(campaign.cron_expression, now):
+                if not cron_matches_now(campaign.cron_expression, current_business_time()):  # recurring cron is LOCAL
                     continue
 
-                if campaign.calling_hours and not is_within_calling_hours(campaign.calling_hours):
+                if campaign.calling_hours and not is_within_calling_hours(campaign.calling_hours, CONFIG.TIMEZONE):
                     continue
 
                 if not campaign.call_list or not campaign.assistant:

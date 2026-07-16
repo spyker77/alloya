@@ -4,9 +4,11 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader
 from markupsafe import Markup
+from pydantic import EmailStr, TypeAdapter, ValidationError
 
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, SentimentEnum, SpeakerEnum
@@ -14,6 +16,16 @@ from src.infrastructure.email import send_email
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
+_email_adapter = TypeAdapter(EmailStr)
+
+
+def normalize_email_address(value: str) -> str | None:
+    try:
+        return _email_adapter.validate_python(value.strip())
+    except ValidationError:
+        return None
+
 
 _template_dir = Path(__file__).parent.parent / "templates" / "email"
 _jinja_env = Environment(loader=FileSystemLoader(_template_dir), autoescape=True)
@@ -66,14 +78,16 @@ def _format_duration(seconds: int) -> str:
     return f"{minutes} мин"
 
 
-def _format_ru_datetime(dt: datetime) -> str:
-    month = RU_MONTHS_GENITIVE[dt.month - 1]
-    return f"{dt.day} {month} {dt.year}, {dt.strftime('%H:%M')}"
+def _format_ru_datetime(dt: datetime, tz: str) -> str:
+    local = dt.astimezone(ZoneInfo(tz))  # localize the aware-UTC instant to the reader's tz before rendering
+    month = RU_MONTHS_GENITIVE[local.month - 1]
+    return f"{local.day} {month} {local.year}, {local.strftime('%H:%M')}"
 
 
-def _format_ru_date(dt: datetime) -> str:
-    month = RU_MONTHS_GENITIVE[dt.month - 1]
-    return f"{dt.day} {month} {dt.year}"
+def _format_ru_date(dt: datetime, tz: str) -> str:
+    local = dt.astimezone(ZoneInfo(tz))
+    month = RU_MONTHS_GENITIVE[local.month - 1]
+    return f"{local.day} {month} {local.year}"
 
 
 async def send_transcript_email(
@@ -129,7 +143,7 @@ async def send_transcript_email(
         del message["raw_content"]
 
     formatted_direction = DIRECTION_RU.get(direction, direction)
-    formatted_call_date = _format_ru_datetime(call_date)
+    formatted_call_date = _format_ru_datetime(call_date, CONFIG.TIMEZONE)
     formatted_duration = _format_duration(duration)
     current_year = utcnow().year
 
@@ -168,7 +182,7 @@ async def send_invitation_email(
     expires_at: datetime | None = None,
     max_uses: int | None = None,
 ) -> bool:
-    formatted_expires_at = _format_ru_date(expires_at) if expires_at else None
+    formatted_expires_at = _format_ru_date(expires_at, CONFIG.TIMEZONE) if expires_at else None
 
     current_year = utcnow().year
 
@@ -316,6 +330,31 @@ async def send_contact_form_notification(to_email: str, sender_name: str, sender
     return await send_email(to=to_email, subject=subject, html=html)
 
 
+async def send_call_message_notification(
+    to_emails: list[str],
+    summary: str,
+    caller_name: str | None,
+    caller_contact: str | None,
+    assistant_name: str,
+) -> bool:
+    if not to_emails:
+        return False
+    who = html_escape(caller_name) if caller_name else "Собеседник"
+    contact_line = f"<li><b>Контакт:</b> {html_escape(caller_contact)}</li>" if caller_contact else ""
+    summary_label = html_escape(summary).replace("\n", "<br>")
+    html = (
+        f"<p>Сообщение, оставленное во время звонка ассистенту «{html_escape(assistant_name)}»:</p>"
+        "<ul>"
+        f"<li><b>От:</b> {who}</li>"
+        f"{contact_line}"
+        "</ul>"
+        "<p><b>Суть:</b></p>"
+        f'<blockquote style="border-left:3px solid #ccc;padding-left:12px;color:#333">{summary_label}</blockquote>'
+    )
+    subject = f"[аллоя] Сообщение от {who}"
+    return await send_email(to=to_emails, subject=subject, html=html)
+
+
 async def send_fraud_alert_email(
     to_email: str,
     call_id: str,
@@ -375,7 +414,7 @@ async def send_erasure_confirmation_email(
     campaigns_scrubbed: int = 0,
 ) -> bool:
     current_year = utcnow().year
-    erasure_date = f"{_format_ru_datetime(utcnow())} UTC"
+    erasure_date = f"{_format_ru_datetime(utcnow(), 'UTC')} UTC"  # legal notice: keep it explicit UTC + labelled
 
     html = _render(
         "erasure_confirmation.html",

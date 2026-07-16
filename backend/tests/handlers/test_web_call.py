@@ -799,7 +799,7 @@ async def test_produced_turn_resets_empty_text_streak():
     await handler._recover_if_recoverable_error(_empty_text_error())
     assert handler._empty_text_streak == 1
 
-    await handler._cp_apply_control_tail(is_greeting=False, produced=True)
+    await handler._cp_apply_control_tail(is_greeting=False, produced=True, kb_query=None)
     assert handler._empty_text_streak == 0  # the session answered → streak cleared
 
 
@@ -975,3 +975,56 @@ async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     assert handler._control_task is None  # ...and cleared, so it can't resolve on the fresh session
     assert handler._pending_post_swap_reply is False
     assert handler._last_control_caller_msg is None and handler._routed_this_utterance is False
+
+
+async def test_cp_kb_recovery_query_returns_caller_question_when_file_search_attempted():
+    handler = _make_handler()
+    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1")
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько минут бесплатно")]
+    assert handler._cp_kb_recovery_query(attempted_file_search=True) == "сколько минут бесплатно"
+
+
+async def test_cp_kb_recovery_query_none_without_file_search_attempt():
+    handler = _make_handler()
+    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1")
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="спасибо, до свидания")]
+    assert handler._cp_kb_recovery_query(attempted_file_search=False) is None  # a non-file_search turn never retrieves
+
+
+async def test_cp_kb_recovery_query_none_without_knowledge_base():
+    handler = _make_handler()
+    handler.dispatcher = SimpleNamespace(vector_store_id=None)  # no KB attached → nothing to retrieve against
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько минут бесплатно")]
+    assert handler._cp_kb_recovery_query(attempted_file_search=True) is None
+
+
+async def test_empty_text_after_file_search_retrieves_and_leaves_reconnect_streak_alone(monkeypatch):
+    handler = _make_handler()
+    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1")
+    handler.turn.leak_guard.file_search_narrated = True  # the model was narrating file_search before the crash
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько минут бесплатно")]
+    retrieve = AsyncMock(return_value=True)
+    monkeypatch.setattr(WebCallHandler, "_cp_retrieve_and_speak_kb", retrieve)
+
+    handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
+
+    assert handled is True
+    retrieve.assert_awaited_once_with("сколько минут бесплатно")
+    assert handler._empty_text_streak == 0
+    handler.provider_ws.send.assert_not_awaited()  # no dead-turn re-prompt
+
+
+async def test_empty_text_flake_without_file_search_reprompts_and_climbs_streak(monkeypatch):
+    handler = _make_handler()
+    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1")  # KB attached, but THIS crash wasn't a file_search
+    handler.turn.leak_guard.file_search_narrated = False
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="спасибо, до свидания")]
+    retrieve = AsyncMock()
+    monkeypatch.setattr(WebCallHandler, "_cp_retrieve_and_speak_kb", retrieve)
+
+    handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
+
+    assert handled is True
+    retrieve.assert_not_awaited()  # a non-file_search flake on a KB assistant must NOT retrieve
+    assert handler._empty_text_streak == 1  # the sticky-loop reconnect ladder stays intact for genuine wedges
+    handler.provider_ws.send.assert_awaited_once()  # the legacy dead-turn re-prompt

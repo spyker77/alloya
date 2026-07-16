@@ -1,4 +1,12 @@
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from src.config import CONFIG
+from src.enums.telephony import CallStatusEnum
+from src.schemas.analytics import GranularityEnum
+from src.services.analytics import AnalyticsService
 
 
 async def test_get_analytics_summary(test_client, auth_headers, calls_with_data):
@@ -11,7 +19,6 @@ async def test_get_analytics_summary(test_client, auth_headers, calls_with_data)
     assert data["completed_calls"] == 3
     assert data["error_calls"] == 2
     assert data["success_rate"] == 60.0
-    # Fixture: 3 completed calls with durations 120/150/180 and costs 50/60/70 kopecks.
     assert data["total_duration"] == 450
     assert data["avg_duration"] == 150.0
     assert data["total_cost"] == 180
@@ -157,7 +164,6 @@ async def test_get_analytics_assistants(test_client, auth_headers, calls_with_da
     assert assistant_stats["completed_calls"] == 3
     assert assistant_stats["error_calls"] == 2
     assert assistant_stats["success_rate"] == 60.0
-    # Fixture: 3 completed calls with durations 120/150/180 and costs 50/60/70 kopecks.
     assert assistant_stats["total_duration"] == 450
     assert assistant_stats["avg_duration"] == 150.0
     assert assistant_stats["total_cost"] == 180
@@ -175,7 +181,6 @@ async def test_get_analytics_assistants_empty(test_client, auth_headers):
 
 
 async def test_analytics_unauthorized(test_client):
-    # Test all analytics endpoints without auth.
     response = await test_client.get("/analytics/summary")
     assert response.status_code == 401
 
@@ -184,3 +189,29 @@ async def test_analytics_unauthorized(test_client):
 
     response = await test_client.get("/analytics/assistants")
     assert response.status_code == 401
+
+
+async def test_calls_analytics_buckets_on_local_day_not_utc(db_session, test_user, create_call):
+    tz = ZoneInfo(CONFIG.TIMEZONE)
+    late_utc = datetime(2026, 6, 15, 23, 30, tzinfo=UTC)
+    early_utc = datetime(2026, 6, 15, 9, 0, tzinfo=UTC)
+    late_local_day = late_utc.astimezone(tz).date()
+    early_local_day = early_utc.astimezone(tz).date()
+    if late_local_day == early_local_day:
+        pytest.skip("configured timezone keeps both calls on the same local day — nothing to distinguish")
+
+    await create_call(status=CallStatusEnum.COMPLETED, created_at=late_utc)
+    await create_call(status=CallStatusEnum.COMPLETED, created_at=early_utc)
+    await db_session.commit()
+
+    result = await AnalyticsService(db_session).get_calls_analytics(
+        test_user.workspace_id,
+        start_date=min(early_local_day, late_local_day),
+        end_date=max(early_local_day, late_local_day),
+        granularity=GranularityEnum.DAY,
+    )
+    by_day = {item.date: item.calls for item in result.items}
+    assert by_day[early_local_day.isoformat()] == 1
+    assert by_day[late_local_day.isoformat()] == 1
+    # The late call must NOT sit in its UTC day when that differs from its local day.
+    assert late_utc.date().isoformat() != late_local_day.isoformat()

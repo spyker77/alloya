@@ -1,0 +1,1 @@
+The canonical agent + contributor guide for this repo is **[AGENTS.md](AGENTS.md)** — read it first. It holds the architecture invariants (off-band control plane, P1–P5 action contract, dual-handler parity, 152-ФЗ), the house conventions, the run/test/lint commands, the testing strategy, and the "settled decisions — do not re-propose" list.

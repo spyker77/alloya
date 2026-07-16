@@ -4,6 +4,7 @@ import contextlib
 import logging
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any, Literal
 
 import orjson
@@ -15,8 +16,10 @@ from src.ai.call_analyst import analyze_sentiment, classify_call_outcome
 from src.ai.models import DEFAULT_AGENT_MODEL, serialize_units
 from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.enums.billing import CostCategoryEnum
+from src.enums.campaign import ScheduleTypeEnum
 from src.enums.conversion import ConversionGoalEnum
 from src.enums.telephony import (
+    CallDirectionEnum,
     CallStatusEnum,
     EndCallReasonEnum,
     MessageRoleEnum,
@@ -84,7 +87,7 @@ from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
 from src.services.live import LiveConnectionManager, publish_workspace_event
 from src.services.payment import PaymentService
-from src.taskiq.tasks.email import send_transcript_email_task
+from src.taskiq.tasks.email import send_call_message_task, send_transcript_email_task
 from src.taskiq.tasks.fraud import detect_fraud_task
 from src.taskiq.tasks.notification import notify_workspace_new_call_task
 from src.taskiq.tasks.reflection import reflect_on_call_task
@@ -618,6 +621,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def handle_response_done(self, response: dict[str, Any]) -> None:
         is_greeting = self.state.waiting_for_initial_greeting
         produced = False
+        kb_query: str | None = None
         try:
             output_items = response.get("response", {}).get("output", [])
             out = await process_response_output(
@@ -626,6 +630,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 self.handle_tool_call,
                 log_id=f"Call {self.call_id}",
             )
+            # Resolve the KB-recovery query BEFORE we persist the model's turn (so the caller's question is "pending").
+            kb_query = self._cp_kb_recovery_query(out.narrated_search)
             produced = out.produced_real_turn(self.turn.audio_forwarded)
             committable = out.committable_text(self.turn.audio_forwarded)
             if committable:
@@ -679,10 +685,73 @@ class CallWebSocketHandler(ControlPlaneMixin):
             self.state.pending_response_event.set()  # response done → unblock _handle_stop_event BEFORE the tail
             self.turn.on_response_done()
 
-        await self._cp_apply_control_tail(is_greeting, produced)
+        await self._cp_apply_control_tail(is_greeting, produced, kb_query)
 
     async def handle_tool_call(self, item: dict[str, Any]) -> None:
         await self.tools_executor.handle_tool_call(item)
+
+    @property
+    def _cp_vector_store_id(self) -> str | None:
+        dispatcher = getattr(getattr(self, "tools_executor", None), "dispatcher", None)
+        return getattr(dispatcher, "vector_store_id", None)
+
+    async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool:
+        try:
+            call = self.call
+            if call.direction == CallDirectionEnum.INCOMING:
+                called_number, outgoing_number = call.outgoing_number, call.called_number
+            else:
+                called_number, outgoing_number = call.called_number, call.outgoing_number
+            variables = dict(call.call_variables or {})
+            if notes:
+                variables["callback_notes"] = notes
+            async with db_context() as db:
+                db.add(
+                    Call(
+                        direction=CallDirectionEnum.OUTGOING,
+                        called_number=called_number,
+                        outgoing_number=outgoing_number,
+                        workspace_id=call.workspace_id,
+                        assistant_id=call.assistant_id,
+                        team_id=call.team_id,
+                        assistant_config=call.assistant_config,
+                        campaign_id=call.campaign_id,
+                        call_variables=variables,
+                        parent_call_id=call.id,
+                        retry_count=0,
+                        phone_number_id=call.phone_number_id,
+                        schedule_type=ScheduleTypeEnum.SCHEDULED,
+                        scheduled_at=callback_dt,
+                        status=CallStatusEnum.SCHEDULED,
+                        currency=call.currency,
+                    )
+                )
+                await db.commit()
+            logger.info(f"Call {self.call_id} - Callback scheduled for {callback_dt:%Y-%m-%d %H:%M}")
+            return True
+        except Exception:
+            logger.exception(f"Call {self.call_id} - Failed to schedule callback")
+            return False
+
+    async def _cp_send_captured_message(self, summary: str, caller_name: str | None) -> bool:
+        recipients = list(self.assistant_config.transcript_email_recipients or [])
+        if not recipients:
+            logger.warning(f"Call {self.call_id} - take_message but no transcript_email_recipients configured")
+            return False
+        call = self.call
+        caller_contact = call.outgoing_number if call.direction == CallDirectionEnum.INCOMING else call.called_number
+        try:
+            await send_call_message_task.kiq(
+                recipients,
+                summary,
+                caller_name,
+                caller_contact,
+                self.assistant_config.name,
+            )
+        except Exception:
+            logger.exception(f"Call {self.call_id} - take_message enqueue failed")
+            return False
+        return True
 
     @property
     def _cp_label(self) -> str:

@@ -152,44 +152,17 @@ def test_transfer_section_omitted_when_not_enabled(tools):
     assert "Перевод на оператора" not in result
 
 
-@pytest.mark.parametrize(
-    ("tool", "tool_def"),
-    [
-        (BuiltinToolEnum.SCHEDULE_CALLBACK, SCHEDULE_CALLBACK),
-        (BuiltinToolEnum.SEND_NOTIFICATION_EMAIL, SEND_NOTIFICATION_EMAIL),
-    ],
-)
-def test_builtin_tool_declared_when_enabled(tool, tool_def):
-    result = _assemble(
-        "Hello.",
-        [tool],
+def test_schedule_callback_declared_as_gather_only_hint():
+    enabled = _assemble(
+        "Hi.",
+        [BuiltinToolEnum.SCHEDULE_CALLBACK],
         has_knowledge_base=False,
         custom_tools=None,
         mode=PromptModeEnum.VOICE,
         voice="marina",
     )
-    assert f"**{tool_def.name}**" in result
-    assert tool_def.description in result
-
-
-@pytest.mark.parametrize(
-    ("tool", "tool_def"),
-    [
-        (BuiltinToolEnum.SCHEDULE_CALLBACK, SCHEDULE_CALLBACK),
-        (BuiltinToolEnum.SEND_NOTIFICATION_EMAIL, SEND_NOTIFICATION_EMAIL),
-    ],
-)
-def test_builtin_tool_omitted_when_not_enabled(tool, tool_def):
-    others = [t for t in BuiltinToolEnum if t != tool]
-    result = _assemble(
-        "Hello.",
-        others,
-        has_knowledge_base=False,
-        custom_tools=None,
-        mode=PromptModeEnum.VOICE,
-        voice="marina",
-    )
-    assert f"**{tool_def.name}**" not in result
+    assert "звонок запланирует система" in enabled  # the model gathers the time; the control plane schedules
+    assert f"**{SCHEDULE_CALLBACK.name}**" not in enabled  # NOT a callable tool the model can fire
 
 
 def test_all_builtin_tools_declared_together():
@@ -202,8 +175,34 @@ def test_all_builtin_tools_declared_together():
         voice="marina",
     )
     assert f"**{TRANSFER_TO_HUMAN.name}**" not in result  # control plane escalates for every call; model never gets it
-    assert f"**{SCHEDULE_CALLBACK.name}**" in result
-    assert f"**{SEND_NOTIFICATION_EMAIL.name}**" in result
+    # every builtin action is control-plane-owned now: offered as a gather-only HINT, never as a callable **tool** name
+    assert f"**{SCHEDULE_CALLBACK.name}**" not in result
+    assert f"**{SEND_NOTIFICATION_EMAIL.name}**" not in result
+    assert "составит и отправит система" in result  # email hint
+    assert "звонок запланирует система" in result  # schedule_callback hint
+
+
+def test_email_capability_declared_as_gather_only_hint():
+    enabled = _assemble(
+        "Hi.",
+        [BuiltinToolEnum.SEND_NOTIFICATION_EMAIL],
+        has_knowledge_base=False,
+        custom_tools=None,
+        mode=PromptModeEnum.VOICE,
+        voice="marina",
+    )
+    assert "составит и отправит система" in enabled  # the model gathers the address; the control plane sends
+    assert f"**{SEND_NOTIFICATION_EMAIL.name}**" not in enabled  # NOT a callable tool the model can fire
+
+    absent = _assemble(
+        "Hi.",
+        [BuiltinToolEnum.SCHEDULE_CALLBACK],
+        has_knowledge_base=False,
+        custom_tools=None,
+        mode=PromptModeEnum.VOICE,
+        voice="marina",
+    )
+    assert "составит и отправит система" not in absent
 
 
 def test_no_capabilities_section_when_nothing_enabled():
@@ -416,7 +415,8 @@ def test_full_assembly_with_all_features():
     assert "Перевод на оператора" not in result  # control plane escalates; model isn't told to transfer
     assert "## Доступные возможности" in result
     assert f"**{TRANSFER_TO_HUMAN.name}**" not in result
-    assert f"**{SCHEDULE_CALLBACK.name}**" in result
+    assert f"**{SCHEDULE_CALLBACK.name}**" not in result  # control-plane-owned: a gather-only hint, not a **tool**
+    assert "звонок запланирует система" in result
     assert KNOWLEDGE_BASE_HINT in result
     assert "**lookup_order**" in result
     assert "## Role: Support Agent" in result
