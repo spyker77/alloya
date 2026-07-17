@@ -1042,7 +1042,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.call.started_at = start_ts
         self.call.ended_at = end_ts
         self.call.end_call_reason = end_call_reason
-        self.call.duration = int(wallclock_seconds)  # provisional; overwritten by recording duration in _save_recording
+        self.call.duration = int(wallclock_seconds)
         self.call.cost_details = {
             "usage": serialize_units(self.tokens.to_units()),
             "wallclock_seconds": round(wallclock_seconds, 2),
@@ -1063,11 +1063,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 self.call.recording_key = recording_key
                 self.call.recording_peaks = recording_peaks
                 self.call.recording_duration = recording_duration
-                self.call.duration = int(recording_duration)
                 await persist_call_record(self.call)
                 logger.info(f"Recording saved to storage for call {self.call_id} ({len(recording_data)} bytes)")
             else:
-                logger.warning(f"No recording data for call {self.call_id} (empty audio buffer)")
+                logger.warning(f"No recording data for call {self.call_id} (no mp3 produced)")
         except Exception:
             logger.exception(f"Error saving recording for call {self.call_id}")
 

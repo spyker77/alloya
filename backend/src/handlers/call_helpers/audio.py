@@ -10,6 +10,8 @@ from src.handlers.call_helpers.pcm_audio import compute_peaks, pcm16_mix
 
 logger = logging.getLogger(__name__)
 
+FRAME_SECONDS = AUDIO.FRAME_BYTES / (AUDIO.SAMPLE_RATE * 2)
+
 
 def encode_pcm_to_mp3(pcm_bytes: bytes) -> bytes | None:
     result = subprocess.run(
@@ -63,81 +65,57 @@ class CallRecorder:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
+    def _drain_queues(self) -> bool:
+        drained = False
+        for source, buf in ((self.in_queue, self._in_buf), (self.out_queue, self._out_buf)):
+            while True:
+                try:
+                    block = source.get_nowait()
+                except queue.Empty:
+                    break
+                if block:
+                    buf.extend(block)
+                    drained = True
+        return drained
+
+    def _take_frame(self, buf: bytearray) -> bytes:
+        frame = bytes(buf[: AUDIO.FRAME_BYTES])
+        del buf[: AUDIO.FRAME_BYTES]
+        return frame + b"\x00" * (AUDIO.FRAME_BYTES - len(frame))  # a leg that sent nothing contributes silence
+
+    def _write_frame(self) -> None:
+        in_frame = self._take_frame(self._in_buf)
+        out_frame = self._take_frame(self._out_buf)
+        try:
+            mixed = pcm16_mix(in_frame, out_frame)
+        except Exception:
+            mixed = in_frame if in_frame.strip(b"\x00") else out_frame
+        self._record_buf.extend(mixed)
+
+    def _advance_timeline(self, elapsed: float) -> None:
+        due = int(elapsed / FRAME_SECONDS)
+        while len(self._record_buf) // AUDIO.FRAME_BYTES < due:
+            self._write_frame()
+
     def start(self) -> None:
         def _run() -> None:
-            shutdown_timeout = time.time() + AUDIO.SHUTDOWN_TIMEOUT
+            started = time.monotonic()
 
-            while not self._stop_event.is_set() or (
-                time.time() < shutdown_timeout
-                and (self._in_buf or self._out_buf or not self.in_queue.empty() or not self.out_queue.empty())
-            ):
-                drained = False
-                while True:
-                    try:
-                        block = self.in_queue.get_nowait()
-                        if block:
-                            self._in_buf.extend(block)
-                            drained = True
-                    except queue.Empty:
-                        break
-
-                while True:
-                    try:
-                        block = self.out_queue.get_nowait()
-                        if block:
-                            self._out_buf.extend(block)
-                            drained = True
-                    except queue.Empty:
-                        break
-
-                has_full_frame = len(self._in_buf) >= AUDIO.FRAME_BYTES or len(self._out_buf) >= AUDIO.FRAME_BYTES
-                has_remaining_on_stop = self._stop_event.is_set() and (self._in_buf or self._out_buf)
-
-                if has_full_frame or has_remaining_on_stop:
-                    if len(self._in_buf) >= AUDIO.FRAME_BYTES:
-                        in_frame = bytes(self._in_buf[: AUDIO.FRAME_BYTES])
-                        del self._in_buf[: AUDIO.FRAME_BYTES]
-                    elif self._stop_event.is_set() and self._in_buf:
-                        # Consume all remaining data on shutdown.
-                        in_frame = bytes(self._in_buf)
-                        self._in_buf.clear()
-                    else:
-                        in_frame = b""
-
-                    if len(self._out_buf) >= AUDIO.FRAME_BYTES:
-                        out_frame = bytes(self._out_buf[: AUDIO.FRAME_BYTES])
-                        del self._out_buf[: AUDIO.FRAME_BYTES]
-                    elif self._stop_event.is_set() and self._out_buf:
-                        out_frame = bytes(self._out_buf)
-                        self._out_buf.clear()
-                    else:
-                        out_frame = b""
-
-                    if not in_frame and not out_frame:
-                        continue
-
-                    # Pad to equal length before mixing.
-                    if len(in_frame) < AUDIO.FRAME_BYTES:
-                        in_frame = in_frame + b"\x00" * (AUDIO.FRAME_BYTES - len(in_frame))
-                    if len(out_frame) < AUDIO.FRAME_BYTES:
-                        out_frame = out_frame + b"\x00" * (AUDIO.FRAME_BYTES - len(out_frame))
-
-                    try:
-                        mixed = pcm16_mix(in_frame, out_frame)
-                    except Exception:
-                        mixed = in_frame if in_frame.strip(b"\x00") else out_frame
-
-                    self._record_buf.extend(mixed)
-                    continue
-
+            while not self._stop_event.is_set():
+                drained = self._drain_queues()
+                self._advance_timeline(time.monotonic() - started)
                 if not drained:
                     time.sleep(AUDIO.RECORDER_POLL_INTERVAL)
+
+            self._drain_queues()
+            self._advance_timeline(time.monotonic() - started)
+            while self._in_buf or self._out_buf:  # audio that did arrive is never dropped, even past the clock
+                self._write_frame()
 
         self._thread = threading.Thread(target=_run, name="CallRecorder", daemon=True)
         self._thread.start()
 
     def get_offset_ms(self) -> int:
-        # Thread-safe via GIL.
         return len(self._record_buf) // 16  # 8kHz * 2 bytes / 1000
 
     def enqueue_in(self, pcm16_bytes: bytes) -> None:
