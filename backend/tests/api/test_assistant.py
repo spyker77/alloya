@@ -310,6 +310,15 @@ async def test_update_assistant_partial(test_client, auth_headers, create_assist
     assert data["voice"] == OpenAIVoiceEnum.CORAL.value
 
 
+@pytest.mark.parametrize("field", ["tools", "name", "recording_enabled"])  # JSONB, VARCHAR, BOOLEAN — one per shape
+async def test_update_assistant_explicit_null_returns_422(test_client, auth_headers, create_assistant, field):
+    assistant = await create_assistant()
+
+    response = await test_client.patch(f"/assistants/{assistant.id}", json={field: None}, headers=auth_headers)
+
+    assert response.status_code == 422
+
+
 async def test_create_incompatible_voice_amplua_returns_422(test_client, auth_headers, assistant_payload):
     data = assistant_payload(voice=YandexVoiceEnum.ZAHAR.value, amplua=YandexAmpluaEnum.WHISPER.value)
     response = await test_client.post("/assistants", json=data, headers=auth_headers)

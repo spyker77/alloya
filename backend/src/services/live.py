@@ -7,7 +7,7 @@ import orjson
 from fastapi import WebSocket
 from redis.asyncio import Redis
 from redis.asyncio.client import PubSub
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from src.config import CONFIG
 from src.enums.telephony import CallStatusEnum, EndCallReasonEnum, PhoneNumberStatusEnum
@@ -15,8 +15,8 @@ from src.infrastructure.db import db_context
 from src.infrastructure.redis import redis_context
 from src.models.call import Call
 from src.schemas.live_events import BaseLiveEvent, LivePhoneStatusChangedEvent
+from src.services.call_termination import terminalize_call
 from src.services.telephony_termination import terminate_call_leg
-from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -61,17 +61,10 @@ async def hangup_demo_call(call_id: UUID) -> None:
         await terminate_call_leg(call)
 
         async with db_context() as db:
-            await db.execute(
-                update(Call)
-                .where(Call.id == call_id)
-                .values(
-                    status=CallStatusEnum.COMPLETED,
-                    ended_at=utcnow(),
-                    end_call_reason=EndCallReasonEnum.USER_HANGUP,
-                )
-            )
-            await db.commit()
-            logger.info(f"Demo call {call_id} hung up (viewer disconnected)")
+            if await terminalize_call(db, call_id, EndCallReasonEnum.USER_HANGUP):
+                logger.info(f"Demo call {call_id} hung up (viewer disconnected)")
+            else:
+                logger.info(f"Demo call {call_id} already terminal — leaving the finalizer's record intact")
 
     except Exception as e:
         logger.warning(f"Error hanging up demo call {call_id}: {e}")

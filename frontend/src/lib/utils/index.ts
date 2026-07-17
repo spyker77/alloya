@@ -40,7 +40,9 @@ export {
 	computeAllOffsets,
 	findActiveMessageIndex,
 	buildMoodSyncData,
-	type MessageOffset
+	type MessageOffset,
+	resolveEndState,
+	type CallEndState
 } from './conversation';
 
 export { escapeCsvCell, buildCsv, downloadCsv } from './csv';

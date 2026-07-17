@@ -64,7 +64,6 @@ class CallLifecycleManager:
             return
 
         await self.close_connections()
-        await self.handler.finalize_call_once()
 
     async def close_connections(self) -> None:
         try:
@@ -107,7 +106,6 @@ class CallLifecycleManager:
                 await self.handler.update_call_messages(MessageBuilder.max_length_reached_message())
                 await self.terminate_call()
                 await self.close_connections()
-                await self.handler.finalize_call_once()
         except Exception:
             logger.exception(f"Error in max call length enforcement for call {self.handler.call_id}")
 
@@ -120,6 +118,5 @@ class CallLifecycleManager:
                 await self.handler.update_call_messages(MessageBuilder.emergency_failsafe_message())
                 await self.terminate_call()
                 await self.close_connections()
-                await self.handler.finalize_call_once()
         except Exception:
             logger.exception(f"Error in master failsafe termination for call {self.handler.call_id}")

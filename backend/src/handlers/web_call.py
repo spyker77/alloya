@@ -231,9 +231,9 @@ class WebCallHandler(ControlPlaneMixin):
                             self.state.last_activity_monotonic = time.monotonic()
                         await self.send_to_browser({"type": "audio", "audio": intent.delta})
             case "conversation.item.input_audio_transcription.completed":
-                if self._idle_nudge_in_flight:
-                    return  # transcript of our own injected nudge/goodbye echoing back through the mic — drop it
                 transcript = response.get("transcript", "")
+                if self._cp_is_self_echo(transcript):
+                    return  # our own injected line echoing back through the mic — matched by CONTENT, not a timer
                 if transcript and not is_meaningful_transcript(transcript):
                     logger.info(f"Web call {self.session_id} - Skipped junk transcript {transcript!r}")
                 elif transcript:
@@ -431,7 +431,7 @@ class WebCallHandler(ControlPlaneMixin):
 
     @property
     def _cp_vector_store_id(self) -> str | None:
-        return getattr(getattr(self, "dispatcher", None), "vector_store_id", None)
+        return self.dispatcher.vector_store_id
 
     async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool:
         logger.info(f"Web call {self.session_id} - schedule_callback dry-run for {callback_dt:%Y-%m-%d %H:%M}")

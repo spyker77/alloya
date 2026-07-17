@@ -169,6 +169,9 @@ class CallWebSocketHandler(ControlPlaneMixin):
             yield
 
         finally:
+            if self.state.call_end_time is None:
+                self.state.call_end_time = utcnow()
+            await self.finalize_call_once()
             self.tasks.cancel_all()
             self._cancel_pending_control()
             self._cancel_post_swap_fallback()
@@ -545,8 +548,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
         user_transcript = response.get("transcript")
         if not user_transcript:
             return
-        if self._idle_nudge_in_flight:
-            return  # transcript of our own injected nudge/goodbye echoing back through the caller leg — drop it
+        if self._cp_is_self_echo(user_transcript):
+            return  # our own injected line echoing back through the caller leg — matched by CONTENT, not a timer
         if not is_meaningful_transcript(user_transcript):
             logger.info(f"Call {self.call_id} - Skipped junk transcript {user_transcript!r}")
             return
@@ -684,8 +687,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     @property
     def _cp_vector_store_id(self) -> str | None:
-        dispatcher = getattr(getattr(self, "tools_executor", None), "dispatcher", None)
-        return getattr(dispatcher, "vector_store_id", None)
+        dispatcher = self.tools_executor.dispatcher
+        return dispatcher.vector_store_id if dispatcher else None
 
     async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool:
         try:

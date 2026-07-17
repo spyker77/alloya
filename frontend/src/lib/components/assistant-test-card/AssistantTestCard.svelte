@@ -10,7 +10,7 @@
 	import { toast } from 'svelte-sonner';
 	import { APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, AUDIO_OUTPUT_SAMPLE_RATE } from '$lib/constants';
 	import { PCMPlayer } from '$lib/utils/pcm-player';
-	import { getErrorMessage, isValidE164, transcriptAction } from '$lib/utils';
+	import { getErrorMessage, isValidE164, transcriptAction, resolveEndState, type CallEndState } from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -41,9 +41,8 @@
 	// Connection
 	let isConnected = $state(false);
 	let isConnecting = $state(false);
-	let wasDisconnectedUnexpectedly = $state(false);
-	let conversationEnded = $state(false);
-	let disconnectReason = $state<string | null>(null);
+	let endState = $state<CallEndState>(null);
+	let errorHint = $state<string | null>(null);
 	let micError = $state<string | null>(null);
 	let userInitiatedDisconnect = false;
 	let ws: WebSocket | null = null;
@@ -107,9 +106,8 @@
 
 		isConnecting = true;
 		userInitiatedDisconnect = false;
-		wasDisconnectedUnexpectedly = false;
-		conversationEnded = false;
-		disconnectReason = null;
+		endState = null;
+		errorHint = null;
 		micError = null;
 
 		const wsUrl = getPlaygroundWebSocketUrl(assistantId);
@@ -131,7 +129,7 @@
 
 		ws.onerror = () => {
 			isConnecting = false;
-			disconnectReason = m.playground_connectionerror();
+			errorHint = m.playground_connectionerror();
 		};
 
 		ws.onclose = (event) => {
@@ -148,24 +146,22 @@
 						if (refreshed) {
 							connect();
 						} else {
-							wasDisconnectedUnexpectedly = true;
-							disconnectReason = m.playground_authexpired();
+							endState = { kind: 'disconnected', reason: m.playground_authexpired() };
 						}
 					})
 					.catch(() => {
-						wasDisconnectedUnexpectedly = true;
-						disconnectReason = m.playground_authexpired();
+						endState = { kind: 'disconnected', reason: m.playground_authexpired() };
 					});
 				return;
 			}
 
-			// Detect unexpected disconnection.
-			if (wasConnected && !userInitiatedDisconnect) {
-				wasDisconnectedUnexpectedly = true;
-				if (!disconnectReason) {
-					disconnectReason = event.code === 1000 ? m.playground_sessionended() : m.playground_connectionlost();
-				}
-			}
+			endState = resolveEndState(
+				endState,
+				event.code,
+				wasConnected,
+				userInitiatedDisconnect,
+				errorHint ?? m.playground_connectionlost()
+			);
 		};
 	}
 
@@ -191,8 +187,8 @@
 	}
 
 	function restartSession() {
-		wasDisconnectedUnexpectedly = false;
-		disconnectReason = null;
+		endState = null;
+		errorHint = null;
 		connect();
 	}
 
@@ -237,7 +233,7 @@
 				break;
 
 			case 'call_ended': {
-				conversationEnded = true;
+				endState = { kind: 'ended' };
 				const drainMs = (player?.remainingPlaybackSeconds ?? 0) * 1000;
 				if (drainMs > 50) {
 					setTimeout(disconnect, drainMs + 150);
@@ -378,7 +374,7 @@
 			<!-- Voice (browser) tab -->
 
 			<!-- Conversation ended by the assistant (silence timeout / end_call) — distinct from an unexpected drop -->
-			{#if conversationEnded && !isConnected && !isConnecting}
+			{#if endState?.kind === 'ended' && !isConnected && !isConnecting}
 				<Alert variant="info" class="mb-4">
 					<div class="flex items-center justify-between gap-3">
 						<div class="flex items-center gap-2">
@@ -393,13 +389,13 @@
 			{/if}
 
 			<!-- Disconnection banner -->
-			{#if wasDisconnectedUnexpectedly && !isConnected && !isConnecting}
+			{#if endState?.kind === 'disconnected' && !isConnected && !isConnecting}
 				<Alert variant="warning" class="mb-4">
 					<div class="flex items-center justify-between gap-3">
 						<div class="flex items-center gap-2">
 							<CircleAlert class="text-warning h-5 w-5 shrink-0" />
 							<span class="text-warning text-sm">
-								{disconnectReason || m.playground_sessiondisconnected()}
+								{endState.reason}
 							</span>
 						</div>
 						<div class="flex gap-2">

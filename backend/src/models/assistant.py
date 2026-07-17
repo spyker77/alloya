@@ -33,8 +33,8 @@ class Assistant(AbstractBase):
         default=YandexAmpluaEnum.NEUTRAL,
     )
     language: Mapped[LanguageEnum] = mapped_column(Enum(LanguageEnum, native_enum=False, length=64), nullable=False)
-    tools: Mapped[list] = mapped_column(JSONB, default=list)
-    enabled_builtin_tools: Mapped[list] = mapped_column(JSONB, default=list)
+    tools: Mapped[list] = mapped_column(JSONB(none_as_null=True), default=list)
+    enabled_builtin_tools: Mapped[list] = mapped_column(JSONB(none_as_null=True), default=list)
     first_message_mode: Mapped[FirstMessageModeEnum] = mapped_column(
         Enum(FirstMessageModeEnum, native_enum=False, length=64),
         nullable=False,
@@ -48,7 +48,7 @@ class Assistant(AbstractBase):
         default=AgentRoleEnum.CUSTOM,
         index=True,
     )
-    transcript_email_recipients: Mapped[list] = mapped_column(JSONB, default=list)
+    transcript_email_recipients: Mapped[list] = mapped_column(JSONB(none_as_null=True), default=list)
     forward_phone_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
     auto_retry_enabled: Mapped[bool] = mapped_column(default=False)
     auto_retry_max_attempts: Mapped[int] = mapped_column(default=3)

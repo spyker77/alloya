@@ -1,11 +1,15 @@
 import asyncio
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import update
 
 from src.enums.live import LiveMessageTypeEnum
 from src.enums.telephony import CallStatusEnum, EndCallReasonEnum
+from src.infrastructure.db import db_context
+from src.models.call import Call
 from src.schemas.live_events import (
     BaseLiveEvent,
     LiveCallEndedData,
@@ -20,6 +24,7 @@ from src.schemas.live_events import (
     LiveTranscriptUpdateEvent,
 )
 from src.services.live import LiveConnectionManager, hangup_demo_call, publish_workspace_event
+from src.utils.time_utils import utcnow
 
 
 async def test_connect(live_manager, mock_websocket):
@@ -425,3 +430,73 @@ async def test_hangup_demo_call_marks_completed_when_termination_fails(create_ca
 async def test_hangup_demo_call_missing_call_is_noop(db_session):
     # No exception, no state change — just returns.
     await hangup_demo_call(uuid4())
+
+
+async def test_hangup_demo_call_records_real_duration_on_a_live_call(create_call, db_session):
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        call_sid="CA_demo_sid",
+        duration=0,
+        started_at=utcnow() - timedelta(seconds=165),
+    )
+    await db_session.commit()
+
+    with patch("src.services.live.terminate_call_leg", new=AsyncMock(return_value=True)):
+        await hangup_demo_call(call.id)
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+    assert call.duration == pytest.approx(165, abs=2)
+
+
+async def test_hangup_demo_call_does_not_stomp_a_call_the_finalizer_already_closed(create_call, db_session):
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        call_sid="CA_demo_sid",
+        duration=0,
+        started_at=utcnow() - timedelta(seconds=165),
+    )
+    await db_session.commit()
+
+    finalized_at = utcnow()
+
+    async def finalizer_wins_the_race(_call):
+        async with db_context() as db:
+            await db.execute(
+                update(Call)
+                .where(Call.id == call.id)
+                .values(
+                    status=CallStatusEnum.COMPLETED,
+                    ended_at=finalized_at,
+                    end_call_reason=EndCallReasonEnum.ASSISTANT_HANGUP,
+                    duration=165,
+                    cost_details={"usage": {}, "wallclock_seconds": 165.0},
+                )
+            )
+            await db.commit()
+        return True
+
+    with patch("src.services.live.terminate_call_leg", new=finalizer_wins_the_race):
+        await hangup_demo_call(call.id)
+
+    await db_session.refresh(call)
+    assert call.end_call_reason == EndCallReasonEnum.ASSISTANT_HANGUP
+    assert call.duration == 165
+    assert call.cost_details is not None
+
+
+async def test_hangup_demo_call_keeps_duration_zero_when_call_never_connected(create_call, db_session):
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        call_sid="CA_demo_sid",
+        duration=0,
+        started_at=None,
+    )
+    await db_session.commit()
+
+    with patch("src.services.live.terminate_call_leg", new=AsyncMock(return_value=True)):
+        await hangup_demo_call(call.id)
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+    assert call.duration == 0

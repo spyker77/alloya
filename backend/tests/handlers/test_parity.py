@@ -104,6 +104,15 @@ class ParityLeg:
             if c.args and getattr(c.args[0], "speaker", None) == SpeakerEnum.ASSISTANT
         ]
 
+    def caller_lines(self) -> list[str]:
+        if self.name == "web":
+            return [m.content for m in self.h.state.messages if m.speaker == SpeakerEnum.CALLER]
+        return [
+            c.args[0].content
+            for c in self.h.update_call_messages.call_args_list
+            if c.args and getattr(c.args[0], "speaker", None) == SpeakerEnum.CALLER
+        ]
+
     def audio_emitted(self) -> bool:
         if self.name == "web":
             return any(
@@ -278,7 +287,7 @@ async def test_parity_own_echo_is_ignored(make_leg):
     leg = make_leg()
     leg.activity = 100.0
     leg.h._idle_reengaged = True
-    leg.h._idle_nudge_in_flight = True  # our nudge/goodbye is playing
+    leg.h._cp_self_speech = IDLE_REENGAGE_LINE  # our nudge/goodbye is playing
 
     await leg.echo_barrage("вы всё ещё на связи")  # speech_started/stopped + a transcript of our own words
 
@@ -287,6 +296,19 @@ async def test_parity_own_echo_is_ignored(make_leg):
     assert leg.caller_speaking is False  # echo did not flip the speaking latch
     assert leg.assistant_lines() == []  # echo NOT committed as anyone's turn
     assert leg.speaking_toggles() == []  # (web) no spurious user_speaking event pushed during self-speech
+
+
+# 2b. ...but a REAL caller talking over our nudge must still be recorded. The caller's audio reaches the provider
+# regardless, so the model hears and ANSWERS this turn; a time-window guard dropped it and left an assistant reply
+# with no question above it (founder-reported). The guard must key on CONTENT, which is why both legs get both tests.
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_genuine_turn_over_the_nudge_is_kept(make_leg):
+    leg = make_leg()
+    leg.h._cp_self_speech = IDLE_REENGAGE_LINE  # our nudge is playing
+
+    await leg.echo_barrage("да, запишите меня на завтра")  # not our words — a real caller talking over us
+
+    assert leg.caller_lines() == ["да, запишите меня на завтра"]
 
 
 # 3. commit only what was HEARD; an unheard turn recovers instead of showing shown-not-spoken text

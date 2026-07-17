@@ -6,6 +6,20 @@ export function isConversationMessage(message: { speaker: SpeakerType }): boolea
 	return message.speaker === Speaker.CALLER || message.speaker === Speaker.ASSISTANT;
 }
 
+export type CallEndState = { kind: 'ended' } | { kind: 'disconnected'; reason: string } | null;
+
+export function resolveEndState(
+	current: CallEndState,
+	closeCode: number,
+	wasConnected: boolean,
+	userInitiated: boolean,
+	fallbackReason: string
+): CallEndState {
+	if (current !== null) return current; // call_ended already decided; a later close must not relabel it
+	if (!wasConnected || userInitiated) return null;
+	return closeCode === 1000 ? { kind: 'ended' } : { kind: 'disconnected', reason: fallbackReason };
+}
+
 export type TranscriptAction = 'skip' | 'replace' | 'append';
 
 export function transcriptAction(

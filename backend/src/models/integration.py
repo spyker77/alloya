@@ -34,7 +34,7 @@ class IntegrationConnection(AbstractBase):
     )
     encrypted_credentials: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     encryption_key_version: Mapped[int] = mapped_column(Integer, nullable=False)
-    config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    config: Mapped[dict] = mapped_column(JSONB(none_as_null=True), nullable=False, default=dict)
     status: Mapped[IntegrationStatusEnum] = mapped_column(
         Enum(IntegrationStatusEnum, native_enum=False, length=64),
         nullable=False,

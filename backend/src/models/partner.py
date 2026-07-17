@@ -21,7 +21,7 @@ class PartnerStatement(AbstractBase):
     currency: Mapped[CurrencyEnum] = mapped_column(Enum(CurrencyEnum, native_enum=False, length=64), nullable=False)
     tier: Mapped[str] = mapped_column(String(32), nullable=False)
     gross_commission: Mapped[int] = mapped_column(Integer, nullable=False)  # minor units
-    line_items: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, default=list)
+    line_items: Mapped[list[dict]] = mapped_column(JSONB(none_as_null=True), nullable=False, default=list)
     status: Mapped[PartnerStatementStatusEnum] = mapped_column(
         Enum(PartnerStatementStatusEnum, native_enum=False, length=32),
         nullable=False,

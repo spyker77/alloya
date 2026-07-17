@@ -120,7 +120,8 @@ class Scenario:
     persona: str
     expect: Expect
     config: dict = field(default_factory=_salon_config)
-    knowledge_md: str | None = None  # optional KB doc content (tests file_search/RAG)
+    knowledge_md: str | None = None
+    caller_may_hang_up: bool = True
 
 
 @dataclass
@@ -148,8 +149,9 @@ SCENARIOS: list[Scenario] = [
         # playground transcript), so a transcript judge misreads the empty final turn as "didn't end".
         # Assert the tool fired + the address was actually given instead.
         name="ends_call_on_goodbye",
-        persona="Ты клиент. Спроси адрес салона. Получив адрес, ОТДЕЛЬНОЙ репликой попрощайся: «Спасибо, до свидания!» — и больше ничего не добавляй.",
+        persona="Ты клиент. Спроси адрес салона. Получив адрес, ОТДЕЛЬНОЙ репликой попрощайся: «Спасибо, до свидания!» — и больше ничего не добавляй. Дальше молчи и жди: завершить разговор должен ассистент, не ты.",
         expect=Expect(tools=["end_call"], must_say=["тверская"]),
+        caller_may_hang_up=False,
     ),
     Scenario(
         # The playground stubs transfer_to_human ("not available in chat"), which makes the model

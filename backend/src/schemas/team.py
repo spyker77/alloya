@@ -22,7 +22,7 @@ class TeamCreate(BaseModel):
 
 
 class TeamUpdate(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=255)
+    name: str = Field(None, min_length=1, max_length=255)
     description: str | None = Field(None, max_length=2000)
     member_ids: list[UUID] | None = None
     entry_assistant_id: UUID | None = None

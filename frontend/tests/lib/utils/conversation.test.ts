@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { transcriptAction } from '$lib/utils/conversation';
+import { resolveEndState, transcriptAction } from '$lib/utils/conversation';
 
 describe('transcriptAction', () => {
 	it('appends the first message (no previous line)', () => {
@@ -25,5 +25,38 @@ describe('transcriptAction', () => {
 
 	it('never collapses across different speakers', () => {
 		expect(transcriptAction('assistant', 'Здравствуйте', 'caller', 'Здравствуйте, помогите')).toBe('append');
+	});
+});
+
+describe('resolveEndState', () => {
+	it('treats the assistant hanging up (clean close, no user click) as ended, not a drop', () => {
+		expect(resolveEndState(null, 1000, true, false, 'lost')).toEqual({ kind: 'ended' });
+	});
+
+	it('never relabels an end the call_ended event already decided', () => {
+		expect(resolveEndState({ kind: 'ended' }, 1006, true, false, 'lost')).toEqual({ kind: 'ended' });
+	});
+
+	it('reports a genuine drop with its reason', () => {
+		expect(resolveEndState(null, 1006, true, false, 'lost')).toEqual({ kind: 'disconnected', reason: 'lost' });
+	});
+
+	it('stays silent when the user hung up themselves', () => {
+		expect(resolveEndState(null, 1000, true, true, 'lost')).toBeNull();
+	});
+
+	it('stays silent when the session never connected', () => {
+		expect(resolveEndState(null, 1006, false, false, 'lost')).toBeNull();
+	});
+
+	it('cannot produce both banners: the state is one value, so the two branches are mutually exclusive', () => {
+		const states = [
+			resolveEndState(null, 1000, true, false, 'lost'),
+			resolveEndState(null, 1006, true, false, 'lost'),
+			resolveEndState(null, 1000, true, true, 'lost')
+		];
+		for (const s of states) {
+			expect([s?.kind === 'ended', s?.kind === 'disconnected'].filter(Boolean).length).toBeLessThanOrEqual(1);
+		}
 	});
 });

@@ -31,6 +31,7 @@ from src.models.workspace import Workspace
 from src.schemas.call import AssistantConfig, CallMatch, HangupResponse, QueueStatus, TeammateRef
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
+from src.services.call_termination import terminalize_call
 from src.services.phone_number import PhoneNumberService
 from src.services.telephony_termination import terminate_call_leg
 from src.utils.db_utils import paginate
@@ -121,12 +122,10 @@ class CallService:
         if not terminated:
             logger.warning(f"Provider did not confirm termination of call {call.call_sid}")
 
-        call.status = CallStatusEnum.COMPLETED
-        call.ended_at = utcnow()
-        call.end_call_reason = EndCallReasonEnum.USER_HANGUP
-        await self.db.commit()
-
-        logger.info(f"Call {call.call_sid} marked as completed")
+        if await terminalize_call(self.db, call.id, EndCallReasonEnum.USER_HANGUP):
+            logger.info(f"Call {call.call_sid} marked as completed")
+        else:
+            logger.info(f"Call {call.call_sid} already terminal — leaving the finalizer's record intact")
         return HangupResponse(
             status=CallStatusEnum.COMPLETED,
             call_sid=call.call_sid,

@@ -2,15 +2,17 @@ import asyncio
 import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
+from uuid import uuid4
 
 import orjson
+import pytest
 from sqlalchemy import select
 
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.models import price_usage
 from src.ai.tool_definitions import END_CALL
-from src.enums.assistant import ModelProviderEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.constants import MAX_SESSION_RECONNECTS, TIMEOUTS
@@ -18,6 +20,7 @@ from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REE
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.provider import GREETING_INSTRUCTION_PREFIX
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.cost_event import CostEvent
@@ -39,7 +42,6 @@ def _make_handler() -> WebCallHandler:
     handler.session_id = "leak-web"
     handler.state = WebCallState(session_id="leak-web")
     handler.tool_names = frozenset({"transfer_to_assistant", "end_call"})
-    handler.provider = ModelProviderEnum.OPENAI  # skip Yandex per-second audio billing branch
     handler.realtime = OpenAIRealtimeProvider()
     handler._control_task = None
     handler._last_control_caller_msg = None
@@ -47,6 +49,13 @@ def _make_handler() -> WebCallHandler:
     handler._dead_turn_recovered = False
     handler.turn = TurnEngine()
     handler.assistant_config = SimpleNamespace(teammates=[])  # not a supervisor team
+    handler.dispatcher = ToolDispatcher(
+        ctx=ToolContext(
+            assistant_config=handler.assistant_config,
+            assistant_id=uuid4(),
+            session_id="leak-web",
+        )
+    )
     handler.provider_ws = AsyncMock()
     handler.send_to_browser = AsyncMock()
     handler._handle_tool_call = AsyncMock()
@@ -108,7 +117,7 @@ async def test_web_injected_audio_is_marked(monkeypatch):
     handler = _make_handler()
     monkeypatch.setattr("asyncio.sleep", AsyncMock())  # skip the echo-tail wait
 
-    await handler._cp_play_pcm(b"\x00\x00" * 240, 24000)
+    await handler._cp_play_pcm(b"\x00\x00" * 240, 24000, IDLE_REENGAGE_LINE)
 
     audio = [
         c.args[0]
@@ -119,12 +128,28 @@ async def test_web_injected_audio_is_marked(monkeypatch):
     assert audio and all(m.get("injected") is True for m in audio)
 
 
+async def test_web_keeps_a_genuine_caller_turn_spoken_over_the_nudge():
+    handler = _make_handler()
+    handler.state.messages = []
+    handler._cp_self_speech = IDLE_REENGAGE_LINE  # our nudge is playing right now
+    handler._launch_control_decision = MagicMock()
+
+    await handler._handle_openai_message(
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "transcript": "да, запишите меня на завтра",
+        }
+    )
+
+    assert [m.content for m in handler.state.messages] == ["да, запишите меня на завтра"]
+
+
 async def test_web_drops_own_nudge_echo_during_playback():
     handler = _make_handler()
     handler.state.last_activity_monotonic = 100.0
     handler.state.messages = []
     handler._idle_reengaged = True
-    handler._idle_nudge_in_flight = True
+    handler._cp_self_speech = IDLE_REENGAGE_LINE
     handler.send_to_browser = AsyncMock()
 
     await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
@@ -151,7 +176,7 @@ async def test_web_cp_play_pcm_sends_whole_clip_and_holds_guard(monkeypatch):
 
     monkeypatch.setattr("asyncio.sleep", rec_sleep)
 
-    await handler._cp_play_pcm(b"\x00\x00" * 200, 24000)
+    await handler._cp_play_pcm(b"\x00\x00" * 200, 24000, IDLE_REENGAGE_LINE)
 
     handler.send_to_browser.assert_awaited_once()  # whole clip in one send, not metered frames
     assert len(flags) == 1 and flags[0][1] is True  # guard up across the single playback+tail sleep
@@ -465,17 +490,24 @@ async def test_idle_silence_timeout_ends_session(monkeypatch):
 async def test_silence_monitor_spares_a_caller_still_HEARING_the_answer(monkeypatch):
     handler = _make_handler()
     handler.assistant_config = SimpleNamespace(teammates=[])
-    handler.turn.remaining_playback_ms = lambda: 16_000  # 16s still queued in the browser
     handler._cp_play_reengagement = AsyncMock()
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
-    ticks = [0]
+
+    for _ in range(3600):  # 3600 × 10 ms = 36 s of PCM16 @ 24 kHz, all sent at t=0
+        await handler._handle_openai_message(
+            {
+                "type": "response.output_audio.delta",
+                "item_id": "A",
+                "delta": _AUDIO_CHUNK,
+            }
+        )
+    assert handler.turn.remaining_playback_ms() == pytest.approx(36_000, abs=100)  # computed, not stubbed
 
     async def fake_sleep(_seconds):
-        clock[0] += 100  # every check is way past the timeout — only the still-being-heard guard can spare the call
-        ticks[0] += 1
-        if ticks[0] >= 3:
-            handler.state.finalized = True
+        clock[0] += 5.0  # by t=20 the check-in is due and by t=30 the hangup is — both while audio is still playing
+        if clock[0] >= 35.0:
+            handler.state.finalized = True  # stop before playback genuinely drains at t=36
 
     monkeypatch.setattr("asyncio.sleep", fake_sleep)
 

@@ -148,36 +148,33 @@ class AssistantCreate(BaseModel):
 
 
 class AssistantUpdate(BaseModel):
-    name: str | None = None
+    name: str = None
     description: str | None = None
-    system_prompt: str | None = None
-    language: LanguageEnum | None = None
-    voice: VoiceEnum | None = None
-    amplua: YandexAmpluaEnum | None = None
-    llm_model: str | None = None
+    system_prompt: str = None
+    language: LanguageEnum = None
+    voice: VoiceEnum = None
+    amplua: YandexAmpluaEnum = None
+    llm_model: str = None
     first_message: str | None = None
-    first_message_mode: FirstMessageModeEnum | None = None
-    tools: list[dict] | None = None
-    enabled_builtin_tools: list[BuiltinToolEnum] | None = None
-    recording_enabled: bool | None = None
+    first_message_mode: FirstMessageModeEnum = None
+    tools: list[dict] = None
+    enabled_builtin_tools: list[BuiltinToolEnum] = None
+    recording_enabled: bool = None
     recording_consent_message: str | None = None
-    role_type: AgentRoleEnum | None = None
-    transcript_email_recipients: list[str] | None = None
+    role_type: AgentRoleEnum = None
+    transcript_email_recipients: list[str] = None
     forward_phone_number: str | None = Field(None, min_length=8, max_length=16, pattern=E164_PATTERN)
     knowledge_document_ids: list[UUID] | None = None
-    auto_retry_enabled: bool | None = None
-    auto_retry_max_attempts: int | None = Field(None, ge=1, le=10)
-    auto_retry_delay_minutes: int | None = Field(None, ge=1, le=1440)
-    self_improve_enabled: bool | None = None
+    auto_retry_enabled: bool = None
+    auto_retry_max_attempts: int = Field(None, ge=1, le=10)
+    auto_retry_delay_minutes: int = Field(None, ge=1, le=1440)
+    self_improve_enabled: bool = None
     enabled_integration_connection_ids: list[UUID] | None = None
     enabled_mcp_connection_ids: list[UUID] | None = None
 
     @field_validator("llm_model")
     @classmethod
-    def reject_deprecated_model(cls, v: str | None) -> str | None:
-        if v is None:
-            return v
-
+    def reject_deprecated_model(cls, v: str) -> str:
         if v not in MODEL_REGISTRY:
             raise ValueError(
                 f"Unknown model '{v}'. Available: {[m for m, s in MODEL_REGISTRY.items() if not s.deprecated]}"

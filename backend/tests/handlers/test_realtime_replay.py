@@ -51,13 +51,13 @@ def _audio(item_id: str, delta: str) -> dict:
     return {"type": "response.output_audio.delta", "item_id": item_id, "delta": delta}
 
 
-def _web_handler() -> WebCallHandler:
+def _web_handler(realtime) -> WebCallHandler:
     h = object.__new__(WebCallHandler)
     h.session_id = "replay-web"
     h.state = WebCallState(session_id="replay-web")
     h.state.waiting_for_initial_greeting = False  # skip the VAD-enable task
     h.tool_names = frozenset({"end_call"})
-    h.realtime = OpenAIRealtimeProvider()
+    h.realtime = realtime  # explicit per test: the adapter IS the thing under test (meters_audio_seconds/speaks_pcm)
     h.turn = TurnEngine()
     h._control_task = None
     h._last_control_caller_msg = None
@@ -68,7 +68,7 @@ def _web_handler() -> WebCallHandler:
 
 
 async def test_web_replay_forwards_bargein_resumes_and_closes():
-    h = _web_handler()
+    h = _web_handler(OpenAIRealtimeProvider())
     tape = _Tape(
         [
             {"type": "session.created"},
@@ -103,7 +103,7 @@ async def test_web_replay_forwards_bargein_resumes_and_closes():
 
 
 async def test_web_replay_resumes_after_dropped_speech_stopped():
-    h = _web_handler()
+    h = _web_handler(OpenAIRealtimeProvider())
     tape = _Tape(
         [
             {"type": "session.created"},
@@ -132,7 +132,7 @@ def _load_capture(name: str) -> list[dict]:
 
 async def test_web_replay_real_captured_yandex_session():
     events = _load_capture("yandex_capture_bargein.json")
-    h = _web_handler()
+    h = _web_handler(YandexRealtimeProvider())  # real Yandex frames MUST replay through the Yandex adapter
     tape = _Tape(events)
     h.provider_ws = tape
 
@@ -242,7 +242,7 @@ async def test_telephony_fatal_error_ends_call():
 
 
 async def test_web_survives_provider_drop_mid_stream():
-    h = _web_handler()
+    h = _web_handler(OpenAIRealtimeProvider())
     tape = _Tape([_audio("A", _WEB_CHUNK)], drop_at_end=True)
     h.provider_ws = tape
 
@@ -254,7 +254,7 @@ async def test_web_survives_provider_drop_mid_stream():
 
 
 async def test_web_recoverable_error_keeps_call_alive():
-    h = _web_handler()
+    h = _web_handler(OpenAIRealtimeProvider())
     h._maybe_recover_dead_turn = AsyncMock()
     tape = _Tape([_audio("A", _WEB_CHUNK), _ERR_EMPTY_TEXT, _audio("B", _WEB_CHUNK)])
     h.provider_ws = tape
@@ -268,7 +268,7 @@ async def test_web_recoverable_error_keeps_call_alive():
 
 
 async def test_web_fatal_error_finalizes():
-    h = _web_handler()
+    h = _web_handler(OpenAIRealtimeProvider())
     tape = _Tape([_audio("A", _WEB_CHUNK), _ERR_FATAL])
     h.provider_ws = tape
 
@@ -305,7 +305,7 @@ async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
 
 
 async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
-    h = _web_handler()
+    h = _web_handler(OpenAIRealtimeProvider())
     h._cp_play_reengagement = AsyncMock()
     h._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
     h.assistant_config = SimpleNamespace(

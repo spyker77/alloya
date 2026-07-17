@@ -265,17 +265,8 @@ async def test_parity_one_transfer_per_utterance(make_leg):
     leg.h._cancel_pending_control()  # neutralized decide_action would return STAY; don't leak the task
 
 
-# 6. the current assistant's audio is drained BEFORE the voice/prompt swaps (no clipped "connecting you…" line)
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_drains_playback_before_swap(make_leg):
-    leg = make_leg()
-    order: list[str] = []
-    leg.h._cp_drain_playback = AsyncMock(side_effect=lambda: order.append("drain"))
-    leg.h._cp_swap = AsyncMock(side_effect=lambda cfg: order.append("swap"))
-
-    await leg.route(B_REF)
-
-    assert order == ["drain", "swap"]
+# 6. drain-before-swap: DELETED. It mocked _cp_drain_playback + _cp_swap — the two methods under test — and then
+# asserted that Python ran two adjacent awaits top-to-bottom. Green by construction; it could not fail on real drift.
 
 
 # 7. conversation history is carried across the swap — the specialist inherits the caller's already-asked question

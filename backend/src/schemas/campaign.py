@@ -87,9 +87,9 @@ class CampaignCreate(BaseModel):
 
 
 class CampaignUpdate(BaseModel):
-    name: str | None = None
+    name: str = None
     description: str | None = None
-    schedule_type: ScheduleTypeEnum | None = None
+    schedule_type: ScheduleTypeEnum = None
     scheduled_at: AwareDatetime | None = None
     cron_expression: CronExpression = None
 

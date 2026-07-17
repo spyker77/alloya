@@ -8277,14 +8277,7 @@
       "AssistantUpdate": {
         "properties": {
           "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Name"
           },
           "description": {
@@ -8299,25 +8292,11 @@
             "title": "Description"
           },
           "system_prompt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "System Prompt"
           },
           "language": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LanguageEnum"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/LanguageEnum"
           },
           "voice": {
             "anyOf": [
@@ -8326,32 +8305,15 @@
               },
               {
                 "$ref": "#/components/schemas/YandexVoiceEnum"
-              },
-              {
-                "type": "null"
               }
             ],
             "title": "Voice"
           },
           "amplua": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/YandexAmpluaEnum"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/YandexAmpluaEnum"
           },
           "llm_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Llm Model"
           },
           "first_message": {
@@ -8366,53 +8328,25 @@
             "title": "First Message"
           },
           "first_message_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FirstMessageModeEnum"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/FirstMessageModeEnum"
           },
           "tools": {
-            "anyOf": [
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
             "title": "Tools"
           },
           "enabled_builtin_tools": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/BuiltinToolEnum"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEnum"
+            },
+            "type": "array",
             "title": "Enabled Builtin Tools"
           },
           "recording_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Recording Enabled"
           },
           "recording_consent_message": {
@@ -8427,27 +8361,13 @@
             "title": "Recording Consent Message"
           },
           "role_type": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentRoleEnum"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AgentRoleEnum"
           },
           "transcript_email_recipients": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
             "title": "Transcript Email Recipients"
           },
           "forward_phone_number": {
@@ -8480,51 +8400,23 @@
             "title": "Knowledge Document Ids"
           },
           "auto_retry_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Auto Retry Enabled"
           },
           "auto_retry_max_attempts": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 10.0,
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
             "title": "Auto Retry Max Attempts"
           },
           "auto_retry_delay_minutes": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1440.0,
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 1.0,
             "title": "Auto Retry Delay Minutes"
           },
           "self_improve_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Self Improve Enabled"
           },
           "enabled_integration_connection_ids": {
@@ -10180,14 +10072,7 @@
       "CampaignUpdate": {
         "properties": {
           "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
             "title": "Name"
           },
           "description": {
@@ -10202,14 +10087,7 @@
             "title": "Description"
           },
           "schedule_type": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ScheduleTypeEnum"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/ScheduleTypeEnum"
           },
           "scheduled_at": {
             "anyOf": [
@@ -14719,16 +14597,9 @@
       "TeamUpdate": {
         "properties": {
           "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 255,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
             "title": "Name"
           },
           "description": {
@@ -14975,15 +14846,8 @@
       "UserUpdate": {
         "properties": {
           "email": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "email"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "format": "email",
             "title": "Email"
           },
           "name": {

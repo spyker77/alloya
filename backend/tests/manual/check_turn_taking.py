@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import base64
 import contextlib
+import itertools
 import json
 import sys
 import time
@@ -132,12 +133,11 @@ def score_pause_barged(rec: list[tuple[float, str]], gap_start: float, gap_end: 
     return any(gap_start <= t <= gap_end for t, k in rec if k == "audio")
 
 
-def score_tool_dead_air(rec: list[tuple[float, str]], t_tool: float) -> int | None:
-    before = [t for t, k in rec if k == "audio" and t <= t_tool]
-    after = _first(rec, "audio", t_tool)
-    if not before or after is None:
+def score_tool_dead_air(rec: list[tuple[float, str]], after_t: float) -> int | None:
+    times = sorted(t for t, k in rec if k == "audio" and t >= after_t)
+    if len(times) < 2:
         return None
-    return round((after - max(before)) * 1000)
+    return round(max(b - a for a, b in itertools.pairwise(times)) * 1000)
 
 
 def _verdict(metric: str, value) -> str:
@@ -284,8 +284,7 @@ def _score(tape: Tape, rec: list, marks: dict) -> tuple[str, object]:
         bs = next((v for k, v in marks.items() if k.endswith(".barge_start")), None)
         return metric, None if bs is None else score_barge_kept_talking(rec, bs)
     if metric == "tool_dead_air_ms":
-        t_tool = _first(rec, "tool_call", 0.0)
-        return metric, None if t_tool is None else score_tool_dead_air(rec, t_tool)
+        return metric, score_tool_dead_air(rec, marks.get("a0.speech_end", 0.0))
     return metric, None
 
 

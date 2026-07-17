@@ -657,9 +657,13 @@ def test_reject_deprecated_model_allows_valid_model():
     assert data.llm_model == valid_model
 
 
-def test_reject_deprecated_model_allows_none():
-    data = AssistantUpdate(llm_model=None)
-    assert data.llm_model is None
+def test_update_omitting_llm_model_leaves_it_unset():
+    assert "llm_model" not in AssistantUpdate().model_dump(exclude_unset=True)
+
+
+def test_reject_deprecated_model_rejects_explicit_null():
+    with pytest.raises(ValidationError):
+        AssistantUpdate(llm_model=None)
 
 
 def test_reject_deprecated_model_rejects_unknown():

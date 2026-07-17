@@ -25,7 +25,7 @@ from src.handlers.call_helpers.constants import (
     TIMEOUTS,
 )
 from src.handlers.call_helpers.knowledge_retrieval import retrieve_kb_answer
-from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.messages import MessageInput, is_self_echo
 from src.handlers.call_helpers.provider import (
     connect_realtime_ws,
     is_recoverable_provider_error,
@@ -102,7 +102,7 @@ class ControlPlaneMixin(ABC):
     _last_control_caller_msg: str | None = None
     _routed_this_utterance: bool = False
     _idle_reengaged: bool = False
-    _idle_nudge_in_flight: bool = False
+    _cp_self_speech: str | None = None
     _completed_side_actions: frozenset[tuple[SideActionEnum, str]] = frozenset()
     _pending_post_swap_reply: bool = False
     _post_swap_fallback_task: asyncio.Task[Any] | None = None
@@ -300,12 +300,19 @@ class ControlPlaneMixin(ABC):
         logger.info(f"{self._cp_label} - silence hangup → spoken goodbye")
         await self._cp_play_reengagement(IDLE_FAREWELL_LINE)
 
-    async def _cp_play_pcm(self, pcm: bytes, rate: int) -> None:
-        self._idle_nudge_in_flight = True
+    @property
+    def _idle_nudge_in_flight(self) -> bool:
+        return self._cp_self_speech is not None
+
+    def _cp_is_self_echo(self, transcript: str) -> bool:
+        return is_self_echo(transcript, self._cp_self_speech)
+
+    async def _cp_play_pcm(self, pcm: bytes, rate: int, text: str) -> None:
+        self._cp_self_speech = text
         try:
             await self._cp_emit_pcm(pcm, rate)
         finally:
-            self._idle_nudge_in_flight = False
+            self._cp_self_speech = None
 
     async def _cp_play_reengagement(self, text: str) -> bool:
         try:
@@ -316,7 +323,7 @@ class ControlPlaneMixin(ABC):
             logger.exception(f"{self._cp_label} - injected-line synth failed")
             return False  # nothing was spoken → don't leave a phantom transcript line the caller never heard
         await self._cp_persist_assistant_line(text)
-        await self._cp_play_pcm(pcm, self._cp_audio_rate)
+        await self._cp_play_pcm(pcm, self._cp_audio_rate, text)
         return True
 
     def _cp_kb_recovery_query(self, attempted_file_search: bool) -> str | None:

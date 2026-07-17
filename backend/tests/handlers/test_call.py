@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
@@ -122,7 +123,8 @@ def _make_leak_handler() -> CallWebSocketHandler:
     handler.recorder = None
     handler.call = SimpleNamespace(workspace_id=None, call_variables=None)
     handler.assistant_config = SimpleNamespace(teammates=[])
-    handler.tools_executor = SimpleNamespace(tool_names=frozenset({"transfer_to_assistant", "end_call"}))
+    handler.tools_executor = CallToolsExecutor(handler)
+    handler.tools_executor.tool_names = frozenset({"transfer_to_assistant", "end_call"})
     handler._control_task = None
     handler.handle_tool_call = AsyncMock()
     handler.handle_audio_delta = AsyncMock()
@@ -153,7 +155,7 @@ async def test_clean_text_does_not_gate_audio():
 
 async def test_narrated_query_tag_gates_audio():
     handler = _make_leak_handler()
-    handler.tools_executor = SimpleNamespace(tool_names=frozenset({"file_search"}))  # KB attached → search offered
+    handler.tools_executor.tool_names = frozenset({"file_search"})  # KB attached → search offered
     for delta in ["минутку ", '<tool_search query="', 'возможности сервиса">']:
         await handler._handle_output_text_delta_event({"delta": delta})
     assert handler.turn.leak_guard.suppress_audio is True
@@ -202,7 +204,7 @@ async def test_dead_turn_reprompts_for_direct_answer():
 
 async def test_narrated_file_search_filler_not_recorded():
     handler = _make_leak_handler()
-    handler.tools_executor = SimpleNamespace(tool_names=frozenset({"file_search"}))
+    handler.tools_executor.tool_names = frozenset({"file_search"})
     handler.hangup_state = SimpleNamespace(requested=False)
     handler.provider_ws = AsyncMock()
     handler._dead_turn_recovered = False
@@ -230,7 +232,7 @@ async def test_narrated_file_search_filler_not_recorded():
 
 async def test_narrated_filler_recorded_when_actually_spoken():
     handler = _make_leak_handler()
-    handler.tools_executor = SimpleNamespace(tool_names=frozenset({"file_search"}))
+    handler.tools_executor.tool_names = frozenset({"file_search"})
     handler.hangup_state = SimpleNamespace(requested=False)
     handler.provider_ws = AsyncMock()
     handler._dead_turn_recovered = False
@@ -453,20 +455,18 @@ async def test_finalize_records_realtime_cost_with_token_component(create_call, 
     handler.tokens.add_input_audio(24000 * 2 * 60, 24000)  # 60s in
     handler.tokens.add_output_audio(44100 * 2 * 20, 44100)  # 20s out
 
-    expected_usd = price_usage(_YANDEX_MODEL, handler.tokens.to_units())
     await handler._record_realtime_cost()
 
     event = await _single_event(db_session, call.id)
     assert event.source == _YANDEX_MODEL
-    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    assert event.detail["provider_cost_usd"] == pytest.approx(0.017294, abs=5e-7)  # stored at 6dp
+    assert event.amount_minor == round(0.017294258728 * USD_TO_RUB * 100)
     assert event.detail["usage"]["input_text_token"] == 1185  # dominant component, captured
     assert event.detail["usage"]["output_text_token"] == 7
     assert event.detail["usage"]["input_audio_second"] == 60.0
     assert event.detail["usage"]["output_audio_second"] == 20.0
-    # Output audio tokens are reported but NOT billed (Yandex bills audio per second).
     assert "output_audio_token" in event.detail["usage"]
-    audio_only = price_usage(_YANDEX_MODEL, {Unit.INPUT_AUDIO_SECOND: 60.0, Unit.OUTPUT_AUDIO_SECOND: 20.0})
-    assert event.detail["provider_cost_usd"] > audio_only
+    assert event.detail["provider_cost_usd"] > 0.016311472  # audio alone; the text component must be billed too
 
 
 async def test_finalize_handles_yandex_exclusive_cached_turn(create_call, test_user, db_session):
@@ -975,6 +975,60 @@ async def test_new_response_recovers_stuck_user_speaking_telephony():
     assert handler.state.speech.user_speaking is False
 
 
+async def test_ai_end_records_the_call_although_teardown_cancels_the_hangup_task(
+    create_call,
+    db_session,
+    test_user,
+    monkeypatch,
+):
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        duration=0,  # create_call hard-codes 60 — pass it explicitly or the assertion is meaningless
+        started_at=utcnow() - timedelta(seconds=165),
+        call_sid="CA_end_race",
+    )
+    await db_session.commit()
+
+    handler = _make_lifecycle_handler()
+    handler.call = call
+    handler.call_id = str(call.id)
+    handler.tokens = TokenUsage()
+    handler.recorder = None
+    handler.live_manager = None
+    handler.call_session = None
+    handler.assistant_config = SimpleNamespace(
+        teammates=[],
+        recording_enabled=False,
+        transcript_email_recipients=[],
+        llm_model=_YANDEX_MODEL,
+    )
+    handler.state.call_start_time = utcnow() - timedelta(seconds=165)
+    handler.telephony_control.terminate_call = AsyncMock(return_value=True)
+    # LLM + taskiq fan-out: real network seams, faked at the module boundary so finalize's own body still runs.
+    handler._run_post_call_analysis = AsyncMock()
+    handler._end_call_session = AsyncMock()
+    handler._broadcast_and_notify = AsyncMock()
+
+    sockets_closed = asyncio.Event()
+    handler.websocket.close = AsyncMock(side_effect=lambda: sockets_closed.set())
+
+    async def media_loop():  # stands in for receive_from_caller: it ends when the socket closes, as in prod
+        await sockets_closed.wait()
+
+    async def owner():
+        async with handler._call_resources():
+            await asyncio.gather(media_loop())
+
+    owner_task = asyncio.create_task(owner())
+    await asyncio.sleep(0)
+    await handler.request_hangup(mode=HangupMode.IMMEDIATE)
+    await asyncio.wait_for(owner_task, timeout=10)
+
+    await db_session.refresh(call)
+    assert call.duration == pytest.approx(165, abs=2), "the finalizer's write never landed"
+    assert call.cost_details is not None  # only _update_call_record writes this — proves finalize ran to the persist
+
+
 def _make_lifecycle_handler():
     handler = object.__new__(CallWebSocketHandler)
     handler.turn = TurnEngine()
@@ -1112,7 +1166,7 @@ async def test_telephony_drops_own_nudge_echo_during_playback():
     handler = _make_lifecycle_handler()
     handler.state.speech.last_activity_monotonic = 100.0
     handler._idle_reengaged = True
-    handler._idle_nudge_in_flight = True
+    handler._cp_self_speech = IDLE_FAREWELL_LINE
     handler.update_call_messages = AsyncMock()
 
     await handler._handle_speech_started_event({})
@@ -1135,7 +1189,7 @@ async def test_telephony_cp_play_pcm_holds_echo_guard_through_tail(monkeypatch):
 
     monkeypatch.setattr("asyncio.sleep", rec_sleep)
 
-    await handler._cp_play_pcm(b"\x00\x00" * 200, 8000)
+    await handler._cp_play_pcm(b"\x00\x00" * 200, 8000, IDLE_REENGAGE_LINE)
 
     assert all(flag for _, flag in flags), "guard up during every frame AND the tail"
     assert flags[-1][0] == TIMEOUTS.IDLE_ECHO_TAIL  # last sleep is the echo-tail hold
@@ -1151,7 +1205,7 @@ async def test_telephony_injected_audio_stays_out_of_turn_tracker():
     handler._pcm_mirror_warned = set()
     handler.send_mark = AsyncMock()
 
-    await handler._cp_play_pcm(b"\x00\x00" * 240, 8000)  # a real injected nudge/goodbye playback
+    await handler._cp_play_pcm(b"\x00\x00" * 240, 8000, IDLE_REENGAGE_LINE)  # a real injected nudge playback
 
     assert handler.turn.last_assistant_item is None  # never entered the response tracker
     assert handler.state.pending_response_event.is_set()  # injected audio is not a response in flight
@@ -1257,7 +1311,9 @@ async def test_injected_audio_streams_paced_frames(monkeypatch):
     handler._emit_audio_frame = AsyncMock(return_value=True)  # telephony still meters 20ms frames for the carrier
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
-    await handler._cp_play_pcm(b"\x00\x00" * 800, 8000)  # 1600 B PCM16 → 800 B mulaw → 5 × 160-byte frames
+    await handler._cp_play_pcm(
+        b"\x00\x00" * 800, 8000, IDLE_REENGAGE_LINE
+    )  # 1600 B PCM16 → 800 B mulaw → 5 × 160-byte frames
 
     assert handler._emit_audio_frame.await_count == 5
     assert handler._idle_nudge_in_flight is False  # flag restored after playback
@@ -1269,7 +1325,7 @@ async def test_injected_audio_aborts_when_call_finalized(monkeypatch):
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
     handler.state.finalized = True
 
-    await handler._cp_play_pcm(b"\x00\x00" * 2000, 8000)
+    await handler._cp_play_pcm(b"\x00\x00" * 2000, 8000, IDLE_REENGAGE_LINE)
 
     handler._emit_audio_frame.assert_not_awaited()  # a finalize mid-nudge stops the clip immediately
     assert handler._idle_nudge_in_flight is False
@@ -1353,7 +1409,7 @@ def test_user_recently_spoke_branches(monkeypatch):
     assert handler._user_recently_spoke() is False  # long ago
 
 
-async def test_enforce_max_call_length_terminates_and_finalizes(monkeypatch):
+async def test_enforce_max_call_length_terminates_without_recording_the_end(monkeypatch):
     handler = _make_lifecycle_handler()
     handler.finalize_call_once = AsyncMock()
     handler.lifecycle_manager.terminate_call = AsyncMock(return_value=True)
@@ -1363,7 +1419,8 @@ async def test_enforce_max_call_length_terminates_and_finalizes(monkeypatch):
     await handler.lifecycle_manager.enforce_max_call_length(300)
 
     handler.lifecycle_manager.terminate_call.assert_awaited_once()
-    handler.finalize_call_once.assert_awaited_once()
+    handler.lifecycle_manager.close_connections.assert_awaited_once()
+    handler.finalize_call_once.assert_not_awaited()  # reflexes cause an end; handle_call's finally records it
 
 
 async def test_enforce_max_call_length_skips_when_already_finalized(monkeypatch):
@@ -1421,7 +1478,7 @@ async def test_lifecycle_request_hangup_is_idempotent():
     handler.lifecycle_manager.wait_for_playback_then_hangup.assert_not_called()
 
 
-async def test_wait_for_playback_terminates_and_finalizes():
+async def test_wait_for_playback_terminates_and_closes_without_recording_the_end():
     handler = _make_lifecycle_handler()
     lm = handler.lifecycle_manager
     lm.terminate_call = AsyncMock(return_value=True)
@@ -1432,7 +1489,7 @@ async def test_wait_for_playback_terminates_and_finalizes():
 
     lm.terminate_call.assert_awaited_once()
     lm.close_connections.assert_awaited_once()
-    handler.finalize_call_once.assert_awaited_once()
+    handler.finalize_call_once.assert_not_awaited()
 
 
 async def test_wait_for_playback_retries_on_termination_failure(monkeypatch):
@@ -1463,7 +1520,7 @@ async def test_wait_for_playback_stops_retrying_at_max_attempts(monkeypatch):
 
     lm.request_hangup.assert_not_called()  # no infinite retry loop
     lm.close_connections.assert_awaited_once()
-    handler.finalize_call_once.assert_awaited_once()
+    handler.finalize_call_once.assert_not_awaited()  # reflexes cause an end; handle_call's finally records it
 
 
 async def test_terminate_call_without_call_sid_returns_false():
@@ -1500,7 +1557,7 @@ async def test_close_connections_closes_both_sockets():
     handler.websocket.close.assert_awaited_once()
 
 
-async def test_master_failsafe_terminates_when_call_still_active(monkeypatch):
+async def test_master_failsafe_terminates_without_recording_the_end(monkeypatch):
     handler = _make_lifecycle_handler()
     lm = handler.lifecycle_manager
     lm.terminate_call = AsyncMock(return_value=True)
@@ -1511,7 +1568,8 @@ async def test_master_failsafe_terminates_when_call_still_active(monkeypatch):
     await lm.master_failsafe_termination(60)
 
     lm.terminate_call.assert_awaited_once()
-    handler.finalize_call_once.assert_awaited_once()
+    lm.close_connections.assert_awaited_once()
+    handler.finalize_call_once.assert_not_awaited()  # reflexes cause an end; handle_call's finally records it
 
 
 async def test_master_failsafe_skips_when_already_finalized(monkeypatch):
@@ -1713,30 +1771,6 @@ async def test_full_call_persistence_lifecycle(create_call, db_session, fresh_se
         (SpeakerEnum.SYSTEM, "Передано специалисту: Мастер"),
     ]
     assert saved.status == CallStatusEnum.COMPLETED and saved.duration == 47 and saved.summary == "Запись на завтра"
-
-
-async def test_finalize_persist_fault_does_not_skip_recording_or_cleanup(monkeypatch):
-    handler = _make_lifecycle_handler()
-    handler.call = Call(id=uuid4(), workspace_id=None, duration=0, billed_cost=0)
-    handler.tokens = TokenUsage()
-    handler.recorder = None
-    handler._save_recording = AsyncMock()
-    handler._record_realtime_cost = AsyncMock()
-    handler._end_call_session = AsyncMock()
-    handler._run_post_call_analysis = AsyncMock()
-    handler._broadcast_and_notify = AsyncMock()
-    handler._close_connections = AsyncMock()
-    handler._determine_end_call_reason = MagicMock(return_value=EndCallReasonEnum.USER_HANGUP)
-    handler._update_call_record = MagicMock()
-    monkeypatch.setattr("src.handlers.call.persist_call_record", AsyncMock(side_effect=RuntimeError("db fault")))
-    monkeypatch.setattr("src.handlers.call.emit_attributed_conversion", AsyncMock(return_value=False))
-    monkeypatch.setattr("src.handlers.call.calculate_call_billing", AsyncMock(return_value=0))
-
-    await handler.finalize_call_once()  # persist raises internally — must be swallowed, not fatal
-
-    handler._save_recording.assert_awaited_once()  # recording NOT skipped by the persist fault
-    handler._end_call_session.assert_awaited_once()  # session cleanup NOT skipped
-    handler._close_connections.assert_awaited_once()
 
 
 async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):

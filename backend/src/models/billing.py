@@ -185,7 +185,7 @@ class Invoice(AbstractBase):
     period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
-    line_items: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, default=list)
+    line_items: Mapped[list[dict]] = mapped_column(JSONB(none_as_null=True), nullable=False, default=list)
     subtotal: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     credit_applied: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

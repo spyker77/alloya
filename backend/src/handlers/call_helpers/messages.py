@@ -19,6 +19,17 @@ def is_meaningful_transcript(text: str) -> bool:
     return any(c.isdigit() for c in text) or sum(c.isalpha() for c in text) >= 2
 
 
+def _echo_tokens(text: str) -> list[str]:
+    return "".join(c if c.isalnum() or c.isspace() else " " for c in text.lower()).split()
+
+
+def is_self_echo(transcript: str, spoken: str | None) -> bool:
+    if not spoken:
+        return False
+    heard = _echo_tokens(transcript)
+    return bool(heard) and _echo_tokens(spoken)[: len(heard)] == heard
+
+
 def supersedes_last_caller(last_msg, content: str) -> bool:
     return (
         last_msg is not None
