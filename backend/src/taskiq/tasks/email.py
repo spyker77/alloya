@@ -1,6 +1,5 @@
 import logging
 from datetime import timedelta
-from html import escape as html_escape
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -11,13 +10,11 @@ from sqlalchemy.orm import joinedload
 from src.config import CONFIG
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import db_context
-from src.infrastructure.email import send_email
 from src.infrastructure.storage import get_file_url
 from src.models.call import Call
 from src.models.workspace import Workspace
 from src.services.email import (
     RU_MONTHS_GENITIVE,
-    send_call_message_notification,
     send_contact_form_notification,
     send_daily_digest_email,
     send_erasure_confirmation_email,
@@ -28,6 +25,7 @@ from src.services.email import (
 )
 from src.taskiq import broker
 from src.utils.db_utils import local_ts
+from src.utils.phone import counterparty_number
 from src.utils.time_utils import current_business_time, from_iso
 
 logger = logging.getLogger(__name__)
@@ -59,7 +57,7 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
         assistant_config = call.assistant_config or {}
         assistant_name = assistant_config.get("name") or "Assistant"
         direction = call.direction.value
-        called_number = call.called_number
+        counterparty = counterparty_number(call.direction, call.called_number, call.outgoing_number)
         duration = call.duration
         call_date = call.created_at
         summary = call.summary
@@ -75,7 +73,7 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
             call_id=job_id,
             assistant_name=assistant_name,
             direction=direction,
-            called_number=called_number,
+            counterparty_number=counterparty,
             duration=duration,
             call_date=call_date,
             summary=summary,
@@ -260,7 +258,7 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
 
         call_data = [
             {
-                "phone_number": c.called_number,
+                "phone_number": counterparty_number(c.direction, c.called_number, c.outgoing_number),
                 "assistant_name": c.assistant.name if c.assistant else "Unknown",
                 "time": c.created_at.astimezone(ZoneInfo(CONFIG.TIMEZONE)).strftime("%H:%M"),
                 "duration": c.duration or 0,
@@ -297,47 +295,4 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
 
     except Exception as e:
         logger.exception(f"Error sending daily digest for workspace {ws_id}")
-        return {"status": "error", "message": str(e)}
-
-
-@broker.task
-async def send_notification_email_task(to: str, subject: str, body: str) -> dict[str, Any]:
-    try:
-        # AI-composed body is untrusted — escape before embedding in HTML.
-        safe_body = html_escape(body)
-        html_body = (
-            '<div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">'
-            f'<div style="white-space: pre-wrap;">{safe_body}</div>'
-            '<hr style="border: none; border-top: 1px solid #eee; margin: 24px 0;">'
-            '<p style="color: #999; font-size: 12px;">Отправлено автоматически через аллоя</p>'
-            "</div>"
-        )
-
-        success = await send_email(to=to, subject=subject, html=html_body)
-        if success:
-            logger.info("Notification email sent")
-            return {"status": "sent", "to": to}
-        logger.warning("Notification email failed")
-        return {"status": "failed", "to": to}
-
-    except Exception as e:
-        logger.exception("Error sending notification email")
-        return {"status": "error", "message": str(e)}
-
-
-@broker.task
-async def send_call_message_task(
-    to_emails: list[str],
-    summary: str,
-    caller_name: str | None,
-    caller_contact: str | None,
-    assistant_name: str,
-) -> dict[str, Any]:
-    try:
-        success = await send_call_message_notification(to_emails, summary, caller_name, caller_contact, assistant_name)
-        status = "sent" if success else "failed"
-        logger.info(f"Call message notification {status} to {len(to_emails)} recipient(s)")
-        return {"status": status}
-    except Exception as e:
-        logger.exception("Error sending call message notification")
         return {"status": "error", "message": str(e)}

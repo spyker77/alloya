@@ -417,7 +417,7 @@
 					<span class="relative flex h-3 w-3">
 						<span class="bg-destructive relative inline-flex h-3 w-3 rounded-full"></span>
 					</span>
-					<span class="text-destructive text-sm">{m.live_disconnected()}</span>
+					<span class="text-error-700 text-sm">{m.live_disconnected()}</span>
 				{/if}
 			</div>
 

@@ -260,13 +260,13 @@
 					<Button
 						type="button"
 						variant="outline"
-						disabled={!legalProfile || isSavingLegalProfile || isPaid}
+						disabled={!legalProfile || isSavingLegalProfile}
 						onclick={() => (showRequestInvoiceDialog = true)}
 					>
 						<FileText class="mr-2 h-4 w-4" aria-hidden="true" />
 						{m.settings_legal_request_invoice()}
 					</Button>
-					<Button type="button" disabled={isSavingLegalProfile || isPaid} onclick={() => (showSbpPaymentDialog = true)}>
+					<Button type="button" disabled={isSavingLegalProfile} onclick={() => (showSbpPaymentDialog = true)}>
 						<Zap class="mr-2 h-4 w-4" aria-hidden="true" />
 						{m.settings_sbp_button_label()}
 					</Button>

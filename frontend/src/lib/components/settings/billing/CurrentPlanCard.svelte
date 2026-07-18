@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-dashboard';
 	import type { SubscriptionWithPlanResponse, BillingPlanResponse, TrialSummaryResponse } from '$lib/api/generated';
+	import type { Runway } from '$lib/utils';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -17,17 +18,47 @@
 		subscription: SubscriptionWithPlanResponse | null;
 		plan: BillingPlanResponse | null;
 		trialSummary: TrialSummaryResponse | null;
+		runway: Runway | null;
+		blocked: boolean;
 		isLoading: boolean;
+		isResuming: boolean;
 		onCancelClick: () => void;
+		onResumeClick: () => void;
 		onChangePlanClick: () => void;
 	}
 
-	let { subscription, plan, trialSummary, isLoading, onCancelClick, onChangePlanClick }: Props = $props();
+	let {
+		subscription,
+		plan,
+		trialSummary,
+		runway,
+		blocked,
+		isLoading,
+		isResuming,
+		onCancelClick,
+		onResumeClick,
+		onChangePlanClick
+	}: Props = $props();
 
 	let isOnTrial = $derived(subscription?.status === SubscriptionStatus.TRIALING);
-	let showChangePlanAction = $derived(
-		!isLoading && subscription !== null && (plan !== null || (isOnTrial && trialSummary !== null))
+
+	let canChangePlan = $derived(
+		subscription?.status === SubscriptionStatus.ACTIVE || (isOnTrial && trialSummary !== null)
 	);
+	let showChangePlanAction = $derived(
+		!isLoading && subscription !== null && canChangePlan && (plan !== null || isOnTrial)
+	);
+
+	let isYearly = $derived(subscription?.billing_interval === 'yearly');
+	// Only claim a renewal that is actually ahead: a lapsed period would advertise a date in the past.
+	let renewsOn = $derived(
+		subscription?.current_period_end &&
+			!subscription.cancel_at_period_end &&
+			new Date(subscription.current_period_end) > new Date()
+			? subscription.current_period_end
+			: null
+	);
+	let planRunway = $derived(runway?.kind === 'plan' ? runway : null);
 </script>
 
 <Card>
@@ -41,7 +72,7 @@
 			<CardDescription>{m.settings_currentplandesc()}</CardDescription>
 		</div>
 		{#if showChangePlanAction}
-			<Button onclick={onChangePlanClick}>
+			<Button variant="outline" onclick={onChangePlanClick}>
 				<ArrowLeftRight class="mr-2 h-4 w-4" />
 				{m.settings_changeplan()}
 			</Button>
@@ -55,24 +86,22 @@
 		{:else if isOnTrial && trialSummary}
 			<div class="space-y-6" data-testid="billing-trial-panel">
 				<div class="flex flex-wrap items-center gap-3">
-					<h3 class="text-xl font-bold">{trialSummary.plan_name}</h3>
+					<h3 class="text-xl font-bold">{m.settings_trial_plan_name()}</h3>
 					<Badge variant={getStatusBadgeVariant(SubscriptionStatus.TRIALING)}>
 						{subscriptionStatusLabel(SubscriptionStatus.TRIALING)}
 					</Badge>
 				</div>
 
-				<div class="bg-muted/30 rounded-xl p-4">
-					<div class="grid gap-4 md:grid-cols-2">
-						<div class="flex items-center justify-between py-1">
-							<span class="text-muted-foreground text-sm">{m.settings_includedminutes()}</span>
-							<span class="font-medium">{formatNumber(trialSummary.included_minutes)}</span>
-						</div>
-						<div class="flex items-center justify-between py-1">
-							<span class="text-muted-foreground text-sm">{m.settings_trial_remaining()}</span>
-							<span class="font-medium" class:text-error={trialSummary.at_cap}>
-								{formatNumber(trialSummary.remaining_minutes)}
-							</span>
-						</div>
+				<div class="grid gap-3 sm:grid-cols-2">
+					<div class="bg-muted/30 rounded-xl p-4">
+						<p class="text-muted-foreground text-xs">{m.settings_trial_remaining()}</p>
+						<p class="mt-1 text-lg font-semibold" class:text-error-700={trialSummary.at_cap}>
+							{formatNumber(trialSummary.remaining_minutes)}
+						</p>
+					</div>
+					<div class="bg-muted/30 rounded-xl p-4">
+						<p class="text-muted-foreground text-xs">{m.settings_includedminutes()}</p>
+						<p class="mt-1 text-lg font-semibold">{formatNumber(trialSummary.included_minutes)}</p>
 					</div>
 				</div>
 			</div>
@@ -84,26 +113,37 @@
 						<h3 class="text-xl font-bold">
 							{pricingTierMessages(plan.tier as PricingTierKey)?.name() ?? plan.name}
 						</h3>
-						<Badge variant={getStatusBadgeVariant(subscription.status)}>
-							{subscriptionStatusLabel(subscription.status)}
-						</Badge>
+						{#if blocked && subscription.status === SubscriptionStatus.ACTIVE}
+							<Badge variant="warning">{m.settings_awaiting_payment()}</Badge>
+						{:else}
+							<Badge variant={getStatusBadgeVariant(subscription.status)}>
+								{subscriptionStatusLabel(subscription.status)}
+							</Badge>
+						{/if}
 						{#if subscription.cancel_at_period_end}
 							<Badge variant="warning">{m.settings_cancelatperiodend()}</Badge>
 						{/if}
 					</div>
 					<p class="text-muted-foreground text-sm">
 						{formatCostMajor(
-							minorToMajor(plan.monthly_price),
+							minorToMajor(isYearly ? plan.yearly_price : plan.monthly_price),
 							plan.currency,
 							0
-						)}{m.settings_permonth()}{#if subscription.current_period_end && !subscription.cancel_at_period_end}
-							{` · ${m.settings_renews_on({ date: formatDateShort(subscription.current_period_end, true) })}`}
+						)}{isYearly ? m.settings_peryear() : m.settings_permonth()}{#if renewsOn}
+							{` · ${m.settings_renews_on({ date: formatDateShort(renewsOn, true) })}`}
 						{/if}
 					</p>
 				</div>
 
-				<!-- Metric tiles: plan-fixed attributes -->
-				<div class="grid gap-3 sm:grid-cols-2">
+				<div class="grid gap-3 {planRunway ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}">
+					{#if planRunway}
+						<div class="bg-muted/30 rounded-xl p-4">
+							<p class="text-muted-foreground text-xs">{m.settings_plan_remaining()}</p>
+							<p class="mt-1 text-lg font-semibold" class:text-error-700={planRunway.bundleExhausted}>
+								{formatNumber(planRunway.remainingMinutes)}
+							</p>
+						</div>
+					{/if}
 					<div class="bg-muted/30 rounded-xl p-4">
 						<p class="text-muted-foreground text-xs">{m.settings_includedminutes()}</p>
 						<p class="mt-1 text-lg font-semibold">{formatNumber(plan.included_minutes)}</p>
@@ -121,11 +161,19 @@
 					<div class="border-border/60 border-t pt-3 text-right">
 						<button
 							type="button"
-							class="text-muted-foreground hover:text-destructive focus-visible:ring-ring rounded-sm text-xs underline-offset-4 hover:underline focus:outline-none focus-visible:ring-2"
+							class="text-muted-foreground hover:text-error-700 focus-visible:ring-ring rounded-sm text-xs underline-offset-4 hover:underline focus:outline-none focus-visible:ring-2"
 							onclick={onCancelClick}
 						>
 							{m.settings_cancelsubscription()}
 						</button>
+					</div>
+				{:else if subscription.status === SubscriptionStatus.ACTIVE && subscription.cancel_at_period_end}
+					<!-- Undoing a cancellation is the revenue-saving action, so it gets a real button. -->
+					<div class="border-border/60 border-t pt-3 text-right">
+						<Button variant="outline" size="sm" onclick={onResumeClick} disabled={isResuming}>
+							{#if isResuming}<Spinner size="sm" class="mr-2" />{/if}
+							{m.settings_resumesubscription()}
+						</Button>
 					</div>
 				{/if}
 			</div>

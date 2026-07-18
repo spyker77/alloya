@@ -12,7 +12,6 @@ NOW = datetime(2026, 6, 2, 14, 30, tzinfo=timezone(timedelta(hours=3)))
 def _assemble(team_members, mode=PromptModeEnum.VOICE):
     return assemble_system_prompt(
         user_prompt="",
-        enabled_builtin_tools=[],
         has_knowledge_base=False,
         custom_tools=None,
         mode=mode,

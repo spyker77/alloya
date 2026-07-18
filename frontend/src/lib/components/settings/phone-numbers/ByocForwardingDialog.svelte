@@ -180,7 +180,7 @@
 				aria-describedby="fwdMarketedHint"
 			/>
 			{#if marketedError}
-				<p class="text-error text-xs" role="alert">{m.settings_phonebyoc_validation_e164()}</p>
+				<p class="text-error-700 text-xs" role="alert">{m.settings_phonebyoc_validation_e164()}</p>
 			{:else}
 				<p id="fwdMarketedHint" class="text-muted-foreground text-xs">
 					{m.settings_phonefwd_marketed_hint()}

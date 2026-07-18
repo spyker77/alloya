@@ -446,6 +446,46 @@ async def test_rent_reconciles_fee_delta_when_provider_price_drifts(
     assert sub.credit_balance == expected_balance_after
 
 
+async def test_rent_refuses_a_number_the_provider_did_not_price(db_session, test_user, create_subscription):
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    manager = FakeRentalManager(
+        attach=AttachedRental(provider_resource_id="rent-free", e164_number="+74951234567", monthly_fee_minor=0),
+        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=0)],
+    )
+    service = _make_service(db_session, manager)
+
+    with pytest.raises(NumberManagementError):
+        await service.rent_phone_number(_make_request(), test_user.workspace_id)
+
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 100_000  # refused before Reserve — nothing charged
+    rows = (
+        (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == test_user.workspace_id)))
+        .scalars()
+        .all()
+    )
+    assert rows == []  # and no phone row left behind
+
+
+async def test_rent_holds_the_quote_when_the_provider_attaches_without_a_fee(
+    db_session,
+    test_user,
+    create_subscription,
+):
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    manager = FakeRentalManager(
+        attach=AttachedRental(provider_resource_id="rent-nofee", e164_number="+74951234567", monthly_fee_minor=0),
+        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=37_000)],
+    )
+    service = _make_service(db_session, manager)
+
+    phone = await service.rent_phone_number(_make_request(), test_user.workspace_id)
+
+    assert phone.monthly_fee_minor == 37_000  # the quoted price stands; the number is never free
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 100_000 - 37_000
+
+
 async def test_compensate_provisional_attach_is_idempotent(db_session, test_user, create_subscription):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     manager = FakeRentalManager(attach=NumberManagementError("provider boom"))

@@ -369,17 +369,19 @@ async def test_plan_billing_different_rate(create_billing_plan, create_subscript
     assert cost == 800
 
 
-async def test_plan_billing_past_due_subscription(create_subscription, test_user):
+async def test_plan_billing_past_due_gets_no_bundle(create_subscription, test_user, test_billing_plan):
     now = utcnow()
     await create_subscription(
         status=SubscriptionStatusEnum.PAST_DUE,
         current_period_start=now - timedelta(days=1),
         current_period_end=now + timedelta(days=29),
+        credit_balance=100_000,
     )
 
-    # Within included minutes → cost = 0.
     cost = await calculate_call_billing(test_user.workspace_id, 300)
-    assert cost == 0
+
+    assert cost == 300 * test_billing_plan.price_per_extra_minute // 60
+    assert cost > 0
 
 
 async def test_plan_billing_cancelled_subscription_charges_zero(create_subscription, test_user):
@@ -444,3 +446,15 @@ def test_calculate_plan_cost_is_currency_agnostic(
     billable_seconds: int, price_per_minute_minor: int, expected_minor: int
 ):
     assert _calculate_plan_cost(billable_seconds, price_per_minute_minor) == expected_minor
+
+
+async def test_current_call_is_excluded_from_its_own_bundle(create_subscription, create_call, test_user):
+    await create_subscription()
+    await create_call(duration=59_700)  # 300s of the 60_000s bundle remain
+    current = await create_call(duration=600)  # the call being finalized, already COMPLETED in the DB
+
+    priced = await calculate_call_billing(test_user.workspace_id, 600, call_id=current.id)
+    double_counted = await calculate_call_billing(test_user.workspace_id, 600)  # id omitted → the old behaviour
+
+    assert priced == 6_000  # 300s in-bundle free + 300s overage → 300 * 1200 // 60
+    assert double_counted == 12_000  # counts the call against itself: all 600s billed

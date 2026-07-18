@@ -186,7 +186,7 @@
 													</Badge>
 												</div>
 												{#if connection.last_error}
-													<p class="text-destructive mt-1 text-xs">{connection.last_error}</p>
+													<p class="text-error-700 mt-1 text-xs">{connection.last_error}</p>
 												{/if}
 											</div>
 											<Button

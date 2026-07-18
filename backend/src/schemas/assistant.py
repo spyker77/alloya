@@ -1,8 +1,8 @@
 from datetime import datetime
-from typing import Self
+from typing import Annotated, Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from src.ai.models import MODEL_REGISTRY
 from src.enums.assistant import (
@@ -32,6 +32,16 @@ def _validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | st
             f"Амплуа «{amplua_enum.value}» не поддерживается голосом «{voice_enum.value}». "
             f"Доступные амплуа: {allowed_list}."
         )
+
+
+def _drop_retired_builtin_tools(value: Any) -> Any:
+    if isinstance(value, list):
+        known = {tool.value for tool in BuiltinToolEnum}
+        return [item for item in value if item in known]
+    return value
+
+
+StoredBuiltinTools = Annotated[list[BuiltinToolEnum], BeforeValidator(_drop_retired_builtin_tools)]
 
 
 class AssistantCreate(BaseModel):
@@ -142,6 +152,15 @@ class AssistantCreate(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def require_forward_number_when_transfer_enabled(self) -> Self:
+        if BuiltinToolEnum.TRANSFER in self.enabled_builtin_tools and not self.forward_phone_number:
+            raise ValueError(
+                "forward_phone_number is required when the transfer tool is enabled. "
+                "Without it the assistant would announce a transfer it cannot perform."
+            )
+        return self
+
+    @model_validator(mode="after")
     def require_voice_amplua_compatible(self) -> Self:
         _validate_voice_amplua(self.voice, self.amplua)
         return self
@@ -205,6 +224,17 @@ class AssistantUpdate(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def require_forward_number_when_transfer_enabled(self) -> Self:
+        if self.enabled_builtin_tools is None:
+            return self
+        if BuiltinToolEnum.TRANSFER in self.enabled_builtin_tools and not self.forward_phone_number:
+            raise ValueError(
+                "forward_phone_number is required when the transfer tool is enabled. "
+                "Without it the assistant would announce a transfer it cannot perform."
+            )
+        return self
+
+    @model_validator(mode="after")
     def require_voice_amplua_compatible(self) -> Self:
         if self.voice is not None and self.amplua is not None:
             _validate_voice_amplua(self.voice, self.amplua)
@@ -225,7 +255,7 @@ class AssistantResponse(BaseModel):
     first_message: str | None
     first_message_mode: FirstMessageModeEnum
     tools: list[dict]
-    enabled_builtin_tools: list[BuiltinToolEnum]
+    enabled_builtin_tools: StoredBuiltinTools
     recording_enabled: bool
     recording_consent_message: str | None
     role_type: AgentRoleEnum

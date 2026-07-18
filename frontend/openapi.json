@@ -3628,7 +3628,7 @@
           "calls"
         ],
         "summary": "Queue Test Call",
-        "description": "Делает тестовый звонок на номер из профиля пользователя — не списывая поминутно\nи минуя пул номеров рабочего пространства. Требует активного биллинга (как обычный\nзвонок). Предназначен для проверки настроек ассистента, не для продакшн-обзвона.",
+        "description": "Делает тестовый звонок на указанный номер через платформенный номер, минуя пул номеров\nрабочего пространства. Расходует минуты пакета, но никогда не тарифицируется сверх него:\nпакет и есть лимит тестов. Требует активного биллинга (как обычный звонок). Предназначен\nдля проверки настроек ассистента, не для продакшн-обзвона.",
         "operationId": "queue_test_call",
         "requestBody": {
           "content": {
@@ -5885,7 +5885,7 @@
           "billing"
         ],
         "summary": "Get Billing Overview",
-        "description": "Возвращает сводку по биллингу: подписку, сохранённые карты, последние платежи, триал, использование и списания за текущий период.",
+        "description": "Возвращает сводку по биллингу: подписку, последние платежи, триал, использование и списания за текущий период.",
         "operationId": "get_billing_overview",
         "responses": {
           "200": {
@@ -6085,56 +6085,6 @@
         ]
       }
     },
-    "/api/billing/auto-reload": {
-      "put": {
-        "tags": [
-          "billing"
-        ],
-        "summary": "Set Auto Reload",
-        "description": "Включает или меняет настройки автопополнения баланса. Требует наличия\nсохранённой карты (появляется после первого ручного пополнения).",
-        "operationId": "set_auto_reload",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AutoReloadUpdateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SubscriptionWithPlanResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/api/billing/spend-cap": {
       "put": {
         "tags": [
@@ -6215,6 +6165,36 @@
         ]
       }
     },
+    "/api/billing/resume": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Resume Subscription",
+        "description": "Отменяет запланированное завершение подписки — она продолжит продлеваться в конце периода.",
+        "operationId": "resume_subscription",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionWithPlanResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/billing/payments": {
       "get": {
         "tags": [
@@ -6247,137 +6227,6 @@
             "HTTPBearer": []
           }
         ]
-      }
-    },
-    "/api/billing/payment-methods": {
-      "get": {
-        "tags": [
-          "billing"
-        ],
-        "summary": "List Payment Methods",
-        "description": "Возвращает сохранённые способы оплаты (карты) с маскированными данными. Полный номер карты не хранится.",
-        "operationId": "list_payment_methods",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PaymentMethodResponse"
-                  },
-                  "type": "array",
-                  "title": "Response List Payment Methods"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/billing/payment-methods/{method_id}": {
-      "delete": {
-        "tags": [
-          "billing"
-        ],
-        "summary": "Delete Payment Method",
-        "description": "Удаляет сохранённую карту. Перед удалением отключите автопополнение на этой карте — иначе запрос будет отклонён.",
-        "operationId": "delete_payment_method",
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "method_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Method Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/billing/payment-methods/{method_id}/set-default": {
-      "patch": {
-        "tags": [
-          "billing"
-        ],
-        "summary": "Set Default Payment Method",
-        "description": "Делает указанную карту способом оплаты по умолчанию. В рамках одного провайдера может быть только одна карта по умолчанию.",
-        "operationId": "set_default_payment_method",
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "method_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Method Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PaymentMethodResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/billing/change-plan": {
@@ -8453,43 +8302,6 @@
         "type": "object",
         "title": "AssistantUpdate"
       },
-      "AutoReloadUpdateRequest": {
-        "properties": {
-          "enabled": {
-            "type": "boolean",
-            "title": "Enabled"
-          },
-          "threshold_minor": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Threshold Minor"
-          },
-          "amount_minor": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Amount Minor"
-          }
-        },
-        "type": "object",
-        "required": [
-          "enabled"
-        ],
-        "title": "AutoReloadUpdateRequest"
-      },
       "AvailableNumberResponse": {
         "properties": {
           "id": {
@@ -8580,13 +8392,6 @@
               }
             ]
           },
-          "payment_methods": {
-            "items": {
-              "$ref": "#/components/schemas/PaymentMethodResponse"
-            },
-            "type": "array",
-            "title": "Payment Methods"
-          },
           "recent_payments": {
             "items": {
               "$ref": "#/components/schemas/PaymentResponse"
@@ -8613,12 +8418,32 @@
             "type": "integer",
             "title": "Period Seconds Used",
             "default": 0
+          },
+          "monthly_burn_minor": {
+            "type": "integer",
+            "title": "Monthly Burn Minor",
+            "default": 0
+          },
+          "calls_admitted": {
+            "type": "boolean",
+            "title": "Calls Admitted",
+            "default": true
+          },
+          "calls_blocked_i18n_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calls Blocked I18N Key"
           }
         },
         "type": "object",
         "required": [
           "subscription",
-          "payment_methods",
           "recent_payments"
         ],
         "title": "BillingOverviewResponse"
@@ -8724,10 +8549,7 @@
       "BuiltinToolEnum": {
         "type": "string",
         "enum": [
-          "transfer",
-          "schedule_callback",
-          "send_notification_email",
-          "take_message"
+          "transfer"
         ],
         "title": "BuiltinToolEnum"
       },
@@ -12737,83 +12559,6 @@
         ],
         "title": "PartnerStatsResponse"
       },
-      "PaymentMethodResponse": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "payment_provider": {
-            "$ref": "#/components/schemas/PaymentProviderEnum"
-          },
-          "card_last_four": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Card Last Four"
-          },
-          "card_brand": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Card Brand"
-          },
-          "card_expiry_month": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Card Expiry Month"
-          },
-          "card_expiry_year": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Card Expiry Year"
-          },
-          "is_default": {
-            "type": "boolean",
-            "title": "Is Default"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "payment_provider",
-          "card_last_four",
-          "card_brand",
-          "card_expiry_month",
-          "card_expiry_year",
-          "is_default",
-          "created_at"
-        ],
-        "title": "PaymentMethodResponse"
-      },
       "PaymentProviderEnum": {
         "type": "string",
         "enum": [
@@ -14070,32 +13815,6 @@
             "type": "integer",
             "title": "Credit Balance"
           },
-          "auto_reload_enabled": {
-            "type": "boolean",
-            "title": "Auto Reload Enabled"
-          },
-          "auto_reload_threshold_minor": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Auto Reload Threshold Minor"
-          },
-          "auto_reload_amount_minor": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Auto Reload Amount Minor"
-          },
           "plan_id": {
             "type": "string",
             "format": "uuid",
@@ -14130,9 +13849,6 @@
           "cancelled_at",
           "spend_cap",
           "credit_balance",
-          "auto_reload_enabled",
-          "auto_reload_threshold_minor",
-          "auto_reload_amount_minor",
           "plan_id",
           "workspace_id",
           "created_at",
@@ -14225,32 +13941,6 @@
             "type": "integer",
             "title": "Credit Balance"
           },
-          "auto_reload_enabled": {
-            "type": "boolean",
-            "title": "Auto Reload Enabled"
-          },
-          "auto_reload_threshold_minor": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Auto Reload Threshold Minor"
-          },
-          "auto_reload_amount_minor": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Auto Reload Amount Minor"
-          },
           "plan_id": {
             "type": "string",
             "format": "uuid",
@@ -14288,9 +13978,6 @@
           "cancelled_at",
           "spend_cap",
           "credit_balance",
-          "auto_reload_enabled",
-          "auto_reload_threshold_minor",
-          "auto_reload_amount_minor",
           "plan_id",
           "workspace_id",
           "created_at",

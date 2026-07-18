@@ -307,7 +307,7 @@
 	<!-- Danger Zone -->
 	<Card class="border-destructive/30">
 		<CardHeader>
-			<CardTitle class="text-destructive">{m.settings_dangerzone()}</CardTitle>
+			<CardTitle class="text-error-700">{m.settings_dangerzone()}</CardTitle>
 			<CardDescription>{m.settings_deleteaccountdescription()}</CardDescription>
 		</CardHeader>
 		{#if showDeleteConfirm}

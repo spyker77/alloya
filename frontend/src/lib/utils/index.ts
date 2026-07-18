@@ -50,3 +50,4 @@ export { isMac, downloadBlob, downloadJson } from './browser';
 export { toggleSort, type SortDirection } from './sort';
 export { blockedDestinationReason, ALLOWED_CALL_PREFIXES } from './destination';
 export { parseContactsCsv, type CampaignCsvContact, type ParseContactsCsvResult } from './contacts-csv';
+export { deriveRunway, LOW_BALANCE_THRESHOLD_MINOR, type Runway, type RunwayInput } from './runway';

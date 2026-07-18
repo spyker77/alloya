@@ -2,8 +2,10 @@
 	import { cn } from '$lib/utils';
 
 	let { class: className, children, ...restProps }: { class?: string; children?: import('svelte').Snippet } = $props();
+
+	const base = 'p-6 [&:not(:first-child)]:pt-0';
 </script>
 
-<div class={cn('p-6 pt-0', className)} {...restProps}>
+<div class={cn(base, className)} {...restProps}>
 	{@render children?.()}
 </div>

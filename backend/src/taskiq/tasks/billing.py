@@ -5,17 +5,23 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
+from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.factory import rental_cost_source_for
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
+from src.services.billing import mark_low_balance_alert
 from src.services.live import publish_phone_status_changed
 from src.services.phone_number import PhoneNumberService
+from src.services.workspace import get_workspace_owner
 from src.taskiq import broker
+from src.taskiq.tasks.notification import dispatch_notification_task
+from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -103,8 +109,10 @@ async def reconcile_pending_payments_task() -> dict[str, Any]:
     try:
         from src.services.payment_reconciler import PaymentReconciler
 
-        stats = await PaymentReconciler().reconcile()
-        return {"status": "success", **stats}
+        reconciler = PaymentReconciler()
+        stats = await reconciler.reconcile()
+        debit_stats = await reconciler.reconcile_customer_debits()
+        return {"status": "success", **stats, **debit_stats}
     except Exception as e:
         logger.exception("Error in reconcile_pending_payments_task")
         return {"status": "error", "message": str(e)}
@@ -153,6 +161,7 @@ async def retry_past_due_subscriptions_task() -> dict[str, Any]:
 async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
     pid = UUID(phone_id)
     suspended_workspace_id: UUID | None = None
+    low_balance_workspace_id: UUID | None = None
 
     async with db_context() as db:
         phone_result = await db.execute(select(PhoneNumber).where(PhoneNumber.id == pid).with_for_update())
@@ -184,6 +193,8 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
             now = utcnow()
             subscription.credit_balance -= fee
             subscription.period_debit_minor += fee
+            if mark_low_balance_alert(subscription):
+                low_balance_workspace_id = workspace_id
             db.add(
                 CostEvent(
                     workspace_id=workspace_id,
@@ -198,6 +209,9 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
             phone.last_charged_at = now
             phone.next_charged_at = anchor + timedelta(days=30)
             await db.commit()
+
+    if low_balance_workspace_id is not None:
+        await notify_low_balance_task.kiq(str(low_balance_workspace_id))
 
     if suspended_workspace_id is not None:
         await publish_phone_status_changed(suspended_workspace_id, pid, PhoneNumberStatusEnum.SUSPENDED)
@@ -241,6 +255,31 @@ async def release_workspace_phones_task(workspace_id: str) -> dict[str, Any]:
         released = await PhoneNumberService(db).release_workspace_rented_phones(wid)
     logger.info(f"Released {released} phone(s) for cancelled workspace {wid}")
     return {"status": "success", "released": released}
+
+
+@broker.task(retry_on_error=True, max_retries=5)
+async def notify_low_balance_task(workspace_id: str) -> dict[str, Any]:
+    wid = UUID(workspace_id)
+    async with db_context() as db:
+        subscription = (
+            await db.execute(select(Subscription).where(Subscription.workspace_id == wid))
+        ).scalar_one_or_none()
+        owner = await get_workspace_owner(db, wid)
+    if subscription is None or owner is None:
+        return {"status": "skipped", "reason": "no_owner_or_subscription"}
+
+    balance = format_amount(subscription.credit_balance, CurrencyEnum.RUB)
+    await dispatch_notification_task.kiq(
+        user_id=str(owner.id),
+        event=NotificationEventEnum.BALANCE_LOW.value,
+        subject="Баланс заканчивается",
+        body_text=(
+            f"На балансе осталось {balance}. Пополните баланс, чтобы звонки не прерывались — "
+            f"при нуле исходящие и приём звонков сверх пакета останавливаются."
+        ),
+        link=f"{CONFIG.PUBLIC_BASE_URL}/dashboard/billing",
+    )
+    return {"status": "sent"}
 
 
 @broker.task(retry_on_error=True, max_retries=5)

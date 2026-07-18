@@ -64,7 +64,7 @@ from src.integrations import registry as integration_registry
 from src.integrations.base import AuthField, AuthMethod, ConnectResult, IntegrationContext, ProviderSpec
 from src.integrations.crypto import get_default_crypto
 from src.main import app
-from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentMethod, Subscription
+from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.campaign import Campaign
@@ -297,7 +297,6 @@ async def patch_httpx_for_testing(monkeypatch, test_client):
 SEND_EMAIL_CONSUMERS = (
     "src.services.email.send_email",
     "src.notifications.email.channel.send_email",
-    "src.taskiq.tasks.email.send_email",
 )
 
 
@@ -719,6 +718,7 @@ def call_tools_executor():
         handler.call_id = "test-call-id"
         handler.update_call_messages = AsyncMock()
         handler.request_hangup = AsyncMock()
+        handler.enter_monitor_mode = AsyncMock()
         handler.provider_ws = AsyncMock()
 
         handler.call = MagicMock()
@@ -907,33 +907,6 @@ async def create_payment(db_session, test_user):
         db_session.add(payment)
         await db_session.flush()
         return payment
-
-    return _create
-
-
-@pytest.fixture
-async def create_payment_method(db_session, test_user):
-    async def _create(owner=None, **overrides):
-        target_user = owner or test_user
-        plaintext_token = overrides.pop("provider_token", f"tok_{uuid4().hex[:16]}")
-        crypto = get_default_crypto()
-        ciphertext, key_version = crypto.encrypt_string(plaintext_token)
-        data = {
-            "workspace_id": target_user.workspace_id,
-            "payment_provider": PaymentProviderEnum.CLOUDPAYMENTS,
-            "provider_token_encrypted": ciphertext,
-            "encryption_key_version": key_version,
-            "card_last_four": "4242",
-            "card_brand": "Visa",
-            "card_expiry_month": 12,
-            "card_expiry_year": 2028,
-            "is_default": True,
-        }
-        data.update(overrides)
-        method = PaymentMethod(**data)
-        db_session.add(method)
-        await db_session.flush()
-        return method
 
     return _create
 

@@ -116,38 +116,12 @@ async def test_list_payments_empty(test_client, auth_headers):
     assert response.json() == []
 
 
-async def test_list_payment_methods(test_client, auth_headers, create_payment_method):
-    await create_payment_method()
-    response = await test_client.get("/billing/payment-methods", headers=auth_headers)
-    assert response.status_code == 200
-    methods = response.json()
-    assert len(methods) >= 1
-    assert methods[0]["card_last_four"] == "4242"
-    # Token should NOT be exposed in the API response — neither the old
-    # plaintext field nor the new encrypted-at-rest columns.
-    assert "provider_token" not in methods[0]
-    assert "provider_token_encrypted" not in methods[0]
-    assert "encryption_key_version" not in methods[0]
-
-
-async def test_delete_payment_method(test_client, auth_headers, create_payment_method):
-    method = await create_payment_method()
-    response = await test_client.delete(f"/billing/payment-methods/{method.id}", headers=auth_headers)
-    assert response.status_code == 204
-
-
-async def test_delete_payment_method_not_found(test_client, auth_headers):
-    response = await test_client.delete(f"/billing/payment-methods/{uuid4()}", headers=auth_headers)
-    assert response.status_code == 404
-
-
 async def test_overview_with_data(
     test_client,
     auth_headers,
     create_billing_plan,
     create_subscription,
     create_payment,
-    create_payment_method,
 ):
     plan = await create_billing_plan()
     await create_subscription(plan=plan)
@@ -158,7 +132,6 @@ async def test_overview_with_data(
         description="Tree plan",
         paid_at=utcnow(),
     )
-    await create_payment_method()
 
     response = await test_client.get("/billing/overview", headers=auth_headers)
     assert response.status_code == 200
@@ -166,7 +139,6 @@ async def test_overview_with_data(
 
     assert data["subscription"] is not None
     assert data["subscription"]["status"] == "active"
-    assert len(data["payment_methods"]) >= 1
     assert len(data["recent_payments"]) >= 1
 
 
@@ -182,7 +154,6 @@ async def test_overview_fresh_signup_returns_trial(test_client, auth_headers):
     assert data["trial"]["at_cap"] is False
     assert data["trial"]["used_minutes"] == 0
     assert data["trial"]["remaining_minutes"] == data["trial"]["included_minutes"]
-    assert data["payment_methods"] == []
     assert data["recent_payments"] == []
 
 
@@ -287,60 +258,8 @@ async def test_subscribe_rejects_javascript_url(test_client, auth_headers, creat
     assert response.status_code == 422
 
 
-async def test_delete_blocked_with_active_subscription(
-    test_client,
-    auth_headers,
-    create_billing_plan,
-    create_subscription,
-    create_payment_method,
-):
-    plan = await create_billing_plan()
-    await create_subscription(plan=plan)
-    method = await create_payment_method()
-
-    response = await test_client.delete(f"/billing/payment-methods/{method.id}", headers=auth_headers)
-    assert response.status_code == 409
-    assert "Нельзя удалить" in response.text
-
-
-async def test_set_default_payment_method_promotes(test_client, auth_headers, create_payment_method):
-    await create_payment_method(card_last_four="1111")
-    target = await create_payment_method(card_last_four="2222", is_default=False)
-
-    response = await test_client.patch(f"/billing/payment-methods/{target.id}/set-default", headers=auth_headers)
-    assert response.status_code == 200
-    data = response.json()
-    assert data["id"] == str(target.id)
-    assert data["is_default"] is True
-
-
-async def test_set_default_payment_method_404_on_missing(test_client, auth_headers):
-    response = await test_client.patch(f"/billing/payment-methods/{uuid4()}/set-default", headers=auth_headers)
-    assert response.status_code == 404
-
-
-async def test_set_default_payment_method_requires_owner(test_client, create_auth_headers, create_payment_method):
-    method = await create_payment_method(is_default=False)
-    member_headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
-
-    response = await test_client.patch(f"/billing/payment-methods/{method.id}/set-default", headers=member_headers)
-    assert response.status_code == 403
-
-
-async def test_set_default_payment_method_404_for_other_workspace(
-    test_client,
-    auth_headers,
-    create_payment_method,
-    create_test_user,
-):
-    other_user = await create_test_user()
-    method = await create_payment_method(owner=other_user, is_default=False)
-
-    response = await test_client.patch(f"/billing/payment-methods/{method.id}/set-default", headers=auth_headers)
-    assert response.status_code == 404
-
-
-async def test_topup_success(test_client, auth_headers):
+async def test_topup_success(test_client, auth_headers, create_subscription):
+    await create_subscription()  # topping up needs a paid plan — a trial has no overage to buy
     mock_provider = AsyncMock()
     mock_provider.create_checkout = AsyncMock(
         return_value=CheckoutResult(
@@ -405,89 +324,6 @@ async def test_topup_requires_owner(test_client, create_auth_headers):
         headers=member_headers,
     )
     assert response.status_code == 403
-
-
-async def test_set_auto_reload_enables_with_valid_thresholds(
-    test_client,
-    auth_headers,
-    create_billing_plan,
-    create_subscription,
-    create_payment_method,
-):
-    plan = await create_billing_plan()
-    await create_subscription(plan=plan)
-    await create_payment_method()
-
-    response = await test_client.put(
-        "/billing/auto-reload",
-        json={"enabled": True, "threshold_minor": 50_000, "amount_minor": 100_000},
-        headers=auth_headers,
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["auto_reload_enabled"] is True
-    assert body["auto_reload_threshold_minor"] == 50_000
-    assert body["auto_reload_amount_minor"] == 100_000
-
-
-async def test_set_auto_reload_disables_clears_thresholds(
-    test_client,
-    auth_headers,
-    create_billing_plan,
-    create_subscription,
-    create_payment_method,
-):
-    plan = await create_billing_plan()
-    await create_subscription(
-        plan=plan,
-        auto_reload_enabled=True,
-        auto_reload_threshold_minor=1,
-        auto_reload_amount_minor=10_000,
-    )
-    await create_payment_method()
-
-    response = await test_client.put(
-        "/billing/auto-reload",
-        json={"enabled": False, "threshold_minor": None, "amount_minor": None},
-        headers=auth_headers,
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["auto_reload_enabled"] is False
-    assert body["auto_reload_threshold_minor"] is None
-    assert body["auto_reload_amount_minor"] is None
-
-
-@pytest.mark.parametrize(
-    "payload,reason",
-    [
-        ({"enabled": True, "threshold_minor": None, "amount_minor": None}, "missing-thresholds"),
-        ({"enabled": True, "threshold_minor": 50_000, "amount_minor": 5_000}, "amount-below-min"),
-    ],
-)
-async def test_set_auto_reload_rejects_invalid_combinations(
-    test_client,
-    auth_headers,
-    create_billing_plan,
-    create_subscription,
-    payload,
-    reason,
-):
-    plan = await create_billing_plan()
-    await create_subscription(plan=plan)
-    response = await test_client.put("/billing/auto-reload", json=payload, headers=auth_headers)
-    assert response.status_code == 400
-
-
-async def test_set_auto_reload_404_when_no_subscription(test_client, auth_headers, test_user, db_session):
-    await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
-    await db_session.commit()
-    response = await test_client.put(
-        "/billing/auto-reload",
-        json={"enabled": False, "threshold_minor": None, "amount_minor": None},
-        headers=auth_headers,
-    )
-    assert response.status_code == 404
 
 
 @pytest.mark.parametrize(

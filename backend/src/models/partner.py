@@ -34,5 +34,7 @@ class PartnerStatement(AbstractBase):
     payout_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     partner_workspace_id: Mapped[UUID] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )

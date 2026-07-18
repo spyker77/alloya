@@ -89,6 +89,28 @@ Earlier revisions of this file claimed B1/B2 proved the adaptive-window mechanis
 mid-call `session.update` is *accepted* (sent while idle), B2 only showed the knob works across *separate sessions*.
 Neither is the operation the controller performs.
 
+**Closed out 2026-07-18 — every remaining avenue measured, all dead.** The B3 verdict above was narrower than the
+conclusion drawn from it, so the three untested escapes were run:
+
+- **B4 — PRE-SILENCE RE-ARM (`make vad-rearm`): DEAD at every lead.** 500/300/200/100/50/0/−100 ms all wedge the
+  VAD for the rest of the session. The update does take effect for the turn in flight (715 ms @500 ms lead), then
+  no `speech_stopped` ever fires again. ★And the tier-2 control — re-arming **between** turns on an idle line —
+  **also wedges**. So it is not "a value change inside the endpoint window" that poisons the session, as B3
+  implied: it is **ANY mid-call `turn_detection` update, at any moment**. B1's "accepted" only ever meant the ack
+  came back, not that the VAD survived.
+- **B5 — WITHHOLD THE PAUSE (`--b56`): no such lever; the VAD is WALL-CLOCK.** Appending *nothing at all* after
+  speech still endpoints on schedule (fired ~900 ms after the last audio with an empty socket, 0/3 held open). A
+  proxy withholding the caller's silence cannot keep a turn open, because Yandex is not counting appended samples.
+- **B6 — BURST THE SILENCE UNPACED (`--b56`): same wall-clock wall.** Feeding window+300 ms of silence as fast as
+  the socket accepts it yields 772/762/805 ms against a ~900 ms control — ~100 ms of pipeline noise, not an early
+  commit.
+
+**Net: there is no adaptive turn-taking on Yandex by any mechanism we can reach — not the commit event, not the
+window (at any moment), and not the audio stream (it is wall-clock).** The static `CALL_VAD_SILENCE_MS` constant is
+the only knob that exists, and `make vad-sweep` is how to price it. This also means the 100% `think_pause` barge
+measured by the OpenAI caller harness cannot be fixed by endpointing at all — only by retuning that one constant,
+or downstream of the VAD.
+
 So Smart Turn stays offline. The detector work below still stands on its own (it validates the *model*); what is
 blocked is applying its verdict to a Yandex turn. This revives only if Yandex ships native semantic endpointing —
 at which point we'd use *their* endpointing, and the design below collapses to one enum value plus a mapping.

@@ -524,11 +524,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_language=LanguageEnum.RU,
-        default_enabled_builtin_tools=[
-            BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.SCHEDULE_CALLBACK,
-            BuiltinToolEnum.SEND_NOTIFICATION_EMAIL,
-        ],
+        default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,
         default_retry_delay_minutes=60,
@@ -545,11 +541,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good`
         default_amplua=YandexAmpluaEnum.GOOD,
         default_language=LanguageEnum.RU,
-        default_enabled_builtin_tools=[
-            BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.SCHEDULE_CALLBACK,
-            BuiltinToolEnum.SEND_NOTIFICATION_EMAIL,
-        ],
+        default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=2,  # don't over-pursue leads
         default_retry_delay_minutes=30,
@@ -566,10 +558,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_language=LanguageEnum.RU,
-        default_enabled_builtin_tools=[
-            BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.SCHEDULE_CALLBACK,
-        ],
+        default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,
         default_retry_delay_minutes=120,  # space out reminders (2 hours)
@@ -586,11 +575,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good` for upbeat pitch
         default_amplua=YandexAmpluaEnum.GOOD,
         default_language=LanguageEnum.RU,
-        default_enabled_builtin_tools=[
-            BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.SCHEDULE_CALLBACK,
-            BuiltinToolEnum.SEND_NOTIFICATION_EMAIL,
-        ],
+        default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,  # persistence matters
         default_retry_delay_minutes=60,
@@ -607,10 +592,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_language=LanguageEnum.RU,
-        default_enabled_builtin_tools=[
-            BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.SCHEDULE_CALLBACK,
-        ],
+        default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=2,  # moderate persistence
         default_retry_delay_minutes=45,
@@ -627,11 +609,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,  # calm, reassuring; friendly delivery
         default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_language=LanguageEnum.RU,
-        default_enabled_builtin_tools=[
-            BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.SCHEDULE_CALLBACK,
-            BuiltinToolEnum.SEND_NOTIFICATION_EMAIL,
-        ],
+        default_enabled_builtin_tools=[],
         default_auto_retry_enabled=False,  # inbound only — no retries
         default_max_retry_attempts=3,  # unused; kept for shape consistency
         default_retry_delay_minutes=60,
@@ -648,11 +626,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_language=LanguageEnum.RU,
-        default_enabled_builtin_tools=[
-            BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.SCHEDULE_CALLBACK,
-            BuiltinToolEnum.SEND_NOTIFICATION_EMAIL,
-        ],
+        default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=2,  # respect their decision
         default_retry_delay_minutes=120,  # space out win-back attempts
@@ -669,10 +643,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_language=LanguageEnum.RU,
-        default_enabled_builtin_tools=[
-            BuiltinToolEnum.TRANSFER,
-            BuiltinToolEnum.SEND_NOTIFICATION_EMAIL,
-        ],
+        default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,
         default_retry_delay_minutes=30,  # timely confirmation matters

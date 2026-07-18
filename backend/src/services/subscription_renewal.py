@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy import select
@@ -11,9 +11,8 @@ from src.enums.common import TaskSkipReasonEnum
 from src.enums.notification import NotificationEventEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.payments.base import WIRE_PROVIDERS
-from src.infrastructure.payments.factory import create_payment_provider
-from src.integrations.crypto import get_default_crypto
-from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentMethod, Subscription
+from src.models.billing import LegalEntityProfile, Payment, Subscription
+from src.services.billing import is_paid_through
 from src.services.invoice import InvoiceService
 from src.services.payment import PaymentService
 from src.services.workspace import get_workspace_owner
@@ -28,39 +27,6 @@ logger = logging.getLogger(__name__)
 RETRY_DELAYS_DAYS = [1, 3, 5, 7]
 
 WIRE_RENEWAL_GRACE_DAYS = 14  # matches T-API invoice dueDate
-
-
-def _build_dunning_payload(
-    plan: BillingPlan,
-    amount_minor: int,
-    retry_count: int,
-    next_retry_at: datetime | None,
-    error: str | None,
-) -> tuple[str, str]:
-    attempts_remaining = max(len(RETRY_DELAYS_DAYS) - retry_count, 0)
-    next_retry_str = next_retry_at.strftime("%d.%m.%Y") if next_retry_at else "—"
-    reason = f" ({error})" if error else ""
-    subject = "Платёж не прошёл — продление подписки"
-    body_text = (
-        f"Не удалось списать {format_amount(amount_minor, plan.currency)} "
-        f"за подписку «{plan.name}»{reason}.\n"
-        f"Следующая попытка — {next_retry_str}. "
-        f"Осталось попыток: {attempts_remaining}.\n\n"
-        "Пожалуйста, проверьте платёжный метод в настройках биллинга, "
-        "иначе подписка будет автоматически отменена."
-    )
-    return subject, body_text
-
-
-def _build_cancellation_payload(plan: BillingPlan, retry_count: int) -> tuple[str, str]:
-    subject = "Подписка отменена — платежи не прошли"
-    body_text = (
-        f"Подписка «{plan.name}» отменена после {retry_count} неудачных попыток "
-        "списания.\n\n"
-        "Чтобы возобновить обслуживание, оформите подписку заново "
-        "и обновите платёжный метод в настройках биллинга."
-    )
-    return subject, body_text
 
 
 def _billing_link() -> str:
@@ -205,7 +171,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
     subject = "Выставлен счёт на продление подписки"
     body_text = (
         f"Подписка «{plan_name}» продлевается на следующий период. "
-        f"Выставлен счёт № {invoice_number} на сумму {format_amount(charge_amount, plan_currency)}. "
+        f"Выставлен счёт № {invoice_number} на сумму {format_amount(base_price, plan_currency)}. "
         f"Оплатите его в течение {WIRE_RENEWAL_GRACE_DAYS} календарных дней с расчётного счёта "
         f"вашей организации — подписка активируется автоматически после поступления средств."
         f"{pdf_line}"
@@ -245,6 +211,9 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
             return {"status": "skipped", "reason": subscription.status.value}
 
         if subscription.cancel_at_period_end and subscription.status == SubscriptionStatusEnum.ACTIVE:
+            if subscription.current_period_end is not None and utcnow() < subscription.current_period_end:
+                logger.info(f"Subscription {sub_id} cancels at period end, not yet reached — holding")
+                return {"status": "skipped", "reason": "cancel_pending_period_end"}
             workspace_id = subscription.workspace_id
             subscription.status = SubscriptionStatusEnum.CANCELLED
             await db.commit()
@@ -262,7 +231,6 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
 
         owner = await get_workspace_owner(db, subscription.workspace_id)
         owner_id = owner.id if owner else None
-        owner_email = owner.email if owner else ""
 
         # Idempotency guard against concurrent renewal tasks.
         existing_payment = await db.execute(
@@ -283,46 +251,17 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
         if is_wire:
             pass
         else:
-            provider_enum = subscription.payment_provider
             plan_name = plan.name
-            plan_currency = plan.currency
 
             if charge_amount > 0:
-                # Lock the payment method against concurrent deletion before charge_token().
-                pm_result = await db.execute(
-                    select(PaymentMethod)
-                    .where(
-                        PaymentMethod.workspace_id == subscription.workspace_id,
-                        PaymentMethod.payment_provider == subscription.payment_provider,
-                        PaymentMethod.is_default,
-                    )
-                    .with_for_update()
-                )
-                payment_method = pm_result.scalar_one_or_none()
-                if not payment_method:
-                    subscription.status = SubscriptionStatusEnum.PAST_DUE
-                    await db.commit()
-                    logger.warning(f"No payment method for subscription {sub_id}, marking past_due")
-                    no_payment_method = True
-                else:
-                    payment = Payment(
-                        workspace_id=subscription.workspace_id,
-                        subscription_id=subscription.id,
-                        amount=charge_amount,
-                        currency=plan.currency,
-                        status=PaymentStatusEnum.PENDING,
-                        payment_provider=subscription.payment_provider,
-                        description=f"Renewal: {plan.name}",
-                    )
-                    db.add(payment)
-                    await db.flush()
-                    payment_id = payment.id
-                    # Plaintext token lives only on the stack, through the charge_token() call.
-                    provider_token = get_default_crypto().decrypt_string(
-                        payment_method.provider_token_encrypted,
-                        payment_method.encryption_key_version,
-                    )
-                    await db.commit()  # reserve done — locks released, PENDING payment is the mutex
+                if is_paid_through(subscription):
+                    logger.info(f"Card renewal for subscription {sub_id} awaits the provider charge")
+                    return {"status": "skipped", "reason": "awaiting_provider_charge"}
+
+                subscription.status = SubscriptionStatusEnum.PAST_DUE
+                await db.commit()
+                logger.warning(f"Card renewal for subscription {sub_id} lapsed past grace, marking past_due")
+                no_payment_method = True
             else:
                 # Fully covered by credit — no bank IO, so finish the renewal in this txn.
                 subscription.status = SubscriptionStatusEnum.ACTIVE
@@ -355,110 +294,11 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
         return await process_wire_renewal(sub_id)
 
     if no_payment_method:
-        subject = "Не найден платёжный метод — подписка приостановлена"
+        subject = "Подписка не продлена — требуется оплата"
         body_text = (
-            f"Для подписки «{plan_name}» не найден сохранённый платёжный метод.\n\n"
-            "Добавьте карту в настройках биллинга, чтобы восстановить обслуживание — "
-            "иначе подписка будет автоматически отменена."
+            f"Автоматическое продление подписки «{plan_name}» не прошло. "
+            "Пока оплата не поступит, звонки идут с баланса, а аренда номеров недоступна. "
+            "Пополните баланс в личном кабинете, чтобы не прерывать обслуживание."
         )
         await _notify_billing_event(owner_id, NotificationEventEnum.BILLING_PAST_DUE, subject, body_text)
         return {"status": "past_due", "reason": "no_payment_method"}
-
-    provider = create_payment_provider(provider_enum)
-    charge_result = await provider.charge_token(
-        token=provider_token,
-        amount=charge_amount,
-        currency=plan_currency.value,
-        order_id=str(payment_id),
-        description=f"Alloya — {plan_name} renewal",
-        customer_email=owner_email,
-    )
-
-    async with db_context() as db:
-        subscription = (
-            await db.execute(
-                select(Subscription)
-                .options(selectinload(Subscription.plan))
-                .where(Subscription.id == sub_id)
-                .with_for_update()
-            )
-        ).scalar_one()
-        plan = subscription.plan
-        payment = (await db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())).scalar_one()
-
-        if charge_result.success:
-            payment.status = PaymentStatusEnum.SUCCEEDED
-            payment.provider_transaction_id = charge_result.provider_transaction_id
-            payment.paid_at = utcnow()
-
-            subscription.status = SubscriptionStatusEnum.ACTIVE
-            subscription.retry_count = 0
-            subscription.next_retry_at = None
-            new_period_start = subscription.current_period_end
-            new_period_end = next_billing_date(
-                subscription.billing_anchor_day,
-                subscription.current_period_end,
-                subscription.billing_interval,
-            )
-            subscription.current_period_start = new_period_start
-            subscription.current_period_end = new_period_end
-            subscription.period_debit_minor = 0
-
-            invoice = await InvoiceService(db).create_renewal_invoice(
-                subscription=subscription,
-                plan=plan,
-                period_start=new_period_start,
-                period_end=new_period_end,
-                payment_id=payment_id,
-                credit_balance=credit_applied,
-            )
-            if credit_applied > 0:
-                subscription.credit_balance -= credit_applied
-            invoice_number = invoice.number
-            await db.commit()
-            logger.info(f"Subscription {sub_id} renewed successfully, invoice {invoice_number}")
-            return {"status": "renewed", "payment_id": str(payment_id), "invoice_number": invoice_number}
-
-        # Charge failed — mark FAILED, push the subscription to PAST_DUE, retry or auto-cancel.
-        payment.status = PaymentStatusEnum.FAILED
-        payment.provider_data = {**(payment.provider_data or {}), "error": charge_result.error}
-        subscription.status = SubscriptionStatusEnum.PAST_DUE
-        subscription.retry_count += 1
-
-        auto_cancelled = False
-        if subscription.retry_count <= len(RETRY_DELAYS_DAYS):
-            subscription.next_retry_at = utcnow() + timedelta(days=RETRY_DELAYS_DAYS[subscription.retry_count - 1])
-            logger.warning(
-                f"Subscription {sub_id} renewal failed (attempt {subscription.retry_count}/"
-                f"{len(RETRY_DELAYS_DAYS)}), next retry at {subscription.next_retry_at}: {charge_result.error}"
-            )
-        else:
-            subscription.status = SubscriptionStatusEnum.CANCELLED
-            subscription.cancelled_at = utcnow()
-            subscription.next_retry_at = None
-            auto_cancelled = True
-            logger.warning(
-                f"Subscription {sub_id} auto-cancelled after {subscription.retry_count} failed renewal attempts"
-            )
-
-        # Snapshot before commit — don't touch ORM after the session commits.
-        retry_count_snapshot = subscription.retry_count
-        next_retry_snapshot = subscription.next_retry_at
-        workspace_id_snapshot = subscription.workspace_id
-        await db.commit()
-
-    if auto_cancelled:
-        await release_workspace_phones_task.kiq(str(workspace_id_snapshot))
-        subject, body_text = _build_cancellation_payload(plan=plan, retry_count=retry_count_snapshot)
-        await _notify_billing_event(owner_id, NotificationEventEnum.BILLING_CANCELLED, subject, body_text)
-    else:
-        subject, body_text = _build_dunning_payload(
-            plan=plan,
-            amount_minor=charge_amount,
-            retry_count=retry_count_snapshot,
-            next_retry_at=next_retry_snapshot,
-            error=charge_result.error,
-        )
-        await _notify_billing_event(owner_id, NotificationEventEnum.BILLING_PAST_DUE, subject, body_text)
-
-    return {"status": "failed", "error": charge_result.error, "retry_count": retry_count_snapshot}

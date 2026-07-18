@@ -246,7 +246,7 @@
 			type="submit"
 			variant="default"
 			size={compact ? 'default' : 'lg'}
-			class={cn('shrink-0 rounded-xl', !compact && 'px-8')}
+			class={cn('shrink-0', !compact && 'px-8')}
 			disabled={!isPhoneValid}
 		>
 			{m.website_testcall_submit()}

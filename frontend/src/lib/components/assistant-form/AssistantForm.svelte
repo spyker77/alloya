@@ -732,7 +732,7 @@
 					{/if}
 				</div>
 				{#if toolsJsonError}
-					<p id="toolsJson-error" class="text-destructive text-xs">{toolsJsonError}</p>
+					<p id="toolsJson-error" class="text-error-700 text-xs">{toolsJsonError}</p>
 				{:else}
 					<p class="text-muted-foreground text-xs">{m.assistants_form_customtoolshelp()}</p>
 				{/if}

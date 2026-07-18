@@ -108,6 +108,7 @@ class CallSessionManager:
         # Disable VAD while the assistant speaks first (consent and/or greeting).
         turn_detection = None if initial_message else build_vad_config()
         await self.push_session_update(ws, turn_detection, self.handler.system_message)
+        await self.handler._cp_inject_call_facts(ws)  # facts the model needs but must not ask the caller for
         if initial_message:
             await self._send_initial_message(ws, initial_message)
 

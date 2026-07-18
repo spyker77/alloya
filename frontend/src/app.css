@@ -26,7 +26,7 @@
      brand consistency over the older "lift L for dark" convention.
    - Base: Cleaner near-whites (hue 325 at C=0.003–0.005) — whisper-thin
      cohesion; the bright fuchsia is what carries the brand.
-   - Success: Aloe-green (h142/150) — plant DNA preserved as positive state.
+   - Success: Aloe-green (h145) — plant DNA preserved as positive state.
 
    Typography:
    - Body/UI: Onest — Russian-designed, excellent Cyrillic quality (type.today)
@@ -34,26 +34,50 @@
    - Mono: JetBrains Mono — Code blocks and technical content
 
    2026 Design Principles:
-   - 152-ФЗ compliant, WCAG 2.2 AA accessible
+   - 152-ФЗ compliant; WCAG 2.2 AA accessible except the one documented,
+     deliberate deviation: white-on-primary at 3.70:1
    - Vivid brand precisely placed against clean near-neutral canvas
-   - Tonal scale (--color-primary-50..900) for surfaces and AAA-safe brand text
+   - Tonal scale (--color-primary-50..900) for surfaces; -700 is the brand
+     text variant for body copy (the bright brand itself is 3.70:1 — see below)
    - Pure-black soft shadows at low alpha (was brand-tinted, read muddy)
 
    ═══════════════════════════════════════════════════════════════════════════
-   CONTRAST RATIOS (Light Mode) — All EAA Compliant
+   CONTRAST RATIOS (Light Mode) — measured, card #FFFFFF
    ═══════════════════════════════════════════════════════════════════════════
 
-   ┌─────────────────────────────┬──────────┬─────────┬──────────────────────┐
-   │ Element                     │ Ratio    │ Status  │ WCAG Level           │
-   ├─────────────────────────────┼──────────┼─────────┼──────────────────────┤
-   │ foreground on background    │ 18.5:1   │ ✅ Pass │ AAA (7:1 required)   │
-   │ muted-foreground on bg      │ 7.0:1    │ ✅ Pass │ AAA (7:1 required)   │
-   │ white text on primary bg    │ 4.6:1    │ ✅ Pass │ AA  (4.5:1 required) │
-   │ primary text on white       │ 4.6:1    │ ✅ Pass │ AA  (4.5:1 required) │
-   │ primary-hover on white      │ 6.7:1    │ ✅ Pass │ AA+ (4.5:1 required) │
-   │ primary-700 on white        │ 10.0:1   │ ✅ Pass │ AAA (7:1 required)   │
-   │ accent (indigo) on white    │ 8.1:1    │ ✅ Pass │ AAA (7:1 required)   │
-   └─────────────────────────────┴──────────┴─────────┴──────────────────────┘
+   Only rows marked "measured" come from a real rendered-pixel readback. Rows
+   marked "unverified" were asserted by an earlier revision of this file and
+   have never been checked — do not cite them, measure before you trust them.
+   The earlier table was wrong (it claimed 4.6:1 for white-on-primary), which
+   is how the contrast drift went unnoticed. Never write a number you can't
+   source; contrast is symmetric, so "X on white" == "white on X".
+
+   ┌─────────────────────────────┬──────────┬──────────────┬──────────────────┐
+   │ Element                     │ Ratio    │ Source       │ Verdict          │
+   ├─────────────────────────────┼──────────┼──────────────┼──────────────────┤
+   │ white text on primary bg    │ 3.70:1   │ measured     │ below AA, ACCEPT │
+   │ primary text on white       │ 3.70:1   │ measured     │ below AA, ACCEPT │
+   │ warning as text             │ 2.27:1   │ measured     │ ❌ never as text │
+   │ warning-700 as text         │ 7.21:1   │ measured     │ ✅ AAA (7:1)     │
+   │ success as text             │ 2.71:1   │ measured     │ ❌ never as text │
+   │ error as text               │ 4.79:1   │ measured     │ ✅ AA  (4.5:1)   │
+   │ foreground on background    │ ?        │ unverified   │ unknown          │
+   │ muted-foreground on bg      │ ?        │ unverified   │ unknown          │
+   │ primary-hover on white      │ ?        │ unverified   │ unknown          │
+   │ primary-700 on white        │ ?        │ unverified   │ unknown          │
+   │ accent (indigo) on white    │ ?        │ unverified   │ unknown          │
+   └─────────────────────────────┴──────────┴──────────────┴──────────────────┘
+
+   ⚠️  WHITE-ON-PRIMARY IS 3.70:1 AND THAT IS DELIBERATE.
+       The founder decided to keep the brand fuchsia oklch(65% 0.26 325) and
+       accept the AA shortfall as a documented deviation. It is a brand
+       decision, not an oversight — do NOT "fix" --color-primary.
+
+   ⚠️  BODY TEXT ON LIGHT SURFACES USES THE -700 TOKENS.
+       The bright semantic tokens (--color-warning, --color-success, …) are
+       BACKGROUNDS. As text on a light card they measure 2.27:1 and 2.71:1 —
+       far below AA. Use text-warning-700 / text-success-700 / text-error-700
+       / text-primary-700 for anything a user has to read.
 
    ═══════════════════════════════════════════════════════════════════════════
    COLOR USAGE GUIDE — Use semantic classes, never raw Tailwind colors
@@ -119,7 +143,8 @@
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Brand — bright bold hot fuchsia (Stripe-pink territory)
-	   primary L=65 / C=0.26 / h=325 — rgb(216,60,227), 4.63:1 on white (AA)
+	   primary L=65 / C=0.26 / h=325 — #D83CE3, measured 3.70:1 vs white in BOTH
+	   themes. Below AA and deliberately so — accepted brand deviation, don't fix.
 	   Brief was "bright and bold" — the L=58 jewel-tone read as deep/heavy.
 	   This lifts L by 7 points (perceptually +30 brightness) into hot-magenta,
 	   keeps chroma at gamut edge, and shifts hue 7° pinker (h318→325) for the
@@ -137,7 +162,7 @@
 	--color-primary-400: oklch(72% 0.22 325);
 	--color-primary-500: oklch(65% 0.26 325); /* alias of --color-primary */
 	--color-primary-600: oklch(58% 0.27 325); /* alias of --color-primary-hover */
-	--color-primary-700: oklch(46% 0.22 325); /* AAA on white (10:1) */
+	--color-primary-700: oklch(46% 0.22 325); /* use for brand body text on light surfaces (ratio unverified) */
 	--color-primary-800: oklch(38% 0.18 325);
 	--color-primary-900: oklch(28% 0.13 325);
 
@@ -158,7 +183,9 @@
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Semantic Colors. Default value is the BG; -foreground is the text on top
 	   of that BG; -muted is alpha-tinted bg for subtle status panels; -700 is
-	   the AA-safe text variant when the semantic is used as text on canvas.
+	   the text variant, and the ONLY one to use for body text on a light
+	   surface — the bright tokens measure 2.27:1 (warning) / 2.71:1 (success)
+	   as text on a white card.
 
 	   Convention: red & blue use white text (recognisable danger/info pattern);
 	   green & yellow use dark text (their luminance is high enough that white
@@ -166,31 +193,32 @@
 	   Success keeps aloe-green hue (h145) — the plant-DNA brand thread.
 	   ───────────────────────────────────────────────────────────────────────── */
 	--color-success: oklch(68% 0.17 145); /* bright green */
-	--color-success-foreground: oklch(15% 0.04 145); /* dark on green: 7.3:1 */
+	--color-success-foreground: oklch(15% 0.04 145); /* dark on green (ratio unverified) */
 	--color-success-muted: oklch(68% 0.17 145 / 0.18);
-	--color-success-700: oklch(46% 0.18 145); /* AAA on white for body text */
+	--color-success-700: oklch(46% 0.18 145); /* body text on light surfaces (ratio unverified) */
 
 	/* Warning amber — yellow can't pass AA with white text at any L; -foreground
 	   stays dark. */
 	--color-warning: oklch(75% 0.18 80);
-	--color-warning-foreground: oklch(20% 0.04 78); /* dark on yellow: 8.0:1 */
+	--color-warning-foreground: oklch(20% 0.04 78); /* dark on yellow (ratio unverified) */
 	--color-warning-muted: oklch(75% 0.18 80 / 0.18);
-	--color-warning-700: oklch(46% 0.13 75); /* AAA on white for body text */
+	--color-warning-700: oklch(46% 0.13 75); /* 7.21:1 as text on white card — AAA */
 
-	/* text-error (L=58) on white passes AA (5:1) — used for vivid red text on
-	   canvas (e.g. "Процент ошибок 28%"). On bg-error-muted (alpha 0.18 over
-	   white ≈ pale pink) contrast drops to ~4.2:1 → fails AA body, so the
-	   muted-pill badge/alert variant uses text-error-700 (darker, AAA on
-	   muted bg). Same tonal pattern as success/warning/info. */
+	/* text-error (L=58) measures 4.79:1 on a white card — clears AA body by
+	   0.29, so it is the one bright semantic usable as text on light canvas
+	   (e.g. "Процент ошибок 28%"). On bg-error-muted (alpha 0.18 over white ≈
+	   pale pink) it drops below that — ratio unverified — so the muted-pill
+	   badge/alert variant uses text-error-700. Note the dark theme is the
+	   weaker side here: error as text measures 4.06:1 there, below AA body. */
 	--color-error: oklch(58% 0.22 25);
-	--color-error-foreground: oklch(100% 0 0); /* white on red: 4.8:1 */
+	--color-error-foreground: oklch(100% 0 0); /* white on red: 4.79:1 (same pair, symmetric) */
 	--color-error-muted: oklch(58% 0.22 25 / 0.18);
-	--color-error-700: oklch(46% 0.22 25); /* AAA on bg-error-muted for badge text */
+	--color-error-700: oklch(46% 0.22 25); /* badge text on bg-error-muted (ratio unverified) */
 
 	--color-info: oklch(58% 0.18 240); /* deep blue */
-	--color-info-foreground: oklch(100% 0 0); /* white on blue: 4.0:1 (AA-large) */
+	--color-info-foreground: oklch(100% 0 0); /* white on blue (ratio unverified) */
 	--color-info-muted: oklch(58% 0.18 240 / 0.18);
-	--color-info-700: oklch(46% 0.2 240); /* AAA on white for body text */
+	--color-info-700: oklch(46% 0.2 240); /* body text on light surfaces (ratio unverified) */
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Muted/Disabled States — clean neutral with whisper-thin brand tint
@@ -263,17 +291,29 @@
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   CONTRAST RATIOS (Dark Mode) — EAA Compliant
+   CONTRAST RATIOS (Dark Mode) — measured, card #0F0C0F
    ═══════════════════════════════════════════════════════════════════════════
 
-   ┌─────────────────────────────┬──────────┬─────────┬──────────────────────┐
-   │ Element                     │ Ratio    │ Status  │ WCAG Level           │
-   ├─────────────────────────────┼──────────┼─────────┼──────────────────────┤
-   │ foreground on background    │ 19.2:1   │ ✅ Pass │ AAA (7:1 required)   │
-   │ muted-foreground on bg      │ 8.5:1    │ ✅ Pass │ AAA (7:1 required)   │
-   │ primary on dark bg          │ 8.1:1    │ ✅ Pass │ AAA (7:1 required)   │
-   │ sidebar-foreground          │ 8.9:1    │ ✅ Pass │ AAA (7:1 required)   │
-   └─────────────────────────────┴──────────┴─────────┴──────────────────────┘
+   Same rule as the light table: "measured" = real rendered-pixel readback,
+   "unverified" = an older assertion nobody has ever checked.
+
+   ┌─────────────────────────────┬──────────┬──────────────┬──────────────────┐
+   │ Element                     │ Ratio    │ Source       │ Verdict          │
+   ├─────────────────────────────┼──────────┼──────────────┼──────────────────┤
+   │ white text on primary bg    │ 3.70:1   │ measured     │ below AA, ACCEPT │
+   │ warning as text             │ 8.57:1   │ measured     │ ✅ AAA (7:1)     │
+   │ warning-700 as text         │ 11:1     │ measured     │ ✅ AAA (7:1)     │
+   │ error as text               │ 4.06:1   │ measured     │ ❌ below AA body │
+   │ foreground on background    │ ?        │ unverified   │ unknown          │
+   │ muted-foreground on bg      │ ?        │ unverified   │ unknown          │
+   │ primary on dark bg          │ ?        │ unverified   │ unknown          │
+   │ sidebar-foreground          │ ?        │ unverified   │ unknown          │
+   └─────────────────────────────┴──────────┴──────────────┴──────────────────┘
+
+   White-on-primary is 3.70:1 in BOTH themes — the accepted brand deviation
+   documented in the light-mode block above. On dark the bright semantics are
+   the readable ones and the -700 tokens invert to light tints; on dark,
+   --color-error as text (4.06:1) is the one that falls short of AA body.
 
    ═══════════════════════════════════════════════════════════════════════════ */
 
@@ -306,7 +346,7 @@
 	--color-primary-400: oklch(63% 0.24 325);
 	--color-primary-500: oklch(65% 0.26 325); /* alias of --color-primary */
 	--color-primary-600: oklch(58% 0.27 325); /* alias of --color-primary-hover */
-	--color-primary-700: oklch(86% 0.13 325); /* lighter text on dark bg, AAA */
+	--color-primary-700: oklch(86% 0.13 325); /* lighter brand text on dark bg (ratio unverified) */
 	--color-primary-800: oklch(91% 0.08 325);
 	--color-primary-900: oklch(95% 0.04 325);
 
@@ -329,17 +369,17 @@
 	--color-success: oklch(68% 0.17 145);
 	--color-success-foreground: oklch(15% 0.04 145);
 	--color-success-muted: oklch(68% 0.17 145 / 0.18);
-	--color-success-700: oklch(85% 0.16 145); /* light on dark bg, AAA */
+	--color-success-700: oklch(85% 0.16 145); /* light on dark bg (ratio unverified) */
 
 	--color-warning: oklch(75% 0.18 80);
 	--color-warning-foreground: oklch(20% 0.04 78);
 	--color-warning-muted: oklch(75% 0.18 80 / 0.18);
-	--color-warning-700: oklch(82% 0.15 80);
+	--color-warning-700: oklch(82% 0.15 80); /* 11:1 as text on dark card — AAA */
 
 	--color-error: oklch(58% 0.22 25);
 	--color-error-foreground: oklch(100% 0 0);
 	--color-error-muted: oklch(58% 0.22 25 / 0.18);
-	--color-error-700: oklch(80% 0.15 25); /* lighter for text on dark bg */
+	--color-error-700: oklch(80% 0.15 25); /* use for error text on dark bg — plain --color-error is only 4.06:1 here */
 
 	--color-info: oklch(58% 0.18 240);
 	--color-info-foreground: oklch(100% 0 0);
@@ -448,7 +488,7 @@
 	--color-primary-foreground: var(--color-primary-foreground);
 	--color-primary-hover: var(--color-primary-hover);
 
-	/* Primary tonal scale (text-primary-700 for AA-safe brand text on white) */
+	/* Primary tonal scale (text-primary-700 for brand body text on light surfaces) */
 	--color-primary-50: var(--color-primary-50);
 	--color-primary-100: var(--color-primary-100);
 	--color-primary-200: var(--color-primary-200);
@@ -511,7 +551,7 @@
 	/* Dashboard floating card background */
 	--color-dashboard-bg: var(--color-dashboard-bg);
 
-	/* Semantic colors for Tailwind utilities — -700 variants for AA-safe text */
+	/* Semantic colors for Tailwind utilities — -700 variants are the text ones */
 	--color-success: var(--color-success);
 	--color-success-foreground: var(--color-success-foreground);
 	--color-success-muted: var(--color-success-muted);
@@ -1241,7 +1281,7 @@ input[type='range'] {
 
 [data-sonner-toaster][data-sonner-theme='light'],
 [data-sonner-toaster][data-sonner-theme='dark'] {
-	/* border = bright semantic, text = -700 (AA-safe over muted bg) */
+	/* border = bright semantic, text = -700 (the readable variant over muted bg) */
 	--success-bg: var(--color-success-muted);
 	--success-border: var(--color-success);
 	--success-text: var(--color-success-700);

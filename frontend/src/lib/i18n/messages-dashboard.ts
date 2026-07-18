@@ -226,20 +226,11 @@ export const audioplayer_playerlabel = (): string => 'Аудиоплеер';
 export const audioplayer_retry = (): string => 'Повторить';
 export const audioplayer_skipback = (): string => 'Назад на 10 секунд';
 export const audioplayer_skipforward = (): string => 'Вперёд на 10 секунд';
-export const billing_auto_reload_amount = (): string => 'Пополнять на';
-export const billing_auto_reload_description = (): string =>
-	'Автоматически пополнять баланс, когда он опускается ниже порога.';
-export const billing_auto_reload_invalid = (): string => 'Укажите порог и сумму пополнения целыми числами больше нуля.';
-export const billing_auto_reload_amount_min = (p: { min: number }): string =>
-	`Сумма пополнения должна быть не меньше ${p.min} ₽.`;
-export const billing_auto_reload_requires_card = (): string => 'Чтобы включить автопополнение, привяжите карту.';
-export const billing_auto_reload_save = (): string => 'Сохранить';
-export const billing_auto_reload_threshold = (): string => 'Пополнять когда меньше';
-export const billing_auto_reload_title = (): string => 'Автопополнение';
 export const billing_balance_burn_label = (): string => 'Списание за активные номера';
 export const billing_balance_burn_value = (p: { amount: string | number }): string => `${p.amount}/мес`;
 export const billing_balance_description = (): string =>
-	'Предоплаченный баланс. Списывается за минуты сверх включённых и аренду номеров.';
+	'Списывается за минуты сверх включённых и аренду номеров, оплата проходит на стороне CloudPayments.';
+export const billing_balance_empty_with_burn = (): string => 'Баланс пуст — пополните, иначе номера приостановятся.';
 export const billing_balance_runway_days = (p: { days: number }): string =>
 	plural(p.days, {
 		one: `Хватит примерно на ${p.days} день при текущем расходе`,
@@ -253,8 +244,25 @@ export const billing_banner_balance_low_body = (): string => 'Пополните
 export const billing_banner_balance_low_heading = (): string => 'Баланс заканчивается';
 export const billing_banner_bundle_exhausted_body = (): string => 'Пополните баланс, чтобы продолжить звонки.';
 export const billing_banner_bundle_exhausted_heading = (): string => 'Включённые минуты закончились';
+export const billing_blocked_bundle_exhausted = (): string => 'Пакет минут исчерпан — пополните баланс';
+export const billing_blocked_cancelled = (): string => 'Подписка отменена';
+export const billing_blocked_no_plan = (): string => 'Тариф недоступен — обратитесь в поддержку';
+export const billing_blocked_no_subscription = (): string => 'Нет активной подписки';
+export const billing_blocked_spend_cap = (): string => 'Достигнут лимит расходов за период';
+export const billing_blocked_trial_exhausted = (): string => 'Пробные минуты закончились';
+export const billing_blocked_trial_unavailable = (): string => 'Пробный период недоступен';
+export const billing_blocked_unpaid = (): string => 'Подписка не продлена — звонки остановлены';
+export const billing_banner_blocked_body = (): string => 'Звонки недоступны. Обратитесь в поддержку, если это ошибка.';
+export const billing_banner_cancelled_body = (): string =>
+	'Звонки и аренда номеров недоступны. Оформите тариф, чтобы продолжить.';
+export const billing_banner_cancelled_heading = (): string => 'Подписка отменена';
 export const billing_banner_cta_adjust_cap = (): string => 'Изменить лимит';
 export const billing_banner_cta_topup = (): string => 'Пополнить';
+export const billing_banner_past_due_body = (): string =>
+	'Звонки и аренда номеров остановлены, пока не поступит оплата за новый период.';
+export const billing_banner_past_due_body_balance = (): string =>
+	'Пока подписка не оплачена, звонки идут с баланса, а аренда номеров недоступна.';
+export const billing_banner_past_due_heading = (): string => 'Подписка не продлена';
 export const billing_banner_spend_cap_body = (): string =>
 	'Звонки приостановлены до начала следующего периода или увеличения лимита.';
 export const billing_banner_spend_cap_heading = (): string => 'Достигнут лимит расходов';
@@ -541,7 +549,6 @@ export const dashboard_error_count = (p: { count: number }): string =>
 		many: `${p.count} ошибок`,
 		other: `${p.count} ошибок`
 	});
-export const dashboard_errorrate = (): string => 'Проблемы';
 export const dashboard_failedcalls = (p: { count: number }): string =>
 	plural(p.count, {
 		one: `${p.count} неуспешный звонок`,
@@ -616,6 +623,20 @@ export const dashboard_suspendedphones_description = (): string =>
 	'Звонки на эти номера не принимаются. Пополните баланс — номера автоматически вернутся в работу.';
 export const dashboard_suspendedphones_view = (): string => 'К номерам';
 export const dashboard_suspendedphones_topup = (): string => 'Пополнить';
+export const dashboard_runway_title_minutes = (): string => 'Минуты';
+export const dashboard_runway_title_trial = (): string => 'Пробные минуты';
+export const dashboard_runway_title_balance = (): string => 'Баланс';
+export const dashboard_runway_minutes_value = (p: { minutes: string }): string => `${p.minutes} мин`;
+export const dashboard_runway_ok = (): string => 'Можно звонить';
+export const dashboard_runway_low = (): string => 'Минуты заканчиваются';
+export const dashboard_runway_on_balance = (): string => 'Пакет израсходован, звонки идут с баланса';
+export const dashboard_runway_balance_low = (): string => 'Баланс заканчивается — звонки скоро остановятся';
+export const dashboard_runway_rental_at_risk = (): string => 'Баланса не хватит на аренду номеров';
+export const dashboard_runway_blocked = (): string => 'Звонки остановлены — пополните баланс';
+export const dashboard_runway_past_due_balance = (): string => 'Подписка не продлена — звонки идут с баланса';
+export const dashboard_runway_bar_a11y = (p: { remaining: string; included: string }): string =>
+	`Осталось ${p.remaining} из ${p.included} минут`;
+export const dashboard_runway_topup_cta = (): string => 'Пополнить баланс';
 export const dashboard_title = (): string => 'Сводка';
 export const dashboard_basetitle = (): string => 'Личный кабинет';
 export const dashboard_totalassistants = (): string => 'Ассистенты';
@@ -787,12 +808,10 @@ export const playground_micnotfound = (): string => 'Микрофон не на�
 export const playground_micretry = (): string => 'Попробовать снова';
 export const playground_newsession = (): string => 'Начать заново';
 export const playground_reconnect = (): string => 'Продолжить';
-export const playground_sessiondisconnected = (): string => 'Разговор прерван';
 export const playground_sessionended = (): string => 'Разговор завершён';
 export const playground_startwebcall = (): string => 'Начните разговор с ассистентом';
 export const playground_webcall = (): string => 'Браузер';
 export const settings_account = (): string => 'Профиль';
-export const settings_addpaymentmethod = (): string => 'Добавить карту';
 export const settings_addphonenumber = (): string => 'Добавить номер';
 export const settings_apikeycreated = (): string => 'API-ключ успешно создан';
 export const settings_apikeycreateddesc = (): string => 'Скопируйте API-ключ сейчас. Вы больше не сможете его увидеть!';
@@ -809,8 +828,6 @@ export const settings_apikeys = (): string => 'API-ключи';
 export const settings_apikeysdesc = (): string =>
 	'Управление API-ключами для программного доступа к рабочему пространству.';
 export const settings_apikeystitle = (): string => 'API-ключи';
-export const settings_avgcost = (): string => 'Средняя стоимость';
-export const settings_avgduration = (): string => 'Средняя длительность';
 export const settings_billing = (): string => 'Оплата';
 export const settings_cancel_confirm_action = (): string => 'Подтвердить отмену';
 export const settings_cancel_option_period_end_desc = (p: { date: string | number }): string =>
@@ -820,7 +837,6 @@ export const settings_cancel_option_period_end_desc_nodate = (): string =>
 export const settings_cancelatperiodend = (): string => 'Отмена в конце расчётного периода';
 export const settings_cancelsubscription = (): string => 'Отменить подписку';
 export const settings_cancelsubscription_success = (): string => 'Подписка отменена';
-export const settings_cardexpiry = (): string => 'Действует до';
 export const settings_changeplan = (): string => 'Сменить тариф';
 export const settings_changeplan_confirm_description = (): string => 'Проверьте новый тариф перед подтверждением.';
 export const settings_changeplan_confirm_title = (): string => 'Подтвердить смену тарифа';
@@ -838,7 +854,6 @@ export const settings_changeplan_no_redirect = (): string => 'Не удалос�
 export const settings_changeplan_select = (): string => 'Перейти';
 export const settings_changeplan_success = (): string => 'Тариф изменён';
 export const settings_changeplan_title = (): string => 'Сменить тариф';
-export const settings_completedcalls = (): string => 'Завершённые звонки';
 export const settings_compliance = (): string => 'Соответствие';
 export const settings_compliance_actions = (): string => 'Действия по запросу субъекта данных';
 export const settings_compliance_actionsdesc = (): string =>
@@ -883,7 +898,6 @@ export const settings_compliance_title = (): string => 'Соответствие
 export const settings_confirmcancelsubscription = (): string => 'Вы уверены, что хотите отменить подписку?';
 export const settings_confirmdeleteapikey = (): string =>
 	'Вы уверены, что хотите удалить этот API-ключ? Это действие нельзя отменить.';
-export const settings_confirmdeletepaymentmethod = (): string => 'Вы уверены, что хотите удалить этот способ оплаты?';
 export const settings_confirmnewpassword = (): string => 'Подтвердите новый пароль';
 export const settings_confirmremovemember = (p: { email: string | number }): string =>
 	`Вы уверены, что хотите удалить ${p.email} из этого рабочего пространства?`;
@@ -911,13 +925,11 @@ export const settings_deleteaccountdescription = (): string =>
 export const settings_deleteaccountwarning = (): string =>
 	'Это действие необратимо. Введите вашу электронную почту для подтверждения.';
 export const settings_deleteapikey_title = (): string => 'Удалить API-ключ';
-export const settings_deletemethod = (): string => 'Удалить';
 export const settings_deletephonenumber = (): string => 'Удалить номер телефона';
 export const settings_deletephonenumberconfirm = (): string =>
 	'Вы уверены, что хотите удалить этот номер телефона? Это действие нельзя отменить.';
 export const settings_editphonenumber = (): string => 'Редактировать номер телефона';
 export const settings_emailupdated = (): string => 'Электронная почта успешно обновлена';
-export const settings_errorcalls = (): string => 'Звонки с ошибками';
 export const settings_friendlyname = (): string => 'Название';
 export const settings_friendlynameplaceholder = (): string => 'напр., Основной номер поддержки';
 export const settings_inboundassistant = (): string => 'Входящий ассистент';
@@ -1024,9 +1036,6 @@ export const settings_legal_tax_id_label_unp = (): string => 'УНП';
 export const settings_legal_tax_id_label_bin = (): string => 'БИН';
 export const settings_legal_tax_id_label_iin = (): string => 'ИИН';
 export const settings_legal_profile_load_failed = (): string => 'Не удалось загрузить реквизиты. Попробуйте ещё раз.';
-export const settings_make_default = (): string => 'Сделать основным';
-export const settings_make_default_failed = (): string => 'Не удалось изменить способ оплаты по умолчанию';
-export const settings_make_default_success = (): string => 'Способ оплаты по умолчанию изменён';
 export const settings_memberemail = (): string => 'Электронная почта';
 export const settings_memberjoined = (): string => 'Присоединился';
 export const settings_memberremoved = (): string => 'Участник удалён из рабочего пространства';
@@ -1043,7 +1052,6 @@ export const settings_noexpiry = (): string => 'Без срока действи
 export const settings_noinvites = (): string => 'Нет активных приглашений';
 export const settings_noinvitesdesc = (): string => 'Создайте ссылку-приглашение для добавления участников команды.';
 export const settings_nomembers = (): string => 'Участников команды пока нет';
-export const settings_nopaymentmethod = (): string => 'Способ оплаты не указан';
 export const settings_nopayments = (): string => 'Платежей пока нет';
 export const settings_nophonenumbers = (): string => 'Номеров телефонов пока нет';
 export const settings_nophonenumbersdescempty = (): string =>
@@ -1069,27 +1077,23 @@ export const settings_notifications_status_disabled = (): string => 'Не под
 export const settings_notifications_status_error = (): string => 'Ошибка';
 export const settings_notifications_status_pending = (): string => 'Ждём подтверждения';
 export const settings_notifications_title = (): string => 'Личные каналы уведомлений';
-export const settings_nousagedata = (): string => 'Данных об использовании пока нет';
-export const settings_nousagedatadesc = (): string =>
-	'Начните совершать звонки, чтобы увидеть статистику использования.';
 export const settings_overagerate = (): string => 'Стоимость дополнительной минуты';
 export const settings_passwordupdated = (): string => 'Пароль успешно обновлён';
-export const settings_payment_card_generic = (): string => 'Карта';
-export const settings_payment_method_deleted = (): string => 'Способ оплаты удалён';
-export const settings_payment_method_is_default = (): string => 'Способ оплаты по умолчанию';
 export const settings_paymentamount = (): string => 'Сумма';
 export const settings_paymentdate = (): string => 'Дата';
 export const settings_paymenthistory = (): string => 'История операций';
 export const settings_paymenthistorydesc = (): string => 'Ваши недавние платежи и счета.';
-export const settings_paymentmethod = (): string => 'Платёжные карты';
-export const settings_paymentmethoddesc = (): string =>
-	'Сохранённые карты для автоматических списаний и ручных пополнений.';
 export const settings_paymentpurpose = (): string => 'Назначение';
 export const settings_paymentpurpose_subscription = (): string => 'Оплата тарифа';
 export const settings_paymentpurpose_topup = (): string => 'Пополнение баланса';
 export const settings_paymentstatus = (): string => 'Статус';
 export const settings_perminute = (): string => '/мин';
 export const settings_permonth = (): string => '/мес';
+export const settings_plan_remaining = (): string => 'Осталось минут';
+export const settings_awaiting_payment = (): string => 'Ожидает оплаты';
+export const settings_resumesubscription = (): string => 'Возобновить подписку';
+export const settings_resumesubscription_success = (): string => 'Подписка возобновлена';
+export const settings_peryear = (): string => '/год';
 export const settings_phonebyoc_advanced = (): string => 'Дополнительно';
 export const settings_phonebyoc_authhint = (): string =>
 	'Заполните оба поля или оставьте пустыми (для авторизации по IP).';
@@ -1247,7 +1251,6 @@ export const settings_rotate = (): string => 'Обновить';
 export const settings_rotateapikey_title = (): string => 'Обновить API-ключ';
 export const settings_sendinvite = (): string => 'Отправить приглашение';
 export const settings_subtitle = (): string => 'Управление профилем и настройками рабочего пространства.';
-export const settings_successrate = (): string => 'Процент успеха';
 export const settings_team = (): string => 'Участники';
 export const settings_teammembers = (): string => 'Участники';
 export const settings_teammembersdesc = (p: { count: number }): string =>
@@ -1258,9 +1261,7 @@ export const settings_teammembersdesc = (p: { count: number }): string =>
 		other: `${p.count} участников в вашем рабочем пространстве.`
 	});
 export const settings_title = (): string => 'Настройки';
-export const settings_totalcalls = (): string => 'Всего звонков';
-export const settings_totalcost = (): string => 'Общая стоимость';
-export const settings_totalduration = (): string => 'Общая длительность';
+export const settings_trial_plan_name = (): string => 'Пробный период';
 export const settings_trial_remaining = (): string => 'Осталось минут';
 export const settings_typedelete = (p: { email: string }): string => `Введите ${p.email} для подтверждения`;
 export const settings_unknownassistant = (): string => 'Неизвестный ассистент';
@@ -1269,9 +1270,6 @@ export const settings_updateemail = (): string => 'Обновить почту';
 export const settings_updateemaildesc = (): string => 'Изменить адрес электронной почты, связанный с вашим профилем.';
 export const settings_updatepassword = (): string => 'Обновить пароль';
 export const settings_updatepassworddesc = (): string => 'Установить новый пароль для вашего профиля.';
-export const settings_usagedetails = (): string => 'Подробности использования';
-export const settings_usageoverview = (): string => 'Обзор использования';
-export const settings_usageoverviewdesc = (): string => 'Сводка использования за текущий расчётный период.';
 export const settings_viewpricing = (): string => 'Посмотреть тарифы';
 export const settings_workspace = (): string => 'Рабочее пространство';
 export const settings_workspacedesc = (): string => 'Обновите название вашего рабочего пространства.';

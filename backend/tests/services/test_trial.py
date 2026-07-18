@@ -89,11 +89,11 @@ async def test_invited_user_does_not_get_own_trial_subscription(db_session, crea
         # Just under the cap — still allowed.
         (3599, 60, True, ""),
         # Exactly at the cap — blocked.
-        (3600, 60, False, "trial"),
+        (3600, 60, False, "пробн"),
         # Well over — blocked.
-        (4200, 60, False, "trial"),
+        (4200, 60, False, "пробн"),
         # included_minutes = 0 means trial is disabled at the plan level.
-        (0, 0, False, "trial"),
+        (0, 0, False, "пробн"),
     ],
 )
 async def test_trial_admit_vs_usage(
@@ -144,7 +144,7 @@ async def test_cancelled_subscription_blocks_admit(test_user, create_subscriptio
     await create_subscription(status=SubscriptionStatusEnum.CANCELLED)
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
-    assert "cancel" in reason.lower() or "subscribe" in reason.lower()
+    assert "отменена" in reason.lower()
 
 
 async def test_billing_trial_plan_overage_is_zero(create_subscription, create_billing_plan, create_call, test_user):

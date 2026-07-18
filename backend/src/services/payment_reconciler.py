@@ -7,11 +7,15 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum
+from src.enums.billing import CostCategoryEnum, PaymentProviderEnum, PaymentStatusEnum
+from src.enums.telephony import CallStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.payments.base import WIRE_PROVIDERS, WebhookEvent, WebhookEventType
 from src.infrastructure.payments.factory import create_payment_provider
 from src.models.billing import Payment
+from src.models.call import Call
+from src.models.cost_event import CostEvent
+from src.services.billing import debit_balance
 from src.services.payment import PaymentService
 from src.utils.time_utils import utcnow
 
@@ -100,6 +104,45 @@ class PaymentReconciler:
         if stats["succeeded"] or stats["failed"] or stats["expired_to_failed"] or stats["errors"]:
             logger.info(f"Payment reconciliation: {stats}")
 
+        return stats
+
+    async def reconcile_customer_debits(self) -> dict[str, int]:
+        stats = {"debited": 0, "errors": 0}
+        cutoff = utcnow() - timedelta(hours=24)
+
+        async with db_context() as db:
+            result = await db.execute(
+                select(Call.id, Call.workspace_id, Call.billed_cost)
+                .where(
+                    Call.status == CallStatusEnum.COMPLETED,
+                    Call.billed_cost > 0,
+                    Call.ended_at >= cutoff,
+                    Call.id.not_in(
+                        select(CostEvent.call_id).where(
+                            CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
+                            CostEvent.call_id.is_not(None),
+                        )
+                    ),
+                )
+                .limit(BATCH_SIZE)
+            )
+            work = list(result.all())
+
+        for call_id, workspace_id, billed_cost in work:
+            try:
+                await debit_balance(
+                    workspace_id,
+                    billed_cost,
+                    cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
+                    call_id=call_id,
+                )
+                stats["debited"] += 1
+            except Exception:
+                stats["errors"] += 1
+                logger.exception(f"Customer-debit reconciliation failed for call {call_id}")
+
+        if stats["debited"] or stats["errors"]:
+            logger.info(f"Customer-debit reconciliation: {stats}")
         return stats
 
     async def reconcile_wire_invoices(self) -> dict[str, int]:

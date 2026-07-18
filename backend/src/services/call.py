@@ -580,7 +580,6 @@ class CallService:
 
         final_prompt = assemble_system_prompt(
             user_prompt,
-            assistant.enabled_builtin_tools,
             has_knowledge_base=len(assistant.knowledge_documents) > 0 and assistant.vector_store_id is not None,
             custom_tools=assistant.tools,
             mode=PromptModeEnum.VOICE,

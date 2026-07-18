@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
@@ -33,6 +34,7 @@ from src.handlers.call_helpers.state import (
     TaskState,
     TokenUsage,
 )
+from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.infrastructure.db import db_context
@@ -40,6 +42,7 @@ from src.models.call import Call
 from src.models.cost_event import CostEvent
 from src.models.message import Message
 from src.schemas.call import TeammateRef
+from src.services.telephony_cost import TransferLeg
 from src.utils.time_utils import utcnow
 
 # Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
@@ -1905,3 +1908,66 @@ async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypa
 
     handler.finalize_call_once.assert_awaited_once()  # post-reopen config failure → graceful end
     assert handler.provider_ws is None  # never published
+
+
+def _monitoring_handler(monitor_seconds: float | None, forward: str | None = "+79995556677") -> CallWebSocketHandler:
+    handler = object.__new__(CallWebSocketHandler)
+    handler.call_id = "test-monitor"
+    handler.state = CallState()
+    handler.state.monitor_started_monotonic = None if monitor_seconds is None else time.monotonic() - monitor_seconds
+    handler.tokens = TokenUsage()
+    handler.assistant_config = SimpleNamespace(forward_phone_number=forward)
+    handler.call = SimpleNamespace(cost_details=None, status=None, started_at=None, ended_at=None, duration=0)
+    handler.state.call_start_time = utcnow() - timedelta(seconds=90)
+    handler.state.call_end_time = utcnow()
+    return handler
+
+
+def test_transferred_call_records_the_operator_leg_for_metering():
+    handler = _monitoring_handler(monitor_seconds=42)
+
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+
+    leg = TransferLeg.from_summary(handler.call.cost_details["transfer_leg"])
+    assert leg is not None and leg.to == "+79995556677"
+    assert 41 <= leg.seconds <= 44  # the window we actually held the operator on the line
+
+
+def test_untransferred_call_records_no_operator_leg():
+    handler = _monitoring_handler(monitor_seconds=None)
+
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+
+    assert "transfer_leg" not in handler.call.cost_details
+
+
+def test_transfer_leg_is_omitted_when_the_destination_is_gone():
+    handler = _monitoring_handler(monitor_seconds=10, forward=None)
+
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+
+    assert "transfer_leg" not in handler.call.cost_details
+
+
+async def test_operator_audio_is_recorded_and_never_reaches_the_model():
+    handler = object.__new__(CallWebSocketHandler)
+    handler.state = CallState()
+    handler.provider_ws = AsyncMock()
+    handler.provider_ws.state.name = "OPEN"
+    handler._mirror_pcm = AsyncMock()
+
+    await handler._handle_media_event(TelephonyMediaReceived(audio_payload="b64", timestamp=1, track="operator"))
+
+    handler._mirror_pcm.assert_awaited_once_with("b64", "out")
+    handler.provider_ws.send.assert_not_awaited()
+
+
+async def test_caller_audio_is_recorded_even_with_no_provider_session():
+    handler = object.__new__(CallWebSocketHandler)
+    handler.state = CallState()
+    handler.provider_ws = None
+    handler._mirror_pcm = AsyncMock()
+
+    await handler._handle_media_event(TelephonyMediaReceived(audio_payload="b64", timestamp=1))
+
+    handler._mirror_pcm.assert_awaited_once_with("b64", "in")  # the tape keeps rolling

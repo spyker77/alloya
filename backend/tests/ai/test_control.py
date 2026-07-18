@@ -180,28 +180,21 @@ def _mock_actions(
 
 
 async def test_side_actions_ride_on_stay(monkeypatch):
-    _mock_actions(monkeypatch, ControlAction.STAY, [SideActionEnum.SEND_EMAIL])
-    out = await decide_action([_caller("пришлите на ivan@example.com прайс")], TEAM, CUR, CUR_DESC)
-    assert out.action == ControlAction.STAY and out.actions == [SideActionEnum.SEND_EMAIL]  # orthogonal to flow
+    _mock_actions(monkeypatch, ControlAction.STAY, [SideActionEnum.SCHEDULE_CALLBACK])
+    out = await decide_action([_caller("перезвоните мне завтра в три")], TEAM, CUR, CUR_DESC)
+    assert out.action == ControlAction.STAY and out.actions == [SideActionEnum.SCHEDULE_CALLBACK]  # orthogonal to flow
 
 
 async def test_side_actions_ride_on_end(monkeypatch):
-    _mock_actions(monkeypatch, ControlAction.END, [SideActionEnum.SEND_EMAIL, SideActionEnum.SCHEDULE_CALLBACK])
-    out = await decide_action([_caller("пришлите письмо и перезвоните завтра, до свидания")], TEAM, CUR, CUR_DESC)
+    _mock_actions(monkeypatch, ControlAction.END, [SideActionEnum.SCHEDULE_CALLBACK])
+    out = await decide_action(
+        [_caller("перезвоните завтра, до свидания")],
+        TEAM,
+        CUR,
+        CUR_DESC,
+    )
     assert out.action == ControlAction.END
-    assert set(out.actions) == {SideActionEnum.SEND_EMAIL, SideActionEnum.SCHEDULE_CALLBACK}
-
-
-async def test_irreversible_email_gated_below_terminal_confidence(monkeypatch):
-    _mock_actions(monkeypatch, ControlAction.STAY, [SideActionEnum.SEND_EMAIL], confidence=0.5)
-    out = await decide_action([_caller("да, отправьте")], TEAM, CUR, CUR_DESC)
-    assert SideActionEnum.SEND_EMAIL not in out.actions  # irreversible write suppressed on thin evidence
-
-
-async def test_irreversible_email_commits_at_high_confidence(monkeypatch):
-    _mock_actions(monkeypatch, ControlAction.STAY, [SideActionEnum.SEND_EMAIL], confidence=0.9)
-    out = await decide_action([_caller("да, отправьте")], TEAM, CUR, CUR_DESC)
-    assert SideActionEnum.SEND_EMAIL in out.actions  # clears the terminal (hangup-level) bar
+    assert set(out.actions) == {SideActionEnum.SCHEDULE_CALLBACK}
 
 
 async def test_reversible_callback_not_gated_by_confidence(monkeypatch):
@@ -217,6 +210,6 @@ async def test_side_actions_default_empty(monkeypatch):
 
 
 async def test_pending_action_is_not_committed(monkeypatch):
-    _mock_actions(monkeypatch, ControlAction.STAY, [], pending=[SideActionEnum.SEND_EMAIL])
-    out = await decide_action([_caller("пришлите на ivan@example.com")], TEAM, CUR, CUR_DESC)
+    _mock_actions(monkeypatch, ControlAction.STAY, [], pending=[SideActionEnum.SCHEDULE_CALLBACK])
+    out = await decide_action([_caller("перезвоните мне завтра")], TEAM, CUR, CUR_DESC)
     assert out.actions == []

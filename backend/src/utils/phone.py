@@ -1,5 +1,7 @@
 import re
 
+from src.enums.telephony import CallDirectionEnum
+
 # Extension / trailing-note markers: their digits must NOT fold into the phone number.
 EXTENSION_SPLIT = re.compile(r"(?:доб|ext|#|,|;)", re.IGNORECASE)
 
@@ -24,3 +26,8 @@ def normalize_to_e164(raw: str) -> str:
         elif len(digits) == 10:
             digits = "7" + digits  # bare RU 10-digit number missing the country code
     return f"+{digits}"
+
+
+def counterparty_number(direction: CallDirectionEnum, called_number: str, outgoing_number: str) -> str:
+    # The other end of the call: on inbound that is the caller, on outbound the person we dialled.
+    return outgoing_number if direction == CallDirectionEnum.INCOMING else called_number

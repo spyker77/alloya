@@ -53,7 +53,7 @@
 </Input>
 
 {#if capsLockOn}
-	<p id={capsId} role="status" aria-live="polite" class="text-warning mt-1 text-xs">
+	<p id={capsId} role="status" aria-live="polite" class="text-warning-700 mt-1 text-xs">
 		{m.auth_capslockon()}
 	</p>
 {/if}

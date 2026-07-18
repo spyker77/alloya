@@ -45,9 +45,6 @@ class SubscriptionResponse(BaseModel):
     # Spend cap in minor units (kopecks for RUB, kapejka for BYN, tiyn for KZT); null = unlimited.
     spend_cap: int | None
     credit_balance: int
-    auto_reload_enabled: bool
-    auto_reload_threshold_minor: int | None
-    auto_reload_amount_minor: int | None
     plan_id: UUID
     workspace_id: UUID
     created_at: datetime
@@ -96,19 +93,6 @@ class PaymentResponse(BaseModel):
     created_at: datetime
 
 
-class PaymentMethodResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    payment_provider: PaymentProviderEnum
-    card_last_four: str | None
-    card_brand: str | None
-    card_expiry_month: int | None
-    card_expiry_year: int | None
-    is_default: bool
-    created_at: datetime
-
-
 class InvoiceLineItemResponse(BaseModel):
     type: str
     description: str
@@ -153,12 +137,6 @@ class SpendCapUpdateRequest(BaseModel):
     spend_cap: int | None = Field(None, ge=0)
 
 
-class AutoReloadUpdateRequest(BaseModel):
-    enabled: bool
-    threshold_minor: int | None = Field(None, ge=0)
-    amount_minor: int | None = Field(None, ge=0)
-
-
 class TopupRequest(BaseModel):
     amount: int = Field(..., ge=10_000, description="Topup amount in minor units (kopecks for RUB, etc.)")
     payment_provider: PaymentProviderEnum
@@ -185,8 +163,10 @@ class TrialSummaryResponse(BaseModel):
 
 class BillingOverviewResponse(BaseModel):
     subscription: SubscriptionWithPlanResponse | None
-    payment_methods: list[PaymentMethodResponse]
     recent_payments: list[PaymentResponse]
     trial: TrialSummaryResponse | None = None
     period_billed_minor: int = 0
     period_seconds_used: int = 0
+    monthly_burn_minor: int = 0
+    calls_admitted: bool = True
+    calls_blocked_i18n_key: str | None = None

@@ -14,6 +14,7 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.notifications.base import NotificationPayload
 from src.notifications.dispatcher import deliver_to_channels, resolve_active_channels
 from src.taskiq import broker
+from src.utils.phone import counterparty_number
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,8 @@ async def notify_workspace_new_call_task(call_id: str) -> dict[str, Any]:
 
         link = f"{CONFIG.PUBLIC_BASE_URL}/dashboard/calls/{call.id}"
         sentiment_label = call.sentiment.value if call.sentiment else "—"
-        subject = f"Новый звонок · {call.called_number}"
+        counterparty = counterparty_number(call.direction, call.called_number, call.outgoing_number)
+        subject = f"Новый звонок · {counterparty}"
         body_text = (
             f"Длительность: {_format_duration(call.duration)}\n"
             f"Тональность: {sentiment_label}\n"

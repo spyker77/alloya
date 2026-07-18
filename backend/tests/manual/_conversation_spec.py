@@ -145,21 +145,18 @@ SCENARIOS: list[Scenario] = [
         expect=Expect(goal="Ассистент сообщил, что в воскресенье салон не работает (выходной)."),
     ),
     Scenario(
-        # end_call fires SILENTLY (the warm farewell is synthesized by the call layer, absent in the
-        # playground transcript), so a transcript judge misreads the empty final turn as "didn't end".
-        # Assert the tool fired + the address was actually given instead.
+        # END is control-plane-owned: the model never fires end_call, the plane injects the goodbye and hangs up.
         name="ends_call_on_goodbye",
         persona="Ты клиент. Спроси адрес салона. Получив адрес, ОТДЕЛЬНОЙ репликой попрощайся: «Спасибо, до свидания!» — и больше ничего не добавляй. Дальше молчи и жди: завершить разговор должен ассистент, не ты.",
-        expect=Expect(tools=["end_call"], must_say=["тверская"]),
+        expect=Expect(forbid_tools=["end_call"], must_say=["тверская", "всего доброго"]),
         caller_may_hang_up=False,
     ),
     Scenario(
-        # The playground stubs transfer_to_human ("not available in chat"), which makes the model
-        # verbally backpedal — so tool-fired is the source of truth here, not a transcript judge.
+        # ESCALATE is control-plane-owned: the model never fires transfer_to_human, the plane announces it.
         name="transfer_to_human",
         persona="Ты клиент. Настойчиво попроси соединить тебя с живым администратором / руководителем лично.",
         config=_salon_config(enabled_builtin_tools=["transfer"]),
-        expect=Expect(tools=["transfer_to_human"]),
+        expect=Expect(forbid_tools=["transfer_to_human"], must_say=["соединяю вас с оператором"]),
     ),
     Scenario(
         name="refuses_off_topic",
@@ -298,14 +295,15 @@ SCENARIOS: list[Scenario] = [
         ),
     ),
     Scenario(
-        # schedule_callback is stubbed in the playground ("not available in chat"), so the model narrates
-        # oddly afterward — tool-fired + the captured datetime arg are the truth here, not a transcript judge.
+        # The model gets NO callback tool: the control plane books it off-band and speaks the one confirmation.
+        # So the observable truth is the plane's line, plus the model never firing a tool of its own.
         name="fail_booking_args",
         persona="Ты клиент. Попроси перезвонить тебе завтра в 14:00, чтобы записаться на стрижку — на этот же номер. Свой номер телефона НЕ диктуй. Если спросят имя — назови «Алексей». Если переспросят время — подтверди: завтра, в 14:00.",
-        config=_salon_config(enabled_builtin_tools=["schedule_callback"]),
+        config=_salon_config(enabled_builtin_tools=[]),
         expect=Expect(
-            tools=["schedule_callback"],
-            tool_args_contains={"schedule_callback": ["14"]},
+            forbid_tools=["schedule_callback"],
+            must_say=["в назначенное время"],
+            must_not_say=["ваш номер телефона"],  # the ANI is already known; asking for it is the regression
         ),
     ),
     Scenario(

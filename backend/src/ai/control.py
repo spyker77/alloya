@@ -17,7 +17,6 @@ TRANSCRIPT_TURNS = 12  # only the recent tail matters for the latest request
 # END/ESCALATE are higher-stakes than routing (hanging up / pulling in a human), so demand more confidence.
 ROUTE_MIN_CONFIDENCE = 0.6
 TERMINAL_MIN_CONFIDENCE = 0.75
-IRREVERSIBLE_SIDE_ACTIONS = frozenset({SideActionEnum.SEND_EMAIL})
 
 
 @dataclass(frozen=True)
@@ -48,12 +47,6 @@ def _stay(usage: RunUsage | None, actions: list[SideActionEnum] | None = None) -
 
 def _last_caller(messages: list[MessageInput]) -> str:
     return next((m.content for m in reversed(messages) if m.speaker == SpeakerEnum.CALLER), "")
-
-
-def _gate_side_actions(actions: list[SideActionEnum], confidence: float) -> list[SideActionEnum]:
-    if confidence >= TERMINAL_MIN_CONFIDENCE:
-        return actions
-    return [a for a in actions if a not in IRREVERSIBLE_SIDE_ACTIONS]
 
 
 async def decide_action(
@@ -93,7 +86,7 @@ async def decide_action(
         return _stay(None)
     elapsed_ms = (time.monotonic() - started) * 1000
     decision = result.output
-    actions = _gate_side_actions(decision.actions, decision.confidence)
+    actions = decision.actions
 
     if decision.action == ControlAction.ROUTE:
         if decision.confidence < ROUTE_MIN_CONFIDENCE:

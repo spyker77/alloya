@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.services.conversion import emit_attributed_conversion
 from src.services.numbers import InsufficientBalanceError
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +30,7 @@ def _calculate_plan_cost(billable_seconds: int, price_per_extra_minute_minor: in
     return billable_seconds * price_per_extra_minute_minor // 60
 
 
-async def get_period_usage_seconds(subscription: Subscription) -> int:
+async def get_period_usage_seconds(subscription: Subscription, exclude_call_id: UUID | None = None) -> int:
     # Paid subs: [period_start, period_end). Trials have NULL period_end.
     filters = [
         Call.workspace_id == subscription.workspace_id,
@@ -37,6 +39,8 @@ async def get_period_usage_seconds(subscription: Subscription) -> int:
     ]
     if subscription.current_period_end is not None:
         filters.append(Call.created_at < subscription.current_period_end)
+    if exclude_call_id is not None:
+        filters.append(Call.id != exclude_call_id)
     async with db_context() as db:
         result = await db.execute(select(func.coalesce(func.sum(Call.duration), 0)).where(*filters))
         return int(result.scalar_one())
@@ -46,7 +50,108 @@ async def get_period_billed_minor(subscription: Subscription) -> int:
     return subscription.period_debit_minor
 
 
-async def calculate_call_billing(workspace_id: UUID, duration_seconds: int) -> int:
+RENEWAL_GRACE = timedelta(days=1)
+LOW_BALANCE_THRESHOLD_MINOR = 50_000  # 500 ₽
+LOW_BALANCE_ALERT_COOLDOWN = timedelta(hours=24)
+
+
+@dataclass(frozen=True)
+class Entitlement:
+    admits: bool
+    reason: str
+    included_seconds_remaining: int
+    balance_minor: int
+    blocked_i18n_key: str | None
+
+
+async def resolve_entitlement(subscription: Subscription | None, exclude_call_id: UUID | None = None) -> Entitlement:
+    if subscription is None:
+        return Entitlement(
+            False,
+            "Нет активной подписки. Оформите подписку, чтобы совершать звонки.",
+            0,
+            0,
+            blocked_i18n_key="billing_blocked_no_subscription",
+        )
+
+    plan = subscription.plan
+    balance = subscription.credit_balance
+    if plan is None:
+        return Entitlement(
+            False,
+            "Тариф недоступен. Обратитесь в поддержку.",
+            0,
+            balance,
+            blocked_i18n_key="billing_blocked_no_plan",
+        )
+
+    if subscription.status == SubscriptionStatusEnum.TRIALING:
+        if plan.included_minutes <= 0:
+            return Entitlement(
+                False,
+                "Пробный период недоступен. Оформите тариф, чтобы совершать звонки.",
+                0,
+                balance,
+                blocked_i18n_key="billing_blocked_trial_unavailable",
+            )
+        remaining = max(0, plan.included_minutes * 60 - await get_period_usage_seconds(subscription, exclude_call_id))
+        if remaining <= 0:
+            return Entitlement(
+                False,
+                "Пробные минуты закончились. Оформите тариф, чтобы продолжить.",
+                0,
+                balance,
+                blocked_i18n_key="billing_blocked_trial_exhausted",
+            )
+        return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
+
+    if subscription.status == SubscriptionStatusEnum.ACTIVE and is_paid_through(subscription):
+        if subscription.spend_cap is not None and await get_period_billed_minor(subscription) >= subscription.spend_cap:
+            return Entitlement(
+                False,
+                "Достигнут лимит расходов за период.",
+                0,
+                balance,
+                blocked_i18n_key="billing_blocked_spend_cap",
+            )
+        remaining = max(0, plan.included_minutes * 60 - await get_period_usage_seconds(subscription, exclude_call_id))
+        if remaining > 0 or balance > 0:
+            return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
+        return Entitlement(
+            False,
+            "Пакет минут исчерпан. Пополните баланс, чтобы продолжить.",
+            0,
+            balance,
+            blocked_i18n_key="billing_blocked_bundle_exhausted",
+        )
+
+    if subscription.status == SubscriptionStatusEnum.CANCELLED:
+        return Entitlement(
+            False,
+            "Подписка отменена. Возобновите подписку, чтобы продолжить.",
+            0,
+            balance,
+            blocked_i18n_key="billing_blocked_cancelled",
+        )
+
+    if balance > 0:
+        return Entitlement(True, "", 0, balance, blocked_i18n_key=None)
+    return Entitlement(
+        False,
+        "Оплата за период не поступила. Оплатите счёт, чтобы продолжить.",
+        0,
+        balance,
+        blocked_i18n_key="billing_blocked_unpaid",
+    )
+
+
+def is_paid_through(subscription: Subscription) -> bool:
+    if subscription.current_period_end is None:
+        return False
+    return utcnow() < subscription.current_period_end + RENEWAL_GRACE
+
+
+async def calculate_call_billing(workspace_id: UUID, duration_seconds: int, call_id: UUID | None = None) -> int:
     # Cost of a single call in kopecks, scoped to the current period's bundle.
     if duration_seconds <= 0:
         return 0
@@ -70,12 +175,9 @@ async def calculate_call_billing(workspace_id: UUID, duration_seconds: int) -> i
             subscription = result.unique().scalar_one_or_none()
 
         if subscription and subscription.plan:
-            plan = subscription.plan
-            included_seconds = plan.included_minutes * 60
-            used_before = await get_period_usage_seconds(subscription)
-            included_remaining = max(0, included_seconds - used_before)
-            billable_seconds = max(0, duration_seconds - included_remaining)
-            return _calculate_plan_cost(billable_seconds, plan.price_per_extra_minute)
+            entitlement = await resolve_entitlement(subscription, exclude_call_id=call_id)
+            billable_seconds = max(0, duration_seconds - entitlement.included_seconds_remaining)
+            return _calculate_plan_cost(billable_seconds, subscription.plan.price_per_extra_minute)
 
         logger.warning(
             f"calculate_call_billing: workspace {workspace_id} has no active-like sub, charging 0 — needs review"
@@ -113,12 +215,14 @@ async def debit_balance(
             select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
         )
         subscription = result.scalar_one_or_none()
+        notify_low_balance = False
         if subscription is not None:
             available = subscription.credit_balance
             if not strict or available >= amount_minor:
                 actual_debit = min(available, amount_minor) if not strict else amount_minor
                 subscription.credit_balance = available - actual_debit
                 subscription.period_debit_minor += actual_debit
+                notify_low_balance = mark_low_balance_alert(subscription)
                 if cost_category is not None:
                     db.add(
                         CostEvent(
@@ -137,8 +241,26 @@ async def debit_balance(
                 except IntegrityError:
                     await db.rollback()
                     return
+    if debited and notify_low_balance:
+        from src.taskiq.tasks.billing import notify_low_balance_task  # avoid import cycle
+
+        await notify_low_balance_task.kiq(str(workspace_id))
     if strict and not debited:
         raise InsufficientBalanceError(required_minor=amount_minor, available_minor=available)
+
+
+def mark_low_balance_alert(subscription: Subscription) -> bool:
+    if not _should_alert_low_balance(subscription):
+        return False
+    subscription.low_balance_notified_at = utcnow()
+    return True
+
+
+def _should_alert_low_balance(subscription: Subscription) -> bool:
+    if subscription.credit_balance >= LOW_BALANCE_THRESHOLD_MINOR:
+        return False
+    last = subscription.low_balance_notified_at
+    return last is None or utcnow() - last >= LOW_BALANCE_ALERT_COOLDOWN
 
 
 async def on_payment_credited(workspace_id: UUID, amount_minor: int | None = None) -> None:
@@ -240,40 +362,10 @@ async def can_workspace_make_calls(workspace_id: UUID) -> tuple[bool, str]:
 
         if not subscription:
             logger.info(f"can_workspace_make_calls: no subscription for workspace {workspace_id}")
-            return False, "No active subscription. Please subscribe to make calls."
 
-        status = subscription.status
-        plan = subscription.plan
-
-        if status == SubscriptionStatusEnum.CANCELLED:
-            return False, "Subscription cancelled. Please subscribe to continue making calls."
-
-        if status == SubscriptionStatusEnum.TRIALING:
-            if plan is None or plan.included_minutes <= 0:
-                return False, "Trial is not available. Please subscribe to make calls."
-            if await get_period_usage_seconds(subscription) >= plan.included_minutes * 60:
-                # Trial minutes exhausted — honour any topped-up balance instead of stranding paid credit.
-                if subscription.credit_balance > 0:
-                    return True, ""
-                return False, "Trial limit reached. Please subscribe to continue making calls."
-            return True, ""
-
-        if plan is None:
-            return False, "Plan unavailable. Please contact support."
-
-        # Spend cap takes precedence — even with balance, don't blow past it.
-        if subscription.spend_cap is not None and await get_period_billed_minor(subscription) >= subscription.spend_cap:
-            return False, "Spend limit reached for this billing period."
-
-        used_seconds = await get_period_usage_seconds(subscription)
-        if used_seconds < plan.included_minutes * 60:
-            return True, ""
-
-        if subscription.credit_balance > 0:
-            return True, ""
-
-        return False, "Bundle exhausted. Top up your balance to continue."
+        entitlement = await resolve_entitlement(subscription)
+        return entitlement.admits, entitlement.reason
 
     except Exception:
         logger.exception(f"Billing check failed for workspace {workspace_id}")
-        return False, "Billing temporarily unavailable. Please try again."
+        return False, "Проверка биллинга временно недоступна. Попробуйте ещё раз."

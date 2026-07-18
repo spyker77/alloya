@@ -165,7 +165,7 @@
 								aria-describedby={fieldErrors.name ? 'contact-name-error' : undefined}
 							/>
 							{#if fieldErrors.name}
-								<p id="contact-name-error" class="text-destructive mt-1 text-sm">{fieldErrors.name}</p>
+								<p id="contact-name-error" class="text-error-700 mt-1 text-sm">{fieldErrors.name}</p>
 							{/if}
 						</div>
 
@@ -185,7 +185,7 @@
 								aria-describedby={fieldErrors.email ? 'contact-email-error' : undefined}
 							/>
 							{#if fieldErrors.email}
-								<p id="contact-email-error" class="text-destructive mt-1 text-sm">{fieldErrors.email}</p>
+								<p id="contact-email-error" class="text-error-700 mt-1 text-sm">{fieldErrors.email}</p>
 							{/if}
 						</div>
 
@@ -207,14 +207,14 @@
 								aria-describedby={fieldErrors.message ? 'contact-message-error' : undefined}
 							/>
 							{#if fieldErrors.message}
-								<p id="contact-message-error" class="text-destructive mt-1 text-sm">{fieldErrors.message}</p>
+								<p id="contact-message-error" class="text-error-700 mt-1 text-sm">{fieldErrors.message}</p>
 							{/if}
 						</div>
 
 						<HoneypotField id="contact-fax-number" bind:value={faxNumber} />
 
 						{#if errorMessage}
-							<p class="text-destructive text-sm" role="alert">{errorMessage}</p>
+							<p class="text-error-700 text-sm" role="alert">{errorMessage}</p>
 						{/if}
 
 						<div class="flex items-start gap-2.5">
@@ -231,14 +231,7 @@
 							</label>
 						</div>
 
-						<Button
-							type="submit"
-							variant="default"
-							size="lg"
-							class="w-full rounded-xl"
-							disabled={sending}
-							aria-busy={sending}
-						>
+						<Button type="submit" variant="default" size="lg" class="w-full" disabled={sending} aria-busy={sending}>
 							{#if sending}
 								<Spinner class="mr-2" />
 								{m.website_contacts_form_sending()}

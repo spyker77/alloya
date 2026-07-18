@@ -46,13 +46,6 @@ class CheckoutResult:
 
 
 @dataclass(frozen=True)
-class ChargeResult:
-    success: bool
-    provider_transaction_id: str | None = None
-    error: str | None = None
-
-
-@dataclass(frozen=True)
 class WebhookEvent:
     event_type: str
     provider_transaction_id: str
@@ -128,16 +121,6 @@ class CardProvider(Protocol):
         notification_url: str,
         metadata: dict[str, Any] | None = None,
     ) -> CheckoutResult: ...
-
-    async def charge_token(
-        self,
-        token: str,
-        amount: int,
-        currency: str,
-        order_id: str,
-        description: str,
-        customer_email: str,
-    ) -> ChargeResult: ...
 
     async def get_status(self, transaction_id: str) -> WebhookEvent | None: ...
 

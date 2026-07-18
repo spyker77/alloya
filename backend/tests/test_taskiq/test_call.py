@@ -96,7 +96,7 @@ async def test_process_call_task_blocked_when_billing_inactive(
     assert await CallSessionService(db_session).get_active_session_for_call(call.id) is None
 
 
-async def test_process_call_task_test_call_skips_billing_gate(
+async def test_process_call_task_gates_test_calls_too(
     db_session,
     test_user,
     create_call,
@@ -105,12 +105,16 @@ async def test_process_call_task_test_call_skips_billing_gate(
     call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=None)
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock()) as mock_gate:
+    with patch(
+        "src.taskiq.tasks.call.can_workspace_make_calls",
+        AsyncMock(return_value=(False, "Trial limit reached")),
+    ) as mock_gate:
         await process_call_task(str(call.id))
 
-    mock_gate.assert_not_called()  # exempt — gate skipped entirely
+    mock_gate.assert_awaited_once()
     await db_session.refresh(call)
-    assert call.status != CallStatusEnum.CANCELLED  # never billing-blocked
+    assert call.status == CallStatusEnum.CANCELLED
+    assert call.error == "Trial limit reached"
 
 
 async def test_process_call_task_cancels_when_campaign_stopped(db_session, create_call, create_campaign):

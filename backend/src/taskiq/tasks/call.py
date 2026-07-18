@@ -65,20 +65,18 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         phone_source = call.phone_number.source if call.phone_number else None
         phone_trunk_id = call.phone_number.sip_provider_resource_id if call.phone_number else None
         workspace_id = call.workspace_id
-        is_test_call = call.phone_number_id is None  # test calls use the platform number → billing-exempt
 
-    if not is_test_call:
-        allowed, billing_reason = await can_workspace_make_calls(workspace_id)
-        if not allowed:
-            logger.warning(f"Call {job_id} not placed — billing not allowed: {billing_reason}")
-            async with db_context() as db:
-                blocked = (await db.execute(select(Call).where(Call.id == job_id))).scalar_one_or_none()
-                if blocked:
-                    blocked.status = CallStatusEnum.CANCELLED
-                    blocked.error = billing_reason
-                    await db.commit()
-                await CallSessionService(db).end_session(job_id)
-            return {"status": CallStatusEnum.CANCELLED, "message": billing_reason}
+    allowed, billing_reason = await can_workspace_make_calls(workspace_id)
+    if not allowed:
+        logger.warning(f"Call {job_id} not placed — billing not allowed: {billing_reason}")
+        async with db_context() as db:
+            blocked = (await db.execute(select(Call).where(Call.id == job_id))).scalar_one_or_none()
+            if blocked:
+                blocked.status = CallStatusEnum.CANCELLED
+                blocked.error = billing_reason
+                await db.commit()
+            await CallSessionService(db).end_session(job_id)
+        return {"status": CallStatusEnum.CANCELLED, "message": billing_reason}
 
     logger.info(f"Starting call for job {job_id} via {provider} / {CONFIG.DOMAIN}")
 

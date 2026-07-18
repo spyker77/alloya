@@ -43,6 +43,7 @@ class LiveKitProvider:
             return TelephonyMediaReceived(
                 audio_payload=media["payload"],
                 timestamp=int(timestamp),
+                track=media.get("track", "caller"),
             )
 
         return None

@@ -146,7 +146,8 @@ async def _make_workspace_call(create_call, summary: str, sentiment: SentimentEn
     return await create_call(
         direction=CallDirectionEnum.INCOMING,
         status=CallStatusEnum.COMPLETED,
-        called_number="+79990001122",
+        called_number="+74950000000",  # inbound: our DID
+        outgoing_number="+79990001122",  # inbound: the caller — the number the owner needs
         duration=duration,
         summary=summary,
         sentiment=sentiment,

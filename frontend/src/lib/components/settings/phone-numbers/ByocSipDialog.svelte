@@ -150,7 +150,7 @@
 					aria-describedby="byocPhoneNumberHint"
 				/>
 				{#if phoneError}
-					<p class="text-error text-xs" role="alert">{m.settings_phonebyoc_validation_e164()}</p>
+					<p class="text-error-700 text-xs" role="alert">{m.settings_phonebyoc_validation_e164()}</p>
 				{:else}
 					<p id="byocPhoneNumberHint" class="text-muted-foreground text-xs">
 						{m.settings_phonebyoc_phonenumberhint()}
@@ -176,7 +176,7 @@
 					aria-describedby="byocSipUriHint"
 				/>
 				{#if sipUriError}
-					<p class="text-error text-xs" role="alert">{m.settings_phonebyoc_validation_sipuri()}</p>
+					<p class="text-error-700 text-xs" role="alert">{m.settings_phonebyoc_validation_sipuri()}</p>
 				{:else}
 					<p id="byocSipUriHint" class="text-muted-foreground text-xs">{m.settings_phonebyoc_sipurihint()}</p>
 				{/if}

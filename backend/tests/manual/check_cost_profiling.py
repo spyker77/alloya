@@ -617,7 +617,7 @@ Ask exactly these questions, one at a time, waiting for the full answer:
 1. "How much does the pork knuckle cost?"
 2. "Are you open on Saturday and until when?"
 After the second answer, say: "Great, I'd like to book a table. Can you call me back tomorrow at 2pm to confirm?"
-Wait for the response, then thank them and invoke end_call.""",
+Wait for the response, then thank them and say goodbye.""",
     "llm_model": "gpt-realtime-2.1",
     "voice": "echo",
     "language": "en",
@@ -637,7 +637,7 @@ Express your frustration naturally, one point at a time, waiting for the respons
 2. After their response: "And when it finally came, it was the wrong order! I ordered a schnitzel but got some fish dish."
 3. After their response: "Your waiter was also very rude when I complained. I want a refund or at least a voucher."
 4. After their response: "I'm very disappointed. I used to be a regular. I want to speak to the manager."
-5. After their response, regardless of what they say: "Fine. I'll think about it." Then invoke end_call.
+5. After their response, regardless of what they say: "Fine. I'll think about it." Then say goodbye.
 Sound genuinely upset throughout — raise your voice, sigh, express disappointment.""",
     "llm_model": "gpt-realtime-2.1",
     "voice": "echo",

@@ -1,7 +1,12 @@
 import pytest
 from pydantic import ValidationError
 
-from src.enums.assistant import VOICE_AMPLUA_COMPATIBILITY, YandexAmpluaEnum, YandexVoiceEnum, default_amplua_for_voice
+from src.enums.assistant import (
+    VOICE_AMPLUA_COMPATIBILITY,
+    YandexAmpluaEnum,
+    YandexVoiceEnum,
+    default_amplua_for_voice,
+)
 from src.schemas.assistant import AssistantCreate, AssistantUpdate
 
 _BASE = {
@@ -96,3 +101,27 @@ def test_update_with_both_voice_and_amplua_validates():
     AssistantUpdate(voice="dasha", amplua="good")
     with pytest.raises(ValidationError):
         AssistantUpdate(voice="zahar", amplua="evil")
+
+
+def test_create_rejects_an_unknown_builtin_tool():
+    with pytest.raises(ValidationError):
+        AssistantCreate(**_payload(enabled_builtin_tools=["transfer", "send_notification_email"]))
+
+
+def test_transfer_requires_a_forward_number():
+    with pytest.raises(ValidationError, match="forward_phone_number is required"):
+        AssistantCreate(**_payload(enabled_builtin_tools=["transfer"]))
+
+
+def test_transfer_with_a_forward_number_is_accepted():
+    created = AssistantCreate(**_payload(enabled_builtin_tools=["transfer"], forward_phone_number="+79991234567"))
+    assert created.forward_phone_number == "+79991234567"
+
+
+def test_update_rejects_enabling_transfer_without_a_number():
+    with pytest.raises(ValidationError, match="forward_phone_number is required"):
+        AssistantUpdate(enabled_builtin_tools=["transfer"])
+
+
+def test_update_without_the_tool_list_is_not_judged():
+    assert AssistantUpdate(name="Регистратура").enabled_builtin_tools is None

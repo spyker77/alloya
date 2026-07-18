@@ -24,3 +24,5 @@ class NotificationEventEnum(StrEnum):
     BILLING_PAST_DUE = "billing_past_due"
     # Terminal dunning: retries exhausted, subscription auto-cancelled.
     BILLING_CANCELLED = "billing_cancelled"
+    # Prepaid continuity: balance dropped low while spending overage — top up before calls stop.
+    BALANCE_LOW = "balance_low"

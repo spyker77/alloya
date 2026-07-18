@@ -111,6 +111,8 @@ class CallState:
     pending_response_event: asyncio.Event = field(default_factory=_idle_response_event)
     last_response_heard: bool = False
     last_running_cost_monotonic: float = 0.0  # throttles the live-cost broadcast (recomputed at most every N s)
+    monitoring: bool = False  # transferred to a human: the AI is silent, the bridge stays for the recording
+    monitor_started_monotonic: float | None = None  # when the operator leg opened, for its telephony cost
 
 
 @dataclass

@@ -38,12 +38,12 @@
 <div class={cn('space-y-2', className)}>
 	{#if label}
 		<Label for={uid}>
-			{label}{#if required}<span class="text-destructive" aria-hidden="true"> *</span>{/if}
+			{label}{#if required}<span class="text-error-700" aria-hidden="true"> *</span>{/if}
 		</Label>
 	{/if}
 	{@render control(controlProps)}
 	{#if error}
-		<p id={errorId} role="alert" class="text-destructive text-xs">{error}</p>
+		<p id={errorId} role="alert" class="text-error-700 text-xs">{error}</p>
 	{:else if hint}
 		<p id={hintId} class="text-muted-foreground text-xs">{hint}</p>
 	{/if}

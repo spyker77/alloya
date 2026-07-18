@@ -19,11 +19,11 @@
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             line-height: 1.6;
-            color: #020617;
+            color: #1B131B;
             max-width: 600px;
             margin: 0 auto;
             padding: 20px;
-            background-color: #FFFEFD;
+            background-color: #FEFDFF;
         }
 
         .container {
@@ -36,7 +36,8 @@
 
         /* Header with brand gradient */
         .header {
-            background: linear-gradient(135deg, #EC4899 0%, #9333ea 50%, #06B6D4 100%);
+            background-color: #D83CE3;
+            background: linear-gradient(135deg, #D83CE3 0%, #4158FA 100%);
             padding: 32px 24px;
             text-align: center;
         }
@@ -57,13 +58,13 @@
             font-size: 20px;
             font-weight: 700;
             margin: 0 0 24px 0;
-            color: #020617;
+            color: #1B131B;
         }
 
         /* Meta info card */
         .meta-info {
-            background-color: #FFFEFD;
-            border: 1px solid #E4DFD9;
+            background-color: #FEFDFF;
+            border: 1px solid #E3E0E3;
             border-radius: 8px;
             padding: 16px;
             margin-bottom: 24px;
@@ -75,7 +76,7 @@
             justify-content: space-between;
             align-items: center;
             padding: 8px 0;
-            border-bottom: 1px solid #E4DFD9;
+            border-bottom: 1px solid #E3E0E3;
         }
 
         .meta-row:last-child {
@@ -88,13 +89,13 @@
         }
 
         .meta-label {
-            color: #585E68;
+            color: #615B61;
             font-size: 14px;
         }
 
         .meta-value {
             font-weight: 600;
-            color: #020617;
+            color: #1B131B;
             font-size: 14px;
         }
 
@@ -108,18 +109,18 @@
         }
 
         .sentiment-positive {
-            background-color: hsla(160, 84%, 36%, 0.15);
-            color: hsl(160, 84%, 36%);
+            background-color: #D9F1E4;
+            color: #03A14A;
         }
 
         .sentiment-neutral {
-            background-color: hsla(38, 92%, 50%, 0.15);
-            color: hsl(38, 92%, 50%);
+            background-color: #FCEED9;
+            color: #E68D00;
         }
 
         .sentiment-negative {
-            background-color: hsla(350, 84%, 60%, 0.15);
-            color: hsl(350, 84%, 60%);
+            background-color: #FADEE0;
+            color: #DF202E;
         }
 
         /* Section titles */
@@ -127,27 +128,27 @@
             font-size: 14px;
             font-weight: 600;
             margin: 24px 0 12px 0;
-            color: #020617;
+            color: #1B131B;
             text-transform: uppercase;
             letter-spacing: 0.5px;
         }
 
         /* Summary box */
         .summary {
-            background-color: #FFFEFD;
-            border: 1px solid #E4DFD9;
+            background-color: #FEFDFF;
+            border: 1px solid #E3E0E3;
             padding: 16px;
             border-radius: 8px;
             margin-bottom: 24px;
-            color: #020617;
+            color: #1B131B;
             font-size: 14px;
             text-align: left;
         }
 
         /* Transcript */
         .transcript {
-            background-color: #FFFEFD;
-            border: 1px solid #E4DFD9;
+            background-color: #FEFDFF;
+            border: 1px solid #E3E0E3;
             border-radius: 8px;
             padding: 16px;
             font-size: 14px;
@@ -156,7 +157,7 @@
 
         .message {
             padding: 12px 0;
-            border-bottom: 1px solid #E4DFD9;
+            border-bottom: 1px solid #E3E0E3;
         }
 
         .message:last-child {
@@ -177,22 +178,22 @@
         }
 
         .message-role.user {
-            color: #EC4899;
+            color: #D83CE3;
         }
 
         .message-role.assistant {
-            color: #06B6D4;
+            color: #4158FA;
         }
 
         .message-content {
-            color: #020617;
+            color: #1B131B;
             line-height: 1.6;
         }
 
         /* CTA Button - matches frontend primary button */
         .cta-button {
             display: inline-block;
-            background-color: #EC4899;
+            background-color: #D83CE3;
             color: #ffffff !important;
             text-decoration: none;
             padding: 12px 24px;
@@ -205,14 +206,14 @@
         /* Footer */
         .footer {
             padding: 20px 24px;
-            background-color: #FFFEFD;
+            background-color: #FEFDFF;
             text-align: center;
-            border-top: 1px solid #E4DFD9;
+            border-top: 1px solid #E3E0E3;
         }
 
         .footer p {
             margin: 0;
-            color: #585E68;
+            color: #615B61;
             font-size: 12px;
         }
 
@@ -231,6 +232,13 @@
         <div class="content">
             <h1>Детали звонка</h1>
 
+            {% if summary %}
+            <div class="section-title">Резюме</div>
+            <div class="summary">
+                {{ summary }}
+            </div>
+            {% endif %}
+
             <div class="meta-info">
                 <div class="meta-row">
                     <span class="meta-label">Ассистент</span>
@@ -241,8 +249,8 @@
                     <span class="meta-value">{{ direction }}</span>
                 </div>
                 <div class="meta-row">
-                    <span class="meta-label">Номер телефона</span>
-                    <span class="meta-value">{{ called_number }}</span>
+                    <span class="meta-label">Собеседник</span>
+                    <span class="meta-value">{{ counterparty_number }}</span>
                 </div>
                 <div class="meta-row">
                     <span class="meta-label">Длительность</span>
@@ -260,13 +268,6 @@
                 {% endif %}
             </div>
 
-            {% if summary %}
-            <div class="section-title">Резюме</div>
-            <div class="summary">
-                {{ summary }}
-            </div>
-            {% endif %}
-
             {% if recording_url %}
             <div class="section-title">Запись</div>
             <a href="{{ recording_url }}" class="cta-button">Прослушать запись</a>
@@ -281,14 +282,14 @@
                 </div>
                 {% endfor %}
                 {% if not messages %}
-                <p style="color: #585E68; font-style: italic; margin: 0;">Расшифровка недоступна.</p>
+                <p style="color: #615B61; font-style: italic; margin: 0;">Расшифровка недоступна.</p>
                 {% endif %}
             </div>
         </div>
 
         <div class="footer">
             <p>{{ entity_name }}</p>
-            <p><a href="{{ privacy_url }}" style="color: #585E68;">Политика конфиденциальности</a></p>
+            <p><a href="{{ privacy_url }}" style="color: #615B61;">Политика конфиденциальности</a></p>
         </div>
     </div>
 </body>

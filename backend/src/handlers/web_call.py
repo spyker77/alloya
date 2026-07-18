@@ -146,6 +146,7 @@ class WebCallHandler(ControlPlaneMixin):
         turn_detection_config = None if will_send_greeting else build_vad_config()
         session_update = await self._build_session_update(config, turn_detection_config, self.system_message)
         await ws.send(orjson.dumps(session_update).decode())
+        await self._cp_inject_call_facts(ws)  # no-op on the browser leg (no ANI); kept symmetric with telephony
 
         logger.info(f"Web call {self.session_id} - Session initialized with voice={voice}")
 
@@ -435,10 +436,6 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool:
         logger.info(f"Web call {self.session_id} - schedule_callback dry-run for {callback_dt:%Y-%m-%d %H:%M}")
-        return True
-
-    async def _cp_send_captured_message(self, summary: str, caller_name: str | None) -> bool:
-        logger.info(f"Web call {self.session_id} - take_message dry-run: {summary[:60]!r}")
         return True
 
     async def _cp_persist_assistant_line(self, text: str) -> None:

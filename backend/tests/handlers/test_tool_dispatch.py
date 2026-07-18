@@ -8,7 +8,6 @@ from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.ai.tool_definitions import (
     END_CALL,
     SCHEDULE_CALLBACK,
-    SEND_NOTIFICATION_EMAIL,
     TRANSFER_TO_HUMAN,
 )
 from src.enums.assistant import BuiltinToolEnum
@@ -25,7 +24,7 @@ DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 async def test_build_tools_excludes_all_control_and_action_tools(tool_dispatcher, fmt):
     tools = await tool_dispatcher.build_tools(fmt)
     tool_names = [t.get("name") for t in tools]
-    for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
+    for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK):
         assert tool_def.name not in tool_names
 
 
@@ -39,7 +38,6 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
 
     prompt = assemble_system_prompt(
         "Ты — помощник.",
-        all_builtins,
         has_knowledge_base=False,
         custom_tools=None,
         mode=PromptModeEnum.VOICE,
@@ -49,11 +47,11 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
     )
 
     # Any builtin/control tool the prompt NAMES must be one the model actually has.
-    for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL):
+    for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK):
         if f"`{tool_def.name}`" in prompt or f"**{tool_def.name}**" in prompt:
             assert tool_def.name in offered, f"prompt names {tool_def.name!r} but build_tools never offers it"
     # ...and every control/action tool the control plane owns must appear in NEITHER surface.
-    owned = {END_CALL.name, TRANSFER_TO_HUMAN.name, SCHEDULE_CALLBACK.name, SEND_NOTIFICATION_EMAIL.name}
+    owned = {END_CALL.name, TRANSFER_TO_HUMAN.name, SCHEDULE_CALLBACK.name}
     assert owned.isdisjoint(offered)
     assert END_CALL.name not in prompt and TRANSFER_TO_HUMAN.name not in prompt
 

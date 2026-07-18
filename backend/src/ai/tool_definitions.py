@@ -67,32 +67,3 @@ SCHEDULE_CALLBACK = ToolDefinition(
         "required": ["datetime"],
     },
 )
-
-
-SEND_NOTIFICATION_EMAIL = ToolDefinition(
-    name="send_notification_email",
-    description=(
-        "Отправить уведомление по электронной почте на указанный адрес. "
-        "Используйте, когда: собеседник просит прислать информацию по email, хочет получить подтверждение, "
-        "или нужно отправить данные, к которым собеседник сможет вернуться позже. "
-        "Составьте чёткое, деловое письмо на русском языке."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "to": {
-                "type": "string",
-                "description": "Email-адрес получателя.",
-            },
-            "subject": {
-                "type": "string",
-                "description": "Тема письма.",
-            },
-            "body": {
-                "type": "string",
-                "description": "Текст письма.",
-            },
-        },
-        "required": ["to", "subject", "body"],
-    },
-)

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import orjson
 
-from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, SEND_NOTIFICATION_EMAIL, TRANSFER_TO_HUMAN
+from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +18,6 @@ CONTROL_PLANE_TOOL_NAMES = frozenset(
     {
         END_CALL.name,
         TRANSFER_TO_HUMAN.name,
-        SEND_NOTIFICATION_EMAIL.name,
         SCHEDULE_CALLBACK.name,
         TRANSFER_TO_ASSISTANT_TOOL_NAME,
     }

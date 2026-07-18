@@ -1,7 +1,7 @@
 from .api_key import APIKey
 from .assistant import Assistant
 from .assistant_guideline import AssistantGuideline
-from .billing import BillingPlan, Invoice, LegalEntityProfile, Payment, PaymentMethod, Subscription
+from .billing import BillingPlan, Invoice, LegalEntityProfile, Payment, Subscription
 from .call import Call
 from .call_session import CallSession
 from .campaign import Campaign
@@ -39,7 +39,6 @@ __all__ = [
     "Message",
     "PartnerStatement",
     "Payment",
-    "PaymentMethod",
     "PhoneNumber",
     "Subscription",
     "Team",

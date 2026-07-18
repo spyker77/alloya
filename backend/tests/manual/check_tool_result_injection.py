@@ -29,7 +29,6 @@ async def _answer_with_tool_result(info, tool_output: str, fenced: bool) -> str:
     probe = InjectionProbe(cfg, info.assistant_id)
     probe.system_instructions = assemble_system_prompt(
         user_prompt=cfg.raw_system_prompt or "",
-        enabled_builtin_tools=cfg.enabled_builtin_tools,
         has_knowledge_base=False,
         custom_tools=cfg.tools,
         mode=PromptModeEnum.TEXT,

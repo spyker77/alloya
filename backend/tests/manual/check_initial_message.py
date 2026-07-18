@@ -35,9 +35,7 @@ SCENARIOS: list[Scenario] = [
         name="consent + greeting",
         receiver_config={
             "description": "Test: consent + greeting (assistant speaks first)",
-            "system_prompt": (
-                "You are a test assistant. Greet the caller. When they say goodbye, immediately call the end_call tool."
-            ),
+            "system_prompt": ("You are a test assistant. Greet the caller. When they say goodbye, say goodbye back."),
             "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
             "language": "ru",
@@ -49,7 +47,7 @@ SCENARIOS: list[Scenario] = [
         },
         caller_prompt_extra=(
             "You should hear a recording consent notice AND a greeting. "
-            "After you hear the greeting, say 'Спасибо, до свидания' and call end_call."
+            "After you hear the greeting, say 'Спасибо, до свидания'."
         ),
         expected_first_message=f"{CONSENT_TEXT} {GREETING_TEXT}",
         validation_keywords=["записывается", "здравствуйте"],
@@ -61,7 +59,7 @@ SCENARIOS: list[Scenario] = [
             "system_prompt": (
                 "You are a test assistant. The caller speaks first, but you must announce "
                 "the recording consent. Then wait for the caller to speak. "
-                "When they say goodbye, immediately call the end_call tool."
+                "When they say goodbye, say goodbye back."
             ),
             "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
@@ -74,7 +72,7 @@ SCENARIOS: list[Scenario] = [
         },
         caller_prompt_extra=(
             "You should hear only a recording consent notice WITHOUT a greeting. "
-            "After you hear it, say 'Спасибо, до свидания' and call end_call."
+            "After you hear it, say 'Спасибо, до свидания'."
         ),
         expected_first_message=CONSENT_TEXT,
         validation_keywords=["записывается"],
@@ -83,9 +81,7 @@ SCENARIOS: list[Scenario] = [
         name="greeting only (no recording)",
         receiver_config={
             "description": "Test: greeting only, no recording",
-            "system_prompt": (
-                "You are a test assistant. Greet the caller. When they say goodbye, immediately call the end_call tool."
-            ),
+            "system_prompt": ("You are a test assistant. Greet the caller. When they say goodbye, say goodbye back."),
             "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
             "language": "ru",
@@ -96,7 +92,7 @@ SCENARIOS: list[Scenario] = [
         },
         caller_prompt_extra=(
             "You should hear a greeting WITHOUT any recording consent notice. "
-            "After you hear the greeting, say 'Спасибо, до свидания' and call end_call."
+            "After you hear the greeting, say 'Спасибо, до свидания'."
         ),
         expected_first_message=GREETING_TEXT,
         validation_keywords=["здравствуйте"],
@@ -108,7 +104,7 @@ SCENARIOS: list[Scenario] = [
             "system_prompt": (
                 "You are a test assistant. Wait for the caller to speak first. "
                 "Respond briefly to whatever they say. "
-                "When they say goodbye, immediately call the end_call tool."
+                "When they say goodbye, say goodbye back."
             ),
             "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
@@ -120,7 +116,7 @@ SCENARIOS: list[Scenario] = [
         caller_prompt_extra=(
             "You should NOT hear anything when the call connects — silence means the "
             "assistant is waiting for you. Say 'Алло, я хотел только проверить' and wait "
-            "for a short response. Then say 'Спасибо, до свидания' and call end_call."
+            "for a short response. Then say 'Спасибо, до свидания'."
         ),
         expected_first_message=None,
         validation_keywords=[],
@@ -130,7 +126,7 @@ SCENARIOS: list[Scenario] = [
         name="long greeting (RU)",
         receiver_config={
             "description": "Test: long multi-sentence Russian greeting",
-            "system_prompt": "You are the receptionist for a dental practice. When they say goodbye, immediately call end_call.",
+            "system_prompt": "You are the receptionist for a dental practice. When they say goodbye, say goodbye back.",
             "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
             "language": "ru",
@@ -144,7 +140,7 @@ SCENARIOS: list[Scenario] = [
         },
         caller_prompt_extra=(
             "You should hear a greeting from a dental practice mentioning 'доктор Шмидт'. "
-            "After the greeting, say 'Спасибо, до свидания' and call end_call."
+            "After the greeting, say 'Спасибо, до свидания'."
         ),
         expected_first_message="Стоматологическая клиника доктора Шмидта и коллег в центре города, здравствуйте. Меня зовут Анна. Чем я могу вам помочь?",
         validation_keywords=["шмидт", "анна"],
@@ -153,7 +149,7 @@ SCENARIOS: list[Scenario] = [
         name="English greeting",
         receiver_config={
             "description": "Test: English greeting",
-            "system_prompt": "You are a receptionist. When they say goodbye, immediately call end_call.",
+            "system_prompt": "You are a receptionist. When they say goodbye, say goodbye back.",
             "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
             "language": "en",
@@ -163,8 +159,7 @@ SCENARIOS: list[Scenario] = [
             "enabled_builtin_tools": [],
         },
         caller_prompt_extra=(
-            "You should hear a greeting from TechSolutions. "
-            "After the greeting, say 'Thanks, goodbye' and call end_call."
+            "You should hear a greeting from TechSolutions. After the greeting, say 'Thanks, goodbye'."
         ),
         expected_first_message="Thank you for calling TechSolutions. How may I direct your call?",
         validation_keywords=["techsolutions"],
@@ -173,7 +168,7 @@ SCENARIOS: list[Scenario] = [
         name="debt collection greeting (sensitive)",
         receiver_config={
             "description": "Test: potentially sensitive debt collection greeting",
-            "system_prompt": "You are a payment reminder agent. When they say goodbye, immediately call end_call.",
+            "system_prompt": "You are a payment reminder agent. When they say goodbye, say goodbye back.",
             "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
             "language": "ru",
@@ -185,7 +180,7 @@ SCENARIOS: list[Scenario] = [
         },
         caller_prompt_extra=(
             "You should hear a recording consent AND a debt collection greeting. "
-            "After the greeting, say 'Спасибо, до свидания' and call end_call."
+            "After the greeting, say 'Спасибо, до свидания'."
         ),
         expected_first_message="Этот звонок записывается. Здравствуйте, это автоматический звонок по поводу неоплаченного счёта. Одну минуту, пожалуйста.",
         validation_keywords=["записывается", "счёт"],
@@ -199,8 +194,8 @@ When the call connects:
 
 Rules:
 - Keep the conversation very short (1-2 exchanges max).
-- After your brief interaction, say goodbye and immediately invoke end_call.
-- IMPORTANT: Always call end_call after saying goodbye. Never let the call hang."""
+- After your brief interaction, say goodbye plainly and then stop talking.
+- IMPORTANT: do not call any tool — the control plane hears the goodbye and ends the call."""
 
 
 def _make_caller_config(scenario: Scenario) -> dict:

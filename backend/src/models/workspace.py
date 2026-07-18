@@ -106,13 +106,6 @@ class Workspace(AbstractBase):
         passive_deletes="all",
         lazy="raise",
     )
-    payment_methods: Mapped[list["PaymentMethod"]] = relationship(
-        "PaymentMethod",
-        back_populates="workspace",
-        cascade="save-update, merge",
-        passive_deletes="all",
-        lazy="raise",
-    )
     payments: Mapped[list["Payment"]] = relationship(
         "Payment",
         back_populates="workspace",

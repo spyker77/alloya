@@ -22,7 +22,6 @@ from src.enums.telephony import (
     CallDirectionEnum,
     CallStatusEnum,
     EndCallReasonEnum,
-    MessageRoleEnum,
 )
 from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
@@ -85,11 +84,12 @@ from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, CallSessionSer
 from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
 from src.services.live import LiveConnectionManager, publish_workspace_event
-from src.services.payment import PaymentService
-from src.taskiq.tasks.email import send_call_message_task, send_transcript_email_task
+from src.services.telephony_cost import TransferLeg
+from src.taskiq.tasks.email import send_transcript_email_task
 from src.taskiq.tasks.fraud import detect_fraud_task
 from src.taskiq.tasks.notification import notify_workspace_new_call_task
 from src.taskiq.tasks.reflection import reflect_on_call_task
+from src.utils.phone import counterparty_number
 from src.utils.text_utils import substitute_variables
 from src.utils.time_utils import utcnow
 
@@ -318,6 +318,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 await self.finalize_call_once()
 
     async def _handle_media_event(self, event: TelephonyMediaReceived) -> None:
+        if event.track == "operator":
+            # After an escalate the far side is a human. Record it; never feed it to the model.
+            await self._mirror_pcm(event.audio_payload, "out")
+            return
+
         ws = self.provider_ws  # re-read each frame; None/closing during a reconnect drops that audio (bridge covers it)
         if ws is not None and ws.state.name == "OPEN":
             self.state.latest_media_timestamp = event.timestamp
@@ -337,7 +342,9 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 audio_append = {"type": "input_audio_buffer.append", "audio": event.audio_payload}
                 await ws.send(orjson.dumps(audio_append).decode())
 
-            await self._mirror_pcm(event.audio_payload, "in")
+        # Outside the session guard: the recording must survive a reconnect AND monitor mode, where there is
+        # deliberately no provider socket but the caller is still talking to a human.
+        await self._mirror_pcm(event.audio_payload, "in")
 
     async def _handle_start_event(self, event: TelephonyStreamStarted) -> None:
         self.state.call_start_time = utcnow()
@@ -459,21 +466,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
                         await self.update_call_messages(MessageBuilder.whisper_message(text))
 
-                        if self.provider_ws and self.provider_ws.state.name == "OPEN":
-                            whisper_text = (
-                                "[SUPERVISOR INSTRUCTION — not from the caller. "
-                                f"Apply this guidance to your next response]: {text}"
-                            )
-                            # Inject as user-role text item (silent — no response.create).
-                            conversation_item = {
-                                "type": "conversation.item.create",
-                                "item": {
-                                    "type": "message",
-                                    "role": MessageRoleEnum.USER,
-                                    "content": [{"type": "input_text", "text": whisper_text}],
-                                },
-                            }
-                            await self.provider_ws.send(orjson.dumps(conversation_item).decode())
+                        await self._cp_inject_context(
+                            self.provider_ws,
+                            "[SUPERVISOR INSTRUCTION — not from the caller. "
+                            f"Apply this guidance to your next response]: {text}",
+                        )
 
                         if self.call.workspace_id:
                             await publish_workspace_event(
@@ -728,26 +725,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
             logger.exception(f"Call {self.call_id} - Failed to schedule callback")
             return False
 
-    async def _cp_send_captured_message(self, summary: str, caller_name: str | None) -> bool:
-        recipients = list(self.assistant_config.transcript_email_recipients or [])
-        if not recipients:
-            logger.warning(f"Call {self.call_id} - take_message but no transcript_email_recipients configured")
-            return False
-        call = self.call
-        caller_contact = call.outgoing_number if call.direction == CallDirectionEnum.INCOMING else call.called_number
-        try:
-            await send_call_message_task.kiq(
-                recipients,
-                summary,
-                caller_name,
-                caller_contact,
-                self.assistant_config.name,
-            )
-        except Exception:
-            logger.exception(f"Call {self.call_id} - take_message enqueue failed")
-            return False
-        return True
-
     @property
     def _cp_label(self) -> str:
         return f"Call {self.call_id}"
@@ -777,9 +754,13 @@ class CallWebSocketHandler(ControlPlaneMixin):
         logger.info(f"Call {self.call_id} - *** CONTROL END ***")
         await self.request_hangup(mode=HangupMode.IMMEDIATE)
 
+    @property
+    def _cp_can_escalate(self) -> bool:
+        return bool(self.assistant_config.forward_phone_number)
+
     async def _cp_apply_escalate(self) -> None:
         phone = self.assistant_config.forward_phone_number
-        if not phone:
+        if not phone:  # _cp_can_escalate gates the announcement; this stays as the defence in depth
             logger.warning(f"Call {self.call_id} - escalation requested but no forward phone number configured")
             await self.update_call_messages(
                 MessageBuilder.transfer_failed_message("Номер для переадресации не настроен.")
@@ -797,6 +778,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
     @property
     def _cp_can_reconnect(self) -> bool:
         return True
+
+    @property
+    def _cp_caller_number(self) -> str | None:
+        call = self.call
+        return counterparty_number(call.direction, call.called_number, call.outgoing_number)
 
     async def _cp_send_reconnect_config(self, ws, system_message: str) -> None:
         await self.session_manager.send_reconnect_config(ws, system_message)
@@ -904,6 +890,21 @@ class CallWebSocketHandler(ControlPlaneMixin):
         ):
             self.state.marks_pending += 1
 
+    async def enter_monitor_mode(self) -> None:
+        if self.state.monitoring:
+            return
+        self.state.monitoring = True
+        self.state.monitor_started_monotonic = time.monotonic()
+        self.state.pending_response_event.set()  # release anything waiting on the assistant to speak
+        for task in (self.tasks.silence_monitor, self.tasks.session_heartbeat, self.tasks.whisper_listener):
+            if task and not task.done():
+                task.cancel()  # silence/idle reflexes must not nudge or hang up a live human conversation
+        provider_ws, self.provider_ws = self.provider_ws, None
+        if provider_ws is not None:
+            with contextlib.suppress(Exception):
+                await provider_ws.close()
+        logger.info(f"Call {self.call_id} - *** MONITORING *** AI silent, bridge recording the human conversation")
+
     async def request_hangup(self, mode: HangupMode = HangupMode.IMMEDIATE) -> None:
         if self.hangup_state.requested or self.hangup_state.closing:
             return
@@ -954,12 +955,16 @@ class CallWebSocketHandler(ControlPlaneMixin):
             logger.exception(f"Failed to persist call record for {self.call_id}")
 
     async def _bill_and_settle(self) -> None:
-        self.call.billed_cost = await calculate_call_billing(self.call.workspace_id, self.call.duration)
+        self.call.billed_cost = await calculate_call_billing(
+            self.call.workspace_id,
+            self.call.duration,
+            call_id=self.call.id,
+        )
         await self._record_realtime_cost()
         await self._persist_call_safe()
-        await self._debit_and_reload()
+        await self._debit()
 
-    async def _debit_and_reload(self) -> None:
+    async def _debit(self) -> None:
         try:
             if self.call.billed_cost:
                 await debit_balance(
@@ -968,7 +973,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
                     cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
                     call_id=self.call.id,
                 )
-                await _maybe_trigger_auto_reload(self.call.workspace_id)
         except Exception:
             logger.exception(f"Failed to debit balance for call {self.call_id}")
 
@@ -1048,6 +1052,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
             "wallclock_seconds": round(wallclock_seconds, 2),
             "turn_latency": self.state.turn_latency.to_summary(),
         }
+        forward_to = self.assistant_config.forward_phone_number if self.state.monitor_started_monotonic else None
+        if self.state.monitor_started_monotonic is not None and forward_to:
+            held = round(time.monotonic() - self.state.monitor_started_monotonic)
+            self.call.cost_details["transfer_leg"] = TransferLeg(to=forward_to, seconds=max(0, held)).to_summary()
 
     async def _save_recording(self) -> None:
         if not self.recorder or self.call.recording_key:
@@ -1247,12 +1255,3 @@ class CallWebSocketHandler(ControlPlaneMixin):
                     ),
                 ),
             )
-
-
-async def _maybe_trigger_auto_reload(workspace_id) -> None:
-    # Best-effort: failure logged inside PaymentService and never blocks call finalization.
-    try:
-        async with db_context() as db:
-            await PaymentService(db).trigger_auto_reload_if_needed(workspace_id)
-    except Exception:
-        logger.exception(f"Auto-reload trigger failed for workspace {workspace_id}")

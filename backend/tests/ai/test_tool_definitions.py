@@ -1,7 +1,6 @@
 from src.ai.tool_definitions import (
     END_CALL,
     SCHEDULE_CALLBACK,
-    SEND_NOTIFICATION_EMAIL,
     TRANSFER_TO_HUMAN,
 )
 
@@ -43,18 +42,4 @@ def test_schedule_callback_to_realtime_format():
     assert result["parameters"]["properties"]["datetime"]["type"] == "string"
     assert "notes" in result["parameters"]["properties"]
     assert result["parameters"]["required"] == ["datetime"]
-    assert result["parameters"]["additionalProperties"] is False
-
-
-def test_send_notification_email_to_realtime_format():
-    result = SEND_NOTIFICATION_EMAIL.to_realtime_format()
-
-    assert result["type"] == "function"
-    assert result["name"] == "send_notification_email"
-    assert "электронной почте" in result["description"].lower()
-    assert result["parameters"]["type"] == "object"
-    for field in ("to", "subject", "body"):
-        assert field in result["parameters"]["properties"]
-        assert result["parameters"]["properties"][field]["type"] == "string"
-    assert set(result["parameters"]["required"]) == {"to", "subject", "body"}
     assert result["parameters"]["additionalProperties"] is False

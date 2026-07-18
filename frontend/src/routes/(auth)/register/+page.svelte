@@ -156,8 +156,8 @@
 			<p
 				id="confirm-password-mismatch"
 				class="flex items-center gap-1 text-xs"
-				class:text-success={passwordsMatch}
-				class:text-error={passwordsMismatch}
+				class:text-success-700={passwordsMatch}
+				class:text-error-700={passwordsMismatch}
 				aria-live="polite"
 			>
 				{#if passwordsMatch}

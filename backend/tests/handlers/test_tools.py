@@ -1,5 +1,4 @@
 from datetime import timedelta
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import orjson
@@ -284,30 +283,19 @@ async def test_cp_create_callback_swaps_numbers_for_inbound_parent(db_session, c
     assert callback.outgoing_number == "+70000000001"
 
 
-async def test_cp_send_captured_message_enqueues_to_recipients(monkeypatch):
-    handler = object.__new__(CallWebSocketHandler)
-    handler.call_id = "c1"
-    handler.assistant_config = SimpleNamespace(transcript_email_recipients=["ops@salon.ru"], name="Регистратура")
-    handler.call = SimpleNamespace(
-        direction=CallDirectionEnum.INCOMING,
-        outgoing_number="+79990001122",
-        called_number="+70000000001",
-    )
-    kiq = AsyncMock()
-    monkeypatch.setattr("src.handlers.call.send_call_message_task.kiq", kiq)
+async def test_successful_transfer_monitors_instead_of_hanging_up(call_tools_executor):
+    executor, handler = call_tools_executor(forward_phone="+7930123456")
 
-    ok = await handler._cp_send_captured_message("свадебный пакет", "Иван")
+    await executor.execute_transfer("+7930123456")
 
-    assert ok is True
-    # Notified the configured recipients with the caller's number (inbound → the caller is outgoing_number).
-    kiq.assert_awaited_once_with(["ops@salon.ru"], "свадебный пакет", "Иван", "+79990001122", "Регистратура")
+    handler.enter_monitor_mode.assert_awaited_once()
+    handler.request_hangup.assert_not_awaited()
 
 
-async def test_cp_send_captured_message_no_recipients_returns_false():
-    handler = object.__new__(CallWebSocketHandler)
-    handler.call_id = "c1"
-    handler.assistant_config = SimpleNamespace(transcript_email_recipients=[], name="Регистратура")
+async def test_failed_transfer_does_not_monitor(call_tools_executor):
+    executor, handler = call_tools_executor(forward_phone="+7930123456")
+    handler.telephony_control.transfer_call = AsyncMock(return_value=False)
 
-    ok = await handler._cp_send_captured_message("свадебный пакет", None)
+    await executor.execute_transfer("+7930123456")
 
-    assert ok is False  # nowhere to send → not confirmed (the control plane speaks the truthful unavailable line)
+    handler.enter_monitor_mode.assert_not_awaited()  # nothing was bridged, so there is nothing to monitor

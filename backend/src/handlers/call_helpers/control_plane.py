@@ -9,12 +9,9 @@ import orjson
 
 from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback, callback_extract_agent
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
-from src.ai.agents.email_compose_agent import ComposedEmail, ComposeDeps, email_compose_agent
-from src.ai.agents.message_extract_agent import CapturedMessage, message_extract_agent
 from src.ai.control import ControlOutcome, decide_action
 from src.ai.models import DEFAULT_AGENT_MODEL, get_chat_model
 from src.config import CONFIG
-from src.enums.assistant import BuiltinToolEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.constants import (
@@ -38,30 +35,22 @@ from src.infrastructure.speechkit import synthesize_speech
 from src.schemas.call import AssistantConfig, TeammateRef
 from src.services.call import CallService
 from src.services.cost_tracking import CostService
-from src.services.email import normalize_email_address
-from src.taskiq.tasks.email import send_notification_email_task
 from src.utils.time_utils import current_business_time, parse_local_future_iso
 
 logger = logging.getLogger(__name__)
 
 GOODBYE_LINE = "Спасибо за обращение, всего доброго!"  # injected (SpeechKit) when the caller ends the call
 ESCALATE_LINE = "Секунду, соединяю вас с оператором, оставайтесь на линии."  # announced before an escalate transfer
+ESCALATE_UNAVAILABLE_LINE = "Сейчас не могу соединить с оператором, но постараюсь помочь сам."
 IDLE_REENGAGE_LINE = "Вы всё ещё на связи? Могу ли чем-то помочь?"  # single check-in a LEAD before the hangup
 IDLE_FAREWELL_LINE = "Не слышу вас — если что, перезвоните. Всего доброго!"  # spoken before the silence hangup; neutral on WHY it's quiet
 KB_FILLER_LINE = "Секунду, посмотрю."  # spoken WHILE off-band KB retrieval runs, so a KB turn isn't dead air
 KB_UNAVAILABLE_LINE = "Уточню это и вернусь к вам."  # spoken if off-band KB retrieval fails, so the turn isn't dead
-EMAIL_FILLER_LINE = "Секунду, подготовлю письмо."  # spoken WHILE the email is composed off-band (overlaps compose)
-EMAIL_SENT_LINE = "Готово, отправляю письмо на указанный адрес."  # true at ENQUEUE time
-EMAIL_UNAVAILABLE_LINE = "Не получилось отправить письмо, уточните, пожалуйста, адрес."  # no address / enqueue failed
-EMAIL_COMPOSE_DEADLINE = 6.0  # hard cap on the off-band compose so a send never hangs the call (matches the KB budget)
 CALLBACK_FILLER_LINE = "Секунду, оформлю обратный звонок."  # spoken WHILE the datetime is extracted off-band
 CALLBACK_SCHEDULED_LINE = "Готово, перезвоним вам в назначенное время."  # spoken only after the callback is created
 CALLBACK_UNAVAILABLE_LINE = "Не получилось записать звонок, уточните, пожалуйста, дату и время."  # no valid time
-CALLBACK_EXTRACT_DEADLINE = 6.0  # hard cap on the off-band datetime extraction (matches the KB/email budget)
-TAKE_MESSAGE_FILLER_LINE = "Секунду, запишу ваше сообщение."  # spoken WHILE the message is summarised off-band
-TAKE_MESSAGE_SENT_LINE = "Готово, передам ваше сообщение сотрудникам."  # spoken only after the message is sent
-TAKE_MESSAGE_UNAVAILABLE_LINE = "Не получилось записать сообщение, попробуйте ещё раз."  # no message / send failed
-TAKE_MESSAGE_EXTRACT_DEADLINE = 6.0  # hard cap on the off-band message extraction (matches the KB/email budget)
+CALLBACK_EXTRACT_DEADLINE = 6.0  # hard cap on the off-band datetime extraction (matches the KB budget)
+CONTEXT_PREFIX = "[КОНТЕКСТ — не от собеседника]:"  # marks injected facts so the model never reads them aloud
 RECONNECT_BRIDGE_LINE = "Секунду, восстанавливаю связь."  # SpeechKit-injected while a fresh Yandex session opens
 RECONNECT_SUMMARY_PREAMBLE = (  # folded into the reconnected session's system prompt to resume WITHOUT re-greeting
     "Связь с моделью на секунду прервалась и восстановлена. НЕ здоровайся заново, не представляйся и не упоминай "
@@ -145,8 +134,9 @@ class ControlPlaneMixin(ABC):
     @abstractmethod
     async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool: ...
 
-    @abstractmethod
-    async def _cp_send_captured_message(self, summary: str, caller_name: str | None) -> bool: ...
+    @property
+    def _cp_caller_number(self) -> str | None:
+        return None  # telephony overrides with the caller's line; a browser call has no ANI
 
     @property
     def _cp_ending(self) -> bool:
@@ -155,6 +145,10 @@ class ControlPlaneMixin(ABC):
     @property
     def _cp_can_reconnect(self) -> bool:
         return False  # web + telephony override True; a leg that can't reconnect ends after the empty-text cap
+
+    @property
+    def _cp_can_escalate(self) -> bool:
+        return True  # telephony overrides: no forward number = nothing to announce
 
     @property
     def _reflex_session_live(self) -> bool:
@@ -220,6 +214,7 @@ class ControlPlaneMixin(ABC):
             ws_url, ws_headers = self.realtime.connection_params(self.assistant_config.llm_model)
             ws = await connect_realtime_ws(ws_url, ws_headers)
             await self._cp_send_reconnect_config(ws, augmented)  # VAD on; NO greeting; summary folded in
+            await self._cp_inject_call_facts(ws)  # provider_ws is still None here — inject into the fresh socket
             if pending:
                 await self._drive_caller_turn(ws, pending)  # re-drive the unanswered caller turn so the model resumes
             self.provider_ws = ws  # publish LAST — audio only reaches a fully-configured, re-driven session
@@ -314,6 +309,25 @@ class ControlPlaneMixin(ABC):
         finally:
             self._cp_self_speech = None
 
+    async def _cp_inject_context(self, ws: Any, text: str) -> None:
+        if ws is None or ws.state.name != "OPEN":
+            return
+        item = {
+            "type": "conversation.item.create",
+            "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
+        }
+        with contextlib.suppress(Exception):  # best-effort context, never worth failing a live call over
+            await ws.send(orjson.dumps(item).decode())
+
+    async def _cp_inject_call_facts(self, ws: Any) -> None:
+        try:
+            number = self._cp_caller_number
+        except Exception:
+            logger.exception(f"{self._cp_label} - caller-number lookup failed")
+            return  # context is an optimisation; a reconnect must never die because a fact was unavailable
+        if number:
+            await self._cp_inject_context(ws, f"{CONTEXT_PREFIX} обратный звонок будет сделан на номер {number}.")
+
     async def _cp_play_reengagement(self, text: str) -> bool:
         try:
             voice = getattr(self.assistant_config.voice, "value", self.assistant_config.voice)
@@ -353,57 +367,7 @@ class ControlPlaneMixin(ABC):
         answer = result.answer if result is not None else None
         return await self._cp_play_reengagement(answer or KB_UNAVAILABLE_LINE)
 
-    async def _cp_send_email(self) -> bool:
-        if BuiltinToolEnum.SEND_NOTIFICATION_EMAIL not in self.assistant_config.enabled_builtin_tools:
-            return False
-        transcript = self._build_transcript_tail()
-        if not transcript:
-            return False
-        compose_task = asyncio.create_task(self._cp_compose_email(transcript))  # overlap compose with the filler
-        await self._cp_play_reengagement(EMAIL_FILLER_LINE)
-        composed = await compose_task
-        address = None
-        if composed is not None and composed.should_send and composed.email:
-            address = normalize_email_address(composed.email)
-        if address is None:
-            return await self._cp_play_reengagement(EMAIL_UNAVAILABLE_LINE)
-        if self._side_action_committed(SideActionEnum.SEND_EMAIL, address):
-            return False  # this exact address was already sent + confirmed — never re-send or re-announce
-        try:
-            await send_notification_email_task.kiq(address, composed.subject or "", composed.body or "")
-        except Exception:
-            logger.exception(f"{self._cp_label} - email enqueue failed")
-            return await self._cp_play_reengagement(EMAIL_UNAVAILABLE_LINE)
-        self._mark_side_action_committed(SideActionEnum.SEND_EMAIL, address)
-        return await self._cp_play_reengagement(EMAIL_SENT_LINE)  # truthful: the send is enqueued
-
-    async def _cp_compose_email(self, transcript: str) -> ComposedEmail | None:
-        try:
-            async with asyncio.timeout(EMAIL_COMPOSE_DEADLINE):
-                result = await email_compose_agent.run(
-                    f"Расшифровка звонка:\n\n{transcript}",
-                    deps=ComposeDeps(business_context=self.assistant_config.system_prompt),
-                )
-        except Exception:
-            logger.exception(f"{self._cp_label} - email compose failed")
-            return None
-        if result.usage is not None:
-            with contextlib.suppress(Exception):
-                await CostService.record_chat_completion(
-                    self.assistant_config.workspace_id,
-                    self._cp_cost_call_id,
-                    CostCategoryEnum.EMAIL_COMPOSE,
-                    DEFAULT_AGENT_MODEL,
-                    result.usage.input_tokens or 0,
-                    result.usage.output_tokens or 0,
-                )
-        return result.output
-
     async def _cp_schedule_callback(self) -> bool:
-        # Off-band write action, in-call: extract the datetime deterministically and create the callback — never
-        # trusting the realtime model to fire the tool. Mirrors _cp_send_email; the extractor is the real gate.
-        if BuiltinToolEnum.SCHEDULE_CALLBACK not in self.assistant_config.enabled_builtin_tools:
-            return False
         transcript = self._build_transcript_tail()
         if not transcript:
             return False
@@ -420,43 +384,6 @@ class ControlPlaneMixin(ABC):
             return await self._cp_play_reengagement(CALLBACK_UNAVAILABLE_LINE)
         self._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, callback_dt.isoformat())
         return await self._cp_play_reengagement(CALLBACK_SCHEDULED_LINE)
-
-    async def _cp_take_message(self) -> bool:
-        if BuiltinToolEnum.TAKE_MESSAGE not in self.assistant_config.enabled_builtin_tools:
-            return False
-        transcript = self._build_transcript_tail()
-        if not transcript:
-            return False
-        extract_task = asyncio.create_task(self._cp_extract_message(transcript))  # overlap with the filler
-        await self._cp_play_reengagement(TAKE_MESSAGE_FILLER_LINE)
-        captured = await extract_task
-        if captured is None or not captured.should_capture or not captured.summary:
-            return await self._cp_play_reengagement(TAKE_MESSAGE_UNAVAILABLE_LINE)
-        if self._side_action_committed(SideActionEnum.TAKE_MESSAGE, captured.summary):
-            return False  # this exact message was already passed on — don't double-notify
-        if not await self._cp_send_captured_message(captured.summary, captured.caller_name):
-            return await self._cp_play_reengagement(TAKE_MESSAGE_UNAVAILABLE_LINE)
-        self._mark_side_action_committed(SideActionEnum.TAKE_MESSAGE, captured.summary)
-        return await self._cp_play_reengagement(TAKE_MESSAGE_SENT_LINE)
-
-    async def _cp_extract_message(self, transcript: str) -> CapturedMessage | None:
-        try:
-            async with asyncio.timeout(TAKE_MESSAGE_EXTRACT_DEADLINE):
-                result = await message_extract_agent.run(f"Расшифровка звонка:\n\n{transcript}")
-        except Exception:
-            logger.exception(f"{self._cp_label} - message extraction failed")
-            return None
-        if result.usage is not None:
-            with contextlib.suppress(Exception):
-                await CostService.record_chat_completion(
-                    self.assistant_config.workspace_id,
-                    self._cp_cost_call_id,
-                    CostCategoryEnum.MESSAGE_EXTRACT,
-                    DEFAULT_AGENT_MODEL,
-                    result.usage.input_tokens or 0,
-                    result.usage.output_tokens or 0,
-                )
-        return result.output
 
     def _side_action_committed(self, action: SideActionEnum, value: str) -> bool:
         return (action, value) in self._completed_side_actions
@@ -513,6 +440,7 @@ class ControlPlaneMixin(ABC):
             logger.warning(
                 f"{self._cp_label} - empty-text loop (streak {self._empty_text_streak}) → reconnect requested"
             )
+            await self._cp_drain_side_actions()
             self._reconnect_requested = True
             return True
         logger.error(
@@ -616,11 +544,15 @@ class ControlPlaneMixin(ABC):
             await self._apply_control_decision(decision)
         await self._maybe_recover_dead_turn(is_greeting, produced, control_acted, kb_query, side_acted=acted_side)
 
+    async def _cp_drain_side_actions(self) -> None:
+        decision = await self._resolve_pending_control()
+        for action in decision.actions if decision is not None else []:
+            if not self.state.finalized:
+                await self._cp_dispatch_side_action(action)
+
     async def _cp_dispatch_side_action(self, action: SideActionEnum) -> bool:
         executor = {
-            SideActionEnum.SEND_EMAIL: self._cp_send_email,
             SideActionEnum.SCHEDULE_CALLBACK: self._cp_schedule_callback,
-            SideActionEnum.TAKE_MESSAGE: self._cp_take_message,
         }.get(action)
         return await executor() if executor else False
 
@@ -650,6 +582,11 @@ class ControlPlaneMixin(ABC):
             return
         if self._cp_caller_speaking:
             logger.info(f"{self._cp_label} - deferred ESCALATE (caller mid-utterance)")
+            return
+        if not self._cp_can_escalate:
+            # Feasibility BEFORE the announcement: promising an operator we cannot reach is the false-confirm bug.
+            logger.warning(f"{self._cp_label} - ESCALATE requested but this leg cannot transfer; staying")
+            await self._cp_play_reengagement(ESCALATE_UNAVAILABLE_LINE)
             return
         logger.info(f"{self._cp_label} - CONTROL ESCALATE → announce + transfer")
         if self.provider_ws is not None:

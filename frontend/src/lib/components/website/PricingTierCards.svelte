@@ -7,6 +7,7 @@
 	import { PRICING_TIERS } from '$lib/data/pricing';
 	import { REGION } from '$lib/region';
 	import { Gift } from 'lucide-svelte';
+	import { Button } from '$lib/components/ui/button';
 	import SegmentedControl from '$lib/components/ui/segmented-control/segmented-control.svelte';
 	import TierCard from './TierCard.svelte';
 
@@ -24,7 +25,7 @@
 </script>
 
 {#snippet savingsBadge(text: string, layout: string)}
-	<span class={cn('text-success items-center gap-1.5 text-sm font-medium whitespace-nowrap', layout)}>
+	<span class={cn('text-success-700 items-center gap-1.5 text-sm font-medium whitespace-nowrap', layout)}>
 		<Gift class="h-4 w-4" aria-hidden="true" />
 		<span>{text}</span>
 	</span>
@@ -57,17 +58,14 @@
 			highlighted={tier.popular}
 		>
 			{#snippet action()}
-				<a
+				<Button
 					href={localizeHref('/register')}
-					class={cn(
-						'flex items-center justify-center rounded-xl px-6 py-3 text-sm font-semibold transition-colors',
-						tier.popular
-							? 'bg-primary text-primary-foreground hover:bg-primary/90'
-							: 'bg-muted text-foreground hover:bg-muted/80'
-					)}
+					variant={tier.popular ? 'default' : 'secondary'}
+					size="lg"
+					class="w-full px-8"
 				>
 					{m.website_pricing_tier_cta()}
-				</a>
+				</Button>
 			{/snippet}
 		</TierCard>
 	{/each}

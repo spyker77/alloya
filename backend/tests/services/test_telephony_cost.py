@@ -68,7 +68,7 @@ async def test_reconcile_empty_returns_zeros(db_session):
     reconciler = TelephonyCostReconciler()
     stats = await reconciler.reconcile()
 
-    assert stats == {"voice_recorded": 0, "voice_skipped": 0}
+    assert stats == {"voice_recorded": 0, "voice_skipped": 0, "transfer_recorded": 0, "transfer_skipped": 0}
 
 
 async def test_reconcile_skips_when_price_none(create_call, create_phone_number):
@@ -142,3 +142,60 @@ async def test_reconcile_byoc_sip_call_has_zero_carrier_cost(create_call, create
             select(func.count()).select_from(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE)
         )
         assert result.scalar_one() == 0
+
+
+async def test_reconcile_prices_the_operator_leg_of_a_transferred_call(create_call, create_phone_number):
+    phone = await create_phone_number(provider=TelephonyProviderEnum.LIVEKIT)
+    await create_call(
+        call_sid="LK_transferred",
+        ended_at=utcnow(),
+        phone_number_id=phone.id,
+        called_number="+79991234567",
+        duration=120,
+        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 60}},
+    )
+
+    stats = await TelephonyCostReconciler().reconcile()
+
+    assert stats["voice_recorded"] == 1 and stats["transfer_recorded"] == 1
+    async with db_context() as db:
+        result = await db.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_TRANSFER))
+        events = list(result.scalars().all())
+    assert len(events) == 1
+    assert events[0].detail["to"] == "+79995556677" and events[0].detail["leg"] == "operator"
+    assert events[0].amount_minor > 0  # the leg we hold for the whole human conversation is now on the ledger
+
+
+async def test_reconcile_without_a_transfer_records_no_operator_leg(create_call, create_phone_number):
+    phone = await create_phone_number(provider=TelephonyProviderEnum.LIVEKIT)
+    await create_call(
+        call_sid="LK_no_transfer",
+        ended_at=utcnow(),
+        phone_number_id=phone.id,
+        called_number="+79991234567",
+        duration=60,
+    )
+
+    stats = await TelephonyCostReconciler().reconcile()
+
+    assert stats["voice_recorded"] == 1 and stats["transfer_recorded"] == 0
+
+
+async def test_transferred_call_is_not_priced_twice_on_a_second_pass(create_call, create_phone_number):
+    phone = await create_phone_number(provider=TelephonyProviderEnum.LIVEKIT)
+    await create_call(
+        call_sid="LK_transfer_idempotent",
+        ended_at=utcnow(),
+        phone_number_id=phone.id,
+        called_number="+79991234567",
+        duration=120,
+        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 60}},
+    )
+
+    await TelephonyCostReconciler().reconcile()
+    second = await TelephonyCostReconciler().reconcile()
+
+    assert second["transfer_recorded"] == 0  # the voice-event guard excludes the call from the next sweep
+    async with db_context() as db:
+        result = await db.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_TRANSFER))
+        assert len(list(result.scalars().all())) == 1

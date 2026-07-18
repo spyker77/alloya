@@ -23,14 +23,14 @@ from src.infrastructure.db import get_db
 from src.infrastructure.payments.base import WIRE_PROVIDERS, WebhookEvent, WebhookEventType
 from src.infrastructure.payments.factory import create_payment_provider
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
-from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentMethod, Subscription
+from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
 from src.models.cost_event import CostEvent
 from src.models.workspace import Workspace
 from src.schemas.billing import ChangePlanResponse, CheckoutResponse, InvoiceResponse, SubscriptionResponse
 from src.schemas.workspace import LegalEntityProfileResponse
-from src.services.billing import on_payment_credited
+from src.services.billing import is_paid_through, on_payment_credited
 from src.services.invoice import InvoiceService
-from src.services.workspace import get_workspace_owner_email
+from src.taskiq.tasks.billing import release_workspace_phones_task
 from src.utils.billing_dates import generate_order_ref, next_billing_date, prorate_amount
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -40,7 +40,6 @@ logger = logging.getLogger(__name__)
 TOPUP_MIN_KOPECKS = 10_000  # 100 ₽
 WIRE_INVOICE_DEBOUNCE = timedelta(hours=1)
 CHECKOUT_DEBOUNCE = timedelta(minutes=5)
-AUTO_RELOAD_DEBOUNCE = timedelta(minutes=2)
 
 
 class PaymentService:
@@ -73,6 +72,7 @@ class PaymentService:
         newly_refunded = new_total - payment.refunded_amount  # 0 once the cap is hit → replay-safe
         payment.refunded_amount = new_total
         payment.refunded_at = utcnow()
+        revoke_plan_access = False
         if newly_refunded > 0 and payment.plan_id is None:
             subscription = (
                 await self.db.execute(
@@ -92,7 +92,23 @@ class PaymentService:
                         detail={"payment_id": str(payment.id), "provider_transaction_id": provider_transaction_id},
                     )
                 )
+        elif newly_refunded > 0 and payment.plan_id is not None and new_total >= payment.amount:
+            subscription = (
+                await self.db.execute(
+                    select(Subscription).where(Subscription.workspace_id == payment.workspace_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if subscription is not None and subscription.status == SubscriptionStatusEnum.ACTIVE:
+                subscription.status = SubscriptionStatusEnum.CANCELLED
+                revoke_plan_access = True
+        elif newly_refunded > 0 and payment.plan_id is not None:
+            logger.warning(
+                f"Partial refund on plan payment {payment.id} "
+                f"({new_total}/{payment.amount}) — subscription access left unchanged, needs review"
+            )
         await self.db.commit()
+        if revoke_plan_access:
+            await release_workspace_phones_task.kiq(str(payment.workspace_id))
         return payment
 
     async def list_active_plans(self) -> list[BillingPlan]:
@@ -375,8 +391,7 @@ class PaymentService:
             )
         ).scalar_one_or_none()
         if profile is not None:
-            if profile.status != LegalEntityProfileStatusEnum.PAID:
-                profile.status = LegalEntityProfileStatusEnum.INVOICED
+            profile.status = LegalEntityProfileStatusEnum.INVOICED
             profile.invoice_number = invoice_number
             profile.invoice_requested_at = profile.invoice_requested_at or now
             profile.invoiced_at = now
@@ -508,11 +523,20 @@ class PaymentService:
         if amount < TOPUP_MIN_KOPECKS:
             raise ValueError(f"Минимальная сумма пополнения — {TOPUP_MIN_KOPECKS} копеек")
 
+        subscription = await self.get_subscription(workspace_id)
+        if subscription and subscription.status == SubscriptionStatusEnum.TRIALING:
+            raise ValueError("Пополнение доступно после выбора тарифа — на пробном периоде баланс не расходуется")
+
         if payment_provider == PaymentProviderEnum.BANK_TRANSFER:
             return await self._create_wire_topup(workspace_id, amount, customer_email)
 
         return await self._create_card_topup(
-            workspace_id, amount, payment_provider, customer_email, success_url, fail_url
+            workspace_id,
+            amount,
+            payment_provider,
+            customer_email,
+            success_url,
+            fail_url,
         )
 
     async def _create_card_topup(
@@ -610,142 +634,6 @@ class PaymentService:
             raise ValueError(f"Workspace {workspace_id} has no billing currency set")
         return currency
 
-    async def set_auto_reload(
-        self,
-        workspace_id: UUID,
-        enabled: bool,
-        threshold_minor: int | None,
-        amount_minor: int | None,
-    ) -> Subscription | None:
-        # Returns sub with `plan` eager-loaded.
-        if enabled and (threshold_minor is None or amount_minor is None):
-            raise ValueError("При включённом автопополнении требуются порог и сумма")
-        if (
-            enabled
-            and threshold_minor is not None
-            and amount_minor is not None
-            and (threshold_minor < 0 or amount_minor < TOPUP_MIN_KOPECKS)
-        ):
-            raise ValueError("Некорректные значения автопополнения")
-
-        result = await self.db.execute(
-            select(Subscription)
-            .options(selectinload(Subscription.plan))
-            .where(Subscription.workspace_id == workspace_id)
-            .with_for_update()
-        )
-        subscription = result.scalar_one_or_none()
-        if subscription is None:
-            return None
-
-        subscription.auto_reload_enabled = enabled
-        subscription.auto_reload_threshold_minor = threshold_minor if enabled else None
-        subscription.auto_reload_amount_minor = amount_minor if enabled else None
-        await self.db.commit()
-        return subscription
-
-    async def trigger_auto_reload_if_needed(self, workspace_id: UUID) -> bool:
-        now = utcnow()
-
-        sub_result = await self.db.execute(
-            select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
-        )
-        subscription = sub_result.scalar_one_or_none()
-        if subscription is None or not subscription.auto_reload_enabled:
-            return False
-        threshold = subscription.auto_reload_threshold_minor
-        amount = subscription.auto_reload_amount_minor
-        if threshold is None or amount is None:
-            return False
-        if subscription.credit_balance >= threshold:
-            return False
-        if subscription.payment_provider is None:
-            return False
-
-        existing = await self.db.execute(
-            select(Payment)
-            .where(
-                Payment.workspace_id == workspace_id,
-                Payment.payment_provider == subscription.payment_provider,
-                Payment.description.like("Auto-reload%"),
-                Payment.created_at >= now - AUTO_RELOAD_DEBOUNCE,
-            )
-            .order_by(Payment.created_at.desc())
-            .limit(1)
-        )
-        if existing.scalar_one_or_none() is not None:
-            return False
-
-        pm_result = await self.db.execute(
-            select(PaymentMethod).where(
-                PaymentMethod.workspace_id == workspace_id,
-                PaymentMethod.payment_provider == subscription.payment_provider,
-                PaymentMethod.is_default,
-            )
-        )
-        payment_method = pm_result.scalar_one_or_none()
-        if payment_method is None:
-            return False
-
-        currency = await self.get_workspace_currency(workspace_id)
-        amount_label = format_amount(amount, currency)
-        payment_provider = subscription.payment_provider
-        payment = Payment(
-            workspace_id=workspace_id,
-            amount=amount,
-            currency=currency,
-            status=PaymentStatusEnum.PENDING,
-            payment_provider=payment_provider,
-            description=f"Auto-reload topup: {amount_label}",
-        )
-        self.db.add(payment)
-        await self.db.flush()
-        payment_id = payment.id
-
-        # Snapshot the token before we commit and release the lock.
-        token = self.crypto.decrypt_string(
-            payment_method.provider_token_encrypted, payment_method.encryption_key_version
-        )
-        owner_email = await get_workspace_owner_email(self.db, workspace_id)
-        await self.db.commit()
-
-        provider = create_payment_provider(payment_provider)
-        charge = await provider.charge_token(
-            token=token,
-            amount=amount,
-            currency=currency.value,
-            order_id=str(payment_id),
-            description=f"Alloya — auto-reload ({amount_label})",
-            customer_email=owner_email,
-        )
-
-        payment = (
-            await self.db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())
-        ).scalar_one()
-
-        if charge.success:
-            payment.status = PaymentStatusEnum.SUCCEEDED
-            payment.provider_transaction_id = charge.provider_transaction_id
-            payment.paid_at = utcnow()
-            sub_row = (
-                await self.db.execute(
-                    select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
-                )
-            ).scalar_one()
-            sub_row.credit_balance += amount
-            payment.subscription_id = sub_row.id
-            await self.db.commit()
-
-            await on_payment_credited(workspace_id, amount)
-            logger.info(f"Auto-reload charged {amount} kopecks for workspace {workspace_id}")
-            return True
-
-        payment.status = PaymentStatusEnum.FAILED
-        payment.provider_data = {"error": charge.error}
-        await self.db.commit()
-        logger.warning(f"Auto-reload charge failed for workspace {workspace_id}: {charge.error}")
-        return False
-
     async def _activate_or_create_subscription(
         self,
         workspace_id: UUID,
@@ -836,6 +724,27 @@ class PaymentService:
 
         return subscription
 
+    async def resume_subscription(self, workspace_id: UUID) -> Subscription | None:
+        result = await self.db.execute(
+            select(Subscription)
+            .options(selectinload(Subscription.plan))
+            .where(Subscription.workspace_id == workspace_id)
+            .with_for_update()
+        )
+        subscription = result.scalar_one_or_none()
+        if not subscription:
+            return None
+        if not subscription.cancel_at_period_end or subscription.status != SubscriptionStatusEnum.ACTIVE:
+            raise ValueError("Подписка не запланирована к отмене")
+        if not is_paid_through(subscription):
+            raise ValueError("Оплаченный период уже закончился — оформите подписку заново")
+
+        subscription.cancel_at_period_end = False
+        subscription.cancelled_at = None
+        await self.db.commit()
+
+        return subscription
+
     async def change_plan(
         self,
         workspace_id: UUID,
@@ -898,90 +807,9 @@ class PaymentService:
         payment_id: UUID | None = None
 
         if net_charge > 0:
-            pm_result = await self.db.execute(
-                select(PaymentMethod)
-                .where(
-                    PaymentMethod.workspace_id == workspace_id,
-                    PaymentMethod.payment_provider == subscription.payment_provider,
-                    PaymentMethod.is_default,
-                )
-                .with_for_update()
+            raise ValueError(
+                "Платный переход на другой тариф пока недоступен — пополните баланс или напишите в поддержку"
             )
-            payment_method = pm_result.scalar_one_or_none()
-            if not payment_method:
-                raise ValueError("Нет способа оплаты для немедленного списания")
-
-            in_flight = await self.db.execute(
-                select(Payment.id)
-                .where(
-                    Payment.workspace_id == workspace_id,
-                    Payment.subscription_id == subscription.id,
-                    Payment.payment_provider == subscription.payment_provider,
-                    Payment.status == PaymentStatusEnum.PENDING,
-                    Payment.created_at >= now - CHECKOUT_DEBOUNCE,
-                )
-                .limit(1)
-            )
-            if in_flight.scalar_one_or_none() is not None:
-                raise ValueError("Смена плана уже выполняется. Подождите завершения операции.")
-
-            payment = Payment(
-                workspace_id=workspace_id,
-                subscription_id=subscription.id,
-                amount=net_charge,
-                currency=new_plan.currency,
-                status=PaymentStatusEnum.PENDING,
-                payment_provider=subscription.payment_provider,
-                description=f"Plan change: {old_plan.name} → {new_plan.name}",
-            )
-            self.db.add(payment)
-            await self.db.flush()
-            payment_id = payment.id
-            provider_kind = subscription.payment_provider
-            charge_currency = new_plan.currency.value
-            charge_description = f"Alloya — Upgrade to {new_plan.name}"
-            provider_token = self.crypto.decrypt_string(
-                payment_method.provider_token_encrypted,
-                payment_method.encryption_key_version,
-            )
-            owner_email = await get_workspace_owner_email(self.db, workspace_id)
-            await self.db.commit()
-
-            provider = create_payment_provider(provider_kind)
-            charge_result = await provider.charge_token(
-                token=provider_token,
-                amount=net_charge,
-                currency=charge_currency,
-                order_id=str(payment_id),
-                description=charge_description,
-                customer_email=owner_email,
-            )
-
-            payment = (
-                await self.db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())
-            ).scalar_one()
-            if not charge_result.success:
-                payment.status = PaymentStatusEnum.FAILED
-                payment.provider_data = {"error": charge_result.error}
-                await self.db.commit()
-                raise ValueError(f"Ошибка оплаты: {charge_result.error}")
-            payment.status = PaymentStatusEnum.SUCCEEDED
-            payment.provider_transaction_id = charge_result.provider_transaction_id
-            payment.paid_at = now
-
-            subscription = (
-                await self.db.execute(
-                    select(Subscription)
-                    .options(selectinload(Subscription.plan))
-                    .where(
-                        Subscription.workspace_id == workspace_id,
-                        Subscription.status == SubscriptionStatusEnum.ACTIVE,
-                    )
-                    .with_for_update()
-                )
-            ).scalar_one()
-            old_plan = subscription.plan
-            new_plan = (await self.db.execute(select(BillingPlan).where(BillingPlan.id == new_plan_id))).scalar_one()
 
         elif net_credit > 0:
             subscription.credit_balance += net_credit
@@ -1030,138 +858,6 @@ class PaymentService:
 
     async def get_payment_by_id(self, payment_id: UUID) -> Payment | None:
         result = await self.db.execute(select(Payment).where(Payment.id == payment_id))
-        return result.scalar_one_or_none()
-
-    async def list_payment_methods(self, workspace_id: UUID) -> list[PaymentMethod]:
-        result = await self.db.execute(
-            select(PaymentMethod)
-            .where(PaymentMethod.workspace_id == workspace_id)
-            .order_by(PaymentMethod.created_at.desc())
-        )
-        return list(result.scalars().all())
-
-    async def _save_payment_method(
-        self,
-        workspace_id: UUID,
-        payment_provider: PaymentProviderEnum,
-        provider_token: str,
-        card_last_four: str | None = None,
-        card_brand: str | None = None,
-        card_expiry_month: int | None = None,
-        card_expiry_year: int | None = None,
-    ) -> PaymentMethod:
-        # Demotes existing default for this provider. Token is Fernet-sealed. Caller commits.
-        existing = await self.db.execute(
-            select(PaymentMethod)
-            .where(
-                PaymentMethod.workspace_id == workspace_id,
-                PaymentMethod.payment_provider == payment_provider,
-                PaymentMethod.is_default,
-            )
-            .with_for_update()
-        )
-        for pm in existing.scalars().all():
-            pm.is_default = False
-
-        ciphertext, key_version = self.crypto.encrypt_string(provider_token)
-
-        method = PaymentMethod(
-            workspace_id=workspace_id,
-            payment_provider=payment_provider,
-            provider_token_encrypted=ciphertext,
-            encryption_key_version=key_version,
-            card_last_four=card_last_four,
-            card_brand=card_brand,
-            card_expiry_month=card_expiry_month,
-            card_expiry_year=card_expiry_year,
-            is_default=True,
-        )
-        self.db.add(method)
-        return method
-
-    async def set_default_payment_method(self, workspace_id: UUID, method_id: UUID) -> PaymentMethod:
-        result = await self.db.execute(
-            select(PaymentMethod)
-            .where(
-                PaymentMethod.id == method_id,
-                PaymentMethod.workspace_id == workspace_id,
-            )
-            .with_for_update()
-        )
-        method = result.scalar_one_or_none()
-        if method is None:
-            raise ValueError("Способ оплаты не найден")
-
-        if method.is_default:
-            return method
-
-        existing_defaults = await self.db.execute(
-            select(PaymentMethod)
-            .where(
-                PaymentMethod.workspace_id == workspace_id,
-                PaymentMethod.payment_provider == method.payment_provider,
-                PaymentMethod.is_default,
-                PaymentMethod.id != method.id,
-            )
-            .with_for_update()
-        )
-        for pm in existing_defaults.scalars().all():
-            pm.is_default = False
-
-        method.is_default = True
-        await self.db.commit()
-        await self.db.refresh(method)
-        return method
-
-    async def delete_payment_method(self, workspace_id: UUID, method_id: UUID) -> bool:
-        result = await self.db.execute(
-            select(PaymentMethod)
-            .where(
-                PaymentMethod.id == method_id,
-                PaymentMethod.workspace_id == workspace_id,
-            )
-            .with_for_update()
-        )
-        method = result.scalar_one_or_none()
-        if not method:
-            return False
-
-        if method.is_default:
-            successor_result = await self.db.execute(
-                select(PaymentMethod)
-                .where(
-                    PaymentMethod.workspace_id == workspace_id,
-                    PaymentMethod.payment_provider == method.payment_provider,
-                    PaymentMethod.id != method_id,
-                )
-                .order_by(PaymentMethod.created_at.desc())
-                .limit(1)
-                .with_for_update()
-            )
-            successor = successor_result.scalar_one_or_none()
-            if successor is None:
-                sub = await self.get_subscription(workspace_id)
-                if sub and sub.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE):
-                    raise ValueError("Нельзя удалить единственный способ оплаты при активной подписке")
-            else:
-                successor.is_default = True
-
-        await self.db.delete(method)
-        await self.db.commit()
-        return True
-
-    async def get_default_payment_method(
-        self,
-        workspace_id: UUID,
-        payment_provider: PaymentProviderEnum,
-    ) -> PaymentMethod | None:
-        result = await self.db.execute(
-            select(PaymentMethod).where(
-                PaymentMethod.workspace_id == workspace_id,
-                PaymentMethod.payment_provider == payment_provider,
-                PaymentMethod.is_default,
-            )
-        )
         return result.scalar_one_or_none()
 
     async def process_payment_webhook(
@@ -1297,24 +993,6 @@ class PaymentService:
         merged.update(event.metadata or {})
         payment.provider_data = merged
         payment.paid_at = utcnow()
-
-        if event.token:
-            expiry_month = event.card_expiry_month
-            expiry_year = event.card_expiry_year
-            if expiry_month is not None and not (1 <= expiry_month <= 12):
-                expiry_month = None
-            if expiry_year is not None and expiry_year < 2000:
-                expiry_year = None
-
-            await self._save_payment_method(
-                workspace_id=payment.workspace_id,
-                payment_provider=payment_provider,
-                provider_token=event.token,
-                card_last_four=event.card_last_four,
-                card_brand=event.card_brand,
-                card_expiry_month=expiry_month,
-                card_expiry_year=expiry_year,
-            )
 
         credited = False
         credited_amount = 0

@@ -1,8 +1,20 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum
+from sqlalchemy import select
+
+from src.enums.billing import (
+    BillingIntervalEnum,
+    CostCategoryEnum,
+    PaymentProviderEnum,
+    PaymentStatusEnum,
+    SubscriptionStatusEnum,
+)
+from src.enums.telephony import CallStatusEnum
 from src.infrastructure.payments.base import WebhookEvent
+from src.models.billing import Subscription
+from src.models.cost_event import CostEvent
+from src.services.billing import debit_balance
 from src.services.payment_reconciler import CARD_MAX_AGE, STALE_AFTER, PaymentReconciler
 from src.utils.time_utils import utcnow
 
@@ -190,3 +202,55 @@ async def test_reconcile_keeps_recent_orphan_card_payment_pending(db_session, cr
     assert stats["expired_to_failed"] == 0
     await db_session.refresh(payment)
     assert payment.status == PaymentStatusEnum.PENDING
+
+
+async def test_customer_debit_reconciler_recovers_a_lost_charge(
+    db_session,
+    create_subscription,
+    create_call,
+    test_user,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    await create_call(status=CallStatusEnum.COMPLETED, billed_cost=5_000, ended_at=utcnow())
+
+    stats = await PaymentReconciler().reconcile_customer_debits()
+
+    assert stats["debited"] == 1
+    events = (
+        (
+            await db_session.execute(
+                select(CostEvent).where(CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(events) == 1 and events[0].amount_minor == 5_000
+    sub = (
+        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert sub.credit_balance == 95_000  # 100_000 - 5_000
+
+
+async def test_customer_debit_reconciler_is_idempotent_against_a_landed_charge(
+    db_session,
+    create_subscription,
+    create_call,
+    test_user,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    call = await create_call(status=CallStatusEnum.COMPLETED, billed_cost=5_000, ended_at=utcnow())
+    await debit_balance(
+        test_user.workspace_id,
+        5_000,
+        cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
+        call_id=call.id,
+    )
+
+    stats = await PaymentReconciler().reconcile_customer_debits()
+
+    assert stats["debited"] == 0  # nothing left to recover
+    sub = (
+        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert sub.credit_balance == 95_000  # debited exactly once

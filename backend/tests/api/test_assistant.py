@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 from PIL import Image
+from sqlalchemy import update
 
 from src.enums.assistant import (
     AgentRoleEnum,
@@ -114,6 +115,22 @@ async def test_list_assistants(test_client, auth_headers, create_assistant):
     assert "items" in data
     assert "total" in data
     assert data["total"] >= 3
+
+
+async def test_list_assistants_survives_a_retired_builtin_tool(test_client, auth_headers, create_assistant, db_session):
+    assistant = await create_assistant()
+    await db_session.execute(
+        update(AssistantModel)
+        .where(AssistantModel.id == assistant.id)
+        .values(enabled_builtin_tools=["transfer", "send_notification_email"])
+    )
+    await db_session.commit()
+
+    response = await test_client.get("/assistants", headers=auth_headers)
+
+    assert response.status_code == 200
+    row = next(a for a in response.json()["items"] if a["id"] == str(assistant.id))
+    assert row["enabled_builtin_tools"] == ["transfer"]  # retired value dropped, the live one intact
 
 
 async def test_list_assistants_pagination(test_client, auth_headers, create_assistant):

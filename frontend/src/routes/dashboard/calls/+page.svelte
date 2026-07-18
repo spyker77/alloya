@@ -459,7 +459,7 @@
 								class={phoneError ? 'border-destructive' : ''}
 							/>
 							{#if phoneError}
-								<p class="text-destructive text-sm">{phoneError}</p>
+								<p class="text-error-700 text-sm">{phoneError}</p>
 							{/if}
 						</div>
 						<div class="space-y-2">

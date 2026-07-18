@@ -92,6 +92,64 @@ async def test_process_phone_renewal_renews_when_funded(
     assert sub.credit_balance == 100_000 - 37_000
 
 
+async def test_process_phone_renewal_warns_when_rental_drains_the_balance(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+    monkeypatch,
+):
+    enqueued: list[str] = []
+    monkeypatch.setattr(
+        "src.taskiq.tasks.billing.notify_low_balance_task.kiq",
+        AsyncMock(side_effect=lambda ws_id: enqueued.append(ws_id)),
+    )
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=60_000)
+    phone = await create_phone_number(
+        phone_number="+74950000031",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        monthly_fee_minor=37_000,  # 60_000 - 37_000 = 23_000, under the 50_000 alert threshold
+        next_charged_at=utcnow() - timedelta(hours=1),
+    )
+    await db_session.commit()
+
+    result = await process_phone_renewal_task(str(phone.id))
+
+    assert result["status"] == "renewed"
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 23_000
+    assert enqueued == [str(sub.workspace_id)]  # the warning fired on the rental path, not just on overage
+    assert sub.low_balance_notified_at is not None  # cooldown stamped in the same transaction
+
+
+async def test_process_phone_renewal_does_not_warn_while_balance_is_healthy(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+    monkeypatch,
+):
+    enqueued: list[str] = []
+    monkeypatch.setattr(
+        "src.taskiq.tasks.billing.notify_low_balance_task.kiq",
+        AsyncMock(side_effect=lambda ws_id: enqueued.append(ws_id)),
+    )
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    phone = await create_phone_number(
+        phone_number="+74950000032",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        monthly_fee_minor=37_000,  # leaves 63_000, still above the threshold
+        next_charged_at=utcnow() - timedelta(hours=1),
+    )
+    await db_session.commit()
+
+    await process_phone_renewal_task(str(phone.id))
+
+    await db_session.refresh(sub)
+    assert enqueued == []
+    assert sub.low_balance_notified_at is None
+
+
 async def test_process_phone_renewal_anchors_from_previous_due_date(
     db_session,
     test_user,

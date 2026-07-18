@@ -80,7 +80,7 @@
 		</Button>
 	</div>
 	{#if emailError}
-		<p id="email-input-error" class="text-destructive text-xs">{emailError}</p>
+		<p id="email-input-error" class="text-error-700 text-xs">{emailError}</p>
 	{:else if helpText}
 		<p class="text-muted-foreground text-xs">{helpText}</p>
 	{/if}

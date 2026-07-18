@@ -46,10 +46,10 @@ def test_no_arg_tool_yields_empty_object():
 
 
 def test_end_marker_is_stripped():
-    text = '[TOOL_CALL_START]send_notification_email\n{"subject":"привет"}[TOOL_CALL_END]'
+    text = '[TOOL_CALL_START]schedule_callback\n{"datetime":"завтра"}[TOOL_CALL_END]'
     _, calls = extract_inline_tool_calls(text)
-    assert calls[0].name == "send_notification_email"
-    assert orjson.loads(calls[0].arguments) == {"subject": "привет"}
+    assert calls[0].name == "schedule_callback"
+    assert orjson.loads(calls[0].arguments) == {"datetime": "завтра"}
 
 
 def test_multiple_calls():
@@ -130,7 +130,6 @@ def test_strip_narrated_control_tags_removes_end_call_and_transfer():
         == "Спасибо за обращение, всего доброго!"
     )
     assert strip_narrated_control_tags("Соединяю вас <transfer_to_human>") == "Соединяю вас"
-    assert strip_narrated_control_tags("Готово <send_notification_email>") == "Готово"
 
 
 def test_strip_narrated_control_tags_preserves_speech_and_non_control_tags():

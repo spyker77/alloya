@@ -10,7 +10,6 @@ import orjson
 from src.config import CONFIG
 from src.enums.common import EnvironmentEnum
 from src.infrastructure.payments.base import (
-    ChargeResult,
     CheckoutResult,
     WebhookEvent,
     WebhookEventType,
@@ -111,7 +110,6 @@ class BePaidProvider:
                         "cancel_url": fail_url,
                         "notification_url": notification_url,
                         "language": "ru",
-                        "save_card_toggle": {"display": True, "customer_contract": True},
                     },
                     "order": {
                         "amount": amount,
@@ -149,45 +147,6 @@ class BePaidProvider:
         except httpx.HTTPError as e:
             logger.exception("bePaid API error during checkout")
             return CheckoutResult(success=False, error=str(e))
-
-    async def charge_token(
-        self,
-        token: str,
-        amount: int,
-        currency: str,
-        order_id: str,
-        description: str,
-        customer_email: str,
-    ) -> ChargeResult:
-        try:
-            payload: dict[str, Any] = {
-                "request": {
-                    "amount": amount,
-                    "currency": currency,
-                    "description": description,
-                    "tracking_id": order_id,
-                    "credit_card": {"token": token},
-                    "customer": {"email": customer_email},
-                },
-            }
-
-            result = await self._gateway_post("/transactions/charges", payload)
-            transaction = result.get("transaction", {})
-            status = transaction.get("status")
-
-            if status == _BePaidTxStatus.SUCCESSFUL:
-                return ChargeResult(
-                    success=True,
-                    provider_transaction_id=transaction.get("uid", ""),
-                )
-
-            error_msg = transaction.get("message") or f"Charge failed with status: {status}"
-            logger.warning(f"bePaid token charge failed: {error_msg}")
-            return ChargeResult(success=False, error=error_msg)
-
-        except httpx.HTTPError as e:
-            logger.exception("bePaid API error during token charge")
-            return ChargeResult(success=False, error=str(e))
 
     async def get_status(self, transaction_id: str) -> WebhookEvent | None:
         try:

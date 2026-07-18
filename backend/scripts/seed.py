@@ -25,9 +25,8 @@ from src.enums.telephony import (
 )
 from src.infrastructure.db import async_session_maker, engine
 from src.infrastructure.storage import init_storage, save_file
-from src.integrations.crypto import get_default_crypto
 from src.models.assistant import Assistant
-from src.models.billing import BillingPlan, Payment, PaymentMethod, Subscription
+from src.models.billing import BillingPlan, Payment, Subscription
 from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.message import Message
@@ -1271,33 +1270,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
     )
     now = subscription.current_period_start
 
-    crypto = get_default_crypto()
-    visa_ct, visa_ver = crypto.encrypt_string("tok_visa_demo_4242")
-    mc_ct, mc_ver = crypto.encrypt_string("tok_mc_demo_8888")
-    visa_card = PaymentMethod(
-        workspace_id=workspace_id,
-        payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-        provider_token_encrypted=visa_ct,
-        encryption_key_version=visa_ver,
-        card_last_four="4242",
-        card_brand="Visa",
-        card_expiry_month=12,
-        card_expiry_year=2027,
-        is_default=True,
-    )
-    mc_card = PaymentMethod(
-        workspace_id=workspace_id,
-        payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-        provider_token_encrypted=mc_ct,
-        encryption_key_version=mc_ver,
-        card_last_four="8888",
-        card_brand="Mastercard",
-        card_expiry_month=6,
-        card_expiry_year=2026,
-        is_default=False,
-    )
-    session.add_all([visa_card, mc_card])
-
     payments = [
         # Current month — succeeded
         Payment(
@@ -1351,7 +1323,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
 
     await session.commit()
     print("  ✓ Created subscription (Tree plan, active)")
-    print(f"  ✓ Created {len([visa_card, mc_card])} payment methods (Visa •4242, MC •8888)")
     print(f"  ✓ Created {len(payments)} payment history records")
 
 

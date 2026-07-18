@@ -4,7 +4,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { callStatusLabel } from '$lib/i18n/lookups-dashboard';
-	import { getAnalyticsSummary, getCallsAnalytics } from '$lib/api/generated';
+	import { getAnalyticsSummary, getBillingOverview, getCallsAnalytics } from '$lib/api/generated';
 	import type {
 		AnalyticsCallsResponse,
 		AnalyticsSummary,
@@ -20,7 +20,9 @@
 	import { CallChart } from '$lib/components/ui/chart';
 	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
 	import { StatCard } from '$lib/components/ui/stat-card';
+	import { RunwayCard } from '$lib/components/ui/runway-card';
 	import {
+		deriveRunway,
 		formatCostMinor,
 		formatDate,
 		formatDateISO,
@@ -29,12 +31,14 @@
 		formatNumber
 	} from '$lib/utils';
 	import { auth } from '$lib/stores/auth.svelte';
+	import { trial } from '$lib/stores/trial.svelte';
 	import { plural } from '$lib/i18n/plural';
 	import {
 		getStatusBadgeVariant,
 		CallDirection,
 		PERIOD_DAYS,
 		PERIOD_GRANULARITY,
+		WorkspaceRole,
 		type DashboardPeriod
 	} from '$lib/constants';
 	import { Alert } from '$lib/components/ui/alert';
@@ -42,7 +46,7 @@
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { TitleFlourish } from '$lib/utils/title-flourish.svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { Phone, CircleCheck, Clock, CreditCard, Users, CircleAlert, Send, Inbox, TriangleAlert } from 'lucide-svelte';
+	import { Phone, CircleCheck, Clock, Users, Send, Inbox, TriangleAlert } from 'lucide-svelte';
 
 	let { data } = $props();
 
@@ -197,10 +201,27 @@
 		await periodFetch.run();
 	}
 
-	const errorRate = $derived(
-		(summary?.total_calls ?? 0) > 0 ? Math.round(((summary?.error_calls ?? 0) / (summary?.total_calls ?? 1)) * 100) : 0
-	);
 	const successPct = $derived(formatNumber(summary?.success_rate ?? 0, 1));
+
+	const billingOverview = createResource(() => getBillingOverview({ throwOnError: true }));
+	let billingRequested = false;
+	$effect(() => {
+		if (billingRequested || auth.activeRole !== WorkspaceRole.OWNER) return;
+		billingRequested = true;
+		void billingOverview.run();
+	});
+
+	const runway = $derived(
+		deriveRunway({
+			trial: trial.state.summary,
+			subscription: billingOverview.data?.subscription ?? null,
+			periodSecondsUsed: billingOverview.data?.period_seconds_used ?? 0,
+			monthlyBurnMinor: billingOverview.data?.monthly_burn_minor ?? 0
+		})
+	);
+
+	const callsBlocked = $derived(billingOverview.data?.calls_admitted === false);
+	const callsBlockedKey = $derived(billingOverview.data?.calls_blocked_i18n_key ?? null);
 </script>
 
 <DashboardPageMeta title={m.dashboard_title()} />
@@ -261,8 +282,11 @@
 		</Alert>
 	{/if}
 
+	<!-- Runway first: how much is left to spend before the service stops -->
+	<RunwayCard {runway} blocked={callsBlocked} blockedKey={callsBlockedKey} />
+
 	<!-- Period-aware primary stats -->
-	<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+	<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 		<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
 			{#snippet value()}{summary?.total_calls ?? 0}{/snippet}
 			{#snippet subtitle()}<p class="text-muted-foreground text-xs">{periodLabel}</p>{/snippet}
@@ -283,17 +307,10 @@
 					{m.dashboard_avgpercall({ value: formatDuration(summary?.avg_duration ?? 0) })}
 				</p>{/snippet}
 		</StatCard>
-
-		<StatCard title={m.dashboard_totalcost()} icon={CreditCard}>
-			{#snippet value()}{formatCostMinor(summary?.total_cost, summary?.currency)}{/snippet}
-			{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-					{m.dashboard_avgpercall({ value: formatCostMinor(summary?.avg_cost, summary?.currency) })}
-				</p>{/snippet}
-		</StatCard>
 	</div>
 
 	<!-- KPI row: things that don't change with period (current state) -->
-	<div class="grid gap-4 md:grid-cols-3">
+	<div class="grid gap-4 md:grid-cols-2">
 		<StatCard title={m.dashboard_totalassistants()} icon={Users}>
 			{#snippet value()}{totalAssistants}{/snippet}
 			{#snippet subtitle()}<a
@@ -312,13 +329,6 @@
 					class="text-muted-foreground hover:text-primary block text-xs transition-colors"
 					>{m.dashboard_managephones()}</a
 				>{/snippet}
-		</StatCard>
-
-		<StatCard title={m.dashboard_errorrate()} icon={CircleAlert}>
-			{#snippet value()}<span class={errorRate > 0 ? 'text-error' : ''}>{errorRate}%</span>{/snippet}
-			{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-					{m.dashboard_failedcalls({ count: summary?.error_calls ?? 0 })}
-				</p>{/snippet}
 		</StatCard>
 	</div>
 

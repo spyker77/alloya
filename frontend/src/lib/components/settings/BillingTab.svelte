@@ -2,7 +2,7 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { cancelSubscription, getBillingOverview } from '$lib/api/generated';
+	import { cancelSubscription, getBillingOverview, resumeSubscription } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent } from '$lib/components/ui/card';
@@ -10,7 +10,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { SubscriptionStatus } from '$lib/constants';
-	import { formatDateShort, getErrorMessage } from '$lib/utils';
+	import { deriveRunway, formatDateShort, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import BalanceCard from './billing/BalanceCard.svelte';
 	import BillingStatusBanner from './billing/BillingStatusBanner.svelte';
@@ -18,7 +18,6 @@
 	import CurrentPlanCard from './billing/CurrentPlanCard.svelte';
 	import LegalEntityProfileCard from './billing/LegalEntityProfileCard.svelte';
 	import PaymentHistoryCard from './billing/PaymentHistoryCard.svelte';
-	import PaymentMethodsCard from './billing/PaymentMethodsCard.svelte';
 	import TopupDialog from './billing/TopupDialog.svelte';
 
 	const billing = createResource(() => getBillingOverview({ throwOnError: true }), {
@@ -32,16 +31,38 @@
 
 	let subscription = $derived(billing.data?.subscription ?? null);
 	let plan = $derived(subscription?.plan ?? null);
-	let paymentMethods = $derived(billing.data?.payment_methods ?? []);
 	let recentPayments = $derived(billing.data?.recent_payments ?? []);
 	let trialSummary = $derived(billing.data?.trial ?? null);
-	let hasPaymentMethod = $derived(paymentMethods.length > 0);
+
+	let runway = $derived(
+		deriveRunway({
+			trial: trialSummary,
+			subscription,
+			periodSecondsUsed: billing.data?.period_seconds_used ?? 0,
+			monthlyBurnMinor: billing.data?.monthly_burn_minor ?? 0
+		})
+	);
 
 	const cancel = createResource(
 		async () => {
 			await cancelSubscription({ throwOnError: true });
 			showCancelDialog = false;
 			toast.success(m.settings_cancelsubscription_success());
+			await billing.refresh();
+		},
+		{
+			onError: (err) => {
+				const message = getErrorMessage(err, m.errors_generic());
+				toast.error(message);
+				return message;
+			}
+		}
+	);
+
+	const resume = createResource(
+		async () => {
+			await resumeSubscription({ throwOnError: true });
+			toast.success(m.settings_resumesubscription_success());
 			await billing.refresh();
 		},
 		{
@@ -61,35 +82,31 @@
 <div class="space-y-6">
 	{#if billing.error && !billing.data}
 		<Card>
-			<CardContent class="pt-6">
+			<CardContent>
 				<LoadError onRetry={() => billing.run()} />
 			</CardContent>
 		</Card>
 	{:else}
-		<BillingStatusBanner overview={billing.data} onTopupClick={() => (showTopupDialog = true)} />
+		<BillingStatusBanner overview={billing.data ?? null} {runway} onTopupClick={() => (showTopupDialog = true)} />
 
 		<CurrentPlanCard
 			{subscription}
 			{plan}
 			{trialSummary}
+			{runway}
+			blocked={billing.data?.calls_admitted === false}
 			isLoading={billing.isLoading}
+			isResuming={resume.isLoading}
 			onCancelClick={openCancelDialog}
+			onResumeClick={() => resume.run()}
 			onChangePlanClick={() => (showChangePlanDialog = true)}
 		/>
 
 		<BalanceCard
 			{subscription}
-			{hasPaymentMethod}
+			rentalAtRisk={runway?.rentalAtRisk ?? false}
 			onReload={billing.refresh}
 			onTopupClick={() => (showTopupDialog = true)}
-		/>
-
-		<PaymentMethodsCard
-			{paymentMethods}
-			isLoading={billing.isLoading}
-			onDeleted={billing.refresh}
-			onPromoted={billing.refresh}
-			onAddClick={() => (showTopupDialog = true)}
 		/>
 
 		<LegalEntityProfileCard />

@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader
 from markupsafe import Markup
-from pydantic import EmailStr, TypeAdapter, ValidationError
 
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, SentimentEnum, SpeakerEnum
@@ -16,16 +15,6 @@ from src.infrastructure.email import send_email
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
-
-_email_adapter = TypeAdapter(EmailStr)
-
-
-def normalize_email_address(value: str) -> str | None:
-    try:
-        return _email_adapter.validate_python(value.strip())
-    except ValidationError:
-        return None
-
 
 _template_dir = Path(__file__).parent.parent / "templates" / "email"
 _jinja_env = Environment(loader=FileSystemLoader(_template_dir), autoescape=True)
@@ -95,7 +84,7 @@ async def send_transcript_email(
     call_id: UUID,
     assistant_name: str,
     direction: str,
-    called_number: str,
+    counterparty_number: str,
     duration: int,
     call_date: datetime,
     summary: str | None,
@@ -155,7 +144,7 @@ async def send_transcript_email(
         {
             "assistant_name": assistant_name,
             "direction": formatted_direction,
-            "called_number": called_number,
+            "counterparty_number": counterparty_number,
             "duration": formatted_duration,
             "call_date": formatted_call_date,
             "summary": summary,
@@ -167,7 +156,7 @@ async def send_transcript_email(
         },
     )
 
-    subject = f"Детали звонка: {called_number} ({formatted_duration}) · аллоя"
+    subject = f"Детали звонка: {counterparty_number} ({formatted_duration}) · аллоя"
 
     return await send_email(to=to_emails, subject=subject, html=html)
 
@@ -328,31 +317,6 @@ async def send_contact_form_notification(to_email: str, sender_name: str, sender
 
     subject = f"[аллоя ops] Контактная форма: {sender_name}"
     return await send_email(to=to_email, subject=subject, html=html)
-
-
-async def send_call_message_notification(
-    to_emails: list[str],
-    summary: str,
-    caller_name: str | None,
-    caller_contact: str | None,
-    assistant_name: str,
-) -> bool:
-    if not to_emails:
-        return False
-    who = html_escape(caller_name) if caller_name else "Собеседник"
-    contact_line = f"<li><b>Контакт:</b> {html_escape(caller_contact)}</li>" if caller_contact else ""
-    summary_label = html_escape(summary).replace("\n", "<br>")
-    html = (
-        f"<p>Сообщение, оставленное во время звонка ассистенту «{html_escape(assistant_name)}»:</p>"
-        "<ul>"
-        f"<li><b>От:</b> {who}</li>"
-        f"{contact_line}"
-        "</ul>"
-        "<p><b>Суть:</b></p>"
-        f'<blockquote style="border-left:3px solid #ccc;padding-left:12px;color:#333">{summary_label}</blockquote>'
-    )
-    subject = f"[аллоя] Сообщение от {who}"
-    return await send_email(to=to_emails, subject=subject, html=html)
 
 
 async def send_fraud_alert_email(

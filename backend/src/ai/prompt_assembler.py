@@ -2,7 +2,7 @@ import re
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from src.enums.assistant import FEMININE_YANDEX_VOICES, MASCULINE_YANDEX_VOICES, BuiltinToolEnum
+from src.enums.assistant import FEMININE_YANDEX_VOICES, MASCULINE_YANDEX_VOICES
 
 
 class PromptModeEnum(StrEnum):
@@ -147,25 +147,11 @@ HANDOFF_PREAMBLE = (
     "НОВЫЙ вопрос явно из чужой зоны."
 )
 
-
-EMAIL_CAPABILITY_HINT = (
-    "Отправка письма на почту доступна: если собеседник хочет получить информацию письмом — предложи это и "
-    "уточни адрес его почты. Само письмо составит и отправит система — тебе НЕ нужно вызывать инструмент, "
-    "диктовать или зачитывать текст письма вслух. Повтори адрес собеседнику и дождись подтверждения, прежде чем "
-    "система его отправит. О самом факте отправки сообщит система — не говори «отправил(а)» сам."
-)
-
 SCHEDULE_CALLBACK_HINT = (
     "Обратный звонок доступен: если собеседник хочет, чтобы ему перезвонили — НИКОГДА не спрашивай и не проси "
     "подтвердить его номер телефона: он уже известен системе из этого звонка. Уточни ТОЛЬКО дату и время, повтори их "
     "собеседнику и дождись подтверждения. Сам звонок запланирует система — тебе НЕ нужно вызывать инструмент; о том, "
     "что звонок запланирован, сообщит система — не говори этого сам."
-)
-
-TAKE_MESSAGE_HINT = (
-    "Приём сообщений доступен: если собеседник хочет оставить сообщение или заявку для компании — то, что ты не "
-    "можешь решить сам, — прими его: кратко подтверди суть и, если удобно, имя. Сообщение передаст сотрудникам "
-    "система — тебе НЕ нужно вызывать инструмент. О том, что сообщение принято, сообщит система — не говори этого сам."
 )
 
 
@@ -188,18 +174,12 @@ def _build_team_section(team_members: list[dict]) -> str:
 
 
 def _build_capability_declarations(
-    enabled_builtin_tools: list[str],
     has_knowledge_base: bool,
     custom_tools: list[dict],
 ) -> str:
     lines: list[str] = []
 
-    if BuiltinToolEnum.SCHEDULE_CALLBACK in enabled_builtin_tools:
-        lines.append(f"- {SCHEDULE_CALLBACK_HINT}")  # control-plane-owned
-    if BuiltinToolEnum.SEND_NOTIFICATION_EMAIL in enabled_builtin_tools:
-        lines.append(f"- {EMAIL_CAPABILITY_HINT}")  # control-plane-owned
-    if BuiltinToolEnum.TAKE_MESSAGE in enabled_builtin_tools:
-        lines.append(f"- {TAKE_MESSAGE_HINT}")  # control-plane-owned
+    lines.append(f"- {SCHEDULE_CALLBACK_HINT}")  # control-plane-owned
 
     if has_knowledge_base:
         lines.append(f"- {KNOWLEDGE_BASE_HINT}")
@@ -298,7 +278,6 @@ def _build_current_moment(now: datetime) -> str:
 
 def assemble_system_prompt(
     user_prompt: str,
-    enabled_builtin_tools: list[str],
     has_knowledge_base: bool,
     custom_tools: list[dict] | None,
     mode: PromptModeEnum,
@@ -308,7 +287,6 @@ def assemble_system_prompt(
 ) -> str:
     business_context = _wrap_business_context(user_prompt)
     capability_section = _build_capability_declarations(
-        enabled_builtin_tools=enabled_builtin_tools,
         has_knowledge_base=has_knowledge_base,
         custom_tools=custom_tools or [],
     )

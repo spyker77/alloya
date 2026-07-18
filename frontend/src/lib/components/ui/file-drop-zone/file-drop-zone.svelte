@@ -153,7 +153,7 @@
 		<div class={cn('bg-destructive/10 mb-3 flex items-center justify-center', tileClass)}>
 			<Upload class={cn('text-destructive', iconClass)} strokeWidth={1.5} />
 		</div>
-		<p class={cn('text-destructive font-medium', labelClass)}>{rejectionText}</p>
+		<p class={cn('text-error-700 font-medium', labelClass)}>{rejectionText}</p>
 		{#if hint}
 			<p class="text-muted-foreground mt-1 text-xs">{hint}</p>
 		{/if}

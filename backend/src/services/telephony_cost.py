@@ -75,12 +75,31 @@ async def _voice_cost(
     return cost_rub / usd_to_rub, EXOLVE_COST_SOURCE, detail
 
 
+class TransferLeg(NamedTuple):
+    to: str
+    seconds: int
+
+    def to_summary(self) -> dict:
+        return {"to": self.to, "seconds": self.seconds}
+
+    @staticmethod
+    def from_summary(raw: object) -> "TransferLeg | None":
+        if not isinstance(raw, dict):
+            return None
+        to, seconds = raw.get("to"), raw.get("seconds")
+        if not isinstance(to, str) or not to:
+            return None
+        if not isinstance(seconds, int) or seconds <= 0:  # a zero-length leg costs nothing to price
+            return None
+        return TransferLeg(to=to, seconds=seconds)
+
+
 class TelephonyCostReconciler:
     BATCH_SIZE = 100  # one DB batch per run; also stays under provider API rate limits when a fetch is needed
     LOOKBACK_HOURS = 24  # reconcile only recently-ended calls; cost lands within minutes, 24h covers retries
 
     async def reconcile(self) -> dict[str, int]:
-        stats = {"voice_recorded": 0, "voice_skipped": 0}
+        stats = {"voice_recorded": 0, "voice_skipped": 0, "transfer_recorded": 0, "transfer_skipped": 0}
 
         await self._reconcile_voice(stats)
 
@@ -103,6 +122,7 @@ class TelephonyCostReconciler:
                         Call.phone_number_id,
                         Call.called_number,
                         Call.duration,
+                        Call.cost_details,
                     )
                 )
                 .where(
@@ -129,11 +149,12 @@ class TelephonyCostReconciler:
                     call.called_number,
                     call.duration,
                     routes[call.phone_number_id],
+                    TransferLeg.from_summary(call.cost_details.get("transfer_leg") if call.cost_details else None),
                 )
                 for call in calls
             ]
 
-        for call_id, workspace_id, call_sid, called_number, duration, route in call_data:
+        for call_id, workspace_id, call_sid, called_number, duration, route, transfer_leg in call_data:
             try:
                 if route.source == PhoneNumberSourceEnum.BYOC_SIP:
                     # The customer's own trunk carried the call — we owe Exolve nothing.
@@ -156,6 +177,32 @@ class TelephonyCostReconciler:
                 )
                 stats["voice_recorded"] += 1
 
+                await self._record_transfer_leg(workspace_id, call_id, route, transfer_leg, stats)
+
             except Exception as e:
                 logger.warning(f"Failed to fetch voice price for call {call_id} (sid={call_sid}): {e}")
                 stats["voice_skipped"] += 1
+
+    async def _record_transfer_leg(
+        self,
+        workspace_id,
+        call_id,
+        route,
+        transfer_leg: TransferLeg | None,
+        stats: dict[str, int],
+    ) -> None:
+        if transfer_leg is None:
+            return
+        amount_usd, source, detail = await _voice_cost(route.provider, transfer_leg.to, transfer_leg.seconds)
+        if amount_usd is None:
+            stats["transfer_skipped"] += 1
+            return
+        await CostService.record_external_usd(
+            workspace_id=workspace_id,
+            call_id=call_id,
+            category=CostCategoryEnum.TELEPHONY_TRANSFER,
+            source=source,
+            amount_usd=amount_usd,
+            detail={**detail, "leg": "operator", "to": transfer_leg.to},
+        )
+        stats["transfer_recorded"] += 1

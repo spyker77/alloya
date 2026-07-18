@@ -3,14 +3,13 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.enums.telephony import CallStatusEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum
 from src.taskiq.tasks.email import (
     send_contact_form_notification_task,
     send_daily_digest_task,
     send_erasure_confirmation_email_task,
     send_invitation_email_task,
     send_invoice_request_notification_task,
-    send_notification_email_task,
     send_password_reset_email_task,
     send_transcript_email_task,
 )
@@ -35,6 +34,40 @@ async def test_send_transcript_email_task_success(db_session, test_user, create_
     assert result["status"] == "sent"
     assert result["recipients"] == ["manager@example.com", "admin@example.com"]
     mock_send.assert_called_once()
+
+
+async def test_send_transcript_email_task_reports_the_caller_on_inbound(db_session, test_user, create_call):
+    assistant_config = {"workspace_id": str(test_user.workspace_id), "name": "Test Assistant", "voice": "alloy"}
+    call = await create_call(
+        status=CallStatusEnum.COMPLETED,
+        direction=CallDirectionEnum.INCOMING,
+        assistant_config=assistant_config,
+    )
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.email.send_transcript_email") as mock_send:
+        mock_send.return_value = True
+        await send_transcript_email_task(str(call.id), ["manager@example.com"])
+
+    # Inbound: the owner needs the number that called them, never their own DID.
+    assert mock_send.call_args.kwargs["counterparty_number"] == call.outgoing_number
+
+
+async def test_send_transcript_email_task_reports_the_callee_on_outbound(db_session, test_user, create_call):
+    assistant_config = {"workspace_id": str(test_user.workspace_id), "name": "Test Assistant", "voice": "alloy"}
+    call = await create_call(
+        status=CallStatusEnum.COMPLETED,
+        direction=CallDirectionEnum.OUTGOING,
+        assistant_config=assistant_config,
+    )
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.email.send_transcript_email") as mock_send:
+        mock_send.return_value = True
+        await send_transcript_email_task(str(call.id), ["manager@example.com"])
+
+    # Outbound: the counterparty is the number we dialled.
+    assert mock_send.call_args.kwargs["counterparty_number"] == call.called_number
 
 
 async def test_send_transcript_email_task_no_emails_configured(db_session, create_call):
@@ -288,40 +321,6 @@ async def test_send_erasure_confirmation_email_task(return_value, side_effect, r
         assert kwargs["calls_deleted"] == 12
         assert kwargs["recordings_deleted"] == 10
         assert kwargs["campaigns_scrubbed"] == 1
-
-
-async def test_send_notification_email_task_success():
-    with patch("src.taskiq.tasks.email.send_email", new=AsyncMock(return_value=True)) as mock_send:
-        result = await send_notification_email_task(
-            "client@example.com",
-            "Подтверждение записи",
-            "Ваш визит запланирован на 17 апреля в 15:00.",
-        )
-
-    assert result["status"] == "sent"
-    assert result["to"] == "client@example.com"
-    mock_send.assert_called_once()
-    call_kwargs = mock_send.call_args.kwargs
-    assert call_kwargs["to"] == "client@example.com"
-    assert call_kwargs["subject"] == "Подтверждение записи"
-    # Body text is wrapped in minimal HTML before delivery.
-    assert "Ваш визит запланирован" in call_kwargs["html"]
-
-
-async def test_send_notification_email_task_delivery_failed():
-    with patch("src.taskiq.tasks.email.send_email", new=AsyncMock(return_value=False)):
-        result = await send_notification_email_task("client@example.com", "Subj", "Body")
-
-    assert result["status"] == "failed"
-    assert result["to"] == "client@example.com"
-
-
-async def test_send_notification_email_task_exception_returns_error():
-    with patch("src.taskiq.tasks.email.send_email", new=AsyncMock(side_effect=RuntimeError("SMTP down"))):
-        result = await send_notification_email_task("client@example.com", "Subj", "Body")
-
-    assert result["status"] == "error"
-    assert "SMTP down" in result["message"]
 
 
 def _invoke_invoice_request():

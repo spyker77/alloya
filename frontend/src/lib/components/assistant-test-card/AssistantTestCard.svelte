@@ -394,7 +394,7 @@
 					<div class="flex items-center justify-between gap-3">
 						<div class="flex items-center gap-2">
 							<CircleAlert class="text-warning h-5 w-5 shrink-0" />
-							<span class="text-warning text-sm">
+							<span class="text-warning-700 text-sm">
 								{endState.reason}
 							</span>
 						</div>
@@ -416,7 +416,7 @@
 					<div class="flex items-center justify-between gap-3">
 						<div class="flex items-center gap-2">
 							<CircleAlert class="text-error h-5 w-5 shrink-0" />
-							<span class="text-error text-sm">{micError}</span>
+							<span class="text-error-700 text-sm">{micError}</span>
 						</div>
 						<Button size="sm" variant="outline" onclick={restartSession}>
 							{m.playground_micretry()}

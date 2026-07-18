@@ -10,7 +10,6 @@ import orjson
 
 from src.config import CONFIG
 from src.infrastructure.payments.base import (
-    ChargeResult,
     CheckoutResult,
     WebhookEvent,
     WebhookEventType,
@@ -91,41 +90,72 @@ class CloudPaymentsProvider:
             logger.exception("CloudPayments API error during checkout")
             return CheckoutResult(success=False, error=str(e))
 
-    async def charge_token(
+    async def create_subscription_checkout(
         self,
-        token: str,
         amount: int,
         currency: str,
         order_id: str,
         description: str,
         customer_email: str,
-    ) -> ChargeResult:
+        account_id: str,
+        interval: str,
+        success_url: str,
+        fail_url: str,
+        metadata: dict | None = None,
+    ) -> CheckoutResult:
         try:
-            decimal_amount = amount / 100
-
             payload: dict[str, Any] = {
-                "Amount": decimal_amount,
+                "Amount": amount / 100,
                 "Currency": currency,
-                "AccountId": customer_email,
-                "Token": token,
-                "InvoiceId": order_id,
                 "Description": description,
                 "Email": customer_email,
+                "InvoiceId": order_id,
+                "AccountId": account_id,
+                "SubscriptionBehavior": interval,
+                "SuccessRedirectUrl": success_url,
+                "FailRedirectUrl": fail_url,
             }
+            if metadata:
+                payload["JsonData"] = orjson.dumps(metadata).decode()
 
-            result = await self._post("/payments/tokens/charge", payload)
-
+            result = await self._post("/orders/create", payload)
             if result.get("Success"):
                 model = result.get("Model", {})
-                return ChargeResult(success=True, provider_transaction_id=str(model.get("TransactionId", "")))
-
-            error_msg = result.get("Message") or "Charge failed"
-            logger.warning(f"CloudPayments token charge failed: {error_msg}")
-            return ChargeResult(success=False, error=error_msg)
-
+                return CheckoutResult(
+                    success=True,
+                    checkout_token=model.get("Id"),
+                    redirect_url=model.get("Url"),
+                    provider_payment_id=model.get("Id"),
+                )
+            error_msg = result.get("Message") or "Unknown error"
+            logger.warning(f"CloudPayments subscription checkout failed: {error_msg}")
+            return CheckoutResult(success=False, error=error_msg)
         except httpx.HTTPError as e:
-            logger.exception("CloudPayments API error during token charge")
-            return ChargeResult(success=False, error=str(e))
+            logger.exception("CloudPayments API error during subscription checkout")
+            return CheckoutResult(success=False, error=str(e))
+
+    async def find_subscription_id(self, account_id: str) -> str | None:
+        try:
+            result = await self._post("/subscriptions/find", {"accountId": account_id})
+        except httpx.HTTPError as e:
+            logger.warning(f"CloudPayments /subscriptions/find failed for account_id={account_id}: {e}")
+            return None
+        if not result.get("Success"):
+            return None
+        model = result.get("Model")
+        if isinstance(model, list) and model:
+            return model[0].get("Id")
+        if isinstance(model, dict):
+            return model.get("Id")
+        return None
+
+    async def cancel_subscription(self, subscription_id: str) -> bool:
+        try:
+            result = await self._post("/subscriptions/cancel", {"Id": subscription_id})
+        except httpx.HTTPError as e:
+            logger.warning(f"CloudPayments /subscriptions/cancel failed for id={subscription_id}: {e}")
+            return False
+        return bool(result.get("Success"))
 
     async def get_status(self, transaction_id: str) -> WebhookEvent | None:
         try:

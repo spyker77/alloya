@@ -158,9 +158,10 @@ async def queue_dial_request(dial_request: DialRequest, ws: WorkspaceMember, db:
 @router.post("/test")
 async def queue_test_call(request: DialRequest, ws: JwtWorkspaceMember, call_service: CallSvc) -> DialResponse:
     """
-    Делает тестовый звонок на номер из профиля пользователя — не списывая поминутно
-    и минуя пул номеров рабочего пространства. Требует активного биллинга (как обычный
-    звонок). Предназначен для проверки настроек ассистента, не для продакшн-обзвона.
+    Делает тестовый звонок на указанный номер через платформенный номер, минуя пул номеров
+    рабочего пространства. Расходует минуты пакета, но никогда не тарифицируется сверх него:
+    пакет и есть лимит тестов. Требует активного биллинга (как обычный звонок). Предназначен
+    для проверки настроек ассистента, не для продакшн-обзвона.
     """
     if not CONFIG.PLATFORM_CALLER_ID:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Тестовые звонки не настроены")

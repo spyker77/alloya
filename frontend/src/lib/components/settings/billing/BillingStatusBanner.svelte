@@ -4,93 +4,132 @@
 	import { Alert } from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import { TriangleAlert, CircleAlert } from 'lucide-svelte';
+	import type { Runway } from '$lib/utils';
 	import { SubscriptionStatus } from '$lib/constants';
+	import { translateKey } from '$lib/i18n/lookups-dashboard';
 
 	interface Props {
 		overview: BillingOverviewResponse | null;
+		runway: Runway | null;
 		onTopupClick: () => void;
 	}
 
-	let { overview, onTopupClick }: Props = $props();
+	let { overview, runway, onTopupClick }: Props = $props();
 
-	// 100 ₽ (matches the topup minimum) — fallback when auto-reload isn't set.
-	const DEFAULT_LOW_THRESHOLD_KOPECKS = 10_000;
+	type Kind = 'past_due' | 'cancelled' | 'spend_cap' | 'bundle_exhausted' | 'blocked' | 'balance_low';
 
-	type Kind = 'spend_cap' | 'bundle_exhausted' | 'balance_low';
+	const hasBalance = $derived((overview?.subscription?.credit_balance ?? 0) > 0);
 
 	const banner = $derived.by<Kind | null>(() => {
-		if (!overview) return null;
-		const sub = overview.subscription;
+		const sub = overview?.subscription;
 		if (!sub) return null;
 
-		const periodBilled = overview.period_billed_minor ?? 0;
-		const periodSeconds = overview.period_seconds_used ?? 0;
-
-		if (sub.spend_cap !== null && sub.spend_cap !== undefined && sub.spend_cap > 0) {
-			if (periodBilled >= sub.spend_cap) return 'spend_cap';
+		if (overview?.calls_admitted === false) {
+			switch (overview.calls_blocked_i18n_key) {
+				case 'billing_blocked_spend_cap':
+					return 'spend_cap';
+				case 'billing_blocked_cancelled':
+					return 'cancelled';
+				case 'billing_blocked_bundle_exhausted':
+					return 'bundle_exhausted';
+				case 'billing_blocked_unpaid':
+					return 'past_due';
+				case 'billing_blocked_trial_exhausted':
+					return null; // TrialBanner is non-dismissible there and carries the same action
+				default:
+					return 'blocked';
+			}
 		}
 
-		const isPaidActive = sub.status === SubscriptionStatus.ACTIVE || sub.status === SubscriptionStatus.PAST_DUE;
-		if (!isPaidActive) return null;
-
-		const includedSeconds = (sub.plan?.included_minutes ?? 0) * 60;
-		const bundleExhausted = includedSeconds > 0 && periodSeconds >= includedSeconds;
-
-		if (bundleExhausted && sub.credit_balance <= 0) return 'bundle_exhausted';
-
-		// Suppressed until the bundle is drained — otherwise it misleads users
-		// who still have plenty of included minutes left.
-		const threshold = sub.auto_reload_threshold_minor ?? DEFAULT_LOW_THRESHOLD_KOPECKS;
-		if (bundleExhausted && sub.credit_balance > 0 && sub.credit_balance < threshold) {
-			return 'balance_low';
-		}
-
+		// Admitted, but still worth saying: the renewal has not been paid and the balance is covering it.
+		if (sub.status === SubscriptionStatus.PAST_DUE) return 'past_due';
+		if (runway?.kind !== 'plan') return null;
+		if (runway.balanceLow) return 'balance_low';
 		return null;
+	});
+
+	// One row per kind beats a five-way if/else repeated for heading, body, variant and action.
+	const view = $derived.by(() => {
+		if (!banner) return null;
+		switch (banner) {
+			case 'past_due':
+				return {
+					variant: hasBalance ? 'warning' : 'error',
+					icon: hasBalance ? TriangleAlert : CircleAlert,
+					heading: m.billing_banner_past_due_heading(),
+					body: hasBalance ? m.billing_banner_past_due_body_balance() : m.billing_banner_past_due_body(),
+					action: 'topup'
+				} as const;
+			case 'cancelled':
+				return {
+					variant: 'error',
+					icon: CircleAlert,
+					heading: m.billing_banner_cancelled_heading(),
+					body: m.billing_banner_cancelled_body(),
+					action: 'none'
+				} as const;
+			case 'spend_cap':
+				return {
+					variant: 'error',
+					icon: CircleAlert,
+					heading: m.billing_banner_spend_cap_heading(),
+					body: m.billing_banner_spend_cap_body(),
+					action: 'adjust_cap'
+				} as const;
+			case 'bundle_exhausted':
+				return {
+					variant: 'error',
+					icon: CircleAlert,
+					heading: m.billing_banner_bundle_exhausted_heading(),
+					body: m.billing_banner_bundle_exhausted_body(),
+					action: 'topup'
+				} as const;
+			case 'balance_low':
+				return {
+					variant: 'warning',
+					icon: TriangleAlert,
+					heading: m.billing_banner_balance_low_heading(),
+					body: m.billing_banner_balance_low_body(),
+					action: 'topup'
+				} as const;
+			case 'blocked':
+				return {
+					variant: 'error',
+					icon: CircleAlert,
+					heading: translateKey(overview?.calls_blocked_i18n_key ?? ''),
+					body: m.billing_banner_blocked_body(),
+					action: 'none'
+				} as const;
+		}
 	});
 </script>
 
-{#if banner}
-	{@const variant = banner === 'balance_low' ? 'warning' : 'error'}
-	{@const icon = banner === 'balance_low' ? TriangleAlert : CircleAlert}
+{#if banner && view}
 	<div data-testid="billing-status-banner" data-kind={banner}>
-		<Alert {variant} {icon} class="mb-4 flex items-start gap-3">
+		<Alert variant={view.variant} icon={view.icon} class="mb-4 flex items-start gap-3">
 			<div class="flex flex-1 items-start justify-between gap-4">
 				<div class="flex-1 space-y-1">
-					<p class="font-medium">
-						{#if banner === 'spend_cap'}
-							{m.billing_banner_spend_cap_heading()}
-						{:else if banner === 'bundle_exhausted'}
-							{m.billing_banner_bundle_exhausted_heading()}
-						{:else}
-							{m.billing_banner_balance_low_heading()}
-						{/if}
-					</p>
-					<p class="text-sm opacity-90">
-						{#if banner === 'spend_cap'}
-							{m.billing_banner_spend_cap_body()}
-						{:else if banner === 'bundle_exhausted'}
-							{m.billing_banner_bundle_exhausted_body()}
-						{:else}
-							{m.billing_banner_balance_low_body()}
-						{/if}
-					</p>
+					<p class="font-medium">{view.heading}</p>
+					<p class="text-sm opacity-90">{view.body}</p>
 				</div>
-				<div class="flex shrink-0 items-center gap-2">
-					{#if banner === 'spend_cap'}
-						<Button variant="outline" size="sm" href="#billing-spend-cap" data-testid="billing-status-banner-cta">
-							{m.billing_banner_cta_adjust_cap()}
-						</Button>
-					{:else}
-						<Button
-							variant={banner === 'bundle_exhausted' ? 'default' : 'outline'}
-							size="sm"
-							onclick={onTopupClick}
-							data-testid="billing-status-banner-cta"
-						>
-							{m.billing_banner_cta_topup()}
-						</Button>
-					{/if}
-				</div>
+				{#if view.action !== 'none'}
+					<div class="flex shrink-0 items-center gap-2">
+						{#if view.action === 'adjust_cap'}
+							<Button variant="outline" size="sm" href="#billing-spend-cap" data-testid="billing-status-banner-cta">
+								{m.billing_banner_cta_adjust_cap()}
+							</Button>
+						{:else}
+							<Button
+								variant={view.variant === 'error' ? 'default' : 'outline'}
+								size="sm"
+								onclick={onTopupClick}
+								data-testid="billing-status-banner-cta"
+							>
+								{m.billing_banner_cta_topup()}
+							</Button>
+						{/if}
+					</div>
+				{/if}
 			</div>
 		</Alert>
 	</div>

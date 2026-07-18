@@ -87,7 +87,7 @@
 			{/if}
 		</button>
 		{#if preview.errorKey}
-			<p class="text-destructive text-xs">{m.assistants_voicestudio_error()}</p>
+			<p class="text-error-700 text-xs">{m.assistants_voicestudio_error()}</p>
 		{/if}
 
 		<div class="mx-auto w-full max-w-md">

@@ -45,8 +45,8 @@ def mark_echo_event(name: str) -> dict:
     return {"event": "mark", "name": name}
 
 
-def encode_media_for_ws(pcm_8k: bytes) -> dict:
-    return {"media": {"payload": base64.b64encode(lin2ulaw(pcm_8k)).decode()}}
+def encode_media_for_ws(pcm_8k: bytes, track: str = "caller") -> dict:
+    return {"media": {"payload": base64.b64encode(lin2ulaw(pcm_8k)).decode(), "track": track}}
 
 
 def decode_media_from_ws(msg: dict) -> bytes | None:
@@ -130,14 +130,20 @@ async def run_bridge(
     source = rtc.AudioSource(SAMPLE_RATE, 1)
     out_track = rtc.LocalAudioTrack.create_audio_track("bridge-audio", source)
     caller_track: asyncio.Future[rtc.RemoteAudioTrack] = loop.create_future()
+    operator_track: asyncio.Future[rtc.RemoteAudioTrack] = loop.create_future()
     sip_joined: asyncio.Future = loop.create_future()
     caller_gone = asyncio.Event()
+    sip_identity: str | None = None
     dtmf: asyncio.Queue[str] = asyncio.Queue()
 
     @room.on("track_subscribed")
     def _on_track(track, publication, participant):
-        if track.kind == rtc.TrackKind.KIND_AUDIO and not caller_track.done():
-            caller_track.set_result(track)
+        if track.kind != rtc.TrackKind.KIND_AUDIO:
+            return
+        if not caller_track.done():
+            caller_track.set_result(track)  # first audio in the room is the caller; nobody else is here yet
+        elif sip_identity and participant.identity != sip_identity and not operator_track.done():
+            operator_track.set_result(track)  # a transfer brought a human in — record their side too
 
     @room.on("participant_connected")
     def _on_participant(participant):
@@ -146,8 +152,12 @@ async def run_bridge(
 
     @room.on("participant_disconnected")
     def _on_disconnect(participant):
+        if sip_identity and participant.identity != sip_identity:
+            if not any(match_caller(p) for p in room.remote_participants.values()):
+                caller_gone.set()  # last human out
+            return
         if match_caller(participant):
-            caller_gone.set()  # caller hung up -> tear the bridge down
+            caller_gone.set()
 
     @room.on("sip_dtmf_received")
     def _on_dtmf(d):
@@ -172,6 +182,7 @@ async def run_bridge(
             except TimeoutError:
                 logger.warning(f"no SIP caller joined '{room_name}' within {SIP_WAIT_TIMEOUT}s; tearing down")
                 return
+        sip_identity = sip.identity  # pin the ORIGINAL caller; a transferred operator joins as another SIP peer
         caller = sip.attributes.get(ATTR_CALLER, "")
         called = sip.attributes.get(ATTR_CALLED, "")
         logger.info(f"SIP call {sip.attributes.get(ATTR_CALL_ID, '')} caller={caller} called={called} - creating call")
@@ -220,6 +231,13 @@ async def run_bridge(
                 frame = await asyncio.to_thread(suppressor.process, bytes(ev.frame.data))
                 await ws.send(orjson.dumps(encode_media_for_ws(frame)).decode())
 
+        async def operator_to_ws() -> None:
+            track = await operator_track
+            op_stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
+            async with contextlib.aclosing(op_stream):
+                async for ev in op_stream:
+                    await ws.send(orjson.dumps(encode_media_for_ws(bytes(ev.frame.data), "operator")).decode())
+
         async def ws_to_room() -> None:
             async for raw in ws:
                 msg = orjson.loads(raw)
@@ -246,7 +264,16 @@ async def run_bridge(
                 digit = await dtmf.get()
                 await ws.send(orjson.dumps({"event": "dtmf", "digit": digit}).decode())
 
-        workers = [asyncio.create_task(c) for c in (room_to_ws(), ws_to_room(), echo_marks(), forward_dtmf())]
+        workers = [
+            asyncio.create_task(c)
+            for c in (
+                room_to_ws(),
+                operator_to_ws(),
+                ws_to_room(),
+                echo_marks(),
+                forward_dtmf(),
+            )
+        ]
         hangup = asyncio.create_task(caller_gone.wait())
         try:
             done, _ = await asyncio.wait({*workers, hangup}, return_when=asyncio.FIRST_COMPLETED)

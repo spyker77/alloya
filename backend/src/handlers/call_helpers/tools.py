@@ -115,7 +115,7 @@ class CallToolsExecutor:
 
                 if success:
                     logger.info(f"Call {self.handler.call_id} - Initiated transfer")
-                    await self.handler.request_hangup()
+                    await self.handler.enter_monitor_mode()
                 else:
                     logger.error(f"Call {self.handler.call_id} - Transfer failed")
                     await self.handler.update_call_messages(

@@ -107,7 +107,7 @@
 								{#if selected && assistant.id === entryAssistantId}
 									<span class="text-primary text-xs font-medium">{m.teams_form_entrybadge()}</span>
 								{:else if assistant.team_id && assistant.team_id !== currentTeamId}
-									<span class="text-warning text-xs">{m.teams_form_inotherteam()}</span>
+									<span class="text-warning-700 text-xs">{m.teams_form_inotherteam()}</span>
 								{/if}
 							</div>
 							{#if selected}

@@ -135,7 +135,7 @@
 </script>
 
 {#snippet savingsBadge(text: string, layout: string)}
-	<span class={cn('text-success items-center gap-1.5 text-sm font-medium whitespace-nowrap', layout)}>
+	<span class={cn('text-success-700 items-center gap-1.5 text-sm font-medium whitespace-nowrap', layout)}>
 		<Gift class="h-4 w-4" aria-hidden="true" />
 		<span>{text}</span>
 	</span>

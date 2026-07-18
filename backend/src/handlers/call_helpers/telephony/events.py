@@ -10,6 +10,7 @@ class TelephonyStreamStarted:
 class TelephonyMediaReceived:
     audio_payload: str  # base64-encoded audio in provider-native format
     timestamp: int
+    track: str = "caller"
 
 
 @dataclass(frozen=True)

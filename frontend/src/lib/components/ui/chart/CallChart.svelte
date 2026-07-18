@@ -160,7 +160,7 @@
 								<div class="text-success-700 mt-0.5">{day.completed} {m.dashboard_completed().toLowerCase()}</div>
 							{/if}
 							{#if day.errors > 0}
-								<div class="text-error mt-0.5">{day.errors} {m.dashboard_error().toLowerCase()}</div>
+								<div class="text-error-700 mt-0.5">{day.errors} {m.dashboard_error().toLowerCase()}</div>
 							{/if}
 						</div>
 					</div>
@@ -171,7 +171,7 @@
 		<!-- X-axis labels -->
 		<div class="text-muted-foreground mt-4 flex justify-around text-xs font-medium">
 			{#each chartData as day (day.date)}
-				<span class="x-label group relative min-w-0 flex-1 cursor-default text-center">
+				<span class="x-label group relative min-w-0 flex-1 cursor-default text-center whitespace-nowrap">
 					{day.label}
 					<span
 						class="glass border-border pointer-events-none absolute -top-8 left-1/2 z-10 -translate-x-1/2 rounded-sm border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100"

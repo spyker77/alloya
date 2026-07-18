@@ -1,3 +1,4 @@
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -5,21 +6,27 @@ import pytest
 from sqlalchemy import select
 
 from src.enums.billing import (
+    CostCategoryEnum,
     LegalEntityProfileStatusEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
-from src.infrastructure.payments.base import ChargeResult, CheckoutResult, WebhookEvent
+from src.infrastructure.payments.base import CheckoutResult, WebhookEvent
 from src.models.billing import Payment, Subscription
-from src.services.billing import can_workspace_make_calls, debit_balance
+from src.services.billing import calculate_call_billing, can_workspace_make_calls, debit_balance
 from src.services.payment import PaymentService
+from src.utils.time_utils import utcnow
 
 
-async def test_create_card_topup_opens_checkout(db_session, test_user):
+async def test_create_card_topup_opens_checkout(db_session, test_user, create_subscription):
+    await create_subscription()
     service = PaymentService(db_session)
     mock_result = CheckoutResult(
-        success=True, checkout_token="tok_topup", redirect_url="https://pay/tok", provider_payment_id="prov_topup_1"
+        success=True,
+        checkout_token="tok_topup",
+        redirect_url="https://pay/tok",
+        provider_payment_id="prov_topup_1",
     )
     mock_provider = AsyncMock()
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
@@ -86,7 +93,24 @@ async def test_topup_webhook_credits_balance(db_session, test_user, create_subsc
     assert sub.credit_balance == 500_000
 
 
-async def test_wire_topup_requires_legal_entity_profile(db_session, test_user):
+async def test_topup_is_refused_on_a_trial(db_session, test_user, create_subscription, create_billing_plan):
+    plan = await create_billing_plan(slug=f"trial-{uuid4().hex[:8]}", included_minutes=10)
+    await create_subscription(plan=plan, status=SubscriptionStatusEnum.TRIALING)
+    service = PaymentService(db_session)
+
+    with pytest.raises(ValueError, match="после выбора тарифа"):
+        await service.create_topup(
+            workspace_id=test_user.workspace_id,
+            amount=500_000,
+            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+            customer_email="me@example.com",
+            success_url="https://example.com/ok",
+            fail_url="https://example.com/fail",
+        )
+
+
+async def test_wire_topup_requires_legal_entity_profile(db_session, test_user, create_subscription):
+    await create_subscription()
     service = PaymentService(db_session)
     with pytest.raises(ValueError, match="реквизиты юридического лица"):
         await service.create_topup(
@@ -99,9 +123,15 @@ async def test_wire_topup_requires_legal_entity_profile(db_session, test_user):
         )
 
 
-async def test_wire_topup_creates_pending_payment(db_session, test_user, create_legal_entity_profile):
+async def test_wire_topup_creates_pending_payment(
+    db_session,
+    test_user,
+    create_legal_entity_profile,
+    create_subscription,
+):
     # Attach a profile in INVOICED status (wire-ready).
     await create_legal_entity_profile(status=LegalEntityProfileStatusEnum.INVOICED)
+    await create_subscription()
     await db_session.commit()
 
     service = PaymentService(db_session)
@@ -147,7 +177,7 @@ async def test_admit_blocks_when_bundle_exhausted_and_balance_zero(
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
-    assert "top up" in reason.lower()
+    assert "пополните баланс" in reason.lower()
 
 
 async def test_admit_allows_when_bundle_exhausted_but_balance_funded(
@@ -177,10 +207,10 @@ async def test_admit_blocks_at_spend_cap_even_with_balance(test_user, create_sub
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
-    assert "spend limit" in reason.lower()
+    assert "лимит расходов" in reason.lower()
 
 
-async def test_trialing_honors_topup_balance_after_minutes_exhausted(
+async def test_exhausted_trial_is_blocked_even_holding_a_balance(
     test_user,
     create_subscription,
     create_billing_plan,
@@ -189,8 +219,11 @@ async def test_trialing_honors_topup_balance_after_minutes_exhausted(
     plan = await create_billing_plan(slug=f"trial-{uuid4().hex[:8]}", included_minutes=10)
     await create_subscription(plan=plan, status=SubscriptionStatusEnum.TRIALING, credit_balance=100_000)
     await create_call(duration=600)  # exhaust the 10 trial minutes
-    allowed, _ = await can_workspace_make_calls(test_user.workspace_id)
-    assert allowed is True
+
+    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+
+    assert allowed is False
+    assert "пробн" in reason.lower()
 
 
 async def test_trialing_exhausted_without_balance_is_blocked(
@@ -204,7 +237,71 @@ async def test_trialing_exhausted_without_balance_is_blocked(
     await create_call(duration=600)
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
-    assert "trial" in reason.lower()
+    assert "пробн" in reason.lower()
+
+
+async def test_lapsed_period_grants_no_bundle_and_prices_every_second(
+    test_user,
+    create_subscription,
+    create_billing_plan,
+    create_call,
+):
+    plan = await create_billing_plan(
+        slug=f"lapsed-{uuid4().hex[:8]}",
+        included_minutes=1000,
+        price_per_extra_minute=1200,
+    )
+    await create_subscription(
+        plan=plan,
+        status=SubscriptionStatusEnum.PAST_DUE,
+        credit_balance=100_000,
+        current_period_end=utcnow() - timedelta(days=30),
+    )
+
+    allowed, _ = await can_workspace_make_calls(test_user.workspace_id)
+    assert allowed is True, "their own prepaid balance is still their money"
+
+    cost = await calculate_call_billing(test_user.workspace_id, 600)
+    assert cost == 12_000, "an unpaid period grants no bundle — every second is overage, so the balance drains"
+
+
+async def test_lapsed_period_with_no_balance_is_blocked(
+    test_user,
+    create_subscription,
+    create_billing_plan,
+):
+    plan = await create_billing_plan(slug=f"lapsed2-{uuid4().hex[:8]}", included_minutes=1000)
+    await create_subscription(
+        plan=plan,
+        status=SubscriptionStatusEnum.PAST_DUE,
+        credit_balance=0,
+        current_period_end=utcnow() - timedelta(days=30),
+    )
+
+    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+
+    assert allowed is False
+    assert "не поступила" in reason.lower()
+
+
+async def test_active_subscription_within_its_period_keeps_its_bundle(
+    test_user,
+    create_subscription,
+    create_billing_plan,
+):
+    # The guard against over-tightening: a paying customer mid-period must be admitted on the bundle they bought.
+    plan = await create_billing_plan(slug=f"paid-{uuid4().hex[:8]}", included_minutes=1000, price_per_extra_minute=1200)
+    await create_subscription(
+        plan=plan,
+        status=SubscriptionStatusEnum.ACTIVE,
+        credit_balance=0,
+        current_period_end=utcnow() + timedelta(days=15),
+    )
+
+    allowed, _ = await can_workspace_make_calls(test_user.workspace_id)
+
+    assert allowed is True
+    assert await calculate_call_billing(test_user.workspace_id, 600) == 0, "in-bundle minutes are not overage"
 
 
 async def test_debit_balance_reduces_credit_balance(test_user, create_subscription, db_session):
@@ -221,109 +318,29 @@ async def test_debit_balance_floors_at_zero(test_user, create_subscription, db_s
     assert sub.credit_balance == 0
 
 
-async def test_set_auto_reload_happy_path(db_session, create_subscription, test_user):
-    await create_subscription()
-    service = PaymentService(db_session)
-    sub = await service.set_auto_reload(
-        workspace_id=test_user.workspace_id,
-        enabled=True,
-        threshold_minor=50_000,
-        amount_minor=500_000,
-    )
-    assert sub is not None
-    assert sub.auto_reload_enabled is True
-    assert sub.auto_reload_threshold_minor == 50_000
-    assert sub.auto_reload_amount_minor == 500_000
+async def test_overage_debit_below_threshold_fires_a_low_balance_alert(db_session, create_subscription, test_user):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=52_000)  # just above 50_000
+
+    with patch("src.taskiq.tasks.billing.notify_low_balance_task.kiq", new_callable=AsyncMock) as notify:
+        await debit_balance(test_user.workspace_id, 5_000, cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE)
+        await debit_balance(test_user.workspace_id, 1_000, cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE)
+
+    notify.assert_awaited_once()  # not twice
+    sub = (
+        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert sub.low_balance_notified_at is not None
+    assert sub.credit_balance == 46_000
 
 
-async def test_set_auto_reload_disable_clears_values(db_session, create_subscription, test_user):
-    await create_subscription()
-    service = PaymentService(db_session)
-    await service.set_auto_reload(
-        workspace_id=test_user.workspace_id, enabled=True, threshold_minor=50_000, amount_minor=500_000
-    )
-    sub = await service.set_auto_reload(
-        workspace_id=test_user.workspace_id, enabled=False, threshold_minor=None, amount_minor=None
-    )
-    assert sub.auto_reload_enabled is False
-    assert sub.auto_reload_threshold_minor is None
-    assert sub.auto_reload_amount_minor is None
+async def test_debit_that_stays_above_threshold_does_not_alert(db_session, create_subscription, test_user):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
 
+    with patch("src.taskiq.tasks.billing.notify_low_balance_task.kiq", new_callable=AsyncMock) as notify:
+        await debit_balance(test_user.workspace_id, 5_000, cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE)
 
-async def test_set_auto_reload_requires_both_params_when_enabling(db_session, create_subscription, test_user):
-    await create_subscription()
-    service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="требуются порог и сумма"):
-        await service.set_auto_reload(
-            workspace_id=test_user.workspace_id,
-            enabled=True,
-            threshold_minor=None,
-            amount_minor=500_000,
-        )
-
-
-async def test_auto_reload_triggers_when_balance_drops_below_threshold(
-    db_session,
-    test_user,
-    create_subscription,
-    create_payment_method,
-):
-    await create_subscription(
-        credit_balance=10_000,
-        auto_reload_enabled=True,
-        auto_reload_threshold_minor=20_000,
-        auto_reload_amount_minor=500_000,
-    )
-    await create_payment_method()
-
-    mock_provider = AsyncMock()
-    mock_provider.charge_token = AsyncMock(
-        return_value=ChargeResult(success=True, provider_transaction_id="tx-reload-1")
-    )
-    service = PaymentService(db_session)
-    with patch("src.services.payment.create_payment_provider", return_value=mock_provider):
-        charged = await service.trigger_auto_reload_if_needed(test_user.workspace_id)
-
-    assert charged is True
-    sub_result = await db_session.execute(
-        select(Subscription).where(Subscription.workspace_id == test_user.workspace_id)
-    )
-    refreshed = sub_result.scalar_one()
-    assert refreshed.credit_balance == 10_000 + 500_000
-
-
-async def test_auto_reload_noop_when_balance_above_threshold(
-    db_session,
-    test_user,
-    create_subscription,
-    create_payment_method,
-):
-    await create_subscription(
-        credit_balance=100_000,
-        auto_reload_enabled=True,
-        auto_reload_threshold_minor=20_000,
-        auto_reload_amount_minor=500_000,
-    )
-    await create_payment_method()
-
-    service = PaymentService(db_session)
-    charged = await service.trigger_auto_reload_if_needed(test_user.workspace_id)
-    assert charged is False
-
-
-async def test_auto_reload_noop_when_disabled(db_session, test_user, create_subscription, create_payment_method):
-    await create_subscription(credit_balance=0, auto_reload_enabled=False)
-    await create_payment_method()
-    service = PaymentService(db_session)
-    assert await service.trigger_auto_reload_if_needed(test_user.workspace_id) is False
-
-
-async def test_auto_reload_noop_when_no_payment_method(db_session, test_user, create_subscription):
-    await create_subscription(
-        credit_balance=0,
-        auto_reload_enabled=True,
-        auto_reload_threshold_minor=20_000,
-        auto_reload_amount_minor=500_000,
-    )
-    service = PaymentService(db_session)
-    assert await service.trigger_auto_reload_if_needed(test_user.workspace_id) is False
+    notify.assert_not_awaited()
+    sub = (
+        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert sub.low_balance_notified_at is None

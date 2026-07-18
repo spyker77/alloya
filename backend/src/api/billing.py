@@ -5,14 +5,12 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from src.dependencies import CurrentUser, InvoiceSvc, PaymentSvc, WorkspaceMember, WorkspaceOwner
 from src.schemas.billing import (
-    AutoReloadUpdateRequest,
     BillingOverviewResponse,
     BillingPlanResponse,
     ChangePlanRequest,
     ChangePlanResponse,
     CheckoutResponse,
     InvoiceResponse,
-    PaymentMethodResponse,
     PaymentResponse,
     SpendCapUpdateRequest,
     SubscribeRequest,
@@ -20,7 +18,12 @@ from src.schemas.billing import (
     TopupRequest,
     TrialSummaryResponse,
 )
-from src.services.billing import get_period_billed_minor, get_period_usage_seconds
+from src.services.billing import (
+    compute_balance_runway,
+    get_period_billed_minor,
+    get_period_usage_seconds,
+    resolve_entitlement,
+)
 from src.services.trial import get_trial_summary
 
 logger = logging.getLogger(__name__)
@@ -35,9 +38,8 @@ async def list_plans(payment_service: PaymentSvc) -> list[BillingPlanResponse]:
 
 @router.get("/overview")
 async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) -> BillingOverviewResponse:
-    """Возвращает сводку по биллингу: подписку, сохранённые карты, последние платежи, триал, использование и списания за текущий период."""
+    """Возвращает сводку по биллингу: подписку, последние платежи, триал, использование и списания за текущий период."""
     subscription = await payment_service.get_subscription(ws.workspace_id)
-    payment_methods = await payment_service.list_payment_methods(ws.workspace_id)
     recent_payments = await payment_service.list_payments(ws.workspace_id, limit=10)
 
     period_billed = 0
@@ -46,13 +48,17 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
         period_billed = await get_period_billed_minor(subscription)
         period_seconds = await get_period_usage_seconds(subscription)
 
+    entitlement = await resolve_entitlement(subscription)
+
     return BillingOverviewResponse(
         subscription=subscription,
-        payment_methods=payment_methods,
         recent_payments=recent_payments,
         trial=await get_trial_summary(ws.workspace_id),
         period_billed_minor=period_billed,
         period_seconds_used=period_seconds,
+        monthly_burn_minor=(await compute_balance_runway(ws.workspace_id)).monthly_burn_minor,
+        calls_admitted=entitlement.admits,
+        calls_blocked_i18n_key=entitlement.blocked_i18n_key,
     )
 
 
@@ -121,30 +127,6 @@ async def topup_balance(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
 
-@router.put("/auto-reload")
-async def set_auto_reload(
-    data: AutoReloadUpdateRequest,
-    ws: WorkspaceOwner,
-    payment_service: PaymentSvc,
-) -> SubscriptionWithPlanResponse:
-    """
-    Включает или меняет настройки автопополнения баланса. Требует наличия
-    сохранённой карты (появляется после первого ручного пополнения).
-    """
-    try:
-        subscription = await payment_service.set_auto_reload(
-            workspace_id=ws.workspace_id,
-            enabled=data.enabled,
-            threshold_minor=data.threshold_minor,
-            amount_minor=data.amount_minor,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    if not subscription:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подписка не найдена")
-    return subscription
-
-
 @router.put("/spend-cap")
 async def set_spend_cap(
     data: SpendCapUpdateRequest,
@@ -171,41 +153,22 @@ async def cancel_subscription(ws: WorkspaceOwner, payment_service: PaymentSvc) -
     return subscription
 
 
+@router.post("/resume")
+async def resume_subscription(ws: WorkspaceOwner, payment_service: PaymentSvc) -> SubscriptionWithPlanResponse:
+    """Отменяет запланированное завершение подписки — она продолжит продлеваться в конце периода."""
+    try:
+        subscription = await payment_service.resume_subscription(ws.workspace_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    if not subscription:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Активная подписка не найдена")
+    return subscription
+
+
 @router.get("/payments")
 async def list_payments(ws: WorkspaceMember, payment_service: PaymentSvc) -> list[PaymentResponse]:
     """Возвращает историю платежей рабочего пространства (подписки и пополнения) в обратном хронологическом порядке."""
     return await payment_service.list_payments(ws.workspace_id)
-
-
-@router.get("/payment-methods")
-async def list_payment_methods(ws: WorkspaceMember, payment_service: PaymentSvc) -> list[PaymentMethodResponse]:
-    """Возвращает сохранённые способы оплаты (карты) с маскированными данными. Полный номер карты не хранится."""
-    return await payment_service.list_payment_methods(ws.workspace_id)
-
-
-@router.delete("/payment-methods/{method_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_payment_method(method_id: UUID, ws: WorkspaceOwner, payment_service: PaymentSvc) -> None:
-    """Удаляет сохранённую карту. Перед удалением отключите автопополнение на этой карте — иначе запрос будет отклонён."""
-    try:
-        success = await payment_service.delete_payment_method(ws.workspace_id, method_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
-    if not success:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Способ оплаты не найден")
-
-
-@router.patch("/payment-methods/{method_id}/set-default")
-async def set_default_payment_method(
-    method_id: UUID,
-    ws: WorkspaceOwner,
-    payment_service: PaymentSvc,
-) -> PaymentMethodResponse:
-    """Делает указанную карту способом оплаты по умолчанию. В рамках одного провайдера может быть только одна карта по умолчанию."""
-    try:
-        method = await payment_service.set_default_payment_method(ws.workspace_id, method_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
-    return method
 
 
 @router.post("/change-plan")

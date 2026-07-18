@@ -546,6 +546,11 @@ class PhoneNumberService:
         expected_monthly = quote.monthly_fee_minor
         expected_setup = quote.setup_fee_minor
         expected_total = expected_monthly + expected_setup
+        if expected_monthly <= 0:
+            # No price = we cannot bill this number monthly; renting it would hand out a free-forever DID.
+            raise NumberManagementError(
+                f"Оператор не вернул стоимость номера ({category_name}, {region_id}). Попробуйте другую категорию."
+            )
 
         # PHASE 1 — Reserve (atomic, local DB; no HTTP).
         phone_id = uuid4()
@@ -620,12 +625,18 @@ class PhoneNumberService:
         finalized_phone.phone_number = attached.e164_number
         finalized_phone.sip_provider_resource_id = attached.provider_resource_id
         finalized_phone.status = PhoneNumberStatusEnum.ACTIVE
-        finalized_phone.monthly_fee_minor = attached.monthly_fee_minor
+        # A priced quote that attaches at 0 means the provider dropped the fee, not that the number is free.
+        actual_monthly = attached.monthly_fee_minor if attached.monthly_fee_minor > 0 else expected_monthly
+        if attached.monthly_fee_minor <= 0:
+            logger.warning(
+                f"Rental {attached.e164_number} attached with no monthly fee; holding the quoted {expected_monthly}"
+            )
+        finalized_phone.monthly_fee_minor = actual_monthly
         finalized_phone.last_charged_at = now
         finalized_phone.next_charged_at = now + timedelta(days=30)
 
         # The provider's quoted price can drift from our cached catalog. Adjust.
-        actual_total = attached.monthly_fee_minor + attached.setup_fee_minor
+        actual_total = actual_monthly + attached.setup_fee_minor
         fee_delta = actual_total - expected_total
         if fee_delta != 0:
             sub_result = await self.db.execute(

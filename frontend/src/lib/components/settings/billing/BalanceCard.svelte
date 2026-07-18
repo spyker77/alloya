@@ -2,7 +2,7 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { balanceRunway, setAutoReload, setSpendCap } from '$lib/api/generated';
+	import { balanceRunway, setSpendCap } from '$lib/api/generated';
 	import type { BalanceRunwayResponse, SubscriptionWithPlanResponse } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
@@ -15,8 +15,6 @@
 	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
 	import { REGION } from '$lib/region';
 
-	const AUTO_RELOAD_MIN_RUBLES = 100;
-
 	// Server stores minor units; drafts are integer-ruble strings. Display the
 	// exact stored value so we never silently round a non-round amount.
 	function minorToRublesString(minor: number | null | undefined): string {
@@ -25,12 +23,12 @@
 
 	interface Props {
 		subscription: SubscriptionWithPlanResponse | null;
-		hasPaymentMethod: boolean;
+		rentalAtRisk: boolean;
 		onReload: () => Promise<void> | void;
 		onTopupClick: () => void;
 	}
 
-	let { subscription, hasPaymentMethod, onReload, onTopupClick }: Props = $props();
+	let { subscription, rentalAtRisk, onReload, onTopupClick }: Props = $props();
 
 	let creditBalance = $derived(subscription?.credit_balance ?? 0);
 
@@ -60,47 +58,27 @@
 	}
 
 	let spendCapEnabled = $state(false);
-	let autoReloadEnabled = $state(false);
 
 	let spendCapDraftRubles = $state<string>('');
 	let spendCapSaving = $state(false);
 
-	let autoReloadThresholdRubles = $state<string>('');
-	let autoReloadAmountRubles = $state<string>('');
-	let autoReloadSaving = $state(false);
-
 	let persistedSpendCapEnabled = $derived(subscription?.spend_cap !== null && subscription?.spend_cap !== undefined);
 	let persistedSpendCapRubles = $derived(minorToRublesString(subscription?.spend_cap));
-	let persistedAutoReloadEnabled = $derived(subscription?.auto_reload_enabled ?? false);
-	let persistedAutoReloadThresholdRubles = $derived(minorToRublesString(subscription?.auto_reload_threshold_minor));
-	let persistedAutoReloadAmountRubles = $derived(minorToRublesString(subscription?.auto_reload_amount_minor));
 
 	// Reseed local drafts whenever the server state changes (e.g. after save or page load).
 	$effect(() => {
 		spendCapEnabled = persistedSpendCapEnabled;
 		spendCapDraftRubles = persistedSpendCapRubles;
 	});
-	$effect(() => {
-		autoReloadEnabled = persistedAutoReloadEnabled;
-		autoReloadThresholdRubles = persistedAutoReloadThresholdRubles;
-		autoReloadAmountRubles = persistedAutoReloadAmountRubles;
-	});
 
 	let spendCapDirty = $derived(
 		spendCapEnabled !== persistedSpendCapEnabled || (spendCapEnabled && spendCapDraftRubles !== persistedSpendCapRubles)
 	);
-	let autoReloadDirty = $derived(
-		autoReloadEnabled !== persistedAutoReloadEnabled ||
-			(autoReloadEnabled &&
-				(autoReloadThresholdRubles !== persistedAutoReloadThresholdRubles ||
-					autoReloadAmountRubles !== persistedAutoReloadAmountRubles))
-	);
-	let hasUnsavedChanges = $derived(spendCapDirty || autoReloadDirty);
 
 	// Publish dirty state to the shared registry. The parent page hosts the
 	// actual beforeNavigate + dialog so the guard survives tab-switch unmounts.
 	$effect(() => {
-		unsavedChanges.set('billing-balance', hasUnsavedChanges);
+		unsavedChanges.set('billing-balance', spendCapDirty);
 		return () => unsavedChanges.set('billing-balance', false);
 	});
 
@@ -131,41 +109,6 @@
 			spendCapSaving = false;
 		}
 	}
-
-	async function saveAutoReload() {
-		if (autoReloadEnabled && !hasPaymentMethod) {
-			toast.error(m.billing_auto_reload_requires_card());
-			return;
-		}
-		const thresholdRubles = Number(autoReloadThresholdRubles);
-		const amountRubles = Number(autoReloadAmountRubles);
-		if (autoReloadEnabled && (!isPositiveInteger(thresholdRubles) || !isPositiveInteger(amountRubles))) {
-			toast.error(m.billing_auto_reload_invalid());
-			return;
-		}
-		if (autoReloadEnabled && amountRubles < AUTO_RELOAD_MIN_RUBLES) {
-			toast.error(m.billing_auto_reload_amount_min({ min: AUTO_RELOAD_MIN_RUBLES }));
-			return;
-		}
-		autoReloadSaving = true;
-		try {
-			await setAutoReload({
-				body: {
-					enabled: autoReloadEnabled,
-					threshold_minor: autoReloadEnabled ? thresholdRubles * 100 : null,
-					amount_minor: autoReloadEnabled ? amountRubles * 100 : null
-				},
-				throwOnError: true
-			});
-			await onReload();
-			await loadRunway();
-			toast.success(m.common_saved());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-		} finally {
-			autoReloadSaving = false;
-		}
-	}
 </script>
 
 <Card data-testid="billing-balance-card">
@@ -181,9 +124,11 @@
 	</CardHeader>
 	<CardContent>
 		<div class="space-y-6">
-			<p class="text-3xl font-bold">
-				{formatCostMinor(creditBalance, REGION.DEFAULT_CURRENCY, 2)}
-			</p>
+			<div class="space-y-1.5">
+				<p class="text-3xl font-bold">
+					{formatCostMinor(creditBalance, REGION.DEFAULT_CURRENCY, 2)}
+				</p>
+			</div>
 
 			{#if runway && runway.monthly_burn_minor > 0}
 				<div class="bg-muted/30 rounded-lg p-3 text-sm">
@@ -195,7 +140,13 @@
 							})}
 						</span>
 					</div>
-					{#if runway.days_remaining !== null && runway.days_remaining !== undefined}
+					{#if creditBalance <= 0}
+						<!-- «хватит на 0 дней» is technically true and useless; at an empty balance the consequence
+						     is the information, not the countdown. -->
+						<div class="text-warning-700 mt-1 text-xs">{m.billing_balance_empty_with_burn()}</div>
+					{:else if rentalAtRisk}
+						<div class="text-warning-700 mt-1 text-xs">{m.dashboard_runway_rental_at_risk()}</div>
+					{:else if runway.days_remaining !== null && runway.days_remaining !== undefined}
 						<div class="text-muted-foreground mt-1 text-xs">
 							{m.billing_balance_runway_days({ days: runway.days_remaining })}
 						</div>
@@ -226,53 +177,6 @@
 				{#if spendCapDirty}
 					<Button disabled={spendCapSaving} onclick={saveSpendCap}>
 						{m.billing_spend_cap_save()}
-					</Button>
-				{/if}
-			</div>
-
-			<!-- Auto-reload -->
-			<div class="border-border/60 space-y-3 border-t pt-4">
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<div>
-						<p class="font-medium">{m.billing_auto_reload_title()}</p>
-						<p class="text-muted-foreground text-sm">{m.billing_auto_reload_description()}</p>
-					</div>
-					<Switch
-						bind:checked={autoReloadEnabled}
-						disabled={autoReloadSaving || !hasPaymentMethod}
-						aria-label={m.billing_auto_reload_title()}
-					/>
-				</div>
-				{#if !hasPaymentMethod}
-					<p class="text-muted-foreground text-sm italic">{m.billing_auto_reload_requires_card()}</p>
-				{/if}
-				<div class="grid gap-3 md:grid-cols-2">
-					<div>
-						<Label for="auto-reload-threshold">{m.billing_auto_reload_threshold()} ({currencySymbol})</Label>
-						<Input
-							id="auto-reload-threshold"
-							type="number"
-							min="0"
-							step="1"
-							disabled={!autoReloadEnabled}
-							bind:value={autoReloadThresholdRubles}
-						/>
-					</div>
-					<div>
-						<Label for="auto-reload-amount">{m.billing_auto_reload_amount()} ({currencySymbol})</Label>
-						<Input
-							id="auto-reload-amount"
-							type="number"
-							min="100"
-							step="1"
-							disabled={!autoReloadEnabled}
-							bind:value={autoReloadAmountRubles}
-						/>
-					</div>
-				</div>
-				{#if autoReloadDirty}
-					<Button disabled={autoReloadSaving} onclick={saveAutoReload}>
-						{m.billing_auto_reload_save()}
 					</Button>
 				{/if}
 			</div>

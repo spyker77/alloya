@@ -15,6 +15,7 @@ from src.models.billing import LegalEntityProfile, Subscription
 from src.services.payment_reconciler import PaymentReconciler
 from src.services.subscription_renewal import RETRY_DELAYS_DAYS, process_subscription_renewal, process_wire_renewal
 from src.taskiq.tasks.billing import release_workspace_phones_task
+from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
 
@@ -484,3 +485,35 @@ async def test_wire_renewal_skips_when_invoice_already_in_flight(
     assert result["status"] == "skipped"
     assert result["reason"] == "concurrent_invoice_in_flight"
     assert len(captured["requests"]) == 0, "must not issue a duplicate invoice"
+
+
+async def test_wire_renewal_email_quotes_the_full_invoice_not_a_phantom_credit_discount(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_legal_entity_profile,
+    patch_wire_provider,
+    tbank_config,
+):
+    tbank_config()
+    patch_wire_provider(PaymentProviderEnum.TBANK_BUSINESS, {"invoiceId": "tbk_quote_uuid"})
+
+    sub, _ = await _seed_wire_subscription(
+        db_session,
+        test_billing_plan,
+        create_subscription,
+        create_legal_entity_profile,
+        period_end_in_past=True,
+    )
+    sub.credit_balance = test_billing_plan.monthly_price // 3  # partial: not enough to renew via credit
+    await db_session.commit()
+
+    with patch("src.services.subscription_renewal.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
+        result = await process_subscription_renewal(str(sub.id))
+
+    assert result["status"] == "wire_invoice_issued"
+    body = notify.await_args.kwargs["body_text"]
+    assert format_amount(test_billing_plan.monthly_price, test_billing_plan.currency) in body
+    discounted = test_billing_plan.monthly_price - sub.credit_balance
+    assert format_amount(discounted, test_billing_plan.currency) not in body

@@ -88,6 +88,7 @@ def _fake_source() -> MagicMock:
 
 def _sip_participant() -> MagicMock:
     p = MagicMock()
+    p.identity = "sip_caller"  # a transfer adds a SECOND sip peer, so the bridge tracks the caller by identity
     p.attributes = {lb.ATTR_CALLER: "+79991112233", lb.ATTR_CALLED: "+74951234567", lb.ATTR_CALL_ID: "call-1"}
     return p
 
@@ -222,7 +223,8 @@ async def _start(room: _FakeRoom) -> asyncio.Task:
 
 
 async def _hangup(room: _FakeRoom, task: asyncio.Task) -> None:
-    room.fire("participant_disconnected", MagicMock())  # caller_gone -> teardown
+    caller = room.remote_participants.pop("sip", None) or MagicMock()
+    room.fire("participant_disconnected", caller)
     await asyncio.wait_for(task, timeout=2)
 
 
@@ -279,3 +281,38 @@ async def test_sip_dtmf_is_forwarded_to_ws(monkeypatch):
     await _hangup(room, task)
 
     assert any(orjson.loads(s) == {"event": "dtmf", "digit": "7"} for s in ws.sent)
+
+
+async def test_operator_leaving_does_not_end_the_call_while_the_caller_stays(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([]), _FakeWS())
+    task = await _start(room)
+
+    operator = MagicMock()
+    operator.identity = "transfer-+74951234567"
+    room.fire("participant_disconnected", operator)  # caller still present in remote_participants
+    await asyncio.sleep(0)
+
+    assert not task.done()  # bridge alive
+    await _hangup(room, task)  # the caller leaving is what ends it
+
+
+async def test_bridge_leaves_once_the_last_human_is_gone(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([]), _FakeWS())
+    task = await _start(room)
+
+    room.remote_participants.clear()  # caller already dropped; operator hangs up last
+    operator = MagicMock()
+    operator.identity = "transfer-+74951234567"
+    room.fire("participant_disconnected", operator)
+
+    await asyncio.wait_for(task, timeout=2)  # empty room -> teardown
+
+
+def test_media_encoding_tags_the_caller_by_default():
+    assert lb.encode_media_for_ws(b"\x10\x00" * 160)["media"]["track"] == "caller"
+
+
+def test_media_encoding_tags_the_operator_explicitly():
+    assert lb.encode_media_for_ws(b"\x10\x00" * 160, "operator")["media"]["track"] == "operator"

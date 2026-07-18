@@ -129,9 +129,7 @@ export const FirstMessageMode = {
 export type FirstMessageModeType = FirstMessageModeEnum;
 
 export const BuiltinTool = {
-	TRANSFER: 'transfer',
-	SCHEDULE_CALLBACK: 'schedule_callback',
-	SEND_NOTIFICATION_EMAIL: 'send_notification_email'
+	TRANSFER: 'transfer'
 } as const satisfies Record<string, BuiltinToolEnum>;
 
 export type BuiltinToolType = BuiltinToolEnum;
