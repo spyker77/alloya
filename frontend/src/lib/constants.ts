@@ -8,7 +8,6 @@ import type {
 	FirstMessageModeEnum,
 	InvoiceStatusEnum,
 	KnowledgeDocumentStatusEnum,
-	LanguageEnum as LanguageEnumGen,
 	LegalEntityProfileStatusEnum,
 	PaymentProviderEnum,
 	PaymentStatusEnum,
@@ -36,13 +35,6 @@ export const CallDirection = {
 } as const satisfies Record<string, CallDirectionEnum>;
 
 export type CallDirectionType = CallDirectionEnum;
-
-export const Language = {
-	EN: 'en',
-	RU: 'ru'
-} as const satisfies Record<string, LanguageEnumGen>;
-
-export type LanguageType = LanguageEnumGen;
 
 // Frontend-only; backend persists transcripts via SpeakerEnum.
 export const MessageRole = {
@@ -270,18 +262,12 @@ export function validateCron(expression: string): boolean {
 
 export const COMPLETED_CALL_REMOVAL_DELAY_MS = 60000;
 
-import type { LanguageEnum } from '$lib/api/generated';
-
 export const DEFAULT_VOICE: VoiceType = 'marina';
 
 // Legacy OpenAI voices can survive on older assistants — coerce so Select isn't blank.
 export function coerceVoice(v: string | null | undefined): VoiceType {
 	return (VOICES as readonly string[]).includes(v ?? '') ? (v as VoiceType) : DEFAULT_VOICE;
 }
-
-export const DEFAULT_MODEL = 'speech-realtime-260528';
-
-export const DEFAULT_LANGUAGE: LanguageEnum = 'ru';
 
 export const MAX_RECONNECT_ATTEMPTS = 5;
 

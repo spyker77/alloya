@@ -12,6 +12,7 @@ import orjson
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
+from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.ai.tool_definitions import END_CALL, TRANSFER_TO_HUMAN
 from src.enums.assistant import FirstMessageModeEnum
@@ -71,7 +72,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.system_message = assistant_config.system_prompt
         self.state = WebCallState(session_id=self.session_id)
         self.provider_ws: Any | None = None
-        self.realtime = get_realtime_provider(self.assistant_config.llm_model)
+        self.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
         self.vad_enable_task: asyncio.Task | None = None
         self.silence_monitor_task: asyncio.Task | None = None
         self.max_duration_task: asyncio.Task | None = None
@@ -90,7 +91,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.state.start_time = utcnow()
 
         try:
-            ws_url, ws_headers = self.realtime.connection_params(self.assistant_config.llm_model)
+            ws_url, ws_headers = self.realtime.connection_params(DEFAULT_REALTIME_MODEL)
             self.provider_ws = await connect_realtime_ws(ws_url, ws_headers)
 
             await self.send_to_browser({"type": "session.started", "session_id": self.session_id})
@@ -288,9 +289,7 @@ class WebCallHandler(ControlPlaneMixin):
                     break
                 if self.turn.caller_speaking:
                     continue  # never cut a caller mid-speech; max_duration backstops a stale flag
-                if self.turn.remaining_playback_ms() > 0:
-                    continue
-                elapsed_silence = time.monotonic() - self.state.last_activity_monotonic
+                elapsed_silence = self._cp_elapsed_silence()
                 if elapsed_silence >= silence_timeout:
                     await self._cp_speak_farewell()
                     await self._force_end("silence_timeout")
@@ -417,6 +416,14 @@ class WebCallHandler(ControlPlaneMixin):
         self.state.last_activity_monotonic = time.monotonic()
 
     @property
+    def _cp_last_activity_monotonic(self) -> float:
+        return self.state.last_activity_monotonic
+
+    @property
+    def _cp_audible_until_monotonic(self) -> float:
+        return self.turn.playback_end_monotonic()
+
+    @property
     def _cp_cost_call_id(self) -> None:
         return None  # playground sessions aren't tied to a call record
 
@@ -473,7 +480,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.assistant_config = target_config
         self.assistant_id = target_config.assistant_id
         self.system_message = prepend_handoff_preamble(target_config.system_prompt)
-        self.realtime = get_realtime_provider(target_config.llm_model)
+        self.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
         self.dispatcher = ToolDispatcher(
             ctx=ToolContext(
                 assistant_config=target_config,
@@ -520,7 +527,7 @@ class WebCallHandler(ControlPlaneMixin):
             self.assistant_config.workspace_id,
             None,  # no call record for playground sessions
             CostCategoryEnum.PLAYGROUND,
-            self.assistant_config.llm_model,
+            DEFAULT_REALTIME_MODEL,
             self.state.tokens.to_units(),
             {"session_type": "web_call_playground"},
         )

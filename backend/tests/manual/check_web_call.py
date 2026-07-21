@@ -39,7 +39,6 @@ ASSISTANT_CONFIG = {
         "Ты — дружелюбный голосовой ассистент для проверки связи. "
         "Поздоровайся и ответь на реплику собеседника одним коротким предложением."
     ),
-    "language": "ru",
     "first_message": "Здравствуйте! Это тестовый звонок. Вы меня слышите?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -246,7 +245,7 @@ def main() -> None:
     auth = get_auth_headers(args.base_url, args.email, args.password)
     token = auth["Authorization"].removeprefix("Bearer ")
 
-    config = dict(ASSISTANT_CONFIG, llm_model=args.model, voice=args.voice)
+    config = dict(ASSISTANT_CONFIG, voice=args.voice)
     if args.system_prompt:
         config["system_prompt"] = args.system_prompt
     if args.first_message:

@@ -437,7 +437,7 @@ def _make_yandex_handler(call) -> CallWebSocketHandler:
     handler.call_id = str(call.id)
     handler.provider = ModelProviderEnum.YANDEX
     handler.realtime = YandexRealtimeProvider()
-    handler.assistant_config = SimpleNamespace(llm_model=_YANDEX_MODEL)
+    handler.assistant_config = SimpleNamespace()
     handler.tokens = TokenUsage()
     return handler
 
@@ -462,14 +462,14 @@ async def test_finalize_records_realtime_cost_with_token_component(create_call, 
 
     event = await _single_event(db_session, call.id)
     assert event.source == _YANDEX_MODEL
-    assert event.detail["provider_cost_usd"] == pytest.approx(0.017294, abs=5e-7)  # stored at 6dp
-    assert event.amount_minor == round(0.017294258728 * USD_TO_RUB * 100)
+    assert event.detail["provider_cost_usd"] == pytest.approx(2.1099 / USD_TO_RUB, abs=5e-7)  # stored at 6dp
+    assert event.amount_minor == 211  # 2,1099 ₽ — Yandex prices are already ₽, so no FX leg
     assert event.detail["usage"]["input_text_token"] == 1185  # dominant component, captured
     assert event.detail["usage"]["output_text_token"] == 7
     assert event.detail["usage"]["input_audio_second"] == 60.0
     assert event.detail["usage"]["output_audio_second"] == 20.0
     assert "output_audio_token" in event.detail["usage"]
-    assert event.detail["provider_cost_usd"] > 0.016311472  # audio alone; the text component must be billed too
+    assert event.amount_minor > round(1.99 * 100)  # audio alone; the text component must be billed too
 
 
 async def test_finalize_handles_yandex_exclusive_cached_turn(create_call, test_user, db_session):
@@ -479,11 +479,11 @@ async def test_finalize_handles_yandex_exclusive_cached_turn(create_call, test_u
     handler = _make_yandex_handler(call)
     await handler.update_token_usage(_YANDEX_CACHED_TURN)
 
-    expected_usd = price_usage(_YANDEX_MODEL, handler.tokens.to_units())
+    expected_rub = price_usage(_YANDEX_MODEL, handler.tokens.to_units())
     await handler._record_realtime_cost()
 
     event = await _single_event(db_session, call.id)
-    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    assert event.amount_minor == round(expected_rub * 100)
     assert event.detail["usage"]["input_text_token"] == 33  # 1201 total − 1168 cached
     assert event.detail["usage"]["cached_input_text_token"] == 1168
 
@@ -1003,7 +1003,6 @@ async def test_ai_end_records_the_call_although_teardown_cancels_the_hangup_task
         teammates=[],
         recording_enabled=False,
         transcript_email_recipients=[],
-        llm_model=_YANDEX_MODEL,
     )
     handler.state.call_start_time = utcnow() - timedelta(seconds=165)
     handler.telephony_control.terminate_call = AsyncMock(return_value=True)
@@ -1790,7 +1789,6 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
     handler.system_message = "BASE PROMPT"
     handler.assistant_config = SimpleNamespace(
         teammates=[],
-        llm_model="speech-realtime-260528",
     )
     handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
     handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock())
@@ -1827,7 +1825,7 @@ async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
     handler.state.messages = []
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
-    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m")
+    handler.assistant_config = SimpleNamespace(teammates=[])
     handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
@@ -1855,7 +1853,6 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     handler.system_message = "BASE PROMPT"
     handler.assistant_config = SimpleNamespace(
         teammates=[],
-        llm_model="m",
         voice=YandexVoiceEnum.LERA,
         amplua=YandexAmpluaEnum.FRIENDLY,
     )
@@ -1893,7 +1890,7 @@ async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypa
     handler.state.messages = []
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
-    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m")
+    handler.assistant_config = SimpleNamespace(teammates=[])
     handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
     handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock(side_effect=RuntimeError("socket died")))
     handler._cp_play_reengagement = AsyncMock()

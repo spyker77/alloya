@@ -5,9 +5,10 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from src.ai.models import Unit, price_usage, serialize_units
+from src.ai.models import MODEL_REGISTRY, Unit, price_usage, serialize_units
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
+from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
 from src.models.cost_event import CostEvent
 from src.services.fx import get_usd_to_rub
@@ -37,9 +38,11 @@ class CostService:
                 return
 
             usd_to_rub = await get_usd_to_rub()
+            billed_in_rub = MODEL_REGISTRY[model].currency is CurrencyEnum.RUB
+            cost_rub = cost if billed_in_rub else cost * usd_to_rub
             detail: dict = {
                 "usage": serialize_units(units),
-                "provider_cost_usd": round(cost, COST_PRECISION),
+                "provider_cost_usd": round(cost / usd_to_rub if billed_in_rub else cost, COST_PRECISION),
                 "usd_to_rub": usd_to_rub,
             }
             if extra_detail:
@@ -49,7 +52,7 @@ class CostService:
                 workspace_id=workspace_id,
                 call_id=call_id,
                 category=category,
-                amount_minor=round(cost * usd_to_rub * 100),
+                amount_minor=round(cost_rub * 100),
                 currency=CONFIG.DEFAULT_CURRENCY,
                 source=model,
                 detail=detail,
@@ -70,6 +73,8 @@ class CostService:
         input_tokens: int,
         output_tokens: int = 0,
         cached_tokens: int = 0,
+        tool_tokens: int = 0,
+        file_search_requests: int = 0,
         extra_detail: dict | None = None,
     ) -> None:
         await CostService.record_cost(
@@ -81,6 +86,8 @@ class CostService:
                 Unit.INPUT_TEXT_TOKEN: max(0, input_tokens - cached_tokens),
                 Unit.CACHED_INPUT_TEXT_TOKEN: cached_tokens,
                 Unit.OUTPUT_TEXT_TOKEN: output_tokens,
+                Unit.TOOL_TEXT_TOKEN: tool_tokens,
+                Unit.FILE_SEARCH_REQUEST: file_search_requests,
             },
             extra_detail,
         )

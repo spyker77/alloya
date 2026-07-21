@@ -1,4 +1,3 @@
-import contextlib
 import logging
 from uuid import UUID
 
@@ -14,7 +13,6 @@ from src.dependencies import (
     WorkspaceAdmin,
     WorkspaceMember,
 )
-from src.enums.common import LanguageEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum
 from src.infrastructure.redis import redis_context
 from src.infrastructure.storage import get_file_url
@@ -37,7 +35,6 @@ from src.services.demo import (
     DEMO_ASSISTANT_NAME,
     DemoAssistantInfo,
     get_demo_context_addendum,
-    get_demo_locale_overrides,
 )
 from src.services.dial import (
     AssistantNotFound,
@@ -248,16 +245,6 @@ async def queue_demo_call(
     addendum = get_demo_context_addendum(request_body.context)
     if addendum:
         assistant_config.system_prompt += "\n\n" + addendum
-    if request_body.locale:
-        with contextlib.suppress(ValueError):
-            locale_lang = LanguageEnum(request_body.locale)
-            assistant_config.language = locale_lang
-            overrides = get_demo_locale_overrides(locale_lang)
-            if overrides:
-                assistant_config.first_message = overrides["first_message"]
-                if assistant_config.recording_consent_message:
-                    assistant_config.recording_consent_message = overrides["recording_consent_message"]
-
     try:
         call = await call_service.create_outbound_call(
             called_number=request_body.phone_number,

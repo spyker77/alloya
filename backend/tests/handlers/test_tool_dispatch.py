@@ -11,9 +11,8 @@ from src.ai.tool_definitions import (
     TRANSFER_TO_HUMAN,
 )
 from src.enums.assistant import BuiltinToolEnum
-from src.enums.common import LanguageEnum
 from src.enums.integration import IntegrationProviderEnum
-from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_MAX_RESULTS, ToolContext, ToolDispatcher
 from src.integrations import registry as integration_registry
 from src.services.custom_tool import ToolExecutionResult
 
@@ -88,7 +87,7 @@ async def test_build_tools_responses_emits_typed_file_search_with_vector_store(t
     fs = next((t for t in tools if t.get("type") == "file_search"), None)
     assert fs is not None
     assert fs["vector_store_ids"] == ["vs-test"]
-    assert fs["max_num_results"] == 3
+    assert fs["max_num_results"] == FILE_SEARCH_MAX_RESULTS  # the wiring, not the tuned value
     assert not any(t.get("type") == "function" and t.get("name") == "file_search" for t in tools)
 
 
@@ -222,7 +221,6 @@ async def test_execute_custom_tool_returns_result_when_server_configured(assista
     }
     config = assistant_config_factory(
         system_prompt="You are a helpful assistant.",
-        language=LanguageEnum.EN,
         tools=[custom_tool],
     )
     ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
@@ -256,7 +254,6 @@ async def test_execute_custom_tool_returns_none_when_no_server(assistant_config_
     }
     config = assistant_config_factory(
         system_prompt="You are a helpful assistant.",
-        language=LanguageEnum.EN,
         tools=[custom_tool],
     )
     ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")

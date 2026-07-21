@@ -148,10 +148,10 @@
 				id: `assistant-${a.id}`,
 				label: a.name,
 				group: 'assistants' as const,
-				keywords: [a.language, a.voice, a.description ?? '', 'assistant', 'agent'],
+				keywords: [a.voice, a.description ?? '', 'assistant', 'agent'],
 				icon: Users,
 				href: `/dashboard/assistants/${a.id}`,
-				subtitle: a.description ?? a.language
+				subtitle: a.description ?? a.voice
 			}));
 
 			recentCallItems = callsResponse.items.map((c) => ({

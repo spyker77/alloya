@@ -286,7 +286,6 @@ async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
         teammates=[],
         name="Replay",
         description=None,
-        llm_model="m",
     )
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
     h.system_message = "BASE"
@@ -313,7 +312,6 @@ async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
         workspace_id=None,
         name="Replay",
         description=None,
-        llm_model="m",
     )
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
     h.system_message = "BASE"

@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from src.enums.assistant import ModelProviderEnum, OpenAIVoiceEnum, YandexVoiceEnum
+from src.enums.common import CurrencyEnum
 
 PER_M = 1_000_000
 
@@ -10,6 +11,8 @@ class Unit(StrEnum):
     INPUT_TEXT_TOKEN = "input_text_token"
     CACHED_INPUT_TEXT_TOKEN = "cached_input_text_token"
     OUTPUT_TEXT_TOKEN = "output_text_token"
+    TOOL_TEXT_TOKEN = "tool_text_token"
+    FILE_SEARCH_REQUEST = "file_search_request"
     INPUT_AUDIO_TOKEN = "input_audio_token"
     CACHED_INPUT_AUDIO_TOKEN = "cached_input_audio_token"
     OUTPUT_AUDIO_TOKEN = "output_audio_token"
@@ -23,11 +26,9 @@ class ModelSpec:
     display_name: str
     provider: ModelProviderEnum
     rpm: int
+    currency: CurrencyEnum = CurrencyEnum.USD
     rates: dict[Unit, float] = field(default_factory=dict)
     voices: tuple[str, ...] = ()
-    deprecated: bool = (
-        False  # frontend shows warning badge (new assistants reject it, existing keep working until migration)
-    )
 
 
 MODEL_REGISTRY: dict[str, ModelSpec] = {
@@ -51,12 +52,15 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         display_name="Yandex Realtime",
         provider=ModelProviderEnum.YANDEX,
         rpm=100,
+        currency=CurrencyEnum.RUB,
         rates={
-            Unit.INPUT_TEXT_TOKEN: 0.819672 / PER_M,
-            Unit.OUTPUT_TEXT_TOKEN: 1.639344 / PER_M,
-            Unit.CACHED_INPUT_TEXT_TOKEN: 0.204918 / PER_M,
-            Unit.INPUT_AUDIO_SECOND: 0.0002163934,
-            Unit.OUTPUT_AUDIO_SECOND: 0.0001663934,
+            Unit.INPUT_TEXT_TOKEN: 100 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 200 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 25 / PER_M,
+            Unit.TOOL_TEXT_TOKEN: 25 / PER_M,
+            Unit.FILE_SEARCH_REQUEST: 0.3,
+            Unit.INPUT_AUDIO_SECOND: 0.0264,
+            Unit.OUTPUT_AUDIO_SECOND: 0.0203,
         },
         voices=tuple(YandexVoiceEnum),
     ),
@@ -72,10 +76,13 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         display_name="YandexGPT Pro 5.1",
         provider=ModelProviderEnum.YANDEX,
         rpm=200,
+        currency=CurrencyEnum.RUB,
         rates={
-            Unit.INPUT_TEXT_TOKEN: 6.557 / PER_M,
-            Unit.CACHED_INPUT_TEXT_TOKEN: 6.557 / PER_M,
-            Unit.OUTPUT_TEXT_TOKEN: 6.557 / PER_M,
+            Unit.INPUT_TEXT_TOKEN: 800 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 800 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 800 / PER_M,
+            Unit.TOOL_TEXT_TOKEN: 200 / PER_M,
+            Unit.FILE_SEARCH_REQUEST: 0.3,
         },
     ),
     "aliceai-llm-flash": ModelSpec(
@@ -83,10 +90,13 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         display_name="Alice AI LLM Flash",
         provider=ModelProviderEnum.YANDEX,
         rpm=200,
+        currency=CurrencyEnum.RUB,
         rates={
-            Unit.INPUT_TEXT_TOKEN: 0.819672 / PER_M,
-            Unit.CACHED_INPUT_TEXT_TOKEN: 0.204918 / PER_M,
-            Unit.OUTPUT_TEXT_TOKEN: 1.639344 / PER_M,
+            Unit.INPUT_TEXT_TOKEN: 100 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 25 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 200 / PER_M,
+            Unit.TOOL_TEXT_TOKEN: 25 / PER_M,
+            Unit.FILE_SEARCH_REQUEST: 0.3,
         },
     ),
 }

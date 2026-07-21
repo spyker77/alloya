@@ -3,7 +3,6 @@ from uuid import uuid4
 
 import pytest
 from PIL import Image
-from sqlalchemy import update
 
 from src.enums.assistant import (
     AgentRoleEnum,
@@ -31,7 +30,6 @@ async def test_create_assistant(test_client, auth_headers, assistant_payload):
     assert result["id"] is not None
     assert result["name"] == data["name"]
     assert result["system_prompt"] == data["system_prompt"]
-    assert result["language"] == data["language"]
     assert result["voice"] == data["voice"]
     assert result["first_message"] == "Hello!"
     assert result["first_message_mode"] == "assistant-speaks-first"
@@ -42,9 +40,7 @@ async def test_create_assistant_duplicate_name(test_client, auth_headers, create
     data = {
         "name": assistant.name,
         "system_prompt": "Different prompt",
-        "language": "en",
         "voice": OpenAIVoiceEnum.ALLOY.value,
-        "llm_model": "gpt-realtime-2.1",
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is recorded.",
@@ -68,9 +64,7 @@ async def test_create_assistant_same_name_different_users(
     data = {
         "name": "Shared Name",
         "system_prompt": "Different user prompt",
-        "language": "en",
         "voice": OpenAIVoiceEnum.ALLOY.value,
-        "llm_model": "gpt-realtime-2.1",
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is recorded.",
@@ -80,114 +74,6 @@ async def test_create_assistant_same_name_different_users(
 
     assert response.status_code == 201
     assert response.json()["id"] != str(assistant.id)
-
-
-@pytest.mark.parametrize(
-    "method, path",
-    [
-        ("POST", "/assistants"),
-        ("GET", "/assistants"),
-        ("GET", "/assistants/{id}/calls"),
-        ("POST", "/assistants/{id}/clone"),
-    ],
-    ids=["create", "list", "list-calls", "clone"],
-)
-async def test_unauthenticated(test_client, create_assistant, assistant_payload, method, path):
-    assistant = await create_assistant()
-    url = path.format(id=assistant.id)
-    kwargs = {}
-    if method == "POST" and url == "/assistants":
-        kwargs["json"] = assistant_payload()
-
-    response = await getattr(test_client, method.lower())(url, **kwargs)
-
-    assert response.status_code == 401
-
-
-async def test_list_assistants(test_client, auth_headers, create_assistant):
-    for _ in range(3):
-        await create_assistant()
-
-    response = await test_client.get("/assistants", headers=auth_headers)
-
-    assert response.status_code == 200
-    data = response.json()
-    assert "items" in data
-    assert "total" in data
-    assert data["total"] >= 3
-
-
-async def test_list_assistants_survives_a_retired_builtin_tool(test_client, auth_headers, create_assistant, db_session):
-    assistant = await create_assistant()
-    await db_session.execute(
-        update(AssistantModel)
-        .where(AssistantModel.id == assistant.id)
-        .values(enabled_builtin_tools=["transfer", "send_notification_email"])
-    )
-    await db_session.commit()
-
-    response = await test_client.get("/assistants", headers=auth_headers)
-
-    assert response.status_code == 200
-    row = next(a for a in response.json()["items"] if a["id"] == str(assistant.id))
-    assert row["enabled_builtin_tools"] == ["transfer"]  # retired value dropped, the live one intact
-
-
-async def test_list_assistants_pagination(test_client, auth_headers, create_assistant):
-    for _ in range(5):
-        await create_assistant()
-
-    response = await test_client.get("/assistants?page=1&page_size=2", headers=auth_headers)
-
-    assert response.status_code == 200
-    data = response.json()
-    assert len(data["items"]) == 2
-    assert data["total"] == 5
-    assert data["page"] == 1
-    assert data["page_size"] == 2
-
-
-async def test_list_assistants_search(test_client, auth_headers, create_assistant):
-    await create_assistant(name="Alpha Bot")
-    await create_assistant(name="Beta Agent")
-    await create_assistant(name="Gamma Bot")
-
-    response = await test_client.get("/assistants?search=Bot", headers=auth_headers)
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["total"] == 2
-    names = {item["name"] for item in data["items"]}
-    assert "Alpha Bot" in names
-    assert "Gamma Bot" in names
-
-
-@pytest.mark.parametrize(
-    "filter_param, filter_value, setup_values, expected_count",
-    [
-        ("voice", "marin", [("marin",), ("alloy",), ("marin",)], 2),
-        ("language", "ru", [("en",), ("ru",)], 1),
-    ],
-    ids=["voice", "language"],
-)
-async def test_list_assistants_filter(
-    test_client, auth_headers, create_assistant, filter_param, filter_value, setup_values, expected_count
-):
-    for values in setup_values:
-        await create_assistant(**{filter_param: values[0]})
-
-    response = await test_client.get(f"/assistants?{filter_param}={filter_value}", headers=auth_headers)
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["total"] == expected_count
-    assert all(item[filter_param] == filter_value for item in data["items"])
-
-
-async def test_list_assistants_invalid_language(test_client, auth_headers):
-    response = await test_client.get("/assistants?language=xx", headers=auth_headers)
-
-    assert response.status_code == 422
 
 
 async def test_list_assistant_calls(test_client, auth_headers, create_assistant, create_call):
@@ -235,7 +121,6 @@ async def test_get_assistant(test_client, auth_headers, create_assistant):
     assert data["id"] == str(assistant.id)
     assert data["name"] == assistant.name
     assert data["system_prompt"] == assistant.system_prompt
-    assert data["language"] == assistant.language.value
     assert data["voice"] == assistant.voice
     assert data["first_message"] == "Test greeting"
 

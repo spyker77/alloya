@@ -1,4 +1,3 @@
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.enums.assistant import VOICE_AMPLUA_COMPATIBILITY, YandexVoiceEnum
 from src.schemas.assistant import AssistantCreate
 from src.schemas.role_config import ROLE_CONFIGS
@@ -40,10 +39,8 @@ def test_every_member_builds_a_valid_assistant_create():
                 name=m.name,
                 description=m.description,
                 system_prompt=rc.default_prompt,
-                language=rc.default_language,
                 voice=m.voice,
                 amplua=m.amplua,
-                llm_model=DEFAULT_REALTIME_MODEL,
                 first_message=rc.default_first_message,
                 first_message_mode=rc.default_first_message_mode,
                 enabled_builtin_tools=list(rc.default_enabled_builtin_tools),

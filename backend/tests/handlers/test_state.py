@@ -221,8 +221,8 @@ def test_yandex_session_priced_additively_from_to_units():
 
     cost = price_usage("speech-realtime-260528", usage.to_units())
 
-    text = (1000 * 0.819672 + 500 * 1.639344) / 1_000_000
-    audio = 60.0 * 0.0002163934 + 20.0 * 0.0001663934
+    text = (1000 * 100 + 500 * 200) / 1_000_000  # 0,1 ₽ and 0,2 ₽ per 1k tokens
+    audio = 60.0 * 0.0264 + 20.0 * 0.0203  # ₽ per second
     assert cost == pytest.approx(text + audio)
 
 

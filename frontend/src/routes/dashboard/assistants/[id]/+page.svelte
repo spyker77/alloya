@@ -203,10 +203,8 @@
 	let name = $state('');
 	let description = $state('');
 	let systemPrompt = $state('');
-	let llmModel = $state('');
 	let voice = $state<VoiceType>(DEFAULT_VOICE); // always coerceVoice()'d from the API on load
 	let amplua = $state<YandexAmpluaType>(DEFAULT_AMPLUA);
-	let language = $state<Assistant['language']>('ru');
 	let sendFirstMessage = $state(true);
 	let firstMessage = $state('');
 	let toolsJson = $state('');
@@ -234,10 +232,8 @@
 		name: string;
 		description: string;
 		systemPrompt: string;
-		llmModel: string;
 		voice: string;
 		amplua: YandexAmpluaType;
-		language: string;
 		sendFirstMessage: boolean;
 		firstMessage: string;
 		toolsJson: string;
@@ -260,10 +256,8 @@
 			name,
 			description,
 			systemPrompt,
-			llmModel,
 			voice,
 			amplua,
-			language,
 			sendFirstMessage,
 			firstMessage,
 			toolsJson,
@@ -294,11 +288,9 @@
 		name = assistantData.name;
 		description = assistantData.description || '';
 		systemPrompt = assistantData.system_prompt;
-		llmModel = assistantData.llm_model;
 		voice = coerceVoice(assistantData.voice);
 		// Legacy rows may hold an amplua incompatible with their current voice — fall back to default.
 		amplua = isAmpluaCompatible(voice, assistantData.amplua) ? assistantData.amplua : defaultAmpluaForVoice(voice);
-		language = assistantData.language;
 		sendFirstMessage = assistantData.first_message_mode === FirstMessageMode.ASSISTANT_SPEAKS_FIRST;
 		firstMessage = assistantData.first_message || '';
 		toolsJson = assistantData.tools?.length ? JSON.stringify(assistantData.tools, null, 2) : '';
@@ -334,10 +326,8 @@
 				name,
 				description: description || null,
 				system_prompt: systemPrompt,
-				llm_model: llmModel,
 				voice,
 				amplua,
-				language,
 				first_message_mode: sendFirstMessage
 					? FirstMessageMode.ASSISTANT_SPEAKS_FIRST
 					: FirstMessageMode.USER_SPEAKS_FIRST,
@@ -552,7 +542,6 @@
 					bind:name
 					bind:description
 					bind:systemPrompt
-					bind:llmModel
 					bind:voice
 					bind:amplua
 					bind:sendFirstMessage

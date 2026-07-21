@@ -54,7 +54,7 @@ async def test_record_cost_yandex_realtime_additive(create_call, test_user, db_s
     await db_session.commit()
 
     units = {Unit.OUTPUT_TEXT_TOKEN: 1_000, Unit.INPUT_AUDIO_SECOND: 10.0, Unit.OUTPUT_AUDIO_SECOND: 4.0}
-    expected_usd = price_usage(_YANDEX_REALTIME, units)
+    expected_rub = price_usage(_YANDEX_REALTIME, units)
     await CostService.record_cost(
         test_user.workspace_id, call.id, CostCategoryEnum.REALTIME_TOKENS, _YANDEX_REALTIME, units
     )
@@ -63,12 +63,12 @@ async def test_record_cost_yandex_realtime_additive(create_call, test_user, db_s
         select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.REALTIME_TOKENS)
     )
     event = result.scalar_one()
-    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    assert event.amount_minor == round(expected_rub * 100)
     assert event.source == _YANDEX_REALTIME
     assert event.detail["usage"]["input_audio_second"] == 10.0
     assert event.detail["usage"]["output_text_token"] == 1_000
-    # Token component is real, not dropped.
-    assert event.detail["provider_cost_usd"] > price_usage(_YANDEX_REALTIME, {Unit.INPUT_AUDIO_SECOND: 10.0})
+    # Token component is real, not dropped — compare ₽ to ₽, the detail field is USD.
+    assert expected_rub > price_usage(_YANDEX_REALTIME, {Unit.INPUT_AUDIO_SECOND: 10.0})
 
 
 @pytest.mark.parametrize(
@@ -172,8 +172,8 @@ async def test_record_chat_completion_splits_cached_at_discounted_rate(create_ca
     assert event.detail["usage"]["input_text_token"] == 200  # 1000 inclusive − 800 cached
     assert event.detail["usage"]["cached_input_text_token"] == 800
     assert event.detail["usage"]["output_text_token"] == 100
-    expected_usd = (200 * 0.819672 + 800 * 0.204918 + 100 * 1.639344) / 1_000_000
-    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    # 0,1 / 0,025 / 0,2 ₽ per 1k → 0,02 + 0,02 + 0,02 = 0,06 ₽, and ₽ prices never take the FX leg.
+    assert event.amount_minor == round(((200 * 100 + 800 * 25 + 100 * 200) / 1_000_000) * 100) == 6
 
 
 async def test_record_chat_completion_swallows_unknown_model(create_call, test_user, db_session, caplog):

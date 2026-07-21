@@ -600,9 +600,7 @@ Be concise and natural. This is a phone call, so keep it brief."""
 RESTAURANT_CONFIG = {
     "description": "Cost Profiling — restaurant with knowledge",
     "system_prompt": _RESTAURANT_PROMPT,
-    "llm_model": "gpt-realtime-2.1",
     "voice": "alloy",
-    "language": "en",
     "first_message": "«Золотой олень», good day! How can I help you?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -618,9 +616,7 @@ Ask exactly these questions, one at a time, waiting for the full answer:
 2. "Are you open on Saturday and until when?"
 After the second answer, say: "Great, I'd like to book a table. Can you call me back tomorrow at 2pm to confirm?"
 Wait for the response, then thank them and say goodbye.""",
-    "llm_model": "gpt-realtime-2.1",
     "voice": "echo",
-    "language": "en",
     "first_message_mode": "user-speaks-first",
     "enabled_builtin_tools": [],
     "recording_enabled": True,
@@ -639,9 +635,7 @@ Express your frustration naturally, one point at a time, waiting for the respons
 4. After their response: "I'm very disappointed. I used to be a regular. I want to speak to the manager."
 5. After their response, regardless of what they say: "Fine. I'll think about it." Then say goodbye.
 Sound genuinely upset throughout — raise your voice, sigh, express disappointment.""",
-    "llm_model": "gpt-realtime-2.1",
     "voice": "echo",
-    "language": "en",
     "first_message_mode": "user-speaks-first",
     "enabled_builtin_tools": [],
     "recording_enabled": True,
@@ -673,7 +667,6 @@ def setup_assistants(
 
     print()
     restaurant_config = dict(RESTAURANT_SELF_IMPROVE_CONFIG if scenario == "negative" else RESTAURANT_CONFIG)
-    restaurant_config["llm_model"] = model
     restaurant_id = get_or_create_assistant_by_name(
         base_url, auth_headers, f"{ASSISTANT_NAME_PREFIX} - Restaurant{suffix}", restaurant_config
     )
@@ -683,7 +676,6 @@ def setup_assistants(
 
     print()
     caller_config = dict(NEGATIVE_CALLER_CONFIG if scenario == "negative" else CALLER_CONFIG)
-    caller_config["llm_model"] = model
     caller_id = get_or_create_assistant_by_name(
         base_url, auth_headers, f"{ASSISTANT_NAME_PREFIX} - Caller{suffix}", caller_config
     )

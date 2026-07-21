@@ -50,7 +50,6 @@ NO_TOOLS_RESTAURANT = {
         "Отвечайте кратко и естественно."
     ),
     "voice": "marin",
-    "language": "ru",
     "first_message": "Здравствуйте, ресторан слушает! Чем могу помочь?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -69,7 +68,6 @@ NO_TOOLS_CALLER = {
         "После третьего ответа поблагодарите и попрощайтесь."
     ),
     "voice": "cedar",
-    "language": "ru",
     "first_message_mode": "user-speaks-first",
     "enabled_builtin_tools": [],
     "recording_enabled": True,
@@ -89,7 +87,6 @@ WITH_TOOLS_RESTAURANT = {
         "Отвечайте кратко и естественно."
     ),
     "voice": "marin",
-    "language": "ru",
     "first_message": "«Золотой олень», добрый день! Чем могу помочь?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -108,7 +105,6 @@ WITH_TOOLS_CALLER = {
         "После третьего ответа поблагодарите и попрощайтесь."
     ),
     "voice": "cedar",
-    "language": "ru",
     "first_message_mode": "user-speaks-first",
     "enabled_builtin_tools": [],
     "recording_enabled": True,
@@ -298,7 +294,6 @@ def run_scenario(
 
     # Create assistants.
     restaurant_config = dict(restaurant_config)
-    restaurant_config["llm_model"] = model
     restaurant_id = get_or_create_assistant_by_name(
         base_url,
         auth_headers,
@@ -312,7 +307,6 @@ def run_scenario(
     phone_id, phone_number, prev_assistant = assign_phone_to_assistant(base_url, auth_headers, restaurant_id)
 
     caller_config = dict(caller_config)
-    caller_config["llm_model"] = model
     caller_id = get_or_create_assistant_by_name(
         base_url,
         auth_headers,

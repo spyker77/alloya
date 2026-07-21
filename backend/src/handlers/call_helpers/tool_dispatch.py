@@ -41,11 +41,8 @@ def tool_names_from_realtime_tools(tools: list[dict]) -> frozenset[str]:
     return frozenset(names)
 
 
-# Yandex reserves this name; realtime repurposes `description` to carry vector_store_id.
 FILE_SEARCH_TOOL_NAME = "file_search"
-# Top-K chunks injected into the response prompt; tighter than the analytical search default (5)
-# to keep per-turn token budget bounded during live generation.
-FILE_SEARCH_MAX_RESULTS = 3
+FILE_SEARCH_MAX_RESULTS = 8
 
 
 @dataclass

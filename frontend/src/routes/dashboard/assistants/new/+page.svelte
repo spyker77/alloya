@@ -23,7 +23,7 @@
 	import { AvatarStageField } from '$lib/components/ui/avatar';
 	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { AssistantForm } from '$lib/components/assistant-form';
-	import { FirstMessageMode, DEFAULT_VOICE, DEFAULT_MODEL, DEFAULT_LANGUAGE, coerceVoice } from '$lib/constants';
+	import { FirstMessageMode, DEFAULT_VOICE, coerceVoice } from '$lib/constants';
 	import {
 		DEFAULT_AMPLUA,
 		defaultAmpluaForVoice,
@@ -38,10 +38,8 @@
 	let name = $state('');
 	let description = $state('');
 	let systemPrompt = $state('');
-	let llmModel = $state(DEFAULT_MODEL);
 	let voice = $state(DEFAULT_VOICE);
 	let amplua = $state<YandexAmpluaType>(DEFAULT_AMPLUA);
-	let language = $state(DEFAULT_LANGUAGE);
 	let sendFirstMessage = $state(true);
 	let firstMessage = $state('');
 	let toolsJson = $state('');
@@ -101,10 +99,8 @@
 				name,
 				description: description || null,
 				system_prompt: systemPrompt,
-				llm_model: llmModel,
 				voice,
 				amplua,
-				language,
 				first_message_mode: sendFirstMessage
 					? FirstMessageMode.ASSISTANT_SPEAKS_FIRST
 					: FirstMessageMode.USER_SPEAKS_FIRST,
@@ -222,7 +218,6 @@
 			bind:name
 			bind:description
 			bind:systemPrompt
-			bind:llmModel
 			bind:voice
 			bind:amplua
 			bind:sendFirstMessage

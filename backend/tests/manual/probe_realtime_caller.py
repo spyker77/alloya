@@ -21,7 +21,7 @@ import json
 import shutil
 import sys
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import numpy as np
@@ -541,15 +541,11 @@ def _fmt_beat_value(value) -> str:
     return str(value)
 
 
-PROD_ASSISTANT_MODEL = "speech-realtime-260528"  # the shipping Yandex realtime model = the default SUT (prod-parity)
-
-
 @dataclass(frozen=True)
 class RunConfig:
     only: list[str]
     eagerness: str  # caller semantic_vad eagerness
     repeat: int
-    assistant_model: str  # the SUT's realtime model; non-prod values are a residency-escalating diagnostic
     trace: bool  # dump the per-run event timeline + marks (debugging)
     telephony: bool  # band-limit the beat caller through a real 8k phone path before it hits the assistant
     snr_db: float | None  # optional telephony-band noise on top of --telephony
@@ -580,16 +576,12 @@ def _trace_dump(name: str, run: BridgeRun) -> None:
         print(f"    {ln}", file=sys.stderr)
 
 
-def _sut_config(config: dict, cfg: RunConfig) -> dict:
-    return {**config, "llm_model": cfg.assistant_model}  # override the SUT realtime model (default = prod Yandex)
-
-
 async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
     setup = Scenario(
         name="rt-turn-taking",
         persona="",
         expect=Expect(),
-        config=_kb_config(llm_model=cfg.assistant_model),
+        config=_kb_config(),
         knowledge_md=PRICE_LIST_MD,
     )
     print("• setting up KB-backed assistant (file_search-capable)…", file=sys.stderr)
@@ -680,7 +672,7 @@ async def _run_behavior(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
     scenarios = [s for s in BEHAVIOR_SCENARIOS if not cfg.only or s.name in cfg.only]
     summary: list[tuple[str, int, int, float]] = []
     for scn in scenarios:
-        assistant_id = await _setup_assistant(base_url, auth, replace(scn, config=_sut_config(scn.config, cfg)))
+        assistant_id = await _setup_assistant(base_url, auth, scn)
         passes, spend = 0, 0.0
         print(f"\n{'=' * 92}\nBEHAVIOR: {scn.name}\n{'=' * 92}")
         for r in range(cfg.repeat):
@@ -718,7 +710,6 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
         expect=Expect(),
         config=_salon_config(
             enabled_builtin_tools=[],
-            llm_model=cfg.assistant_model,
         ),
     )
     assistant_id = await _setup_assistant(base_url, auth, scenario)
@@ -919,13 +910,6 @@ def _preflight(cfg: RunConfig) -> None:
         sys.exit(
             f"Refusing non-local host {host!r}: the assistant's OUTPUT is sent to OpenAI — run against a synthetic localhost workspace only."
         )
-    if cfg.assistant_model != PROD_ASSISTANT_MODEL:
-        print(
-            f"⚠ --assistant-model={cfg.assistant_model}: the SUT runs on OpenAI, so its prompt + tools are uploaded to "
-            "OpenAI (residency ESCALATION) and its turn-taking numbers do NOT transfer to the shipping Yandex leg. "
-            "Diagnostic only.",
-            file=sys.stderr,
-        )
 
 
 async def _main_async(suite: str, cfg: RunConfig) -> int:
@@ -954,11 +938,6 @@ def main() -> None:
     )
     p.add_argument("--repeat", type=int, default=1, help="Runs per scenario (two stochastic models → report a rate).")
     p.add_argument(
-        "--assistant-model",
-        default=PROD_ASSISTANT_MODEL,
-        help="SUT realtime model. Default = prod Yandex; gpt-realtime-2.1 is a residency-escalating diagnostic.",
-    )
-    p.add_argument(
         "--selftest", action="store_true", help="Verify the scorer + cost math on synthetic data (no network)."
     )
     p.add_argument(
@@ -986,7 +965,6 @@ def main() -> None:
         only=args.only,
         eagerness=args.eagerness,
         repeat=args.repeat,
-        assistant_model=args.assistant_model,
         trace=args.trace,
         telephony=args.telephony,
         snr_db=args.snr,

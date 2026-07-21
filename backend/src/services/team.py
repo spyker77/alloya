@@ -6,7 +6,6 @@ from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.infrastructure.db import get_db
 from src.models.assistant import Assistant
 from src.models.team import Team
@@ -142,10 +141,8 @@ class TeamService:
             name=member.name,
             description=member.description,
             system_prompt=role_cfg.default_prompt,
-            language=role_cfg.default_language,
             voice=member.voice,
             amplua=member.amplua,
-            llm_model=DEFAULT_REALTIME_MODEL,
             first_message=role_cfg.default_first_message,
             first_message_mode=role_cfg.default_first_message_mode,
             enabled_builtin_tools=list(role_cfg.default_enabled_builtin_tools),

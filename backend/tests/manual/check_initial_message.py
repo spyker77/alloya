@@ -36,9 +36,7 @@ SCENARIOS: list[Scenario] = [
         receiver_config={
             "description": "Test: consent + greeting (assistant speaks first)",
             "system_prompt": ("You are a test assistant. Greet the caller. When they say goodbye, say goodbye back."),
-            "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
-            "language": "ru",
             "first_message": GREETING_TEXT,
             "first_message_mode": "assistant-speaks-first",
             "recording_enabled": True,
@@ -61,9 +59,7 @@ SCENARIOS: list[Scenario] = [
                 "the recording consent. Then wait for the caller to speak. "
                 "When they say goodbye, say goodbye back."
             ),
-            "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
-            "language": "ru",
             "first_message": GREETING_TEXT,
             "first_message_mode": "user-speaks-first",
             "recording_enabled": True,
@@ -82,9 +78,7 @@ SCENARIOS: list[Scenario] = [
         receiver_config={
             "description": "Test: greeting only, no recording",
             "system_prompt": ("You are a test assistant. Greet the caller. When they say goodbye, say goodbye back."),
-            "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
-            "language": "ru",
             "first_message": GREETING_TEXT,
             "first_message_mode": "assistant-speaks-first",
             "recording_enabled": False,
@@ -106,9 +100,7 @@ SCENARIOS: list[Scenario] = [
                 "Respond briefly to whatever they say. "
                 "When they say goodbye, say goodbye back."
             ),
-            "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
-            "language": "ru",
             "first_message_mode": "user-speaks-first",
             "recording_enabled": False,
             "enabled_builtin_tools": [],
@@ -127,9 +119,7 @@ SCENARIOS: list[Scenario] = [
         receiver_config={
             "description": "Test: long multi-sentence Russian greeting",
             "system_prompt": "You are the receptionist for a dental practice. When they say goodbye, say goodbye back.",
-            "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
-            "language": "ru",
             "first_message": (
                 "Стоматологическая клиника доктора Шмидта и коллег в центре города, здравствуйте. "
                 "Меня зовут Анна. Чем я могу вам помочь?"
@@ -150,9 +140,7 @@ SCENARIOS: list[Scenario] = [
         receiver_config={
             "description": "Test: English greeting",
             "system_prompt": "You are a receptionist. When they say goodbye, say goodbye back.",
-            "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
-            "language": "en",
             "first_message": "Thank you for calling TechSolutions. How may I direct your call?",
             "first_message_mode": "assistant-speaks-first",
             "recording_enabled": False,
@@ -169,9 +157,7 @@ SCENARIOS: list[Scenario] = [
         receiver_config={
             "description": "Test: potentially sensitive debt collection greeting",
             "system_prompt": "You are a payment reminder agent. When they say goodbye, say goodbye back.",
-            "llm_model": "gpt-realtime-2.1",
             "voice": "alloy",
-            "language": "ru",
             "first_message": "Здравствуйте, это автоматический звонок по поводу неоплаченного счёта. Одну минуту, пожалуйста.",
             "first_message_mode": "assistant-speaks-first",
             "recording_enabled": True,
@@ -203,9 +189,7 @@ def _make_caller_config(scenario: Scenario) -> dict:
     config: dict = {
         "description": f"Caller for: {scenario.name}",
         "system_prompt": CALLER_SYSTEM_PROMPT.format(scenario_instructions=scenario.caller_prompt_extra),
-        "llm_model": "gpt-realtime-2.1",
         "voice": "echo",
-        "language": "ru",
         "first_message_mode": "assistant-speaks-first" if caller_speaks_first else "user-speaks-first",
         "recording_enabled": False,
         "enabled_builtin_tools": [],

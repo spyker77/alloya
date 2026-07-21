@@ -5,7 +5,6 @@ from uuid import UUID
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 
 from src.dependencies import AssistantSvc, CallSvc, WorkspaceAdmin, WorkspaceMember
-from src.enums.common import LanguageEnum
 from src.infrastructure.storage import get_file_url
 from src.models.assistant import Assistant
 from src.schemas.assistant import (
@@ -61,7 +60,6 @@ async def list_assistants(
     page_size: int = Query(10, ge=1, le=100),
     search: str | None = Query(None, max_length=100),
     voice: str | None = Query(None),
-    language: LanguageEnum | None = Query(None),
 ) -> AssistantListResponse:
     """Возвращает постраничный список ассистентов с опциональным поиском по имени и фильтрами по голосу и языку."""
     assistants, total = await assistant_service.list_assistants(
@@ -70,7 +68,6 @@ async def list_assistants(
         page_size,
         search=search,
         voice=voice,
-        language=language,
     )
     return AssistantListResponse(
         items=await _build_responses(assistants),

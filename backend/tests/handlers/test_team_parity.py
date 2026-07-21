@@ -6,7 +6,6 @@ import orjson
 import pytest
 
 from src.enums.assistant import OpenAIVoiceEnum
-from src.enums.common import LanguageEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
@@ -31,9 +30,7 @@ def _cfg(name: str, assistant_id, team_id, teammates=()) -> AssistantConfig:
         name=name,
         system_prompt=f"Ты — {name}.",
         raw_system_prompt=f"Ты — {name}.",
-        language=LanguageEnum.RU,
         voice=OpenAIVoiceEnum.ALLOY,
-        llm_model="gpt-realtime-2.1",
         teammates=list(teammates),
     )
 

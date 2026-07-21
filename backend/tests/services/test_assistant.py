@@ -1,12 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-import pytest
-from pydantic import ValidationError
-
-from src.ai.models import MODEL_REGISTRY, ModelSpec
-from src.enums.assistant import FirstMessageModeEnum, ModelProviderEnum, OpenAIVoiceEnum
-from src.enums.common import LanguageEnum
+from src.enums.assistant import FirstMessageModeEnum, OpenAIVoiceEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.schemas.assistant import AssistantCreate, AssistantUpdate
 from src.services.assistant import AssistantService
@@ -64,7 +59,6 @@ async def test_get_assistant_by_name_not_found(db_session, test_user):
 async def test_create_assistant(db_session, assistant_create_factory, test_user):
     assistant_service = AssistantService(db_session)
     data = assistant_create_factory(
-        language=LanguageEnum.RU,
         voice=OpenAIVoiceEnum.CORAL,
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
@@ -77,7 +71,6 @@ async def test_create_assistant(db_session, assistant_create_factory, test_user)
     assert assistant.workspace_id == test_user.workspace_id
     assert assistant.name == data.name
     assert assistant.system_prompt == data.system_prompt
-    assert assistant.language == data.language
     assert assistant.voice == data.voice
     assert assistant.first_message == "Hello!"
     assert assistant.first_message_mode == "assistant-speaks-first"
@@ -221,23 +214,11 @@ async def test_list_assistants_filter_by_voice(db_session, create_assistant, tes
     assert all(a.voice == "marin" for a in results)
 
 
-async def test_list_assistants_filter_by_language(db_session, create_assistant, test_user):
-    assistant_service = AssistantService(db_session)
-    await create_assistant(language=LanguageEnum.EN.value)
-    await create_assistant(language=LanguageEnum.RU.value)
-    await create_assistant(language=LanguageEnum.EN.value)
-
-    results, total = await assistant_service.list_assistants(test_user.workspace_id, language=LanguageEnum.RU)
-
-    assert total == 1
-    assert results[0].language == LanguageEnum.RU
-
-
 async def test_list_assistants_filter_combined(db_session, create_assistant, test_user):
     assistant_service = AssistantService(db_session)
-    await create_assistant(name="Sales Bot", voice="marin", language=LanguageEnum.EN.value)
-    await create_assistant(name="Support Bot", voice="alloy", language=LanguageEnum.EN.value)
-    await create_assistant(name="Sales Agent", voice="marin", language=LanguageEnum.RU.value)
+    await create_assistant(name="Sales Bot", voice="marin")
+    await create_assistant(name="Support Bot", voice="alloy")
+    await create_assistant(name="Sales Agent", voice="marin")
 
     results, total = await assistant_service.list_assistants(test_user.workspace_id, search="Sales", voice="marin")
 
@@ -289,9 +270,7 @@ async def test_create_assistant_coerces_integration_allowlist_uuids(test_user, d
     data = AssistantCreate(
         name="Integration Allowlist Bot",
         system_prompt="You are a test bot.",
-        language=LanguageEnum.EN,
         voice=OpenAIVoiceEnum.CORAL,
-        llm_model="gpt-realtime-2.1",
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         recording_enabled=True,
         recording_consent_message="This call is recorded.",
@@ -311,9 +290,7 @@ async def test_update_assistant_coerces_integration_allowlist_uuids(test_user, d
     data = AssistantCreate(
         name="Update Allowlist Bot",
         system_prompt="You are a test bot.",
-        language=LanguageEnum.EN,
         voice=OpenAIVoiceEnum.CORAL,
-        llm_model="gpt-realtime-2.1",
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         recording_enabled=True,
         recording_consent_message="This call is recorded.",
@@ -335,9 +312,7 @@ async def test_update_assistant_clears_integration_allowlist(test_user, db_sessi
     data = AssistantCreate(
         name="Clear Allowlist Bot",
         system_prompt="You are a test bot.",
-        language=LanguageEnum.EN,
         voice=OpenAIVoiceEnum.CORAL,
-        llm_model="gpt-realtime-2.1",
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         recording_enabled=True,
         recording_consent_message="This call is recorded.",
@@ -649,44 +624,6 @@ async def test_get_leaderboard_duration_formatting(create_assistant, create_call
     assert result.fastest_resolver is not None
     assert result.fastest_resolver.assistant_id == fast_assistant.id
     assert "45с" in result.fastest_resolver.formatted_value
-
-
-def test_reject_deprecated_model_allows_valid_model():
-    valid_model = next(m for m, s in MODEL_REGISTRY.items() if not s.deprecated)
-    data = AssistantUpdate(llm_model=valid_model)
-    assert data.llm_model == valid_model
-
-
-def test_update_omitting_llm_model_leaves_it_unset():
-    assert "llm_model" not in AssistantUpdate().model_dump(exclude_unset=True)
-
-
-def test_reject_deprecated_model_rejects_explicit_null():
-    with pytest.raises(ValidationError):
-        AssistantUpdate(llm_model=None)
-
-
-def test_reject_deprecated_model_rejects_unknown():
-    with pytest.raises(ValidationError, match="Unknown model"):
-        AssistantUpdate(llm_model="nonexistent-model-xyz")
-
-
-def test_reject_deprecated_model_rejects_deprecated():
-    fake_registry = {
-        **MODEL_REGISTRY,
-        "old-model": ModelSpec(
-            id="old-model",
-            display_name="Old Model",
-            provider=ModelProviderEnum.OPENAI,
-            rpm=100,
-            deprecated=True,
-        ),
-    }
-    with (
-        patch("src.schemas.assistant.MODEL_REGISTRY", fake_registry),
-        pytest.raises(ValidationError, match="deprecated"),
-    ):
-        AssistantUpdate(llm_model="old-model")
 
 
 async def test_sync_knowledge_documents_assigns_docs(

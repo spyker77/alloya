@@ -47,7 +47,7 @@ async def main() -> None:
         print(f"    latency    : median {statistics.median(lat):.0f}ms   min {min(lat):.0f}   max {max(lat):.0f}")
         if ins:
             print(f"    tokens     : in ~{statistics.mean(ins):.0f}   out ~{statistics.mean(outs):.0f}")
-            print(f"    cost/turn  : {statistics.mean(costs):.6f} (price_usage units)")
+            print(f"    cost/turn  : {statistics.mean(costs):.6f} ₽ ({DEFAULT_AGENT_MODEL})")
 
 
 if __name__ == "__main__":

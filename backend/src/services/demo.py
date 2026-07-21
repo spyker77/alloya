@@ -4,10 +4,9 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum, YandexAmpluaEnum, YandexVoiceEnum
-from src.enums.common import LanguageEnum, WorkspaceRoleEnum
+from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.db import db_context
 from src.models.assistant import Assistant
 from src.models.user import User
@@ -22,6 +21,9 @@ logger = logging.getLogger(__name__)
 DEMO_WORKSPACE_NAME = "Demo Workspace"
 DEMO_WORKSPACE_SLUG = "demo-workspace"
 DEMO_ASSISTANT_NAME = "аллоя"
+DEMO_ASSISTANT_FIRST_MESSAGE = (
+    "Здравствуйте! Я аллоя, ваш ИИ-ассистент — всегда на связи, без очереди. Чем могу помочь?"
+)
 
 # Homepage demo: аллоя represents the product itself and answers about it from its KB.
 # Pricing/legal are deferred to the canonical pages (trusted prompt rule, not the KB doc —
@@ -94,21 +96,23 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                     name=DEMO_ASSISTANT_NAME,
                     description="Наш ассистент для демо звонков",
                     system_prompt=DEMO_ASSISTANT_SYSTEM_PROMPT,
-                    llm_model=DEFAULT_REALTIME_MODEL,
                     voice=DEMO_ASSISTANT_VOICE,
                     amplua=DEMO_ASSISTANT_AMPLUA,
-                    language=LanguageEnum.RU,
                     first_message_mode=config.default_first_message_mode.value,
-                    first_message=config.default_first_message,
+                    first_message=DEMO_ASSISTANT_FIRST_MESSAGE,
                     role_type=AgentRoleEnum.SUPPORT_AGENT,
                     enabled_builtin_tools=[],
                     recording_enabled=False,
                 )
                 session.add(assistant)
                 logger.info(f"Created demo assistant: {DEMO_ASSISTANT_NAME}")
-            elif assistant.system_prompt != DEMO_ASSISTANT_SYSTEM_PROMPT:
-                assistant.system_prompt = DEMO_ASSISTANT_SYSTEM_PROMPT
-                logger.info("Updated demo assistant system prompt")
+            else:
+                if assistant.system_prompt != DEMO_ASSISTANT_SYSTEM_PROMPT:
+                    assistant.system_prompt = DEMO_ASSISTANT_SYSTEM_PROMPT
+                    logger.info("Updated demo assistant system prompt")
+                if assistant.first_message != DEMO_ASSISTANT_FIRST_MESSAGE:
+                    assistant.first_message = DEMO_ASSISTANT_FIRST_MESSAGE
+                    logger.info("Updated demo assistant greeting")
 
             await session.commit()
 
@@ -184,19 +188,3 @@ VERTICAL_CONTEXT: dict[str, str] = {
 
 def get_demo_context_addendum(context: str | None) -> str | None:
     return VERTICAL_CONTEXT.get(context) if context else None
-
-
-DEMO_LOCALE_OVERRIDES: dict[LanguageEnum, dict[str, str]] = {
-    LanguageEnum.RU: {
-        "first_message": "Здравствуйте! Я аллоя, ваш ИИ-ассистент — всегда на связи, без очереди. Чем могу помочь?",
-        "recording_consent_message": "Этот звонок может быть записан в целях контроля качества.",
-    },
-    LanguageEnum.EN: {
-        "first_message": "Hello! I'm Alloya, your AI assistant — always available, no hold queue. How can I help you?",
-        "recording_consent_message": "This call may be recorded for quality assurance purposes.",
-    },
-}
-
-
-def get_demo_locale_overrides(language: LanguageEnum) -> dict[str, str] | None:
-    return DEMO_LOCALE_OVERRIDES.get(language)

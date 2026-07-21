@@ -173,10 +173,7 @@ def _build_team_section(team_members: list[dict]) -> str:
     return f"## Команда\n\n{TEAM_ACK_INSTRUCTION}\n\nСпециалисты команды:\n{roster}"
 
 
-def _build_capability_declarations(
-    has_knowledge_base: bool,
-    custom_tools: list[dict],
-) -> str:
+def _build_capability_declarations(has_knowledge_base: bool, custom_tools: list[dict]) -> str:
     lines: list[str] = []
 
     lines.append(f"- {SCHEDULE_CALLBACK_HINT}")  # control-plane-owned
@@ -224,6 +221,10 @@ def _build_persona_rule(voice: str) -> str:
             "«я рад помочь», «я свободен», «я перезвонил»."
         )
     return ""
+
+
+def _build_voice_contract(voice: str) -> str:
+    return "\n\n".join(section for section in (TTS_FORMAT_RULES, _build_persona_rule(voice)) if section)
 
 
 def _build_precedence_guardrail() -> str:
@@ -293,7 +294,7 @@ def assemble_system_prompt(
     team_section = _build_team_section(team_members or [])
     voice_only_blocks: list[str] = []
     if mode == PromptModeEnum.VOICE:
-        voice_only_blocks.append(TTS_FORMAT_RULES)
+        voice_only_blocks.append(_build_voice_contract(voice))
         voice_only_blocks.append(VOICE_DATA_CAPTURE_RULES)
 
     sections = [
@@ -301,7 +302,6 @@ def assemble_system_prompt(
         CONVERSATIONAL_RULES,
         *voice_only_blocks,
         team_section,
-        _build_persona_rule(voice),
         business_context,
         _build_precedence_guardrail() if business_context else "",
         _build_current_moment(now),

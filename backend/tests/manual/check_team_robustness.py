@@ -4,7 +4,6 @@ import sys
 
 import httpx
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
 
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers, get_or_create_assistant_by_name
@@ -51,10 +50,8 @@ def _cfg(name: str, desc: str, prompt: str) -> dict:
         "name": name,
         "description": desc,
         "system_prompt": prompt,
-        "llm_model": DEFAULT_REALTIME_MODEL,
         "voice": "marina",
         "amplua": "neutral",
-        "language": "ru",
         "first_message_mode": "user-speaks-first",
         "recording_enabled": False,
         "enabled_builtin_tools": [],

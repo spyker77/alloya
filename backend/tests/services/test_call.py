@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from src.enums.common import CurrencyEnum, LanguageEnum
+from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallOutcomeEnum,
@@ -245,7 +245,6 @@ async def test_create_incoming_call(
 async def test_load_assistant_config_with_assistant(create_assistant, test_user, db_session):
     call_service = CallService(db_session)
     assistant = await create_assistant(
-        language=LanguageEnum.RU,
         voice="coral",
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
@@ -262,7 +261,6 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
     assert config.workspace_id == test_user.workspace_id
     assert config.name == assistant.name
     assert config.voice == "coral"
-    assert config.language == "ru"
     assert config.first_message == "Hello!"
     assert config.first_message_mode == "assistant-speaks-first"
     assert config.forward_phone_number == "+1234567890"

@@ -6,7 +6,6 @@ from pathlib import Path
 from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import LLMJudge
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.services.demo import DEMO_ASSISTANT_AMPLUA, DEMO_ASSISTANT_VOICE
 
 from ._conversation_spec import (
@@ -59,10 +58,8 @@ def _config(mode: str, kb_text: str, **overrides) -> dict:
         prompt = f"{prompt}\n\n# База знаний о сервисе\n\n{kb_text}"
     base = {
         "system_prompt": prompt,
-        "language": "ru",
         "voice": DEMO_ASSISTANT_VOICE.value,
         "amplua": DEMO_ASSISTANT_AMPLUA.value,
-        "llm_model": DEFAULT_REALTIME_MODEL,
         "first_message": "Здравствуйте! Я аллоя, ваш ИИ-ассистент. Расскажу про сервис — что интересует?",
         "first_message_mode": "assistant-speaks-first",
         "enabled_builtin_tools": ["transfer"],  # manager_transfer scenario needs transfer_to_human

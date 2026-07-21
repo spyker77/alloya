@@ -2,9 +2,8 @@ from datetime import datetime
 from typing import Annotated, Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from src.ai.models import MODEL_REGISTRY
 from src.enums.assistant import (
     VOICE_AMPLUA_COMPATIBILITY,
     AgentRoleEnum,
@@ -14,7 +13,6 @@ from src.enums.assistant import (
     YandexAmpluaEnum,
     YandexVoiceEnum,
 )
-from src.enums.common import LanguageEnum
 from src.schemas.knowledge import KnowledgeDocumentResponse
 from src.security.phone import E164_PATTERN
 
@@ -48,13 +46,11 @@ class AssistantCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     system_prompt: str = Field(..., min_length=10, description="Instructions for the AI assistant")
     description: str | None = Field(None, max_length=1000)
-    language: LanguageEnum = Field(..., description="Language for the assistant")
     voice: VoiceEnum = Field(..., description="Voice for the realtime model")
     amplua: YandexAmpluaEnum = Field(
         default=YandexAmpluaEnum.NEUTRAL,
         description="Yandex voice persona (амплуа); must be compatible with the selected voice.",
     )
-    llm_model: str = Field(..., description="Realtime model identifier from the model registry")
     first_message: str | None = Field(None, description="AI speaks first with this message")
     first_message_mode: FirstMessageModeEnum = Field(
         ...,
@@ -119,20 +115,6 @@ class AssistantCreate(BaseModel):
         ),
     )
 
-    @field_validator("llm_model")
-    @classmethod
-    def reject_deprecated_model(cls, v: str) -> str:
-        if v not in MODEL_REGISTRY:
-            raise ValueError(
-                f"Unknown model '{v}'. Available: {[m for m, s in MODEL_REGISTRY.items() if not s.deprecated]}"
-            )
-        if MODEL_REGISTRY[v].deprecated:
-            raise ValueError(
-                f"Model '{v}' is deprecated and cannot be used for new or updated assistants. "
-                f"Use one of: {[m for m, s in MODEL_REGISTRY.items() if not s.deprecated and s.voices]}"
-            )
-        return v
-
     @model_validator(mode="after")
     def require_consent_message_when_recording(self) -> Self:
         if self.recording_enabled and not self.recording_consent_message:
@@ -170,10 +152,8 @@ class AssistantUpdate(BaseModel):
     name: str = None
     description: str | None = None
     system_prompt: str = None
-    language: LanguageEnum = None
     voice: VoiceEnum = None
     amplua: YandexAmpluaEnum = None
-    llm_model: str = None
     first_message: str | None = None
     first_message_mode: FirstMessageModeEnum = None
     tools: list[dict] = None
@@ -190,20 +170,6 @@ class AssistantUpdate(BaseModel):
     self_improve_enabled: bool = None
     enabled_integration_connection_ids: list[UUID] | None = None
     enabled_mcp_connection_ids: list[UUID] | None = None
-
-    @field_validator("llm_model")
-    @classmethod
-    def reject_deprecated_model(cls, v: str) -> str:
-        if v not in MODEL_REGISTRY:
-            raise ValueError(
-                f"Unknown model '{v}'. Available: {[m for m, s in MODEL_REGISTRY.items() if not s.deprecated]}"
-            )
-        if MODEL_REGISTRY[v].deprecated:
-            raise ValueError(
-                f"Model '{v}' is deprecated and cannot be used for new or updated assistants. "
-                f"Use one of: {[m for m, s in MODEL_REGISTRY.items() if not s.deprecated and s.voices]}"
-            )
-        return v
 
     @model_validator(mode="after")
     def require_consent_message_when_recording(self) -> Self:
@@ -248,10 +214,8 @@ class AssistantResponse(BaseModel):
     name: str
     description: str | None
     system_prompt: str
-    language: LanguageEnum
     voice: VoiceEnum
     amplua: YandexAmpluaEnum
-    llm_model: str
     first_message: str | None
     first_message_mode: FirstMessageModeEnum
     tools: list[dict]

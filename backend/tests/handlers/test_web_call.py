@@ -184,6 +184,32 @@ async def test_web_cp_play_pcm_sends_whole_clip_and_holds_guard(monkeypatch):
     assert handler._idle_nudge_in_flight is False
 
 
+async def test_web_silence_countdown_starts_when_the_assistant_stops_speaking(monkeypatch):
+    handler = _make_handler()
+    handler._cp_play_reengagement = AsyncMock()
+    handler._force_end = AsyncMock()
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+
+    # Real turn state, not a stubbed accessor: 90s of 24kHz PCM16 starting at t=0 → audible until t=90.
+    handler.turn.response_start_monotonic = 0.0
+    handler.turn.response_audio_bytes = 90 * 24_000 * 2
+
+    steps = iter([30.0, 60.0, 90.0, 95.0])  # the last tick is 5s AFTER playback ended — well inside the window
+
+    async def fake_sleep(_seconds):
+        clock[0] = next(steps, clock[0] + 100)
+        if clock[0] > 95.0:
+            handler.state.finalized = True  # stop the loop once the scenario is exhausted
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+
+    await handler._silence_monitor_loop()
+
+    handler._force_end.assert_not_awaited()
+    assert IDLE_FAREWELL_LINE not in [c.args[0] for c in handler._cp_play_reengagement.await_args_list]
+
+
 async def test_web_silence_monitor_nudges_then_ends_if_unanswered(monkeypatch):
     handler = _make_handler()
     handler.assistant_config = SimpleNamespace(teammates=[])
@@ -650,12 +676,12 @@ async def test_supervisor_debounce_cancels_in_flight_decision(monkeypatch):
 
 async def test_web_call_records_session_cost(test_user, db_session):
     handler = object.__new__(WebCallHandler)
-    handler.assistant_config = SimpleNamespace(workspace_id=test_user.workspace_id, llm_model=_YANDEX_MODEL)
+    handler.assistant_config = SimpleNamespace(workspace_id=test_user.workspace_id)
     handler.state = WebCallState(session_id="sess-test")
     handler.state.tokens.update_from_openai(_YANDEX_FIRST_TURN, cached_inclusive=False)
     handler.state.tokens.add_output_audio(44100 * 2 * 5, 44100)  # 5s out
 
-    expected_usd = price_usage(_YANDEX_MODEL, handler.state.tokens.to_units())
+    expected_rub = price_usage(_YANDEX_MODEL, handler.state.tokens.to_units())
     await handler._record_session_cost()
 
     result = await db_session.execute(
@@ -667,7 +693,7 @@ async def test_web_call_records_session_cost(test_user, db_session):
     event = result.scalar_one()
     assert event.call_id is None  # playground sessions aren't tied to a call record
     assert event.detail["session_type"] == "web_call_playground"
-    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    assert event.amount_minor == round(expected_rub * 100)
     assert event.detail["usage"]["input_text_token"] == 1185
 
 
@@ -891,7 +917,6 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     handler = _make_handler()
     handler.assistant_config = SimpleNamespace(
         teammates=[],
-        llm_model="speech-realtime-260528",
     )
     handler.system_message = "BASE PROMPT"
     handler.state.messages = [
@@ -928,7 +953,6 @@ async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypa
     handler = _make_handler()
     handler.assistant_config = SimpleNamespace(
         teammates=[],
-        llm_model="speech-realtime-260528",
     )
     handler.system_message = "BASE"
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!")]  # nothing pending
@@ -948,7 +972,6 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     handler = _make_handler()
     handler.assistant_config = SimpleNamespace(
         teammates=[],
-        llm_model="speech-realtime-260528",
         voice=YandexVoiceEnum.LERA,
         amplua=YandexAmpluaEnum.FRIENDLY,
     )
@@ -978,7 +1001,7 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
 
 async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m")
+    handler.assistant_config = SimpleNamespace(teammates=[])
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
@@ -996,7 +1019,7 @@ async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
 
 async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], llm_model="m")
+    handler.assistant_config = SimpleNamespace(teammates=[])
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()

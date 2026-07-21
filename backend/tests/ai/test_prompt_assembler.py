@@ -10,6 +10,7 @@ from src.ai.prompt_assembler import (
     TTS_FORMAT_RULES,
     PromptModeEnum,
     _build_current_moment,
+    _build_voice_contract,
     assemble_system_prompt,
     fence_tool_result,
 )
@@ -487,3 +488,71 @@ def test_security_guardrails_present_in_every_prompt():
     )
     assert "притвориться кем-то другим" in prompt  # manipulation / role-override resistance
     assert "Никогда не выводи имена инструментов" in prompt  # no tool/code narration to the user
+
+
+@pytest.mark.parametrize(
+    ("voice", "expect_form"),
+    [
+        ("marina", "женском роде"),
+        ("alena", "женском роде"),
+        ("zahar", "мужском роде"),
+    ],
+)
+def test_voice_contract_carries_speech_rules_and_the_right_gender(voice, expect_form):
+    contract = _build_voice_contract(voice)
+
+    assert "Никакого маркдауна" in contract
+    assert "коротко" in contract
+    assert expect_form in contract
+
+
+def test_voice_contract_is_what_the_main_prompt_uses():
+    prompt = _assemble(
+        "Be a helpful bot.",
+        has_knowledge_base=False,
+        custom_tools=None,
+        mode=PromptModeEnum.VOICE,
+        voice="alena",
+    )
+
+    assert _build_voice_contract("alena") in prompt
+
+
+def test_gender_rides_with_the_voice_and_is_absent_without_one():
+    voice_mode = _assemble(
+        "Be a helpful bot.",
+        has_knowledge_base=False,
+        custom_tools=None,
+        mode=PromptModeEnum.VOICE,
+        voice="alena",
+    )
+    text_mode = _assemble(
+        "Be a helpful bot.",
+        has_knowledge_base=False,
+        custom_tools=None,
+        mode=PromptModeEnum.TEXT,
+        voice="alena",
+    )
+
+    assert "женском роде" in voice_mode
+    assert "женском роде" not in text_mode
+
+
+def test_voice_contract_appears_exactly_once_in_the_prompt():
+    prompt = _assemble(
+        "Be a helpful bot.",
+        has_knowledge_base=False,
+        custom_tools=None,
+        mode=PromptModeEnum.VOICE,
+        voice="zahar",
+    )
+
+    assert prompt.count("## Правила речи") == 1
+    assert prompt.count("## Грамматический род") == 1
+
+
+def test_unknown_voice_yields_speech_rules_without_inventing_a_gender():
+    contract = _build_voice_contract("not-a-real-voice")
+
+    assert "Никакого маркдауна" in contract
+    assert "роде" not in contract

@@ -5,7 +5,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, YandexAmpluaEnum
-from src.enums.common import LanguageEnum
 from src.models._base import AbstractBase, Base
 
 assistant_knowledge_documents = Table(
@@ -25,14 +24,12 @@ class Assistant(AbstractBase):
     # S3 object key (not a URL) — render through storage.get_file_url. None → DiceBear fallback.
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
-    llm_model: Mapped[str] = mapped_column(String(100), nullable=False)
     voice: Mapped[str] = mapped_column(String(100), nullable=False)
     amplua: Mapped[YandexAmpluaEnum] = mapped_column(
         Enum(YandexAmpluaEnum, native_enum=False, length=64),
         nullable=False,
         default=YandexAmpluaEnum.NEUTRAL,
     )
-    language: Mapped[LanguageEnum] = mapped_column(Enum(LanguageEnum, native_enum=False, length=64), nullable=False)
     tools: Mapped[list] = mapped_column(JSONB(none_as_null=True), default=list)
     enabled_builtin_tools: Mapped[list] = mapped_column(JSONB(none_as_null=True), default=list)
     first_message_mode: Mapped[FirstMessageModeEnum] = mapped_column(

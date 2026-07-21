@@ -8,7 +8,6 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum, YandexVoiceEnum, default_amplua_for_voice
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
@@ -103,7 +102,6 @@ def _build_role_based_assistant(
     name: str,
     description: str | None = None,
     language: LanguageEnum = LanguageEnum.RU,
-    llm_model: str = DEFAULT_REALTIME_MODEL,
     voice: str | None = None,
 ) -> dict:
     """Build an assistant config from a role, using role defaults."""
@@ -112,10 +110,8 @@ def _build_role_based_assistant(
         "name": name,
         "description": description or config.description,
         "system_prompt": config.default_prompt,
-        "llm_model": llm_model,
         "voice": voice or config.default_voice.value,
         "amplua": default_amplua_for_voice(YandexVoiceEnum(voice or config.default_voice.value)),
-        "language": language,
         "first_message_mode": config.default_first_message_mode.value,
         "first_message": config.default_first_message,
         "recording_enabled": False,
@@ -135,16 +131,12 @@ MOCK_ASSISTANTS = [
         role=AgentRoleEnum.SUPPORT_AGENT,
         name="Алексей из поддержки",
         description="Входящие обращения клиентов и поддержка",
-        language=LanguageEnum.RU,
-        llm_model=DEFAULT_REALTIME_MODEL,
         voice="zahar",  # м
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.SUPPORT_AGENT,
         name="Ольга из справочной",
         description="Консультации по тарифам, доставке и возвратам",
-        language=LanguageEnum.RU,
-        llm_model=DEFAULT_REALTIME_MODEL,
         voice="alena",  # ж
     ),
     # Продажи — исходящие звонки
@@ -152,16 +144,12 @@ MOCK_ASSISTANTS = [
         role=AgentRoleEnum.SALES_AGENT,
         name="Мария из продаж",
         description="Исходящие звонки по продажам",
-        language=LanguageEnum.RU,
-        llm_model=DEFAULT_REALTIME_MODEL,
         voice="marina",  # ж
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.SALES_AGENT,
         name="Дмитрий из отдела продаж",
         description="Холодные звонки и отработка заявок с сайта",
-        language=LanguageEnum.RU,
-        llm_model=DEFAULT_REALTIME_MODEL,
         voice="zahar",  # м
     ),
     # Удовлетворённость — опросы NPS и обратной связи
@@ -169,8 +157,6 @@ MOCK_ASSISTANTS = [
         role=AgentRoleEnum.SATISFACTION_AGENT,
         name="Нина из отдела качества",
         description="Опросы удовлетворённости, сбор NPS и обратной связи",
-        language=LanguageEnum.RU,
-        llm_model=DEFAULT_REALTIME_MODEL,
         voice="jane",  # ж
     ),
     # Квалификация лидов
@@ -178,8 +164,6 @@ MOCK_ASSISTANTS = [
         role=AgentRoleEnum.QUALIFICATION_AGENT,
         name="Иван из квалификации",
         description="Квалификация входящих лидов и сбор ключевой информации",
-        language=LanguageEnum.RU,
-        llm_model=DEFAULT_REALTIME_MODEL,
         voice="ermil",  # м
     ),
     # Реактивация — возврат «спящих» клиентов
@@ -187,8 +171,6 @@ MOCK_ASSISTANTS = [
         role=AgentRoleEnum.REACTIVATION_AGENT,
         name="Агент реактивации",
         description="Возврат неактивных клиентов и актуализация контактов",
-        language=LanguageEnum.RU,
-        llm_model=DEFAULT_REALTIME_MODEL,
         voice="omazh",  # ж
     ),
     # Произвольный ассистент — кастомный промпт
@@ -196,8 +178,6 @@ MOCK_ASSISTANTS = [
         role=AgentRoleEnum.CUSTOM,
         name="Пользовательский ассистент",
         description="Полностью настраиваемый агент под сценарий заказчика",
-        language=LanguageEnum.RU,
-        llm_model=DEFAULT_REALTIME_MODEL,
         voice="alexander",  # м
     ),
 ]
@@ -744,70 +724,61 @@ async def seed_assistants(session, workspace_id: str):
     if len(existing_assistants) + len(new_assistants) < NUM_ASSISTANTS:
         # Дополнительные ассистенты по ролям — все на русском.
         additional_role_configs = [
-            # (role, name, description, language, voice_override)
+            # (role, name, description, voice_override)
             (
                 AgentRoleEnum.SUPPORT_AGENT,
                 "Кирилл из поддержки",
                 "Общая клиентская поддержка",
-                LanguageEnum.RU,
                 "kirill",  # м
             ),
             (
                 AgentRoleEnum.SUPPORT_AGENT,
                 "Татьяна из службы заботы",
                 "Первичная линия поддержки и маршрутизация обращений",
-                LanguageEnum.RU,
                 "dasha",  # ж
             ),
             (
                 AgentRoleEnum.QUALIFICATION_AGENT,
                 "Светлана из квалификации",
                 "Квалификация входящих лидов и скрининг заявок",
-                LanguageEnum.RU,
                 "julia",  # ж
             ),
             (
                 AgentRoleEnum.CUSTOM,
                 "Кастомный ассистент под задачу",
                 "Полностью настраиваемый агент под сценарий заказчика",
-                LanguageEnum.RU,
                 "anton",  # м
             ),
             (
                 AgentRoleEnum.QUALIFICATION_AGENT,
                 "Лукас из квалификации",
                 "Квалификация лидов и скрининг потенциальных клиентов",
-                LanguageEnum.RU,
                 "zahar",  # м
             ),
             (
                 AgentRoleEnum.SALES_AGENT,
                 "Эмма из продаж",
                 "Исходящие коммерческие звонки",
-                LanguageEnum.RU,
                 "lera",
             ),  # ж
             (
                 AgentRoleEnum.REACTIVATION_AGENT,
                 "Агент по возврату клиентов",
                 "Звонки для возврата неактивных клиентов",
-                LanguageEnum.RU,
                 "masha",  # ж
             ),
             (
                 AgentRoleEnum.CUSTOM,
                 "Индивидуальный ассистент",
                 "Полностью персонализируемый ассистент",
-                LanguageEnum.RU,
                 None,
             ),
         ]
 
         existing_names = {a.name for a in existing_assistants + new_assistants}
         total_current = len(existing_assistants) + len(new_assistants)
-        models = [DEFAULT_REALTIME_MODEL]
 
-        for i, (role, name, desc, lang, voice_override) in enumerate(additional_role_configs):
+        for i, (role, name, desc, voice_override) in enumerate(additional_role_configs):
             if total_current + i >= NUM_ASSISTANTS:
                 break
 
@@ -820,10 +791,8 @@ async def seed_assistants(session, workspace_id: str):
                 name=name,
                 description=desc,
                 system_prompt=config.default_prompt,
-                llm_model=random.choice(models),
                 voice=voice_override or config.default_voice.value,
                 amplua=default_amplua_for_voice(YandexVoiceEnum(voice_override or config.default_voice.value)),
-                language=lang,
                 first_message_mode=config.default_first_message_mode.value,
                 first_message=config.default_first_message,
                 recording_enabled=False,
@@ -851,9 +820,7 @@ def build_assistant_config(assistant: Assistant) -> dict:
         description=assistant.description,
         system_prompt=assistant.system_prompt,
         raw_system_prompt=assistant.system_prompt,
-        language=assistant.language,
         voice=assistant.voice,
-        llm_model=assistant.llm_model,
         enabled_builtin_tools=assistant.enabled_builtin_tools,
         first_message_mode=assistant.first_message_mode,
         first_message=assistant.first_message,

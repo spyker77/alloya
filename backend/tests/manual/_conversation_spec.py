@@ -43,9 +43,7 @@ SALON_PROMPT = (
 def _salon_config(**overrides) -> dict:
     base = {
         "system_prompt": SALON_PROMPT,
-        "language": "ru",
         "voice": "marina",
-        "llm_model": "speech-realtime-260528",
         "first_message": "Салон «Золотой локон», здравствуйте! Чем могу помочь?",
         "first_message_mode": "assistant-speaks-first",
         # Actions are control-plane-owned; this gates only what the realtime model itself may call (BuiltinToolEnum).

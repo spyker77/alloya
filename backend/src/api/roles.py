@@ -23,7 +23,6 @@ def _config_to_response(config: RoleConfig) -> RoleDefinitionResponse:
         default_first_message_mode=config.default_first_message_mode,
         default_voice=config.default_voice,
         default_amplua=config.default_amplua,
-        default_language=config.default_language,
         default_enabled_builtin_tools=list(config.default_enabled_builtin_tools),
         default_auto_retry_enabled=config.default_auto_retry_enabled,
         default_max_retry_attempts=config.default_max_retry_attempts,

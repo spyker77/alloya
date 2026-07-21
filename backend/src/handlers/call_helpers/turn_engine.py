@@ -114,6 +114,11 @@ class TurnEngine:
         total_ms = self.response_audio_bytes / PCM16_BYTES_PER_MS
         return max(0, int(total_ms - self.played_ms()))
 
+    def playback_end_monotonic(self) -> float:
+        if self.response_start_monotonic is None or self.response_audio_bytes <= 0:
+            return 0.0
+        return self.response_start_monotonic + (self.response_audio_bytes / PCM16_BYTES_PER_MS) / 1000
+
 
 def _decoded_len(b64: str) -> int:
     return len(b64) // 4 * 3 - b64[-2:].count("=")

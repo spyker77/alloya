@@ -27,7 +27,7 @@
 
 	import { Switch } from '$lib/components/ui/switch';
 	import { EmailListInput } from '$lib/components/ui/email-list-input';
-	import { DEFAULT_MODEL, DEFAULT_VOICE, type VoiceType } from '$lib/constants';
+	import { DEFAULT_VOICE, type VoiceType } from '$lib/constants';
 	import { toolsJsonExample, toggleBuiltinTool, validateToolsJson } from './helpers';
 	import { isValidE164 } from '$lib/utils';
 	import { Plus, FileText, ChevronDown, Check, Plug, Server } from 'lucide-svelte';
@@ -36,7 +36,6 @@
 		name = $bindable(''),
 		description = $bindable(''),
 		systemPrompt = $bindable(''),
-		llmModel = $bindable(DEFAULT_MODEL),
 		voice = $bindable(DEFAULT_VOICE),
 		amplua = $bindable<YandexAmpluaType>(DEFAULT_AMPLUA),
 		sendFirstMessage = $bindable(true),
@@ -62,7 +61,6 @@
 		name: string;
 		description: string;
 		systemPrompt: string;
-		llmModel: string;
 		voice: VoiceType;
 		amplua: YandexAmpluaType;
 		sendFirstMessage: boolean;

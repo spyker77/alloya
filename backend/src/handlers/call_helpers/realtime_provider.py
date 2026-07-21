@@ -1,6 +1,6 @@
 from typing import Any, Protocol
 
-from src.ai.models import MODEL_REGISTRY, ModelProviderEnum
+from src.ai.models import DEFAULT_REALTIME_MODEL, MODEL_REGISTRY, ModelProviderEnum
 from src.config import CONFIG
 from src.handlers.call_helpers.session import build_openai_session_update, build_yandex_session_update
 
@@ -56,7 +56,7 @@ class OpenAIRealtimeProvider:
 
     def build_session_update(self, config, system_message, tools, turn_detection, audio_format) -> dict:
         return build_openai_session_update(
-            model=config.llm_model,
+            model=DEFAULT_REALTIME_MODEL,
             voice=config.voice,
             system_message=system_message,
             tools=tools,

@@ -2290,22 +2290,6 @@
               ],
               "title": "Voice"
             }
-          },
-          {
-            "name": "language",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/LanguageEnum"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Language"
-            }
           }
         ],
         "responses": {
@@ -7361,9 +7345,6 @@
             "type": "string",
             "title": "Raw System Prompt"
           },
-          "language": {
-            "$ref": "#/components/schemas/LanguageEnum"
-          },
           "voice": {
             "anyOf": [
               {
@@ -7378,10 +7359,6 @@
           "amplua": {
             "$ref": "#/components/schemas/YandexAmpluaEnum",
             "default": "neutral"
-          },
-          "llm_model": {
-            "type": "string",
-            "title": "Llm Model"
           },
           "enabled_builtin_tools": {
             "items": {
@@ -7515,9 +7492,7 @@
           "name",
           "system_prompt",
           "raw_system_prompt",
-          "language",
-          "voice",
-          "llm_model"
+          "voice"
         ],
         "title": "AssistantConfig"
       },
@@ -7547,10 +7522,6 @@
             ],
             "title": "Description"
           },
-          "language": {
-            "$ref": "#/components/schemas/LanguageEnum",
-            "description": "Language for the assistant"
-          },
           "voice": {
             "anyOf": [
               {
@@ -7567,11 +7538,6 @@
             "$ref": "#/components/schemas/YandexAmpluaEnum",
             "description": "Yandex voice persona (амплуа); must be compatible with the selected voice.",
             "default": "neutral"
-          },
-          "llm_model": {
-            "type": "string",
-            "title": "Llm Model",
-            "description": "Realtime model identifier from the model registry"
           },
           "first_message": {
             "anyOf": [
@@ -7733,9 +7699,7 @@
         "required": [
           "name",
           "system_prompt",
-          "language",
           "voice",
-          "llm_model",
           "first_message_mode",
           "recording_enabled"
         ],
@@ -7905,9 +7869,6 @@
             "type": "string",
             "title": "System Prompt"
           },
-          "language": {
-            "$ref": "#/components/schemas/LanguageEnum"
-          },
           "voice": {
             "anyOf": [
               {
@@ -7921,10 +7882,6 @@
           },
           "amplua": {
             "$ref": "#/components/schemas/YandexAmpluaEnum"
-          },
-          "llm_model": {
-            "type": "string",
-            "title": "Llm Model"
           },
           "first_message": {
             "anyOf": [
@@ -8095,10 +8052,8 @@
           "name",
           "description",
           "system_prompt",
-          "language",
           "voice",
           "amplua",
-          "llm_model",
           "first_message",
           "first_message_mode",
           "tools",
@@ -8144,9 +8099,6 @@
             "type": "string",
             "title": "System Prompt"
           },
-          "language": {
-            "$ref": "#/components/schemas/LanguageEnum"
-          },
           "voice": {
             "anyOf": [
               {
@@ -8160,10 +8112,6 @@
           },
           "amplua": {
             "$ref": "#/components/schemas/YandexAmpluaEnum"
-          },
-          "llm_model": {
-            "type": "string",
-            "title": "Llm Model"
           },
           "first_message": {
             "anyOf": [
@@ -11410,14 +11358,6 @@
         ],
         "title": "KnowledgeSyncStatusEnum"
       },
-      "LanguageEnum": {
-        "type": "string",
-        "enum": [
-          "en",
-          "ru"
-        ],
-        "title": "LanguageEnum"
-      },
       "LatencyResponse": {
         "properties": {
           "median_ms": {
@@ -13474,9 +13414,6 @@
           "default_amplua": {
             "$ref": "#/components/schemas/YandexAmpluaEnum"
           },
-          "default_language": {
-            "$ref": "#/components/schemas/LanguageEnum"
-          },
           "default_enabled_builtin_tools": {
             "items": {
               "$ref": "#/components/schemas/BuiltinToolEnum"
@@ -13509,7 +13446,6 @@
           "default_first_message_mode",
           "default_voice",
           "default_amplua",
-          "default_language",
           "default_enabled_builtin_tools",
           "default_auto_retry_enabled",
           "default_max_retry_attempts",

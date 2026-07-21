@@ -7,7 +7,6 @@ import httpx
 from pydantic import BaseModel
 from pydantic_ai import Agent
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
 from src.infrastructure.yandex import build_default_agent_model
 
@@ -33,8 +32,6 @@ UNDER_TEST = {
         "ответ собеседника неразборчив или не по теме твоего вопроса — переспроси, ничего не придумывай."
     ),
     "voice": "marin",
-    "language": "ru",
-    "llm_model": DEFAULT_REALTIME_MODEL,
     "first_message": "Клиника «Улыбка», здравствуйте! Чем могу помочь?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -50,8 +47,6 @@ def _caller(prompt: str) -> dict:
             "Говори короткими репликами. Когда твоя задача выполнена — вежливо попрощайся и заверши разговор."
         ),
         "voice": "cedar",
-        "language": "ru",
-        "llm_model": DEFAULT_REALTIME_MODEL,
         "first_message_mode": "user-speaks-first",  # wait for the clinic to greet, then react
         "enabled_builtin_tools": [],
         "recording_enabled": False,

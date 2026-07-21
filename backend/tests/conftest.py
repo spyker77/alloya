@@ -37,7 +37,7 @@ from src.enums.billing import (
     TaxIdKindEnum,
 )
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
-from src.enums.common import CurrencyEnum, LanguageEnum, WorkspaceRoleEnum
+from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import (
@@ -456,9 +456,7 @@ def _assistant_defaults(**overrides) -> dict:
     data = {
         "name": f"Assistant {uuid4()}",
         "system_prompt": "You are a helpful AI assistant with full context.",
-        "language": LanguageEnum.EN.value,
         "voice": OpenAIVoiceEnum.ALLOY.value,
-        "llm_model": "gpt-realtime-2.1",
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is being recorded for quality assurance.",
@@ -488,9 +486,7 @@ def assistant_config_factory(test_user):
             "name": "Test Assistant",
             "system_prompt": "You are a helpful assistant.",
             "raw_system_prompt": "You are a helpful assistant.",
-            "language": LanguageEnum.EN,
             "voice": OpenAIVoiceEnum.ALLOY,
-            "llm_model": "gpt-realtime-2.1",
             "enabled_builtin_tools": [],
             "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST,
         }
@@ -543,10 +539,8 @@ async def create_call(db_session, test_user):
                 "workspace_id": str(target_user.workspace_id),
                 "name": "Test Assistant",
                 "voice": OpenAIVoiceEnum.ALLOY.value,
-                "llm_model": "gpt-realtime-2.1",
                 "system_prompt": "You are a helpful assistant.",
                 "raw_system_prompt": "You are a helpful assistant.",
-                "language": LanguageEnum.EN.value,
             },
         }
         data.update(overrides)

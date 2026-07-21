@@ -12,8 +12,6 @@ from src.schemas.assistant import AssistantCreate, AssistantUpdate
 _BASE = {
     "name": "Тест",
     "system_prompt": "x" * 20,
-    "language": "ru",
-    "llm_model": "speech-realtime-260528",
     "first_message_mode": "user-speaks-first",
     "recording_enabled": False,
 }

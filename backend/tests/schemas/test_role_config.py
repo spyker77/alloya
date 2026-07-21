@@ -9,7 +9,6 @@ from src.enums.assistant import (
     FirstMessageModeEnum,
     YandexVoiceEnum,
 )
-from src.enums.common import LanguageEnum
 from src.schemas.role_config import ROLE_CONFIGS
 
 # Roles that handle inbound calls only (never dial out). Auto-retry on missed
@@ -42,13 +41,6 @@ def test_role_prompt_has_no_internal_tool_names(role):
     cfg = ROLE_CONFIGS[role]
     leaked = re.compile(r"`[a-z][a-z_]+`").findall(cfg.default_prompt)
     assert not leaked, f"{role.value} prompt leaks internal tool identifier(s): {leaked}"
-
-
-@pytest.mark.parametrize("role", list(AgentRoleEnum))
-def test_role_language_is_russian(role):
-    # Product is Russian-first; all role defaults must match.
-    cfg = ROLE_CONFIGS[role]
-    assert cfg.default_language == LanguageEnum.RU
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))

@@ -13,7 +13,7 @@ from fastapi.websockets import WebSocketDisconnect
 from sqlalchemy import update
 
 from src.ai.call_analyst import analyze_sentiment, classify_call_outcome
-from src.ai.models import DEFAULT_AGENT_MODEL, serialize_units
+from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL, serialize_units
 from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.enums.billing import CostCategoryEnum
 from src.enums.campaign import ScheduleTypeEnum
@@ -127,7 +127,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         self.recorder: CallRecorder | None = None
         self.provider_ws: Any | None = None
-        self.realtime = get_realtime_provider(self.assistant_config.llm_model)
+        self.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
         self.active_assistant_id = call.assistant_id
         self._pcm_mirror_warned: set[str] = set()  # warn-once-per-direction latch for the recorder/live tap
         self.turn = TurnEngine()
@@ -180,7 +180,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         logger.info(f"Starting WebSocket handler for call {self.call_id}")
 
         try:
-            ws_url, ws_headers = self.realtime.connection_params(self.assistant_config.llm_model)
+            ws_url, ws_headers = self.realtime.connection_params(DEFAULT_REALTIME_MODEL)
             self.provider_ws = await connect_realtime_ws(ws_url, ws_headers)
             await self.initialize_session(self.provider_ws)
 
@@ -257,7 +257,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         if self.call.call_variables:
             system_prompt = substitute_variables(system_prompt, self.call.call_variables)
         self.system_message = prepend_handoff_preamble(system_prompt)
-        self.realtime = get_realtime_provider(target_config.llm_model)
+        self.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
         self.active_assistant_id = target_config.assistant_id
         self.tools_executor.dispatcher = None
 
@@ -426,7 +426,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 if self.state.speech.user_speaking:
                     continue  # never cut a caller mid-speech; max_call_length backstops a stale flag
 
-                elapsed_silence = time.monotonic() - self.state.speech.last_activity_monotonic
+                elapsed_silence = self._cp_elapsed_silence()
                 if elapsed_silence >= silence_timeout:
                     logger.info(
                         f"Call {self.call_id} - Silence timeout reached ({elapsed_silence:.1f}s >= {silence_timeout}s)"
@@ -737,6 +737,14 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.state.speech.last_activity_monotonic = time.monotonic()
 
     @property
+    def _cp_last_activity_monotonic(self) -> float:
+        return self.state.speech.last_activity_monotonic
+
+    @property
+    def _cp_audible_until_monotonic(self) -> float:
+        return self.hangup_state.last_audio_out_monotonic
+
+    @property
     def _cp_ending(self) -> bool:
         return self.hangup_state.requested
 
@@ -853,7 +861,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             self.call.workspace_id,
             self.call.id,
             CostCategoryEnum.REALTIME_TOKENS,
-            self.assistant_config.llm_model,
+            DEFAULT_REALTIME_MODEL,
             self.tokens.to_units(),
         )
 

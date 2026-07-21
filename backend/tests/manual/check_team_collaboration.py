@@ -12,7 +12,6 @@ import websockets
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.infrastructure.yandex import build_default_agent_model
 
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers, get_or_create_assistant_by_name
@@ -313,10 +312,8 @@ def _assistant_config(name: str) -> dict:
         "name": name,
         "description": desc,
         "system_prompt": prompt,
-        "llm_model": DEFAULT_REALTIME_MODEL,
         "voice": "marina",
         "amplua": "neutral",
-        "language": "ru",
         "first_message_mode": "user-speaks-first",
         "recording_enabled": False,
         "enabled_builtin_tools": [],

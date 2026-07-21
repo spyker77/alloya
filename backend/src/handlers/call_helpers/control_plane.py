@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import time
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
@@ -10,7 +11,7 @@ import orjson
 from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback, callback_extract_agent
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.control import ControlOutcome, decide_action
-from src.ai.models import DEFAULT_AGENT_MODEL, get_chat_model
+from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL, get_chat_model
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
@@ -41,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 GOODBYE_LINE = "Спасибо за обращение, всего доброго!"  # injected (SpeechKit) when the caller ends the call
 ESCALATE_LINE = "Секунду, соединяю вас с оператором, оставайтесь на линии."  # announced before an escalate transfer
-ESCALATE_UNAVAILABLE_LINE = "Сейчас не могу соединить с оператором, но постараюсь помочь сам."
+ESCALATE_UNAVAILABLE_LINE = "Сейчас не могу соединить с оператором, но постараюсь помочь."  # no gendered form
 IDLE_REENGAGE_LINE = "Вы всё ещё на связи? Могу ли чем-то помочь?"  # single check-in a LEAD before the hangup
 IDLE_FAREWELL_LINE = "Не слышу вас — если что, перезвоните. Всего доброго!"  # spoken before the silence hangup; neutral on WHY it's quiet
 KB_FILLER_LINE = "Секунду, посмотрю."  # spoken WHILE off-band KB retrieval runs, so a KB turn isn't dead air
@@ -105,6 +106,17 @@ class ControlPlaneMixin(ABC):
 
     @abstractmethod
     def _cp_mark_activity(self) -> None: ...
+
+    @property
+    @abstractmethod
+    def _cp_last_activity_monotonic(self) -> float: ...
+
+    @property
+    @abstractmethod
+    def _cp_audible_until_monotonic(self) -> float: ...
+
+    def _cp_elapsed_silence(self) -> float:
+        return time.monotonic() - max(self._cp_last_activity_monotonic, self._cp_audible_until_monotonic)
 
     @abstractmethod
     async def _cp_swap(self, target_config: AssistantConfig) -> None: ...
@@ -211,7 +223,7 @@ class ControlPlaneMixin(ABC):
         self._idle_reengaged = False
 
         try:
-            ws_url, ws_headers = self.realtime.connection_params(self.assistant_config.llm_model)
+            ws_url, ws_headers = self.realtime.connection_params(DEFAULT_REALTIME_MODEL)
             ws = await connect_realtime_ws(ws_url, ws_headers)
             await self._cp_send_reconnect_config(ws, augmented)  # VAD on; NO greeting; summary folded in
             await self._cp_inject_call_facts(ws)  # provider_ws is still None here — inject into the fresh socket
@@ -330,9 +342,12 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_play_reengagement(self, text: str) -> bool:
         try:
-            voice = getattr(self.assistant_config.voice, "value", self.assistant_config.voice)
-            amplua = getattr(self.assistant_config.amplua, "value", self.assistant_config.amplua)
-            pcm = await synthesize_speech(text, voice, amplua, sample_rate=self._cp_audio_rate)
+            pcm = await synthesize_speech(
+                text,
+                self.assistant_config.voice.value,
+                self.assistant_config.amplua.value,
+                sample_rate=self._cp_audio_rate,
+            )
         except Exception:
             logger.exception(f"{self._cp_label} - injected-line synth failed")
             return False  # nothing was spoken → don't leave a phantom transcript line the caller never heard
@@ -348,21 +363,30 @@ class ControlPlaneMixin(ABC):
     async def _cp_retrieve_and_speak_kb(self, query: str) -> bool:
         vector_store_id = self._cp_vector_store_id
         retrieval = (
-            asyncio.create_task(retrieve_kb_answer(query, vector_store_id, self.assistant_config.llm_model))
+            asyncio.create_task(
+                retrieve_kb_answer(
+                    query,
+                    vector_store_id,
+                    DEFAULT_REALTIME_MODEL,
+                    self._build_transcript_tail(),
+                )
+            )
             if vector_store_id
             else None
         )
         await self._cp_play_reengagement(KB_FILLER_LINE)  # spoken while retrieval runs in parallel
         result = await retrieval if retrieval is not None else None
-        if result is not None and (result.input_tokens or result.output_tokens):
+        if result is not None and (result.input_tokens or result.output_tokens or result.tool_tokens):
             with contextlib.suppress(Exception):
                 await CostService.record_chat_completion(
                     self.assistant_config.workspace_id,
                     self._cp_cost_call_id,
                     CostCategoryEnum.KB_RETRIEVAL,
-                    get_chat_model(self.assistant_config.llm_model),
+                    get_chat_model(DEFAULT_REALTIME_MODEL),
                     result.input_tokens,
                     result.output_tokens,
+                    tool_tokens=result.tool_tokens,
+                    file_search_requests=result.file_search_calls,
                 )
         answer = result.answer if result is not None else None
         return await self._cp_play_reengagement(answer or KB_UNAVAILABLE_LINE)

@@ -1,6 +1,8 @@
 import pytest
 
-from src.ai.models import MODEL_REGISTRY, Unit, price_usage
+from src.ai.models import DEFAULT_REALTIME_MODEL, MODEL_REGISTRY, Unit, price_usage
+from src.enums.assistant import ModelProviderEnum, YandexVoiceEnum
+from src.enums.common import CurrencyEnum
 
 _PER_M = 1_000_000
 
@@ -70,8 +72,8 @@ def test_yandex_realtime_bills_text_tokens_and_audio_seconds():
     }
     total = price_usage("speech-realtime-260528", units)
 
-    text = (1_000 * 0.819672 + 500 * 1.639344) / _PER_M
-    audio = 60.0 * 0.0002163934 + 20.0 * 0.0001663934
+    text = (1_000 * 100 + 500 * 200) / _PER_M  # 0,1 ₽ and 0,2 ₽ per 1k tokens
+    audio = 60.0 * 0.0264 + 20.0 * 0.0203  # ₽ per second
     assert total == pytest.approx(text + audio)
     assert text > 0  # the previously-dropped component
 
@@ -95,3 +97,24 @@ def test_registry_realtime_models_with_voices():
     assert len(realtime_with_voices) >= 2, "Expected at least OpenAI + Yandex"
     for mid, spec in realtime_with_voices.items():
         assert all(isinstance(v, str) for v in spec.voices), f"{mid} voices must be strings"
+
+
+def test_registry_search_capable_models_price_both_search_units():
+    for model_id, spec in MODEL_REGISTRY.items():
+        if Unit.TOOL_TEXT_TOKEN not in spec.rates:
+            continue
+        assert spec.rates[Unit.TOOL_TEXT_TOKEN] > 0, f"{model_id} meters tool tokens at zero"
+        assert spec.rates.get(Unit.FILE_SEARCH_REQUEST, 0) > 0, f"{model_id} bills per search but prices it at 0"
+
+
+def test_registry_yandex_rates_are_denominated_in_rubles():
+    for model_id, spec in MODEL_REGISTRY.items():
+        expected = CurrencyEnum.RUB if spec.provider is ModelProviderEnum.YANDEX else CurrencyEnum.USD
+        assert spec.currency is expected, f"{model_id} priced in {spec.currency}, but billed by {spec.provider}"
+
+
+def test_shipped_realtime_model_covers_every_storable_voice():
+    spec = MODEL_REGISTRY[DEFAULT_REALTIME_MODEL]
+    orphaned = set(YandexVoiceEnum) - set(spec.voices)
+
+    assert not orphaned, f"{DEFAULT_REALTIME_MODEL} does not offer stored voices: {sorted(orphaned)}"

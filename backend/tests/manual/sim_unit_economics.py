@@ -35,6 +35,16 @@ import sys
 from dataclasses import asdict, dataclass
 
 from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL, MODEL_REGISTRY, Unit, price_usage
+from src.enums.common import CurrencyEnum
+
+
+def price_usd(model_id: str, units: dict[Unit, float]) -> float:
+    # Registry rates are in the provider's billing currency; this simulator reports USD throughout.
+    cost = price_usage(model_id, units)
+    rub = MODEL_REGISTRY[model_id].currency is CurrencyEnum.RUB
+    return cost / _EXOLVE_FX_USD_TO_RUB if rub else cost
+
+
 from src.services.exolve_pricing import RU_LANDLINE_DEFAULT, RU_MOBILE
 
 # Exolve RU outbound dial rates are ₽/min ex-VAT — convert to USD/min at the same FX
@@ -43,9 +53,8 @@ _EXOLVE_FX_USD_TO_RUB: float = float(os.environ.get("USD_TO_RUB", "77.0"))
 
 # === Sourced external rates (lock these) ====================================
 
-# Yandex file_search billing: $2.459016 per 1000 requests, excl. VAT.
-# Source: https://aistudio.yandex.ru/docs/ru/ai-studio/pricing.html?tabs=pricing_prices-usd
-FILE_SEARCH_USD_PER_REQUEST: float = 2.459016 / 1000
+# file_search is priced in the registry like any other billable unit — don't restate it here.
+FILE_SEARCH_RUB_PER_REQUEST: float = MODEL_REGISTRY[DEFAULT_AGENT_MODEL].rates[Unit.FILE_SEARCH_REQUEST]
 
 # Russian VAT (НДС) rate. Applied only when --include-vat is set for display.
 RU_VAT_RATE: float = 0.20
@@ -285,7 +294,7 @@ def _yandex_costs(shape: CallShape, model_id: str = DEFAULT_REALTIME_MODEL) -> d
     fresh_input_tokens = fresh_first_turn + fresh_later_turns
     cached_input_tokens = cached_first_turn + cached_later_turns
 
-    realtime_usd = price_usage(
+    realtime_usd = price_usd(
         model_id,
         {
             Unit.INPUT_TEXT_TOKEN: fresh_input_tokens,
@@ -295,9 +304,9 @@ def _yandex_costs(shape: CallShape, model_id: str = DEFAULT_REALTIME_MODEL) -> d
             Unit.OUTPUT_AUDIO_SECOND: assistant_seconds,
         },
     )
-    file_search_usd = shape.file_search_calls_per_conversation * FILE_SEARCH_USD_PER_REQUEST
+    file_search_usd = shape.file_search_calls_per_conversation * FILE_SEARCH_RUB_PER_REQUEST / _EXOLVE_FX_USD_TO_RUB
     # Sentiment + outcome both billed at DEFAULT_AGENT_MODEL (see call.py).
-    analysis_usd = 2 * price_usage(
+    analysis_usd = 2 * price_usd(
         DEFAULT_AGENT_MODEL,
         {
             Unit.INPUT_TEXT_TOKEN: shape.analysis_input_tokens_per_call,
@@ -720,14 +729,16 @@ def print_sensitivity_grid(grid: list[dict], plan: BundlePlan) -> None:
 
 
 def _rates_provenance() -> dict:
-    rt = MODEL_REGISTRY[DEFAULT_REALTIME_MODEL].rates
-    agt = MODEL_REGISTRY[DEFAULT_AGENT_MODEL].rates
+    rt = MODEL_REGISTRY[DEFAULT_REALTIME_MODEL]
+    agt = MODEL_REGISTRY[DEFAULT_AGENT_MODEL]
     return {
         "realtime_model": DEFAULT_REALTIME_MODEL,
-        "realtime_rates_usd_per_unit": {u.value: r for u, r in rt.items()},
+        "realtime_rates_per_unit": {u.value: r for u, r in rt.rates.items()},
+        "realtime_rate_currency": rt.currency.value,
         "agent_model": DEFAULT_AGENT_MODEL,
-        "agent_rates_usd_per_unit": {u.value: r for u, r in agt.items()},
-        "file_search_usd_per_request": FILE_SEARCH_USD_PER_REQUEST,
+        "agent_rates_per_unit": {u.value: r for u, r in agt.rates.items()},
+        "agent_rate_currency": agt.currency.value,
+        "file_search_rub_per_request": FILE_SEARCH_RUB_PER_REQUEST,
     }
 
 

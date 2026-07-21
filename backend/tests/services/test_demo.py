@@ -3,12 +3,12 @@ from sqlalchemy import select
 
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
-from src.enums.common import LanguageEnum
 from src.models.assistant import Assistant
 from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.services.demo import (
+    DEMO_ASSISTANT_FIRST_MESSAGE,
     DEMO_ASSISTANT_NAME,
     DEMO_WORKSPACE_SLUG,
     DemoAssistantInfo,
@@ -46,7 +46,6 @@ async def test_ensure_demo_assistant_creates_from_scratch(db_session):
             )
         )
     ).scalar_one()
-    assert assistant.language == LanguageEnum.RU
     assert assistant.recording_enabled is False
     assert assistant.role_type == AgentRoleEnum.SUPPORT_AGENT
 
@@ -109,3 +108,22 @@ def test_get_demo_context_addendum_returns_content_for_known_slugs(slug):
     result = get_demo_context_addendum(slug)
     assert result is not None
     assert "## Контекст:" in result
+
+
+async def test_demo_assistant_greets_with_the_branded_line(db_session):
+    info = await ensure_demo_assistant()
+    assistant = await db_session.get(Assistant, info.assistant_id)
+
+    assert assistant.first_message == DEMO_ASSISTANT_FIRST_MESSAGE
+
+
+async def test_demo_assistant_greeting_self_heals_on_boot(db_session):
+    info = await ensure_demo_assistant()
+    assistant = await db_session.get(Assistant, info.assistant_id)
+    assistant.first_message = "Здравствуйте! Вы разговариваете с ИИ-ассистентом."
+    await db_session.commit()
+
+    await ensure_demo_assistant()  # a later boot reconciles it, the way the system prompt already does
+
+    await db_session.refresh(assistant)
+    assert assistant.first_message == DEMO_ASSISTANT_FIRST_MESSAGE

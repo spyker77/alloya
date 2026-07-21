@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -12,7 +13,7 @@ from src.ai.control import ControlOutcome
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
-from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
+from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL, TIMEOUTS
 from src.handlers.call_helpers.control_plane import (
     CALLBACK_SCHEDULED_LINE,
     CALLBACK_UNAVAILABLE_LINE,
@@ -41,6 +42,13 @@ def _fake_synth(monkeypatch):
         return b"\x00\x00" * 240  # deterministic PCM — the play path runs for real, only the network TTS is faked
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_speech", _synth)
+
+
+@pytest.fixture(autouse=True)
+def _fast_echo_tail(monkeypatch):
+    fast = replace(TIMEOUTS, IDLE_ECHO_TAIL=0.0)
+    monkeypatch.setattr("src.handlers.call.TIMEOUTS", fast)
+    monkeypatch.setattr("src.handlers.web_call.TIMEOUTS", fast)
 
 
 class ParityLeg:
@@ -175,7 +183,6 @@ class ParityLeg:
 
 def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     h = leg.h
-    h.assistant_config.llm_model = "m"
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
     h._cp_play_reengagement = AsyncMock()  # bridge covered by dedicated tests; here we verify config-on-wire
     if leg.name == "web":
@@ -457,15 +464,14 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
 
 
 def _stub_kb_retrieval(monkeypatch) -> None:
-    async def _retrieve(query, store_id, model):
-        return KbRetrieval(answer=f"grounded:{query}", input_tokens=8, output_tokens=4)
+    async def _retrieve(query, store_id, model, history):
+        return KbRetrieval(answer=f"grounded:{query}", input_tokens=8, output_tokens=4, tool_tokens=64)
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.retrieve_kb_answer", _retrieve)
 
 
 def _attach_kb(leg: ParityLeg) -> ParityLeg:
     store = SimpleNamespace(vector_store_id="vs-parity")
-    leg.h.assistant_config.llm_model = "speech-realtime-260528"
     leg.h.assistant_config.workspace_id = None
     if leg.name == "web":
         leg.h.tool_names = frozenset({"file_search"})

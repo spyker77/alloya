@@ -7,7 +7,6 @@ from sqlalchemy import case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.enums.common import LanguageEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import get_db
 from src.infrastructure.storage import delete_file, save_file
@@ -152,7 +151,7 @@ class AssistantService:
         knowledge_document_ids: list[UUID],
         workspace_id: UUID,
     ) -> None:
-        prior_docs: list[KnowledgeDocument] = list(getattr(assistant, "knowledge_documents", []) or [])
+        prior_docs: list[KnowledgeDocument] = list(assistant.knowledge_documents)
         prior_ids = {d.id for d in prior_docs}
         knowledge_service = KnowledgeService(self.db)
 
@@ -347,7 +346,6 @@ class AssistantService:
         page_size: int = 10,
         search: str | None = None,
         voice: str | None = None,
-        language: LanguageEnum | None = None,
     ) -> tuple[list[Assistant], int]:
         conditions = [Assistant.workspace_id == workspace_id]
         if search:
@@ -355,8 +353,6 @@ class AssistantService:
             conditions.append(or_(Assistant.name.ilike(pattern), Assistant.description.ilike(pattern)))
         if voice:
             conditions.append(Assistant.voice == voice)
-        if language:
-            conditions.append(Assistant.language == language)
 
         query = (
             select(Assistant)
@@ -394,10 +390,8 @@ class AssistantService:
             name=clone_name,
             description=source.description,
             system_prompt=source.system_prompt,
-            llm_model=source.llm_model,
             voice=source.voice,
             amplua=source.amplua,
-            language=source.language,
             tools=source.tools,
             enabled_builtin_tools=source.enabled_builtin_tools,
             first_message_mode=source.first_message_mode,

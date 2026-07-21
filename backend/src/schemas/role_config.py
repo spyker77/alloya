@@ -8,7 +8,6 @@ from src.enums.assistant import (
     YandexAmpluaEnum,
     YandexVoiceEnum,
 )
-from src.enums.common import LanguageEnum
 
 
 @dataclass(frozen=True)
@@ -23,7 +22,6 @@ class RoleConfig:
     default_first_message_mode: FirstMessageModeEnum
     default_voice: VoiceEnum
     default_amplua: YandexAmpluaEnum
-    default_language: LanguageEnum
     default_enabled_builtin_tools: list[BuiltinToolEnum]
     default_auto_retry_enabled: bool
     default_max_retry_attempts: int
@@ -506,7 +504,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
-        default_language=LanguageEnum.RU,
         default_enabled_builtin_tools=[],
         default_auto_retry_enabled=False,
         default_max_retry_attempts=3,
@@ -523,7 +520,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.FRIENDLY,
-        default_language=LanguageEnum.RU,
         default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,
@@ -540,7 +536,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good`
         default_amplua=YandexAmpluaEnum.GOOD,
-        default_language=LanguageEnum.RU,
         default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=2,  # don't over-pursue leads
@@ -557,7 +552,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
-        default_language=LanguageEnum.RU,
         default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,
@@ -574,7 +568,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good` for upbeat pitch
         default_amplua=YandexAmpluaEnum.GOOD,
-        default_language=LanguageEnum.RU,
         default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,  # persistence matters
@@ -591,7 +584,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
-        default_language=LanguageEnum.RU,
         default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=2,  # moderate persistence
@@ -608,7 +600,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,  # calm, reassuring; friendly delivery
         default_amplua=YandexAmpluaEnum.FRIENDLY,
-        default_language=LanguageEnum.RU,
         default_enabled_builtin_tools=[],
         default_auto_retry_enabled=False,  # inbound only — no retries
         default_max_retry_attempts=3,  # unused; kept for shape consistency
@@ -625,7 +616,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.FRIENDLY,
-        default_language=LanguageEnum.RU,
         default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=2,  # respect their decision
@@ -642,7 +632,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
-        default_language=LanguageEnum.RU,
         default_enabled_builtin_tools=[],
         default_auto_retry_enabled=True,
         default_max_retry_attempts=3,

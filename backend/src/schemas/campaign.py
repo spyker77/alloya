@@ -14,7 +14,7 @@ from src.enums.assistant import (
     VoiceEnum as VoiceUnion,
 )
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
-from src.enums.common import CurrencyEnum, LanguageEnum
+from src.enums.common import CurrencyEnum
 from src.security.phone import E164_PATTERN
 from src.utils.cron_utils import CronExpression
 from src.utils.phone import normalize_to_e164
@@ -159,7 +159,6 @@ class RoleDefinitionResponse(BaseModel):
     default_first_message_mode: FirstMessageModeEnum
     default_voice: VoiceUnion
     default_amplua: YandexAmpluaEnum
-    default_language: LanguageEnum
     default_enabled_builtin_tools: list[BuiltinToolEnum]
     default_auto_retry_enabled: bool
     default_max_retry_attempts: int
