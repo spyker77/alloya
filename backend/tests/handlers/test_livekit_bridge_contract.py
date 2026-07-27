@@ -31,7 +31,7 @@ def test_start_event_sets_provider_stream_id():
 
 def test_bridge_caller_audio_is_parsed_as_media_by_provider():
     pcm = b"\x10\x00" * 160  # 20ms @ 8k
-    ev = lb.encode_media_for_ws(pcm)
+    ev = lb.encode_media_for_ws(pcm, lb.TRACK_CALLER)
     parsed = _parse(LiveKitProvider(), ev)
     assert isinstance(parsed, TelephonyMediaReceived)
     assert parsed.audio_payload == ev["media"]["payload"]
@@ -39,11 +39,11 @@ def test_bridge_caller_audio_is_parsed_as_media_by_provider():
 
 async def test_provider_audio_is_decoded_by_bridge():
     pcm = b"\x20\x01" * 160
-    payload = lb.encode_media_for_ws(pcm)["media"]["payload"]
+    payload = lb.encode_media_for_ws(pcm, lb.TRACK_CALLER)["media"]["payload"]
     ws = _CaptureWS()
     await LiveKitProvider().send_audio(ws, payload)
     decoded = lb.decode_media_from_ws(ws.sent[0])
-    assert decoded == lb.decode_media_from_ws(lb.encode_media_for_ws(pcm))
+    assert decoded == lb.decode_media_from_ws(lb.encode_media_for_ws(pcm, lb.TRACK_CALLER))
 
 
 async def test_mark_round_trips_provider_to_bridge_to_provider():

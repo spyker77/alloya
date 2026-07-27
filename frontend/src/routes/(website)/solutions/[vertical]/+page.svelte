@@ -135,9 +135,9 @@
 	label={m.website_sections_verticaltrust()}
 	items={[
 		{ icon: Shield, label: m.website_trust_152fz() },
-		{ icon: Server, label: m.website_trust_ruhosted(), delay: '0.5s' },
-		{ icon: Timer, label: m.website_trust_latency(), delay: '1s' },
-		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70', delay: '1.5s' }
+		{ icon: Server, label: m.website_trust_ruhosted() },
+		{ icon: Timer, label: m.website_trust_latency() },
+		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70' }
 	]}
 />
 

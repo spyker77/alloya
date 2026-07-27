@@ -7,6 +7,7 @@ from sqlalchemy import select
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum, KnowledgeSyncStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.storage import get_file
+from src.models.assistant import Assistant
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.live_events import LiveDocumentFailedEvent, LiveDocumentReadyEvent
 from src.services.knowledge import KnowledgeService
@@ -100,8 +101,6 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
 
 @broker.task
 async def attach_documents_to_assistant_task(assistant_id: str, document_ids: list[str]) -> dict[str, Any]:
-    from src.models.assistant import Assistant
-
     a_id = UUID(assistant_id)
     doc_ids = [UUID(d) for d in document_ids]
     attached = failed = 0

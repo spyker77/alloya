@@ -12,6 +12,7 @@ from src.schemas.billing import (
     CheckoutResponse,
     InvoiceResponse,
     PaymentResponse,
+    PlanChangePreviewResponse,
     SpendCapUpdateRequest,
     SubscribeRequest,
     SubscriptionWithPlanResponse,
@@ -110,9 +111,9 @@ async def topup_balance(
 ) -> CheckoutResponse:
     """
     Пополняет предоплаченный баланс рабочего пространства. Возвращает
-    `redirect_url`; баланс зачисляется после подтверждения оплаты. Карта при
-    первой оплате сохраняется для автопополнений. Минимальная сумма задана
-    в схеме запроса.
+    `redirect_url`; баланс зачисляется после подтверждения оплаты. Каждое
+    пополнение — отдельная оплата на хостинговой странице провайдера; карта не
+    сохраняется. Минимальная сумма задана в схеме запроса.
     """
     try:
         return await payment_service.create_topup(
@@ -178,12 +179,34 @@ async def change_plan(
     payment_service: PaymentSvc,
 ) -> ChangePlanResponse:
     """
-    Меняет тариф активной подписки с проратацией. Повышение списывается с
-    сохранённой карты сразу; понижение зачисляется остатком на баланс
-    рабочего пространства. Для перехода с триала используется subscribe.
+    Меняет тариф активной подписки с проратацией. Понижение зачисляется остатком
+    на баланс рабочего пространства. Повышение с доплатой списывает разницу с
+    баланса сразу; если баланса не хватает — запрос отклоняется с суммой нехватки
+    (нужно пополнить баланс). Для перехода с триала — subscribe.
     """
     try:
         return await payment_service.change_plan(
+            workspace_id=ws.workspace_id,
+            new_plan_id=data.new_plan_id,
+            billing_interval=data.billing_interval,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+
+@router.post("/change-plan/preview")
+async def preview_change_plan(
+    data: ChangePlanRequest,
+    ws: WorkspaceOwner,
+    payment_service: PaymentSvc,
+) -> PlanChangePreviewResponse:
+    """
+    Показывает точную сумму смены тарифа без применения: направление (повышение/
+    понижение), списание с баланса или зачисление, и сколько не хватает, если
+    баланса мало. Используется формой смены тарифа перед подтверждением.
+    """
+    try:
+        return await payment_service.preview_plan_change(
             workspace_id=ws.workspace_id,
             new_plan_id=data.new_plan_id,
             billing_interval=data.billing_interval,

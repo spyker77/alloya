@@ -280,10 +280,7 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
 
             billing_currency = (await db.get_one(Workspace, campaign.workspace_id)).billing_currency
 
-            dedup_query = select(Call.called_number).where(
-                Call.campaign_id == campaign.id,
-                Call.retry_count == 0,
-            )
+            dedup_query = select(Call.called_number).where(Call.campaign_id == campaign.id)
             if campaign.started_at:
                 dedup_query = dedup_query.where(Call.created_at >= campaign.started_at)
             already_called = set((await db.execute(dedup_query)).scalars())

@@ -80,10 +80,10 @@
 <TrustBar
 	label={m.website_sections_trustsignals()}
 	items={[
-		{ icon: Server, label: m.website_trust_ruhosted(), delay: '0.5s' },
-		{ icon: Shield, label: m.website_trust_152fz(), delay: '1s' },
-		{ icon: Timer, label: m.website_trust_latency(), delay: '1.5s' },
-		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70', delay: '2s' }
+		{ icon: Server, label: m.website_trust_ruhosted() },
+		{ icon: Shield, label: m.website_trust_152fz() },
+		{ icon: Timer, label: m.website_trust_latency() },
+		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70' }
 	]}
 />
 

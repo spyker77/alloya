@@ -4,7 +4,8 @@ from dataclasses import dataclass
 
 from src.ai.tool_call_parsing import RealtimeLeakGuard
 
-PCM16_BYTES_PER_MS = 2 * 24000 / 1000
+PCM16_BYTES_PER_SAMPLE = 2
+PCM16_BYTES_PER_MS = PCM16_BYTES_PER_SAMPLE * 24000 / 1000
 
 
 @dataclass(frozen=True)

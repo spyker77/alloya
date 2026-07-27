@@ -160,9 +160,6 @@ class RoleDefinitionResponse(BaseModel):
     default_voice: VoiceUnion
     default_amplua: YandexAmpluaEnum
     default_enabled_builtin_tools: list[BuiltinToolEnum]
-    default_auto_retry_enabled: bool
-    default_max_retry_attempts: int
-    default_retry_delay_minutes: int
 
 
 class RolesListResponse(BaseModel):

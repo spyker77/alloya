@@ -222,7 +222,7 @@
 			description = campaign_data.description || '';
 			assistantId = campaign_data.assistant_id;
 			scheduleType = campaign_data.schedule_type as ScheduleTypeType;
-			scheduledAt = campaign_data.scheduled_at ? campaign_data.scheduled_at.slice(0, 16) : '';
+			scheduledAt = campaign_data.scheduled_at ?? '';
 			cronExpression = campaign_data.cron_expression || '';
 			if (campaign_data.call_list && Array.isArray(campaign_data.call_list)) {
 				callList = campaign_data.call_list;

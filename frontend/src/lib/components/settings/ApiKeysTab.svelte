@@ -16,7 +16,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { formatDate, getErrorMessage } from '$lib/utils';
+	import { copyText, formatDate, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { Plus, KeyRound, CircleCheck, X } from 'lucide-svelte';
@@ -120,9 +120,9 @@
 		}
 	}
 
-	function copyApiKey(key: string) {
-		navigator.clipboard.writeText(key);
-		toast.success(m.toasts_copied());
+	async function copyApiKey(key: string) {
+		if (await copyText(key)) toast.success(m.toasts_copied());
+		else toast.error(m.errors_generic());
 	}
 </script>
 
@@ -143,11 +143,13 @@
 			<div class="bg-success-muted mb-6 rounded-xl p-4">
 				<div class="flex items-start gap-3">
 					<CircleCheck class="text-success mt-0.5 h-5 w-5 shrink-0" />
-					<div class="flex-1">
+					<div class="min-w-0 flex-1">
 						<h4 class="text-success-700 font-medium">{m.settings_apikeycreatedtitle()}</h4>
 						<p class="text-muted-foreground mt-1 text-sm">{m.settings_apikeycreateddesc()}</p>
-						<div class="mt-3 flex items-center gap-2">
-							<code class="bg-background/60 flex-1 rounded-md px-3 py-2 font-mono text-sm">{createdApiKey.key}</code>
+						<div class="mt-3 flex min-w-0 items-center gap-2">
+							<code class="bg-background/60 min-w-0 flex-1 rounded-md px-3 py-2 font-mono text-sm break-all"
+								>{createdApiKey.key}</code
+							>
 							<Button size="sm" variant="outline" onclick={() => copyApiKey(createdApiKey!.key)}>
 								{m.common_copy()}
 							</Button>

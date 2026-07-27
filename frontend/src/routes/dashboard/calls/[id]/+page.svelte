@@ -41,7 +41,8 @@
 		parseUTCDate,
 		isConversationMessage,
 		isWhisperMessage,
-		getWhisperText,
+		buildTranscriptRows,
+		copyText,
 		transcriptAction,
 		computeAllOffsets,
 		findActiveMessageIndex,
@@ -52,7 +53,6 @@
 	import {
 		getStatusBadgeVariant,
 		Speaker,
-		type SpeakerType,
 		CallStatus,
 		CallDirection,
 		COPY_FEEDBACK_DURATION_MS,
@@ -92,8 +92,6 @@
 
 	const locale = $derived(getLocale());
 
-	// Derived display values — single source of truth to prevent race-condition duplicates
-	// during the live→completed transition.
 	const displayDuration = $derived.by(() => {
 		if (isLive && liveDurationSeconds !== null) return formatDuration(liveDurationSeconds);
 		return formatDuration(call?.duration ?? 0);
@@ -130,10 +128,8 @@
 		showConfigModal = true;
 	}
 
-	// Live audio listening
 	let audioListen: AudioListenStore | null = $state(null);
 
-	// Whisper state
 	let whisperText = $state('');
 	let pendingWhisperText = $state('');
 
@@ -188,7 +184,6 @@
 		void whisperAction.run();
 	}
 
-	// Audio ↔ Transcript sync
 	let audioPlayerRef: ReturnType<typeof RecordingSection> | null = $state(null);
 	let messageListRef: ReturnType<typeof MessageList> | null = $state(null);
 	let audioCurrentTime = $state(0);
@@ -196,13 +191,11 @@
 	let audioActualDuration = $state(0);
 	let activeMessageIndex = $state(-1);
 
-	// Live duration timer — managed imperatively by setupLiveUpdates/cleanupLiveUpdates.
 	let liveTimerInterval: ReturnType<typeof setInterval> | null = null;
 	let liveStartEpoch: number | null = null;
 
 	function startLiveTimer() {
 		stopLiveTimer();
-		// Use call.started_at if available, otherwise approximate with Date.now().
 		liveStartEpoch = call?.started_at ? parseUTCDate(call.started_at).getTime() : Date.now();
 		liveDurationSeconds = 0;
 		liveTimerInterval = setInterval(() => {
@@ -219,7 +212,6 @@
 		liveStartEpoch = null;
 	}
 
-	// Column height sync (left column determines right column height)
 	let leftColumnEl: HTMLElement | null = $state(null);
 	let rightColumnEl: HTMLElement | null = $state(null);
 
@@ -240,15 +232,14 @@
 	});
 
 	async function copyToClipboard(text: string) {
-		try {
-			await navigator.clipboard.writeText(text);
-			copiedNumber = text;
-			setTimeout(() => {
-				copiedNumber = null;
-			}, COPY_FEEDBACK_DURATION_MS);
-		} catch {
-			console.error('Failed to copy');
+		if (!(await copyText(text))) {
+			toast.error(m.errors_generic());
+			return;
 		}
+		copiedNumber = text;
+		setTimeout(() => {
+			copiedNumber = null;
+		}, COPY_FEEDBACK_DURATION_MS);
 	}
 
 	function formatMessageTime(dateString: string): string {
@@ -268,8 +259,6 @@
 		let ready = false;
 		const pendingEvents: Array<{ type: string; event: unknown }> = [];
 
-		// Promise that resolves when the first call_snapshot for this call arrives.
-		// Subsequent snapshots (e.g. after reconnect) update `call` directly.
 		let snapshotResolve: ((value: Call | null) => void) | null = null;
 		const snapshotPromise = new Promise<Call | null>((resolve) => {
 			snapshotResolve = resolve;
@@ -281,11 +270,9 @@
 				const data = event.found && event.call ? (event.call as Call) : null;
 
 				if (snapshotResolve) {
-					// Initial load — resolve the promise so markReady() can proceed.
 					snapshotResolve(data);
 					snapshotResolve = null;
 				} else if (data && ready) {
-					// Subsequent snapshot (e.g. after reconnect) — update call directly.
 					call = data;
 					if (data.status !== CallStatus.PROCESSING && data.status !== CallStatus.QUEUED) {
 						isLive = false;
@@ -322,7 +309,6 @@
 					call = { ...call, status: CallStatus.PROCESSING as CallStatusType };
 					isLive = true;
 					startLiveTimer();
-					// Only merge accumulated messages if snapshot hasn't already provided them.
 					if (!call.messages || call.messages.length === 0) {
 						for (const m of e.data.messages || []) {
 							appendTranscript(m);
@@ -356,8 +342,6 @@
 					audioListen?.disconnect();
 					toast.success(m.calls_details_callended(), { id: `call-ended:${callId}` });
 
-					// Re-fetch from REST for the authoritative final state.
-					// The WS event lacks ended_at, messages with audio_offset_ms, etc.
 					getCall({ path: { call_id: callId }, throwOnError: true })
 						.then((fresh) => {
 							call = fresh;
@@ -380,28 +364,24 @@
 			}
 		}
 
-		// call_started — handles queued→processing transition via WebSocket.
 		unsubs.push(
 			liveWebSocket.on('call_started', (event) => {
 				if (event.call_id === callId) receive('call_started', event);
 			})
 		);
 
-		// Transcript updates for this call
 		unsubs.push(
 			liveWebSocket.on('transcript_update', (event) => {
 				if (event.call_id === callId) receive('transcript_update', event);
 			})
 		);
 
-		// Live cost updates
 		unsubs.push(
 			liveWebSocket.on('call_status_update', (event) => {
 				if (event.call_id === callId) receive('call_status_update', event);
 			})
 		);
 
-		// Call ended — enriched payload includes all analysis data.
 		unsubs.push(
 			liveWebSocket.on('call_ended', (event) => {
 				if (event.call_id === callId) receive('call_ended', event);
@@ -425,7 +405,6 @@
 		const markReady = (initialCall: Call) => {
 			call = initialCall;
 			ready = true;
-			// Replay buffered events that arrived while loading.
 			for (const { type, event } of pendingEvents) {
 				handleEvent(type, event);
 			}
@@ -447,7 +426,6 @@
 		async () => {
 			if (!call?.id) return;
 			await hangupCall({ path: { call_id: call.id }, throwOnError: true });
-			// No toast — the call_ended WebSocket event delivers analysis data and shows the toast.
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_failedtohangup()) }
 	);
@@ -522,7 +500,6 @@
 	$effect(() => {
 		if (cancelAction.error) toast.error(cancelAction.error);
 	});
-	// downloadAction error goes to local downloadError (Alert pattern, like list-load failures).
 	$effect(() => {
 		if (downloadAction.error) downloadError = downloadAction.error;
 	});
@@ -563,54 +540,7 @@
 		return call.messages.filter((msg) => isConversationMessage(msg) || isWhisperMessage(msg));
 	});
 
-	// Memoized transcript rows + group metadata in two linear passes — recomputes only when messages change,
-	// not on every render (was O(n²) {@const} per render: indexOf + slice().filter() per message).
-	type MessageRow =
-		| { kind: 'whisper'; key: number; whisperText: string }
-		| {
-				kind: 'message';
-				key: number;
-				index: number;
-				content: string;
-				speaker: SpeakerType;
-				createdAt: string;
-				convIndex: number;
-				isFirstInGroup: boolean;
-				isLastInGroup: boolean;
-		  };
-	const messageRows = $derived.by((): MessageRow[] => {
-		const rows: MessageRow[] = displayMessages.map((msg, index) =>
-			isWhisperMessage(msg)
-				? { kind: 'whisper', key: msg.sequence, whisperText: getWhisperText(msg) }
-				: {
-						kind: 'message',
-						key: msg.sequence,
-						index,
-						content: msg.content,
-						speaker: msg.speaker as SpeakerType,
-						createdAt: msg.created_at,
-						convIndex: -1,
-						isFirstInGroup: false,
-						isLastInGroup: false
-					}
-		);
-		let convIndex = -1;
-		let prevSpeaker: SpeakerType | null = null;
-		for (const row of rows) {
-			if (row.kind !== 'message') continue;
-			row.convIndex = ++convIndex;
-			row.isFirstInGroup = prevSpeaker !== row.speaker;
-			prevSpeaker = row.speaker;
-		}
-		let nextSpeaker: SpeakerType | null = null;
-		for (let i = rows.length - 1; i >= 0; i--) {
-			const row = rows[i];
-			if (row.kind !== 'message') continue;
-			row.isLastInGroup = nextSpeaker !== row.speaker;
-			nextSpeaker = row.speaker;
-		}
-		return rows;
-	});
+	const messageRows = $derived(buildTranscriptRows(displayMessages));
 
 	const callerToConvIndex = $derived.by((): number[] => {
 		const indices: number[] = [];
@@ -633,7 +563,6 @@
 		return computeAllOffsets(c.messages.filter(isConversationMessage), c.started_at, c.ended_at, c.recording_duration);
 	});
 
-	// Update active message from audio playback time
 	$effect(() => {
 		if (!isAudioSyncEnabled || messageOffsets.length === 0) {
 			// Don't reset activeMessageIndex here — mood sync may be driving it.
@@ -644,7 +573,6 @@
 		if (newIndex !== activeMessageIndex) activeMessageIndex = newIndex;
 	});
 
-	// Auto-scroll transcript to active message (only when user hasn't scrolled up)
 	$effect(() => {
 		if (activeMessageIndex < 0 || !messageListRef) return;
 		if (messageListRef.getIsUserScrolledUp()) return;
@@ -670,8 +598,6 @@
 		const idx = findMessageIndexByOffset(turns, Number(raw));
 		if (idx >= 0) handleMessageClick(idx);
 	});
-
-	// --- Audio ↔ Mood curve sync ---
 
 	const effectiveDuration = $derived.by(() => {
 		const serverDuration = call?.recording_duration ?? 0;
@@ -703,7 +629,6 @@
 		const c = call;
 		if (!c?.mood_curve || c.mood_curve.length === 0) return undefined;
 
-		// Audio-time fractions (when recording exists).
 		if (isAudioSyncEnabled && messageOffsets.length > 0) {
 			const dur = effectiveDuration > 0 ? effectiveDuration : c.recording_duration!;
 			return buildMoodSyncData(c.mood_curve, (p) => {
@@ -713,7 +638,6 @@
 			});
 		}
 
-		// Index-based fractions (no recording).
 		if (isMoodSyncEnabled && convMessages.length > 1) {
 			const maxIdx = convMessages.length - 1;
 			return buildMoodSyncData(c.mood_curve, (p) => {
@@ -874,7 +798,6 @@
 	{/if}
 
 	{#if isLoading}
-		<!-- Skeleton Loading State -->
 		<div class="grid gap-6 lg:grid-cols-2">
 			<Card>
 				<CardHeader class="pb-4">
@@ -922,13 +845,11 @@
 		</div>
 	{:else if call}
 		<div class="grid gap-6 lg:grid-cols-2">
-			<!-- Call Info (self-start prevents grid stretch so we can measure intrinsic height) -->
 			<div bind:this={leftColumnEl} class="self-start">
 				<Card>
 					<CardHeader class="pb-4">
 						<div class="flex items-start justify-between">
 							<div class="flex items-center gap-3">
-								<!-- Direction icon -->
 								<div
 									class="flex h-10 w-10 items-center justify-center rounded-xl {call.direction ===
 									CallDirection.OUTGOING
@@ -956,7 +877,6 @@
 						</div>
 					</CardHeader>
 					<CardContent class="space-y-5">
-						<!-- Phone Numbers -->
 						<div class="bg-muted/50 rounded-xl p-4">
 							<div class="mb-3 flex items-center gap-2">
 								<Phone class="text-muted-foreground h-4 w-4" />
@@ -1010,7 +930,6 @@
 							</div>
 						</div>
 
-						<!-- Assistant Config (snapshot at call time; full timeline for team handoffs) -->
 						{#if call.assistant_config}
 							<div class="bg-muted/50 rounded-xl p-4">
 								<div class="mb-3 flex items-center justify-between">
@@ -1076,8 +995,7 @@
 							</div>
 						{/if}
 
-						<!-- Stats Grid -->
-						<div class="grid grid-cols-3 gap-4">
+						<div class="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
 							<div class="bg-muted/30 rounded-xl p-3 text-center">
 								<div class="text-foreground text-2xl font-bold">{displayDuration}</div>
 								<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_duration()}</div>
@@ -1098,7 +1016,6 @@
 							</div>
 						</div>
 
-						<!-- Timeline -->
 						<div class="space-y-3">
 							<div class="flex items-center gap-2">
 								<Clock class="text-muted-foreground h-4 w-4" />
@@ -1145,7 +1062,6 @@
 							{/if}
 						</div>
 
-						<!-- Call SID -->
 						{#if call.call_sid}
 							<div class="border-t pt-3">
 								<div class="flex items-center justify-between text-sm">
@@ -1155,12 +1071,10 @@
 							</div>
 						{/if}
 
-						<!-- Summary -->
 						{#if call.summary}
 							<SummarySection summary={call.summary} class="border-t pt-4" />
 						{/if}
 
-						<!-- Mood (Sentiment badge + wave) -->
 						{#if call.sentiment || (call.mood_curve && call.mood_curve.length >= 2)}
 							<MoodSection
 								points={isSyncEnabled && moodSyncData ? moodSyncData.points : (call.mood_curve ?? [])}
@@ -1173,7 +1087,6 @@
 							/>
 						{/if}
 
-						<!-- Audio Player -->
 						{#if call.status === CallStatus.COMPLETED}
 							<RecordingSection
 								bind:this={audioPlayerRef}
@@ -1190,7 +1103,6 @@
 				</Card>
 			</div>
 
-			<!-- Transcript -->
 			<div bind:this={rightColumnEl} class="flex flex-col overflow-hidden">
 				<Card class="flex h-full flex-col overflow-hidden">
 					<CardHeader>
@@ -1198,10 +1110,6 @@
 							<CardTitle class="text-lg">{m.calls_details_conversation()}</CardTitle>
 
 							{#if call.messages && Array.isArray(call.messages) && call.messages.length > 0}
-								<!-- Legend — matches the bubble colors in ChatBubble (primary for
-								     caller, muted for assistant). A single color swatch each keeps
-								     the two roles visually distinct; the assistant avatar used to
-								     share the brand colour and blended with the customer dot. -->
 								<div class="text-muted-foreground flex items-center gap-3 text-xs">
 									<div class="flex items-center gap-1.5">
 										<div class="bg-primary h-3 w-3 rounded-full"></div>
@@ -1217,7 +1125,6 @@
 					</CardHeader>
 					<CardContent class="flex min-h-0 flex-1 flex-col overflow-hidden">
 						{#if call.messages && Array.isArray(call.messages) && call.messages.length > 0}
-							<!-- Messages with smart grouping (memoized: see messageRows / displayMessages $derived) -->
 							<MessageList bind:this={messageListRef} messages={displayMessages} class="flex-1">
 								<div class="space-y-2 px-2 py-1">
 									{#each messageRows as row (row.key)}
@@ -1246,10 +1153,8 @@
 								</div>
 							</MessageList>
 
-							<!-- Whisper input panel (only for live calls) -->
 							{#if isLive}
 								<div class="border-border mt-4 space-y-2 border-t pt-3">
-									<!-- Preset pills -->
 									<div class="scrollbar-thin flex gap-1.5 overflow-x-auto pb-1">
 										{#each WHISPER_PRESETS as preset (preset.key)}
 											<button
@@ -1261,7 +1166,6 @@
 											</button>
 										{/each}
 									</div>
-									<!-- Text input + send -->
 									<div class="flex gap-2">
 										<Input
 											bind:value={whisperText}
@@ -1310,7 +1214,6 @@
 	{/if}
 </div>
 
-<!-- Assistant Config Modal (entry snapshot, or the chosen handoff segment for team calls) -->
 {#if selectedConfig}
 	<Dialog
 		bind:open={showConfigModal}

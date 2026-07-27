@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -51,6 +51,7 @@ async def get_period_billed_minor(subscription: Subscription) -> int:
 
 
 RENEWAL_GRACE = timedelta(days=1)
+RENEWAL_DUE_LEAD = timedelta(hours=24)
 LOW_BALANCE_THRESHOLD_MINOR = 50_000  # 500 ₽
 LOW_BALANCE_ALERT_COOLDOWN = timedelta(hours=24)
 
@@ -64,7 +65,31 @@ class Entitlement:
     blocked_i18n_key: str | None
 
 
+def _spend_cap_exceeded(subscription: Subscription, billed_minor: int) -> bool:
+    return subscription.spend_cap is not None and billed_minor >= subscription.spend_cap
+
+
 async def resolve_entitlement(subscription: Subscription | None, exclude_call_id: UUID | None = None) -> Entitlement:
+    entitlement = await _resolve_entitlement_uncapped(subscription, exclude_call_id)
+    if (
+        entitlement.admits
+        and subscription is not None
+        and _spend_cap_exceeded(subscription, await get_period_billed_minor(subscription))
+    ):
+        return Entitlement(
+            False,
+            "Достигнут лимит расходов за период.",
+            0,
+            subscription.credit_balance,
+            blocked_i18n_key="billing_blocked_spend_cap",
+        )
+    return entitlement
+
+
+async def _resolve_entitlement_uncapped(
+    subscription: Subscription | None,
+    exclude_call_id: UUID | None = None,
+) -> Entitlement:
     if subscription is None:
         return Entitlement(
             False,
@@ -106,14 +131,6 @@ async def resolve_entitlement(subscription: Subscription | None, exclude_call_id
         return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
 
     if subscription.status == SubscriptionStatusEnum.ACTIVE and is_paid_through(subscription):
-        if subscription.spend_cap is not None and await get_period_billed_minor(subscription) >= subscription.spend_cap:
-            return Entitlement(
-                False,
-                "Достигнут лимит расходов за период.",
-                0,
-                balance,
-                blocked_i18n_key="billing_blocked_spend_cap",
-            )
         remaining = max(0, plan.included_minutes * 60 - await get_period_usage_seconds(subscription, exclude_call_id))
         if remaining > 0 or balance > 0:
             return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
@@ -151,6 +168,12 @@ def is_paid_through(subscription: Subscription) -> bool:
     return utcnow() < subscription.current_period_end + RENEWAL_GRACE
 
 
+def is_renewal_due(subscription: Subscription, now: datetime) -> bool:
+    if subscription.current_period_end is None:
+        return False
+    return subscription.current_period_end <= now + RENEWAL_DUE_LEAD
+
+
 async def calculate_call_billing(workspace_id: UUID, duration_seconds: int, call_id: UUID | None = None) -> int:
     # Cost of a single call in kopecks, scoped to the current period's bundle.
     if duration_seconds <= 0:
@@ -175,7 +198,7 @@ async def calculate_call_billing(workspace_id: UUID, duration_seconds: int, call
             subscription = result.unique().scalar_one_or_none()
 
         if subscription and subscription.plan:
-            entitlement = await resolve_entitlement(subscription, exclude_call_id=call_id)
+            entitlement = await _resolve_entitlement_uncapped(subscription, exclude_call_id=call_id)
             billable_seconds = max(0, duration_seconds - entitlement.included_seconds_remaining)
             return _calculate_plan_cost(billable_seconds, subscription.plan.price_per_extra_minute)
 

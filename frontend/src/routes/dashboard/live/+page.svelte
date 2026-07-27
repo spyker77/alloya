@@ -27,7 +27,7 @@
 		parseUTCDate,
 		isConversationMessage,
 		isWhisperMessage,
-		getWhisperText,
+		buildTranscriptRows,
 		transcriptAction
 	} from '$lib/utils';
 	import {
@@ -89,14 +89,12 @@
 		}
 	];
 
-	// Reactive WebSocket state derived from the rune-based store
 	const wsState = $derived({
 		status: liveWebSocket.status,
 		error: liveWebSocket.error,
 		reconnectAttempts: 0
 	});
 
-	// Derived state
 	let selectedCall = $derived(selectedCallId ? liveCalls.get(selectedCallId) : null);
 	let sortedCalls = $derived(
 		Array.from(liveCalls.values()).sort((a, b) => b.startTime.getTime() - a.startTime.getTime())
@@ -107,50 +105,8 @@
 		return selectedCall.messages.filter((msg) => isConversationMessage(msg) || isWhisperMessage(msg));
 	});
 
-	// Memoized transcript rows + group flags in two linear passes — recomputes only when the selected call's
-	// messages change, not on every render (was O(n²) {@const} slice().filter() per message per render).
-	type LiveMessageRow =
-		| { kind: 'whisper'; key: number; whisperText: string }
-		| {
-				kind: 'message';
-				key: number;
-				index: number;
-				content: string;
-				speaker: SpeakerType;
-				isFirstInGroup: boolean;
-				isLastInGroup: boolean;
-		  };
-	let messageRows = $derived.by((): LiveMessageRow[] => {
-		const rows: LiveMessageRow[] = displayMessages.map((msg, index) =>
-			isWhisperMessage(msg)
-				? { kind: 'whisper', key: msg.sequence, whisperText: getWhisperText(msg) }
-				: {
-						kind: 'message',
-						key: msg.sequence,
-						index,
-						content: msg.content,
-						speaker: msg.speaker,
-						isFirstInGroup: false,
-						isLastInGroup: false
-					}
-		);
-		let prevSpeaker: SpeakerType | null = null;
-		for (const row of rows) {
-			if (row.kind !== 'message') continue;
-			row.isFirstInGroup = prevSpeaker !== row.speaker;
-			prevSpeaker = row.speaker;
-		}
-		let nextSpeaker: SpeakerType | null = null;
-		for (let i = rows.length - 1; i >= 0; i--) {
-			const row = rows[i];
-			if (row.kind !== 'message') continue;
-			row.isLastInGroup = nextSpeaker !== row.speaker;
-			nextSpeaker = row.speaker;
-		}
-		return rows;
-	});
+	const messageRows = $derived(buildTranscriptRows(displayMessages));
 
-	// Disconnect audio when selected call changes or ends
 	$effect(() => {
 		const call = selectedCall;
 		if (audioListen?.isListening) {
@@ -160,9 +116,7 @@
 		}
 	});
 
-	// Unsubscribe functions
 	let unsubscribers: Array<() => void> = [];
-	// Track pending removal timeouts so they can be cleared on unmount.
 	let removalTimeouts: ReturnType<typeof setTimeout>[] = [];
 
 	function setupEventHandlers() {
@@ -205,7 +159,6 @@
 						sequence: action === 'replace' && lastMessage ? lastMessage.sequence : call.messages.length,
 						created_at: new Date().toISOString()
 					};
-					// New call object to trigger Svelte reactivity; replace the prior partial on a growing-prefix extension.
 					const updatedCall: LiveCall = {
 						...call,
 						messages:
@@ -220,7 +173,6 @@
 			liveWebSocket.on('call_ended', (event) => {
 				const call = liveCalls.get(event.call_id);
 				if (call) {
-					// Create a new call object to trigger Svelte reactivity
 					const updatedCall: LiveCall = {
 						...call,
 						status: event.data.status || CallStatus.COMPLETED,
@@ -241,7 +193,6 @@
 						});
 					}
 
-					// Remove completed calls after a delay
 					const timeoutId = setTimeout(() => {
 						removalTimeouts = removalTimeouts.filter((id) => id !== timeoutId);
 						liveCalls.delete(event.call_id);
@@ -335,8 +286,6 @@
 	}
 
 	async function fetchLiveCallsFromRest() {
-		// Fetch current live calls from REST API as source of truth.
-		// This handles reconnection scenarios where WebSocket state may be stale.
 		try {
 			const calls = await getLiveCalls({ throwOnError: true });
 			const newMap = new Map<string, LiveCall>();
@@ -363,7 +312,6 @@
 				liveCalls.set(id, call);
 			}
 
-			// Auto-select first call if none selected
 			if (!selectedCallId && liveCalls.size > 0) {
 				selectedCallId = Array.from(liveCalls.keys())[0];
 			}
@@ -377,12 +325,10 @@
 		setupEventHandlers();
 		fetchLiveCallsFromRest();
 
-		// Re-fetch stale data after WebSocket reconnection (events may have been lost).
 		const unsubReconnect = liveWebSocket.on('reconnected', () => {
 			fetchLiveCallsFromRest();
 		});
 
-		// Tick the elapsed timer every second
 		const timerInterval = setInterval(() => {
 			now = Date.now();
 		}, 1000);
@@ -433,9 +379,7 @@
 		<Alert variant="error">{wsState.error}</Alert>
 	{/if}
 
-	<!-- Main Content -->
 	<div class="grid gap-6 lg:grid-cols-3">
-		<!-- Calls List -->
 		<Card class="lg:col-span-1">
 			<CardHeader>
 				<CardTitle class="text-lg">{m.live_callslist()}</CardTitle>
@@ -509,7 +453,6 @@
 			</CardContent>
 		</Card>
 
-		<!-- Transcription View -->
 		<Card class="lg:col-span-2">
 			<CardHeader>
 				<div class="flex items-center justify-between">
@@ -544,7 +487,6 @@
 						</div>
 					{/if}
 				</div>
-				<!-- Legend -->
 				{#if selectedCall && selectedCall.messages.length > 0}
 					<div class="text-muted-foreground mt-3 flex items-center gap-3 text-xs">
 						<div class="flex items-center gap-1.5">
@@ -591,10 +533,8 @@
 						</div>
 					</MessageList>
 
-					<!-- Whisper input panel -->
 					{#if selectedCall.status === CallStatus.PROCESSING}
 						<div class="border-border mt-4 space-y-2 border-t pt-3">
-							<!-- Preset pills -->
 							<div class="scrollbar-thin flex gap-1.5 overflow-x-auto pb-1">
 								{#each WHISPER_PRESETS as preset (preset.key)}
 									<button
@@ -606,7 +546,6 @@
 									</button>
 								{/each}
 							</div>
-							<!-- Text input + send -->
 							<div class="flex gap-2">
 								<Input
 									bind:value={whisperText}
@@ -639,10 +578,9 @@
 					{/if}
 				{/if}
 
-				<!-- Call ended summary — mirrors Call Detail stats grid -->
 				{#if selectedCall && selectedCall.status !== CallStatus.PROCESSING}
 					{@const conversationMessageCount = selectedCall.messages?.filter(isConversationMessage).length || 0}
-					<div class="mt-4 grid grid-cols-3 gap-4">
+					<div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
 						<div class="bg-muted/30 rounded-xl p-3 text-center">
 							<div class="text-foreground text-2xl font-bold">
 								{formatDuration(selectedCall.duration)}

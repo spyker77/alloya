@@ -28,6 +28,9 @@ ATTR_CALLER = "sip.phoneNumber"
 ATTR_CALLED = "sip.trunkPhoneNumber"
 ATTR_CALL_ID = "sip.callID"
 
+TRACK_CALLER = "caller"
+TRACK_OPERATOR = "operator"
+
 
 def _is_sip_participant(p: rtc.RemoteParticipant) -> bool:
     return p.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
@@ -45,7 +48,7 @@ def mark_echo_event(name: str) -> dict:
     return {"event": "mark", "name": name}
 
 
-def encode_media_for_ws(pcm_8k: bytes, track: str = "caller") -> dict:
+def encode_media_for_ws(pcm_8k: bytes, track: str) -> dict:
     return {"media": {"payload": base64.b64encode(lin2ulaw(pcm_8k)).decode(), "track": track}}
 
 
@@ -229,14 +232,14 @@ async def run_bridge(
         async def room_to_ws() -> None:
             async for ev in stream:
                 frame = await asyncio.to_thread(suppressor.process, bytes(ev.frame.data))
-                await ws.send(orjson.dumps(encode_media_for_ws(frame)).decode())
+                await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
 
         async def operator_to_ws() -> None:
             track = await operator_track
             op_stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
             async with contextlib.aclosing(op_stream):
                 async for ev in op_stream:
-                    await ws.send(orjson.dumps(encode_media_for_ws(bytes(ev.frame.data), "operator")).decode())
+                    await ws.send(orjson.dumps(encode_media_for_ws(bytes(ev.frame.data), TRACK_OPERATOR)).decode())
 
         async def ws_to_room() -> None:
             async for raw in ws:

@@ -17,8 +17,6 @@ export interface AssistantRole {
 	icon: IconComponent;
 	i18nKey: string;
 	colorClass: string;
-	ringClass: string;
-	hex: string;
 	relatedRoles: string[];
 	recommendedProviders: string[];
 }
@@ -30,8 +28,6 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 		icon: Settings,
 		i18nKey: 'custom',
 		colorClass: 'bg-slate-500',
-		ringClass: 'ring-slate-500',
-		hex: '64748b',
 		relatedRoles: ['support', 'appointment', 'qualification', 'sales'],
 		recommendedProviders: []
 	},
@@ -41,8 +37,6 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 		icon: CalendarCheck,
 		i18nKey: 'appointment',
 		colorClass: 'bg-violet-500',
-		ringClass: 'ring-violet-500',
-		hex: '8b5cf6',
 		relatedRoles: ['qualification', 'reminder', 'support', 'sales'],
 		recommendedProviders: ['yclients', 'bnovo', 'iiko', 'bitrix24', 'amocrm']
 	},
@@ -52,8 +46,6 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 		icon: CircleCheckBig,
 		i18nKey: 'confirmation',
 		colorClass: 'bg-lime-500',
-		ringClass: 'ring-lime-500',
-		hex: '84cc16',
 		relatedRoles: ['support', 'qualification', 'reminder', 'reactivation'],
 		recommendedProviders: ['yclients', 'bnovo', 'iiko']
 	},
@@ -63,8 +55,6 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 		icon: Target,
 		i18nKey: 'qualification',
 		colorClass: 'bg-blue-500',
-		ringClass: 'ring-blue-500',
-		hex: '3b82f6',
 		relatedRoles: ['support', 'appointment', 'reminder', 'confirmation'],
 		recommendedProviders: ['bitrix24', 'amocrm', 'retailcrm']
 	},
@@ -74,8 +64,6 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 		icon: RefreshCcw,
 		i18nKey: 'reactivation',
 		colorClass: 'bg-emerald-500',
-		ringClass: 'ring-emerald-500',
-		hex: '10b981',
 		relatedRoles: ['satisfaction', 'reminder', 'sales', 'appointment'],
 		recommendedProviders: ['retailcrm', 'bitrix24', 'amocrm']
 	},
@@ -85,8 +73,6 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 		icon: Bell,
 		i18nKey: 'reminder',
 		colorClass: 'bg-amber-500',
-		ringClass: 'ring-amber-500',
-		hex: 'f59e0b',
 		relatedRoles: ['support', 'qualification', 'appointment', 'sales'],
 		recommendedProviders: ['yclients', 'bnovo', 'bitrix24', 'amocrm']
 	},
@@ -96,8 +82,6 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 		icon: TrendingUp,
 		i18nKey: 'sales',
 		colorClass: 'bg-rose-500',
-		ringClass: 'ring-rose-500',
-		hex: 'f43f5e',
 		relatedRoles: ['support', 'appointment', 'reminder', 'satisfaction'],
 		recommendedProviders: ['bitrix24', 'amocrm', 'retailcrm']
 	},
@@ -107,8 +91,6 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 		icon: ThumbsUp,
 		i18nKey: 'satisfaction',
 		colorClass: 'bg-sky-500',
-		ringClass: 'ring-sky-500',
-		hex: '0ea5e9',
 		relatedRoles: ['support', 'reactivation', 'sales', 'reminder'],
 		recommendedProviders: ['bitrix24', 'amocrm', 'retailcrm']
 	},
@@ -118,8 +100,6 @@ export const ASSISTANT_ROLES: AssistantRole[] = [
 		icon: Headphones,
 		i18nKey: 'support',
 		colorClass: 'bg-cyan-500',
-		ringClass: 'ring-cyan-500',
-		hex: '06b6d4',
 		relatedRoles: ['qualification', 'reminder', 'appointment', 'sales'],
 		recommendedProviders: []
 	}

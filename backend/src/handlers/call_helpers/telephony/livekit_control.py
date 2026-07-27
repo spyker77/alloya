@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from livekit import api
+from livekit.api.twirp_client import TwirpError
 
 from src.config import CONFIG
 from src.infrastructure.livekit import livekit_api
@@ -12,6 +13,7 @@ from src.security.destination_filter import looks_like_bad_destination
 logger = logging.getLogger(__name__)
 
 MAX_OUTBOUND_CALL = timedelta(hours=1)
+ROOM_ALREADY_GONE = "not_found"  # LiveKit Twirp code when the room no longer exists
 
 
 class LiveKitControlClient:
@@ -30,10 +32,15 @@ class LiveKitControlClient:
         try:
             async with self._client() as lk:
                 await lk.room.delete_room(api.DeleteRoomRequest(room=call_sid))
-            return True
+        except TwirpError as e:
+            if e.code != ROOM_ALREADY_GONE:
+                logger.exception(f"Error terminating LiveKit call {call_sid}")
+                return False
+            logger.info(f"LiveKit call {call_sid} was already gone — treating as terminated")
         except Exception:
             logger.exception(f"Error terminating LiveKit call {call_sid}")
             return False
+        return True
 
     async def _resolve_outbound_trunk_id(self) -> str | None:
         name = CONFIG.LIVEKIT_SIP_OUTBOUND_TRUNK_NAME

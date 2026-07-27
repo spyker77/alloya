@@ -1,4 +1,3 @@
-from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -16,7 +15,6 @@ from src.enums.telephony import (
 )
 from src.models.call import Call
 from src.services.call import CallService
-from src.utils.time_utils import utcnow
 
 
 async def test_get_call_by_id(test_call, db_session):
@@ -464,120 +462,46 @@ async def test_get_outbound_call_for_bridge_non_uuid_returns_none(db_session):
     assert await CallService(db_session).get_outbound_call_for_bridge("lk-room-not-a-uuid") is None
 
 
-def _retry_parent_call(
-    workspace_id,
-    assistant_id,
-    auto_retry=True,
-    max_attempts=3,
-    delay=60,
-    retry_count=0,
-    parent_call_id=None,
-):
+def _outbound_call(workspace_id, assistant_id):
     return CallService.build_outbound_call(
         called_number="+79991234567",
         outgoing_number="+74951234567",
         assistant_id=assistant_id,
         team_id=None,
-        assistant_config={
-            "auto_retry_enabled": auto_retry,
-            "auto_retry_max_attempts": max_attempts,
-            "auto_retry_delay_minutes": delay,
-        },
+        assistant_config={},
         workspace_id=workspace_id,
         currency=CurrencyEnum.RUB,
-        retry_count=retry_count,
-        parent_call_id=parent_call_id,
     )
-
-
-async def test_maybe_schedule_retry_creates_scheduled_retry(db_session, test_user, test_assistant):
-    call = _retry_parent_call(test_user.workspace_id, test_assistant.id)
-    db_session.add(call)
-    await db_session.commit()
-    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
-        retry = await CallService.maybe_schedule_retry(db_session, call)
-    assert retry is not None
-    assert retry.retry_count == 1
-    assert retry.parent_call_id == call.id
-    assert retry.status == CallStatusEnum.SCHEDULED
-    assert retry.called_number == call.called_number
-    assert retry.scheduled_at > utcnow() + timedelta(minutes=59)
-
-
-async def test_maybe_schedule_retry_skips_when_disabled(db_session, test_user, test_assistant):
-    call = _retry_parent_call(test_user.workspace_id, test_assistant.id, auto_retry=False)
-    db_session.add(call)
-    await db_session.commit()
-    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
-        assert await CallService.maybe_schedule_retry(db_session, call) is None
-
-
-async def test_maybe_schedule_retry_respects_max_attempts(db_session, test_user, test_assistant):
-    call = _retry_parent_call(test_user.workspace_id, test_assistant.id, max_attempts=3, retry_count=3)
-    db_session.add(call)
-    await db_session.commit()
-    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
-        assert await CallService.maybe_schedule_retry(db_session, call) is None
-
-
-async def test_maybe_schedule_retry_blocked_by_billing(db_session, test_user, test_assistant):
-    call = _retry_parent_call(test_user.workspace_id, test_assistant.id)
-    db_session.add(call)
-    await db_session.commit()
-    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(False, "Bundle exhausted"))):
-        assert await CallService.maybe_schedule_retry(db_session, call) is None
-
-
-async def test_maybe_schedule_retry_chain_roots_at_original(db_session, test_user, test_assistant):
-    original = _retry_parent_call(test_user.workspace_id, test_assistant.id)
-    db_session.add(original)
-    await db_session.commit()
-    intermediate = _retry_parent_call(
-        test_user.workspace_id, test_assistant.id, retry_count=1, parent_call_id=original.id
-    )
-    db_session.add(intermediate)
-    await db_session.commit()
-    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
-        retry = await CallService.maybe_schedule_retry(db_session, intermediate)
-    assert retry is not None
-    assert retry.retry_count == 2
-    assert retry.parent_call_id == original.id  # roots at the original dial, not the intermediate retry
 
 
 async def _processing_outbound(db, workspace_id, assistant_id, **kw):
-    call = _retry_parent_call(workspace_id, assistant_id, **kw)
+    call = _outbound_call(workspace_id, assistant_id, **kw)
     call.status = CallStatusEnum.PROCESSING
     db.add(call)
     await db.commit()
     return call
 
 
-async def test_finalize_unanswered_sets_disposition_and_retries(db_session, test_user, test_assistant):
+async def test_finalize_unanswered_records_no_connection_disposition(db_session, test_user, test_assistant):
     call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
-    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
-        won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
+    won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
     assert won is True
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.COMPLETED
     assert call.end_call_reason == EndCallReasonEnum.NO_ANSWER
     assert call.outcome == CallOutcomeEnum.NO_CONNECTION
     assert call.duration == 0
-    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
-    assert len(retries) == 1 and retries[0].retry_count == 1
 
 
 async def test_finalize_unanswered_is_idempotent(db_session, test_user, test_assistant):
     call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
-    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
-        first = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
-        second = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
-    assert first is True and second is False  # atomic guard wins exactly once
-    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
-    assert len(retries) == 1  # one retry despite two finalize calls
+    first = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
+    second = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
+    assert first is True and second is False  # the PROCESSING-guarded UPDATE wins exactly once
 
 
 async def test_finalize_unanswered_skips_connected_call(db_session, test_user, test_assistant):
-    call = _retry_parent_call(test_user.workspace_id, test_assistant.id)
+    call = _outbound_call(test_user.workspace_id, test_assistant.id)
     call.status = CallStatusEnum.COMPLETED  # already connected + finalized in-band
     db_session.add(call)
     await db_session.commit()
@@ -585,25 +509,11 @@ async def test_finalize_unanswered_skips_connected_call(db_session, test_user, t
     assert won is False
     await db_session.refresh(call)
     assert call.end_call_reason is None  # untouched
-    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
-    assert len(retries) == 0
 
 
-async def test_finalize_unanswered_busy_no_retry_when_disabled(db_session, test_user, test_assistant):
-    call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id, auto_retry=False)
-    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
-        won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.BUSY)
+async def test_finalize_unanswered_records_busy_disposition(db_session, test_user, test_assistant):
+    call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
+    won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.BUSY)
     assert won is True
     await db_session.refresh(call)
     assert call.end_call_reason == EndCallReasonEnum.BUSY
-    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
-    assert len(retries) == 0  # disposition set, but auto-retry disabled
-
-
-async def test_finalize_unanswered_error_reason_not_retried(db_session, test_user, test_assistant):
-    call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
-    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(True, ""))):
-        won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.ERROR)
-    assert won is True
-    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
-    assert len(retries) == 0  # ERROR is not a retryable reason

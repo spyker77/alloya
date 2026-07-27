@@ -90,7 +90,7 @@ async def handle_bridge_attach(request: Request, call_service: CallSvc) -> Respo
 
 @router.post("/call/disposition")
 async def handle_outbound_disposition(request: Request, call_service: CallSvc) -> Response:
-    """Служебный вебхук результата исходящего звонка: фиксирует «не ответил/занято» и запускает автоперезвон при включённой настройке."""
+    """Служебный вебхук результата исходящего звонка: фиксирует итог «не ответил/занято» по недозвону."""
     adapter = LiveKitWebhookAdapter()
     if not await adapter.verify_signature(request):
         logger.warning("Outbound-disposition webhook signature mismatch")

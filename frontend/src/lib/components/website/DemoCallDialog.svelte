@@ -33,7 +33,7 @@
 	import { PhoneCall, CircleAlert, MessageSquare, X } from 'lucide-svelte';
 	import { slide } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
-	import { buildMoodSyncData } from '$lib/utils';
+	import { buildMoodSyncData, groupPositions } from '$lib/utils';
 
 	interface Props {
 		callState: DemoCallState;
@@ -43,12 +43,13 @@
 
 	let { callState, open = $bindable(false), onOpenChange }: Props = $props();
 
-	// Mood–transcript sync (enabled only after call ends).
 	let messageListRef: ReturnType<typeof MessageList> | null = $state(null);
 	let activeMessageIndex = $state(-1);
 	const isSyncEnabled = $derived(
 		callState.step === 'ended' && callState.moodPoints.length > 0 && callState.messages.length > 1
 	);
+
+	const messagePositions = $derived(groupPositions(callState.messages, (msg) => msg.speaker));
 
 	const callerToMsgIndex = $derived.by((): number[] => {
 		const indices: number[] = [];
@@ -58,7 +59,6 @@
 		return indices;
 	});
 
-	// Map mood points to timeline fractions based on caller_turn_index.
 	const moodSyncData = $derived.by((): { points: MoodPoint[]; fractions: number[] } | undefined => {
 		if (!isSyncEnabled || callState.messages.length < 2) return undefined;
 		const maxIdx = callState.messages.length - 1;
@@ -100,7 +100,6 @@
 	{onOpenChange}
 >
 	{#if callState.step === 'ringing'}
-		<!-- Ringing state: animated phone icon -->
 		<div class="relative flex flex-col items-center gap-4 py-6 text-center">
 			<button
 				onclick={handleReset}
@@ -130,9 +129,7 @@
 			</button>
 		</div>
 	{:else if callState.step === 'connected' || callState.step === 'ended'}
-		<!-- Connected / Ended state: transcript + analysis -->
 		<div class="-mx-6 -mt-6 -mb-6 flex max-h-[calc(90dvh-2px)] flex-col overflow-hidden">
-			<!-- Status bar (pinned) -->
 			<div class="flex shrink-0 items-center justify-between px-5 py-3">
 				<div class="flex items-center gap-2">
 					{#if callState.step === 'connected'}
@@ -148,7 +145,6 @@
 						<span class="text-muted-foreground text-sm font-medium">{m.website_testcall_callended()}</span>
 					{/if}
 				</div>
-				<!-- Speaker color legend + close -->
 				<div class="flex items-center gap-3">
 					<div class="text-muted-foreground flex items-center gap-3 text-xs">
 						<div class="flex items-center gap-1.5">
@@ -170,7 +166,6 @@
 				</div>
 			</div>
 
-			<!-- Transcript -->
 			<MessageList bind:this={messageListRef} messages={callState.messages} class="min-h-40">
 				{#if callState.messages.length === 0}
 					<div class="text-muted-foreground flex h-full flex-col items-center justify-center py-12 text-center">
@@ -180,20 +175,17 @@
 				{:else}
 					<div class="space-y-2 px-4 py-3 text-left">
 						{#each callState.messages as message, index (index)}
-							{@const prevMsg = callState.messages[index - 1]}
-							{@const nextMsg = callState.messages[index + 1]}
-							{@const isFirstInGroup = !prevMsg || prevMsg.speaker !== message.speaker}
-							{@const isLastInGroup = !nextMsg || nextMsg.speaker !== message.speaker}
+							{@const position = messagePositions[index]}
 
 							<div data-message-index={index}>
 								<ChatBubble
 									content={message.content}
 									role={message.speaker === 'caller' ? 'caller' : 'assistant'}
-									{isFirstInGroup}
-									{isLastInGroup}
+									isFirstInGroup={position.isFirstInGroup}
+									isLastInGroup={position.isLastInGroup}
 									active={isSyncEnabled && activeMessageIndex === index}
 									onclick={isSyncEnabled ? () => handleMessageClick(index) : undefined}
-									class={isFirstInGroup && index !== 0 ? 'mt-3' : ''}
+									class={position.isFirstInGroup && index !== 0 ? 'mt-3' : ''}
 								/>
 							</div>
 						{/each}
@@ -201,14 +193,12 @@
 				{/if}
 			</MessageList>
 
-			<!-- Summary (after call ends) -->
 			{#if callState.step === 'ended' && callState.summary}
 				<div transition:slide={{ duration: 250, easing: cubicOut }} class="shrink-0">
 					<SummarySection summary={callState.summary} class="border-t border-border px-5 pt-4 pb-3" />
 				</div>
 			{/if}
 
-			<!-- Mood curve -->
 			{#if callState.moodPoints.length > 0}
 				<div transition:slide={{ duration: 250, easing: cubicOut }} class="shrink-0">
 					<MoodSection
@@ -224,7 +214,6 @@
 			{/if}
 		</div>
 	{:else if callState.step === 'error'}
-		<!-- Error state -->
 		<div class="relative flex flex-col items-center gap-4 py-6 text-center">
 			<button
 				onclick={handleReset}

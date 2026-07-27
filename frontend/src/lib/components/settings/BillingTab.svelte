@@ -121,7 +121,6 @@
 	bind:open={showChangePlanDialog}
 	currentPlanId={plan?.id ?? null}
 	currentBillingInterval={subscription?.billing_interval ?? null}
-	currentMonthlyPrice={plan?.monthly_price ?? null}
 	isTrial={subscription?.status === SubscriptionStatus.TRIALING}
 	onChanged={billing.refresh}
 />

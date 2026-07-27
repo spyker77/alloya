@@ -94,3 +94,9 @@ class CostCategoryEnum(StrEnum):
     SELF_LEARNING_DEDUP = "self_learning_dedup"
     REFUND_CLAWBACK = "refund_clawback"
     CUSTOMER_CALL_CHARGE = "customer_call_charge"
+
+
+class PlanChangeDirectionEnum(StrEnum):
+    UPGRADE = "upgrade"
+    DOWNGRADE = "downgrade"
+    NO_CHANGE = "no_change"

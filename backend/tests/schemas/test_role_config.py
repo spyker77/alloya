@@ -53,25 +53,6 @@ def test_role_first_message_matches_mode(role):
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
-def test_role_auto_retry_matches_call_direction(role):
-    # Inbound-only roles cannot retry (no original outbound call to retry).
-    # Outbound roles should have retry enabled by default.
-    cfg = ROLE_CONFIGS[role]
-    if role in INBOUND_ONLY_ROLES:
-        assert cfg.default_auto_retry_enabled is False
-    else:
-        assert cfg.default_auto_retry_enabled is True
-
-
-@pytest.mark.parametrize("role", list(AgentRoleEnum))
-def test_role_retry_params_within_schema_bounds(role):
-    # These bounds mirror AssistantCreate validators (1-10 attempts, 1-1440 minutes).
-    cfg = ROLE_CONFIGS[role]
-    assert 1 <= cfg.default_max_retry_attempts <= 10
-    assert 1 <= cfg.default_retry_delay_minutes <= 1440
-
-
-@pytest.mark.parametrize("role", list(AgentRoleEnum))
 def test_role_tools_are_valid_enum_values(role):
     cfg = ROLE_CONFIGS[role]
     for tool in cfg.default_enabled_builtin_tools:

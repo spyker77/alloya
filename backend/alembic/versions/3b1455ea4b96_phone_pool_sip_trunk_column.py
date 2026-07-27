@@ -28,7 +28,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    pooled_count = op.get_bind().execute(sa.text("SELECT COUNT(*) FROM phone_numbers WHERE status = 'pooled'")).scalar()
+    pooled_count = op.get_bind().execute(sa.text("SELECT COUNT(*) FROM phone_numbers WHERE status = 'POOLED'")).scalar()
     if pooled_count:
         raise RuntimeError(
             f"{pooled_count} pooled phone number(s) still exist — these are real DIDs owned at the carrier. "

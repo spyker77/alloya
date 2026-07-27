@@ -2,7 +2,8 @@ from datetime import datetime
 from typing import Annotated, Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic import ValidationError as PydanticValidationError
 
 from src.enums.assistant import (
     VOICE_AMPLUA_COMPATIBILITY,
@@ -14,10 +15,23 @@ from src.enums.assistant import (
     YandexVoiceEnum,
 )
 from src.schemas.knowledge import KnowledgeDocumentResponse
+from src.schemas.tool import CustomToolDefinition
 from src.security.phone import E164_PATTERN
 
 
-def _validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str) -> None:
+def validate_custom_tools(tools: list[dict]) -> list[dict]:
+    for index, tool in enumerate(tools):
+        try:
+            CustomToolDefinition.model_validate(tool)
+        except PydanticValidationError as e:
+            name = (tool.get("function") or {}).get("name") or tool.get("name") or f"#{index + 1}"
+            first = e.errors()[0]
+            field = ".".join(str(part) for part in first["loc"]) or "—"
+            raise ValueError(f"Инструмент «{name}», поле «{field}»: {first['msg']}") from e
+    return tools
+
+
+def validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str) -> None:
     try:
         voice_enum = YandexVoiceEnum(voice)
     except ValueError:
@@ -79,22 +93,6 @@ class AssistantCreate(BaseModel):
         None,
         description="IDs of knowledge documents this assistant can access",
     )
-    auto_retry_enabled: bool = Field(
-        default=False,
-        description="Automatically retry calls that end with no_answer/busy",
-    )
-    auto_retry_max_attempts: int = Field(
-        default=3,
-        ge=1,
-        le=10,
-        description="Maximum retry attempts for auto-retry",
-    )
-    auto_retry_delay_minutes: int = Field(
-        default=60,
-        ge=1,
-        le=1440,
-        description="Delay in minutes between retry attempts",
-    )
     self_improve_enabled: bool = Field(
         default=False,
         description="Enable automatic self-improvement from post-call reflection (disabled by default)",
@@ -114,6 +112,11 @@ class AssistantCreate(BaseModel):
             "None = every ACTIVE workspace MCP server is fair game; [] denies all."
         ),
     )
+
+    @field_validator("tools")
+    @classmethod
+    def reject_malformed_tools(cls, v: list[dict]) -> list[dict]:
+        return validate_custom_tools(v)
 
     @model_validator(mode="after")
     def require_consent_message_when_recording(self) -> Self:
@@ -144,7 +147,7 @@ class AssistantCreate(BaseModel):
 
     @model_validator(mode="after")
     def require_voice_amplua_compatible(self) -> Self:
-        _validate_voice_amplua(self.voice, self.amplua)
+        validate_voice_amplua(self.voice, self.amplua)
         return self
 
 
@@ -164,12 +167,14 @@ class AssistantUpdate(BaseModel):
     transcript_email_recipients: list[str] = None
     forward_phone_number: str | None = Field(None, min_length=8, max_length=16, pattern=E164_PATTERN)
     knowledge_document_ids: list[UUID] | None = None
-    auto_retry_enabled: bool = None
-    auto_retry_max_attempts: int = Field(None, ge=1, le=10)
-    auto_retry_delay_minutes: int = Field(None, ge=1, le=1440)
     self_improve_enabled: bool = None
     enabled_integration_connection_ids: list[UUID] | None = None
     enabled_mcp_connection_ids: list[UUID] | None = None
+
+    @field_validator("tools")
+    @classmethod
+    def reject_malformed_tools(cls, v: list[dict] | None) -> list[dict] | None:
+        return validate_custom_tools(v) if v is not None else v
 
     @model_validator(mode="after")
     def require_consent_message_when_recording(self) -> Self:
@@ -203,7 +208,7 @@ class AssistantUpdate(BaseModel):
     @model_validator(mode="after")
     def require_voice_amplua_compatible(self) -> Self:
         if self.voice is not None and self.amplua is not None:
-            _validate_voice_amplua(self.voice, self.amplua)
+            validate_voice_amplua(self.voice, self.amplua)
         return self
 
 
@@ -231,9 +236,6 @@ class AssistantResponse(BaseModel):
     knowledge_documents: list[KnowledgeDocumentResponse]
     self_improve_enabled: bool
     enhanced_system_prompt: str | None
-    auto_retry_enabled: bool
-    auto_retry_max_attempts: int
-    auto_retry_delay_minutes: int
     enabled_integration_connection_ids: list[UUID] | None
     enabled_mcp_connection_ids: list[UUID] | None
     created_at: datetime

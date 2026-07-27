@@ -31,7 +31,7 @@
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { formatDate, getErrorMessage } from '$lib/utils';
+	import { copyText, formatDate, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { Users, UserPlus, Plus, Check, Copy } from 'lucide-svelte';
@@ -107,8 +107,6 @@
 		{ onError: () => m.errors_loadingdata() }
 	);
 
-	// Lazy-load each section's data the first time it's selected. The `!error` guard stops the
-	// effect from auto-retrying a failed load forever — recovery goes through the LoadError button.
 	$effect(() => {
 		if (activeTeamSection === 'members' && membersLoad.data === null && !membersLoad.isLoading && !membersLoad.error) {
 			void membersLoad.run();
@@ -222,10 +220,10 @@
 		}
 	}
 
-	function copyInviteLink(code: string) {
+	async function copyInviteLink(code: string) {
 		const link = `${window.location.origin}/join?invite=${code}`;
-		navigator.clipboard.writeText(link);
-		toast.success(m.toasts_copied());
+		if (await copyText(link)) toast.success(m.toasts_copied());
+		else toast.error(m.errors_generic());
 	}
 
 	function getRoleBadgeVariant(role: string): 'default' | 'secondary' | 'outline' | 'destructive' {
@@ -494,8 +492,7 @@
 						<Button
 							class="flex-1"
 							onclick={() => {
-								navigator.clipboard.writeText(`${window.location.origin}/join?invite=${lastCreatedInviteCode}`);
-								toast.success(m.toasts_copied());
+								if (lastCreatedInviteCode) copyInviteLink(lastCreatedInviteCode);
 							}}
 						>
 							<Copy class="mr-2 h-4 w-4" />

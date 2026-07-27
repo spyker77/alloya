@@ -19,17 +19,17 @@ depends_on: str | Sequence[str] | None = None
 # Explicit 'russian' regconfig keeps to_tsvector immutable (GENERATED columns require it). replace()
 # folds the optional letter ё→е before stemming so «приём»/«прием» share a lexeme; the query side
 # folds the same way (see CallService._fold_yo). calls = topic/outcome text; messages = transcript turns.
-_CALLS_EXPR = (
+CALLS_EXPR = (
     "to_tsvector('russian', "
     "replace(replace(coalesce(summary, '') || ' ' || coalesce(outcome_summary, ''), 'ё', 'е'), 'Ё', 'Е'))"
 )
-_MESSAGES_EXPR = "to_tsvector('russian', replace(replace(content, 'ё', 'е'), 'Ё', 'Е'))"
+MESSAGES_EXPR = "to_tsvector('russian', replace(replace(content, 'ё', 'е'), 'Ё', 'Е'))"
 
 
 def upgrade() -> None:
-    op.execute(f"ALTER TABLE calls ADD COLUMN search_vector tsvector GENERATED ALWAYS AS ({_CALLS_EXPR}) STORED")
+    op.execute(f"ALTER TABLE calls ADD COLUMN search_vector tsvector GENERATED ALWAYS AS ({CALLS_EXPR}) STORED")
     op.execute("CREATE INDEX ix_calls_search_vector ON calls USING gin (search_vector)")
-    op.execute(f"ALTER TABLE messages ADD COLUMN search_vector tsvector GENERATED ALWAYS AS ({_MESSAGES_EXPR}) STORED")
+    op.execute(f"ALTER TABLE messages ADD COLUMN search_vector tsvector GENERATED ALWAYS AS ({MESSAGES_EXPR}) STORED")
     op.execute("CREATE INDEX ix_messages_search_vector ON messages USING gin (search_vector)")
 
     # Trigram indexes make the substring phone + assistant-name branches index-driven instead of a

@@ -7,6 +7,7 @@
 	import { callDirectionLabel, callSentimentLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
+	import { activateOnKey } from '$lib/utils';
 	import { page } from '$app/state';
 	import { cancelCall, hangupCall, listCalls, queueDialRequest } from '$lib/api/generated';
 	import type {
@@ -782,7 +783,7 @@
 											onclick={() => goto(callDetailHref(call))}
 											role="button"
 											tabindex={0}
-											onkeydown={(e) => e.key === 'Enter' && goto(callDetailHref(call))}
+											onkeydown={activateOnKey(() => goto(callDetailHref(call)))}
 										>
 											<TableCell>
 												<div class="flex items-center gap-2">

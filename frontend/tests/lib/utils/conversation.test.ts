@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveEndState, transcriptAction } from '$lib/utils/conversation';
+import { buildTranscriptRows, groupPositions, resolveEndState, transcriptAction } from '$lib/utils/conversation';
 
 describe('transcriptAction', () => {
 	it('appends the first message (no previous line)', () => {
@@ -58,5 +58,87 @@ describe('resolveEndState', () => {
 		for (const s of states) {
 			expect([s?.kind === 'ended', s?.kind === 'disconnected'].filter(Boolean).length).toBeLessThanOrEqual(1);
 		}
+	});
+});
+
+describe('groupPositions', () => {
+	const speakers = (list: string[]) => groupPositions(list, (s) => (s === '-' ? null : s));
+	const flags = (list: string[]) =>
+		speakers(list).map((p) => `${p.isFirstInGroup ? 'F' : '.'}${p.isLastInGroup ? 'L' : '.'}`);
+
+	it('marks a lone message as both first and last', () => {
+		expect(flags(['a'])).toEqual(['FL']);
+	});
+
+	it('tails only the closing message of a run', () => {
+		expect(flags(['a', 'a', 'a'])).toEqual(['F.', '..', '.L']);
+	});
+
+	it('alternating speakers are each their own run', () => {
+		expect(flags(['a', 'b', 'a'])).toEqual(['FL', 'FL', 'FL']);
+	});
+
+	it('a skipped row (null speaker) does NOT break the run', () => {
+		// An operator whisper between two assistant turns: still one run, one tail at the end.
+		expect(flags(['a', '-', 'a'])).toEqual(['F.', '..', '.L']);
+	});
+
+	it('a row reporting its own speaker DOES break the run', () => {
+		// A handoff divider: the assistant changed, so the run closes before it and reopens after.
+		expect(flags(['a', 'x', 'a'])).toEqual(['FL', 'FL', 'FL']);
+	});
+
+	it('a leading or trailing skipped row leaves the real edges intact', () => {
+		expect(flags(['-', 'a', 'a', '-'])).toEqual(['..', 'F.', '.L', '..']);
+	});
+
+	it('returns an empty list for no rows', () => {
+		expect(groupPositions([], () => null)).toEqual([]);
+	});
+});
+
+describe('buildTranscriptRows', () => {
+	const msg = (speaker: string, content: string, sequence: number) => ({
+		speaker,
+		content,
+		sequence,
+		created_at: '2026-07-27T10:00:00Z'
+	});
+
+	it('splits whispers out as their own row kind', () => {
+		const rows = buildTranscriptRows([
+			msg('assistant', 'Здравствуйте', 0),
+			msg('system', '[WHISPER] короче', 1),
+			msg('assistant', 'Записать вас?', 2)
+		]);
+		expect(rows.map((r) => r.kind)).toEqual(['message', 'whisper', 'message']);
+		expect(rows[1]).toMatchObject({ kind: 'whisper', whisperText: 'короче' });
+	});
+
+	it('a whisper does not split a run — one tail, on the closing turn', () => {
+		const rows = buildTranscriptRows([
+			msg('assistant', 'Здравствуйте', 0),
+			msg('system', '[WHISPER] короче', 1),
+			msg('assistant', 'Записать вас?', 2)
+		]);
+		const turns = rows.filter((r) => r.kind === 'message');
+		expect(turns.map((r) => [r.isFirstInGroup, r.isLastInGroup])).toEqual([
+			[true, false],
+			[false, true]
+		]);
+	});
+
+	it('convIndex counts turns only, so it indexes the whisper-free offset arrays', () => {
+		const rows = buildTranscriptRows([
+			msg('caller', 'Алло', 0),
+			msg('system', '[WHISPER] мягче', 1),
+			msg('assistant', 'Слушаю', 2),
+			msg('caller', 'Записаться', 3)
+		]);
+		expect(rows.filter((r) => r.kind === 'message').map((r) => r.convIndex)).toEqual([0, 1, 2]);
+	});
+
+	it('returns no rows for an empty transcript', () => {
+		expect(buildTranscriptRows([])).toEqual([]);
 	});
 });

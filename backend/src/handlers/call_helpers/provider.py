@@ -16,7 +16,6 @@ logger = logging.getLogger(__name__)
 # server-side hiccup, not a protocol failure; dropping the turn and continuing beats hard-killing the session.
 EMPTY_TEXT_MARKER = "Empty text"  # an empty model turn produced nothing → re-prompt for a real answer
 RECOVERABLE_ERROR_MARKERS = ("WAITING_FOR_TOOL_RESULT", EMPTY_TEXT_MARKER)
-GREETING_INSTRUCTION_PREFIX = "Скажи дословно следующее и больше ничего:\n\n"
 
 
 def _error_text(error: Any) -> str:
@@ -89,5 +88,5 @@ async def send_tool_response(
         logger.exception(f"Call {call_id} - Error sending tool response for {tool_name}")
 
 
-def greeting_response_create(message: str) -> dict:
-    return {"type": "response.create", "response": {"instructions": f"{GREETING_INSTRUCTION_PREFIX}{message}"}}
+def trigger_response() -> dict:
+    return {"type": "response.create"}

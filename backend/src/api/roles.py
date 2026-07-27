@@ -24,9 +24,6 @@ def _config_to_response(config: RoleConfig) -> RoleDefinitionResponse:
         default_voice=config.default_voice,
         default_amplua=config.default_amplua,
         default_enabled_builtin_tools=list(config.default_enabled_builtin_tools),
-        default_auto_retry_enabled=config.default_auto_retry_enabled,
-        default_max_retry_attempts=config.default_max_retry_attempts,
-        default_retry_delay_minutes=config.default_retry_delay_minutes,
     )
 
 

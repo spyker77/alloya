@@ -9,7 +9,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Smartphone } from 'lucide-svelte';
-	import { formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { copyText, formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
 	import { REGION } from '$lib/region';
 	import PlanPickerList from './PlanPickerList.svelte';
 	import QRCode from 'qrcode';
@@ -37,8 +37,6 @@
 		qrDataUrl = null;
 	}
 
-	// onOpenChange only fires for the Dialog's own close paths (X / Esc / overlay),
-	// not for programmatic `open = false` — so the cancel/close buttons reset here.
 	function close() {
 		resetState();
 		open = false;
@@ -53,7 +51,6 @@
 				throwOnError: true
 			});
 			qrPaymentResult = result;
-			// Render QR client-side from the deeplink the wire provider returned
 			qrDataUrl = await QRCode.toDataURL(result.deeplink, {
 				margin: 1,
 				width: 320,
@@ -69,12 +66,8 @@
 
 	async function copyDeeplink() {
 		if (!qrPaymentResult) return;
-		try {
-			await navigator.clipboard.writeText(qrPaymentResult.deeplink);
-			toast.success(m.settings_sbp_link_copied());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-		}
+		if (await copyText(qrPaymentResult.deeplink)) toast.success(m.settings_sbp_link_copied());
+		else toast.error(m.errors_generic());
 	}
 </script>
 

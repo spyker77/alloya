@@ -58,9 +58,6 @@ export const assistants_form_amplua_good = (): string => 'Радостное';
 export const assistants_form_amplua_neutral = (): string => 'Нейтральное';
 export const assistants_form_amplua_strict = (): string => 'Строгое';
 export const assistants_form_amplua_whisper = (): string => 'Шёпот';
-export const assistants_form_autoretry = (): string => 'Автоперезвон';
-export const assistants_form_autoretrydesc = (): string =>
-	'Автоматически перезванивать, если абонент не ответил или занят.';
 export const assistants_form_basicinfo = (): string => 'Об ассистенте';
 export const assistants_form_basicinfodesc = (): string => 'Личность и характер ассистента.';
 export const assistants_form_consentmessagerequired = (): string =>
@@ -70,7 +67,6 @@ export const assistants_form_customtoolshelp = (): string =>
 	'Определите дополнительные навыки через HTTP-вебхук-серверы. Для каждого навыка нужны описание функции (function) и сервер с адресом вебхука.';
 export const assistants_form_description = (): string => 'Описание';
 export const assistants_form_descriptionplaceholder = (): string => 'Опишите, чем занимается этот ассистент...';
-export const assistants_form_enableautoretry = (): string => 'Включить автоперезвон';
 export const assistants_form_enablerecording = (): string => 'Включить запись разговора';
 export const assistants_form_firstmessage = (): string => 'Приветствие';
 export const assistants_form_firstmessagedesc = (): string => 'Настройте приветственное сообщение.';
@@ -103,8 +99,6 @@ export const assistants_form_recordingconsentmessage = (): string => 'Сообщ
 export const assistants_form_recordingconsentmessageplaceholder = (): string =>
 	'Этот звонок может быть записан в целях контроля качества.';
 export const assistants_form_recordingdesc = (): string => 'Настройка записи разговоров и уведомления о записи.';
-export const assistants_form_retrydelayminutes = (): string => 'Интервал (мин)';
-export const assistants_form_retrymaxattempts = (): string => 'Максимум попыток';
 export const assistants_form_selfimprove = (): string => 'Самообучение';
 export const assistants_form_selfimprovedesc = (): string =>
 	'Ассистент учится на каждом звонке и автоматически улучшает своё поведение. Отключено по умолчанию.';
@@ -268,7 +262,7 @@ export const billing_banner_spend_cap_body = (): string =>
 export const billing_banner_spend_cap_heading = (): string => 'Достигнут лимит расходов';
 export const billing_spend_cap_amount = (): string => 'Лимит в месяц';
 export const billing_spend_cap_description = (): string =>
-	'Блокировать новые звонки при достижении лимита в текущем периоде.';
+	'Останавливать новые звонки, когда расходы за период (звонки и аренда номеров) достигнут лимита.';
 export const billing_spend_cap_invalid = (): string => 'Укажите лимит целым числом больше нуля.';
 export const billing_spend_cap_save = (): string => 'Сохранить';
 export const billing_spend_cap_title = (): string => 'Лимит расходов';
@@ -844,11 +838,15 @@ export const settings_changeplan_current = (): string => 'Текущий';
 export const settings_changeplan_current_label = (): string => 'Сейчас';
 export const settings_changeplan_description = (): string =>
 	'Выберите новый тариф. При повышении разница спишется сразу, при понижении — зачислится на баланс для следующего продления.';
-export const settings_changeplan_narrative_downgrade = (): string =>
-	'Неиспользованная часть текущего тарифа зачислится на ваш баланс.';
 export const settings_changeplan_narrative_trial = (): string =>
 	'После подтверждения вы перейдёте на страницу оплаты. Тариф активируется сразу после списания.';
-export const settings_changeplan_narrative_upgrade = (): string => 'Разница будет списана с вашей карты сразу.';
+export const settings_changeplan_preview_loading = (): string => 'Считаем сумму…';
+export const settings_changeplan_preview_debit = (p: { amount: string | number }): string =>
+	`Спишется ${p.amount} с баланса рабочего пространства.`;
+export const settings_changeplan_preview_credit = (p: { amount: string | number }): string =>
+	`${p.amount} зачислится на баланс для следующего продления.`;
+export const settings_changeplan_preview_shortfall = (p: { amount: string | number }): string =>
+	`Недостаточно средств — не хватает ${p.amount}. Пополните баланс и повторите.`;
 export const settings_changeplan_new_label = (): string => 'Новый';
 export const settings_changeplan_no_redirect = (): string => 'Не удалось перейти к оплате. Попробуйте ещё раз.';
 export const settings_changeplan_select = (): string => 'Перейти';
@@ -1194,14 +1192,28 @@ export const settings_phonefwd_copy_failed = (): string => 'Не удалось 
 export const settings_phonefwd_descshort = (): string =>
 	'У вас уже есть номер у оператора — настройте переадресацию и ассистент начнёт отвечать на входящие звонки.';
 export const settings_phonefwd_instructions_carriers = (): string =>
-	'Команда работает у МТС, Билайн, Мегафон, Tele2 и Yota. У других операторов — найдите безусловную переадресацию (Call Forward Unconditional) в личном кабинете или в инструкциях оператора.';
-export const settings_phonefwd_instructions_step1 = (): string =>
-	'1. Наберите команду на телефоне с маркетинговым номером';
-export const settings_phonefwd_instructions_step1_detail = (): string =>
-	'Это включит безусловную переадресацию всех входящих звонков на номер-приёмник.';
+	'Коды работают у МТС, Билайн, МегаФон, t2 и Yota. У других операторов найдите переадресацию в личном кабинете.';
+export const settings_phonefwd_instructions_mts_caveat = (): string =>
+	'У МТС с подключённой услугой «Интернет-звонки» эти коды не срабатывают — настройте переадресацию в личном кабинете оператора.';
+export const settings_phonefwd_instructions_cancel = (p: { code: string | number }): string =>
+	`Отменить все переадресации: ${p.code}`;
+export const settings_phonefwd_instructions_step1 = (): string => '1. Выберите, какие звонки получит ассистент';
+export const settings_phonefwd_instructions_step1_detail = (p: { marketed: string | number }): string =>
+	`Наберите код нужного сценария на телефоне с номером ${p.marketed}. Остальные звонки продолжит принимать ваша команда.`;
 export const settings_phonefwd_instructions_step2 = (): string => '2. Сделайте контрольный звонок';
 export const settings_phonefwd_instructions_step2_detail = (p: { marketed: string | number }): string =>
-	`Позвоните на ${p.marketed} с другого телефона — должен ответить ваш ассистент. Если этого не произошло, проверьте, что переадресация активна (команда **#21# показывает текущее состояние).`;
+	`Позвоните на ${p.marketed} с другого телефона и воспроизведите выбранный сценарий — должен ответить ассистент.`;
+export const settings_phonefwd_mode_busy = (): string => 'Когда занято';
+export const settings_phonefwd_mode_busy_hint = (): string => 'Ассистент отвечает, пока вы говорите по другой линии.';
+export const settings_phonefwd_mode_no_answer = (): string => 'Только неотвеченные';
+export const settings_phonefwd_mode_no_answer_hint = (): string =>
+	'Сначала звонит ваш телефон. Ассистент подхватывает, только если никто не взял трубку.';
+export const settings_phonefwd_mode_unconditional = (): string => 'Все звонки';
+export const settings_phonefwd_mode_unconditional_hint = (): string => 'Ассистент отвечает на все входящие вместо вас.';
+export const settings_phonefwd_mode_unreachable = (): string => 'Когда недоступен';
+export const settings_phonefwd_mode_unreachable_hint = (): string =>
+	'Ассистент отвечает, если телефон выключен или вне зоны.';
+export const settings_phonefwd_recommended = (): string => 'Рекомендуем';
 export const settings_phonefwd_instructions_success = (p: {
 	marketed: string | number;
 	receiver: string | number;
@@ -1209,12 +1221,12 @@ export const settings_phonefwd_instructions_success = (p: {
 	`Номер-приёмник ${p.receiver} подключён. Осталось настроить переадресацию с ${p.marketed} — после этого ассистент начнёт принимать звонки.`;
 export const settings_phonefwd_instructions_title = (): string => 'Настройте переадресацию у оператора';
 export const settings_phonefwd_intro = (): string =>
-	'Мы выдадим номер-приёмник, вы один раз настроите переадресацию у своего оператора командой типа **21*<наш-номер>#. Звонки на ваш номер начнут отвечать ассистентом — переносить номер не нужно.';
+	'Мы выдадим номер-приёмник, вы один раз настроите переадресацию у своего оператора. Можно передать ассистенту только неотвеченные звонки или все сразу — переносить номер не нужно.';
 export const settings_phonefwd_marketed_hint = (): string =>
 	'Тот номер, который видят ваши клиенты — мы только переадресуем входящие на наш номер-приёмник.';
 export const settings_phonefwd_marketed_label = (): string => 'Ваш существующий номер у оператора';
 export const settings_phonefwd_postattach_hint = (): string =>
-	'После подключения покажем код для безусловной переадресации у вашего оператора. Звонки начнут поступать ассистенту сразу после её настройки.';
+	'После подключения покажем коды переадресации для вашего оператора. Звонки начнут поступать ассистенту сразу после её настройки.';
 export const settings_phonefwd_receiver_region = (): string => 'Регион номера-приёмника';
 export const settings_phonefwd_title = (): string => 'Подключить через переадресацию';
 export const settings_phonefwd_showcode = (): string => 'Код переадресации';

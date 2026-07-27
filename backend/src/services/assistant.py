@@ -18,7 +18,7 @@ from src.schemas.assistant import (
     AssistantLeaderboardEntry,
     AssistantLeaderboardResponse,
     AssistantUpdate,
-    _validate_voice_amplua,
+    validate_voice_amplua,
 )
 from src.services.knowledge import KnowledgeService
 from src.taskiq.tasks.knowledge import attach_documents_to_assistant_task
@@ -224,7 +224,7 @@ class AssistantService:
         if "voice" in update_data or "amplua" in update_data:
             effective_voice = update_data.get("voice", assistant.voice)
             effective_amplua = update_data.get("amplua", assistant.amplua)
-            _validate_voice_amplua(effective_voice, effective_amplua)
+            validate_voice_amplua(effective_voice, effective_amplua)
 
         for field_name in ("enabled_integration_connection_ids", "enabled_mcp_connection_ids"):
             if update_data.get(field_name) is not None:

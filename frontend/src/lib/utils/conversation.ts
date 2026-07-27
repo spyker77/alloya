@@ -34,6 +34,30 @@ export function transcriptAction(
 	return 'append';
 }
 
+export interface GroupPosition {
+	isFirstInGroup: boolean;
+	isLastInGroup: boolean;
+}
+
+export function groupPositions<T>(rows: T[], speakerOf: (row: T) => string | null): GroupPosition[] {
+	const positions: GroupPosition[] = rows.map(() => ({ isFirstInGroup: false, isLastInGroup: false }));
+	let previous: string | null = null;
+	for (let i = 0; i < rows.length; i++) {
+		const speaker = speakerOf(rows[i]);
+		if (speaker === null) continue;
+		positions[i].isFirstInGroup = previous !== speaker;
+		previous = speaker;
+	}
+	let next: string | null = null;
+	for (let i = rows.length - 1; i >= 0; i--) {
+		const speaker = speakerOf(rows[i]);
+		if (speaker === null) continue;
+		positions[i].isLastInGroup = next !== speaker;
+		next = speaker;
+	}
+	return positions;
+}
+
 const WHISPER_PREFIX = '[WHISPER] ';
 
 export function isWhisperMessage(message: { speaker: SpeakerType; content: string }): boolean {
@@ -42,6 +66,49 @@ export function isWhisperMessage(message: { speaker: SpeakerType; content: strin
 
 export function getWhisperText(message: { content: string }): string {
 	return message.content.startsWith(WHISPER_PREFIX) ? message.content.slice(WHISPER_PREFIX.length) : message.content;
+}
+
+export type TranscriptRow =
+	| { kind: 'whisper'; key: number; whisperText: string }
+	| {
+			kind: 'message';
+			key: number;
+			index: number;
+			content: string;
+			speaker: SpeakerType;
+			createdAt: string;
+			convIndex: number;
+			isFirstInGroup: boolean;
+			isLastInGroup: boolean;
+	  };
+
+export function buildTranscriptRows(
+	messages: Array<{ speaker: string; content: string; sequence: number; created_at: string }>
+): TranscriptRow[] {
+	const rows: TranscriptRow[] = messages.map((msg, index) =>
+		isWhisperMessage({ speaker: msg.speaker as SpeakerType, content: msg.content })
+			? { kind: 'whisper', key: msg.sequence, whisperText: getWhisperText(msg) }
+			: {
+					kind: 'message',
+					key: msg.sequence,
+					index,
+					content: msg.content,
+					speaker: msg.speaker as SpeakerType,
+					createdAt: msg.created_at,
+					convIndex: -1,
+					isFirstInGroup: false,
+					isLastInGroup: false
+				}
+	);
+	const positions = groupPositions(rows, (row) => (row.kind === 'message' ? row.speaker : null));
+	let convIndex = -1;
+	for (const [i, row] of rows.entries()) {
+		if (row.kind !== 'message') continue;
+		row.convIndex = ++convIndex;
+		row.isFirstInGroup = positions[i].isFirstInGroup;
+		row.isLastInGroup = positions[i].isLastInGroup;
+	}
+	return rows;
 }
 
 export interface MessageOffset {
@@ -66,7 +133,6 @@ export function computeAllOffsets(
 	callEndedAt: string | null,
 	recordingDuration: number
 ): MessageOffset[] {
-	// Precise wallclock duration from ISO timestamps (float seconds).
 	const wallclockDuration =
 		callEndedAt !== null
 			? (parseUTCDate(callEndedAt).getTime() - parseUTCDate(callStartedAt).getTime()) / 1000
@@ -105,13 +171,11 @@ export function buildMoodSyncData(
 		}
 	}
 
-	// Extend curve to cover start.
 	if (fracs[0] > 0.01) {
 		fracs.unshift(0);
 		pts.unshift({ score: pts[0].score, caller_turn_index: pts[0].caller_turn_index });
 	}
 
-	// Extend curve to cover end.
 	if (fracs[fracs.length - 1] < MOOD_CURVE_TAIL_THRESHOLD) {
 		fracs.push(1.0);
 		const last = pts[pts.length - 1];

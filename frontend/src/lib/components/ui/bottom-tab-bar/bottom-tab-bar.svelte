@@ -133,7 +133,7 @@
 <div
 	bind:this={navEl}
 	class={cn(
-		'fixed right-4 bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-4 z-50 sm:right-6 sm:left-6 lg:hidden',
+		'fixed right-4 bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-4 z-50 [view-transition-name:bottom-tab-bar] sm:right-6 sm:left-6 lg:hidden',
 		hidden && 'pointer-events-none opacity-0'
 	)}
 >

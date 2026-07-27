@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+	activateOnKey,
 	cn,
+	copyText,
 	formatDuration,
 	formatDurationLong,
 	formatLatency,
@@ -110,9 +112,6 @@ describe('formatLatency', () => {
 		expect(formatLatency(undefined)).toBe('—');
 	});
 
-	// formatLatency() now uses Intl.NumberFormat with `style: 'unit'`, so unit
-	// suffixes are localised ("мс" / "с" in ru-RU), the decimal separator is the
-	// locale-correct comma, and thousand separators get a NBSP (U+00A0).
 	it('formats zero milliseconds', () => {
 		expect(formatLatency(0)).toBe('0 мс');
 	});
@@ -178,19 +177,16 @@ describe('formatCostMajor', () => {
 	it('handles small fractional amounts', () => {
 		const result = formatCostMajor(0.0025, 'RUB');
 		expect(result).toMatch(/₽|руб|RUB/);
-		// Intl.NumberFormat rounds to 2 decimal places by default
 		expect(result).toContain('0');
 	});
 
 	it('uses the app locale for decimal separator', () => {
-		// Single-locale app → Russian formatting: comma as decimal separator.
 		const result = formatCostMajor(1234.56, 'RUB');
 		expect(result).toContain(',');
 	});
 
 	it('respects fractionDigits parameter', () => {
 		const result = formatCostMajor(9.123456, 'RUB', 0);
-		// With 0 fraction digits, should not contain decimal portion
 		expect(result).not.toMatch(/[.,]\d+/);
 	});
 });
@@ -255,8 +251,6 @@ describe('toggleSort', () => {
 });
 
 describe('formatDate', () => {
-	// Single-locale (ru-RU) — ru short months: "янв.", "февр.", "мар.", "апр.", "мая", "июн.",
-	// "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."
 	it('formats date with default medium style (Russian month abbreviation + year)', () => {
 		const result = formatDate('2024-01-15T10:30:00Z');
 		expect(result.toLowerCase()).toContain('янв');
@@ -272,7 +266,6 @@ describe('formatDate', () => {
 
 	it('supports the ``long`` style (adds weekday + seconds)', () => {
 		const result = formatDate('2024-01-15T10:30:00Z', 'long');
-		// Russian weekday short form for Monday (Jan 15 2024 is Mon UTC) → "пн"
 		expect(result.toLowerCase()).toMatch(/пн|вт|ср|чт|пт|сб|вс/);
 	});
 });
@@ -282,11 +275,8 @@ describe('formatRelativeTime', () => {
 		return new Date(Date.now() - n * 60_000).toISOString();
 	}
 
-	// App is single-locale (ru-RU). Russian Intl.RelativeTimeFormat strings
-	// include "минут" / "час" / "день" / "сейчас" etc.
 	it('returns "сейчас" / near-zero form for <1 min ago', () => {
 		const result = formatRelativeTime(new Date(Date.now() - 30_000).toISOString());
-		// Not a formatted date string — no month abbreviation.
 		expect(result.toLowerCase()).not.toMatch(/янв|февр|мар|апр|мая|июн|июл|авг|сент|окт|нояб|дек/);
 	});
 
@@ -311,7 +301,6 @@ describe('formatRelativeTime', () => {
 	it('falls back to formatted date for >=7d', () => {
 		const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
 		const result = formatRelativeTime(old);
-		// Must be a date — contains no relative-time markers.
 		expect(result.toLowerCase()).not.toMatch(/\bмин\b|\bчас\b|\bдн\b/);
 	});
 });
@@ -342,8 +331,6 @@ describe('parseUTCDate', () => {
 		expect(d.toISOString()).toBe('2024-01-15T10:30:00.123Z');
 	});
 });
-
-// --- CSV Export ---
 
 describe('escapeCsvCell', () => {
 	it('wraps plain text in quotes', () => {
@@ -387,7 +374,6 @@ describe('buildCsv', () => {
 				['Анна', 'Санкт-Петербург']
 			]
 		);
-		// CRLF separators per RFC 4180.
 		const lines = result.replace(BOM, '').split('\r\n');
 		expect(lines).toHaveLength(3);
 		expect(lines[0]).toBe('"Имя","Город"');
@@ -397,8 +383,6 @@ describe('buildCsv', () => {
 
 	it('prepends a UTF-8 BOM so Excel opens Cyrillic correctly', () => {
 		const result = buildCsv(['Имя'], [['Иван']]);
-		// First three bytes when encoded as UTF-8 are EF BB BF — same
-		// thing in JS as the U+FEFF character at position 0.
 		expect(result.charCodeAt(0)).toBe(0xfeff);
 	});
 
@@ -419,8 +403,6 @@ describe('buildCsv', () => {
 		expect(lines[2]).toBe('"inactive"');
 	});
 });
-
-// --- Audio-Transcript Sync ---
 
 describe('isConversationMessage', () => {
 	it('returns true for caller', () => {
@@ -486,32 +468,27 @@ describe('getWhisperText', () => {
 
 describe('computeMessageOffset', () => {
 	it('computes midpoint correctly', () => {
-		// Message at 15s into a 30s call, recording is also 30s
 		const result = computeMessageOffset('2024-01-01T00:00:15Z', '2024-01-01T00:00:00Z', 30, 30);
 		expect(result).toBeCloseTo(15, 1);
 	});
 
 	it('scales when wallclock and recording duration differ', () => {
-		// 30s wallclock call, 28s recording. Message at 15s wallclock -> 14s recording
 		const result = computeMessageOffset('2024-01-01T00:00:15Z', '2024-01-01T00:00:00Z', 30, 28);
 		expect(result).toBeCloseTo(14, 1);
 	});
 
 	it('clamps negative offset to 0', () => {
-		// Message before call start
 		const result = computeMessageOffset('2023-12-31T23:59:58Z', '2024-01-01T00:00:00Z', 30, 30);
 		expect(result).toBe(0);
 	});
 
 	it('clamps offset beyond recording to recordingDuration', () => {
-		// Message at 60s into a 30s call with 30s recording
 		const result = computeMessageOffset('2024-01-01T00:01:00Z', '2024-01-01T00:00:00Z', 30, 30);
 		expect(result).toBe(30);
 	});
 
 	it('uses scale=1 when wallclock is 0', () => {
 		const result = computeMessageOffset('2024-01-01T00:00:05Z', '2024-01-01T00:00:00Z', 0, 30);
-		// rawOffset=5, scale=1, clamped to [0, 30]
 		expect(result).toBeCloseTo(5, 1);
 	});
 });
@@ -561,7 +538,6 @@ describe('computeAllOffsets', () => {
 	it('uses recordingDuration as wallclock when callEndedAt is null', () => {
 		const messages = [{ created_at: '2024-01-01T00:00:15Z', audio_offset_ms: null }];
 		const result = computeAllOffsets(messages, callStart, null, recordingDuration);
-		// wallclockDuration = recordingDuration = 30, scale = 1
 		expect(result[0].offsetSeconds).toBeCloseTo(15, 1);
 	});
 
@@ -630,7 +606,6 @@ describe('formatDateShort', () => {
 });
 
 describe('formatChartLabel', () => {
-	// Tuesday 2026-04-14 → Russian weekday short "вт", day "14", month "апр".
 	it.each([
 		['day', /вт/i], // weekday short
 		['week', /14/], // day-of-month (week start)
@@ -640,8 +615,6 @@ describe('formatChartLabel', () => {
 	});
 
 	it('day granularity with > 7 bars uses day+month so labels do not repeat across weeks', () => {
-		// Month view (30 daily bars): weekday abbreviations cycle every 7 bars
-		// and lose meaning. With totalBars > 7 we expect a "14 апр"-style label.
 		const out = formatChartLabel('2026-04-14T12:00:00', 'day', 30);
 		expect(out).toContain('14');
 		expect(out.toLowerCase()).toMatch(/апр/);
@@ -657,7 +630,6 @@ describe('formatChartTooltip', () => {
 	});
 
 	it('week renders a 7-day span starting at the bucket', () => {
-		// Apr 14 (Tue) + 6 days = Apr 20 (Mon).
 		const out = formatChartTooltip('2026-04-14T12:00:00', 'week');
 		expect(out).toContain('14');
 		expect(out).toContain('20');
@@ -666,8 +638,6 @@ describe('formatChartTooltip', () => {
 
 	it('month renders full month + year for cross-year clarity', () => {
 		const out = formatChartTooltip('2026-04-14T12:00:00', 'month');
-		// Russian full month for April is "апрель" (nominative) — may appear as
-		// "апрель" or "апрел" depending on grammatical form at render time.
 		expect(out.toLowerCase()).toMatch(/апрел/);
 		expect(out).toContain('2026');
 	});
@@ -682,7 +652,6 @@ describe('formatDurationLong', () => {
 		expect(formatDurationLong(0)).toBe('0 секунд');
 	});
 
-	// Russian plural triads: 1 → "час", 2-4 → "часа", 5+ / 11-14 → "часов".
 	it.each([
 		[60, '1 минута'],
 		[120, '2 минуты'],
@@ -700,7 +669,6 @@ describe('formatDurationLong', () => {
 	});
 
 	it('joins hours, minutes, seconds with a single space', () => {
-		// 1h 2m 3s
 		expect(formatDurationLong(3723)).toBe('1 час 2 минуты 3 секунды');
 	});
 
@@ -720,10 +688,7 @@ describe('buildMoodSyncData', () => {
 			{ score: 0.6, caller_turn_index: 1 },
 			{ score: 0.7, caller_turn_index: 2 }
 		];
-		// All points share the same fraction → second and third must each nudge by +0.001.
 		const out = buildMoodSyncData(points, () => 0.5)!;
-		// Start is already >= 0.01 so the start-extension doesn't add a point here;
-		// points should stay length 3 unless the end-extension triggers.
 		const fracs = out.fractions;
 		for (let i = 1; i < fracs.length; i++) {
 			expect(fracs[i]).toBeGreaterThan(fracs[i - 1]);
@@ -742,7 +707,6 @@ describe('buildMoodSyncData', () => {
 			{ score: 0.5, caller_turn_index: 0 },
 			{ score: 0.9, caller_turn_index: 1 }
 		];
-		// First at 0 (<= 0.01 → skip prepend), second at 0.99 (< TAIL_THRESHOLD is 0.99, so NOT appended).
 		const out = buildMoodSyncData(points, (_, i) => (i === 0 ? 0 : 0.99))!;
 		expect(out.points.length).toBe(2);
 		expect(out.fractions[0]).toBe(0);
@@ -753,7 +717,6 @@ describe('buildMoodSyncData', () => {
 			{ score: 0.5, caller_turn_index: 0 },
 			{ score: 0.7, caller_turn_index: 1 }
 		];
-		// First at 0 (no prepend), second at 0.5 (< 0.99 → append duplicate-scored point at 1.0).
 		const out = buildMoodSyncData(points, (_, i) => i * 0.5)!;
 		expect(out.fractions[out.fractions.length - 1]).toBe(1.0);
 		expect(out.points[out.points.length - 1].score).toBe(0.7);
@@ -783,7 +746,6 @@ describe('downloadBlob', () => {
 		downloadBlob(blob, 'greeting.txt');
 
 		expect(URL.createObjectURL).toHaveBeenCalledWith(blob);
-		// The anchor should have been appended, clicked, then removed.
 		expect(appendSpy).toHaveBeenCalledOnce();
 		const anchor = appendSpy.mock.calls[0][0] as HTMLAnchorElement;
 		expect(anchor.tagName).toBe('A');
@@ -798,8 +760,6 @@ describe('isMac', () => {
 	const originalNavigator = globalThis.navigator;
 
 	afterEach(() => {
-		// jsdom defines navigator as a non-configurable getter; restore via
-		// deleteProperty/defineProperty on globalThis to match whatever tests did.
 		Object.defineProperty(globalThis, 'navigator', {
 			value: originalNavigator,
 			configurable: true,
@@ -854,7 +814,6 @@ describe('minorToMajor', () => {
 
 describe('formatCostMinor', () => {
 	it('divides by 100 before formatting', () => {
-		// 990000 kopecks = 9900 RUB → must contain "9900" or "9 900" (locale spacing).
 		const result = formatCostMinor(990000, 'RUB');
 		expect(result).toMatch(/9\s?900/);
 		expect(result).toMatch(/₽|руб|RUB/);
@@ -875,7 +834,6 @@ describe('formatNumber', () => {
 	});
 
 	it('formats whole numbers without decimal noise', () => {
-		// Russian locale uses non-breaking space as thousands separator.
 		expect(formatNumber(1234)).toMatch(/^1\s?234$/);
 	});
 
@@ -898,7 +856,43 @@ describe('formatDateISO', () => {
 	});
 
 	it('treats naive ISO strings as UTC (matches parseUTCDate)', () => {
-		// "2026-04-15T00:00:00" with no zone → parseUTCDate appends Z → UTC day stays the 15th.
 		expect(formatDateISO('2026-04-15T00:00:00')).toBe('2026-04-15');
 	});
+});
+
+describe('copyText', () => {
+	const withClipboard = (impl: () => Promise<void>) => {
+		Object.defineProperty(globalThis, 'navigator', {
+			value: { clipboard: { writeText: impl } },
+			configurable: true
+		});
+	};
+
+	it('resolves true when the write succeeds', async () => {
+		withClipboard(() => Promise.resolve());
+		expect(await copyText('ключ')).toBe(true);
+	});
+
+	it('resolves false instead of throwing when the write is rejected', async () => {
+		withClipboard(() => Promise.reject(new Error('NotAllowedError')));
+		expect(await copyText('ключ')).toBe(false);
+	});
+});
+
+describe('activateOnKey', () => {
+	const press = (key: string) => {
+		let fired = false;
+		let prevented = false;
+		activateOnKey(() => (fired = true))({
+			key,
+			preventDefault: () => (prevented = true)
+		} as unknown as KeyboardEvent);
+		return { fired, prevented };
+	};
+
+	it('activates on Enter', () => expect(press('Enter')).toEqual({ fired: true, prevented: true }));
+	it('activates on Space, and prevents the page scroll', () =>
+		expect(press(' ')).toEqual({ fired: true, prevented: true }));
+	it('ignores other keys without preventing default', () =>
+		expect(press('a')).toEqual({ fired: false, prevented: false }));
 });

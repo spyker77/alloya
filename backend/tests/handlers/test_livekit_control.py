@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from livekit.api.twirp_client import TwirpError
 
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.taskiq.tasks.call import _initiate_livekit_call
@@ -64,6 +65,30 @@ async def test_terminate_returns_false_and_closes_on_error(monkeypatch):
 
     assert await client.terminate_call("room-x") is False
     lk.aclose.assert_awaited_once()  # cleanup runs even when the call raises
+
+
+async def test_terminate_treats_an_already_gone_room_as_terminated(monkeypatch):
+    _with_server_creds(monkeypatch)
+    lk = _fake_lk()
+    lk.room.delete_room = AsyncMock(
+        side_effect=TwirpError("not_found", "twirp error unknown: requested room does not exist", status=404)
+    )
+    client = LiveKitControlClient()
+    monkeypatch.setattr(client, "_api", lambda: lk)
+
+    assert await client.terminate_call("room-gone") is True
+    lk.aclose.assert_awaited_once()
+
+
+async def test_terminate_still_fails_on_a_non_not_found_twirp_error(monkeypatch):
+    _with_server_creds(monkeypatch)
+    lk = _fake_lk()
+    lk.room.delete_room = AsyncMock(side_effect=TwirpError("internal", "boom", status=500))
+    client = LiveKitControlClient()
+    monkeypatch.setattr(client, "_api", lambda: lk)
+
+    assert await client.terminate_call("room-y") is False
+    lk.aclose.assert_awaited_once()
 
 
 def _via_transfer(client: LiveKitControlClient, room: str, to: str):

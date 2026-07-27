@@ -49,9 +49,6 @@
 	let transcriptEmails = $state<string[]>([]);
 	let forwardPhoneNumber = $state('');
 	let selfImproveEnabled = $state(false);
-	let autoRetryEnabled = $state(false);
-	let autoRetryMaxAttempts = $state(3);
-	let autoRetryDelayMinutes = $state(60);
 	let selectedRole = $state<AgentRole>('custom');
 	let selectedKnowledgeDocIds = $state<string[]>([]);
 	// New assistants default to "no allowlist" so they can use every active
@@ -77,10 +74,6 @@
 		amplua = isAmpluaCompatible(voice, proposedAmplua) ? proposedAmplua : defaultAmpluaForVoice(voice);
 
 		enabledBuiltinTools = role.default_enabled_builtin_tools || [];
-
-		autoRetryEnabled = role.default_auto_retry_enabled ?? false;
-		autoRetryMaxAttempts = role.default_max_retry_attempts ?? 3;
-		autoRetryDelayMinutes = role.default_retry_delay_minutes ?? 60;
 	}
 
 	onMount(() => {
@@ -112,9 +105,6 @@
 				transcript_email_recipients: transcriptEmails,
 				forward_phone_number: forwardPhoneNumber || null,
 				self_improve_enabled: selfImproveEnabled,
-				auto_retry_enabled: autoRetryEnabled,
-				auto_retry_max_attempts: autoRetryMaxAttempts,
-				auto_retry_delay_minutes: autoRetryDelayMinutes,
 				role_type: selectedRole,
 				knowledge_document_ids: selectedKnowledgeDocIds.length > 0 ? selectedKnowledgeDocIds : null,
 				enabled_integration_connection_ids: selectedIntegrationConnectionIds,
@@ -230,9 +220,6 @@
 			bind:forwardPhoneNumber
 			bind:selectedKnowledgeDocIds
 			bind:selfImproveEnabled
-			bind:autoRetryEnabled
-			bind:autoRetryMaxAttempts
-			bind:autoRetryDelayMinutes
 			bind:selectedIntegrationConnectionIds
 			bind:selectedMcpConnectionIds
 			selectedRoleKey={selectedRole}

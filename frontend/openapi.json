@@ -6025,7 +6025,7 @@
           "billing"
         ],
         "summary": "Topup Balance",
-        "description": "Пополняет предоплаченный баланс рабочего пространства. Возвращает\n`redirect_url`; баланс зачисляется после подтверждения оплаты. Карта при\nпервой оплате сохраняется для автопополнений. Минимальная сумма задана\nв схеме запроса.",
+        "description": "Пополняет предоплаченный баланс рабочего пространства. Возвращает\n`redirect_url`; баланс зачисляется после подтверждения оплаты. Каждое\nпополнение — отдельная оплата на хостинговой странице провайдера; карта не\nсохраняется. Минимальная сумма задана в схеме запроса.",
         "operationId": "topup_balance",
         "requestBody": {
           "content": {
@@ -6219,7 +6219,7 @@
           "billing"
         ],
         "summary": "Change Plan",
-        "description": "Меняет тариф активной подписки с проратацией. Повышение списывается с\nсохранённой карты сразу; понижение зачисляется остатком на баланс\nрабочего пространства. Для перехода с триала используется subscribe.",
+        "description": "Меняет тариф активной подписки с проратацией. Понижение зачисляется остатком\nна баланс рабочего пространства. Повышение с доплатой списывает разницу с\nбаланса сразу; если баланса не хватает — запрос отклоняется с суммой нехватки\n(нужно пополнить баланс). Для перехода с триала — subscribe.",
         "operationId": "change_plan",
         "requestBody": {
           "content": {
@@ -6238,6 +6238,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChangePlanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/billing/change-plan/preview": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Preview Change Plan",
+        "description": "Показывает точную сумму смены тарифа без применения: направление (повышение/\nпонижение), списание с баланса или зачисление, и сколько не хватает, если\nбаланса мало. Используется формой смены тарифа перед подтверждением.",
+        "operationId": "preview_change_plan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanChangePreviewResponse"
                 }
               }
             }
@@ -7428,21 +7478,6 @@
             ],
             "title": "Forward Phone Number"
           },
-          "auto_retry_enabled": {
-            "type": "boolean",
-            "title": "Auto Retry Enabled",
-            "default": false
-          },
-          "auto_retry_max_attempts": {
-            "type": "integer",
-            "title": "Auto Retry Max Attempts",
-            "default": 3
-          },
-          "auto_retry_delay_minutes": {
-            "type": "integer",
-            "title": "Auto Retry Delay Minutes",
-            "default": 60
-          },
           "self_improve_enabled": {
             "type": "boolean",
             "title": "Self Improve Enabled",
@@ -7633,28 +7668,6 @@
             ],
             "title": "Knowledge Document Ids",
             "description": "IDs of knowledge documents this assistant can access"
-          },
-          "auto_retry_enabled": {
-            "type": "boolean",
-            "title": "Auto Retry Enabled",
-            "description": "Automatically retry calls that end with no_answer/busy",
-            "default": false
-          },
-          "auto_retry_max_attempts": {
-            "type": "integer",
-            "maximum": 10.0,
-            "minimum": 1.0,
-            "title": "Auto Retry Max Attempts",
-            "description": "Maximum retry attempts for auto-retry",
-            "default": 3
-          },
-          "auto_retry_delay_minutes": {
-            "type": "integer",
-            "maximum": 1440.0,
-            "minimum": 1.0,
-            "title": "Auto Retry Delay Minutes",
-            "description": "Delay in minutes between retry attempts",
-            "default": 60
           },
           "self_improve_enabled": {
             "type": "boolean",
@@ -7993,18 +8006,6 @@
             ],
             "title": "Enhanced System Prompt"
           },
-          "auto_retry_enabled": {
-            "type": "boolean",
-            "title": "Auto Retry Enabled"
-          },
-          "auto_retry_max_attempts": {
-            "type": "integer",
-            "title": "Auto Retry Max Attempts"
-          },
-          "auto_retry_delay_minutes": {
-            "type": "integer",
-            "title": "Auto Retry Delay Minutes"
-          },
           "enabled_integration_connection_ids": {
             "anyOf": [
               {
@@ -8068,9 +8069,6 @@
           "knowledge_documents",
           "self_improve_enabled",
           "enhanced_system_prompt",
-          "auto_retry_enabled",
-          "auto_retry_max_attempts",
-          "auto_retry_delay_minutes",
           "enabled_integration_connection_ids",
           "enabled_mcp_connection_ids",
           "created_at",
@@ -8195,22 +8193,6 @@
               }
             ],
             "title": "Knowledge Document Ids"
-          },
-          "auto_retry_enabled": {
-            "type": "boolean",
-            "title": "Auto Retry Enabled"
-          },
-          "auto_retry_max_attempts": {
-            "type": "integer",
-            "maximum": 10.0,
-            "minimum": 1.0,
-            "title": "Auto Retry Max Attempts"
-          },
-          "auto_retry_delay_minutes": {
-            "type": "integer",
-            "maximum": 1440.0,
-            "minimum": 1.0,
-            "title": "Auto Retry Delay Minutes"
           },
           "self_improve_enabled": {
             "type": "boolean",
@@ -13026,6 +13008,66 @@
         "type": "object",
         "title": "PhoneNumberUpdate"
       },
+      "PlanChangeDirectionEnum": {
+        "type": "string",
+        "enum": [
+          "upgrade",
+          "downgrade",
+          "no_change"
+        ],
+        "title": "PlanChangeDirectionEnum"
+      },
+      "PlanChangePreviewResponse": {
+        "properties": {
+          "direction": {
+            "$ref": "#/components/schemas/PlanChangeDirectionEnum"
+          },
+          "net_charge": {
+            "type": "integer",
+            "title": "Net Charge"
+          },
+          "net_credit": {
+            "type": "integer",
+            "title": "Net Credit"
+          },
+          "credit_for_remaining": {
+            "type": "integer",
+            "title": "Credit For Remaining"
+          },
+          "new_prorated_cost": {
+            "type": "integer",
+            "title": "New Prorated Cost"
+          },
+          "interval_changed": {
+            "type": "boolean",
+            "title": "Interval Changed"
+          },
+          "requires_topup": {
+            "type": "boolean",
+            "title": "Requires Topup"
+          },
+          "shortfall": {
+            "type": "integer",
+            "title": "Shortfall"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CurrencyEnum"
+          }
+        },
+        "type": "object",
+        "required": [
+          "direction",
+          "net_charge",
+          "net_credit",
+          "credit_for_remaining",
+          "new_prorated_cost",
+          "interval_changed",
+          "requires_topup",
+          "shortfall",
+          "currency"
+        ],
+        "title": "PlanChangePreviewResponse"
+      },
       "ProcessingInfo": {
         "properties": {
           "operator": {
@@ -13420,18 +13462,6 @@
             },
             "type": "array",
             "title": "Default Enabled Builtin Tools"
-          },
-          "default_auto_retry_enabled": {
-            "type": "boolean",
-            "title": "Default Auto Retry Enabled"
-          },
-          "default_max_retry_attempts": {
-            "type": "integer",
-            "title": "Default Max Retry Attempts"
-          },
-          "default_retry_delay_minutes": {
-            "type": "integer",
-            "title": "Default Retry Delay Minutes"
           }
         },
         "type": "object",
@@ -13446,10 +13476,7 @@
           "default_first_message_mode",
           "default_voice",
           "default_amplua",
-          "default_enabled_builtin_tools",
-          "default_auto_retry_enabled",
-          "default_max_retry_attempts",
-          "default_retry_delay_minutes"
+          "default_enabled_builtin_tools"
         ],
         "title": "RoleDefinitionResponse"
       },
@@ -13630,7 +13657,7 @@
             "anyOf": [
               {
                 "type": "integer",
-                "minimum": 0.0
+                "minimum": 1.0
               },
               {
                 "type": "null"

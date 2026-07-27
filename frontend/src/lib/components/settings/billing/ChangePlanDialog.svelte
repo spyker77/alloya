@@ -2,8 +2,8 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { changePlan, listPlans, subscribe } from '$lib/api/generated';
-	import type { BillingPlanResponse, BillingIntervalEnum } from '$lib/api/generated';
+	import { changePlan, listPlans, previewChangePlan, subscribe } from '$lib/api/generated';
+	import type { BillingPlanResponse, BillingIntervalEnum, PlanChangePreviewResponse } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -20,28 +20,20 @@
 		open: boolean;
 		currentPlanId: string | null;
 		currentBillingInterval: BillingIntervalEnum | null;
-		currentMonthlyPrice: number | null;
 		isTrial?: boolean;
 		onChanged: () => Promise<void> | void;
 	}
 
-	let {
-		open = $bindable(),
-		currentPlanId,
-		currentBillingInterval,
-		currentMonthlyPrice,
-		isTrial = false,
-		onChanged
-	}: Props = $props();
+	let { open = $bindable(), currentPlanId, currentBillingInterval, isTrial = false, onChanged }: Props = $props();
 
 	let plans = $state<BillingPlanResponse[]>([]);
 	let isLoading = $state(false);
 	let billingInterval = $state<BillingIntervalEnum>('monthly');
 	let submittingPlanId = $state<string | null>(null);
 	let pendingPlan = $state<BillingPlanResponse | null>(null);
+	let preview = $state<PlanChangePreviewResponse | null>(null);
+	let previewLoading = $state(false);
 
-	// Seed the interval from the current subscription when the dialog opens,
-	// so annual subscribers don't accidentally switch to monthly on confirm.
 	$effect(() => {
 		if (open) {
 			billingInterval = currentBillingInterval ?? 'monthly';
@@ -81,15 +73,36 @@
 
 	let currentPlan = $derived(plans.find((p) => p.id === currentPlanId) ?? null);
 
-	// Compare monthly-equivalent prices so swapping interval+tier both narrate
-	// correctly. Null when we can't tell (e.g. no current plan loaded yet).
-	let pendingDirection = $derived.by<'upgrade' | 'downgrade' | 'same' | null>(() => {
-		if (!pendingPlan || currentMonthlyPrice === null) return null;
-		const newMonthly = billingInterval === 'yearly' ? pendingPlan.yearly_price / 12 : pendingPlan.monthly_price;
-		if (newMonthly > currentMonthlyPrice) return 'upgrade';
-		if (newMonthly < currentMonthlyPrice) return 'downgrade';
-		return 'same';
+	$effect(() => {
+		if (!pendingPlan || isTrial) {
+			preview = null;
+			previewLoading = false;
+			return;
+		}
+		const planId = pendingPlan.id;
+		const interval = billingInterval;
+		previewLoading = true;
+		preview = null;
+		previewChangePlan({
+			body: { new_plan_id: planId, billing_interval: interval },
+			throwOnError: true
+		})
+			.then((res) => {
+				if (pendingPlan?.id === planId && billingInterval === interval) preview = res;
+			})
+			.catch((err) => {
+				if (pendingPlan?.id === planId && billingInterval === interval)
+					toast.error(getErrorMessage(err, m.errors_generic()));
+			})
+			.finally(() => {
+				if (pendingPlan?.id === planId && billingInterval === interval) previewLoading = false;
+			});
 	});
+
+	let previewAmount = $derived(
+		preview ? formatCostMajor(minorToMajor(preview.net_charge || preview.net_credit), preview.currency, 0) : ''
+	);
+	let previewShortfall = $derived(preview ? formatCostMajor(minorToMajor(preview.shortfall), preview.currency, 0) : '');
 
 	let dialogTitle = $derived(pendingPlan ? m.settings_changeplan_confirm_title() : m.settings_changeplan_title());
 
@@ -181,10 +194,20 @@
 			</div>
 			{#if isTrial}
 				<p class="text-muted-foreground text-sm">{m.settings_changeplan_narrative_trial()}</p>
-			{:else if pendingDirection === 'upgrade'}
-				<p class="text-muted-foreground text-sm">{m.settings_changeplan_narrative_upgrade()}</p>
-			{:else if pendingDirection === 'downgrade'}
-				<p class="text-muted-foreground text-sm">{m.settings_changeplan_narrative_downgrade()}</p>
+			{:else if previewLoading}
+				<p class="text-muted-foreground text-sm">{m.settings_changeplan_preview_loading()}</p>
+			{:else if preview?.requires_topup}
+				<p class="text-destructive text-sm">
+					{m.settings_changeplan_preview_shortfall({ amount: previewShortfall })}
+				</p>
+			{:else if preview?.direction === 'upgrade'}
+				<p class="text-muted-foreground text-sm">
+					{m.settings_changeplan_preview_debit({ amount: previewAmount })}
+				</p>
+			{:else if preview?.direction === 'downgrade'}
+				<p class="text-muted-foreground text-sm">
+					{m.settings_changeplan_preview_credit({ amount: previewAmount })}
+				</p>
 			{/if}
 		</div>
 	{:else}
@@ -252,7 +275,10 @@
 				<Button variant="outline" onclick={() => (pendingPlan = null)} disabled={submittingPlanId !== null}>
 					{m.common_cancel()}
 				</Button>
-				<Button onclick={handleConfirm} disabled={submittingPlanId !== null}>
+				<Button
+					onclick={handleConfirm}
+					disabled={submittingPlanId !== null || (!isTrial && (previewLoading || (preview?.requires_topup ?? false)))}
+				>
 					{#if submittingPlanId}<Spinner size="sm" class="mr-2" />{/if}
 					{m.common_confirm()}
 				</Button>

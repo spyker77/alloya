@@ -1,5 +1,6 @@
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
+import orjson
 import pytest
 
 from src.enums.assistant import FirstMessageModeEnum
@@ -162,3 +163,51 @@ def test_openai_session_applies_audio_format(audio_format):
     assert audio["input"]["format"] == audio_format
     assert audio["output"]["format"] == audio_format
     assert audio["output"]["voice"] == "alloy"
+
+
+async def test_initialize_session_folds_opening_line_into_first_push_only():
+    manager = _make_session_manager(
+        recording_enabled=True,
+        recording_consent_message="Звонок записывается.",
+        first_message="Здравствуйте!",
+    )
+    manager.handler.system_message = "BASE PROMPT"
+    manager.handler.tools_executor.build_tools_list = AsyncMock(return_value=[])
+    manager.handler.realtime.build_session_update = MagicMock(
+        side_effect=lambda **kw: {"instructions": kw["system_message"]}
+    )
+    manager.handler._cp_inject_call_facts = AsyncMock()
+    ws = AsyncMock()
+
+    await manager.initialize_session(ws)
+
+    sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
+    pushes = [m for m in sent if "instructions" in m]
+    # The opening push carries BASE PROMPT + the opening directive + the exact consent+greeting line.
+    assert "BASE PROMPT" in pushes[0]["instructions"]
+    assert "## Первая реплика" in pushes[0]["instructions"]
+    assert "Звонок записывается. Здравствуйте!" in pushes[0]["instructions"]
+    # A BARE response.create triggers the turn — no per-response instruction (the model would ignore it).
+    triggers = [m for m in sent if m.get("type") == "response.create"]
+    assert triggers == [{"type": "response.create"}]
+    # The STORED prompt is never mutated — enable_turn_detection / swap / reconnect must reuse the clean one.
+    assert manager.handler.system_message == "BASE PROMPT"
+
+
+async def test_initialize_session_user_speaks_first_no_greeting_no_trigger():
+
+    manager = _make_session_manager(first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST)
+    manager.handler.system_message = "BASE PROMPT"
+    manager.handler.tools_executor.build_tools_list = AsyncMock(return_value=[])
+    manager.handler.realtime.build_session_update = MagicMock(
+        side_effect=lambda **kw: {"instructions": kw["system_message"]}
+    )
+    manager.handler._cp_inject_call_facts = AsyncMock()
+    ws = AsyncMock()
+
+    await manager.initialize_session(ws)
+
+    sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
+    # No opening line → no directive, no response.create trigger; the assistant waits for the caller.
+    assert not any("Первая реплика" in m.get("instructions", "") for m in sent)
+    assert not any(m.get("type") == "response.create" for m in sent)

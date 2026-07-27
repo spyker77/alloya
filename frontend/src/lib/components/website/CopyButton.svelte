@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { Copy, Check } from 'lucide-svelte';
 	import * as m from '$lib/i18n/messages-shared';
+	import { copyText } from '$lib/utils';
+	import { COPY_FEEDBACK_DURATION_MS } from '$lib/constants';
 
 	let { text, class: className = '' }: { text: string; class?: string } = $props();
 
@@ -8,14 +10,10 @@
 	let timer: ReturnType<typeof setTimeout>;
 
 	async function copy() {
-		try {
-			await navigator.clipboard.writeText(text);
-		} catch {
-			return; // no clipboard access (insecure origin / denied) — don't show false success
-		}
+		if (!(await copyText(text))) return; // no clipboard access — don't show false success
 		copied = true;
 		clearTimeout(timer);
-		timer = setTimeout(() => (copied = false), 2000);
+		timer = setTimeout(() => (copied = false), COPY_FEEDBACK_DURATION_MS);
 	}
 
 	$effect(() => () => clearTimeout(timer));

@@ -72,7 +72,7 @@
 			onclick={() => !disabled && preview.toggle(voice, amplua, previewText)}
 			{disabled}
 			class={cn(
-				'group relative grid h-56 w-56 max-w-full place-items-center rounded-full outline-none transition-transform hover:scale-[1.03] active:scale-[0.98] disabled:opacity-60',
+				'group focus-visible:ring-ring focus-visible:ring-offset-background relative grid h-56 w-56 max-w-full place-items-center rounded-full transition-transform hover:scale-[1.03] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none active:scale-[0.98] disabled:opacity-60',
 				orbLoading && 'animate-pulse'
 			)}
 			aria-label={m.assistants_voicestudio_play({ name: voiceLabel(voice) })}

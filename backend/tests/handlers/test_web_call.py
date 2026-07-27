@@ -12,13 +12,18 @@ from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.models import price_usage
 from src.ai.tool_definitions import END_CALL
-from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.assistant import FirstMessageModeEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers.constants import MAX_SESSION_RECONNECTS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE, RECONNECT_BRIDGE_LINE
+from src.handlers.call_helpers import control_plane
+from src.handlers.call_helpers.constants import LIMITS, MAX_SESSION_RECONNECTS, TIMEOUTS
+from src.handlers.call_helpers.control_plane import (
+    ESCALATE_UNAVAILABLE_LINE,
+    IDLE_FAREWELL_LINE,
+    IDLE_REENGAGE_LINE,
+    RECONNECT_BRIDGE_LINE,
+)
 from src.handlers.call_helpers.messages import MessageInput
-from src.handlers.call_helpers.provider import GREETING_INSTRUCTION_PREFIX
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.turn_engine import TurnEngine
@@ -64,6 +69,19 @@ def _make_handler() -> WebCallHandler:
 
 async def _run_response_done(handler, output: list[dict]) -> None:
     await handler._handle_response_done({"response": {"output": output}})
+
+
+async def test_web_leg_cannot_escalate_so_it_says_so_instead_of_promising_a_transfer():
+    handler = _make_handler()
+    handler._cp_apply_escalate = AsyncMock()
+    handler._cp_play_reengagement = AsyncMock()
+
+    assert handler._cp_can_escalate is False
+
+    await handler._apply_escalate_decision()
+
+    handler._cp_apply_escalate.assert_not_awaited()
+    handler._cp_play_reengagement.assert_awaited_once_with(ESCALATE_UNAVAILABLE_LINE)
 
 
 async def test_dead_turn_reprompts_for_direct_answer():
@@ -941,12 +959,12 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     augmented = handler._build_session_update.await_args.args[2]  # config re-sent with summary-augmented prompt
     assert augmented.startswith("BASE PROMPT")
     assert "НЕ здоровайся заново" in augmented and "расскажи о сервисе" in augmented
+    assert "Первая реплика" not in augmented  # the opening line never re-greets on reconnect
 
     sent = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
     types = [s["type"] for s in sent]
     assert "session.update" in types  # config on the new socket
     assert "conversation.item.create" in types and "response.create" in types  # pending turn re-driven
-    assert not any(GREETING_INSTRUCTION_PREFIX.strip() in orjson.dumps(s).decode() for s in sent)
 
 
 async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypatch):
@@ -1103,3 +1121,48 @@ async def test_empty_text_flake_without_file_search_reprompts_and_climbs_streak(
     retrieve.assert_not_awaited()  # a non-file_search flake on a KB assistant must NOT retrieve
     assert handler._empty_text_streak == 1  # the sticky-loop reconnect ladder stays intact for genuine wedges
     handler.provider_ws.send.assert_awaited_once()  # the legacy dead-turn re-prompt
+
+
+async def test_web_initialize_session_folds_opening_line_into_first_push_only(monkeypatch):
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
+    handler = _make_handler()
+    handler.system_message = "BASE PROMPT"
+    handler.assistant_config = SimpleNamespace(
+        voice="marina",
+        first_message="Здравствуйте!",
+        first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
+    )
+    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    handler._cp_inject_call_facts = AsyncMock()
+    ws = AsyncMock()
+
+    await handler.initialize_session(ws)
+
+    # Web has no consent, so the opening line is the greeting; it rides the opening push, folded into the prompt.
+    opening_prompt = handler._build_session_update.await_args.args[2]
+    assert "BASE PROMPT" in opening_prompt
+    assert "## Первая реплика" in opening_prompt and "Здравствуйте!" in opening_prompt
+    sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
+    assert {"type": "response.create"} in sent  # bare trigger — no per-response instruction
+    # The stored prompt is never mutated — VAD re-enable / swap / reconnect must reuse the clean one (no re-greet).
+    assert handler.system_message == "BASE PROMPT"
+
+
+async def test_silence_clock_does_not_advance_through_our_own_injected_speech(monkeypatch):
+    handler = _make_handler()
+    clock = 1000.0
+    monkeypatch.setattr(control_plane.time, "monotonic", lambda: clock)
+    handler._cp_mark_activity()  # caller's last turn ends now
+    handler._cp_emit_pcm = AsyncMock()  # don't actually wait out the clip
+
+    rate = 24000
+    answer_seconds = 65
+    await handler._cp_play_pcm(b"\x00\x00" * (rate * answer_seconds), rate, "длинный ответ из базы знаний")
+
+    nudge_at = LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD
+    for elapsed in (nudge_at, LIMITS.SILENCE_TIMEOUT, answer_seconds - 1):
+        clock = 1000.0 + elapsed
+        assert handler._cp_elapsed_silence() <= 0, f"clock advanced to {elapsed}s while we were still speaking"
+
+    clock = 1000.0 + answer_seconds + TIMEOUTS.IDLE_ECHO_TAIL + 5
+    assert handler._cp_elapsed_silence() == pytest.approx(5, abs=0.01)  # counts only from when we stopped

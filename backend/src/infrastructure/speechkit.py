@@ -21,11 +21,13 @@ async def synthesize_speech(text: str, voice: str, role: str, sample_rate: int |
         "outputAudioSpec": output_spec,
         "hints": [{"voice": voice}, {"role": role}],
         "loudnessNormalizationType": "LUFS",
+        "unsafeMode": True,
     }
     audio = bytearray()
     async with httpx.AsyncClient(timeout=TTS_TIMEOUT_SECONDS) as client:
         resp = await client.post(CONFIG.SPEECHKIT_TTS_URL, headers=headers, content=orjson.dumps(body))
-        resp.raise_for_status()
+        if resp.is_error:
+            raise RuntimeError(f"SpeechKit HTTP {resp.status_code}: {resp.text[:300]}")
         for line in resp.text.splitlines():
             if not line.strip():
                 continue

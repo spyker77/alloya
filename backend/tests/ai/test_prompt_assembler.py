@@ -12,6 +12,7 @@ from src.ai.prompt_assembler import (
     _build_current_moment,
     _build_voice_contract,
     assemble_system_prompt,
+    build_opening_directive,
     fence_tool_result,
 )
 from src.ai.tool_definitions import SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
@@ -556,3 +557,12 @@ def test_unknown_voice_yields_speech_rules_without_inventing_a_gender():
 
     assert "Никакого маркдауна" in contract
     assert "роде" not in contract
+
+
+def test_build_opening_directive_carries_the_line_verbatim_and_scopes_it():
+    line = "Этот звонок записывается. Здравствуйте, чем помочь?"
+    directive = build_opening_directive(line)
+
+    assert line in directive  # exact wording, so a 152-ФЗ consent line is delivered word-for-word
+    assert "больше никогда не повторяй" in directive  # scoped to the opening turn — no re-greet mid-call
+    assert directive.startswith("## Первая реплика")  # its own section, appended to the prompt for the opening push

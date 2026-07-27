@@ -144,10 +144,10 @@ class InvoiceService:
         period_start: datetime,
         period_end: datetime,
         payment_id: UUID | None,
+        balance_applied: int = 0,
     ) -> Invoice:
-        # Mid-cycle plan change: credit for old plan's unused portion + prorated new charge.
-        # Caller commits. Total can be 0 (downgrade) or positive (upgrade).
-        net_due = max(new_plan_prorated_cost - credit_for_remaining, 0)
+        credit_applied = credit_for_remaining + balance_applied
+        total = max(new_plan_prorated_cost - credit_applied, 0)
 
         line_items = [
             {
@@ -163,14 +163,23 @@ class InvoiceService:
                 "quantity": 1,
             },
         ]
+        if balance_applied > 0:
+            line_items.append(
+                {
+                    "type": "credit",
+                    "description": "Credit applied from balance",
+                    "amount": -balance_applied,
+                    "quantity": 1,
+                },
+            )
 
         return await self._create_invoice_with_retry(
             period_start=period_start,
             period_end=period_end,
             line_items=line_items,
             subtotal=new_plan_prorated_cost,
-            credit_applied=credit_for_remaining,
-            total=net_due,
+            credit_applied=credit_applied,
+            total=total,
             currency=new_plan.currency,
             status=InvoiceStatusEnum.FINALIZED,
             issued_at=utcnow(),

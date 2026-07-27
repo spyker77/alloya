@@ -17,7 +17,7 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.services.partner import PARTNER_TIERS
 
 # Tier → commission percent, for estimating the overstatement a post-close refund leaves in a frozen statement.
-_TIER_PCT = {key: pct for key, pct, _ in PARTNER_TIERS}
+TIER_PCT = {key: pct for key, pct, _ in PARTNER_TIERS}
 
 # Free mailbox providers: a partner and a client sharing one of these domains is coincidence,
 # not a self-referral signal — only shared corporate domains count.
@@ -117,7 +117,7 @@ async def _post_close_refunds(db, partner_id: UUID) -> list[tuple]:
             )
         ).scalar_one()
         if refunded > 0:
-            impact = refunded * _TIER_PCT.get(s.tier, 0) // 100  # est. commission overstatement
+            impact = refunded * TIER_PCT.get(s.tier, 0) // 100  # est. commission overstatement
             flags.append((s, refunded, impact))
     return flags
 

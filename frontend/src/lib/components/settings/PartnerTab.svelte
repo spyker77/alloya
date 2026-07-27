@@ -6,6 +6,7 @@
 	import { getPartnerStats } from '$lib/api/generated';
 	import type { PartnerAccrued, PartnerStatementOut } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
+	import { copyText } from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
 	import { Button } from '$lib/components/ui/button';
@@ -58,12 +59,8 @@
 
 	async function copyLink() {
 		if (!referralLink) return;
-		try {
-			await navigator.clipboard.writeText(referralLink);
-			toast.success(m.partner_copied());
-		} catch {
-			toast.error(m.errors_generic());
-		}
+		if (await copyText(referralLink)) toast.success(m.partner_copied());
+		else toast.error(m.errors_generic());
 	}
 
 	function downloadStatements() {

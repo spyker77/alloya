@@ -25,10 +25,10 @@ def _to_ws(url: str) -> str:
 class BridgeDispatcher:
     def __init__(
         self,
+        spawn: SpawnBridge,
         url: str | None = None,
         key: str | None = None,
         secret: str | None = None,
-        spawn: SpawnBridge = run_bridge,
     ) -> None:
         self._ws_url = _to_ws(url if url is not None else CONFIG.LIVEKIT_API_URL)
         self._key = key if key is not None else CONFIG.LIVEKIT_API_KEY
@@ -102,4 +102,4 @@ def build_app(dispatcher: BridgeDispatcher) -> FastAPI:
 
 
 def create_app() -> FastAPI:
-    return build_app(BridgeDispatcher())
+    return build_app(BridgeDispatcher(spawn=run_bridge))

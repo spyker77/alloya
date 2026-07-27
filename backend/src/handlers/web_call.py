@@ -13,8 +13,8 @@ from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
-from src.ai.prompt_assembler import prepend_handoff_preamble
-from src.ai.tool_definitions import END_CALL, TRANSFER_TO_HUMAN
+from src.ai.prompt_assembler import build_opening_directive, prepend_handoff_preamble
+from src.ai.tool_definitions import END_CALL
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS, build_vad_config
@@ -26,7 +26,7 @@ from src.handlers.call_helpers.messages import (
     is_meaningful_transcript,
     supersedes_last_caller,
 )
-from src.handlers.call_helpers.provider import connect_realtime_ws, greeting_response_create, send_tool_response
+from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response, trigger_response
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_output import process_response_output
 from src.handlers.call_helpers.session import (
@@ -140,19 +140,24 @@ class WebCallHandler(ControlPlaneMixin):
         config = self.assistant_config
         voice = config.voice
 
-        will_send_greeting = (
-            config.first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST and config.first_message
+        greeting = (
+            config.first_message
+            if config.first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST and config.first_message
+            else None
         )
 
-        turn_detection_config = None if will_send_greeting else build_vad_config()
-        session_update = await self._build_session_update(config, turn_detection_config, self.system_message)
+        turn_detection_config = None if greeting else build_vad_config()
+        opening_prompt = self.system_message
+        if greeting:
+            opening_prompt = f"{opening_prompt}\n\n{build_opening_directive(greeting)}"
+        session_update = await self._build_session_update(config, turn_detection_config, opening_prompt)
         await ws.send(orjson.dumps(session_update).decode())
         await self._cp_inject_call_facts(ws)  # no-op on the browser leg (no ANI); kept symmetric with telephony
 
         logger.info(f"Web call {self.session_id} - Session initialized with voice={voice}")
 
-        if will_send_greeting:
-            await self._send_greeting(ws, config.first_message)
+        if greeting:
+            await self._trigger_first_response(ws)
 
     async def _build_session_update(self, config, turn_detection, system_message: str) -> dict:
         tools = await self.dispatcher.build_tools("realtime")
@@ -165,12 +170,12 @@ class WebCallHandler(ControlPlaneMixin):
             audio_format=BROWSER_AUDIO_FORMAT,
         )
 
-    async def _send_greeting(self, ws, message: str) -> None:
-        logger.info(f"Web call {self.session_id} - Sending greeting: {message[:50]}...")
+    async def _trigger_first_response(self, ws) -> None:
+        logger.info(f"Web call {self.session_id} - Triggering opening line")
 
         await asyncio.sleep(TIMEOUTS.SESSION_INIT_WAIT)
         self.state.waiting_for_initial_greeting = True
-        await ws.send(orjson.dumps(greeting_response_create(message)).decode())
+        await ws.send(orjson.dumps(trigger_response()).decode())
 
     async def receive_from_browser(self) -> None:
         try:
@@ -471,9 +476,7 @@ class WebCallHandler(ControlPlaneMixin):
         await self._drain_assistant_audio()
 
     async def _cp_apply_escalate(self) -> None:
-        logger.info(f"Web call {self.session_id} - *** CONTROL ESCALATE ***")
-        await self.send_to_browser({"type": "tool_call", "name": TRANSFER_TO_HUMAN.name, "message": "escalation"})
-        await self._end_browser_call("escalation")
+        logger.warning(f"Web call {self.session_id} - escalate applied on a leg that cannot transfer; ignored")
 
     async def _swap_active_assistant(self, target_config: AssistantConfig) -> None:
         # Re-point per-assistant surfaces and push a fresh session.update on the same WebSocket.

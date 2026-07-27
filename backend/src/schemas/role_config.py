@@ -23,9 +23,6 @@ class RoleConfig:
     default_voice: VoiceEnum
     default_amplua: YandexAmpluaEnum
     default_enabled_builtin_tools: list[BuiltinToolEnum]
-    default_auto_retry_enabled: bool
-    default_max_retry_attempts: int
-    default_retry_delay_minutes: int
 
 
 ROLE_DESCRIPTIONS: dict[AgentRoleEnum, dict[str, str]] = {
@@ -505,9 +502,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_enabled_builtin_tools=[],
-        default_auto_retry_enabled=False,
-        default_max_retry_attempts=3,
-        default_retry_delay_minutes=60,
     ),
     AgentRoleEnum.APPOINTMENT_AGENT: RoleConfig(
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -521,9 +515,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_enabled_builtin_tools=[],
-        default_auto_retry_enabled=True,
-        default_max_retry_attempts=3,
-        default_retry_delay_minutes=60,
     ),
     AgentRoleEnum.QUALIFICATION_AGENT: RoleConfig(
         role=AgentRoleEnum.QUALIFICATION_AGENT,
@@ -537,9 +528,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good`
         default_amplua=YandexAmpluaEnum.GOOD,
         default_enabled_builtin_tools=[],
-        default_auto_retry_enabled=True,
-        default_max_retry_attempts=2,  # don't over-pursue leads
-        default_retry_delay_minutes=30,
     ),
     AgentRoleEnum.REMINDER_AGENT: RoleConfig(
         role=AgentRoleEnum.REMINDER_AGENT,
@@ -553,9 +541,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_enabled_builtin_tools=[],
-        default_auto_retry_enabled=True,
-        default_max_retry_attempts=3,
-        default_retry_delay_minutes=120,  # space out reminders (2 hours)
     ),
     AgentRoleEnum.SALES_AGENT: RoleConfig(
         role=AgentRoleEnum.SALES_AGENT,
@@ -569,9 +554,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good` for upbeat pitch
         default_amplua=YandexAmpluaEnum.GOOD,
         default_enabled_builtin_tools=[],
-        default_auto_retry_enabled=True,
-        default_max_retry_attempts=3,  # persistence matters
-        default_retry_delay_minutes=60,
     ),
     AgentRoleEnum.SATISFACTION_AGENT: RoleConfig(
         role=AgentRoleEnum.SATISFACTION_AGENT,
@@ -585,9 +567,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_enabled_builtin_tools=[],
-        default_auto_retry_enabled=True,
-        default_max_retry_attempts=2,  # moderate persistence
-        default_retry_delay_minutes=45,
     ),
     AgentRoleEnum.SUPPORT_AGENT: RoleConfig(
         role=AgentRoleEnum.SUPPORT_AGENT,
@@ -601,9 +580,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,  # calm, reassuring; friendly delivery
         default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_enabled_builtin_tools=[],
-        default_auto_retry_enabled=False,  # inbound only — no retries
-        default_max_retry_attempts=3,  # unused; kept for shape consistency
-        default_retry_delay_minutes=60,
     ),
     AgentRoleEnum.REACTIVATION_AGENT: RoleConfig(
         role=AgentRoleEnum.REACTIVATION_AGENT,
@@ -617,9 +593,6 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_enabled_builtin_tools=[],
-        default_auto_retry_enabled=True,
-        default_max_retry_attempts=2,  # respect their decision
-        default_retry_delay_minutes=120,  # space out win-back attempts
     ),
     AgentRoleEnum.CONFIRMATION_AGENT: RoleConfig(
         role=AgentRoleEnum.CONFIRMATION_AGENT,
@@ -633,8 +606,5 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.NEUTRAL,
         default_enabled_builtin_tools=[],
-        default_auto_retry_enabled=True,
-        default_max_retry_attempts=3,
-        default_retry_delay_minutes=30,  # timely confirmation matters
     ),
 }

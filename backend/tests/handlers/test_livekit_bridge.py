@@ -26,7 +26,7 @@ def test_mark_echo_is_flat_name():
 
 def test_encode_media_shape_and_mulaw_size():
     pcm = _sine_pcm8k(ms=200)
-    ev = lb.encode_media_for_ws(pcm)
+    ev = lb.encode_media_for_ws(pcm, lb.TRACK_CALLER)
     assert "event" not in ev  # caller media must be bare {"media": ...}; an "event" key gets dropped
     mulaw = base64.b64decode(ev["media"]["payload"])
     assert len(mulaw) == len(pcm) // 2  # 1 byte/mulaw sample vs 2 bytes/pcm16 sample, same rate
@@ -34,7 +34,7 @@ def test_encode_media_shape_and_mulaw_size():
 
 def test_decode_media_round_trips_and_ignores_non_media():
     pcm = _sine_pcm8k(ms=200)
-    back = lb.decode_media_from_ws(lb.encode_media_for_ws(pcm))
+    back = lb.decode_media_from_ws(lb.encode_media_for_ws(pcm, lb.TRACK_CALLER))
     assert back is not None
     assert len(back) == len(pcm)  # pure mulaw round-trip — no resampling, same length
     assert pcm16_rms(back) > pcm16_rms(pcm) * 0.5  # energy preserved through mulaw companding

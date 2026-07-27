@@ -830,9 +830,6 @@ def build_assistant_config(assistant: Assistant) -> dict:
         role_type=assistant.role_type,
         transcript_email_recipients=assistant.transcript_email_recipients,
         forward_phone_number=assistant.forward_phone_number,
-        auto_retry_enabled=assistant.auto_retry_enabled,
-        auto_retry_max_attempts=assistant.auto_retry_max_attempts,
-        auto_retry_delay_minutes=assistant.auto_retry_delay_minutes,
         self_improve_enabled=assistant.self_improve_enabled,
         enabled_integration_connection_ids=assistant.enabled_integration_connection_ids,
     )

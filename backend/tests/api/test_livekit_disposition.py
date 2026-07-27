@@ -6,14 +6,13 @@ import httpx
 import orjson
 import pytest
 from livekit import api, rtc
-from sqlalchemy import select
 
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import CallOutcomeEnum, CallStatusEnum, EndCallReasonEnum
+from src.handlers.call_helpers.telephony.livekit_bridge import run_bridge
 from src.handlers.call_helpers.telephony.livekit_dispatcher import BridgeDispatcher
 from src.handlers.call_helpers.telephony.livekit_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
 from src.handlers.call_helpers.telephony.livekit_webhook import disconnect_reason_to_end_reason
-from src.models.call import Call
 from src.services.call import CallService
 
 
@@ -93,7 +92,7 @@ async def test_disposition_pipeline_end_to_end(test_client, db_session, test_use
         outgoing_number="+74951234567",
         assistant_id=test_assistant.id,
         team_id=None,
-        assistant_config={"auto_retry_enabled": True, "auto_retry_max_attempts": 3, "auto_retry_delay_minutes": 60},
+        assistant_config={},
         workspace_id=test_user.workspace_id,
         currency=CurrencyEnum.RUB,
     )
@@ -120,7 +119,7 @@ async def test_disposition_pipeline_end_to_end(test_client, db_session, test_use
     ev.participant.identity = "caller-+79991234567"
     ev.participant.disconnect_reason = rtc.DisconnectReason.USER_UNAVAILABLE
 
-    await BridgeDispatcher(url="http://lk:7880", key="k", secret=secret)._route(ev)
+    await BridgeDispatcher(url="http://lk:7880", key="k", secret=secret, spawn=run_bridge)._route(ev)
     assert "content" in captured, "dispatcher did not POST a disposition"
 
     sig_headers = {
@@ -135,5 +134,3 @@ async def test_disposition_pipeline_end_to_end(test_client, db_session, test_use
     assert call.status == CallStatusEnum.COMPLETED
     assert call.end_call_reason == EndCallReasonEnum.NO_ANSWER
     assert call.outcome == CallOutcomeEnum.NO_CONNECTION
-    retries = (await db_session.execute(select(Call).where(Call.parent_call_id == call.id))).scalars().all()
-    assert len(retries) == 1 and retries[0].retry_count == 1

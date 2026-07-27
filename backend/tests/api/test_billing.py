@@ -328,8 +328,8 @@ async def test_topup_requires_owner(test_client, create_auth_headers):
 
 @pytest.mark.parametrize(
     "spend_cap",
-    [0, 100_000, None],
-    ids=["zero", "positive", "null-removes-cap"],
+    [100_000, None],
+    ids=["positive", "null-removes-cap"],
 )
 async def test_set_spend_cap_persists(test_client, auth_headers, create_billing_plan, create_subscription, spend_cap):
     plan = await create_billing_plan()
@@ -346,11 +346,18 @@ async def test_set_spend_cap_404_when_no_subscription(test_client, auth_headers,
     assert response.status_code == 404
 
 
-async def test_set_spend_cap_rejects_negative(test_client, auth_headers, create_billing_plan, create_subscription):
+@pytest.mark.parametrize("bad_cap", [-1, 0], ids=["negative", "zero-is-a-lockout-not-a-limit"])
+async def test_set_spend_cap_rejects_below_one(
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+    bad_cap,
+):
     plan = await create_billing_plan()
     await create_subscription(plan=plan)
-    response = await test_client.put("/billing/spend-cap", json={"spend_cap": -1}, headers=auth_headers)
-    assert response.status_code == 422
+    response = await test_client.put("/billing/spend-cap", json={"spend_cap": bad_cap}, headers=auth_headers)
+    assert response.status_code == 422  # cap=0 would block every call at zero spend; None is how you remove a cap
 
 
 async def test_change_plan_400_when_no_active_subscription(test_client, auth_headers, create_billing_plan):
@@ -388,6 +395,137 @@ async def test_change_plan_requires_owner(test_client, create_auth_headers, crea
         headers=member_headers,
     )
     assert response.status_code == 403
+
+
+async def test_change_plan_upgrade_debits_balance(
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+):
+    old_plan = await create_billing_plan(slug="api-up-old", monthly_price=100_000)
+    new_plan = await create_billing_plan(slug="api-up-new", monthly_price=200_000)
+    await create_subscription(plan=old_plan, credit_balance=10_000_000)
+
+    response = await test_client.post(
+        "/billing/change-plan",
+        json={"new_plan_id": str(new_plan.id), "billing_interval": "monthly"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["amount_charged"] > 0
+    assert body["subscription"]["plan_id"] == str(new_plan.id)
+    assert body["subscription"]["credit_balance"] == 10_000_000 - body["amount_charged"]
+
+
+async def test_change_plan_upgrade_insufficient_balance_400(
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+):
+    old_plan = await create_billing_plan(slug="api-up-short-old", monthly_price=100_000)
+    new_plan = await create_billing_plan(slug="api-up-short-new", monthly_price=200_000)
+    await create_subscription(plan=old_plan, credit_balance=0)
+
+    response = await test_client.post(
+        "/billing/change-plan",
+        json={"new_plan_id": str(new_plan.id), "billing_interval": "monthly"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+    assert "Недостаточно средств" in response.json()["error"]["message"]
+
+
+async def test_preview_change_plan_upgrade_shows_debit(
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+):
+    old_plan = await create_billing_plan(slug="pv-up-old", monthly_price=100_000)
+    new_plan = await create_billing_plan(slug="pv-up-new", monthly_price=200_000)
+    await create_subscription(plan=old_plan, credit_balance=10_000_000)
+
+    response = await test_client.post(
+        "/billing/change-plan/preview",
+        json={"new_plan_id": str(new_plan.id), "billing_interval": "monthly"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["direction"] == "upgrade"
+    assert body["net_charge"] > 0
+    assert body["net_credit"] == 0
+    assert body["requires_topup"] is False
+    assert body["interval_changed"] is False
+
+
+async def test_preview_change_plan_downgrade_shows_credit(
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+):
+    old_plan = await create_billing_plan(slug="pv-dn-old", monthly_price=200_000)
+    new_plan = await create_billing_plan(slug="pv-dn-new", monthly_price=100_000)
+    await create_subscription(plan=old_plan, credit_balance=0)
+
+    response = await test_client.post(
+        "/billing/change-plan/preview",
+        json={"new_plan_id": str(new_plan.id), "billing_interval": "monthly"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["direction"] == "downgrade"
+    assert body["net_credit"] > 0
+    assert body["net_charge"] == 0
+
+
+async def test_preview_change_plan_interval_upgrade_requires_topup(
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+):
+    plan = await create_billing_plan(slug="pv-int", monthly_price=100_000, yearly_price=1_000_000)
+    await create_subscription(plan=plan, credit_balance=1_000)
+
+    response = await test_client.post(
+        "/billing/change-plan/preview",
+        json={"new_plan_id": str(plan.id), "billing_interval": "yearly"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["direction"] == "upgrade"
+    assert body["interval_changed"] is True
+    assert body["requires_topup"] is True
+    assert body["shortfall"] > 0
+
+
+async def test_preview_change_plan_requires_owner(test_client, create_auth_headers, create_billing_plan):
+    plan = await create_billing_plan(slug="pv-owner")
+    member_headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
+    response = await test_client.post(
+        "/billing/change-plan/preview",
+        json={"new_plan_id": str(plan.id), "billing_interval": "monthly"},
+        headers=member_headers,
+    )
+    assert response.status_code == 403
+
+
+async def test_preview_change_plan_400_when_no_active_subscription(test_client, auth_headers, create_billing_plan):
+    plan = await create_billing_plan(slug="pv-no-sub")
+    response = await test_client.post(
+        "/billing/change-plan/preview",
+        json={"new_plan_id": str(plan.id), "billing_interval": "monthly"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
 
 
 async def _create_invoice(

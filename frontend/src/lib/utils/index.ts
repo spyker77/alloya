@@ -35,6 +35,8 @@ export {
 	isWhisperMessage,
 	getWhisperText,
 	transcriptAction,
+	groupPositions,
+	buildTranscriptRows,
 	type TranscriptAction,
 	computeMessageOffset,
 	computeAllOffsets,
@@ -46,7 +48,7 @@ export {
 } from './conversation';
 
 export { escapeCsvCell, buildCsv, downloadCsv } from './csv';
-export { isMac, downloadBlob, downloadJson } from './browser';
+export { isMac, activateOnKey, copyText, downloadBlob, downloadJson } from './browser';
 export { toggleSort, type SortDirection } from './sort';
 export { blockedDestinationReason, ALLOWED_CALL_PREFIXES } from './destination';
 export { parseContactsCsv, type CampaignCsvContact, type ParseContactsCsvResult } from './contacts-csv';

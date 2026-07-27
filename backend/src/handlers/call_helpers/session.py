@@ -5,9 +5,10 @@ import time
 import orjson
 
 from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL
+from src.ai.prompt_assembler import build_opening_directive
 from src.enums.assistant import FirstMessageModeEnum
 from src.handlers.call_helpers.constants import TIMEOUTS, build_vad_config
-from src.handlers.call_helpers.provider import greeting_response_create
+from src.handlers.call_helpers.provider import trigger_response
 from src.utils.text_utils import substitute_variables
 
 logger = logging.getLogger(__name__)
@@ -107,17 +108,20 @@ class CallSessionManager:
         initial_message = self._build_initial_message(config)
         # Disable VAD while the assistant speaks first (consent and/or greeting).
         turn_detection = None if initial_message else build_vad_config()
-        await self.push_session_update(ws, turn_detection, self.handler.system_message)
+        opening_prompt = self.handler.system_message
+        if initial_message:
+            opening_prompt = f"{opening_prompt}\n\n{build_opening_directive(initial_message)}"
+        await self.push_session_update(ws, turn_detection, opening_prompt)
         await self.handler._cp_inject_call_facts(ws)  # facts the model needs but must not ask the caller for
         if initial_message:
-            await self._send_initial_message(ws, initial_message)
+            await self._trigger_first_response(ws, initial_message)
 
-    async def _send_initial_message(self, ws, message: str):
-        logger.info(f"Sending initial assistant message for call {self.handler.call_id}: {message[:100]}...")
+    async def _trigger_first_response(self, ws, message: str):
+        logger.info(f"Triggering opening line for call {self.handler.call_id}: {message[:100]}...")
 
         await asyncio.sleep(TIMEOUTS.SESSION_INIT_WAIT)
         self.handler.state.waiting_for_initial_greeting = True
-        await ws.send(orjson.dumps(greeting_response_create(message)).decode())
+        await ws.send(orjson.dumps(trigger_response()).decode())
 
     async def wait_for_greeting_playback_then_enable_vad(self) -> None:
         try:

@@ -30,7 +30,7 @@ from src.handlers.call_helpers.provider import (
     recoverable_error_should_reprompt,
 )
 from src.handlers.call_helpers.response_output import dead_turn_recovery_command
-from src.handlers.call_helpers.turn_engine import TurnEngine
+from src.handlers.call_helpers.turn_engine import PCM16_BYTES_PER_SAMPLE, TurnEngine
 from src.infrastructure.db import db_context
 from src.infrastructure.speechkit import synthesize_speech
 from src.schemas.call import AssistantConfig, TeammateRef
@@ -93,6 +93,7 @@ class ControlPlaneMixin(ABC):
     _routed_this_utterance: bool = False
     _idle_reengaged: bool = False
     _cp_self_speech: str | None = None
+    _cp_self_speech_until: float = 0.0
     _completed_side_actions: frozenset[tuple[SideActionEnum, str]] = frozenset()
     _pending_post_swap_reply: bool = False
     _post_swap_fallback_task: asyncio.Task[Any] | None = None
@@ -116,7 +117,8 @@ class ControlPlaneMixin(ABC):
     def _cp_audible_until_monotonic(self) -> float: ...
 
     def _cp_elapsed_silence(self) -> float:
-        return time.monotonic() - max(self._cp_last_activity_monotonic, self._cp_audible_until_monotonic)
+        audible_until = max(self._cp_audible_until_monotonic, self._cp_self_speech_until)
+        return time.monotonic() - max(self._cp_last_activity_monotonic, audible_until)
 
     @abstractmethod
     async def _cp_swap(self, target_config: AssistantConfig) -> None: ...
@@ -160,7 +162,7 @@ class ControlPlaneMixin(ABC):
 
     @property
     def _cp_can_escalate(self) -> bool:
-        return True  # telephony overrides: no forward number = nothing to announce
+        return False
 
     @property
     def _reflex_session_live(self) -> bool:
@@ -170,8 +172,6 @@ class ControlPlaneMixin(ABC):
         return  # default (web): the browser-receive finally finalizes; telephony overrides to finalize_call_once()
 
     async def _cp_pump_provider(self) -> None:
-        # Drive the provider socket: forward each frame via the per-leg dispatch hook, and when a mid-call reconnect
-        # is requested, leave the dead iterator and rebind to the fresh socket (reconnect runs BETWEEN frames).
         while not self.state.finalized:
             ws = self.provider_ws
             if ws is None:
@@ -194,8 +194,6 @@ class ControlPlaneMixin(ABC):
                 await self._cp_reconnect_session()
 
     async def _cp_reconnect_session(self) -> None:
-        # Shared teardown → reopen → resume-without-re-greeting. The two genuine per-leg deltas are hooks:
-        # _cp_send_reconnect_config (how config reaches the fresh socket) and _cp_on_reopen_failure (how to end).
         self._reconnect_requested = False
         self._reconnect_count += 1
         self._empty_text_streak = 0
@@ -203,8 +201,6 @@ class ControlPlaneMixin(ABC):
             f"{self._cp_label} - reconnecting realtime session ({self._reconnect_count}/{MAX_SESSION_RECONNECTS})"
         )
 
-        # Capture the resume context BEFORE the bridge line is spoken: _cp_play_reengagement persists an assistant
-        # message, which would otherwise mask the last caller turn (pending→None) and poison the summary tail.
         pending = self._cp_pending_caller_text()
         augmented = self.reconnect_system_message(self.system_message)
 
@@ -255,9 +251,6 @@ class ControlPlaneMixin(ABC):
         self._idle_reengaged = False
 
     def _cp_on_caller_speech(self) -> None:
-        # Caller started speaking (barge-in / re-engagement): re-arm the check-in + clock but NOT the dead-turn flag —
-        # only a completed transcript counts as a real turn for that. Callers keep the _idle_nudge_in_flight echo
-        # guard inline ABOVE this call, so the assistant's own audio echoing back never re-arms anything.
         self._cp_mark_activity()
         self._idle_reengaged = False
 
@@ -289,9 +282,6 @@ class ControlPlaneMixin(ABC):
         await self.provider_ws.send(orjson.dumps(dead_turn_recovery_command()).decode())
 
     async def _maybe_idle_reengage(self, elapsed_silence: float, silence_timeout: float) -> None:
-        # ONE re-engagement check-in a LEAD before the silence hangup. Silence is measured from the last
-        # delivered turn (caller OR assistant audio), so a caller still thinking after an open question isn't
-        # nagged. The spoken goodbye at the timeout itself is handled by the silence monitor via _cp_speak_farewell.
         if self._idle_reengaged or not self._reflex_session_live or self._cp_caller_speaking:
             return
         nudge_at = silence_timeout - TIMEOUTS.IDLE_REENGAGE_LEAD
@@ -316,6 +306,8 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_play_pcm(self, pcm: bytes, rate: int, text: str) -> None:
         self._cp_self_speech = text
+        clip_seconds = len(pcm) / (rate * PCM16_BYTES_PER_SAMPLE)
+        self._cp_self_speech_until = time.monotonic() + clip_seconds + TIMEOUTS.IDLE_ECHO_TAIL
         try:
             await self._cp_emit_pcm(pcm, rate)
         finally:
@@ -600,8 +592,6 @@ class ControlPlaneMixin(ABC):
         await self._cp_apply_end()
 
     async def _apply_escalate_decision(self) -> None:
-        # Mirror _apply_end_decision, but ALWAYS announce: the model is told nothing about transfers, so unlike a
-        # goodbye it never says this itself — no last_response_heard gate, or an escalate becomes a silent yank.
         if self.state.finalized or self._cp_ending:
             return
         if self._cp_caller_speaking:

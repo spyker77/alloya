@@ -12,7 +12,7 @@ from src.enums.notification import NotificationEventEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.payments.base import WIRE_PROVIDERS
 from src.models.billing import LegalEntityProfile, Payment, Subscription
-from src.services.billing import is_paid_through
+from src.services.billing import is_paid_through, is_renewal_due
 from src.services.invoice import InvoiceService
 from src.services.payment import PaymentService
 from src.services.workspace import get_workspace_owner
@@ -220,6 +220,10 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
             await release_workspace_phones_task.kiq(str(workspace_id))
             logger.info(f"Subscription {sub_id} cancelled at period end")
             return {"status": "cancelled"}
+
+        if not is_renewal_due(subscription, utcnow()):
+            logger.info(f"Subscription {sub_id} not due (period_end={subscription.current_period_end}), skipping")
+            return {"status": "skipped", "reason": "not_due"}
 
         plan = subscription.plan
         base_price = (

@@ -34,15 +34,14 @@
 		return `callchart-tooltip-${date}`;
 	}
 
-	function pickLabelStride(granularity: ChartGranularity, count: number): number {
-		if (granularity !== 'day') return 1;
+	function pickLabelStride(count: number): number {
 		if (count <= 7) return 1;
 		if (count <= 14) return 2;
 		return Math.ceil(count / 5);
 	}
 
 	const chartData = $derived.by(() => {
-		const stride = pickLabelStride(granularity, data.length);
+		const stride = pickLabelStride(data.length);
 		return data.map((item, index) => ({
 			...item,
 			label: index % stride === 0 ? formatChartLabel(item.date, granularity, data.length) : '',
@@ -104,7 +103,7 @@
 						{#if day.calls > 0}
 							<button
 								type="button"
-								class="relative flex w-2.5 origin-bottom cursor-pointer touch-manipulation flex-col items-center gap-1 transition-transform duration-200 ease-out hover:scale-110 focus:outline-none sm:w-4 lg:w-5"
+								class="focus-visible:ring-ring relative flex w-full origin-bottom cursor-pointer touch-manipulation flex-col items-center justify-end gap-1 rounded-sm transition-transform duration-200 ease-out hover:scale-110 focus-visible:ring-2 focus-visible:outline-none"
 								onclick={(e) => {
 									e.stopPropagation();
 									toggleTooltip(day.date);
@@ -120,7 +119,7 @@
 								<!-- Completed segment - pill shape -->
 								{#if day.completed > 0}
 									<div
-										class="bg-primary shadow-primary/30 w-full origin-bottom [animation:var(--animate-grow-up)] rounded-full shadow-lg [animation-delay:var(--delay,0ms)]"
+										class="bg-primary shadow-primary/30 w-2.5 origin-bottom sm:w-4 lg:w-5 [animation:var(--animate-grow-up)] rounded-full shadow-lg [animation-delay:var(--delay,0ms)]"
 										style:height="{completedPx}px"
 									></div>
 								{/if}
@@ -128,7 +127,7 @@
 								<!-- Error segment - pill shape -->
 								{#if day.errors > 0}
 									<div
-										class="bg-destructive shadow-destructive/30 w-full origin-bottom [animation:var(--animate-grow-up)] rounded-full shadow-lg [animation-delay:var(--delay,0ms)]"
+										class="bg-destructive shadow-destructive/30 w-2.5 origin-bottom sm:w-4 lg:w-5 [animation:var(--animate-grow-up)] rounded-full shadow-lg [animation-delay:var(--delay,0ms)]"
 										style:height="{errorPx}px"
 									></div>
 								{/if}
@@ -171,7 +170,7 @@
 		<!-- X-axis labels -->
 		<div class="text-muted-foreground mt-4 flex justify-around text-xs font-medium">
 			{#each chartData as day (day.date)}
-				<span class="x-label group relative min-w-0 flex-1 cursor-default text-center whitespace-nowrap">
+				<span class="group relative min-w-0 flex-1 cursor-default text-center whitespace-nowrap">
 					{day.label}
 					<span
 						class="glass border-border pointer-events-none absolute -top-8 left-1/2 z-10 -translate-x-1/2 rounded-sm border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100"

@@ -35,6 +35,9 @@ function applyTheme(resolved: ResolvedTheme, instant = false) {
 
 	root.classList.toggle('dark', resolved === 'dark');
 
+	const background = getComputedStyle(root).getPropertyValue('--color-background').trim();
+	if (background) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', background);
+
 	if (instant) {
 		requestAnimationFrame(() => {
 			requestAnimationFrame(() => {

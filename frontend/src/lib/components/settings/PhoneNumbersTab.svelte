@@ -43,7 +43,7 @@
 		RefreshCw,
 		RotateCcw
 	} from 'lucide-svelte';
-	import { formatDate, getErrorMessage } from '$lib/utils';
+	import { copyText, formatDate, getErrorMessage } from '$lib/utils';
 	import { COPY_FEEDBACK_DURATION_MS } from '$lib/constants';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
@@ -52,8 +52,6 @@
 	import PhoneStatusBadge from './phone-numbers/PhoneStatusBadge.svelte';
 	import { canRetest, diagnosticReason, isTransitioning, sourceLabel } from './phone-numbers/helpers';
 
-	// Phone list itself stays as separate $state so the WebSocket handler
-	// can mutate individual rows without going through createResource.
 	let phoneNumbers = $state<PhoneNumber[]>([]);
 	let assistants = $state<Assistant[]>([]);
 
@@ -107,21 +105,20 @@
 
 	async function copyEditingPhoneNumber() {
 		if (!editingPhoneNumber) return;
-		try {
-			await navigator.clipboard.writeText(editingPhoneNumber.phone_number);
-			phoneCopied = true;
-			clearTimeout(phoneCopyTimer);
-			phoneCopyTimer = setTimeout(() => (phoneCopied = false), COPY_FEEDBACK_DURATION_MS);
-		} catch {
+		if (!(await copyText(editingPhoneNumber.phone_number))) {
 			toast.error(m.settings_phone_copy_failed());
+			return;
 		}
+		phoneCopied = true;
+		clearTimeout(phoneCopyTimer);
+		phoneCopyTimer = setTimeout(() => (phoneCopied = false), COPY_FEEDBACK_DURATION_MS);
 	}
 
 	function handleWizardAttached(phone: PhoneNumber) {
 		phoneNumbers = [phone, ...phoneNumbers];
 		showAddWizard = false;
 		if (phone.source === 'byoc_forwarding') {
-			forwardingInstructionsFor = phone; // show the **21*…# code immediately
+			forwardingInstructionsFor = phone; // show the carrier forwarding codes immediately
 		} else if (phone.source === 'byoc_sip') {
 			if (phone.status === 'active') {
 				toast.success(m.toasts_sipattached());

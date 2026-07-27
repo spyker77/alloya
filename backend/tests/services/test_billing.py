@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import delete, func, select
+from sqlalchemy.orm import joinedload
 
 from src.ai.models import Unit, price_usage
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
@@ -14,6 +15,7 @@ from src.models.cost_event import CostEvent
 from src.services.billing import (
     _calculate_plan_cost,
     calculate_call_billing,
+    resolve_entitlement,
 )
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
@@ -458,3 +460,86 @@ async def test_current_call_is_excluded_from_its_own_bundle(create_subscription,
 
     assert priced == 6_000  # 300s in-bundle free + 300s overage → 300 * 1200 // 60
     assert double_counted == 12_000  # counts the call against itself: all 600s billed
+
+
+async def _admitting_subscription(create_subscription, db_session, state: str, **overrides):
+    now = utcnow()
+    if state == "trialing":
+        base = {"status": SubscriptionStatusEnum.TRIALING, "current_period_start": now - timedelta(hours=1)}
+    elif state == "active_paid":
+        base = {
+            "status": SubscriptionStatusEnum.ACTIVE,
+            "current_period_start": now - timedelta(days=1),
+            "current_period_end": now + timedelta(days=29),
+            "credit_balance": 100_000,
+        }
+    elif state == "past_due_balance":
+        base = {
+            "status": SubscriptionStatusEnum.PAST_DUE,
+            "current_period_start": now - timedelta(days=1),
+            "current_period_end": now - timedelta(days=1),  # not paid-through → falls to the balance branch
+            "credit_balance": 100_000,
+        }
+    else:
+        raise AssertionError(state)
+    sub = await create_subscription(**base, **overrides)
+    # resolve_entitlement reads subscription.plan (lazy="raise"); prod eager-loads it, so mirror that here.
+    loaded = await db_session.execute(
+        select(Subscription).options(joinedload(Subscription.plan)).where(Subscription.id == sub.id)
+    )
+    return loaded.unique().scalar_one()
+
+
+@pytest.mark.parametrize("state", ["trialing", "active_paid", "past_due_balance"])
+async def test_spend_cap_blocks_in_every_admitting_state(create_subscription, db_session, state):
+    sub = await _admitting_subscription(
+        create_subscription,
+        db_session,
+        state,
+        spend_cap=50_000,
+        period_debit_minor=50_000,
+    )
+
+    entitlement = await resolve_entitlement(sub)
+
+    assert entitlement.admits is False, f"cap escaped in state={state}"
+    assert entitlement.blocked_i18n_key == "billing_blocked_spend_cap"
+
+
+@pytest.mark.parametrize("state", ["trialing", "active_paid", "past_due_balance"])
+async def test_spend_cap_admits_when_under_the_cap(create_subscription, db_session, state):
+    sub = await _admitting_subscription(
+        create_subscription,
+        db_session,
+        state,
+        spend_cap=50_000,
+        period_debit_minor=49_999,
+    )
+
+    assert (await resolve_entitlement(sub)).admits is True
+
+
+@pytest.mark.parametrize("state", ["trialing", "active_paid", "past_due_balance"])
+async def test_no_cap_admits_regardless_of_spend(create_subscription, db_session, state):
+    sub = await _admitting_subscription(
+        create_subscription,
+        db_session,
+        state,
+        spend_cap=None,
+        period_debit_minor=10_000_000,
+    )
+
+    assert (await resolve_entitlement(sub)).admits is True
+
+
+async def test_spend_cap_does_not_alter_billing(create_subscription, create_call, test_user, test_billing_plan):
+    now = utcnow()
+    await create_subscription(
+        current_period_start=now - timedelta(days=1),
+        current_period_end=now + timedelta(days=29),
+        spend_cap=1,  # already exceeded by any spend
+        period_debit_minor=1_000_000,
+    )
+    cost = await calculate_call_billing(test_user.workspace_id, 60)  # well within included minutes
+
+    assert cost == 0  # bundle discount preserved; the cap did not force full-rate billing

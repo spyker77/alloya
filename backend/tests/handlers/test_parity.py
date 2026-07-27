@@ -26,7 +26,6 @@ from src.handlers.call_helpers.control_plane import (
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.knowledge_retrieval import KbRetrieval
 from src.handlers.call_helpers.messages import MessageInput
-from src.handlers.call_helpers.provider import GREETING_INSTRUCTION_PREFIX
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.session import CallSessionManager
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
@@ -460,7 +459,7 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
     assert "conversation.item.create" in types and "response.create" in types  # pending caller turn re-driven
     driven = next(m for m in sent if m["type"] == "conversation.item.create")
     assert driven["item"]["content"][0]["text"] == "расскажи о сервисе"  # the real caller turn, uniform on both legs
-    assert not any(GREETING_INSTRUCTION_PREFIX.strip() in orjson.dumps(m).decode() for m in sent)
+    assert not any("Первая реплика" in orjson.dumps(m).decode() for m in sent)
 
 
 def _stub_kb_retrieval(monkeypatch) -> None:

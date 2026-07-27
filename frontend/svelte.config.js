@@ -1,10 +1,7 @@
-import { createHash } from 'node:crypto';
 import adapter from '@sveltejs/adapter-node';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
-import { SPECULATION_RULES_JSON } from './src/lib/speculation-rules.ts';
 
 const PRERENDER_ORIGIN = process.env.PUBLIC_BASE_URL || 'https://alloya.ru';
-const speculationHash = `sha256-${createHash('sha256').update(SPECULATION_RULES_JSON).digest('base64')}`;
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
@@ -21,7 +18,7 @@ const config = {
 				'base-uri': ['self'],
 				'object-src': ['none'],
 				'form-action': ['self'],
-				'script-src': ['self', 'https://mc.yandex.ru', speculationHash],
+				'script-src': ['self', 'https://mc.yandex.ru'],
 				'style-src': ['self', 'unsafe-inline'],
 				'font-src': ['self', 'data:'],
 				'img-src': ['self', 'data:', 'https:'],

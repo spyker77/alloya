@@ -138,6 +138,7 @@ const FAQ_ENTRY = {
 	trial: { q: m.website_pricing_faq_trial_q, a: m.website_pricing_faq_trial_a },
 	calls: { q: m.website_pricing_faq_calls_q, a: m.website_pricing_faq_calls_a },
 	numbers: { q: m.website_pricing_faq_numbers_q, a: m.website_pricing_faq_numbers_a },
+	keepnumber: { q: m.website_pricing_faq_keepnumber_q, a: m.website_pricing_faq_keepnumber_a },
 	cancel: { q: m.website_pricing_faq_cancel_q, a: m.website_pricing_faq_cancel_a },
 	paymentmethods: {
 		q: m.website_pricing_faq_paymentmethods_q,
@@ -179,6 +180,7 @@ export const PRICING_FAQ_KEYS = [
 	'calls',
 	'metering',
 	'numbers',
+	'keepnumber',
 	'numbersuspension',
 	'paymentmethods',
 	'legalentity',

@@ -48,9 +48,6 @@
 		forwardPhoneNumber = $bindable(''),
 		selectedKnowledgeDocIds = $bindable<string[]>([]),
 		selfImproveEnabled = $bindable(false),
-		autoRetryEnabled = $bindable(false),
-		autoRetryMaxAttempts = $bindable(3),
-		autoRetryDelayMinutes = $bindable(60),
 		selectedIntegrationConnectionIds = $bindable<string[] | null>(null),
 		selectedMcpConnectionIds = $bindable<string[] | null>(null),
 		selectedRoleKey = undefined,
@@ -73,9 +70,6 @@
 		forwardPhoneNumber: string;
 		selectedKnowledgeDocIds: string[];
 		selfImproveEnabled: boolean;
-		autoRetryEnabled: boolean;
-		autoRetryMaxAttempts: number;
-		autoRetryDelayMinutes: number;
 		selectedIntegrationConnectionIds: string[] | null;
 		selectedMcpConnectionIds: string[] | null;
 		selectedRoleKey?: string;
@@ -626,44 +620,6 @@
 				<Label for="selfImproveEnabled" class="cursor-pointer">
 					{m.assistants_form_selfimproveenabled()}
 				</Label>
-			</div>
-		</CardContent>
-	</Card>
-
-	<!-- Auto-retry on no answer -->
-	<Card>
-		<CardHeader>
-			<CardTitle>{m.assistants_form_autoretry()}</CardTitle>
-			<CardDescription>{m.assistants_form_autoretrydesc()}</CardDescription>
-		</CardHeader>
-		<CardContent>
-			<div class="space-y-4">
-				<div class="flex items-center gap-3">
-					<Switch
-						id="autoRetryEnabled"
-						bind:checked={autoRetryEnabled}
-						{disabled}
-						aria-label={m.assistants_form_enableautoretry()}
-					/>
-					<Label for="autoRetryEnabled" class="cursor-pointer">
-						{m.assistants_form_enableautoretry()}
-					</Label>
-				</div>
-
-				{#if autoRetryEnabled}
-					<div class="grid gap-4 md:grid-cols-2">
-						<Field label={m.assistants_form_retrymaxattempts()}>
-							{#snippet control(props)}
-								<Input {...props} type="number" min={1} max={10} bind:value={autoRetryMaxAttempts} {disabled} />
-							{/snippet}
-						</Field>
-						<Field label={m.assistants_form_retrydelayminutes()}>
-							{#snippet control(props)}
-								<Input {...props} type="number" min={1} max={1440} bind:value={autoRetryDelayMinutes} {disabled} />
-							{/snippet}
-						</Field>
-					</div>
-				{/if}
 			</div>
 		</CardContent>
 	</Card>

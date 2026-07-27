@@ -8,6 +8,7 @@ from src.enums.billing import (
     InvoiceStatusEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
+    PlanChangeDirectionEnum,
     SubscriptionStatusEnum,
 )
 from src.enums.common import CurrencyEnum
@@ -133,8 +134,20 @@ class ChangePlanResponse(BaseModel):
     message: str
 
 
+class PlanChangePreviewResponse(BaseModel):
+    direction: PlanChangeDirectionEnum
+    net_charge: int  # debited from the balance on an upgrade
+    net_credit: int  # credited to the balance on a downgrade
+    credit_for_remaining: int  # prorated credit for the old plan's unused period
+    new_prorated_cost: int
+    interval_changed: bool
+    requires_topup: bool  # net_charge exceeds the current balance
+    shortfall: int  # top up this much first when requires_topup
+    currency: CurrencyEnum
+
+
 class SpendCapUpdateRequest(BaseModel):
-    spend_cap: int | None = Field(None, ge=0)
+    spend_cap: int | None = Field(None, ge=1)
 
 
 class TopupRequest(BaseModel):

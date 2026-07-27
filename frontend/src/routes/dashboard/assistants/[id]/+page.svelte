@@ -214,9 +214,6 @@
 	let transcriptEmails = $state<string[]>([]);
 	let forwardPhoneNumber = $state('');
 	let selfImproveEnabled = $state(false);
-	let autoRetryEnabled = $state(false);
-	let autoRetryMaxAttempts = $state(3);
-	let autoRetryDelayMinutes = $state(60);
 	let selectedKnowledgeDocIds = $state<string[]>([]);
 	let selectedIntegrationConnectionIds = $state<string[] | null>(null);
 	let selectedMcpConnectionIds = $state<string[] | null>(null);
@@ -243,9 +240,6 @@
 		transcriptEmails: string[];
 		forwardPhoneNumber: string;
 		selfImproveEnabled: boolean;
-		autoRetryEnabled: boolean;
-		autoRetryMaxAttempts: number;
-		autoRetryDelayMinutes: number;
 		selectedKnowledgeDocIds: string[];
 		selectedIntegrationConnectionIds: string[] | null;
 		selectedMcpConnectionIds: string[] | null;
@@ -267,9 +261,6 @@
 			transcriptEmails: [...transcriptEmails],
 			forwardPhoneNumber,
 			selfImproveEnabled,
-			autoRetryEnabled,
-			autoRetryMaxAttempts,
-			autoRetryDelayMinutes,
 			selectedKnowledgeDocIds: [...selectedKnowledgeDocIds],
 			selectedIntegrationConnectionIds:
 				selectedIntegrationConnectionIds === null ? null : [...selectedIntegrationConnectionIds],
@@ -300,9 +291,6 @@
 		transcriptEmails = assistantData.transcript_email_recipients ?? [];
 		forwardPhoneNumber = assistantData.forward_phone_number || '';
 		selfImproveEnabled = assistantData.self_improve_enabled ?? false;
-		autoRetryEnabled = assistantData.auto_retry_enabled ?? false;
-		autoRetryMaxAttempts = assistantData.auto_retry_max_attempts ?? 3;
-		autoRetryDelayMinutes = assistantData.auto_retry_delay_minutes ?? 60;
 		selectedKnowledgeDocIds = (assistantData.knowledge_documents ?? []).map((doc) => doc.id);
 		selectedIntegrationConnectionIds = assistantData.enabled_integration_connection_ids ?? null;
 		selectedMcpConnectionIds = assistantData.enabled_mcp_connection_ids ?? null;
@@ -339,9 +327,6 @@
 				transcript_email_recipients: transcriptEmails,
 				forward_phone_number: forwardPhoneNumber || null,
 				self_improve_enabled: selfImproveEnabled,
-				auto_retry_enabled: autoRetryEnabled,
-				auto_retry_max_attempts: autoRetryMaxAttempts,
-				auto_retry_delay_minutes: autoRetryDelayMinutes,
 				knowledge_document_ids: selectedKnowledgeDocIds,
 				enabled_integration_connection_ids: selectedIntegrationConnectionIds,
 				enabled_mcp_connection_ids: selectedMcpConnectionIds
@@ -554,9 +539,6 @@
 					bind:forwardPhoneNumber
 					bind:selectedKnowledgeDocIds
 					bind:selfImproveEnabled
-					bind:autoRetryEnabled
-					bind:autoRetryMaxAttempts
-					bind:autoRetryDelayMinutes
 					bind:selectedIntegrationConnectionIds
 					bind:selectedMcpConnectionIds
 					selectedRoleKey={assistant?.role_type}

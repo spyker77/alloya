@@ -731,7 +731,7 @@ async def test_renewal_idempotency_skips_duplicate(
     create_payment,
 ):
     plan = await create_billing_plan(slug="renewal-idem")
-    sub = await create_subscription(plan=plan)
+    sub = await create_subscription(plan=plan, current_period_end=utcnow() + timedelta(hours=1))
 
     # Pre-create a successful payment in the current billing period.
     await create_payment(

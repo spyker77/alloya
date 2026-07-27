@@ -18,8 +18,6 @@ async def test_list_roles(test_client, auth_headers):
         assert "role" in role
         assert "name" in role
         assert "description" in role
-        assert "default_auto_retry_enabled" in role
-        assert isinstance(role["default_auto_retry_enabled"], bool)
 
 
 async def test_list_roles_contains_expected_roles(test_client, auth_headers):
@@ -68,7 +66,6 @@ async def test_get_role_by_type(test_client, auth_headers, role_type, expected_n
 
     assert data["role"] == role_type.value
     assert data["name"] == expected_name
-    assert "default_auto_retry_enabled" in data
     assert "default_enabled_builtin_tools" in data
 
 
@@ -103,21 +100,3 @@ async def test_role_has_default_first_message(test_client, auth_headers, role_ty
     data = response.json()
 
     assert "default_first_message" in data
-
-
-@pytest.mark.parametrize("role_type", list(AgentRoleEnum))
-async def test_role_has_auto_retry_defaults(test_client, auth_headers, role_type):
-    response = await test_client.get(f"/roles/{role_type.value}", headers=auth_headers)
-
-    assert response.status_code == 200
-    data = response.json()
-
-    assert isinstance(data["default_auto_retry_enabled"], bool)
-    assert isinstance(data["default_max_retry_attempts"], int)
-    assert isinstance(data["default_retry_delay_minutes"], int)
-
-    # CUSTOM and SUPPORT_AGENT (inbound-only) default to retry disabled.
-    if role_type in (AgentRoleEnum.CUSTOM, AgentRoleEnum.SUPPORT_AGENT):
-        assert data["default_auto_retry_enabled"] is False
-    else:
-        assert data["default_auto_retry_enabled"] is True

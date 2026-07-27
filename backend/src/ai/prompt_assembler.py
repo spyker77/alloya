@@ -159,6 +159,14 @@ def prepend_handoff_preamble(system_prompt: str) -> str:
     return f"{HANDOFF_PREAMBLE}\n\n{system_prompt}"
 
 
+def build_opening_directive(first_line: str) -> str:
+    return (
+        "## Первая реплика\n"
+        f"Начни разговор ДОСЛОВНО с этой фразы, ничего не добавляя и не меняя: «{first_line}» "
+        "Произнеси её один раз в самом начале и больше никогда не повторяй."
+    )
+
+
 def _build_team_section(team_members: list[dict]) -> str:
     lines: list[str] = []
     for member in team_members:

@@ -1,7 +1,7 @@
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import Depends
@@ -39,8 +39,6 @@ from src.utils.phone import normalize_to_e164
 from src.utils.time_utils import current_business_time, utcnow
 
 logger = logging.getLogger(__name__)
-
-RETRYABLE_END_REASONS = frozenset({EndCallReasonEnum.NO_ANSWER, EndCallReasonEnum.BUSY})
 
 
 def _fold_yo(s: str) -> str:
@@ -184,36 +182,6 @@ class CallService:
         )
 
     @staticmethod
-    async def maybe_schedule_retry(db: AsyncSession, call: Call) -> Call | None:
-        cfg = call.assistant_config or {}
-        if not cfg.get("auto_retry_enabled"):
-            return None
-        if call.retry_count >= cfg.get("auto_retry_max_attempts", 3):
-            return None
-        allowed, _ = await can_workspace_make_calls(call.workspace_id)
-        if not allowed:
-            return None
-
-        retry = CallService.build_outbound_call(
-            called_number=call.called_number,
-            outgoing_number=call.outgoing_number,
-            assistant_id=call.assistant_id,
-            team_id=call.team_id,
-            assistant_config=call.assistant_config,
-            workspace_id=call.workspace_id,
-            currency=call.currency,
-            scheduled_at=utcnow() + timedelta(minutes=cfg.get("auto_retry_delay_minutes", 60)),
-            phone_number_id=call.phone_number_id,
-            campaign_id=call.campaign_id,
-            call_variables=call.call_variables,
-            parent_call_id=call.parent_call_id or call.id,  # root the chain at the original dial
-            retry_count=call.retry_count + 1,
-        )
-        db.add(retry)
-        await db.commit()
-        return retry
-
-    @staticmethod
     async def finalize_unanswered_outbound(db: AsyncSession, call_id: UUID, end_reason: EndCallReasonEnum) -> bool:
         result = await db.execute(
             update(Call)
@@ -227,13 +195,7 @@ class CallService:
             )
         )
         await db.commit()
-        if result.rowcount != 1:
-            return False
-        if end_reason in RETRYABLE_END_REASONS:
-            call = (await db.execute(select(Call).where(Call.id == call_id))).scalar_one_or_none()
-            if call is not None:
-                await CallService.maybe_schedule_retry(db, call)
-        return True
+        return result.rowcount == 1
 
     async def create_outbound_call(
         self,
@@ -608,9 +570,6 @@ class CallService:
             transcript_email_recipients=assistant.transcript_email_recipients,
             forward_phone_number=assistant.forward_phone_number,
             self_improve_enabled=assistant.self_improve_enabled,
-            auto_retry_enabled=assistant.auto_retry_enabled,
-            auto_retry_max_attempts=assistant.auto_retry_max_attempts,
-            auto_retry_delay_minutes=assistant.auto_retry_delay_minutes,
             enabled_integration_connection_ids=assistant.enabled_integration_connection_ids,
             enabled_mcp_connection_ids=assistant.enabled_mcp_connection_ids,
         )

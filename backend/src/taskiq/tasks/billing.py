@@ -15,8 +15,12 @@ from src.infrastructure.numbers.factory import rental_cost_source_for
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
-from src.services.billing import mark_low_balance_alert
+from src.models.workspace import Workspace
+from src.services.billing import RENEWAL_DUE_LEAD, mark_low_balance_alert
+from src.services.conversion import upload_pending_conversions
+from src.services.fx import refresh_usd_rate
 from src.services.live import publish_phone_status_changed
+from src.services.partner import PartnerService
 from src.services.phone_number import PhoneNumberService
 from src.services.workspace import get_workspace_owner
 from src.taskiq import broker
@@ -39,25 +43,18 @@ async def process_subscription_renewal_task(subscription_id: str) -> dict[str, A
 
 @broker.task(schedule=[{"cron": "30 1 * * *"}], retry_on_error=True, max_retries=3)
 async def refresh_usd_rate_task() -> dict[str, Any]:
-    from src.services.fx import refresh_usd_rate
-
     rate = await refresh_usd_rate()
     return {"status": "ok", "usd_to_rub": rate}
 
 
 @broker.task(schedule=[{"cron": "0 */6 * * *"}], retry_on_error=True, max_retries=3)
 async def upload_conversions_task() -> dict[str, Any]:
-    from src.services.conversion import upload_pending_conversions
-
     async with db_context() as db:
         return await upload_pending_conversions(db)
 
 
 @broker.task(schedule=[{"cron": "30 0 1 * *"}], retry_on_error=True, max_retries=3)
 async def close_partner_statements_task() -> dict[str, Any]:
-    from src.models.workspace import Workspace
-    from src.services.partner import PartnerService
-
     async with db_context() as db:
         partner_ids = list(
             (
@@ -81,7 +78,7 @@ async def close_partner_statements_task() -> dict[str, Any]:
 async def check_subscription_renewals_task() -> dict[str, Any]:
     try:
         now = utcnow()
-        cutoff = now + timedelta(hours=24)
+        cutoff = now + RENEWAL_DUE_LEAD
         enqueued = 0
 
         async with db_context() as db:

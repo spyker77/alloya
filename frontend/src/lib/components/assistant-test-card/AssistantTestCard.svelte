@@ -10,7 +10,14 @@
 	import { toast } from 'svelte-sonner';
 	import { APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, AUDIO_OUTPUT_SAMPLE_RATE } from '$lib/constants';
 	import { PCMPlayer } from '$lib/utils/pcm-player';
-	import { getErrorMessage, isValidE164, transcriptAction, resolveEndState, type CallEndState } from '$lib/utils';
+	import {
+		getErrorMessage,
+		groupPositions,
+		isValidE164,
+		transcriptAction,
+		resolveEndState,
+		type CallEndState
+	} from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -33,12 +40,10 @@
 	type TestMode = 'phone' | 'voice';
 	let testMode: TestMode = $state('phone');
 
-	// Phone
 	let testCallNumberInput = $state('');
 	let isTestCalling = $state(false);
 	const isPhoneValid = $derived(isValidE164(testCallNumberInput));
 
-	// Connection
 	let isConnected = $state(false);
 	let isConnecting = $state(false);
 	let endState = $state<CallEndState>(null);
@@ -47,8 +52,8 @@
 	let userInitiatedDisconnect = false;
 	let ws: WebSocket | null = null;
 
-	// Voice
 	let transcripts: Array<{ speaker: 'user' | 'assistant' | 'handoff'; text: string }> = $state([]);
+	const transcriptPositions = $derived(groupPositions(transcripts, (entry) => entry.speaker));
 	let micContext: AudioContext | null = null;
 	let mediaStream: MediaStream | null = null;
 	let player: PCMPlayer | null = null;
@@ -98,10 +103,8 @@
 	function connect() {
 		if (!assistantId || isConnecting) return;
 
-		// Clean up any existing connection first.
 		disconnect();
 
-		// Clear stale conversation data so a fresh session starts clean.
 		transcripts = [];
 
 		isConnecting = true;
@@ -113,7 +116,6 @@
 		const wsUrl = getPlaygroundWebSocketUrl(assistantId);
 		const token = getToken();
 
-		// Pass token via Sec-WebSocket-Protocol header (not URL) to avoid leaking in logs.
 		ws = new WebSocket(wsUrl, token ? [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL] : []);
 
 		ws.onopen = () => {
@@ -139,7 +141,6 @@
 			stopAudioCapture();
 			ws = null;
 
-			// Auth failure before the session was established — try token refresh.
 			if (!wasConnected && !userInitiatedDisconnect && (event.code === 4001 || event.code === 1006)) {
 				tryRefresh()
 					.then((refreshed: boolean) => {
@@ -173,7 +174,6 @@
 			} catch {
 				// Ignore send errors on disconnect.
 			}
-			// Detach handlers before closing to prevent ghost callbacks.
 			ws.onopen = null;
 			ws.onmessage = null;
 			ws.onerror = null;
@@ -344,7 +344,6 @@
 			disabled={isTestCalling}
 		/>
 		{#if testMode === 'phone'}
-			<!-- Phone tab -->
 			<form
 				onsubmit={(e) => {
 					e.preventDefault();
@@ -371,9 +370,6 @@
 				</Button>
 			</form>
 		{:else}
-			<!-- Voice (browser) tab -->
-
-			<!-- Conversation ended by the assistant (silence timeout / end_call) — distinct from an unexpected drop -->
 			{#if endState?.kind === 'ended' && !isConnected && !isConnecting}
 				<Alert variant="info" class="mb-4">
 					<div class="flex items-center justify-between gap-3">
@@ -388,7 +384,6 @@
 				</Alert>
 			{/if}
 
-			<!-- Disconnection banner -->
 			{#if endState?.kind === 'disconnected' && !isConnected && !isConnecting}
 				<Alert variant="warning" class="mb-4">
 					<div class="flex items-center justify-between gap-3">
@@ -410,7 +405,6 @@
 				</Alert>
 			{/if}
 
-			<!-- Microphone error (e.g. permission denied) — the socket is torn down, so this replaces a false "Listening…" -->
 			{#if micError}
 				<Alert variant="error" class="mb-4">
 					<div class="flex items-center justify-between gap-3">
@@ -425,7 +419,6 @@
 				</Alert>
 			{/if}
 
-			<!-- Message list -->
 			<MessageList messages={transcripts} class="bg-muted/50 h-72 rounded-xl p-4">
 				{#if transcripts.length === 0}
 					<div class="flex h-full flex-col items-center justify-center text-center">
@@ -449,10 +442,7 @@
 				{:else}
 					<div class="space-y-2">
 						{#each transcripts as transcript, index (index)}
-							{@const prevSpeaker = transcripts[index - 1]?.speaker}
-							{@const nextSpeaker = transcripts[index + 1]?.speaker}
-							{@const isFirstInGroup = index === 0 || prevSpeaker !== transcript.speaker}
-							{@const isLastInGroup = index === transcripts.length - 1 || nextSpeaker !== transcript.speaker}
+							{@const position = transcriptPositions[index]}
 
 							{#if transcript.speaker === 'handoff'}
 								<div class="my-3 flex items-center gap-2.5" role="status" aria-live="polite">
@@ -469,9 +459,9 @@
 								<ChatBubble
 									content={transcript.text}
 									role={transcript.speaker === 'user' ? 'user' : 'assistant'}
-									{isFirstInGroup}
-									{isLastInGroup}
-									class={isFirstInGroup && index !== 0 ? 'mt-4' : ''}
+									isFirstInGroup={position.isFirstInGroup}
+									isLastInGroup={position.isLastInGroup}
+									class={position.isFirstInGroup && index !== 0 ? 'mt-4' : ''}
 								/>
 							{/if}
 						{/each}

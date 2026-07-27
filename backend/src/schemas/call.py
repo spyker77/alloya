@@ -41,9 +41,6 @@ class AssistantConfig(BaseModel):
     role_type: AgentRoleEnum = AgentRoleEnum.CUSTOM
     transcript_email_recipients: list[str] = Field(default_factory=list)
     forward_phone_number: str | None = None
-    auto_retry_enabled: bool = False
-    auto_retry_max_attempts: int = 3
-    auto_retry_delay_minutes: int = 60
     self_improve_enabled: bool = False
     enabled_integration_connection_ids: list[UUID] | None = None
     enabled_mcp_connection_ids: list[UUID] | None = None

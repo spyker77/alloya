@@ -8,7 +8,6 @@
 	import { localizeHref, deLocalizeHref } from '$lib/i18n/runtime';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { theme } from '$lib/stores/theme.svelte';
-	import { SPECULATION_RULES_JSON } from '$lib/speculation-rules';
 	import { websiteRoleMessages, websiteVerticalMessages } from '$lib/i18n/lookups-website';
 	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
@@ -139,9 +138,6 @@
 	<meta property="og:site_name" content={BRAND.NAME_RU} />
 	<meta property="og:url" content={canonicalUrl} />
 	<meta property="og:locale" content="ru_RU" />
-
-	<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-	{@html `<script type="speculationrules">${SPECULATION_RULES_JSON}</` + `script>`}
 </svelte:head>
 
 <div class="bg-background flex min-h-dvh flex-col">

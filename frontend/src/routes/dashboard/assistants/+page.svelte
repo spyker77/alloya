@@ -6,6 +6,7 @@
 	import { voiceLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
+	import { activateOnKey } from '$lib/utils';
 	import { page } from '$app/state';
 	import { getAssistantsAnalytics, listAssistants } from '$lib/api/generated';
 	import type {
@@ -564,7 +565,7 @@
 											onclick={() => goto(`/dashboard/assistants/${assistant.id}`)}
 											role="button"
 											tabindex="0"
-											onkeydown={(e) => e.key === 'Enter' && goto(`/dashboard/assistants/${assistant.id}`)}
+											onkeydown={activateOnKey(() => goto(`/dashboard/assistants/${assistant.id}`))}
 										>
 											<TableCell>
 												<div class="flex items-center gap-3">

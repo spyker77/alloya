@@ -20,7 +20,7 @@ from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import CallStatusEnum, EndCallReasonEnum, SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import control_plane as control_plane_module
-from src.handlers.call_helpers.constants import TIMEOUTS
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE, RECONNECT_BRIDGE_LINE
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
@@ -1968,3 +1968,22 @@ async def test_caller_audio_is_recorded_even_with_no_provider_session():
     await handler._handle_media_event(TelephonyMediaReceived(audio_payload="b64", timestamp=1))
 
     handler._mirror_pcm.assert_awaited_once_with("b64", "in")  # the tape keeps rolling
+
+
+async def test_silence_clock_does_not_advance_through_our_own_injected_speech_telephony(monkeypatch):
+    handler = _make_lifecycle_handler()
+    clock = 2000.0
+    monkeypatch.setattr(control_plane_module.time, "monotonic", lambda: clock)
+    handler._cp_mark_activity()
+    handler._cp_emit_pcm = AsyncMock()
+
+    rate = 8000  # telephony caller leg
+    answer_seconds = 65
+    await handler._cp_play_pcm(b"\x00\x00" * (rate * answer_seconds), rate, "длинный ответ из базы знаний")
+
+    for elapsed in (LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD, LIMITS.SILENCE_TIMEOUT):
+        clock = 2000.0 + elapsed
+        assert handler._cp_elapsed_silence() <= 0, f"clock advanced to {elapsed}s while we were still speaking"
+
+    clock = 2000.0 + answer_seconds + TIMEOUTS.IDLE_ECHO_TAIL + 5
+    assert handler._cp_elapsed_silence() == pytest.approx(5, abs=0.01)

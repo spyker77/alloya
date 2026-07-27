@@ -601,6 +601,9 @@
 	--animate-accordion-down: accordion-down var(--motion-slow) ease-out;
 	--animate-accordion-up: accordion-up var(--motion-slow) ease-out;
 	--animate-fade-in: fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+	/* Modal backdrop, not content: fast both ways so the dialog never feels gated behind a fade. */
+	--animate-overlay-in: fade-in var(--motion-fast) ease-out;
+	--animate-overlay-out: overlay-fade-out var(--motion-fast) ease-in forwards;
 	--animate-slide-up: slide-up 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 	--animate-pulse-glow: pulse-glow 2s ease-in-out infinite;
 	--animate-ringing-pulse: ringing-pulse 1.5s ease-out infinite;
@@ -636,6 +639,15 @@
 	}
 	to {
 		opacity: 1;
+	}
+}
+
+@keyframes overlay-fade-out {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
 	}
 }
 
@@ -689,18 +701,6 @@
 	}
 	100% {
 		background-position: 200% 0;
-	}
-}
-
-@keyframes trust-glow {
-	0%,
-	100% {
-		opacity: 0.5;
-		filter: drop-shadow(0 0 4px currentColor);
-	}
-	50% {
-		opacity: 0.9;
-		filter: drop-shadow(0 0 8px currentColor);
 	}
 }
 
@@ -1371,12 +1371,13 @@ input[type='range'] {
 /* ═══════════════════════════════════════════════════════════════════════════
    View Transitions API — Smooth page navigation
    ═══════════════════════════════════════════════════════════════════════════
-   The header persists across navigations; page content cross-fades.
+   The header persists across navigations; page content does NOT animate — it swaps instantly, so a
+   navigation looks like a reload. See the measurements on the root rule below before changing that.
    Progressive enhancement — ignored in unsupported browsers.
 
    Coverage:
-     - Same-document (SPA) navigations: triggered imperatively from
-       `onNavigate` in (website)/+layout.svelte via `document.startViewTransition`.
+     - Same-document (SPA) navigations: triggered imperatively from `onNavigate` in BOTH
+       (website)/+layout.svelte and dashboard/+layout.svelte via `document.startViewTransition`.
      - Cross-document navigations (hard reloads, locale switch, back/forward
        on bfcache miss): handled by the `@view-transition { navigation: auto }`
        at-rule below — opt-in declarative API per the View Transitions Level 2
@@ -1395,13 +1396,17 @@ input[type='range'] {
 	animation: none;
 }
 
-/* Page content: fast cross-fade */
-::view-transition-old(root) {
-	animation: 150ms ease-out both fade-out;
-}
-
+/* Page content does not animate: navigation swaps instantly, matching what a reload looks like.
+   Any cross-fade here — hand-rolled OR the UA default — dissolves two differently-laid-out pages into
+   each other and reads as a flicker. Measured incoming-page opacity per frame across the transition:
+     hand-rolled override  0.00 / 0.00 / 0.19 / 0.55 / 0.99   outgoing pinned at 100%, double image
+     UA default cross-fade 0.00 / 0.44 / 0.83 / 0.97 / 1.00   clean alpha, still visibly a dissolve
+     this rule             1.00 / 1.00 / 1.00 / 1.00 / 1.00   zero intermediate frames
+   The named groups above still matter if anyone re-enables a page animation. */
+::view-transition-group(root),
+::view-transition-old(root),
 ::view-transition-new(root) {
-	animation: 200ms ease-in 50ms both fade-in;
+	animation: none;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

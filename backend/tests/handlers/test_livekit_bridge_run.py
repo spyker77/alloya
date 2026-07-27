@@ -231,7 +231,7 @@ async def _hangup(room: _FakeRoom, task: asyncio.Task) -> None:
 async def test_ws_media_is_captured_into_room(monkeypatch):
     room = _FakeRoom({"sip": _sip_participant()})
     source = _fake_source()
-    payload = lb.encode_media_for_ws(b"\x10\x00" * 160)["media"]["payload"]
+    payload = lb.encode_media_for_ws(b"\x10\x00" * 160, lb.TRACK_CALLER)["media"]["payload"]
     ws = _FakeWS(incoming=[orjson.dumps({"event": "media", "media": {"payload": payload}}).decode()])
     _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
 
@@ -311,8 +311,8 @@ async def test_bridge_leaves_once_the_last_human_is_gone(monkeypatch):
 
 
 def test_media_encoding_tags_the_caller_by_default():
-    assert lb.encode_media_for_ws(b"\x10\x00" * 160)["media"]["track"] == "caller"
+    assert lb.encode_media_for_ws(b"\x10\x00" * 160, lb.TRACK_CALLER)["media"]["track"] == "caller"
 
 
 def test_media_encoding_tags_the_operator_explicitly():
-    assert lb.encode_media_for_ws(b"\x10\x00" * 160, "operator")["media"]["track"] == "operator"
+    assert lb.encode_media_for_ws(b"\x10\x00" * 160, lb.TRACK_OPERATOR)["media"]["track"] == "operator"

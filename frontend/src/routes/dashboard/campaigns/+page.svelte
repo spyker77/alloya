@@ -6,6 +6,7 @@
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { campaignStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { goto, replaceState } from '$app/navigation';
+	import { activateOnKey } from '$lib/utils';
 	import { page } from '$app/state';
 	import { listCampaigns } from '$lib/api/generated';
 	import type { CampaignResponse as Campaign, CampaignStatusEnum } from '$lib/api/generated';
@@ -346,7 +347,7 @@
 								onclick={() => goto(`/dashboard/campaigns/${campaign.id}`)}
 								role="button"
 								tabindex="0"
-								onkeydown={(e) => e.key === 'Enter' && goto(`/dashboard/campaigns/${campaign.id}`)}
+								onkeydown={activateOnKey(() => goto(`/dashboard/campaigns/${campaign.id}`))}
 							>
 								<TableCell>
 									<div>
