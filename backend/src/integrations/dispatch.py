@@ -10,9 +10,11 @@ from src.infrastructure.db import db_context
 from src.integrations import registry
 from src.integrations.base import (
     IntegrationAuthError,
+    IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationError,
     IntegrationNotFoundError,
+    IntegrationOutcome,
     IntegrationRateLimitError,
     IntegrationTransientError,
 )
@@ -52,7 +54,7 @@ async def dispatch_integration_tool(
     tool_name: str,
     arguments: dict[str, Any],
     enabled_connection_ids: list[UUID] | None = None,
-) -> str | None:
+) -> IntegrationOutcome | None:
     spec = registry.find_by_tool_name(tool_name)
     if spec is None:
         return None
@@ -60,7 +62,7 @@ async def dispatch_integration_tool(
     async with db_context() as db:
         connection = await resolve_connection_for_tool(db, workspace_id, tool_name, enabled_connection_ids)
         if connection is None:
-            return f"Интеграция «{spec.provider.value}» не подключена."
+            return IntegrationOutcome.declined(f"Интеграция «{spec.provider.value}» не подключена.")
 
         connection_id = connection.id
 
@@ -71,39 +73,43 @@ async def dispatch_integration_tool(
             logger.warning(
                 f"integration_credentials_invalid: provider={spec.provider.value} connection={connection_id}: {e}"
             )
-            return _stale_credentials_message(spec.provider.value)
+            return IntegrationOutcome.declined(_stale_credentials_message(spec.provider.value))
         except LookupError:
-            return f"Интеграция «{spec.provider.value}» больше недоступна."
+            return IntegrationOutcome.declined(f"Интеграция «{spec.provider.value}» больше недоступна.")
 
     try:
         return await spec.executor(context, tool_name, arguments)
     except IntegrationAuthError as e:
         await _flip_connection_status(connection_id, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
-        return _stale_credentials_message(spec.provider.value)
+        return IntegrationOutcome.declined(_stale_credentials_message(spec.provider.value))
     except IntegrationRateLimitError as e:
         retry_msg = ""
         if e.retry_after_seconds:
             retry_msg = f" Попробуйте через {e.retry_after_seconds} секунд."
-        return f"Сервис временно ограничивает запросы.{retry_msg}"
+        return IntegrationOutcome.declined(f"Сервис временно ограничивает запросы.{retry_msg}")
+    except IntegrationBusinessError as e:
+        return IntegrationOutcome.declined(str(e))
     except IntegrationConfigError as e:
-        return f"Не удалось выполнить запрос: {e}"
+        logger.warning(f"integration_config_invalid: provider={spec.provider.value} tool={tool_name}: {e}")
+        return IntegrationOutcome.declined("Не удалось выполнить запрос во внешней системе. Попробуйте чуть позже.")
     except IntegrationNotFoundError as e:
-        return f"Не нашёл то, что вы запросили: {e}"
+        logger.warning(f"integration_not_found: provider={spec.provider.value} tool={tool_name}: {e}")
+        return IntegrationOutcome.declined("Не нашёл то, что вы запросили.")
     except IntegrationTransientError as e:
         logger.warning(f"integration_transient_failure: provider={spec.provider.value} tool={tool_name}: {e}")
-        return "Внешний сервис сейчас недоступен. Попробуйте, пожалуйста, ещё раз через минуту."
+        raise
     except IntegrationError as e:
         await _flip_connection_status(connection_id, IntegrationStatusEnum.ERROR, str(e))
         logger.exception(
             f"integration_executor_failed: provider={spec.provider.value} tool={tool_name} connection={connection_id}",
         )
-        return "Произошла ошибка при обращении к внешнему сервису."
+        return IntegrationOutcome.declined("Произошла ошибка при обращении к внешнему сервису.")
     except Exception as e:
         await _flip_connection_status(connection_id, IntegrationStatusEnum.ERROR, repr(e))
         logger.exception(
             f"integration_executor_unexpected: provider={spec.provider.value} tool={tool_name} connection={connection_id}",
         )
-        return "Произошла ошибка при обращении к внешнему сервису."
+        return IntegrationOutcome.declined("Произошла ошибка при обращении к внешнему сервису.")
 
 
 def _stale_credentials_message(provider_label: str) -> str:

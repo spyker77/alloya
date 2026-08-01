@@ -17,6 +17,10 @@ try:
 except ImportError:
     pass
 
+from collections import Counter
+
+from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
+from pydantic_ai.settings import ModelSettings
 from tests.manual._judge import JUDGE_VERSION, JudgeKind, QualityAssessment, format_assessment, judge
 
 from src.ai.agents.dedup_agent import dedup_agent
@@ -28,6 +32,9 @@ from src.ai.self_improve import normalize_guideline, run_reflection, should_refl
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum
+from src.infrastructure.openrouter import get_openrouter_provider
+from src.infrastructure.timeweb import get_timeweb_provider
+from src.infrastructure.yandex import get_yandex_provider
 from src.schemas.role_config import ROLE_CONFIGS
 
 
@@ -983,7 +990,6 @@ def print_results(agent_name: str, results: list[tuple[str, bool, str]]) -> int:
 
 
 def _print_judge_summary() -> None:
-    from collections import Counter
 
     print(f"\n{'=' * 70}")
     print(f"  Quality Judge — {JUDGE_VERSION}")
@@ -1018,23 +1024,19 @@ def _build_model(provider: str, model_id: str):
 
         return GoogleModel(model_id, provider=GoogleProvider(api_key=CONFIG.GOOGLE_API_KEY))
 
-    from pydantic_ai.models.openai import OpenAIChatModel
-    from pydantic_ai.settings import ModelSettings
-
     settings = ModelSettings(temperature=0.0)  # determinism: measure the model, not sampling noise
 
     if provider == "openrouter":
-        from src.infrastructure.openrouter import get_openrouter_provider
-
         return OpenAIChatModel(model_id, provider=get_openrouter_provider(), settings=settings)
 
     if provider == "timeweb":
-        from src.infrastructure.timeweb import get_timeweb_provider
-
-        return OpenAIChatModel(model_id, provider=get_timeweb_provider(), settings=settings)
+        return OpenAIChatModel(
+            model_id,
+            provider=get_timeweb_provider(),
+            settings=OpenAIChatModelSettings(temperature=0.0, openai_reasoning_effort="none"),
+        )
 
     # Default = Yandex (production baseline).
-    from src.infrastructure.yandex import get_yandex_provider
 
     return OpenAIChatModel(
         f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model_id}", provider=get_yandex_provider(), settings=settings

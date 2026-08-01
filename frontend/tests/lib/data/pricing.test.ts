@@ -66,14 +66,14 @@ describe('PRICING_TIERS', () => {
 		const tree = PRICING_TIERS[1];
 		expect(tree.monthlyPrice).toBe(29_900);
 		expect(tree.yearlyPrice).toBe(299_000);
-		expect(tree.includedMinutes).toBe(3_500);
-		expect(tree.overageRate).toBe(10);
+		expect(tree.includedMinutes).toBe(3_000);
+		expect(tree.overageRate).toBe(11);
 
 		const oasis = PRICING_TIERS[2];
 		expect(oasis.monthlyPrice).toBe(99_000);
 		expect(oasis.yearlyPrice).toBe(990_000);
-		expect(oasis.includedMinutes).toBe(15_000);
-		expect(oasis.overageRate).toBe(8);
+		expect(oasis.includedMinutes).toBe(10_000);
+		expect(oasis.overageRate).toBe(10);
 	});
 });
 
@@ -168,15 +168,15 @@ describe('findBestTier', () => {
 	});
 
 	it('recommends Tree for moderate-high volume', () => {
-		// 3,500 min: Sprout = 9,900 + 2,500*12 = 39,900; Tree = 29,900
-		const result = findBestTier(3_500, false);
+		// 3,000 min: Sprout = 9,900 + 2,000*12 = 33,900; Tree = 29,900
+		const result = findBestTier(3_000, false);
 		expect(result.index).toBe(1);
 		expect(result.cost).toBe(PRICING_TIERS[1].monthlyPrice);
 	});
 
 	it('recommends Oasis for very high volume', () => {
-		// 15,000 min: well beyond Tree's included, Oasis = 99,000
-		const result = findBestTier(15_000, false);
+		// 10,000 min: well beyond Tree's included, Oasis = 99,000
+		const result = findBestTier(10_000, false);
 		expect(result.index).toBe(2);
 		expect(result.cost).toBe(PRICING_TIERS[2].monthlyPrice);
 	});

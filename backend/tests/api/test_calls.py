@@ -3,12 +3,14 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, CallSessionStatusEnum, CallStatusEnum
 from src.main import app
 from src.models.call import Call
 from src.models.call_session import CallSession
+from src.services import call as call_service
 from src.services.api_key import APIKeyService
 from src.services.demo import DemoAssistantInfo
 
@@ -1146,3 +1148,46 @@ async def test_list_calls_search_returns_match_over_http(test_client, auth_heade
     assert "<em>" in match["snippet"]
     browse = (await test_client.get("/calls", headers=auth_headers)).json()
     assert all(item["match"] is None for item in browse["items"])
+
+
+async def test_search_past_its_deadline_is_not_a_status_the_client_retries(
+    test_client,
+    auth_headers,
+    create_call,
+    db_session,
+    monkeypatch,
+):
+    await create_call(summary="Клиент запросил возврат предоплаты")
+    await db_session.commit()
+    monkeypatch.setattr(call_service, "CALL_SEARCH_TIMEOUT_SECONDS", 0.001)
+
+    response = await test_client.get("/calls?search=возврат", headers=auth_headers)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "search_too_expensive"
+    assert (
+        response.json()["error"]["message"]
+        == "Поиск занял слишком много времени. Уточните запрос и попробуйте ещё раз."
+    )
+
+
+async def test_a_cancel_that_is_not_our_deadline_is_not_blamed_on_the_search(
+    test_client,
+    auth_headers,
+    create_call,
+    db_session,
+    monkeypatch,
+):
+    await create_call(summary="Клиент запросил возврат предоплаты")
+    await db_session.commit()
+
+    class ForeignCancel:
+        sqlstate = call_service.QUERY_CANCELED_SQLSTATE
+
+    async def cancelled_immediately(*args, **kwargs):
+        raise DBAPIError("SELECT 1", {}, ForeignCancel())
+
+    monkeypatch.setattr(call_service.CallService, "_search_calls", cancelled_immediately)
+
+    with pytest.raises(DBAPIError):
+        await test_client.get("/calls?search=возврат", headers=auth_headers)

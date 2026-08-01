@@ -10,6 +10,7 @@ from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_output import process_response_output
 from src.handlers.call_helpers.session import build_yandex_session_update
+from src.handlers.call_helpers.tool_classification import ToolClassification, classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.infrastructure.db import db_context
@@ -50,18 +51,18 @@ async def _capture_turn(ws) -> dict:
             return {"events": events, "output": e.get("response", {}).get("output", [])}
 
 
-async def _check_turn(turn_out: dict, tool_names: frozenset[str]) -> tuple[str, list[str]]:
+async def _check_turn(turn_out: dict, tools: ToolClassification) -> tuple[str, list[str]]:
     # Replay the real leak-gating + commit logic over the captured events, then assert fidelity.
     turn = TurnEngine()
     audio_total = 0
     for kind, delta in turn_out["events"]:
         if kind == "text":
-            turn.on_text_delta(delta, tool_names)
+            turn.on_text_delta(delta, tools.names)
         else:
             audio_total += 1
             turn.on_audio_delta("resp", delta)  # one response → one item id; forwarding gated only by suppress_audio
-    out = await process_response_output(turn_out["output"], tool_names, _noop)
-    committed = out.committable_text(turn.audio_forwarded)
+    out = await process_response_output(turn_out["output"], tools, _noop)
+    committed = out.committable_text(turn.audio_forwarded, turn.was_interrupted())
     why = "no-audio-produced" if audio_total == 0 else "leak-guard-suppressed"
     raw = " ".join(
         (c.get("transcript") or c.get("text") or "") for item in turn_out["output"] for c in (item.get("content") or [])
@@ -86,10 +87,11 @@ async def main() -> None:
             assistant_config=cfg,
             assistant_id=demo.assistant_id,
             session_id="sweep",
-        )
+        ),
+        transcript=[],
     )
     tools = await dispatcher.build_tools("realtime")
-    tool_names = frozenset(t["name"] for t in tools if t.get("name"))
+    classified = classify_tools(tools)
     url, headers = get_realtime_provider(DEFAULT_REALTIME_MODEL).connection_params(DEFAULT_REALTIME_MODEL)
 
     total_turns = 0
@@ -113,7 +115,7 @@ async def main() -> None:
                     if captured.get("err"):
                         continue  # Yandex-side flake (Empty text) — not a handler fidelity issue
                     total_turns += 1
-                    _committed, violations = await _check_turn(captured, tool_names)
+                    _committed, violations = await _check_turn(captured, classified)
                     for v in violations:
                         kinds[v.split(":")[0]] += 1
                         all_violations.append(f"[{name} rep{rep} turn{turn_idx} «{caller[:24]}»] {v}")

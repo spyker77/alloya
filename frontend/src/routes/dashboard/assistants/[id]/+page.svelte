@@ -207,7 +207,6 @@
 	let amplua = $state<YandexAmpluaType>(DEFAULT_AMPLUA);
 	let sendFirstMessage = $state(true);
 	let firstMessage = $state('');
-	let toolsJson = $state('');
 	let enabledBuiltinTools = $state<BuiltinToolEnum[]>([]);
 	let recordingEnabled = $state(true);
 	let recordingConsentMessage = $state('');
@@ -233,7 +232,6 @@
 		amplua: YandexAmpluaType;
 		sendFirstMessage: boolean;
 		firstMessage: string;
-		toolsJson: string;
 		enabledBuiltinTools: string[];
 		recordingEnabled: boolean;
 		recordingConsentMessage: string;
@@ -254,7 +252,6 @@
 			amplua,
 			sendFirstMessage,
 			firstMessage,
-			toolsJson,
 			enabledBuiltinTools: [...enabledBuiltinTools],
 			recordingEnabled,
 			recordingConsentMessage,
@@ -284,7 +281,6 @@
 		amplua = isAmpluaCompatible(voice, assistantData.amplua) ? assistantData.amplua : defaultAmpluaForVoice(voice);
 		sendFirstMessage = assistantData.first_message_mode === FirstMessageMode.ASSISTANT_SPEAKS_FIRST;
 		firstMessage = assistantData.first_message || '';
-		toolsJson = assistantData.tools?.length ? JSON.stringify(assistantData.tools, null, 2) : '';
 		enabledBuiltinTools = assistantData.enabled_builtin_tools || [];
 		recordingEnabled = assistantData.recording_enabled ?? true;
 		recordingConsentMessage = assistantData.recording_consent_message || '';
@@ -320,7 +316,6 @@
 					? FirstMessageMode.ASSISTANT_SPEAKS_FIRST
 					: FirstMessageMode.USER_SPEAKS_FIRST,
 				first_message: firstMessage || null,
-				tools: toolsJson.trim() ? JSON.parse(toolsJson) : [],
 				enabled_builtin_tools: enabledBuiltinTools,
 				recording_enabled: recordingEnabled,
 				recording_consent_message: recordingConsentMessage || null,
@@ -531,7 +526,6 @@
 					bind:amplua
 					bind:sendFirstMessage
 					bind:firstMessage
-					bind:toolsJson
 					bind:enabledBuiltinTools
 					bind:recordingEnabled
 					bind:recordingConsentMessage

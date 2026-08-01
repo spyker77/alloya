@@ -19,9 +19,10 @@ a top-up never touches the subscription. Keep these two mental buckets separate 
 
 | Field | What it is | Source | Watch out |
 |---|---|---|---|
-| `plan.included_minutes` | Free-minute bundle per period. No stored counter — usage = sum of `Call.duration` since `current_period_start`. | `models/billing.py:36`, `billing.py:33-46` | Lives on the **plan**, not the subscription → a plan swap changes the allowance retroactively for the current period. |
+| `plan.included_minutes` | Free-minute bundle per period. Usage is read from the `period_bundle_seconds_used` counter below. | `models/billing.py:36`, `billing.py:32` | Lives on the **plan**, not the subscription → a plan swap changes the allowance retroactively for the current period. |
 | `credit_balance` | Prepaid wallet (kopecks), one shared pool per workspace, DB-guarded `>= 0`. | `models/billing.py:70`, `:46` | **Calls, number rentals, and paid upgrades compete for the same money.** No per-purpose split. |
 | `period_debit_minor` | Spend **odometer** for the period (kopecks spent). Only consumer: the spend cap. | `models/billing.py:71`, `billing.py:49-50,67-68` | Resets to 0 **only on a successful period advance** (renewal / plan-interval change). Top-ups and downgrade credits raise the wallet but not the odometer; refund clawback lowers the wallet but not the odometer. |
+| `period_bundle_seconds_used` | Bundle **odometer** for the period (seconds of included time consumed). Incremented at settlement by the seconds a call actually drew from the bundle. | `models/billing.py:76`, `billing.py:32,226` | Resets on the **same condition** as `current_period_start` — a period advance or an interval change, never a same-interval downgrade (see Limitations). DB-guarded `>= 0`. |
 | `spend_cap` | Optional **total-period-spend** ceiling. Blocks new calls when `period_debit_minor >= spend_cap`. `None` = no cap; minimum 1 kopeck. | `billing.py:67-87`, `schemas/billing.py:136-140` | It is a **total-spend** cap — rentals count toward it (they debit `period_debit_minor`). Rentals are not yet *gated* by it (see Limitations). |
 | Phone rental | Setup + first month at attach, then 30-day recurring, from `credit_balance`. | `phone_number.py:566`, taskiq `billing.py` renewal | Draws the shared wallet and the cap odometer; gated by neither the cap nor the bundle — only status + an inline `credit_balance` check. |
 
@@ -42,6 +43,37 @@ States: `TRIALING → ACTIVE → PAST_DUE → CANCELLED` (`enums/billing.py:21-2
 - **PAST_DUE → CANCELLED** — the retry ladder is exhausted (`subscription_renewal.py:147`). So PAST_DUE is bounded
   (~2 weeks), not an indefinite state.
 - **CANCELLED** — blocked entirely (`billing.py:145-152`).
+
+### Who actually charges the card — nothing does yet
+
+**Card subscriptions do not auto-renew today.** This is the single largest known gap in billing; it is written
+here because the code reads as if renewal works.
+
+`process_subscription_renewal` never charges a card. It waits for the PROVIDER to charge and then processes the
+webhook — so renewal requires a **delegated schedule** on CloudPayments' side, and we create none: checkout uses
+the one-off `/orders/create` (`payment.py`, `create_checkout`). With no schedule, the task returns
+`awaiting_provider_charge` while `is_paid_through`, then flips `PAST_DUE` and runs the retry ladder to
+`CANCELLED`.
+
+Delegating the schedule is only half the work, and shipping that half is WORSE than the current gap — the card
+would be debited monthly while the subscription still lapsed, with no Payment row to reconcile or refund from.
+The missing half is the read side:
+
+- `_parse_webhook_data` (`cloudpayments.py`) reads only `TransactionId` and `JsonData`, never `AccountId` or
+  `InvoiceId`, so a provider-initiated charge resolves to the ORIGINAL payment and is dropped as a duplicate.
+- Nothing turns a recurring charge into a new Payment row or advances the period.
+- `cancel_subscription` and `change_plan` make no provider call, and `CloudPaymentsProvider.cancel_subscription`
+  has no callers — a cancelled customer would keep being charged.
+
+What the vendor allows, verified against developers.cloudpayments.ru:
+
+| Interval | Only available route | Constraint |
+|---|---|---|
+| Monthly | `/orders/create` with `SubscriptionBehavior: CreateMonthly` | the field accepts exactly `CreateWeekly` / `CreateMonthly` |
+| Yearly | `/subscriptions/create` with `Interval=Month, Period=12` | needs the card token issued AFTER the first payment, so it cannot happen at checkout |
+
+There is no annual `SubscriptionBehavior`; `SUBSCRIPTION_BEHAVIOR` (`enums/billing.py`) therefore maps monthly
+only, and that omission is deliberate.
 
 ## Money flows
 
@@ -94,6 +126,52 @@ the prepaid wallet — the same money that funds overage and rentals. All plan-c
   a "Credit applied from balance" line and finalizes with `total = 0` (nothing owed) — it never looks like an unpaid
   bill (`invoice.py:create_plan_change_invoice`).
 
+## What a call actually COSTS us
+
+Revenue is above; this is the other side. Read it before touching pricing, plans, the partner program, or
+`tests/manual/sim_unit_economics.py` — every item here has been missed at least once, and the model that
+omitted them showed a 70% margin that was never real.
+
+**Per-minute, measured (3-min booking call, ~6.98 ₽/min total):**
+
+| Component | ₽/min | Note |
+|---|---|---|
+| Yandex realtime audio in | 1.58 | metered over EVERY forwarded frame — silence and assistant speech included |
+| Control-plane LLM | 1.85 | ~27% of the call. Fires per transcription increment; **measured 1.70 runs/turn**, not 1 |
+| Telephony (outbound RU mobile) | 1.76 | Exolve, VAT incl. Inbound may differ — see unverified below |
+| Yandex realtime audio out | 0.59 | metered BEFORE the barge-in discard, so truncated speech is billed |
+| Realtime text tokens | 0.54 | |
+| Post-call agents | 0.48 | sentiment + outcome + fraud always; reflection + dedup when self-learning is on |
+| RAG / TTS / storage | 0.17 | |
+
+**Costs that are NOT per-minute and get forgotten:**
+
+- **Маркировка звонков — 0.30 ₽ per outbound DIAL**, charged on unanswered attempts too. At a 25% answer
+  rate that is 1.20 ₽ per connected call. It scales with answer rate, not duration, so it punishes campaigns
+  hardest. Not currently in the model.
+- **Partner commission — 20 / 30 / 50% of customer spend, LIFETIME** (`services/partner.py`), +10% for 90
+  days. This is a cost of revenue and it dwarfs most line items: at a 29.5% gross margin, an integrator-tier
+  customer is roughly break-even and a strategist-tier one is deeply negative. Any margin figure that does
+  not name a partner tier is a DIRECT-customer figure — say which.
+- DID rental 210 ₽/mo + 990 ₽ one-time connection.
+- Platform infra (k8s, managed PG/Valkey, S3, LiveKit VM ~1 062 ₽/mo) — amortised per customer.
+- Acquiring fees.
+
+**Unverified — do not present these as facts:**
+
+- **Inbound ₽/min.** Exolve publishes none for standard DIDs, which *suggests* it is bundled into the rental.
+  8-800 is 3.05 ₽/min. This single unknown is worth ~18 margin points and flips the inbound-is-profitable
+  thesis if it turns out to be billed. **One real invoice settles it.**
+- Whether Yandex prompt caching actually applies (we pass no `cached_tokens`).
+- Chars-per-token, control runs on the TELEPHONY leg (1.70 was measured on `/web-call` with TTS'd audio —
+  real 8 kHz PSTN with human hesitation will likely be higher).
+
+**Two traps in our own data:**
+
+- `PHONE_NUMBER_RENTAL` and `CUSTOMER_CALL_CHARGE` `CostEvent` rows store what we CHARGED the customer, not
+  vendor spend. Summing `CostEvent` by category to build a P&L subtracts revenue as if it were cost.
+- SpeechKit TTS has 14 in-call sites and emits no `CostEvent` at all — real cash out, invisible.
+
 ## Known limitations & gotchas (verified)
 
 1. **Paid upgrades are wallet-funded.** Any upgrade (same-interval or monthly→yearly) debits `credit_balance` by
@@ -103,9 +181,9 @@ the prepaid wallet — the same money that funds overage and rentals. All plan-c
    plan-branch's full-price guard at `payment.py` rejects prorated amounts, so it would need a proration-aware
    webhook branch).
 2. **Downgrade period-reset landmine.** A *same-interval* downgrade does **not** reset `current_period_start`
-   (`payment.py:818-822` resets it only when the interval changes). Because bundle usage is summed since
-   `current_period_start`, calls already made this period count against the smaller new allowance — a downgrader can
-   land instantly over-bundle. An *interval* change resets the window. Same action, two outcomes.
+   (`payment.py:862` resets it only when the interval changes). `period_bundle_seconds_used` resets under the exact
+   same guard, so seconds already consumed this period count against the smaller new allowance — a downgrader can
+   land instantly over-bundle. An *interval* change resets both. Same action, two outcomes.
 3. **Spend cap is total-spend, and rentals aren't gated by it.** Rentals debit `period_debit_minor`, so they consume
    the cap and can trip it (blocking calls at zero *call* spend), but `can_workspace_rent_phones` never reads the cap
    (`billing.py:346-356`) — so a new rental can still exceed it. To make it fully consistent, gate new number

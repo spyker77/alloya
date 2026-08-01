@@ -3,6 +3,8 @@ import asyncio
 import os
 import sys
 
+from src.infrastructure.email import send_email
+
 
 async def main():
     parser = argparse.ArgumentParser(description="Test UniOne email sending")
@@ -19,8 +21,6 @@ async def main():
 
     # Force email enabled for this test.
     os.environ.setdefault("EMAIL_ENABLED", "true")
-
-    from src.infrastructure.email import send_email
 
     html = """\
     <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 24px;">

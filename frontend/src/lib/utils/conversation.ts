@@ -70,6 +70,7 @@ export function getWhisperText(message: { content: string }): string {
 
 export type TranscriptRow =
 	| { kind: 'whisper'; key: number; whisperText: string }
+	| { kind: 'event'; key: number; eventText: string }
 	| {
 			kind: 'message';
 			key: number;
@@ -85,21 +86,25 @@ export type TranscriptRow =
 export function buildTranscriptRows(
 	messages: Array<{ speaker: string; content: string; sequence: number; created_at: string }>
 ): TranscriptRow[] {
-	const rows: TranscriptRow[] = messages.map((msg, index) =>
-		isWhisperMessage({ speaker: msg.speaker as SpeakerType, content: msg.content })
-			? { kind: 'whisper', key: msg.sequence, whisperText: getWhisperText(msg) }
-			: {
-					kind: 'message',
-					key: msg.sequence,
-					index,
-					content: msg.content,
-					speaker: msg.speaker as SpeakerType,
-					createdAt: msg.created_at,
-					convIndex: -1,
-					isFirstInGroup: false,
-					isLastInGroup: false
-				}
-	);
+	const rows: TranscriptRow[] = messages.map((msg, index) => {
+		if (isWhisperMessage({ speaker: msg.speaker as SpeakerType, content: msg.content })) {
+			return { kind: 'whisper', key: msg.sequence, whisperText: getWhisperText(msg) };
+		}
+		if (!isConversationMessage({ speaker: msg.speaker as SpeakerType })) {
+			return { kind: 'event', key: msg.sequence, eventText: msg.content };
+		}
+		return {
+			kind: 'message',
+			key: msg.sequence,
+			index,
+			content: msg.content,
+			speaker: msg.speaker as SpeakerType,
+			createdAt: msg.created_at,
+			convIndex: -1,
+			isFirstInGroup: false,
+			isLastInGroup: false
+		};
+	});
 	const positions = groupPositions(rows, (row) => (row.kind === 'message' ? row.speaker : null));
 	let convIndex = -1;
 	for (const [i, row] of rows.entries()) {

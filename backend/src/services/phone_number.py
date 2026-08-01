@@ -65,6 +65,11 @@ def is_platform_number(phone_number: str | None) -> bool:
     return bool(platform) and str(phone_number or "").lstrip("+") == platform
 
 
+async def publish_phone_statuses(workspace_id: UUID, phones: list[PhoneNumber]) -> None:
+    for phone in phones:
+        await publish_phone_status_changed(workspace_id, phone.id, phone.status)
+
+
 class PhoneNumberService:
     def __init__(
         self,
@@ -644,8 +649,6 @@ class PhoneNumberService:
             )
             subscription = sub_result.scalar_one_or_none()
             if subscription is not None:
-                # Negative ``fee_delta`` = provider charged less; subtraction
-                # of a negative is a refund. Positive = we owe more.
                 subscription.credit_balance -= fee_delta
                 subscription.period_debit_minor += fee_delta
                 self.db.add(
@@ -664,8 +667,10 @@ class PhoneNumberService:
                     )
                 )
 
+        revived = await self.revive_suspended_phones(workspace_id) if fee_delta < 0 else []
         await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone_id, finalized_phone.status)
+        await publish_phone_statuses(workspace_id, revived)
         logger.info(f"Attached {source.value} phone {finalized_phone.id} for workspace {workspace_id}")
         return finalized_phone
 
@@ -830,17 +835,19 @@ class PhoneNumberService:
                 )
             )
 
+        revived = await self.revive_suspended_phones(workspace_id) if refund_minor > 0 else []
         await self.db.delete(phone)
         await self.db.commit()
+        await publish_phone_statuses(workspace_id, revived)
         logger.info(f"Compensated provisional attach for phone {phone_id} (refunded {refund_minor} kopecks)")
 
-    async def revive_suspended_phones(self, workspace_id: UUID) -> int:
+    async def revive_suspended_phones(self, workspace_id: UUID) -> list[PhoneNumber]:
         sub_result = await self.db.execute(
             select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
         )
         subscription = sub_result.scalar_one_or_none()
         if subscription is None:
-            return 0
+            return []
 
         suspended_result = await self.db.execute(
             select(PhoneNumber)
@@ -853,15 +860,15 @@ class PhoneNumberService:
         )
         suspended = list(suspended_result.scalars().all())
         if not suspended:
-            return 0
+            return []
 
         now = utcnow()
-        revived = 0
+        revived: list[PhoneNumber] = []
         for phone in suspended:
+            if phone.status != PhoneNumberStatusEnum.SUSPENDED:
+                continue
             fee = phone.monthly_fee_minor
             if subscription.credit_balance < fee:
-                # Wallet still doesn't cover this phone's fee; the next
-                # credit triggers another revive attempt.
                 continue
             subscription.credit_balance -= fee
             subscription.period_debit_minor += fee
@@ -879,17 +886,13 @@ class PhoneNumberService:
             phone.suspended_until = None
             phone.last_charged_at = now
             phone.next_charged_at = now + timedelta(days=30)
-            revived += 1
+            revived.append(phone)
 
-        await self.db.commit()
-        if revived > 0:
-            for phone in suspended:
-                if phone.status == PhoneNumberStatusEnum.ACTIVE:
-                    await publish_phone_status_changed(workspace_id, phone.id, phone.status)
-            logger.info(f"Revived {revived} suspended phone(s) for workspace {workspace_id}")
+        if revived:
+            logger.info(f"Revived {len(revived)} suspended phone(s) for workspace {workspace_id}")
         return revived
 
-    async def release_workspace_rented_phones(self, workspace_id: UUID) -> int:
+    async def release_workspace_rented_phones(self, workspace_id: UUID) -> list[PhoneNumber]:
         result = await self.db.execute(
             select(PhoneNumber)
             .where(
@@ -912,13 +915,10 @@ class PhoneNumberService:
             if phone.source == PhoneNumberSourceEnum.PROVIDER_RENTED and phone.sip_provider_resource_id:
                 self.pool_rented_phone(phone)
             else:
-                phone.status = PhoneNumberStatusEnum.RELEASED  # tombstone only — the number stays owned at Exolve
+                phone.status = PhoneNumberStatusEnum.RELEASED
                 phone.released_at = utcnow()
             released_phones.append(phone)
-        await self.db.commit()
-        for phone in released_phones:
-            await publish_phone_status_changed(workspace_id, phone.id, phone.status)
-        return len(released_phones)
+        return released_phones
 
     async def release_expired_suspended_phones(self) -> int:
         now = utcnow()

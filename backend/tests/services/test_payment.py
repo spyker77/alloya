@@ -5,8 +5,15 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
+from src.enums.billing import (
+    SUBSCRIPTION_BEHAVIOR,
+    BillingIntervalEnum,
+    PaymentProviderEnum,
+    PaymentStatusEnum,
+    SubscriptionStatusEnum,
+)
 from src.enums.common import TaskSkipReasonEnum
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.payments.base import CheckoutResult, WebhookEvent, WebhookEventType
 from src.infrastructure.payments.bepaid import BePaidProvider
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
@@ -363,7 +370,12 @@ async def test_refund_webhook_claws_back_and_is_idempotent(db_session, create_pa
     assert second.credit_balance == 50_000  # NOT clawed twice
 
 
-async def test_full_plan_refund_cancels_the_subscription(db_session, create_payment, create_subscription):
+async def test_full_plan_refund_cancels_the_subscription(
+    db_session,
+    create_payment,
+    create_subscription,
+    create_phone_number,
+):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     await create_payment(
         provider_transaction_id="txn-plan-refund",
@@ -372,17 +384,28 @@ async def test_full_plan_refund_cancels_the_subscription(db_session, create_paym
         payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
         status=PaymentStatusEnum.SUCCEEDED,
     )
+    phone = await create_phone_number(
+        phone_number="+74950000301",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_provider_resource_id="exolve-refund-1",
+    )
     service = PaymentService(db_session)
 
-    with patch("src.services.payment.release_workspace_phones_task.kiq", new_callable=AsyncMock) as release:
-        await service.record_refund("txn-plan-refund", 100_000)
+    await service.record_refund("txn-plan-refund", 100_000)
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.status == SubscriptionStatusEnum.CANCELLED
-    release.assert_awaited_once()
+    await db_session.refresh(phone)
+    assert phone.status == PhoneNumberStatusEnum.POOLED
 
 
-async def test_partial_plan_refund_leaves_access_for_a_human(db_session, create_payment, create_subscription):
+async def test_partial_plan_refund_leaves_access_for_a_human(
+    db_session,
+    create_payment,
+    create_subscription,
+    create_phone_number,
+):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     await create_payment(
         provider_transaction_id="txn-plan-partial",
@@ -391,14 +414,20 @@ async def test_partial_plan_refund_leaves_access_for_a_human(db_session, create_
         payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
         status=PaymentStatusEnum.SUCCEEDED,
     )
+    phone = await create_phone_number(
+        phone_number="+74950000302",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_provider_resource_id="exolve-refund-2",
+    )
     service = PaymentService(db_session)
 
-    with patch("src.services.payment.release_workspace_phones_task.kiq", new_callable=AsyncMock) as release:
-        await service.record_refund("txn-plan-partial", 40_000)
+    await service.record_refund("txn-plan-partial", 40_000)
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.status == SubscriptionStatusEnum.ACTIVE
-    release.assert_not_awaited()
+    await db_session.refresh(phone)
+    assert phone.status == PhoneNumberStatusEnum.ACTIVE
 
 
 def test_bepaid_refund_webhook_maps_to_parent_payment():
@@ -513,7 +542,7 @@ async def test_checkout_success(db_session, test_user, test_billing_plan):
     assert call_kwargs["amount"] == test_billing_plan.monthly_price
     assert call_kwargs["currency"] == test_billing_plan.currency.value
     assert call_kwargs["customer_email"] == "test@example.com"
-    assert "api.alloya.ru" in call_kwargs["notification_url"]
+    assert call_kwargs["notification_url"].endswith("/api/webhook/payment/cloudpayments")
 
 
 async def test_checkout_plan_not_found(db_session, test_user):
@@ -703,8 +732,7 @@ async def test_cancel_at_period_end_is_held_until_the_period_actually_ends(db_se
 async def test_cancel_at_period_end_finalises_once_the_period_has_ended(db_session, create_subscription):
     sub = await create_subscription(cancel_at_period_end=True, current_period_end=utcnow() - timedelta(hours=1))
 
-    with patch("src.services.subscription_renewal.release_workspace_phones_task.kiq", new_callable=AsyncMock):
-        result = await process_subscription_renewal(str(sub.id))
+    result = await process_subscription_renewal(str(sub.id))
 
     assert result["status"] == "cancelled"
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
@@ -891,3 +919,8 @@ async def test_failed_webhook_for_already_failed_payment(db_session, create_paym
     # Should not raise.
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
     assert payment.status == PaymentStatusEnum.FAILED
+
+
+def test_only_the_intervals_cloudpayments_actually_accepts_are_mapped():
+    assert SUBSCRIPTION_BEHAVIOR == {BillingIntervalEnum.MONTHLY: "CreateMonthly"}
+    assert BillingIntervalEnum.YEARLY not in SUBSCRIPTION_BEHAVIOR

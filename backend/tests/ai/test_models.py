@@ -118,3 +118,11 @@ def test_shipped_realtime_model_covers_every_storable_voice():
     orphaned = set(YandexVoiceEnum) - set(spec.voices)
 
     assert not orphaned, f"{DEFAULT_REALTIME_MODEL} does not offer stored voices: {sorted(orphaned)}"
+
+
+def test_every_billed_unit_a_model_can_emit_has_a_rate():
+    realtime = {k: v for k, v in MODEL_REGISTRY.items() if Unit.INPUT_AUDIO_SECOND in v.rates}
+    assert realtime, "no realtime models in the registry — this guard has silently stopped guarding"
+    for name, spec in realtime.items():
+        for unit in (Unit.INPUT_TEXT_TOKEN, Unit.OUTPUT_TEXT_TOKEN, Unit.OUTPUT_AUDIO_SECOND):
+            assert spec.rates.get(unit), f"{name} bills {unit} at zero or not at all"

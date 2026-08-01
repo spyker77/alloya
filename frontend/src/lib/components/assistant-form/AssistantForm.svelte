@@ -19,18 +19,20 @@
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { Field } from '$lib/components/ui/field';
 	import { Label } from '$lib/components/ui/label';
-	import { Textarea } from '$lib/components/ui/textarea';
 	import { VoiceStudio } from '$lib/components/voice-studio';
 	import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
+	import { Alert } from '$lib/components/ui/alert';
 	import { Spinner } from '$lib/components/ui/spinner';
+	import { LoadError } from '$lib/components/ui/load-error';
+	import { auth } from '$lib/stores/auth.svelte';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 
 	import { Switch } from '$lib/components/ui/switch';
 	import { EmailListInput } from '$lib/components/ui/email-list-input';
 	import { DEFAULT_VOICE, type VoiceType } from '$lib/constants';
-	import { toolsJsonExample, toggleBuiltinTool, validateToolsJson } from './helpers';
+	import { toggleBuiltinTool } from './helpers';
 	import { isValidE164 } from '$lib/utils';
-	import { Plus, FileText, ChevronDown, Check, Plug, Server } from 'lucide-svelte';
+	import { Plus, FileText, ChevronDown, Plug, Server } from 'lucide-svelte';
 
 	let {
 		name = $bindable(''),
@@ -40,7 +42,6 @@
 		amplua = $bindable<YandexAmpluaType>(DEFAULT_AMPLUA),
 		sendFirstMessage = $bindable(true),
 		firstMessage = $bindable(''),
-		toolsJson = $bindable(''),
 		enabledBuiltinTools = $bindable<string[]>([]),
 		recordingEnabled = $bindable(true),
 		recordingConsentMessage = $bindable(''),
@@ -62,7 +63,6 @@
 		amplua: YandexAmpluaType;
 		sendFirstMessage: boolean;
 		firstMessage: string;
-		toolsJson: string;
 		enabledBuiltinTools: string[];
 		recordingEnabled: boolean;
 		recordingConsentMessage: string;
@@ -80,23 +80,24 @@
 
 	// Internal state
 	let showAdvanced = $state(false);
-	let toolsJsonError = $state('');
 	let isLoadingKnowledge = $state(false);
 	let availableKnowledgeDocs = $state<KnowledgeDocument[]>([]);
 	let isLoadingIntegrations = $state(false);
+	let integrationsFailed = $state(false);
 	let availableIntegrationConnections = $state<IntegrationConnection[]>([]);
 	let availableIntegrationProviders = $state<IntegrationProviderInfo[]>([]);
 	let useAllIntegrations = $derived(selectedIntegrationConnectionIds === null);
 	let isLoadingMcp = $state(false);
+	let mcpFailed = $state(false);
 	let availableMcpConnections = $state<McpConnection[]>([]);
 	let useAllMcp = $derived(selectedMcpConnectionIds === null);
+	let hasPromptPlaceholders = $derived(systemPrompt.includes('ЗАПОЛНИТЕ'));
+	let canManageWorkspace = $derived(auth.activeRole === 'owner' || auth.activeRole === 'admin');
 
 	let recommendedProviders = $derived(
 		ASSISTANT_ROLES.find((r) => r.backendKey === selectedRoleKey)?.recommendedProviders ?? []
 	);
 	let recommendedProviderSet = $derived(new Set(recommendedProviders));
-	// Stable sort: recommended providers first (preserving their priority
-	// order), then everything else in its original order.
 	let sortedIntegrationConnections = $derived.by(() => {
 		if (recommendedProviders.length === 0) return availableIntegrationConnections;
 		const priority = new Map(recommendedProviders.map((p, i) => [p, i]));
@@ -143,6 +144,7 @@
 
 	export async function loadIntegrations() {
 		isLoadingIntegrations = true;
+		integrationsFailed = false;
 		try {
 			const [connectionsResponse, providersResponse] = await Promise.all([
 				listConnections({ throwOnError: true }),
@@ -152,6 +154,7 @@
 			availableIntegrationProviders = providersResponse.items;
 		} catch (err) {
 			console.error('Failed to load integrations:', err);
+			integrationsFailed = true;
 		} finally {
 			isLoadingIntegrations = false;
 		}
@@ -159,11 +162,13 @@
 
 	export async function loadMcpConnections() {
 		isLoadingMcp = true;
+		mcpFailed = false;
 		try {
 			const response = await listMcpConnections({ throwOnError: true });
 			availableMcpConnections = response.items;
 		} catch (err) {
 			console.error('Failed to load MCP servers:', err);
+			mcpFailed = true;
 		} finally {
 			isLoadingMcp = false;
 		}
@@ -181,6 +186,7 @@
 	}
 
 	function toggleAllMcp(checked: boolean) {
+		if (!checked && mcpFailed) return;
 		selectedMcpConnectionIds = checked ? null : availableMcpConnections.map((c) => c.id);
 	}
 
@@ -192,6 +198,7 @@
 	}
 
 	function toggleAllIntegrations(checked: boolean) {
+		if (!checked && integrationsFailed) return; // see toggleAllMcp — [] is a deny-all, not "none loaded"
 		if (checked) {
 			selectedIntegrationConnectionIds = null;
 		} else {
@@ -214,14 +221,6 @@
 		enabledBuiltinTools = toggleBuiltinTool(toolId, enabledBuiltinTools);
 	}
 
-	function handleValidateToolsJson() {
-		const result = validateToolsJson(toolsJson, {
-			mustBeArray: m.assistants_form_toolsjsonmustbearray(),
-			invalid: m.assistants_form_toolsjsoninvalid()
-		});
-		toolsJsonError = result.error;
-	}
-
 	export async function validate(): Promise<boolean> {
 		nameError = name.trim() ? '' : m.assistants_form_namerequired();
 		firstMessageError = sendFirstMessage && !firstMessage.trim() ? m.assistants_form_firstmessagerequired() : '';
@@ -232,16 +231,7 @@
 				? m.assistants_form_forwardnumberrequired()
 				: '';
 
-		// Reuse existing tools validation
-		handleValidateToolsJson();
-
-		const hasError = !!(
-			nameError ||
-			firstMessageError ||
-			recordingConsentError ||
-			forwardNumberError ||
-			toolsJsonError
-		);
+		const hasError = !!(nameError || firstMessageError || recordingConsentError || forwardNumberError);
 		if (hasError) {
 			await tick();
 			const el = document.querySelector('[aria-invalid="true"]') as HTMLElement;
@@ -287,7 +277,7 @@
 				/>
 			{/snippet}
 		</Field>
-		<Field label={m.assistants_form_description()}>
+		<Field label={m.assistants_form_description()} hint={m.assistants_form_descriptionhint()}>
 			{#snippet control(props)}
 				<Input
 					{...props}
@@ -317,7 +307,10 @@
 		<CardTitle>{m.assistants_form_systemprompt()}</CardTitle>
 		<CardDescription>{m.assistants_form_systempromptdesc()}</CardDescription>
 	</CardHeader>
-	<CardContent>
+	<CardContent class="space-y-3">
+		{#if hasPromptPlaceholders}
+			<Alert variant="warning">{m.assistants_form_promptplaceholderwarning()}</Alert>
+		{/if}
 		<MarkdownEditor bind:value={systemPrompt} placeholder={m.assistants_form_systempromptplaceholder()} {disabled} />
 	</CardContent>
 </Card>
@@ -404,6 +397,23 @@
 				</Field>
 			{/if}
 		</div>
+	</CardContent>
+</Card>
+
+<!-- Transcript Emails -->
+<Card>
+	<CardHeader>
+		<CardTitle>{m.assistants_form_transcriptemails()}</CardTitle>
+		<CardDescription>{m.assistants_form_transcriptemailsdesc()}</CardDescription>
+	</CardHeader>
+	<CardContent>
+		<EmailListInput
+			emails={transcriptEmails}
+			onchange={(emails) => (transcriptEmails = emails)}
+			placeholder={m.assistants_form_transcriptemailplaceholder()}
+			helpText={m.assistants_form_transcriptemailhelp()}
+			{disabled}
+		/>
 	</CardContent>
 </Card>
 
@@ -501,82 +511,6 @@
 	</CardContent>
 </Card>
 
-<!-- Integrations -->
-<Card>
-	<CardHeader>
-		<CardTitle>{m.integrations_title()}</CardTitle>
-		<CardDescription>{m.assistants_form_integrationsdesc()}</CardDescription>
-	</CardHeader>
-	<CardContent>
-		{#if isLoadingIntegrations}
-			<div class="flex items-center justify-center py-4">
-				<Spinner size="sm" />
-			</div>
-		{:else}
-			<div class="space-y-4">
-				<div class="flex items-center gap-3">
-					<Switch
-						id="useAllIntegrations"
-						checked={useAllIntegrations}
-						onchange={(checked) => toggleAllIntegrations(checked)}
-						{disabled}
-						aria-label={m.assistants_form_integrationsuseall()}
-					/>
-					<Label for="useAllIntegrations" class="cursor-pointer">
-						{m.assistants_form_integrationsuseall()}
-					</Label>
-				</div>
-
-				{#if availableIntegrationConnections.length === 0}
-					<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
-						{m.assistants_form_integrationsnone()}
-					</div>
-				{:else if !useAllIntegrations}
-					<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
-						{#each sortedIntegrationConnections as connection (connection.id)}
-							{@const switchId = `integration-toggle-${connection.id}`}
-							<div
-								class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
-							>
-								<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-									<Plug class="text-primary h-4 w-4 shrink-0" />
-									<div class="min-w-0">
-										<div class="flex items-center gap-2">
-											<span class="truncate text-sm">{connection.display_name}</span>
-											{#if recommendedProviderSet.has(connection.provider)}
-												<span
-													class="bg-primary/10 text-primary inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase"
-												>
-													{m.assistants_form_integrationsrecommended()}
-												</span>
-											{/if}
-										</div>
-										<div class="text-muted-foreground truncate text-xs">
-											{providerLabel(connection.provider)} • {integrationStatusLabel(connection.status)}
-										</div>
-									</div>
-								</label>
-								<Switch
-									id={switchId}
-									checked={(selectedIntegrationConnectionIds ?? []).includes(connection.id)}
-									onchange={() => toggleIntegrationConnection(connection.id)}
-									disabled={disabled || connection.status !== 'active'}
-									aria-label={connection.display_name}
-								/>
-							</div>
-						{/each}
-					</div>
-				{/if}
-
-				<Button variant="outline" size="sm" href="/dashboard/integrations" class="w-full">
-					<Plus class="mr-2 h-4 w-4" />
-					{m.assistants_form_integrationsmanage()}
-				</Button>
-			</div>
-		{/if}
-	</CardContent>
-</Card>
-
 <!-- Advanced Options Toggle -->
 <Card class={`transition-colors ${showAdvanced ? 'border-primary bg-primary/5 ring-primary/20 ring-2' : ''}`}>
 	<button
@@ -624,73 +558,81 @@
 		</CardContent>
 	</Card>
 
-	<!-- Transcript Emails -->
+	<!-- Integrations -->
 	<Card>
 		<CardHeader>
-			<CardTitle>{m.assistants_form_transcriptemails()}</CardTitle>
-			<CardDescription>{m.assistants_form_transcriptemailsdesc()}</CardDescription>
+			<CardTitle>{m.integrations_title()}</CardTitle>
+			<CardDescription>{m.assistants_form_integrationsdesc()}</CardDescription>
 		</CardHeader>
 		<CardContent>
-			<EmailListInput
-				emails={transcriptEmails}
-				onchange={(emails) => (transcriptEmails = emails)}
-				placeholder={m.assistants_form_transcriptemailplaceholder()}
-				helpText={m.assistants_form_transcriptemailhelp()}
-				{disabled}
-			/>
-		</CardContent>
-	</Card>
-
-	<!-- Tools -->
-	<Card>
-		<CardHeader>
-			<CardTitle>{m.assistants_form_tools()}</CardTitle>
-			<CardDescription>{m.assistants_form_toolsdesc()}</CardDescription>
-		</CardHeader>
-		<CardContent>
-			<div class="space-y-2">
-				<div class="flex items-center justify-between">
-					<Label for="toolsJson">{m.assistants_form_customtools()}</Label>
-					<button
-						type="button"
-						class="text-muted-foreground hover:text-primary text-xs"
-						disabled={!toolsJson.trim()}
-						onclick={() => {
-							try {
-								const parsed = JSON.parse(toolsJson);
-								toolsJson = JSON.stringify(parsed, null, 2);
-								toolsJsonError = '';
-							} catch {
-								toolsJsonError = m.assistants_form_toolsjsoninvalid();
-							}
-						}}
-					>
-						{m.assistants_form_formatjson()}
-					</button>
+			{#if isLoadingIntegrations}
+				<div class="flex items-center justify-center py-4">
+					<Spinner size="sm" />
 				</div>
-				<div class="relative">
-					<Textarea
-						id="toolsJson"
-						bind:value={toolsJson}
-						oninput={() => handleValidateToolsJson()}
-						{disabled}
-						placeholder={toolsJsonExample}
-						class="min-h-[150px] font-mono text-sm {toolsJsonError ? 'border-destructive focus:ring-destructive' : ''}"
-						aria-invalid={toolsJsonError ? 'true' : undefined}
-						aria-describedby={toolsJsonError ? 'toolsJson-error' : undefined}
-					/>
-					{#if !toolsJsonError && toolsJson.trim()}
-						<div class="absolute top-2 right-2">
-							<Check class="text-success h-4 w-4" />
+			{:else}
+				<div class="space-y-4">
+					<div class="flex items-center gap-3">
+						<Switch
+							id="useAllIntegrations"
+							checked={useAllIntegrations}
+							onchange={(checked) => toggleAllIntegrations(checked)}
+							disabled={disabled || integrationsFailed}
+							aria-label={m.assistants_form_integrationsuseall()}
+						/>
+						<Label for="useAllIntegrations" class="cursor-pointer">
+							{m.assistants_form_integrationsuseall()}
+						</Label>
+					</div>
+
+					{#if integrationsFailed}
+						<LoadError onRetry={() => loadIntegrations()} retrying={isLoadingIntegrations} />
+					{:else if availableIntegrationConnections.length === 0}
+						<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
+							{m.assistants_form_integrationsnone()}
+						</div>
+					{:else if !useAllIntegrations}
+						<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
+							{#each sortedIntegrationConnections as connection (connection.id)}
+								{@const switchId = `integration-toggle-${connection.id}`}
+								<div
+									class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
+								>
+									<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+										<Plug class="text-primary h-4 w-4 shrink-0" />
+										<div class="min-w-0">
+											<div class="flex items-center gap-2">
+												<span class="truncate text-sm">{connection.display_name}</span>
+												{#if recommendedProviderSet.has(connection.provider)}
+													<span
+														class="bg-primary/10 text-primary inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase"
+													>
+														{m.assistants_form_integrationsrecommended()}
+													</span>
+												{/if}
+											</div>
+											<div class="text-muted-foreground truncate text-xs">
+												{providerLabel(connection.provider)} • {integrationStatusLabel(connection.status)}
+											</div>
+										</div>
+									</label>
+									<Switch
+										id={switchId}
+										checked={(selectedIntegrationConnectionIds ?? []).includes(connection.id)}
+										onchange={() => toggleIntegrationConnection(connection.id)}
+										disabled={disabled || connection.status !== 'active'}
+										aria-label={connection.display_name}
+									/>
+								</div>
+							{/each}
 						</div>
 					{/if}
+
+					<Button variant="outline" size="sm" href="/dashboard/integrations" class="w-full">
+						<Plus class="mr-2 h-4 w-4" />
+						{m.assistants_form_integrationsmanage()}
+					</Button>
 				</div>
-				{#if toolsJsonError}
-					<p id="toolsJson-error" class="text-error-700 text-xs">{toolsJsonError}</p>
-				{:else}
-					<p class="text-muted-foreground text-xs">{m.assistants_form_customtoolshelp()}</p>
-				{/if}
-			</div>
+			{/if}
 		</CardContent>
 	</Card>
 
@@ -712,7 +654,7 @@
 							id="useAllMcp"
 							checked={useAllMcp}
 							onchange={(checked) => toggleAllMcp(checked)}
-							{disabled}
+							disabled={disabled || mcpFailed}
 							aria-label={m.assistants_form_mcpserversuseall()}
 						/>
 						<Label for="useAllMcp" class="cursor-pointer">
@@ -720,7 +662,9 @@
 						</Label>
 					</div>
 
-					{#if availableMcpConnections.length === 0}
+					{#if mcpFailed}
+						<LoadError onRetry={() => loadMcpConnections()} retrying={isLoadingMcp} />
+					{:else if availableMcpConnections.length === 0}
 						<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
 							{m.assistants_form_mcpserversnone()}
 						</div>
@@ -750,10 +694,12 @@
 						</div>
 					{/if}
 
-					<Button variant="outline" size="sm" href="/dashboard/settings?tab=mcpServers" class="w-full">
-						<Plus class="mr-2 h-4 w-4" />
-						{m.assistants_form_mcpserversmanage()}
-					</Button>
+					{#if canManageWorkspace}
+						<Button variant="outline" size="sm" href="/dashboard/settings?tab=mcpServers" class="w-full">
+							<Plus class="mr-2 h-4 w-4" />
+							{m.assistants_form_mcpserversmanage()}
+						</Button>
+					{/if}
 				</div>
 			{/if}
 		</CardContent>

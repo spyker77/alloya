@@ -30,7 +30,6 @@ class Assistant(AbstractBase):
         nullable=False,
         default=YandexAmpluaEnum.NEUTRAL,
     )
-    tools: Mapped[list] = mapped_column(JSONB(none_as_null=True), default=list)
     enabled_builtin_tools: Mapped[list] = mapped_column(JSONB(none_as_null=True), default=list)
     first_message_mode: Mapped[FirstMessageModeEnum] = mapped_column(
         Enum(FirstMessageModeEnum, native_enum=False, length=64),

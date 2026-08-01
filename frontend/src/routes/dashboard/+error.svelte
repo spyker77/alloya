@@ -31,9 +31,7 @@
 		</h1>
 
 		<p class="text-muted-foreground mb-6 text-sm">
-			{#if page.error?.message}
-				{page.error.message}
-			{:else if page.status === 404}
+			{#if page.status === 404}
 				{m.errors_pagenotfounddesc()}
 			{:else if page.status === 500}
 				{m.errors_servererrordesc()}

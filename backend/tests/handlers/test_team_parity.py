@@ -1,25 +1,31 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import orjson
 import pytest
+from tests.handlers._factories import make_call_handler, make_web_handler
 
 from src.enums.assistant import OpenAIVoiceEnum
-from src.handlers.call import CallWebSocketHandler
+from src.enums.telephony import CallDirectionEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
+from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
+from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.call_helpers.turn_engine import TurnEngine
-from src.handlers.web_call import WebCallHandler, WebCallState
+from src.handlers.call_helpers.write_ledger import write_key
+from src.handlers.web_call import WebCallState
 from src.schemas.call import AssistantConfig, TeammateRef
 
 WORKSPACE = uuid4()
 TEAM = uuid4()
 FOREIGN_TEAM = uuid4()
 A_ID, B_ID, C_ID, D_ID = uuid4(), uuid4(), uuid4(), uuid4()
+BOOK = "yclients_book_appointment"
 
 
 def _cfg(name: str, assistant_id, team_id, teammates=()) -> AssistantConfig:
@@ -71,8 +77,15 @@ class TeamLeg:
         return self.h.assistant_config.name
 
     @property
+    def dispatcher(self):
+        return self.h.dispatcher if self.name == "web" else self.h.tools_executor._ensure_dispatcher()
+
+    @property
     def transfer_count(self) -> int:
         return self.h.transfer_count
+
+    def reengagement_lines(self) -> list[str]:
+        return [c.args[0] for c in self.h._cp_play_reengagement.call_args_list if c.args]
 
     @property
     def routed_this_utterance(self) -> bool:
@@ -108,6 +121,21 @@ class TeamLeg:
             for c in self.h.provider_ws.send.call_args_list
         )
 
+    def forced_steering(self) -> list[dict]:  # response.create carrying a tool_choice / instructions override
+        sent = [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.call_args_list if c.args]
+        return [p for p in sent if p.get("type") == "response.create" and p.get("response")]
+
+    async def dead_turn(self) -> None:  # a response.done that produced nothing, with no control decision pending
+        await self.h._cp_apply_control_tail(False, False, None)
+
+    async def spawn_tool_call(self, generation: int) -> None:
+        await self.h.tool_runner.spawn({"name": BOOK, "call_id": "c1", "arguments": "{}"}, generation)
+        await self.h.tool_runner.drain()
+
+    def stub_tool_execution(self) -> None:
+        self.dispatcher.execute_integration_tool = AsyncMock(return_value=None)
+        self.dispatcher.execute_mcp_tool = AsyncMock(return_value=None)
+
     async def route(self, teammate: TeammateRef) -> None:  # the control plane classified the turn as ROUTE
         await self.h._apply_route(teammate)
 
@@ -127,9 +155,10 @@ class TeamLeg:
 
 
 def _telephony_leg() -> TeamLeg:
-    h = object.__new__(CallWebSocketHandler)
+    h = make_call_handler()
     h.call_id = "team-tel"
     h.turn = TurnEngine()
+    h.clock = ConversationClock()
     h.turn.discarded_item_id = None
     h.state = CallState()
     h.state.latest_media_timestamp = 1000
@@ -156,19 +185,24 @@ def _telephony_leg() -> TeamLeg:
         assistant_config={"name": "Координатор"},
         started_at=None,
         assistant_config_history=None,
+        direction=CallDirectionEnum.INCOMING,
+        called_number="+79990000000",
+        outgoing_number="+74950000000",
     )
     h.update_call_messages = AsyncMock()
-    h.session_manager = SimpleNamespace(enable_turn_detection=AsyncMock())  # the network session.update push
-    h.tools_executor = SimpleNamespace(tool_names=frozenset(), dispatcher=object())
+    h.session_manager = SimpleNamespace(enable_turn_detection=AsyncMock())
+    h.tools_executor = CallToolsExecutor(h)
     h.lifecycle_manager = SimpleNamespace(drain_playback=AsyncMock())
+    h._cp_play_reengagement = AsyncMock()
     return TeamLeg("telephony", h)
 
 
 def _web_leg() -> TeamLeg:
-    h = object.__new__(WebCallHandler)
+    h = make_web_handler()
     h.session_id = "team-web"
     h.state = WebCallState(session_id="team-web")
     h.turn = TurnEngine()
+    h.clock = ConversationClock()
     h.realtime = OpenAIRealtimeProvider()
     h.assistant_config = COORDINATOR
     h.assistant_id = A_ID
@@ -179,7 +213,8 @@ def _web_leg() -> TeamLeg:
     h._dead_turn_recovered = False
     h.provider_ws = AsyncMock()
     h.send_to_browser = AsyncMock()
-    h._enable_turn_detection = AsyncMock()  # the network session.update push
+    h._enable_turn_detection = AsyncMock()
+    h._cp_play_reengagement = AsyncMock()
     return TeamLeg("web", h)
 
 
@@ -344,3 +379,116 @@ async def test_parity_transfer_cap_holds_across_a_chain(make_leg):
     assert leg.transfer_count == MAX_TRANSFERS_PER_CALL  # not incremented past the cap
     assert leg.active_name == "Техподдержка"  # still the 3rd assistant — no runaway ping-pong
     assert leg.ended is False
+
+
+# 11. the write ledger belongs to the CALL, so a handoff must retarget the dispatcher, never replace it
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_write_ledger_survives_a_handoff(make_leg):
+    leg = make_leg()
+    ledger = leg.dispatcher.ledger
+    ledger.reserve(write_key("yclients_book_appointment", {"service_id": 42}), True)
+
+    await leg.route(B_REF)
+
+    assert leg.dispatcher.ledger is ledger, "the handoff reset the cap and the idempotency record"
+    assert leg.dispatcher.ledger.writes == 1
+    assert leg.dispatcher.ctx.assistant_config.name == "Техподдержка"  # but it IS pointing at the new assistant
+
+
+# 12. a route that cannot happen must SAY so — the model already promised a specialist
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_refused_route_is_audible_to_the_caller(make_leg):
+    leg = make_leg()
+    for _ in range(MAX_TRANSFERS_PER_CALL):
+        await leg.route(B_REF)
+        leg.h._routed_this_utterance = False
+    spoken_before = leg.reengagement_lines()
+
+    await leg.route(D_REF)  # over the cap
+
+    assert leg.transfer_count == MAX_TRANSFERS_PER_CALL
+    assert len(leg.reengagement_lines()) == len(spoken_before) + 1, "the caller was left waiting in silence"
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_cross_team_route_is_audible_to_the_caller(make_leg):
+    leg = make_leg()
+    spoken_before = leg.reengagement_lines()
+
+    await leg.route(C_REF)  # C belongs to FOREIGN_TEAM
+
+    assert leg.active_name == "Координатор"  # still refused
+    assert len(leg.reengagement_lines()) == len(spoken_before) + 1
+
+
+# 13. the swap window: a tool call the OUTGOING assistant authored must never run against the INCOMING
+# assistant's connections. build_tools already UNIONS write classifications because the model keeps holding the
+# previous tool list; entitlement needs the same treatment, and a generation is what carries it across the
+# spawn→execute gap that the off-loop runner opens.
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_tool_call_authored_before_the_swap_is_never_dispatched(make_leg):
+    leg = make_leg()
+    leg.stub_tool_execution()
+    authored_under = leg.h._cp_tool_generation()
+
+    await leg.route(B_REF)  # the swap retargets the dispatcher onto Техподдержка's connections
+    await leg.spawn_tool_call(authored_under)
+
+    leg.dispatcher.execute_integration_tool.assert_not_awaited()
+    leg.dispatcher.execute_mcp_tool.assert_not_awaited()
+
+
+# 13b. ...and the guard is an epoch, not a mute: the specialist's own tool calls still run
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_tool_call_authored_after_the_swap_still_runs(make_leg):
+    leg = make_leg()
+    leg.stub_tool_execution()
+
+    await leg.route(B_REF)
+    await leg.spawn_tool_call(leg.h._cp_tool_generation())
+
+    leg.dispatcher.execute_integration_tool.assert_awaited_once()
+
+
+# 14. the same window on the steering side: between the swap's session.update and the provider's ack we do not
+# know which instructions/tools the session holds, so nothing forces a tool_choice into it. Deferred, not spent.
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_no_forced_steering_between_the_swap_and_its_ack(make_leg):
+    leg = make_leg()
+    await leg.route(B_REF)
+    leg.h._cancel_post_swap_fallback()  # hold the window open; the 1.5s timer must not settle it mid-assert
+
+    await leg.dead_turn()
+
+    assert leg.forced_steering() == [], "a forced tool_choice was sent into an unconfirmed session"
+    assert leg.h._dead_turn_recovered is False  # deferred, so the specialist still gets its one recovery
+
+    await leg.session_updated()
+    await leg.dead_turn()
+
+    assert leg.forced_steering() != []  # once the session is confirmed, recovery works exactly as before
+
+
+# 15. the incoming assistant's MCP servers are probed WHILE the outgoing line drains, not after it
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_tool_prewarm_overlaps_the_playback_drain(make_leg):
+    leg = make_leg()
+    order: list[str] = []
+
+    async def _drain() -> None:
+        order.append("drain-start")
+        await asyncio.sleep(0.02)
+        order.append("drain-end")
+
+    async def _prewarm(target_config) -> None:
+        order.append("prewarm-start")
+        await asyncio.sleep(0.02)
+        order.append("prewarm-end")
+
+    leg.h._cp_drain_playback = _drain
+    leg.h._cp_prewarm_tools = _prewarm
+
+    await leg.route(B_REF)
+
+    assert order.index("prewarm-start") < order.index("drain-end"), "the probe waited for the drain to finish"
+    assert leg.active_name == "Техподдержка"

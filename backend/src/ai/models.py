@@ -64,6 +64,23 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         },
         voices=tuple(YandexVoiceEnum),
     ),
+    "speech-realtime-deepseek-v4-flash": ModelSpec(
+        id="speech-realtime-deepseek-v4-flash",
+        display_name="Yandex Realtime (DeepSeek v4 Flash) — eval only",
+        provider=ModelProviderEnum.YANDEX,
+        rpm=100,
+        currency=CurrencyEnum.RUB,
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 300 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 500 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 75 / PER_M,
+            Unit.TOOL_TEXT_TOKEN: 75 / PER_M,
+            Unit.FILE_SEARCH_REQUEST: 0.3,
+            Unit.INPUT_AUDIO_SECOND: 0.0264,
+            Unit.OUTPUT_AUDIO_SECOND: 0.0203,
+        },
+        voices=tuple(YandexVoiceEnum),
+    ),
     "gpt-5.6-sol": ModelSpec(
         id="gpt-5.6-sol",
         display_name="GPT-5.6 Sol",
@@ -109,6 +126,7 @@ DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-2.1": "gpt-5.6-sol",
     "speech-realtime-260528": "aliceai-llm-flash",
+    "speech-realtime-deepseek-v4-flash": "aliceai-llm-flash",
 }
 
 

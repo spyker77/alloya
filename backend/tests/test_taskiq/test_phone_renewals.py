@@ -11,14 +11,15 @@ from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
+from src.services.phone_number import PhoneNumberService
 from src.taskiq.tasks.billing import (
     PHONE_SUSPEND_GRACE_DAYS,
     charge_phone_renewals_task,
+    detect_unreleased_cancelled_phones_task,
+    detect_unrevived_suspended_phones_task,
     process_phone_renewal_task,
-    reconcile_pending_revives_task,
     reconcile_provisioning_phones_task,
     release_expired_suspended_phones_task,
-    release_workspace_phones_task,
 )
 from src.utils.time_utils import utcnow
 
@@ -407,7 +408,7 @@ async def test_release_expired_suspended_phones_skips_platform_number(
     assert phone.status == PhoneNumberStatusEnum.SUSPENDED
 
 
-async def test_release_workspace_phones_task_releases_billable_only(
+async def test_release_workspace_rented_phones_releases_billable_only(
     db_session,
     test_user,
     create_phone_number,
@@ -432,10 +433,10 @@ async def test_release_workspace_phones_task_releases_billable_only(
     )
     await db_session.commit()
 
-    result = await release_workspace_phones_task(str(test_user.workspace_id))
+    released = await PhoneNumberService(db_session).release_workspace_rented_phones(test_user.workspace_id)
+    await db_session.commit()
 
-    assert result["status"] == "success"
-    assert result["released"] == 2
+    assert len(released) == 2
     await db_session.refresh(rented)
     await db_session.refresh(fwd)
     await db_session.refresh(byoc_sip)
@@ -639,13 +640,14 @@ async def test_reconcile_provisioning_leaves_fresh_byoc_sip_alone(db_session, te
     assert fresh_sip.status == PhoneNumberStatusEnum.PROVISIONING
 
 
-async def test_reconcile_pending_revives_task_revives_when_balance_covers_fee(
+async def test_detector_reports_a_funded_workspace_with_suspended_phones(
     db_session,
     test_user,
     create_subscription,
     create_phone_number,
+    caplog,
 ):
-    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
     suspended = await create_phone_number(
         phone_number="+74950000401",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
@@ -656,24 +658,23 @@ async def test_reconcile_pending_revives_task_revives_when_balance_covers_fee(
     )
     await db_session.commit()
 
-    result = await reconcile_pending_revives_task()
+    with caplog.at_level("ERROR"):
+        result = await detect_unrevived_suspended_phones_task()
 
-    assert result["status"] == "success"
-    assert result["revived_workspaces"] == 1
+    assert result == {"status": "success", "detected": 1}
+    assert any(str(test_user.workspace_id) in r.message for r in caplog.records)
     await db_session.refresh(suspended)
-    await db_session.refresh(sub)
-    assert suspended.status == PhoneNumberStatusEnum.ACTIVE
-    assert sub.credit_balance == 50_000 - 37_000
+    assert suspended.status == PhoneNumberStatusEnum.SUSPENDED
 
 
-async def test_reconcile_pending_revives_task_skips_when_balance_too_low(
+async def test_detector_ignores_a_workspace_that_cannot_afford_the_fee(
     db_session,
     test_user,
     create_subscription,
     create_phone_number,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100)
-    suspended = await create_phone_number(
+    await create_phone_number(
         phone_number="+74950000402",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
         status=PhoneNumberStatusEnum.SUSPENDED,
@@ -683,29 +684,55 @@ async def test_reconcile_pending_revives_task_skips_when_balance_too_low(
     )
     await db_session.commit()
 
-    result = await reconcile_pending_revives_task()
+    result = await detect_unrevived_suspended_phones_task()
 
-    assert result == {"status": "success", "revived_workspaces": 0}
-    await db_session.refresh(suspended)
-    assert suspended.status == PhoneNumberStatusEnum.SUSPENDED
+    assert result == {"status": "success", "detected": 0}
 
 
-async def test_reconcile_pending_revives_task_no_op_when_no_suspended(
+async def test_detector_reports_a_cancelled_workspace_still_holding_phones(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+    caplog,
+):
+    await create_subscription(status=SubscriptionStatusEnum.CANCELLED)
+    held = await create_phone_number(
+        phone_number="+74950000403",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_provider_resource_id="vox-cancelled-1",
+        country_code="RU",
+    )
+    await db_session.commit()
+
+    with caplog.at_level("ERROR"):
+        result = await detect_unreleased_cancelled_phones_task()
+
+    assert result == {"status": "success", "detected": 1}
+    assert any(str(test_user.workspace_id) in r.message for r in caplog.records)
+    await db_session.refresh(held)
+    assert held.status == PhoneNumberStatusEnum.ACTIVE
+
+
+async def test_detector_is_silent_when_cancelled_workspace_was_released(
     db_session,
     test_user,
     create_subscription,
     create_phone_number,
 ):
-    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    await create_subscription(status=SubscriptionStatusEnum.CANCELLED)
     await create_phone_number(
-        phone_number="+74950000403",
+        phone_number="+74950000404",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
         status=PhoneNumberStatusEnum.ACTIVE,
-        sip_provider_resource_id="vox-active",
+        sip_provider_resource_id="vox-cancelled-2",
         country_code="RU",
     )
     await db_session.commit()
+    await PhoneNumberService(db_session).release_workspace_rented_phones(test_user.workspace_id)
+    await db_session.commit()
 
-    result = await reconcile_pending_revives_task()
+    result = await detect_unreleased_cancelled_phones_task()
 
-    assert result == {"status": "success", "revived_workspaces": 0}
+    assert result == {"status": "success", "detected": 0}

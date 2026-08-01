@@ -19,28 +19,19 @@
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { Pagination } from '$lib/components/ui/pagination';
 	import { formatDate, parseUTCDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
-	import { getStatusBadgeVariant, CampaignStatus, SEARCH_DEBOUNCE_MS } from '$lib/constants';
+	import { getStatusBadgeVariant, CampaignStatus } from '$lib/constants';
 	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FilterBar } from '$lib/components/ui/filter-bar';
 	import { Alert } from '$lib/components/ui/alert';
-	import { createResource } from '$lib/utils/resource.svelte';
+	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
 	import { Plus, Megaphone, ChevronRight } from 'lucide-svelte';
 
 	let { data } = $props();
-	let abortController: AbortController | null = null;
-	let campaigns: Campaign[] = $state([]);
+	let campaigns: Campaign[] = $derived(data.campaigns);
 	let assistants = $derived(data.assistants);
 	let error = $state('');
-	let currentPage = $state(1);
 	let pageSize = $state(20);
-	let totalCampaigns = $state(0);
-	$effect.pre(() => {
-		campaigns = data.campaigns;
-		currentPage = data.currentPage;
-		totalCampaigns = data.totalCampaigns;
-	});
-	const totalPages = $derived(Math.ceil(totalCampaigns / pageSize) || 1);
 
 	// Filter state — initialized from URL params
 	let searchQuery = $state(page.url.searchParams.get('search') ?? '');
@@ -79,60 +70,36 @@
 		return url.toString();
 	}
 
-	let debounceTimer: ReturnType<typeof setTimeout>;
-
-	const listFetch = createResource(
-		async () => {
-			abortController?.abort();
-			abortController = new AbortController();
-			const signal = abortController.signal;
-
-			replaceState(updateUrl(currentPage), {});
-
+	const list = createFilteredList({
+		pageSize: 20,
+		initialTotal: data.totalCampaigns,
+		initialPage: data.currentPage,
+		load: async (targetPage, signal) => {
+			replaceState(updateUrl(targetPage), {});
 			const response = await listCampaigns({
-				query: { page: currentPage, page_size: pageSize, ...buildFilterParams() },
+				query: { page: targetPage, page_size: pageSize, ...buildFilterParams() },
 				signal,
 				throwOnError: true
 			});
-			if (signal.aborted) return;
+			if (signal.aborted) return undefined;
 			campaigns = response.items;
-			totalCampaigns = response.total;
-			currentPage = response.page;
+			return { total: response.total, page: response.page };
 		},
-		{
-			onError: (err) => {
-				if (err instanceof Error && err.name === 'AbortError') return '';
-				return getErrorMessage(err, m.errors_failedtoloadcampaigns());
-			}
-		}
-	);
-
-	$effect(() => {
-		if (listFetch.error) error = listFetch.error;
+		onError: (err) => getErrorMessage(err, m.errors_failedtoloadcampaigns())
 	});
 
-	async function fetchFiltered(resetPage = true) {
-		if (resetPage) currentPage = 1;
-		clearTimeout(debounceTimer);
-		await listFetch.run();
-	}
+	const currentPage = $derived(list.page);
+	const totalPages = $derived(list.totalPages);
 
-	function handleSearchInput() {
-		clearTimeout(debounceTimer);
-		debounceTimer = setTimeout(() => fetchFiltered(), SEARCH_DEBOUNCE_MS);
-	}
+	$effect(() => {
+		if (list.error) error = list.error;
+	});
 
-	function handleFilterChange() {
-		fetchFiltered();
-	}
+	const handleSearchInput = () => list.search();
+	const handleFilterChange = () => void list.apply();
+	const goToPage = (targetPage: number) => list.goTo(targetPage);
+	const fetchFiltered = () => void list.apply();
 
-	async function goToPage(targetPage: number) {
-		if (targetPage < 1 || targetPage > totalPages) return;
-		currentPage = targetPage;
-		await listFetch.run();
-	}
-
-	// Sorted campaigns (client-side sort on server-filtered page)
 	const sortedCampaigns = $derived.by(() => {
 		if (!sortColumn) return campaigns;
 
@@ -172,9 +139,7 @@
 		return assistantNameMap.get(assistantId) || m.common_default();
 	}
 
-	onMount(() => {
-		return () => abortController?.abort();
-	});
+	onMount(() => list.dispose);
 </script>
 
 <DashboardPageMeta title={m.campaigns_title()} />
@@ -193,7 +158,7 @@
 		<Alert variant="error">{error}</Alert>
 	{/if}
 
-	{#if totalCampaigns > 0 || hasActiveFilters}
+	{#if list.total > 0 || hasActiveFilters}
 		<!-- Filters -->
 		<FilterBar
 			bind:searchValue={searchQuery}
@@ -226,10 +191,7 @@
 		</FilterBar>
 	{/if}
 
-	{#if totalCampaigns === 0 && !hasActiveFilters}
-		<!-- The header above shows "{m.campaigns_createcampaign()}" unconditionally,
-		     so the empty state only adds a CTA for the prerequisite case (no
-		     assistants yet) — otherwise we'd duplicate the header button. -->
+	{#if list.total === 0 && !hasActiveFilters}
 		<EmptyState icon={Megaphone} title={m.campaigns_nocampaigns()} description={m.campaigns_nocampaignsdescription()}>
 			{#snippet actions()}
 				{#if assistants.length === 0}
@@ -382,9 +344,9 @@
 		<Pagination
 			{currentPage}
 			{totalPages}
-			totalItems={totalCampaigns}
+			totalItems={list.total}
 			{pageSize}
-			isLoading={listFetch.isLoading}
+			isLoading={list.isLoading}
 			onchange={goToPage}
 		/>
 	{/if}

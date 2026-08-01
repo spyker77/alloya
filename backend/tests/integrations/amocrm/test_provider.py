@@ -1,12 +1,14 @@
 from uuid import uuid4
 
 import httpx
+import orjson
 import pytest
 
 from src.enums.integration import IntegrationProviderEnum
 from src.integrations import registry
 from src.integrations.amocrm import provider as amocrm_provider
 from src.integrations.amocrm.client import AmocrmClient
+from src.integrations.amocrm.tools import CREATE_LEAD
 from src.integrations.base import (
     IntegrationAuthError,
     IntegrationConfigError,
@@ -69,15 +71,33 @@ async def test_validator_propagates_auth_error(patch_integration_client):
         await amocrm_provider.validate_credentials({"subdomain": "acme", "access_token": "tkn"})
 
 
-async def test_executor_create_lead_returns_id(patch_integration_client):
+def _complex_created(lead_id: int, contact_id: int | None) -> httpx.Response:
+    return _ok(
+        [
+            {
+                "id": lead_id,
+                "contact_id": contact_id,
+                "company_id": None,
+                "request_id": ["0"],
+                "merged": False,
+            }
+        ]
+    )
+
+
+def _capturing_handler(captured: dict, lead_id: int, contact_id: int | None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["path"] = request.url.path
+        captured["body"] = orjson.loads(request.read())
+        return _complex_created(lead_id, contact_id)
+
+    return handler
+
+
+async def test_executor_create_lead_sends_documented_complex_body(patch_integration_client):
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/v4/leads"
-        captured["body"] = request.read().decode()
-        return _ok({"_embedded": {"leads": [{"id": 4242}]}})
-
-    patch_integration_client(AmocrmClient, handler)
+    patch_integration_client(AmocrmClient, _capturing_handler(captured, 4242, 19663157))
     output = await amocrm_provider.execute_tool(
         _make_context(),
         "amocrm_create_lead",
@@ -88,11 +108,54 @@ async def test_executor_create_lead_returns_id(patch_integration_client):
             "price": 50000,
         },
     )
-    assert "4242" in output
-    assert "amoCRM" in output
-    assert "PHONE" in captured["body"]
-    assert "+79991234567" in captured["body"]
-    assert "50000" in captured["body"]
+
+    assert "4242" in output.text
+    assert "amoCRM" in output.text
+    assert output.wrote is True
+    assert captured["path"] == "/api/v4/leads/complex"
+    body = captured["body"]
+    assert isinstance(body, list)
+    assert len(body) == 1
+    lead = body[0]
+    assert lead["name"] == "Запрос на тур"
+    assert lead["price"] == 50000
+    contacts = lead["_embedded"]["contacts"]
+    assert len(contacts) == 1
+    contact = contacts[0]
+    assert contact["first_name"] == "Иван"
+    assert "id" not in contact
+    assert contact["custom_fields_values"] == [
+        {"field_code": "PHONE", "values": [{"value": "+79991234567", "enum_code": "WORK"}]}
+    ]
+
+
+async def test_executor_create_lead_links_existing_contact_by_id(patch_integration_client):
+    captured: dict = {}
+
+    patch_integration_client(AmocrmClient, _capturing_handler(captured, 4243, 99))
+    await amocrm_provider.execute_tool(
+        _make_context(),
+        "amocrm_create_lead",
+        {
+            "title": "Повторный заказ",
+            "name": "Анна",
+            "phone": "+79991234567",
+            "contact_id": 99,
+        },
+    )
+
+    lead = captured["body"][0]
+    assert lead["_embedded"]["contacts"] == [{"id": 99}]  # documented link form is the id alone
+
+
+async def test_executor_create_lead_rejects_non_integer_contact_id(patch_integration_client):
+    patch_integration_client(AmocrmClient, lambda r: _complex_created(1, None))
+    with pytest.raises(IntegrationConfigError, match="contact_id"):
+        await amocrm_provider.execute_tool(
+            _make_context(),
+            "amocrm_create_lead",
+            {"title": "x", "name": "y", "phone": "+79991234567", "contact_id": "не число"},
+        )
 
 
 @pytest.mark.parametrize(
@@ -103,7 +166,7 @@ async def test_executor_create_lead_returns_id(patch_integration_client):
     ],
 )
 async def test_executor_create_lead_validates_input(patch_integration_client, args):
-    patch_integration_client(AmocrmClient, lambda r: _ok({"_embedded": {"leads": [{"id": 1}]}}))
+    patch_integration_client(AmocrmClient, lambda r: _complex_created(1, None))
     with pytest.raises(IntegrationConfigError):
         await amocrm_provider.execute_tool(
             _make_context(),
@@ -115,11 +178,7 @@ async def test_executor_create_lead_validates_input(patch_integration_client, ar
 async def test_executor_create_lead_appends_comment_to_title(patch_integration_client):
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["body"] = request.read().decode()
-        return _ok({"_embedded": {"leads": [{"id": 1}]}})
-
-    patch_integration_client(AmocrmClient, handler)
+    patch_integration_client(AmocrmClient, _capturing_handler(captured, 1, None))
     await amocrm_provider.execute_tool(
         _make_context(),
         "amocrm_create_lead",
@@ -130,7 +189,14 @@ async def test_executor_create_lead_appends_comment_to_title(patch_integration_c
             "comment": "хочет цены",
         },
     )
-    assert "хочет цены" in captured["body"]
+
+    assert captured["body"][0]["name"] == "Звонок — хочет цены"
+
+
+def test_create_lead_tool_exposes_optional_contact_id():
+    properties = CREATE_LEAD.parameters["properties"]
+    assert properties["contact_id"]["type"] == "integer"
+    assert "contact_id" not in CREATE_LEAD.parameters["required"]
 
 
 async def test_executor_find_contact_returns_match(patch_integration_client):
@@ -144,8 +210,8 @@ async def test_executor_find_contact_returns_match(patch_integration_client):
         "amocrm_find_contact",
         {"query": "+79991234567"},
     )
-    assert "Анна" in output
-    assert "99" in output
+    assert "Анна" in output.text
+    assert "99" in output.text
 
 
 async def test_executor_find_contact_handles_no_match(patch_integration_client):
@@ -155,7 +221,7 @@ async def test_executor_find_contact_handles_no_match(patch_integration_client):
         "amocrm_find_contact",
         {"query": "+0"},
     )
-    assert "не найден" in output.lower()
+    assert "не найден" in output.text.lower()
 
 
 async def test_executor_find_contact_requires_query(patch_integration_client):

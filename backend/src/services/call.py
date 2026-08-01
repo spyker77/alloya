@@ -2,14 +2,16 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from time import monotonic
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import and_, case, func, literal, null, or_, select, true, union, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import Float, and_, case, func, literal, null, or_, select, text, true, union_all, update
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.ai.control import summarize_specialty
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.common import CurrencyEnum
@@ -39,6 +41,17 @@ from src.utils.phone import normalize_to_e164
 from src.utils.time_utils import current_business_time, utcnow
 
 logger = logging.getLogger(__name__)
+
+CALL_SEARCH_TIMEOUT_SECONDS = 3
+QUERY_CANCELED_SQLSTATE = "57014"
+SEARCH_SESSION_GUARDS = text(
+    "SELECT set_config('plan_cache_mode', 'force_custom_plan', true),"
+    " set_config('statement_timeout', :statement_timeout, true)"
+)
+
+
+class CallSearchTimeout(Exception):
+    pass
 
 
 def _fold_yo(s: str) -> str:
@@ -120,7 +133,7 @@ class CallService:
         if not terminated:
             logger.warning(f"Provider did not confirm termination of call {call.call_sid}")
 
-        if await terminalize_call(self.db, call.id, EndCallReasonEnum.USER_HANGUP):
+        if await terminalize_call(self.db, call.id, CallStatusEnum.COMPLETED, EndCallReasonEnum.USER_HANGUP):
             logger.info(f"Call {call.call_sid} marked as completed")
         else:
             logger.info(f"Call {call.call_sid} already terminal — leaving the finalizer's record intact")
@@ -234,6 +247,43 @@ class CallService:
         logger.info(f"Created outbound call {call.id}" + (f", scheduled for {scheduled_at}" if scheduled_at else ""))
         return call
 
+    async def record_rejected_call(
+        self,
+        called_number: str,
+        calling_number: str,
+        call_sid: str,
+        assistant_id: UUID,
+        assistant_config: AssistantConfig,
+        phone_number_id: UUID,
+        reason: str,
+    ) -> Call | None:
+        existing = (await self.db.execute(select(Call).where(Call.call_sid == call_sid))).scalar_one_or_none()
+        if existing is not None:
+            return existing
+        call = Call(
+            direction=CallDirectionEnum.INCOMING,
+            called_number=normalize_to_e164(called_number),
+            outgoing_number=normalize_to_e164(calling_number),
+            assistant_id=assistant_id,
+            team_id=assistant_config.team_id,
+            assistant_config=assistant_config.model_dump(mode="json"),
+            workspace_id=assistant_config.workspace_id,
+            phone_number_id=phone_number_id,
+            status=CallStatusEnum.REJECTED,
+            call_sid=call_sid,
+            currency=(await self.db.get_one(Workspace, assistant_config.workspace_id)).billing_currency,
+            duration=0,
+            error=reason,
+        )
+        self.db.add(call)
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            return None
+        logger.warning(f"Inbound call from {calling_number} to {called_number} REJECTED: {reason}")
+        return call
+
     async def create_incoming_call(
         self,
         called_number: str,
@@ -315,8 +365,17 @@ class CallService:
                 error_message="Сервис недоступен. Пожалуйста, попробуйте позже.",
             )
 
-        allowed, _ = await can_workspace_make_calls(phone_record.workspace_id)
+        allowed, block_reason = await can_workspace_make_calls(phone_record.workspace_id)
         if not allowed:
+            await self.record_rejected_call(
+                called_number=called_number,
+                calling_number=calling_number,
+                call_sid=call_sid,
+                assistant_id=phone_record.assistant_id,
+                assistant_config=assistant_config,
+                phone_number_id=phone_record.id,
+                reason=block_reason,
+            )
             return InboundCallResult(
                 success=False,
                 error_code=InboundCallErrorEnum.BILLING_INACTIVE,
@@ -390,7 +449,19 @@ class CallService:
                 c.match = None
             return calls, total
 
-        return await self._search_calls(filters, search.strip(), page, page_size)
+        started = monotonic()
+        try:
+            return await self._search_calls(filters, search.strip(), page, page_size)
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != QUERY_CANCELED_SQLSTATE:
+                raise
+            elapsed = monotonic() - started
+            await self.db.rollback()
+            if elapsed < CALL_SEARCH_TIMEOUT_SECONDS:
+                logger.warning(f"call_search_cancelled workspace_id={workspace_id} elapsed={elapsed:.2f}")
+                raise
+            logger.warning(f"call_search_timeout workspace_id={workspace_id} elapsed={elapsed:.2f}")
+            raise CallSearchTimeout from exc
 
     async def _search_calls(
         self,
@@ -399,6 +470,7 @@ class CallService:
         page: int,
         page_size: int,
     ) -> tuple[list[Call], int]:
+        await self.db.execute(SEARCH_SESSION_GUARDS, {"statement_timeout": f"{CALL_SEARCH_TIMEOUT_SECONDS}s"})
         ts_q = _search_tsquery(search)
         like_pat = f"%{search}%"
         phone_match = or_(Call.called_number.ilike(like_pat), Call.outgoing_number.ilike(like_pat))
@@ -406,33 +478,52 @@ class CallService:
         summary_match = Call.search_vector.op("@@")(ts_q)
         msg_match = Message.search_vector.op("@@")(ts_q)
 
-        branches = [
-            select(Call.id.label("id")).where(*filters, summary_match),
-            select(Message.call_id.label("id")).join(Call, Call.id == Message.call_id).where(*filters, msg_match),
-            select(Call.id.label("id")).where(*filters, assistant_match),
-        ]
-        if re.fullmatch(r"[\d\s+()\-]+", search):
-            branches.append(select(Call.id.label("id")).where(*filters, phone_match))
-        cand = union(*branches).subquery("cand")
-
-        total = (await self.db.execute(select(func.count()).select_from(cand))).scalar() or 0
-        if total == 0:
-            return [], 0
-
         summary_rank = func.ts_rank(Call.search_vector, ts_q)
         msg_rank = func.ts_rank(Message.search_vector, ts_q)
+        unranked = literal(0.0, Float)
 
-        transcript_rank = select(func.max(msg_rank)).where(Message.call_id == Call.id, msg_match).scalar_subquery()
-        rank = func.coalesce(summary_rank, 0.0) * 2.0 + func.coalesce(transcript_rank, 0.0)
-        page_cols = [Call.id.label("id"), rank.label("rank")]
-        page_order = [rank.desc(), Call.created_at.desc(), Call.id]
-        paged = (
-            select(*page_cols)
-            .join(cand, cand.c.id == Call.id)
-            .order_by(*page_order)
+        branches = [
+            select(
+                Call.id.label("id"),
+                Call.created_at.label("created_at"),
+                (summary_rank * 2.0).label("rank"),
+            ).where(*filters, summary_match),
+            select(
+                Message.call_id.label("id"),
+                Call.created_at.label("created_at"),
+                func.max(msg_rank).label("rank"),
+            )
+            .join(Call, Call.id == Message.call_id)
+            .where(*filters, msg_match)
+            .group_by(Message.call_id, Call.created_at),
+            select(
+                Call.id.label("id"),
+                Call.created_at.label("created_at"),
+                unranked.label("rank"),
+            ).where(*filters, assistant_match),
+        ]
+        if re.fullmatch(r"[\d\s+()\-]+", search):
+            branches.append(
+                select(
+                    Call.id.label("id"),
+                    Call.created_at.label("created_at"),
+                    unranked.label("rank"),
+                ).where(*filters, phone_match)
+            )
+        cand = union_all(*branches).subquery("cand")
+
+        rank_sum = func.sum(cand.c.rank)
+        ranked = (
+            select(
+                cand.c.id.label("id"),
+                rank_sum.label("rank"),
+                func.count().over().label("total"),
+            )
+            .group_by(cand.c.id, cand.c.created_at)
+            .order_by(rank_sum.desc(), cand.c.created_at.desc(), cand.c.id)
             .offset((page - 1) * page_size)
             .limit(page_size)
-            .subquery("paged")
+            .subquery("ranked")
         )
 
         best_msg = (
@@ -462,20 +553,32 @@ class CallService:
         )
         match_offset = case((is_transcript, best_msg.c.t_offset), else_=null())
 
-        final_order = [paged.c.rank.desc(), Call.created_at.desc(), Call.id]
         final = (
-            select(Call, match_field.label("m_field"), match_snippet.label("m_snippet"), match_offset.label("m_offset"))
-            .join(paged, paged.c.id == Call.id)
+            select(
+                Call,
+                match_field.label("m_field"),
+                match_snippet.label("m_snippet"),
+                match_offset.label("m_offset"),
+                ranked.c.total.label("total"),
+            )
+            .join(ranked, ranked.c.id == Call.id)
             .outerjoin(best_msg, true())
-            .order_by(*final_order)
+            .where(*filters)
+            .order_by(ranked.c.rank.desc(), Call.created_at.desc(), Call.id)
         )
         rows = (await self.db.execute(final)).all()
+        if not rows:
+            return [], 0 if page == 1 else await self._count_search_matches(cand)
 
         calls: list[Call] = []
-        for call, m_field, m_snippet, m_offset in rows:
+        for call, m_field, m_snippet, m_offset, _ in rows:
             call.match = CallMatch(field=m_field, snippet=m_snippet, audio_offset_ms=m_offset)
             calls.append(call)
-        return calls, total
+        return calls, rows[0].total
+
+    async def _count_search_matches(self, cand) -> int:
+        distinct_ids = select(cand.c.id).group_by(cand.c.id).subquery("distinct_ids")
+        return (await self.db.execute(select(func.count()).select_from(distinct_ids))).scalar() or 0
 
     async def list_calls_for_assistant(
         self,
@@ -513,7 +616,7 @@ class CallService:
         if my_team_id is None:
             return []
         result = await self.db.execute(
-            select(Assistant.id, Assistant.name, Assistant.description)
+            select(Assistant.id, Assistant.name, Assistant.description, Assistant.system_prompt)
             .where(
                 Assistant.team_id == my_team_id,
                 Assistant.id != assistant_id,
@@ -521,7 +624,15 @@ class CallService:
             )
             .order_by(Assistant.name, Assistant.id)
         )
-        return [TeammateRef(assistant_id=row.id, name=row.name, description=row.description) for row in result.all()]
+        return [
+            TeammateRef(
+                assistant_id=row.id,
+                name=row.name,
+                description=row.description,
+                specialty=summarize_specialty(row.system_prompt),
+            )
+            for row in result.all()
+        ]
 
     async def load_assistant_config(self, assistant_id: UUID, workspace_id: UUID) -> AssistantConfig | None:
         query = (
@@ -543,7 +654,6 @@ class CallService:
         final_prompt = assemble_system_prompt(
             user_prompt,
             has_knowledge_base=len(assistant.knowledge_documents) > 0 and assistant.vector_store_id is not None,
-            custom_tools=assistant.tools,
             mode=PromptModeEnum.VOICE,
             voice=assistant.voice,
             team_members=[{"name": t.name, "description": t.description} for t in teammates],
@@ -556,9 +666,9 @@ class CallService:
             team_id=assistant.team_id,
             teammates=teammates,
             name=assistant.name,
+            description=assistant.description,
             system_prompt=final_prompt,
             raw_system_prompt=user_prompt,
-            tools=assistant.tools,
             voice=assistant.voice,
             amplua=assistant.amplua,
             enabled_builtin_tools=assistant.enabled_builtin_tools,

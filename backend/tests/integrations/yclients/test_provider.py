@@ -1,10 +1,10 @@
 import base64
 import hashlib
 import hmac
-import json
 from uuid import uuid4
 
 import httpx
+import orjson
 import pytest
 
 from src.enums.integration import IntegrationProviderEnum
@@ -17,6 +17,7 @@ from src.integrations.base import (
 )
 from src.integrations.yclients import provider as yclients_provider
 from src.integrations.yclients.client import YclientsClient
+from src.integrations.yclients.provider import _run_book_appointment
 
 PARTNER_TOKEN = "partner-tkn"
 USER_TOKEN = "system-user-tkn"
@@ -32,7 +33,7 @@ def _signed_install_query(
     partner_token: str = PARTNER_TOKEN,
 ) -> dict[str, str]:
     payload = {"id": 100, "name": "Иванов А.", "email": "a@b.ru", "phone": "79991234567", "salon_name": salon_name}
-    decoded = json.dumps(payload).encode()
+    decoded = orjson.dumps(payload)
     return {
         "salon_id": salon_id,
         "user_data": base64.b64encode(decoded).decode(),
@@ -194,10 +195,10 @@ async def test_executor_search_services_returns_lines(monkeypatch, patch_integra
 
     patch_integration_client(YclientsClient, handler)
     output = await yclients_provider.execute_tool(_make_context(), "yclients_search_services", {})
-    assert "Маникюр" in output
-    assert "Стрижка" in output
-    assert "id=1" in output
-    assert "1500 ₽" in output
+    assert "Маникюр" in output.text
+    assert "Стрижка" in output.text
+    assert "id=1" in output.text
+    assert "1500 ₽" in output.text
 
 
 async def test_executor_search_services_filters_by_query(monkeypatch, patch_integration_client):
@@ -208,15 +209,15 @@ async def test_executor_search_services_filters_by_query(monkeypatch, patch_inte
 
     patch_integration_client(YclientsClient, handler)
     output = await yclients_provider.execute_tool(_make_context(), "yclients_search_services", {"query": "маник"})
-    assert "Маникюр" in output
-    assert "Стрижка" not in output
+    assert "Маникюр" in output.text
+    assert "Стрижка" not in output.text
 
 
 async def test_executor_search_services_empty_returns_friendly_message(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     patch_integration_client(YclientsClient, lambda r: _ok({"services": []}))
     output = await yclients_provider.execute_tool(_make_context(), "yclients_search_services", {})
-    assert "услуг" in output.lower()
+    assert "услуг" in output.text.lower()
 
 
 async def test_executor_search_services_requires_user_token(monkeypatch, patch_integration_client):
@@ -236,9 +237,9 @@ async def test_executor_find_slots_returns_times(monkeypatch, patch_integration_
     output = await yclients_provider.execute_tool(
         _make_context(), "yclients_find_available_slots", {"service_id": 1, "date": "2026-04-15"}
     )
-    assert "11:00" in output
-    assert "12:30" in output
-    assert "15:00" in output
+    assert "11:00" in output.text
+    assert "12:30" in output.text
+    assert "15:00" in output.text
 
 
 async def test_executor_find_slots_empty_returns_friendly_message(monkeypatch, patch_integration_client):
@@ -247,7 +248,7 @@ async def test_executor_find_slots_empty_returns_friendly_message(monkeypatch, p
     output = await yclients_provider.execute_tool(
         _make_context(), "yclients_find_available_slots", {"service_id": 1, "date": "2026-04-15"}
     )
-    assert "слотов нет" in output.lower()
+    assert "слотов нет" in output.text.lower()
 
 
 async def test_executor_find_slots_requires_service_and_date(monkeypatch, patch_integration_client):
@@ -264,7 +265,7 @@ async def test_executor_book_appointment_returns_record_id(monkeypatch, patch_in
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
         assert request.url.path == "/api/v1/book_record/42"
-        seen_body.update(json.loads(request.content))
+        seen_body.update(orjson.loads(request.content))
         return _ok([{"id": 9999}])
 
     patch_integration_client(YclientsClient, handler)
@@ -278,8 +279,11 @@ async def test_executor_book_appointment_returns_record_id(monkeypatch, patch_in
             "phone": "+79991234567",
         },
     )
-    assert "9999" in output
-    assert "подтверждена" in output.lower()
+    assert "9999" in output.text
+    assert "подтверждена" in output.text.lower()
+    # The booking is the product's whole promise, so it must be answerable from data, not prose.
+    assert output.wrote is True
+    assert output.external_ref == "9999"
     # YCLIENTS wants phone sans "+"; email is omitted (not empty) for salons that don't enforce it.
     assert seen_body["phone"] == "79991234567"
     assert "email" not in seen_body
@@ -318,7 +322,7 @@ async def test_executor_book_appointment_includes_email_when_provided(monkeypatc
     seen_body: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen_body.update(json.loads(request.content))
+        seen_body.update(orjson.loads(request.content))
         return _ok([{"id": 1}])
 
     patch_integration_client(YclientsClient, handler)
@@ -365,7 +369,10 @@ async def test_executor_book_appointment_translates_known_rejections(
             "phone": "+79991234567",
         },
     )
-    assert expected_phrase in output
+    assert expected_phrase in output.text
+    # A rejection the assistant can act on is still a rejection: no record exists in the salon's calendar.
+    assert output.wrote is False
+    assert output.external_ref is None
 
 
 async def test_executor_book_appointment_propagates_unrecognised_rejections(monkeypatch, patch_integration_client):
@@ -403,6 +410,9 @@ async def test_spec_self_registers():
         "yclients_search_services",
         "yclients_find_available_slots",
         "yclients_book_appointment",
+        "yclients_find_my_appointment",
+        "yclients_reschedule_appointment",
+        "yclients_cancel_appointment",
     }
 
 
@@ -481,3 +491,136 @@ async def test_uninstall_swallows_client_errors(monkeypatch, patch_integration_c
     await yclients_provider.uninstall_from_marketplace(
         _make_uninstall_context({"company_id": 42, "application_id": 7777})
     )
+
+
+async def test_book_appointment_always_sends_staff_id():
+    sent: dict = {}
+
+    class FakeClient:
+        async def book_record(self, phone, fullname, email, appointments):
+            sent.update({"phone": phone, "appointments": appointments})
+            return {"id": 555}
+
+    await _run_book_appointment(
+        FakeClient(),
+        {
+            "service_id": 7,
+            "datetime": "2026-04-15T11:00:00",
+            "fullname": "Иван",
+            "phone": "+79991234567",
+        },
+    )
+
+    appointment = sent["appointments"][0]
+    assert appointment["staff_id"] == 0, "any-master bookings must send staff_id=0, not omit the field"
+    assert appointment["services"] == [7]
+    assert appointment["datetime"] == "2026-04-15T11:00:00"
+
+
+async def test_book_appointment_keeps_a_requested_master():
+    sent: dict = {}
+
+    class FakeClient:
+        async def book_record(self, phone, fullname, email, appointments):
+            sent.update({"appointments": appointments})
+            return {"id": 556}
+
+    await _run_book_appointment(
+        FakeClient(),
+        {
+            "service_id": 7,
+            "staff_id": 42,
+            "datetime": "2026-04-15T11:00:00",
+            "fullname": "Иван",
+            "phone": "+79991234567",
+        },
+    )
+    assert sent["appointments"][0]["staff_id"] == 42
+
+
+async def test_find_my_appointment_sends_the_documented_lookup(monkeypatch, patch_integration_client):
+    _set_yclients_env(monkeypatch)
+    seen: list[tuple[str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, dict(request.url.params)))
+        if request.url.path == "/api/v1/clients/42":
+            return _ok([{"id": 572, "name": "Анна", "phone": "79991234567"}])
+        if request.url.path == "/api/v1/records/42":
+            return _ok([{"id": 9999, "datetime": "2026-05-01T15:00:00", "services": [{"title": "Стрижка"}]}])
+        raise AssertionError(f"unexpected path {request.url.path}")
+
+    patch_integration_client(YclientsClient, handler)
+    output = await yclients_provider.execute_tool(
+        _make_context(),
+        "yclients_find_my_appointment",
+        {"phone": "+79991234567"},
+    )
+
+    clients_params = next(p for path, p in seen if path == "/api/v1/clients/42")
+    assert clients_params["phone"] == "79991234567"  # documented substring filter, no leading +
+    records_params = next(p for path, p in seen if path == "/api/v1/records/42")
+    assert records_params["client_id"] == "572"
+    assert "9999" in output.text
+    assert "Стрижка" in output.text
+    assert output.wrote is False
+
+
+async def test_find_my_appointment_does_not_claim_someone_elses_booking(monkeypatch, patch_integration_client):
+    _set_yclients_env(monkeypatch)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/clients/42":
+            return _ok([{"id": 1, "name": "Пётр", "phone": "79991234500"}])
+        raise AssertionError("records must not be fetched for a non-matching client")
+
+    patch_integration_client(YclientsClient, handler)
+    output = await yclients_provider.execute_tool(
+        _make_context(),
+        "yclients_find_my_appointment",
+        {"phone": "+79991234567"},
+    )
+
+    assert "нет" in output.text.lower()
+
+
+async def test_reschedule_sends_a_put_to_the_record(monkeypatch, patch_integration_client):
+    _set_yclients_env(monkeypatch)
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["method"] = request.method
+        seen["path"] = request.url.path
+        seen["body"] = orjson.loads(request.content)
+        return _ok({"id": 9999, "datetime": "2026-05-02T11:00:00"})
+
+    patch_integration_client(YclientsClient, handler)
+    output = await yclients_provider.execute_tool(
+        _make_context(),
+        "yclients_reschedule_appointment",
+        {"record_id": 9999, "datetime": "2026-05-02T11:00:00"},
+    )
+
+    assert seen["method"] == "PUT"
+    assert seen["path"] == "/api/v1/record/42/9999"
+    assert seen["body"] == {"datetime": "2026-05-02T11:00:00"}
+    assert output.wrote is True
+    assert output.external_ref == "9999"
+
+
+async def test_cancel_sends_a_delete_and_reports_the_write(monkeypatch, patch_integration_client):
+    _set_yclients_env(monkeypatch)
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["method"] = request.method
+        seen["path"] = request.url.path
+        return httpx.Response(204)
+
+    patch_integration_client(YclientsClient, handler)
+    output = await yclients_provider.execute_tool(_make_context(), "yclients_cancel_appointment", {"record_id": 9999})
+
+    assert seen["method"] == "DELETE"
+    assert seen["path"] == "/api/v1/record/42/9999"
+    assert output.wrote is True
+    assert "отменена" in output.text

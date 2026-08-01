@@ -1,10 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-	resolveLabel,
-	isToggleShortcut,
-	isCloseShortcut,
-	type CommandItem
-} from '$lib/components/ui/command-palette/helpers';
+import { resolveLabel, isToggleShortcut, type CommandItem } from '$lib/components/ui/command-palette/helpers';
 
 function makeItem(overrides: Partial<CommandItem> = {}): CommandItem {
 	return {
@@ -62,20 +57,6 @@ describe('command palette helpers', () => {
 
 		it('returns false for Escape', () => {
 			expect(isToggleShortcut(makeKeyboardEvent('Escape'))).toBe(false);
-		});
-	});
-
-	describe('isCloseShortcut', () => {
-		it('returns true for Escape when open', () => {
-			expect(isCloseShortcut(makeKeyboardEvent('Escape'), true)).toBe(true);
-		});
-
-		it('returns false for Escape when closed', () => {
-			expect(isCloseShortcut(makeKeyboardEvent('Escape'), false)).toBe(false);
-		});
-
-		it('returns false for other keys when open', () => {
-			expect(isCloseShortcut(makeKeyboardEvent('Enter'), true)).toBe(false);
 		});
 	});
 });

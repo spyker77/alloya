@@ -1,6 +1,5 @@
-import json
-
 import httpx
+import orjson
 import pytest
 
 from src.notifications.base import (
@@ -60,7 +59,7 @@ async def test_send_message_truncates_to_4000_chars():
     await client.send_message_to_user(user_id="1", text=long_text)
     # The text field should be truncated to exactly 4000 chars even though
     # the caller supplied 5000.
-    body = json.loads(seen["body"])
+    body = orjson.loads(seen["body"])
     assert len(body["text"]) == 4000
     assert body["text"] == "x" * 4000
 

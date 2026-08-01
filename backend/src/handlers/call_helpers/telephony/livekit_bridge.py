@@ -231,7 +231,7 @@ async def run_bridge(
 
         async def room_to_ws() -> None:
             async for ev in stream:
-                frame = await asyncio.to_thread(suppressor.process, bytes(ev.frame.data))
+                frame = suppressor.process(bytes(ev.frame.data))
                 await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
 
         async def operator_to_ws() -> None:

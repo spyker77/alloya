@@ -20,6 +20,7 @@ class TeammateRef(BaseModel):
     assistant_id: UUID
     name: str
     description: str | None = None
+    specialty: str | None = None
 
 
 class AssistantConfig(BaseModel):
@@ -35,7 +36,6 @@ class AssistantConfig(BaseModel):
     enabled_builtin_tools: list[str] = Field(default_factory=list)
     first_message_mode: FirstMessageModeEnum = FirstMessageModeEnum.USER_SPEAKS_FIRST
     first_message: str | None = None
-    tools: list[dict] = Field(default_factory=list)
     recording_enabled: bool = True
     recording_consent_message: str | None = None
     role_type: AgentRoleEnum = AgentRoleEnum.CUSTOM
@@ -126,6 +126,8 @@ class ConfigSegmentResponse(BaseModel):
     name: str | None = None
     config: AssistantConfig | None = None
     at: datetime | None = None
+    reason: str | None = None
+    confidence: float | None = None
 
 
 class CallResponse(BaseModel):

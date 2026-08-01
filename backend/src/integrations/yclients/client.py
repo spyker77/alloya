@@ -7,6 +7,7 @@ import httpx
 
 from src.integrations.base import (
     IntegrationAuthError,
+    IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationNotFoundError,
     IntegrationRateLimitError,
@@ -84,6 +85,8 @@ class YclientsClient:
     def _handle_response(self, method: str, path: str, response: httpx.Response) -> Any:
         status = response.status_code
         if 200 <= status < 300:
+            if status == 204 or not response.content:
+                return None  # DELETE /api/v1/record/... documents "204 No Content"
             try:
                 payload = response.json()
             except ValueError as e:
@@ -98,6 +101,9 @@ class YclientsClient:
             return payload
 
         body_text = response.text[:500]
+        business = _business_error(response)
+        if business is not None:
+            raise IntegrationBusinessError(business)
         if status in (401, 403):
             raise IntegrationAuthError(f"YCLIENTS rejected credentials ({status}): {body_text}")
         if status == 404:
@@ -169,6 +175,50 @@ class YclientsClient:
         data = await self._request("GET", f"/api/v1/book_times/{cid}/{staff_id or 0}/{date}", params)
         return _ensure_list(data)
 
+    async def find_client_by_phone(self, phone: str, company_id: int | None = None) -> dict[str, Any] | None:
+        cid = company_id or self._company_id
+        if cid is None:
+            raise IntegrationConfigError("company_id is required to find a client")
+        digits = phone.lstrip("+").strip()
+        data = await self._request("GET", f"/api/v1/clients/{cid}", {"phone": digits, "count": 50})
+        for client in _ensure_list(data):
+            if not isinstance(client, dict):
+                continue
+            stored = str(client.get("phone") or "").lstrip("+")
+            if stored and digits and stored[-10:] == digits[-10:]:
+                return client
+        return None
+
+    async def list_client_records(
+        self,
+        client_id: int,
+        start_date: str,
+        company_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        cid = company_id or self._company_id
+        if cid is None:
+            raise IntegrationConfigError("company_id is required to list records")
+        params = {"client_id": client_id, "start_date": start_date, "count": 50}
+        return _ensure_list(await self._request("GET", f"/api/v1/records/{cid}", params))
+
+    async def update_record(
+        self,
+        record_id: int,
+        fields: dict[str, Any],
+        company_id: int | None = None,
+    ) -> dict[str, Any]:
+        cid = company_id or self._company_id
+        if cid is None:
+            raise IntegrationConfigError("company_id is required to update a record")
+        data = await self._request("PUT", f"/api/v1/record/{cid}/{record_id}", json=fields)
+        return dict(data) if isinstance(data, dict) else {}
+
+    async def delete_record(self, record_id: int, company_id: int | None = None) -> None:
+        cid = company_id or self._company_id
+        if cid is None:
+            raise IntegrationConfigError("company_id is required to delete a record")
+        await self._request("DELETE", f"/api/v1/record/{cid}/{record_id}")
+
     async def book_record(
         self,
         phone: str,
@@ -190,6 +240,34 @@ class YclientsClient:
         if isinstance(data, dict):
             return data
         raise IntegrationConfigError("YCLIENTS book_record returned unexpected payload")
+
+
+# code → what the assistant should tell the caller. Only codes the vendor documents as needing handling.
+YCLIENTS_BUSINESS_ERRORS = {
+    431: "Номер телефона в неверном формате.",
+    432: "Код подтверждения из СМС неверный.",
+    433: "Это время уже заняли — предложи другое свободное время.",
+    434: "Этот номер в чёрном списке салона, запись невозможна.",
+    435: "Не указано имя клиента.",
+    436: "На это время нет свободных мастеров. Предложи другое время.",
+    437: "Выбранные записи пересекаются по времени.",
+}
+
+
+def _business_error(response: httpx.Response) -> str | None:
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+    code = meta.get("code", payload.get("code"))
+    try:
+        code = int(code)
+    except TypeError, ValueError:
+        return None
+    return YCLIENTS_BUSINESS_ERRORS.get(code)
 
 
 def _parse_retry_after(value: str | None) -> int | None:

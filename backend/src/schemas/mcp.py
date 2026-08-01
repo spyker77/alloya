@@ -10,7 +10,9 @@ class McpConnectionCreateRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=255)
     server_url: str = Field(min_length=1, max_length=2048)
     transport: McpTransportEnum = McpTransportEnum.STREAMABLE_HTTP
-    bearer_token: str = Field(min_length=1)
+    auth_type: McpAuthTypeEnum = McpAuthTypeEnum.BEARER
+    bearer_token: str | None = Field(default=None, min_length=1)
+    headers: dict[str, str] | None = None
 
     @field_validator("server_url")
     @classmethod

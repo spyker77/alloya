@@ -517,3 +517,45 @@ async def test_finalize_unanswered_records_busy_disposition(db_session, test_use
     assert won is True
     await db_session.refresh(call)
     assert call.end_call_reason == EndCallReasonEnum.BUSY
+
+
+async def test_a_blocked_inbound_call_is_recorded_not_silently_dropped(
+    db_session,
+    test_user,
+    create_assistant,
+    create_phone_number,
+):
+    assistant = await create_assistant()
+    phone = await create_phone_number(assistant_id=assistant.id)
+    service = CallService(db_session)
+
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(False, "Баланс исчерпан."))):
+        result = await service.process_inbound_call(
+            called_number=phone.phone_number,
+            calling_number="+79995550000",
+            call_sid="CA_blocked_1",
+        )
+
+    assert result.success is False
+    rows = (await db_session.execute(select(Call).where(Call.call_sid == "CA_blocked_1"))).scalars().all()
+    assert len(rows) == 1, "the blocked call left no trace at all"
+    assert rows[0].status == CallStatusEnum.REJECTED
+    assert rows[0].duration == 0  # nothing was answered, so nothing is billable
+    assert "Баланс" in (rows[0].error or "")
+
+
+async def test_a_blocked_call_is_recorded_once_per_sid(db_session, test_user, create_assistant, create_phone_number):
+    assistant = await create_assistant()
+    phone = await create_phone_number(assistant_id=assistant.id)
+    service = CallService(db_session)
+
+    with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(False, "Баланс исчерпан."))):
+        for _ in range(2):
+            await service.process_inbound_call(
+                called_number=phone.phone_number,
+                calling_number="+79995550000",
+                call_sid="CA_blocked_2",
+            )
+
+    rows = (await db_session.execute(select(Call).where(Call.call_sid == "CA_blocked_2"))).scalars().all()
+    assert len(rows) == 1

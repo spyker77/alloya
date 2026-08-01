@@ -10,6 +10,7 @@ from src.integrations.base import (
     ConnectResult,
     IntegrationConfigError,
     IntegrationContext,
+    IntegrationOutcome,
     ProviderSpec,
 )
 
@@ -77,14 +78,32 @@ def _phone_custom_field(phone: str) -> dict[str, Any]:
     return {"field_code": "PHONE", "values": [{"value": phone, "enum_code": "WORK"}]}
 
 
-async def _run_create_lead(client: AmocrmClient, args: dict[str, Any]) -> str:
+def _optional_contact_id(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError) as e:
+        raise IntegrationConfigError("contact_id must be an amoCRM contact id (integer)") from e
+
+
+async def _run_create_lead(client: AmocrmClient, args: dict[str, Any]) -> IntegrationOutcome:
     title = (args.get("title") or "").strip()
     name = (args.get("name") or "").strip()
     phone = (args.get("phone") or "").strip()
-    if not title or not name or not phone:
-        raise IntegrationConfigError("title, name and phone are required to create a lead")
+    contact_id = _optional_contact_id(args.get("contact_id"))
+    if not title:
+        raise IntegrationConfigError("title is required to create a lead")
+    if contact_id is None and (not name or not phone):
+        raise IntegrationConfigError("name and phone are required to create a lead for a new contact")
 
-    contact: dict[str, Any] = {"first_name": name, "custom_fields_values": [_phone_custom_field(phone)]}
+    # A caller we already looked up is LINKED by id; only an unknown caller gets a new inline contact model.
+    if contact_id is None:
+        contact: dict[str, Any] = {"first_name": name, "custom_fields_values": [_phone_custom_field(phone)]}
+    else:
+        contact = {"id": contact_id}
 
     lead: dict[str, Any] = {"name": title, "_embedded": {"contacts": [contact]}}
     if (price := args.get("price")) is not None:
@@ -95,28 +114,32 @@ async def _run_create_lead(client: AmocrmClient, args: dict[str, Any]) -> str:
     if comment := (args.get("comment") or "").strip():
         lead["name"] = f"{title} — {comment}"
 
-    lead_id = await client.create_lead(lead)
-    return f"Лид создан в amoCRM. Номер: {lead_id}."
+    lead_id, merged = await client.create_lead(lead)
+    if merged:
+        return IntegrationOutcome.written(
+            f"amoCRM нашёл дубль и обновил существующую сделку. Номер: {lead_id}.", str(lead_id)
+        )
+    return IntegrationOutcome.written(f"Лид создан в amoCRM. Номер: {lead_id}.", str(lead_id))
 
 
-async def _run_find_contact(client: AmocrmClient, args: dict[str, Any]) -> str:
+async def _run_find_contact(client: AmocrmClient, args: dict[str, Any]) -> IntegrationOutcome:
     query = (args.get("query") or "").strip()
     if not query:
         raise IntegrationConfigError("query is required")
 
     contact = await client.find_contact_by_query(query)
     if contact is None:
-        return f"Контакт «{query}» не найден в amoCRM."
+        return IntegrationOutcome.read(f"Контакт «{query}» не найден в amoCRM.")
 
     contact_id = contact.get("id")
     name = str(contact.get("name") or "(без имени)")
-    return f"Найден контакт: {name} (id={contact_id})."
+    return IntegrationOutcome.read(f"Найден контакт: {name} (id={contact_id}).")
 
 
 TOOL_HANDLERS = {CREATE_LEAD.name: _run_create_lead, FIND_CONTACT.name: _run_find_contact}
 
 
-async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> IntegrationOutcome:
     handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown amoCRM tool: {tool_name}")

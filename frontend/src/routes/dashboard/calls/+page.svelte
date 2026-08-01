@@ -70,24 +70,14 @@
 		toggleSort,
 		type SortDirection
 	} from '$lib/utils';
-	import {
-		STATUS_PRIORITY,
-		getStatusBadgeVariant,
-		CallStatus,
-		CallDirection,
-		Sentiment,
-		SEARCH_DEBOUNCE_MS
-	} from '$lib/constants';
+	import { STATUS_PRIORITY, getStatusBadgeVariant, CallStatus, CallDirection, Sentiment } from '$lib/constants';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
 	import { callDetailHref } from '$lib/utils/call-deeplink';
 
 	let { data } = $props();
 
-	// AbortController for cancelling in-flight requests to prevent race conditions
-	let abortController: AbortController | null = null;
-
-	// State for calls data — initialized from load function
-	let calls: Call[] = $state([]);
+	let calls: Call[] = $derived(data.calls);
 	let assistants = $derived(data.assistants);
 	let summary = $derived(data.summary);
 	const hasCalls = $derived((summary?.total_calls ?? 0) > 0);
@@ -97,16 +87,7 @@
 	let hangingUpCallId = $state<string | null>(null);
 	let cancellingCallId = $state<string | null>(null);
 
-	// Pagination state
-	let currentPage = $state(1);
 	let pageSize = $state(20);
-	let totalCalls = $state(0);
-	$effect.pre(() => {
-		calls = data.calls;
-		currentPage = data.currentPage;
-		totalCalls = data.totalCalls;
-	});
-	const totalPages = $derived(Math.ceil(totalCalls / pageSize) || 1);
 
 	// Check if any call has actionable status (processing, scheduled, or queued)
 	const hasActionableCall = $derived(
@@ -168,55 +149,34 @@
 		return url.toString();
 	}
 
-	// Debounced server-side filter fetch
-	let debounceTimer: ReturnType<typeof setTimeout>;
-
-	const listFetch = createResource(
-		async () => {
-			abortController?.abort();
-			abortController = new AbortController();
-			const signal = abortController.signal;
-
-			// Shallow URL sync — keeps the search shareable/back-navigable WITHOUT re-running the page
-			// load (which would refetch analytics + every assistant and flash the whole page).
-			replaceState(updateUrl(currentPage), {});
-
+	const list = createFilteredList({
+		pageSize: 20,
+		initialTotal: data.totalCalls,
+		initialPage: data.currentPage,
+		load: async (targetPage, signal) => {
+			replaceState(updateUrl(targetPage), {});
 			const response = await listCalls({
-				query: { page: currentPage, page_size: pageSize, ...buildFilterParams() },
+				query: { page: targetPage, page_size: pageSize, ...buildFilterParams() },
 				signal,
 				throwOnError: true
 			});
-			if (signal.aborted) return;
+			if (signal.aborted) return undefined;
 			calls = response.items;
-			totalCalls = response.total;
-			currentPage = response.page;
+			return { total: response.total, page: response.page };
 		},
-		{
-			onError: (err) => {
-				if (err instanceof Error && err.name === 'AbortError') return '';
-				return getErrorMessage(err, m.errors_failedtoloadcalls());
-			}
-		}
-	);
-
-	$effect(() => {
-		if (listFetch.error) error = listFetch.error;
+		onError: (err) => getErrorMessage(err, m.errors_failedtoloadcalls())
 	});
 
-	async function fetchFiltered(resetPage = true) {
-		if (resetPage) currentPage = 1;
-		clearTimeout(debounceTimer);
-		await listFetch.run();
-	}
+	const currentPage = $derived(list.page);
+	const totalPages = $derived(list.totalPages);
 
-	function handleSearchInput() {
-		clearTimeout(debounceTimer);
-		debounceTimer = setTimeout(() => fetchFiltered(), SEARCH_DEBOUNCE_MS);
-	}
+	$effect(() => {
+		if (list.error) error = list.error;
+	});
 
-	function handleFilterChange() {
-		fetchFiltered();
-	}
+	const handleSearchInput = () => list.search();
+	const handleFilterChange = () => void list.apply();
+	const fetchFiltered = () => void list.apply();
 
 	const isRelevanceOrder = $derived(searchQuery !== '' && sortColumn === 'date' && sortDirection === 'desc');
 	const headerSortColumn = $derived<SortColumn | null>(isRelevanceOrder ? null : sortColumn);
@@ -330,11 +290,7 @@
 		fetchFiltered();
 	}
 
-	async function goToPage(targetPage: number) {
-		if (targetPage < 1 || targetPage > totalPages) return;
-		currentPage = targetPage;
-		await listFetch.run();
-	}
+	const goToPage = (targetPage: number) => list.goTo(targetPage);
 
 	const dialAction = createResource(
 		async () => {
@@ -374,13 +330,7 @@
 		try {
 			await hangupCall({ path: { call_id: callId }, throwOnError: true });
 			toast.success(m.toasts_callhungup());
-			// Refresh the call list - backend has already updated the database
-			const response = await listCalls({
-				query: { page: currentPage, page_size: pageSize, ...buildFilterParams() },
-				throwOnError: true
-			});
-			calls = response.items;
-			totalCalls = response.total;
+			await list.reload(); // backend already updated the row — re-read the page through the same loader
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_failedtohangup()));
 		} finally {
@@ -394,13 +344,7 @@
 		try {
 			await cancelCall({ path: { call_id: callId }, throwOnError: true });
 			toast.success(m.toasts_callcancelled());
-			// Refresh the call list - backend has already updated the database
-			const response = await listCalls({
-				query: { page: currentPage, page_size: pageSize, ...buildFilterParams() },
-				throwOnError: true
-			});
-			calls = response.items;
-			totalCalls = response.total;
+			await list.reload(); // backend already updated the row — re-read the page through the same loader
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_failedtocancelcall()));
 		} finally {
@@ -408,12 +352,7 @@
 		}
 	}
 
-	onMount(() => {
-		// Cleanup: cancel any in-flight requests when component unmounts
-		return () => {
-			abortController?.abort();
-		};
-	});
+	onMount(() => list.dispose);
 </script>
 
 <DashboardPageMeta title={m.calls_title()} />
@@ -421,7 +360,7 @@
 <div class="space-y-6">
 	<PageHeader title={m.calls_title()} description={m.calls_subtitle()}>
 		{#snippet actions()}
-			<Button variant="outline" onclick={exportToCsv} disabled={exportAction.isLoading || totalCalls === 0}>
+			<Button variant="outline" onclick={exportToCsv} disabled={exportAction.isLoading || list.total === 0}>
 				<Download class="mr-2 h-4 w-4" />
 				{m.calls_exportcsv()}{exportAction.isLoading ? '...' : ''}
 			</Button>
@@ -595,12 +534,12 @@
 		</EmptyState>
 	{:else}
 		<div class="relative">
-			{#if listFetch.isLoading}
+			{#if list.isLoading}
 				<div class="bg-background/40 absolute inset-0 z-10 flex items-start justify-center rounded-lg pt-12">
 					<Spinner />
 				</div>
 			{/if}
-			<div class={listFetch.isLoading ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
+			<div class={list.isLoading ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
 				{#if sortedCalls.length === 0}
 					<NoResults
 						message={searchQuery ? m.calls_search_noresults({ query: searchQuery }) : undefined}
@@ -904,9 +843,9 @@
 						<Pagination
 							{currentPage}
 							{totalPages}
-							totalItems={totalCalls}
+							totalItems={list.total}
 							{pageSize}
-							isLoading={listFetch.isLoading}
+							isLoading={list.isLoading}
 							onchange={goToPage}
 						/>
 					</div>

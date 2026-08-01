@@ -5,11 +5,13 @@ YCLIENTS_TOOL_PREFIX = "yclients_"
 
 SEARCH_SERVICES = ToolDefinition(
     name="yclients_search_services",
+    writes_external=False,
     description=(
-        "List services available for booking at the salon connected via YCLIENTS. "
-        "Use this when the caller asks what procedures are offered, how much they cost, "
-        "or how long they take. Always call this before quoting a price or duration — "
-        "never invent service details from general knowledge."
+        "Показать перечень услуг из прайса салона, подключённого к YCLIENTS. "
+        "Вызывайте, когда клиент спрашивает, какие процедуры делают в салоне, "
+        "сколько они стоят и сколько длятся. Всегда вызывайте этот инструмент, "
+        "прежде чем называть цену или длительность, — не придумывайте детали "
+        "услуг из общих знаний."
     ),
     parameters={
         "type": "object",
@@ -17,8 +19,9 @@ SEARCH_SERVICES = ToolDefinition(
             "query": {
                 "type": "string",
                 "description": (
-                    "Optional case-insensitive substring filter. Pass the procedure name "
-                    "the caller mentioned (e.g. 'маникюр'). Omit to list everything."
+                    "Необязательный фильтр по части названия, без учёта регистра. "
+                    "Передайте название процедуры, которое назвал клиент "
+                    "(например, 'маникюр'). Не указывайте, чтобы получить весь перечень."
                 ),
             },
         },
@@ -27,26 +30,28 @@ SEARCH_SERVICES = ToolDefinition(
 
 FIND_AVAILABLE_SLOTS = ToolDefinition(
     name="yclients_find_available_slots",
+    writes_external=False,
     description=(
-        "Find free booking slots for a given service on a specific date. "
-        "Use this after the caller has chosen a service and proposed a date or "
-        "time window. Always confirm the date with the caller before calling. "
-        "Returns time slots that the caller can pick from."
+        "Показать свободные окна в расписании салона по выбранной услуге "
+        "на конкретную дату. Вызывайте после того, как клиент выбрал услугу "
+        "и назвал день или желаемый интервал времени. Всегда уточняйте дату "
+        "у клиента перед вызовом. Возвращает свободные часы, из которых клиент "
+        "может выбрать подходящий."
     ),
     parameters={
         "type": "object",
         "properties": {
             "service_id": {
                 "type": "integer",
-                "description": "YCLIENTS service id returned by yclients_search_services.",
+                "description": "Идентификатор услуги в YCLIENTS, полученный от yclients_search_services.",
             },
             "date": {
                 "type": "string",
-                "description": "Target date in ISO format (YYYY-MM-DD).",
+                "description": "Нужная дата в формате ISO (YYYY-MM-DD).",
             },
             "staff_id": {
                 "type": "integer",
-                "description": "Optional staff member id to constrain the search.",
+                "description": "Необязательный идентификатор мастера, чтобы сузить поиск до него.",
             },
         },
         "required": ["service_id", "date"],
@@ -55,42 +60,117 @@ FIND_AVAILABLE_SLOTS = ToolDefinition(
 
 BOOK_APPOINTMENT = ToolDefinition(
     name="yclients_book_appointment",
+    writes_external=True,
     description=(
-        "Create a booking for the caller in YCLIENTS. "
-        "You MUST collect: full name, phone in international format, the service id "
-        "(from yclients_search_services), and the exact start datetime (from "
-        "yclients_find_available_slots). Confirm every detail with the caller before "
-        "calling this tool — bookings are real and visible in the salon's calendar."
+        "Записать клиента в YCLIENTS. ОБЯЗАТЕЛЬНО соберите: имя и фамилию, "
+        "телефон в международном формате, идентификатор услуги "
+        "(из yclients_search_services) и точные дату и время начала "
+        "(из yclients_find_available_slots). Подтвердите с клиентом каждую деталь "
+        "перед вызовом этого инструмента — запись создаётся по-настоящему "
+        "и сразу видна в календаре салона."
     ),
     parameters={
         "type": "object",
         "properties": {
             "service_id": {
                 "type": "integer",
-                "description": "YCLIENTS service id.",
+                "description": "Идентификатор услуги в YCLIENTS.",
             },
             "staff_id": {
                 "type": "integer",
-                "description": "Optional staff member id. Omit to let YCLIENTS auto-assign.",
+                "description": "Идентификатор мастера, если клиент просил конкретного специалиста. Не указывайте, если клиенту подойдёт любой мастер салона.",
             },
             "datetime": {
                 "type": "string",
-                "description": "Slot start datetime in ISO 8601 (e.g. 2026-04-15T11:00:00).",
+                "description": "Дата и время начала в формате ISO 8601 (например, 2026-04-15T11:00:00).",
             },
             "fullname": {
                 "type": "string",
-                "description": "Caller's full name as they pronounced it.",
+                "description": "Имя и фамилия клиента так, как он их произнёс.",
             },
             "phone": {
                 "type": "string",
-                "description": "Caller's phone in E.164 (e.g. +79991234567).",
+                "description": "Телефон клиента в формате E.164 (например, +79991234567).",
             },
             "email": {
                 "type": "string",
-                "description": "Optional email to receive the confirmation.",
+                "description": "Необязательный адрес электронной почты, на который придёт подтверждение.",
             },
         },
         "required": ["service_id", "datetime", "fullname", "phone"],
+    },
+)
+
+
+FIND_MY_APPOINTMENT = ToolDefinition(
+    name="yclients_find_my_appointment",
+    writes_external=False,
+    description=(
+        "Показать ближайшие визиты клиента, найденные по номеру телефона. "
+        "Вызывайте, когда клиент спрашивает, на какой день и час его ждут в салоне, "
+        "а также перед тем, как менять или снимать визит: инструмент возвращает "
+        "идентификатор record_id, без которого не работают "
+        "yclients_reschedule_appointment и yclients_cancel_appointment."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "phone": {
+                "type": "string",
+                "description": "Телефон клиента в формате E.164 (например, +79991234567).",
+            },
+        },
+        "required": ["phone"],
+    },
+)
+
+
+RESCHEDULE_APPOINTMENT = ToolDefinition(
+    name="yclients_reschedule_appointment",
+    writes_external=True,
+    destructive=True,  # moves an appointment that already exists
+    description=(
+        "Перенести уже существующий визит клиента на другое время. Сначала вызовите "
+        "yclients_find_my_appointment, чтобы получить record_id, и "
+        "yclients_find_available_slots, чтобы убедиться, что новое время свободно. "
+        "Проговорите клиенту новые дату и время до вызова этого инструмента."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "record_id": {
+                "type": "integer",
+                "description": "Идентификатор визита, который нужно перенести, из yclients_find_my_appointment.",
+            },
+            "datetime": {
+                "type": "string",
+                "description": "Новое время начала в формате ISO 8601 (например, 2026-05-01T15:00:00).",
+            },
+        },
+        "required": ["record_id", "datetime"],
+    },
+)
+
+
+CANCEL_APPOINTMENT = ToolDefinition(
+    name="yclients_cancel_appointment",
+    writes_external=True,
+    destructive=True,  # cannot be undone
+    description=(
+        "Отменить существующий визит клиента. Сначала вызовите "
+        "yclients_find_my_appointment, чтобы получить record_id. Обязательно "
+        "проговорите клиенту детали визита и получите от него явное «да» — "
+        "действие необратимо, вернуть визит обратно будет нельзя."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "record_id": {
+                "type": "integer",
+                "description": "Идентификатор визита, который нужно отменить, из yclients_find_my_appointment.",
+            },
+        },
+        "required": ["record_id"],
     },
 )
 
@@ -99,4 +179,7 @@ YCLIENTS_TOOLS = (
     SEARCH_SERVICES,
     FIND_AVAILABLE_SLOTS,
     BOOK_APPOINTMENT,
+    FIND_MY_APPOINTMENT,
+    RESCHEDULE_APPOINTMENT,
+    CANCEL_APPOINTMENT,
 )

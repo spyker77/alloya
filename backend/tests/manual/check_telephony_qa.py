@@ -129,14 +129,18 @@ def _fetch_transcript(base_url: str, auth_headers: dict, call_id: str) -> str:
     return "\n".join(lines) if lines else "(пустая стенограмма)"
 
 
-def _assign_number(base_url: str, auth_headers: dict, number: str, assistant_id: str | None) -> None:
+def _phone_id_and_owner(base_url: str, auth_headers: dict, number: str) -> tuple[str, str | None]:
     resp = httpx.get(f"{base_url}/api/phone-numbers", headers=auth_headers, timeout=10)
     resp.raise_for_status()
     item = next((p for p in resp.json().get("items", []) if p.get("phone_number") == number), None)
     if not item:
         raise SystemExit(f"number {number} is not registered in the workspace — register it first")
+    return item["id"], item.get("assistant_id")
+
+
+def _assign_number(base_url: str, auth_headers: dict, phone_id: str, assistant_id: str | None) -> None:
     httpx.patch(
-        f"{base_url}/api/phone-numbers/{item['id']}",
+        f"{base_url}/api/phone-numbers/{phone_id}",
         headers=auth_headers,
         json={"assistant_id": assistant_id},
         timeout=10,
@@ -236,11 +240,11 @@ def main() -> None:
     under_test_id = get_or_create_assistant_by_name(
         args.base_url, auth, f"{PREFIX} — Clinic (under test)", dict(UNDER_TEST)
     )
-    # Assign the INCOMING number (DID-B) to the under-test assistant; caller-ID (DID-A) is left untouched.
-    _assign_number(args.base_url, auth, DEST_NUMBER, under_test_id)
+    dest_phone_id, owner_before_run = _phone_id_and_owner(args.base_url, auth, DEST_NUMBER)
 
     results: list[dict] = []
     try:
+        _assign_number(args.base_url, auth, dest_phone_id, under_test_id)
         for name in chosen:
             spec = SCENARIOS[name]
             caller_id = get_or_create_assistant_by_name(
@@ -250,8 +254,13 @@ def main() -> None:
                 auth.refresh_if_needed()
                 results.append(run_scenario(args.base_url, auth, name, spec, caller_id))
     finally:
-        print(f"\n  unassigning {DEST_NUMBER}")
-        _assign_number(args.base_url, auth, DEST_NUMBER, None)
+        owner_label = owner_before_run or "UNASSIGNED"
+        print(f"\n  restoring {DEST_NUMBER} to its pre-run owner: {owner_label}")
+        try:
+            auth.refresh_if_needed()
+            _assign_number(args.base_url, auth, dest_phone_id, owner_before_run)
+        except (Exception, SystemExit) as e:
+            print(f"  ❌ RESTORE FAILED — reassign {DEST_NUMBER} to {owner_label} by hand: {e}")
 
     print(f"\n{'=' * 66}\n  QA REPORT\n{'=' * 66}")
     print(f"  {'scenario':<14} {'result':<6} {'turns':>5} {'outcome':<16}  reason")

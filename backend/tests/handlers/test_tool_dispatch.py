@@ -14,7 +14,7 @@ from src.enums.assistant import BuiltinToolEnum
 from src.enums.integration import IntegrationProviderEnum
 from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_MAX_RESULTS, ToolContext, ToolDispatcher
 from src.integrations import registry as integration_registry
-from src.services.custom_tool import ToolExecutionResult
+from src.integrations.base import IntegrationOutcome
 
 DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 
@@ -31,14 +31,11 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
     all_builtins = list(BuiltinToolEnum)
     config = assistant_config_factory(enabled_builtin_tools=all_builtins)
     ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
-    with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
-        mock_get.return_value = MagicMock()
-        offered = {t.get("name") for t in await ToolDispatcher(ctx=ctx).build_tools("realtime")}
+    offered = {t.get("name") for t in await ToolDispatcher(ctx=ctx, transcript=[]).build_tools("realtime")}
 
     prompt = assemble_system_prompt(
         "Ты — помощник.",
         has_knowledge_base=False,
-        custom_tools=None,
         mode=PromptModeEnum.VOICE,
         voice="marina",
         team_members=None,
@@ -137,26 +134,6 @@ async def test_check_knowledge_skips_store_lookup_when_no_documents(tool_dispatc
     mock_ks.get_assistant_vector_store_id.assert_not_awaited()
 
 
-@pytest.mark.parametrize("fmt", ["realtime", "responses"])
-async def test_build_tools_includes_custom_tools(assistant_config_factory, fmt):
-    custom_tool = {
-        "type": "function",
-        "function": {
-            "name": "get_weather",
-            "description": "Get the weather",
-            "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
-        },
-    }
-    config = assistant_config_factory(tools=[custom_tool])
-    ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
-    with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
-        mock_get.return_value = MagicMock()
-        d = ToolDispatcher(ctx=ctx)
-    tools = await d.build_tools(fmt)
-    tool_names = [t.get("name") for t in tools]
-    assert "get_weather" in tool_names
-
-
 @pytest.mark.parametrize(
     "has_docs,expected",
     [
@@ -209,63 +186,6 @@ async def test_check_knowledge_handles_exception(tool_dispatcher):
     assert tool_dispatcher.has_knowledge is False
 
 
-async def test_execute_custom_tool_returns_result_when_server_configured(assistant_config_factory):
-    custom_tool = {
-        "type": "function",
-        "function": {
-            "name": "get_weather",
-            "description": "Get the weather",
-            "parameters": {"type": "object", "properties": {}},
-        },
-        "server": {"url": "https://example.com/api"},
-    }
-    config = assistant_config_factory(
-        system_prompt="You are a helpful assistant.",
-        tools=[custom_tool],
-    )
-    ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
-
-    mock_service = MagicMock()
-    expected_result = ToolExecutionResult(success=True, output='{"temp": 72}', attempts=1)
-    mock_service.execute = AsyncMock(return_value=expected_result)
-
-    with patch(f"{DISPATCH_MODULE}.get_custom_tool_service", return_value=mock_service):
-        d = ToolDispatcher(ctx=ctx)
-        result = await d.execute_custom_tool("get_weather", "call-1", {"city": "NYC"})
-
-    assert result is not None
-    assert result.success is True
-    assert result.output == '{"temp": 72}'
-
-
-async def test_execute_custom_tool_returns_none_when_tool_not_found(tool_dispatcher):
-    result = await tool_dispatcher.execute_custom_tool("nonexistent_tool", "call-1", {})
-    assert result is None
-
-
-async def test_execute_custom_tool_returns_none_when_no_server(assistant_config_factory):
-    custom_tool = {
-        "type": "function",
-        "function": {
-            "name": "get_weather",
-            "description": "Get the weather",
-            "parameters": {"type": "object", "properties": {}},
-        },
-    }
-    config = assistant_config_factory(
-        system_prompt="You are a helpful assistant.",
-        tools=[custom_tool],
-    )
-    ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
-
-    with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
-        mock_get.return_value = MagicMock()
-        d = ToolDispatcher(ctx=ctx)
-        result = await d.execute_custom_tool("get_weather", "call-1", {})
-
-    assert result is None
-
-
 async def test_build_tools_includes_integration_tools_when_workspace_has_active_connection(
     tool_dispatcher,
     fake_integration_spec_factory,
@@ -316,9 +236,7 @@ async def test_build_tools_empty_allowlist_skips_integrations(
     config = assistant_config_factory(enabled_integration_connection_ids=[])
     ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
 
-    with patch(f"{DISPATCH_MODULE}.get_custom_tool_service") as mock_get:
-        mock_get.return_value = MagicMock()
-        d = ToolDispatcher(ctx=ctx)
+    d = ToolDispatcher(ctx=ctx, transcript=[])
     # No db_context patch needed — empty allowlist returns early.
     tools = await d.build_tools("realtime")
     tool_names = [t.get("name") for t in tools]
@@ -360,14 +278,17 @@ async def test_execute_integration_tool_dispatches_to_provider(
         mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
 
         with patch(
-            f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value="hello")
+            f"{DISPATCH_MODULE}.dispatch_integration_tool",
+            new=AsyncMock(return_value=IntegrationOutcome.written("hello", "ref-1")),
         ) as mock_dispatch:
             output = await tool_dispatcher.execute_integration_tool(
                 "yclients_book_appointment",
                 {"service_id": 1},
             )
 
-    assert output == "hello"
+    assert output.text == "hello"
+    assert output.wrote is True
+    assert output.external_ref == "ref-1"
     mock_dispatch.assert_awaited_once()
     kwargs = mock_dispatch.await_args.kwargs
     assert kwargs["tool_name"] == "yclients_book_appointment"
@@ -385,4 +306,5 @@ async def test_execute_integration_tool_returns_friendly_message_on_crash(
         output = await tool_dispatcher.execute_integration_tool("yclients_book_appointment", {})
 
     assert output is not None
-    assert "Не удалось" in output or "не удалось" in output
+    assert "Не удалось" in output.text or "не удалось" in output.text
+    assert output.wrote is False  # a crash never counts as a write

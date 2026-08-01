@@ -39,13 +39,14 @@ async def test_start_email_enrollment_is_rejected(test_client, auth_headers):
     assert response.json()["error"]["message"] == "notification_channel_no_enrollment_required"
 
 
-async def test_disable_email_channel_removes_binding(test_client, auth_headers, db_session, test_user):
+async def test_disabling_email_is_refused_at_the_api(test_client, auth_headers, db_session, test_user):
     response = await test_client.delete("/notifications/channels/email", headers=auth_headers)
-    assert response.status_code == 204
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == "notification_channel_cannot_be_disabled"
 
     service = NotificationService(db_session)
     bindings = await service.list_for_user(test_user.user.id)
-    assert bindings == []
+    assert bindings, "the user was left with no way to be notified"
 
 
 async def test_disable_missing_binding_returns_404(test_client, auth_headers):

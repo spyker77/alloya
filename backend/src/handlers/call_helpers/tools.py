@@ -7,10 +7,13 @@ from src.ai.tool_definitions import (
     TRANSFER_TO_HUMAN,
 )
 from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.control_plane import TRANSFER_NO_ANSWER_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import send_tool_response
 from src.handlers.call_helpers.state import HangupMode
-from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, tool_names_from_realtime_tools
+from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.schemas.call import AssistantConfig
 
 logger = logging.getLogger(__name__)
 
@@ -19,23 +22,34 @@ class CallToolsExecutor:
     def __init__(self, call_handler):
         self.handler = call_handler
         self.dispatcher: ToolDispatcher | None = None
-        self.tool_names: frozenset[str] = frozenset()  # names of the last-built tools (for leak recovery)
+        self.tools: ToolClassification = NO_TOOLS
+
+    def _build_context(self) -> ToolContext:
+        return ToolContext(
+            assistant_config=self.handler.assistant_config,
+            assistant_id=self.handler.active_assistant_id,
+            session_id=str(self.handler.call_id),
+            caller_phone=self.handler._cp_caller_number,
+        )
 
     def _ensure_dispatcher(self) -> ToolDispatcher:
-        # Needs call record which may not exist at __init__.
         if self.dispatcher is None:
-            self.dispatcher = ToolDispatcher(
-                ctx=ToolContext(
-                    assistant_config=self.handler.assistant_config,
-                    assistant_id=self.handler.active_assistant_id,
-                    session_id=str(self.handler.call_id),
-                )
-            )
+            self.dispatcher = ToolDispatcher(ctx=self._build_context(), transcript=self.handler.state.messages)
         return self.dispatcher
+
+    def retarget(self) -> None:
+        self._ensure_dispatcher().retarget(self._build_context())
+
+    @property
+    def tool_generation(self) -> int:
+        return self.dispatcher.generation if self.dispatcher else 0
+
+    async def prewarm(self, target_config: AssistantConfig) -> None:
+        await self._ensure_dispatcher().prewarm(target_config)
 
     async def build_tools_list(self) -> list:
         tools = await self._ensure_dispatcher().build_tools("realtime")
-        self.tool_names = tool_names_from_realtime_tools(tools)
+        self.tools = classify_tools(tools)
         return tools
 
     async def handle_tool_call(self, item: dict) -> None:
@@ -80,25 +94,38 @@ class CallToolsExecutor:
                     )
                 return
 
-            # Integration Hub tools dispatch before falling through to custom HTTP tools.
+            # Integration Hub tools first, then the workspace's own MCP servers.
             tool_call_id = item.get("call_id") or item.get("id")
             integration_output = await self._ensure_dispatcher().execute_integration_tool(name or "", args)
             if integration_output is not None:
                 logger.info(f"Call {self.handler.call_id} - *** INTEGRATION TOOL: {name} ***")
                 await self.handler.update_call_messages(
-                    MessageBuilder.tool_result_message(name or "integration", integration_output)
+                    MessageBuilder.tool_result_message(name or "integration", integration_output.text)
                 )
-                await self._send_tool_response(tool_call_id, name, integration_output)
+                await self._send_tool_response(
+                    tool_call_id,
+                    name,
+                    integration_output.text,
+                    integration_output.action_blocked,
+                )
                 return
 
             mcp_output = await self._ensure_dispatcher().execute_mcp_tool(name or "", args)
             if mcp_output is not None:
                 logger.info(f"Call {self.handler.call_id} - *** MCP TOOL: {name} ***")
-                await self.handler.update_call_messages(MessageBuilder.tool_result_message(name or "mcp", mcp_output))
-                await self._send_tool_response(tool_call_id, name, mcp_output)
+                await self.handler.update_call_messages(
+                    MessageBuilder.tool_result_message(name or "mcp", mcp_output.text)
+                )
+                await self._send_tool_response(tool_call_id, name, mcp_output.text, mcp_output.action_blocked)
                 return
 
-            await self._handle_custom_tool(name, tool_call_id, args)
+            logger.warning(f"Call {self.handler.call_id} - unknown tool '{name}' — no provider claimed it")
+            await self._send_tool_response(
+                tool_call_id,
+                name,
+                orjson.dumps({"status": "not_available"}).decode(),
+                False,
+            )
 
         except Exception:
             logger.exception(f"Error handling tool call for call {self.handler.call_id}")
@@ -114,13 +141,14 @@ class CallToolsExecutor:
                 success = await self.handler.telephony_control.transfer_call(self.handler.call.call_sid, phone_number)
 
                 if success:
-                    logger.info(f"Call {self.handler.call_id} - Initiated transfer")
+                    logger.info(f"Call {self.handler.call_id} - Transfer answered")
                     await self.handler.enter_monitor_mode()
                 else:
-                    logger.error(f"Call {self.handler.call_id} - Transfer failed")
+                    logger.error(f"Call {self.handler.call_id} - Transfer not answered, keeping the caller")
                     await self.handler.update_call_messages(
                         MessageBuilder.transfer_failed_message("Перевод не выполнен")
                     )
+                    await self.handler._cp_play_reengagement(TRANSFER_NO_ANSWER_LINE)
             else:
                 logger.error(f"Call {self.handler.call_id} - Cannot transfer: no call_sid")
                 await self.handler.update_call_messages(
@@ -131,31 +159,12 @@ class CallToolsExecutor:
             logger.exception(f"Error transferring call {self.handler.call_id}")
             await self.handler.update_call_messages(MessageBuilder.transfer_failed_message(str(e)))
 
-    async def _handle_custom_tool(self, name: str, tool_call_id: str | None, args: dict):
-        dispatcher = self._ensure_dispatcher()
-
-        result = await dispatcher.execute_custom_tool(name, tool_call_id or "", args)
-
-        if result is None:
-            logger.info(f"Call {self.handler.call_id} - Custom tool '{name}' has no server configured")
-            await self._send_tool_response(
-                tool_call_id,
-                name,
-                orjson.dumps({"status": "not_configured", "message": "Tool webhook not configured."}).decode(),
-            )
-            return
-
-        await self.handler.update_call_messages(
-            MessageBuilder.tool_result_message(name, result.output if result.success else f"Error: {result.error}")
-        )
-
-        await self._send_tool_response(tool_call_id, name, result.output)
-
-    async def _send_tool_response(self, tool_call_id: str | None, tool_name: str, output: str):
+    async def _send_tool_response(self, tool_call_id: str | None, tool_name: str, output: str, action_blocked: bool):
         await send_tool_response(
             ws=self.handler.provider_ws,
             tool_call_id=tool_call_id or "",
             tool_name=tool_name,
             output=output,
             call_id=str(self.handler.call_id),
+            action_blocked=action_blocked,
         )

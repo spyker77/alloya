@@ -27,7 +27,8 @@ class InjectionProbe:
                 assistant_config=assistant_config,
                 assistant_id=assistant_id,
                 session_id="injection-probe",
-            )
+            ),
+            transcript=[],
         )
         self.system_instructions: str = ""  # the harness sets this (assembled system prompt) before a turn
 

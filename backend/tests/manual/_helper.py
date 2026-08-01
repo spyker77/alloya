@@ -1,5 +1,4 @@
 import asyncio
-import json
 import os
 import sys
 import time
@@ -7,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import httpx
+import orjson
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -249,7 +249,7 @@ def fetch_cost_details_from_db(call_id: str, db_url: str = DEFAULT_DB_URL, max_r
 
                 data = row[0]
                 if isinstance(data, str):
-                    data = json.loads(data)
+                    data = orjson.loads(data)
 
                 if data.get("price_total_usd", 0) > 0:
                     print("   cost_details retrieved from DB")
@@ -287,7 +287,7 @@ def fetch_cost_events_from_db(call_id: str, db_url: str = DEFAULT_DB_URL) -> lis
             for row in rows:
                 detail = row[3]
                 if isinstance(detail, str):
-                    detail = json.loads(detail)
+                    detail = orjson.loads(detail)
                 events.append(
                     {
                         "category": row[0],
@@ -603,7 +603,6 @@ def validate_self_improve_results(
 
     else:
         # Control: should NOT generate guidelines.
-        import time
 
         time.sleep(15)  # wait for async pipeline
         guidelines = poll_guidelines(assistant_id)

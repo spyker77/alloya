@@ -1,14 +1,20 @@
+import os
+
 import httpx
 from openai import AsyncOpenAI
-from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from src.ai.models import DEFAULT_AGENT_MODEL
 from src.config import CONFIG
+from src.infrastructure.timeweb import get_timeweb_provider
 
 # Tight per-phase timeout + no SDK retries → ~30s cap on Yandex stalls (default would be 30min).
 YANDEX_TIMEOUT = httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0)
 YANDEX_MAX_RETRIES = 0
+
+# The agent-model seam has exactly one alternative provider, and it is for evaluation only.
+TIMEWEB_PROVIDER = "timeweb"
 
 _yandex_provider: OpenAIProvider | None = None
 _yandex_vector_store_client: AsyncOpenAI | None = None
@@ -44,7 +50,11 @@ def get_yandex_vector_store_client() -> AsyncOpenAI:
 
 
 def build_default_agent_model() -> OpenAIChatModel:
-    return OpenAIChatModel(
-        f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_AGENT_MODEL}/latest",
-        provider=get_yandex_provider(),
-    )
+    model = os.environ.get("AGENT_MODEL_OVERRIDE") or DEFAULT_AGENT_MODEL
+    if os.environ.get("AGENT_PROVIDER_OVERRIDE") == TIMEWEB_PROVIDER:
+        return OpenAIChatModel(
+            model,
+            settings=OpenAIChatModelSettings(openai_reasoning_effort="none"),
+            provider=get_timeweb_provider(),
+        )
+    return OpenAIChatModel(f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}/latest", provider=get_yandex_provider())

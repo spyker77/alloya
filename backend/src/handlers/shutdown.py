@@ -2,12 +2,14 @@ import asyncio
 import logging
 import time
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.enums.telephony import CallStatusEnum
 from src.handlers.call_helpers.constants import SHUTDOWN
 from src.models.call import Call
+from src.models.call_session import CallSession
+from src.services.call_session import HANDLER_ID
 from src.services.telephony_termination import terminate_call_leg
 
 logger = logging.getLogger(__name__)
@@ -18,20 +20,27 @@ class ShutdownManager:
         self.shutdown_event = shutdown_event
         self.session_maker = session_maker
 
+    def _calls_this_pod_may_own(self):
+        return (
+            select(Call)
+            .outerjoin(CallSession, CallSession.call_id == Call.id)
+            .where(
+                Call.status == CallStatusEnum.PROCESSING,
+                or_(
+                    CallSession.handler_id == HANDLER_ID,
+                    CallSession.id.is_(None),
+                ),
+            )
+        )
+
     async def _count_active_calls(self) -> int:
         async with self.session_maker() as db:
-            result = await db.execute(
-                select(func.count())
-                .select_from(Call)
-                .where(
-                    Call.status == CallStatusEnum.PROCESSING,
-                )
-            )
+            result = await db.execute(select(func.count()).select_from(self._calls_this_pod_may_own().subquery()))
             return result.scalar() or 0
 
     async def _terminate_all_calls(self) -> int:
         async with self.session_maker() as db:
-            result = await db.execute(select(Call).where(Call.status == CallStatusEnum.PROCESSING))
+            result = await db.execute(self._calls_this_pod_may_own())
             active_calls = result.scalars().all()
 
         terminated = 0

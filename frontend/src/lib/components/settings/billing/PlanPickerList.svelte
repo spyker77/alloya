@@ -23,12 +23,19 @@
 	let plans = $state<BillingPlanResponse[]>([]);
 	let isLoadingPlans = $state(false);
 
+	let plansAttempted = $state(false);
+
 	// Lazy-load the plans the first time the host dialog opens.
 	$effect(() => {
-		if (open && plans.length === 0 && !isLoadingPlans) void load();
+		if (!open) {
+			plansAttempted = false;
+			return;
+		}
+		if (plans.length === 0 && !isLoadingPlans && !plansAttempted) void load();
 	});
 
 	async function load() {
+		plansAttempted = true;
 		isLoadingPlans = true;
 		try {
 			plans = await listPlans({ throwOnError: true });

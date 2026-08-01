@@ -40,7 +40,6 @@ def assembled_prompt(with_team: bool) -> str:
     return assemble_system_prompt(
         user_prompt=BUSINESS_PROMPT,
         has_knowledge_base=True,
-        custom_tools=[],
         mode=PromptModeEnum.VOICE,
         voice=PROBE_VOICE,
         team_members=TEAM if with_team else [],

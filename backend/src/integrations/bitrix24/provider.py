@@ -6,9 +6,11 @@ from src.integrations.base import (
     AuthField,
     AuthMethod,
     ConnectResult,
+    IntegrationAuthError,
     IntegrationConfigError,
     IntegrationContext,
     IntegrationNotFoundError,
+    IntegrationOutcome,
     ProviderSpec,
 )
 from src.integrations.bitrix24.client import Bitrix24Client, Bitrix24WebhookCredentials
@@ -21,6 +23,17 @@ from src.integrations.bitrix24.tools import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+CONNECT_REJECTED_HINT = (
+    "Битрикс24 отклонил вебхук. Возможны две причины: адрес вебхука неверный или отозван, либо на портале "
+    "нет доступа к REST API — он доступен только на платных тарифах Битрикс24 при активной подписке "
+    "«Маркетплейс». Проверьте оба варианта и подключите интеграцию заново."
+)
+
+OWNER_TYPE_LEAD = 1
+OWNER_TYPE_CONTACT = 3
+ACTIVITY_TYPE_CALL = 2
 
 
 AUTH_METHOD = AuthMethod(
@@ -44,7 +57,10 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
 
     parsed = Bitrix24WebhookCredentials.parse(raw_url)
     client = Bitrix24Client(raw_url)
-    user = await client.get_current_user()
+    try:
+        user = await client.get_current_user()
+    except IntegrationAuthError as e:
+        raise IntegrationAuthError(CONNECT_REJECTED_HINT) from e
 
     name_bits = [str(user.get("NAME") or "").strip(), str(user.get("LAST_NAME") or "").strip()]
     display_name = " ".join(p for p in name_bits if p) or parsed.portal
@@ -53,6 +69,9 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
         "portal": parsed.portal,
         "user_id": parsed.user_id,
     }
+    if (current_user_id := user.get("ID")) is not None:
+        # crm.activity.add requires RESPONSIBLE_ID; user.current is the vendor's own answer for who that is.
+        config["responsible_user_id"] = str(current_user_id)
     timezone = user.get("TIME_ZONE") or user.get("TIME_ZONE_OFFSET")
     if timezone:
         config["timezone"] = str(timezone)
@@ -75,7 +94,11 @@ def _format_phones_field(phone: str) -> list[dict[str, str]]:
     return [{"VALUE": phone, "VALUE_TYPE": "WORK"}]
 
 
-async def _run_create_lead(client: Bitrix24Client, args: dict[str, Any]) -> str:
+async def _run_create_lead(
+    client: Bitrix24Client,
+    context: IntegrationContext,
+    args: dict[str, Any],
+) -> IntegrationOutcome:
     title = (args.get("title") or "").strip()
     name = (args.get("name") or "").strip()
     phone = (args.get("phone") or "").strip()
@@ -96,17 +119,21 @@ async def _run_create_lead(client: Bitrix24Client, args: dict[str, Any]) -> str:
         fields["COMMENTS"] = comments
 
     lead_id = await client.add_lead(fields)
-    return f"Лид создан в Bitrix24. Номер: {lead_id}."
+    return IntegrationOutcome.written(f"Лид создан в Bitrix24. Номер: {lead_id}.", str(lead_id))
 
 
-async def _run_find_contact(client: Bitrix24Client, args: dict[str, Any]) -> str:
+async def _run_find_contact(
+    client: Bitrix24Client,
+    context: IntegrationContext,
+    args: dict[str, Any],
+) -> IntegrationOutcome:
     phone = (args.get("phone") or "").strip()
     if not phone:
         raise IntegrationConfigError("phone is required")
 
     contact = await client.find_contact_by_phone(phone)
     if contact is None:
-        return f"Контакт с номером {phone} не найден в Bitrix24."
+        return IntegrationOutcome.read(f"Контакт с номером {phone} не найден в Bitrix24.")
 
     name_bits = [
         str(contact.get("NAME") or "").strip(),
@@ -114,43 +141,68 @@ async def _run_find_contact(client: Bitrix24Client, args: dict[str, Any]) -> str
     ]
     full_name = " ".join(p for p in name_bits if p) or "(без имени)"
     contact_id = contact.get("ID")
-    return f"Найден контакт: {full_name} (id={contact_id})."
+    return IntegrationOutcome.read(f"Найден контакт: {full_name} (id={contact_id}).")
 
 
-async def _run_log_call_note(client: Bitrix24Client, args: dict[str, Any]) -> str:
+def _crm_id(value: Any, what: str) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError) as e:
+        raise IntegrationConfigError(f"Bitrix24 returned a non-numeric {what}: {value!r}") from e
+
+
+def _responsible_user_id(client: Bitrix24Client, context: IntegrationContext) -> int:
+    stored = context.config.get("responsible_user_id")
+    return _crm_id(stored if stored is not None else client.user_id, "responsible user id")
+
+
+async def _resolve_activity_owner(client: Bitrix24Client, phone: str) -> tuple[int, int] | None:
+    try:
+        duplicates = await client.find_duplicates_by_phone(phone)
+    except IntegrationNotFoundError:
+        return None
+    for owner_type_id, key in ((OWNER_TYPE_CONTACT, "CONTACT"), (OWNER_TYPE_LEAD, "LEAD")):
+        found = duplicates.get(key) or []
+        if found:
+            return owner_type_id, _crm_id(found[0], f"{key.lower()} id")
+    return None
+
+
+async def _run_log_call_note(
+    client: Bitrix24Client,
+    context: IntegrationContext,
+    args: dict[str, Any],
+) -> IntegrationOutcome:
     subject = (args.get("subject") or "").strip()
     description = (args.get("description") or "").strip()
-    if not subject or not description:
-        raise IntegrationConfigError("subject and description are required")
+    phone = (args.get("phone") or "").strip()
+    if not subject or not description or not phone:
+        raise IntegrationConfigError("subject, description and phone are required")
+
+    owner = await _resolve_activity_owner(client, phone)
+    if owner is None:
+        return IntegrationOutcome.declined(
+            f"В Bitrix24 нет ни контакта, ни лида с номером {phone}, а заметку нужно к чему-то привязать. "
+            "Сначала создай лид через bitrix24_create_lead, потом запиши заметку."
+        )
+    owner_type_id, owner_id = owner
 
     fields: dict[str, Any] = {
         "SUBJECT": subject,
         "DESCRIPTION": description,
         "DESCRIPTION_TYPE": 1,
-        "TYPE_ID": 2,
+        "TYPE_ID": ACTIVITY_TYPE_CALL,
         "DIRECTION": 2,
         "COMPLETED": "Y",
-        "RESPONSIBLE_ID": None,
+        "RESPONSIBLE_ID": _responsible_user_id(client, context),
+        "OWNER_TYPE_ID": owner_type_id,
+        "OWNER_ID": owner_id,
+        # Exactly one entry — the vendor rejects more with "The only one communication is allowed".
+        "COMMUNICATIONS": [{"VALUE": phone, "ENTITY_ID": owner_id, "ENTITY_TYPE_ID": owner_type_id}],
     }
 
-    phone = (args.get("phone") or "").strip()
-    if phone:
-        try:
-            contact = await client.find_contact_by_phone(phone)
-        except IntegrationNotFoundError:
-            contact = None
-        if contact and contact.get("ID"):
-            fields["OWNER_TYPE_ID"] = 3
-            fields["OWNER_ID"] = contact["ID"]
-        fields["COMMUNICATIONS"] = [
-            {
-                "VALUE": phone,
-                "TYPE": "PHONE",
-            }
-        ]
-
     activity_id = await client.add_call_activity(fields)
-    return f"Заметка о звонке записана в Bitrix24. id={activity_id}."
+    return IntegrationOutcome.written(f"Заметка о звонке записана в Bitrix24. id={activity_id}.", str(activity_id))
 
 
 TOOL_HANDLERS = {
@@ -160,12 +212,12 @@ TOOL_HANDLERS = {
 }
 
 
-async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> IntegrationOutcome:
     handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown Bitrix24 tool: {tool_name}")
     client = _build_client(context)
-    return await handler(client, arguments)
+    return await handler(client, context, arguments)
 
 
 SPEC = ProviderSpec(

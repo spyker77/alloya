@@ -17,6 +17,12 @@ TRANSCRIPT_TURNS = 12  # only the recent tail matters for the latest request
 # END/ESCALATE are higher-stakes than routing (hanging up / pulling in a human), so demand more confidence.
 ROUTE_MIN_CONFIDENCE = 0.6
 TERMINAL_MIN_CONFIDENCE = 0.75
+# A scheduled callback spends real minutes dialling a real person who may never have asked. Reversibility,
+# not action type, sets the tier — so it sits with the terminal actions, not with STAY.
+SIDE_ACTION_MIN_CONFIDENCE = 0.75
+# Enough of a system prompt to tell two specialists apart, bounded because the roster shares the control
+# prompt with a 12-turn transcript and every teammate contributes a line.
+SPECIALTY_CHARS = 300
 
 
 @dataclass(frozen=True)
@@ -25,10 +31,24 @@ class ControlOutcome:
     target: TeammateRef | None
     usage: RunUsage | None
     actions: list[SideActionEnum] = field(default_factory=list)
+    reason: str | None = None
+    confidence: float | None = None
 
     @property
     def acted(self) -> bool:
         return self.action != ControlAction.STAY
+
+
+def summarize_specialty(system_prompt: str | None) -> str | None:
+    if not system_prompt:
+        return None
+    flat = " ".join(system_prompt.split())
+    return flat[:SPECIALTY_CHARS] if flat else None
+
+
+def _roster_line(index: int, name: str, description: str | None, specialty: str | None) -> str:
+    about = " ".join(part for part in (description, specialty) if part) or "—"
+    return f"{index}. {name}: {about}"
 
 
 def _format_transcript(messages: list[MessageInput]) -> str:
@@ -64,14 +84,14 @@ async def decide_action(
     if not any(m.speaker == SpeakerEnum.CALLER for m in convo):
         return _stay(None)
 
-    roster = (
-        "\n".join(f"{i}. {t.name}: {t.description or '—'}" for i, t in enumerate(teammates, 1))
-        or "(нет других специалистов)"
+    roster = "\n".join(
+        [f"0. {current_name} (сейчас ведёт разговор): {current_description or '—'}"]
+        + [_roster_line(i, t.name, t.description, t.specialty) for i, t in enumerate(teammates, 1)]
     )
     prompt = (
-        f"Текущий ассистент: {current_name} — {current_description or '—'}\n\n"
-        f"Специалисты команды (для перевода выбирай НОМЕРОМ):\n{roster}\n\n"
+        f"Кто должен вести ПОСЛЕДНИЙ запрос собеседника? Выбери НОМЕРОМ из списка:\n{roster}\n\n"
         f"Разговор:\n{_format_transcript(convo)}\n\n"
+        "Если запрос в зоне текущего ассистента (номер 0) — это «stay». "
         "Что сделать с ПОСЛЕДНИМ запросом собеседника?"
     )
     started = time.monotonic()
@@ -87,6 +107,12 @@ async def decide_action(
     elapsed_ms = (time.monotonic() - started) * 1000
     decision = result.output
     actions = decision.actions
+    if actions and decision.confidence < SIDE_ACTION_MIN_CONFIDENCE:
+        logger.info(
+            f"Control: dropping side actions {[a.value for a in actions]} "
+            f"at conf={decision.confidence:.2f} < {SIDE_ACTION_MIN_CONFIDENCE}"
+        )
+        actions = []
 
     if decision.action == ControlAction.ROUTE:
         if decision.confidence < ROUTE_MIN_CONFIDENCE:
@@ -101,7 +127,14 @@ async def decide_action(
         logger.info(
             f"Control → ROUTE {match.name} (#{idx}, conf={decision.confidence:.2f}, {elapsed_ms:.0f}ms) {decision.reason}"
         )
-        return ControlOutcome(action=ControlAction.ROUTE, target=match, usage=result.usage, actions=actions)
+        return ControlOutcome(
+            action=ControlAction.ROUTE,
+            target=match,
+            usage=result.usage,
+            actions=actions,
+            reason=decision.reason,
+            confidence=decision.confidence,
+        )
 
     if decision.action in (ControlAction.END, ControlAction.ESCALATE):
         if decision.confidence < TERMINAL_MIN_CONFIDENCE:

@@ -11,10 +11,10 @@ from src.enums.billing import (
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.billing import LegalEntityProfile, Subscription
 from src.services.payment_reconciler import PaymentReconciler
 from src.services.subscription_renewal import RETRY_DELAYS_DAYS, process_subscription_renewal, process_wire_renewal
-from src.taskiq.tasks.billing import release_workspace_phones_task
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
@@ -426,6 +426,7 @@ async def test_wire_renewal_auto_cancels_after_retries_exhausted(
     test_billing_plan,
     create_subscription,
     create_legal_entity_profile,
+    create_phone_number,
     patch_wire_provider,
     tbank_config,
 ):
@@ -439,8 +440,15 @@ async def test_wire_renewal_auto_cancels_after_retries_exhausted(
     sub.retry_count = len(RETRY_DELAYS_DAYS)
     await db_session.commit()
 
-    with patch.object(release_workspace_phones_task, "kiq", new_callable=AsyncMock) as mock_kiq:
-        result = await process_subscription_renewal(str(sub.id))
+    phone = await create_phone_number(
+        phone_number="+74950000801",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_provider_resource_id="exolve-wire-cancel",
+    )
+    await db_session.commit()
+
+    result = await process_subscription_renewal(str(sub.id))
 
     assert result["status"] == "failed"
     assert result["reason"] == "t_api_error"
@@ -449,8 +457,8 @@ async def test_wire_renewal_auto_cancels_after_retries_exhausted(
     assert sub.status == SubscriptionStatusEnum.CANCELLED
     assert sub.cancelled_at is not None
     assert sub.next_retry_at is None
-    # Wire auto-cancel releases rented numbers, matching the card path.
-    mock_kiq.assert_awaited_once_with(str(sub.workspace_id))
+    await db_session.refresh(phone)
+    assert phone.status == PhoneNumberStatusEnum.POOLED
 
 
 async def test_wire_renewal_skips_when_invoice_already_in_flight(

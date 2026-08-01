@@ -212,7 +212,7 @@ async def test_update_assistant_partial(test_client, auth_headers, create_assist
     assert data["voice"] == OpenAIVoiceEnum.CORAL.value
 
 
-@pytest.mark.parametrize("field", ["tools", "name", "recording_enabled"])  # JSONB, VARCHAR, BOOLEAN — one per shape
+@pytest.mark.parametrize("field", ["name", "recording_enabled"])  # VARCHAR, BOOLEAN — one per shape
 async def test_update_assistant_explicit_null_returns_422(test_client, auth_headers, create_assistant, field):
     assistant = await create_assistant()
 

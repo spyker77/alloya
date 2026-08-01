@@ -27,6 +27,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { cn, getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { REGION } from '$lib/region';
 	import { LEGAL_FORMS_BY_COUNTRY, isIndividualLegalForm } from '$lib/data/legal-forms';
 	import { legalFormLabel } from '$lib/i18n/lookups-dashboard';
@@ -50,7 +51,6 @@
 	let legalProfile = $state<LegalEntityProfile | null>(null);
 	let isLoadingLegalProfile = $state(false);
 	let hasLoadedLegalProfile = $state(false);
-	let isSavingLegalProfile = $state(false);
 	let showRequestInvoiceDialog = $state(false);
 	let showSbpPaymentDialog = $state(false);
 	let isLookingUpInn = $state(false);
@@ -159,12 +159,11 @@
 				contactName = profile.contact_name ?? '';
 				contactPhone = profile.contact_phone ?? '';
 			}
-			// Only mark loaded on success so reopening retries after a failure.
-			hasLoadedLegalProfile = true;
 		} catch (err) {
 			console.error('Failed to load legal entity profile:', err);
 			toast.error(getErrorMessage(err, m.settings_legal_profile_load_failed()));
 		} finally {
+			hasLoadedLegalProfile = true;
 			isLoadingLegalProfile = false;
 		}
 	}
@@ -199,18 +198,10 @@
 		}
 	}
 
-	async function handleSubmit(e: SubmitEvent) {
-		e.preventDefault();
-		if (!isLegalForm(legalForm)) {
-			legalFieldErrors = { ...legalFieldErrors, legal_form: m.settings_legal_form_required() };
-			return;
-		}
-
-		isSavingLegalProfile = true;
-		legalFieldErrors = {};
-		try {
+	const legalProfileSave = createResource(
+		async () => {
 			const payload: LegalEntityProfileUpsert = {
-				legal_form: legalForm,
+				legal_form: legalForm as LegalForm,
 				entity_name: entityName.trim(),
 				tax_id: taxId.trim(),
 				kpp: isRuProfile && !isIndividualEntrepreneur ? kpp.trim() || null : null,
@@ -223,16 +214,29 @@
 			legalProfile = await upsertLegalEntityProfile({ body: payload, throwOnError: true });
 			onProfileChange?.(legalProfile);
 			toast.success(m.settings_legal_profile_saved());
-		} catch (err) {
-			if (err instanceof ApiValidationError) {
-				legalFieldErrors = err.fieldErrors;
-				toast.error(m.settings_legal_profile_save_failed());
-			} else {
-				toast.error(getErrorMessage(err, m.settings_legal_profile_save_failed()));
+		},
+		{
+			onError: (err) => {
+				if (err instanceof ApiValidationError) {
+					legalFieldErrors = err.fieldErrors;
+					toast.error(m.settings_legal_profile_save_failed());
+					return m.settings_legal_profile_save_failed();
+				}
+				const message = getErrorMessage(err, m.settings_legal_profile_save_failed());
+				toast.error(message);
+				return message;
 			}
-		} finally {
-			isSavingLegalProfile = false;
 		}
+	);
+
+	function handleSubmit(e: SubmitEvent) {
+		e.preventDefault();
+		if (!isLegalForm(legalForm)) {
+			legalFieldErrors = { ...legalFieldErrors, legal_form: m.settings_legal_form_required() };
+			return;
+		}
+		legalFieldErrors = {};
+		void legalProfileSave.run();
 	}
 
 	function handleInvoiceIssued(profile: LegalEntityProfile) {
@@ -260,13 +264,13 @@
 					<Button
 						type="button"
 						variant="outline"
-						disabled={!legalProfile || isSavingLegalProfile}
+						disabled={!legalProfile || legalProfileSave.isLoading}
 						onclick={() => (showRequestInvoiceDialog = true)}
 					>
 						<FileText class="mr-2 h-4 w-4" aria-hidden="true" />
 						{m.settings_legal_request_invoice()}
 					</Button>
-					<Button type="button" disabled={isSavingLegalProfile} onclick={() => (showSbpPaymentDialog = true)}>
+					<Button type="button" disabled={legalProfileSave.isLoading} onclick={() => (showSbpPaymentDialog = true)}>
 						<Zap class="mr-2 h-4 w-4" aria-hidden="true" />
 						{m.settings_sbp_button_label()}
 					</Button>
@@ -295,7 +299,7 @@
 								}}
 								options={legalFormOptions}
 								placeholder={m.settings_legal_form()}
-								disabled={isSavingLegalProfile}
+								disabled={legalProfileSave.isLoading}
 							/>
 						{/snippet}
 					</Field>
@@ -314,7 +318,7 @@
 								bind:value={entityName}
 								oninput={() => clearFieldError('entity_name')}
 								maxlength={500}
-								disabled={isSavingLegalProfile}
+								disabled={legalProfileSave.isLoading}
 							/>
 						{/snippet}
 					</Field>
@@ -336,7 +340,7 @@
 								oninput={() => clearFieldError('tax_id')}
 								onblur={() => isRuProfile && void autofillFromInn()}
 								maxlength={20}
-								disabled={isSavingLegalProfile || isLookingUpInn}
+								disabled={legalProfileSave.isLoading || isLookingUpInn}
 							/>
 						{/snippet}
 					</Field>
@@ -357,7 +361,7 @@
 									bind:value={kpp}
 									oninput={() => clearFieldError('kpp')}
 									maxlength={9}
-									disabled={isSavingLegalProfile}
+									disabled={legalProfileSave.isLoading}
 								/>
 							{/snippet}
 						</Field>
@@ -379,7 +383,7 @@
 									bind:value={ogrn}
 									oninput={() => clearFieldError('ogrn')}
 									maxlength={15}
-									disabled={isSavingLegalProfile}
+									disabled={legalProfileSave.isLoading}
 								/>
 							{/snippet}
 						</Field>
@@ -398,7 +402,7 @@
 								bind:value={legalAddress}
 								oninput={() => clearFieldError('legal_address')}
 								rows={2}
-								disabled={isSavingLegalProfile}
+								disabled={legalProfileSave.isLoading}
 							/>
 						{/snippet}
 					</Field>
@@ -412,7 +416,7 @@
 								bind:value={billingContactEmail}
 								oninput={() => clearFieldError('contact_email')}
 								maxlength={255}
-								disabled={isSavingLegalProfile}
+								disabled={legalProfileSave.isLoading}
 							/>
 						{/snippet}
 					</Field>
@@ -424,7 +428,7 @@
 								placeholder={m.common_phone_placeholder()}
 								bind:value={contactPhone}
 								oninput={() => clearFieldError('contact_phone')}
-								disabled={isSavingLegalProfile}
+								disabled={legalProfileSave.isLoading}
 							/>
 						{/snippet}
 					</Field>
@@ -438,7 +442,7 @@
 								bind:value={contactName}
 								oninput={() => clearFieldError('contact_name')}
 								maxlength={255}
-								disabled={isSavingLegalProfile}
+								disabled={legalProfileSave.isLoading}
 							/>
 						{/snippet}
 					</Field>
@@ -473,7 +477,7 @@
 				</CardContent>
 			{/if}
 			<CardFooter>
-				<Button type="submit" loading={isSavingLegalProfile}>
+				<Button type="submit" loading={legalProfileSave.isLoading}>
 					{m.common_save()}
 				</Button>
 			</CardFooter>

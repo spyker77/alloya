@@ -13,7 +13,6 @@ def _assemble(team_members, mode=PromptModeEnum.VOICE):
     return assemble_system_prompt(
         user_prompt="",
         has_knowledge_base=False,
-        custom_tools=None,
         mode=mode,
         voice="marina",
         team_members=team_members,

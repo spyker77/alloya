@@ -3,9 +3,11 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
+from src.enums.campaign import CampaignStatusEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
 from src.models.call_session import CallSession
 from src.services.call_session import STALE_THRESHOLD_SECONDS, CallSessionService
+from src.services.campaign import CampaignService
 from src.utils.time_utils import utcnow
 
 
@@ -237,3 +239,169 @@ async def test_get_all_active_sessions_with_call_data(create_call, create_phone_
     assert sessions_data[0]["call_id"] == str(call.id)
     assert sessions_data[0]["called_number"] == "+1234567890"
     assert sessions_data[0]["status"] == CallSessionStatusEnum.CONNECTING.value
+
+
+async def _stale_session(create_call_session, call, phone, test_user):
+    return await create_call_session(
+        call_id=call.id,
+        phone_number_id=phone.id,
+        workspace_id=test_user.workspace_id,
+        last_heartbeat_at=utcnow() - timedelta(seconds=STALE_THRESHOLD_SECONDS + 10),
+    )
+
+
+async def test_cleanup_stale_sessions_errors_a_call_that_never_connected(
+    create_call,
+    create_phone_number,
+    create_call_session,
+    test_user,
+    db_session,
+):
+    session_service = CallSessionService(db_session)
+    phone = await create_phone_number()
+    call = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id, started_at=None)
+    await db_session.commit()
+    await _stale_session(create_call_session, call, phone, test_user)
+    await db_session.commit()
+
+    await session_service.cleanup_stale_sessions()
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.ERROR
+    assert call.end_call_reason == EndCallReasonEnum.HEARTBEAT_TIMEOUT
+    assert call.duration == 0
+    assert call.ended_at is not None
+
+
+async def test_cleanup_stale_sessions_completes_a_call_that_did_connect(
+    create_call,
+    create_phone_number,
+    create_call_session,
+    test_user,
+    db_session,
+):
+    session_service = CallSessionService(db_session)
+    phone = await create_phone_number()
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        phone_number_id=phone.id,
+        started_at=utcnow() - timedelta(seconds=120),
+    )
+    await db_session.commit()
+    await _stale_session(create_call_session, call, phone, test_user)
+    await db_session.commit()
+
+    await session_service.cleanup_stale_sessions()
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+    assert call.end_call_reason == EndCallReasonEnum.HEARTBEAT_TIMEOUT
+    assert 118 <= call.duration <= 125
+
+
+async def test_cleanup_stale_sessions_leaves_an_already_terminal_call_intact(
+    create_call,
+    create_phone_number,
+    create_call_session,
+    test_user,
+    db_session,
+):
+    session_service = CallSessionService(db_session)
+    phone = await create_phone_number()
+    call = await create_call(
+        status=CallStatusEnum.COMPLETED,
+        phone_number_id=phone.id,
+        duration=42,
+        end_call_reason=EndCallReasonEnum.USER_HANGUP,
+    )
+    await db_session.commit()
+    await _stale_session(create_call_session, call, phone, test_user)
+    await db_session.commit()
+
+    await session_service.cleanup_stale_sessions()
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+    assert call.duration == 42
+    assert call.end_call_reason == EndCallReasonEnum.USER_HANGUP
+
+
+async def test_cleanup_stale_sessions_leaves_a_live_call_processing(
+    create_call,
+    create_phone_number,
+    create_call_session,
+    test_user,
+    db_session,
+):
+    session_service = CallSessionService(db_session)
+    phone = await create_phone_number()
+    call = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id, started_at=utcnow())
+    await db_session.commit()
+    await create_call_session(
+        call_id=call.id,
+        phone_number_id=phone.id,
+        workspace_id=test_user.workspace_id,
+        last_heartbeat_at=utcnow(),
+    )
+    await db_session.commit()
+
+    await session_service.cleanup_stale_sessions()
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.PROCESSING
+
+
+async def test_cleanup_stale_sessions_terminalizes_every_wedged_call(
+    create_call,
+    create_phone_number,
+    create_call_session,
+    test_user,
+    db_session,
+):
+    session_service = CallSessionService(db_session)
+    phone = await create_phone_number()
+    calls = []
+    for _ in range(3):
+        call = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id, started_at=None)
+        await db_session.commit()
+        await _stale_session(create_call_session, call, phone, test_user)
+        calls.append(call)
+    await db_session.commit()
+
+    stale_count = await session_service.cleanup_stale_sessions()
+
+    assert stale_count == 3
+    for call in calls:
+        await db_session.refresh(call)
+        assert call.status == CallStatusEnum.ERROR
+
+
+async def test_cleanup_stale_sessions_unwedges_a_campaign_pinned_by_a_dead_call(
+    create_call,
+    create_phone_number,
+    create_call_session,
+    create_campaign,
+    test_user,
+    db_session,
+):
+    session_service = CallSessionService(db_session)
+    phone = await create_phone_number()
+    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING)
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        phone_number_id=phone.id,
+        started_at=None,
+        campaign_id=campaign.id,
+    )
+    await db_session.commit()
+    await _stale_session(create_call_session, call, phone, test_user)
+    await db_session.commit()
+
+    campaign_service = CampaignService(db_session)
+    assert await campaign_service.check_and_complete_campaign(campaign.id) is False
+
+    await session_service.cleanup_stale_sessions()
+
+    assert await campaign_service.check_and_complete_campaign(campaign.id) is True
+    await db_session.refresh(campaign)
+    assert campaign.status == CampaignStatusEnum.COMPLETED

@@ -123,7 +123,7 @@ async def test_get_current_user_invalid_api_key(db_session, redis_client):
 async def test_resolve_workspace_from_api_key(db_session, test_user, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
     _, plain = await api_key_service.create_api_key(test_user.workspace_id, "mcp", test_user.user.id)
-    assert await resolve_workspace_from_api_key(plain) == test_user.workspace_id
+    assert await resolve_workspace_from_api_key(plain) == (test_user.workspace_id, WorkspaceRoleEnum.OWNER)
     assert await resolve_workspace_from_api_key("not-a-real-key") is None
     assert await resolve_workspace_from_api_key(None) is None
 

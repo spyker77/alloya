@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from uuid import UUID
 
@@ -20,6 +21,8 @@ from src.services.telephony_termination import terminate_call_leg
 
 logger = logging.getLogger(__name__)
 
+WhisperListener = Callable[[str], Awaitable[None]]
+
 
 async def publish_workspace_event(workspace_id: UUID, event: BaseLiveEvent) -> None:
     # ONLY public API for publishing live events. Fire-and-forget — exceptions suppressed.
@@ -30,6 +33,12 @@ async def publish_workspace_event(workspace_id: UUID, event: BaseLiveEvent) -> N
             await redis.publish(channel, orjson.dumps(payload).decode())
     except Exception as e:
         logger.warning(f"Failed to publish workspace event {event.type}: {e}")
+
+
+async def publish_whisper(call_id: UUID, text: str) -> None:
+    async with redis_context() as redis:
+        channel = f"{LiveConnectionManager.WHISPER_CHANNEL_PREFIX}{call_id}"
+        await redis.publish(channel, text)
 
 
 async def publish_phone_status_changed(workspace_id: UUID, phone_id: UUID, status: PhoneNumberStatusEnum) -> None:
@@ -61,7 +70,7 @@ async def hangup_demo_call(call_id: UUID) -> None:
         await terminate_call_leg(call)
 
         async with db_context() as db:
-            if await terminalize_call(db, call_id, EndCallReasonEnum.USER_HANGUP):
+            if await terminalize_call(db, call_id, CallStatusEnum.COMPLETED, EndCallReasonEnum.USER_HANGUP):
                 logger.info(f"Demo call {call_id} hung up (viewer disconnected)")
             else:
                 logger.info(f"Demo call {call_id} already terminal — leaving the finalizer's record intact")
@@ -74,6 +83,7 @@ class LiveConnectionManager:
     CHANNEL_PREFIX = "alloya:live:"
     AUDIO_CHANNEL_PREFIX = "alloya:audio:"
     WHISPER_CHANNEL_PREFIX = "alloya:whisper:"
+    WHISPER_DELIVERY_TIMEOUT = 10.0
 
     def __init__(self):
         self._sub_redis: Redis | None = None
@@ -81,6 +91,7 @@ class LiveConnectionManager:
 
         # workspace_id (str) -> list of WebSocket connections in this process.
         self.active_connections: dict[str, list[WebSocket]] = {}
+        self.whisper_listeners: dict[str, list[WhisperListener]] = {}
         self._lock = asyncio.Lock()
 
     async def start(self) -> None:
@@ -123,7 +134,7 @@ class LiveConnectionManager:
 
                 pubsub = self._sub_redis.pubsub()
                 try:
-                    await pubsub.psubscribe(f"{self.CHANNEL_PREFIX}*")
+                    await pubsub.psubscribe(f"{self.CHANNEL_PREFIX}*", f"{self.WHISPER_CHANNEL_PREFIX}*")
                     await self._listen(pubsub)
                 finally:
                     with suppress(Exception):
@@ -143,8 +154,13 @@ class LiveConnectionManager:
             if message["type"] != "pmessage":
                 continue
 
+            channel = message["channel"]
+
+            if channel.startswith(self.WHISPER_CHANNEL_PREFIX):
+                await self._deliver_whisper(channel[len(self.WHISPER_CHANNEL_PREFIX) :], message["data"])
+                continue
+
             try:
-                channel = message["channel"]
                 data = orjson.loads(message["data"])
             except Exception as e:
                 logger.warning(f"Malformed Pub/Sub message, skipping: {e}")
@@ -154,6 +170,35 @@ class LiveConnectionManager:
             if ":ws:" in channel:
                 workspace_id = channel.split(":ws:")[-1]
                 await self._deliver_to_local_connections(workspace_id, data)
+
+    async def add_whisper_listener(self, call_id: UUID, listener: WhisperListener) -> None:
+        cid = str(call_id)
+        async with self._lock:
+            self.whisper_listeners.setdefault(cid, []).append(listener)
+
+    async def remove_whisper_listener(self, call_id: UUID, listener: WhisperListener) -> None:
+        cid = str(call_id)
+        async with self._lock:
+            listeners = self.whisper_listeners.get(cid)
+            if listeners is None:
+                return
+            if listener in listeners:
+                listeners.remove(listener)
+            if not listeners:
+                del self.whisper_listeners[cid]
+
+    async def _deliver_whisper(self, call_id: str, text: str) -> None:
+        async with self._lock:
+            listeners = list(self.whisper_listeners.get(call_id, []))
+
+        for listener in listeners:
+            try:
+                async with asyncio.timeout(self.WHISPER_DELIVERY_TIMEOUT):
+                    await listener(text)
+            except TimeoutError:
+                logger.warning(f"Whisper delivery timed out after {self.WHISPER_DELIVERY_TIMEOUT}s for call {call_id}")
+            except Exception:
+                logger.exception(f"Whisper delivery failed for call {call_id}")
 
     async def _deliver_to_local_connections(self, workspace_id: str, message: dict) -> None:
         async with self._lock:
@@ -197,12 +242,3 @@ class LiveConnectionManager:
         except Exception as e:
             # Best-effort. Fires ~50/sec — warning (not exception) avoids traceback spam if Valkey down.
             logger.warning(f"Failed to publish live audio for call {call_id}: {e}")
-
-    async def publish_whisper(self, call_id: UUID, text: str) -> None:
-        try:
-            async with redis_context() as redis:
-                channel = f"{self.WHISPER_CHANNEL_PREFIX}{call_id}"
-                await redis.publish(channel, text)
-        except Exception:
-            # Low-frequency (per utterance), so a full traceback is fine here.
-            logger.exception(f"Failed to publish live whisper for call {call_id}")

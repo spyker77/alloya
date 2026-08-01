@@ -268,8 +268,9 @@ async def test_release_workspace_rented_phones_pools_rented_and_releases_forward
     service = _make_service(db_session, manager)
 
     released = await service.release_workspace_rented_phones(test_user.workspace_id)
+    await db_session.commit()
 
-    assert released == 3
+    assert len(released) == 3
     await db_session.refresh(rented_active)
     await db_session.refresh(rented_suspended)
     await db_session.refresh(forwarding)
@@ -298,8 +299,9 @@ async def test_release_workspace_rented_phones_skips_provisioning_rows(db_sessio
     service = _make_service(db_session, manager)
 
     released = await service.release_workspace_rented_phones(test_user.workspace_id)
+    await db_session.commit()
 
-    assert released == 0
+    assert len(released) == 0
     await db_session.refresh(provisioning)
     assert provisioning.status == PhoneNumberStatusEnum.PROVISIONING
 
@@ -321,8 +323,9 @@ async def test_release_workspace_rented_phones_skips_platform_number(
     service = _make_service(db_session, manager)
 
     released = await service.release_workspace_rented_phones(test_user.workspace_id)
+    await db_session.commit()
 
-    assert released == 0
+    assert len(released) == 0
     await db_session.refresh(platform_phone)
     assert platform_phone.status == PhoneNumberStatusEnum.ACTIVE
 
@@ -678,7 +681,11 @@ async def test_rent_claim_reserves_and_commits_before_forwarding_call(
                 select(PhoneNumber.status, PhoneNumber.workspace_id).where(PhoneNumber.id == pooled.id)
             )
         ).one()
-        balance = (await db_session.execute(select(Subscription.credit_balance))).scalar_one()
+        balance = (
+            await db_session.execute(
+                select(Subscription.credit_balance).where(Subscription.workspace_id == test_user.workspace_id)
+            )
+        ).scalar_one()
         seen["status"], seen["workspace_id"], seen["balance"] = row[0], row[1], balance
 
     manager = FakeRentalManager(ensure_forwarding_side_effect=_observe)
@@ -836,3 +843,36 @@ async def test_list_available_numbers_surfaces_pooled_first_with_zero_setup(db_s
     offered = {n.e164_number for n in numbers}
     assert "+74950009013" not in offered
     assert len(numbers) == 3  # 1 pooled + the fake manager's 2 provider numbers
+
+
+async def test_a_price_drift_refund_revives_suspended_phones_in_the_same_transaction(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+):
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    suspended = await create_phone_number(
+        phone_number="+74950000631",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.SUSPENDED,
+        monthly_fee_minor=37_000,
+        country_code="RU",
+        sip_provider_resource_id="exolve-drift-suspended",
+    )
+    await db_session.commit()
+
+    manager = FakeRentalManager(
+        attach=AttachedRental(
+            provider_resource_id="rent-drift-refund",
+            e164_number="+74951234599",
+            monthly_fee_minor=30_000,
+        ),
+        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=50_000)],
+    )
+    await _make_service(db_session, manager).rent_phone_number(_make_request(), test_user.workspace_id)
+
+    await db_session.refresh(suspended)
+    await db_session.refresh(sub)
+    assert suspended.status == PhoneNumberStatusEnum.ACTIVE
+    assert sub.credit_balance == 100_000 - 50_000 + 20_000 - 37_000

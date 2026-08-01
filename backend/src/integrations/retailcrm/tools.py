@@ -5,35 +5,46 @@ RETAILCRM_TOOL_PREFIX = "retailcrm_"
 
 CREATE_ORDER = ToolDefinition(
     name="retailcrm_create_order",
+    writes_external=True,
     description=(
-        "Create an order in retailCRM from the current call. Use this when the caller "
-        "is ready to purchase or place a delivery request and you have their name, "
-        "phone and what they want. Free-form items go into 'comment'."
+        "Оформить новый заказ в retailCRM по итогам текущего звонка. Используйте, когда собеседник "
+        "готов купить или просит доставку, а у вас уже есть его имя, телефон и понимание того, что "
+        "именно ему нужно. Перечень позиций в свободной форме кладите в 'comment'. Если "
+        "retailcrm_find_customer уже вернул id для этого собеседника, передайте его в 'customer_id' — "
+        "тогда заказ привяжется к его существующей карточке покупателя."
     ),
     parameters={
         "type": "object",
         "properties": {
             "first_name": {
                 "type": "string",
-                "description": "Caller's first name (or full name if surname is unknown).",
+                "description": "Имя собеседника (или имя и фамилия целиком, если фамилия отдельно неизвестна).",
             },
             "last_name": {
                 "type": "string",
-                "description": "Caller's last name. Omit if unknown.",
+                "description": "Фамилия собеседника. Опустите, если она неизвестна.",
             },
             "phone": {
                 "type": "string",
-                "description": "Caller's phone in E.164 (e.g. +79991234567).",
+                "description": "Телефон собеседника в формате E.164 (например, +79991234567).",
             },
             "email": {
                 "type": "string",
-                "description": "Optional email address provided by the caller.",
+                "description": "Необязательный адрес электронной почты, названный собеседником.",
             },
             "comment": {
                 "type": "string",
                 "description": (
-                    "Free-form notes describing what the caller wants — products, "
-                    "quantity, delivery address, urgency. Shown to the operator."
+                    "Заметки в свободной форме о том, что нужно собеседнику: товары, количество, "
+                    "адрес доставки, срочность. Их увидит оператор."
+                ),
+            },
+            "customer_id": {
+                "type": "integer",
+                "description": (
+                    "Id покупателя в retailCRM, возвращённый инструментом retailcrm_find_customer. "
+                    "Передавайте только для собеседника, которого вы уже нашли; для нового собеседника "
+                    "опустите — retailCRM заведёт покупателя из самого заказа."
                 ),
             },
         },
@@ -44,18 +55,19 @@ CREATE_ORDER = ToolDefinition(
 
 FIND_CUSTOMER = ToolDefinition(
     name="retailcrm_find_customer",
+    writes_external=False,
     description=(
-        "Look up an existing retailCRM customer by phone number. Use this at the "
-        "start of an inbound call to greet returning customers by name and avoid "
-        "creating duplicates. Returns the customer's name and id, or a 'not found' "
-        "message."
+        "Найти существующего покупателя в retailCRM по номеру телефона. Используйте в начале "
+        "входящего звонка, чтобы обратиться к постоянному клиенту по имени и не плодить дубли. "
+        "Возвращает имя и id покупателя — этот id передайте в retailcrm_create_order как "
+        "'customer_id' — либо сообщение о том, что совпадений нет."
     ),
     parameters={
         "type": "object",
         "properties": {
             "phone": {
                 "type": "string",
-                "description": "Caller's phone in E.164 (e.g. +79991234567).",
+                "description": "Телефон собеседника в формате E.164 (например, +79991234567).",
             },
         },
         "required": ["phone"],
@@ -65,28 +77,55 @@ FIND_CUSTOMER = ToolDefinition(
 
 LOG_CALL_NOTE = ToolDefinition(
     name="retailcrm_log_call_note",
+    writes_external=True,
     description=(
-        "Log a call summary as a retailCRM task so the operator sees what was "
-        "discussed. Use this at the end of an informational call when no order "
-        "is placed but the team should still have a record."
+        "Зафиксировать итог разговора отдельной задачей в retailCRM, чтобы оператор видел, о чём "
+        "шла речь. Используйте в конце справочного звонка, когда заказа не было, но у команды всё "
+        "равно должен остаться след обращения."
     ),
     parameters={
         "type": "object",
         "properties": {
             "subject": {
                 "type": "string",
-                "description": "Short headline, e.g. 'Запрос по доставке'.",
+                "description": "Короткий заголовок, например 'Запрос по доставке'.",
             },
             "description": {
                 "type": "string",
-                "description": "Full notes about what the caller asked and what was answered.",
+                "description": "Подробные заметки о том, что спросил собеседник и что ему ответили.",
             },
             "phone": {
                 "type": "string",
-                "description": "Caller's phone in E.164 — used to attach the task to a customer.",
+                "description": "Телефон собеседника в формате E.164 — по нему задача привязывается к покупателю.",
             },
         },
         "required": ["subject", "description"],
+    },
+)
+
+
+ORDER_STATUS = ToolDefinition(
+    name="retailcrm_order_status",
+    writes_external=False,
+    description=(
+        "Узнать, на каком этапе находится ранее размещённый заказ, и сообщить это собеседнику. "
+        "Используйте при вопросах «где мой заказ?», «когда привезёте?» и «заказ готов?». Если "
+        "собеседник продиктовал номер заказа, передайте его; иначе поиск идёт по его телефону — "
+        "среди самых свежих обращений."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "order_number": {
+                "type": "string",
+                "description": "Номер заказа, если собеседник его продиктовал.",
+            },
+            "phone": {
+                "type": "string",
+                "description": "Телефон собеседника в формате E.164 — используется, когда номер заказа не назван.",
+            },
+        },
+        "required": [],
     },
 )
 
@@ -95,4 +134,5 @@ RETAILCRM_TOOLS = (
     CREATE_ORDER,
     FIND_CUSTOMER,
     LOG_CALL_NOTE,
+    ORDER_STATUS,
 )

@@ -1,8 +1,10 @@
 import httpx
+import orjson
 import pytest
 
 from src.integrations.base import (
     IntegrationAuthError,
+    IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationNotFoundError,
     IntegrationRateLimitError,
@@ -81,6 +83,27 @@ async def test_list_services_requires_company_id():
         await client.list_services()
 
 
+async def test_book_record_sends_the_documented_contract():
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(orjson.loads(request.content))
+        return _ok([{"id": 555, "hash": "abc"}])
+
+    client = YclientsClient(user_token="t", company_id=10, transport=httpx.MockTransport(handler))
+    await client.book_record(
+        "+79991234567",
+        "Иван",
+        None,
+        [{"id": 1, "services": [1], "staff_id": 0, "datetime": "2026-04-15T11:00:00"}],
+    )
+    assert seen["phone"] == "79991234567"  # the API wants it without the +
+    assert seen["fullname"] == "Иван"
+    appointment = seen["appointments"][0]
+    assert "staff_id" in appointment, "staff_id is required — 0 means any master, omitting it is not the same"
+    assert "datetime" in appointment
+
+
 async def test_book_record_returns_first_record():
     def handler(_request: httpx.Request) -> httpx.Response:
         return _ok([{"id": 555, "hash": "abc"}])
@@ -142,3 +165,33 @@ async def test_get_request_retried_once_on_network_error():
     company = await client.get_company(1)
     assert company["title"] == "ok"
     assert calls["count"] == 2
+
+
+@pytest.mark.parametrize(
+    "status,code,expected",
+    [
+        (422, 433, "уже заняли"),  # the common one: someone took the slot between quoting and booking
+        (422, 436, "нет свободных мастеров"),  # reachable now that we send staff_id=0 for "any master"
+        (403, 434, "чёрном списке"),  # arrives as 403 — must NOT be read as our credentials failing
+        (422, 431, "неверном формате"),
+        (422, 435, "имя клиента"),
+        (422, 437, "пересекаются"),
+    ],
+)
+async def test_documented_booking_errors_are_caller_actionable(status, code, expected):
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"success": False, "meta": {"code": code, "message": "x"}})
+
+    client = YclientsClient(user_token="t", company_id=10, transport=httpx.MockTransport(handler))
+    with pytest.raises(IntegrationBusinessError) as exc:
+        await client.book_record("+79991234567", "Иван", None, [{"id": 1, "staff_id": 0, "datetime": "x"}])
+    assert expected in str(exc.value)
+
+
+async def test_a_real_403_is_still_an_auth_failure():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"success": False, "meta": {"message": "forbidden"}})
+
+    client = YclientsClient(user_token="t", company_id=10, transport=httpx.MockTransport(handler))
+    with pytest.raises(IntegrationAuthError):
+        await client.book_record("+79991234567", "Иван", None, [{"id": 1, "staff_id": 0, "datetime": "x"}])

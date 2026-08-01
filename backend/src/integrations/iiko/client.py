@@ -22,6 +22,9 @@ DEFAULT_BASE_URL = "https://api-ru.iiko.services/api/1"
 TOKEN_CACHE_PROVIDER = "iiko"
 TOKEN_CACHE_TTL_SECONDS = 50 * 60  # provider TTL is 1h; 10min headroom for skew/in-flight
 
+RETRY_PATHS = ("/access_token", "/organizations")
+CONSENT_STATUS_UNKNOWN = 0
+
 
 class IikoCloudClient:
     def __init__(
@@ -78,9 +81,7 @@ class IikoCloudClient:
         token = await self._ensure_token() if with_auth else None
 
         last_exc: Exception | None = None
-        # iiko does not idempotency-key its endpoints, so we only retry the
-        # auth bootstrap and other safe reads. Everything else gets one shot.
-        attempts = DEFAULT_RETRIES if path in {"/access_token", "/organizations"} else 1
+        attempts = DEFAULT_RETRIES if path in RETRY_PATHS else 1
         for attempt in range(attempts):
             try:
                 async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
@@ -92,6 +93,11 @@ class IikoCloudClient:
             except httpx.HTTPError as e:
                 last_exc = e
                 logger.warning(f"iiko_http_error: path={path} err={e}")
+                continue
+
+            if response.status_code == 408 and attempt + 1 < attempts:
+                last_exc = IntegrationTransientError(f"iiko upstream timeout on POST {path}")
+                logger.warning(f"iiko_upstream_timeout: path={path} attempt={attempt + 1}")
                 continue
 
             try:
@@ -119,6 +125,8 @@ class IikoCloudClient:
             raise IntegrationAuthError(f"iiko rejected credentials ({status}): {body_text}")
         if status == 404:
             raise IntegrationNotFoundError(f"iiko resource not found: POST {path}")
+        if status == 408:
+            raise IntegrationTransientError(f"iiko upstream timeout ({status}): {body_text}")
         if status == 429:
             retry_after = _parse_retry_after(response.headers.get("Retry-After"))
             raise IntegrationRateLimitError("iiko rate limit hit", retry_after_seconds=retry_after)
@@ -156,13 +164,22 @@ class IikoCloudClient:
         self,
         organization_id: str,
         phone: str,
-        name: str,
-        surname: str | None = None,
+        name: str | None,
+        surname: str | None,
+        is_new_guest: bool,
+        customer_id: str | None,
     ) -> str:
-        # Schema is flat — organizationId + customer fields at top level (no wrapper object).
-        body: dict[str, Any] = {"organizationId": organization_id, "phone": phone, "name": name}
+        body: dict[str, Any] = {"organizationId": organization_id, "phone": phone}
+        if customer_id:
+            body["id"] = customer_id
+        if name:
+            body["name"] = name
         if surname:
             body["surName"] = surname
+        if is_new_guest:
+            body["consentStatus"] = CONSENT_STATUS_UNKNOWN
+            body["shouldReceiveLoyaltyInfo"] = False
+            body["shouldReceivePromoActionsInfo"] = False
         data = await self._raw_post("/loyalty/iiko/customer/create_or_update", body=body)
         if not isinstance(data, dict):
             raise IntegrationConfigError("iiko create_or_update returned unexpected payload")
@@ -170,6 +187,38 @@ class IikoCloudClient:
         if not customer_id:
             raise IntegrationConfigError(f"iiko create_or_update missing id: {data!r}")
         return str(customer_id)
+
+    async def list_terminal_groups(self, organization_id: str) -> list[str]:
+        data = await self._raw_post("/terminal_groups", body={"organizationIds": [organization_id]})
+        return [
+            str(group["id"])
+            for item in (data or {}).get("terminalGroups") or []
+            for group in (item or {}).get("items") or []
+            if isinstance(group, dict) and group.get("id")
+        ]
+
+    async def list_restaurant_sections(self, terminal_group_ids: list[str]) -> list[dict[str, Any]]:
+        data = await self._raw_post(
+            "/reserve/available_restaurant_sections",
+            body={"terminalGroupIds": terminal_group_ids, "returnSchema": False},
+        )
+        sections = (data or {}).get("restaurantSections") or []
+        return [s for s in sections if isinstance(s, dict)]
+
+    async def sections_workload(self, section_ids: list[str], date_from: str, date_to: str) -> list[dict[str, Any]]:
+        data = await self._raw_post(
+            "/reserve/restaurant_sections_workload",
+            body={"restaurantSectionIds": section_ids, "dateFrom": date_from, "dateTo": date_to},
+        )
+        reserves = (data or {}).get("reserves") or []
+        return [r for r in reserves if isinstance(r, dict)]
+
+    async def create_reserve(self, body: dict[str, Any]) -> dict[str, Any]:
+        data = await self._raw_post("/reserve/create", body=body)
+        info = (data or {}).get("reserveInfo")
+        if not isinstance(info, dict):
+            raise IntegrationConfigError(f"iiko reserve/create returned no reserveInfo: {data!r}")
+        return info
 
 
 def _parse_retry_after(value: str | None) -> int | None:

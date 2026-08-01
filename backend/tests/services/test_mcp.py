@@ -14,7 +14,8 @@ class _FakeClient:
         self.tools = tools if tools is not None else [{"name": "t1", "description": "d", "parameters": {}}]
         self.error = error
 
-    async def discover_tools(self, server_url, transport, token, timeout=None):
+    async def discover_tools(self, server_url, transport, headers, timeout=None):
+        self.seen_headers = headers
         if self.error:
             raise self.error
         return self.tools
@@ -38,7 +39,7 @@ async def test_create_validates_and_stores_encrypted_token(db_session, test_user
     assert conn.id is not None
     assert conn.auth_type == McpAuthTypeEnum.BEARER
     assert conn.encrypted_credentials != b"secret-token"
-    assert svc.decrypt_token(conn) == "secret-token"  # round-trips
+    assert svc.auth_headers(conn) == {"Authorization": "Bearer secret-token"}  # round-trips
 
 
 async def test_create_sse_transport(db_session, test_user):
@@ -87,3 +88,74 @@ async def test_delete_connection(db_session, test_user):
     await svc.delete_connection(test_user.workspace_id, conn.id)
 
     assert await svc.list_connections(test_user.workspace_id) == []
+
+
+async def test_custom_headers_are_sent_and_round_trip(db_session, test_user):
+    client = _FakeClient()
+    svc = McpService(db_session, client=client)
+
+    conn = await svc.create_connection(
+        test_user.workspace_id,
+        _payload(
+            bearer_token=None,
+            auth_type=McpAuthTypeEnum.CUSTOM_HEADERS,
+            headers={"X-Auth-Token": "amo-token", "X-Account-Name": "acme"},
+        ),
+    )
+
+    assert conn.auth_type == McpAuthTypeEnum.CUSTOM_HEADERS
+    assert client.seen_headers == {"X-Auth-Token": "amo-token", "X-Account-Name": "acme"}
+    assert svc.auth_headers(conn) == {"X-Auth-Token": "amo-token", "X-Account-Name": "acme"}
+    assert b"amo-token" not in conn.encrypted_credentials
+
+
+async def test_auth_type_none_sends_no_credential(db_session, test_user):
+    client = _FakeClient()
+    svc = McpService(db_session, client=client)
+
+    conn = await svc.create_connection(
+        test_user.workspace_id,
+        _payload(bearer_token=None, auth_type=McpAuthTypeEnum.NONE),
+    )
+
+    assert client.seen_headers == {}
+    assert svc.auth_headers(conn) == {}
+
+
+async def test_bearer_without_a_token_is_rejected(db_session, test_user):
+    svc = McpService(db_session, client=_FakeClient())
+    with pytest.raises(HTTPException) as exc:
+        await svc.create_connection(test_user.workspace_id, _payload(bearer_token=None))
+    assert exc.value.detail == "mcp_bearer_token_required"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},  # nothing to authenticate with
+        {"Host": "evil.example.com"},  # transport-owned, would rewrite our own request
+        {"Content-Length": "0"},
+        {"X Bad Name": "v"},  # not a valid header token
+        {"X-Auth": "line-one\r\nX-Injected: 1"},  # header splitting
+        {"X-Auth": ""},
+    ],
+)
+async def test_custom_headers_are_validated(db_session, test_user, headers):
+    svc = McpService(db_session, client=_FakeClient())
+    with pytest.raises(HTTPException) as exc:
+        await svc.create_connection(
+            test_user.workspace_id,
+            _payload(bearer_token=None, auth_type=McpAuthTypeEnum.CUSTOM_HEADERS, headers=headers),
+        )
+    assert exc.value.status_code == 400
+    assert str(exc.value.detail).startswith("mcp_invalid_header")
+
+
+async def test_oauth2_is_refused_until_it_is_built(db_session, test_user):
+    svc = McpService(db_session, client=_FakeClient())
+    with pytest.raises(HTTPException) as exc:
+        await svc.create_connection(
+            test_user.workspace_id,
+            _payload(bearer_token=None, auth_type=McpAuthTypeEnum.OAUTH2),
+        )
+    assert exc.value.detail == "mcp_auth_type_unsupported"

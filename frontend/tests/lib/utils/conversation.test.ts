@@ -142,3 +142,44 @@ describe('buildTranscriptRows', () => {
 		expect(buildTranscriptRows([])).toEqual([]);
 	});
 });
+
+describe('buildTranscriptRows — internal events', () => {
+	const row = (speaker: string, content: string, sequence: number) => ({
+		speaker,
+		content,
+		sequence,
+		created_at: '2026-07-31T10:00:00Z'
+	});
+
+	it('surfaces tool calls and system lines as events instead of dropping them', () => {
+		const rows = buildTranscriptRows([
+			row('caller', 'запишите меня на пятницу', 1),
+			row('tool_call', 'yclients_book_appointment {"datetime":"2026-08-01T15:00"}', 2),
+			row('system', 'Результат инструмента yclients_book_appointment: Запись подтверждена.', 3),
+			row('assistant', 'Записала вас на пятницу в 15:00.', 4)
+		]);
+
+		expect(rows.map((r) => r.kind)).toEqual(['message', 'event', 'event', 'message']);
+	});
+
+	it('keeps events out of the conversation index so audio sync stays aligned', () => {
+		const rows = buildTranscriptRows([
+			row('caller', 'привет', 1),
+			row('tool_call', 'file_search {"query":"цены"}', 2),
+			row('assistant', 'здравствуйте', 3)
+		]);
+
+		const conv = rows.filter((r) => r.kind === 'message');
+		expect(conv.map((r) => (r as { convIndex: number }).convIndex)).toEqual([0, 1]);
+	});
+
+	it('still routes whispers to their own rail, not the event rail', () => {
+		const rows = buildTranscriptRows([row('system', '[WHISPER] предложи скидку', 1)]);
+		expect(rows[0].kind).toBe('whisper');
+	});
+
+	it('treats a handoff marker as an event', () => {
+		const rows = buildTranscriptRows([row('system', 'Передано специалисту: Техподдержка', 1)]);
+		expect(rows[0]).toMatchObject({ kind: 'event', eventText: 'Передано специалисту: Техподдержка' });
+	});
+});

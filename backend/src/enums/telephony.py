@@ -14,6 +14,7 @@ class CallStatusEnum(StrEnum):
     PROCESSING = "processing"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
+    REJECTED = "rejected"
     ERROR = "error"
 
 

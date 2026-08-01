@@ -119,6 +119,69 @@ async def test_http_status_mapping(status, body, expected_exc):
         await client.get_current_user()
 
 
+async def test_query_limit_exceeded_on_503_maps_to_rate_limit():
+    client = Bitrix24Client(
+        VALID_WEBHOOK,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                503,
+                json={
+                    "error": "QUERY_LIMIT_EXCEEDED",
+                    "error_description": "Method is blocked due to operation time limit.",
+                },
+            )
+        ),
+    )
+    with pytest.raises(IntegrationRateLimitError):
+        await client.get_current_user()
+
+
+async def test_operation_time_limit_on_429_maps_to_rate_limit():
+    client = Bitrix24Client(
+        VALID_WEBHOOK,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                429,
+                json={
+                    "error": "OPERATION_TIME_LIMIT",
+                    "error_description": "Method is blocked due to operation time limit.",
+                },
+            )
+        ),
+    )
+    with pytest.raises(IntegrationRateLimitError) as exc:
+        await client.get_current_user()
+    assert "OPERATION_TIME_LIMIT" in str(exc.value) or "operation time limit" in str(exc.value)
+
+
+async def test_method_error_on_400_surfaces_error_description():
+    client = Bitrix24Client(
+        VALID_WEBHOOK,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                400,
+                json={"error": "", "error_description": "The field RESPONSIBLE_ID is not defined or invalid"},
+            )
+        ),
+    )
+    with pytest.raises(IntegrationConfigError) as exc:
+        await client.add_call_activity({"SUBJECT": "x"})
+    message = str(exc.value)
+    assert "The field RESPONSIBLE_ID is not defined or invalid" in message
+    assert "error_description" not in message
+
+
+async def test_forbidden_envelope_still_flips_to_auth():
+    client = Bitrix24Client(
+        VALID_WEBHOOK,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(403, json={"error": "", "error_description": "Access denied."})
+        ),
+    )
+    with pytest.raises(IntegrationAuthError):
+        await client.get_current_user()
+
+
 async def test_idempotent_call_retried_once_on_network_error():
     calls = {"count": 0}
 

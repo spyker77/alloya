@@ -9,6 +9,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import PlanPickerList from './PlanPickerList.svelte';
 
 	interface Props {
@@ -20,7 +21,6 @@
 
 	let billingInterval = $state<BillingIntervalEnum>('monthly');
 	let selectedPlanId = $state<string | null>(null);
-	let isSubmitting = $state(false);
 
 	function resetState() {
 		selectedPlanId = null;
@@ -34,10 +34,8 @@
 		open = false;
 	}
 
-	async function submit() {
-		if (!selectedPlanId) return;
-		isSubmitting = true;
-		try {
+	const invoiceRequest = createResource(
+		async () => {
 			const profile = await requestInvoice({
 				body: { plan_id: selectedPlanId, billing_interval: billingInterval },
 				throwOnError: true
@@ -45,11 +43,19 @@
 			onIssued(profile);
 			toast.success(m.settings_legal_invoice_request_success());
 			close();
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.settings_legal_invoice_request_failed()));
-		} finally {
-			isSubmitting = false;
+		},
+		{
+			onError: (err) => {
+				const message = getErrorMessage(err, m.settings_legal_invoice_request_failed());
+				toast.error(message);
+				return message;
+			}
 		}
+	);
+
+	function submit() {
+		if (!selectedPlanId) return;
+		void invoiceRequest.run();
 	}
 </script>
 
@@ -68,11 +74,11 @@
 		<PlanPickerList {open} bind:billingInterval bind:selectedPlanId />
 
 		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={close} disabled={isSubmitting}>
+			<Button variant="outline" onclick={close} disabled={invoiceRequest.isLoading}>
 				{m.common_cancel()}
 			</Button>
-			<Button onclick={submit} disabled={!selectedPlanId || isSubmitting}>
-				{#if isSubmitting}
+			<Button onclick={submit} disabled={!selectedPlanId || invoiceRequest.isLoading}>
+				{#if invoiceRequest.isLoading}
 					<Spinner size="sm" class="mr-2" />
 				{/if}
 				{m.settings_legal_invoice_request_submit()}

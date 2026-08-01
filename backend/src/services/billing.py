@@ -11,14 +11,12 @@ from sqlalchemy.orm import joinedload
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.conversion import ConversionGoalEnum
-from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
-from src.models.billing import Subscription
-from src.models.call import Call
+from src.models.billing import RENEWAL_DUE_LEAD, Subscription, mark_low_balance_alert
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.services.conversion import emit_attributed_conversion
-from src.services.numbers import InsufficientBalanceError
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -30,20 +28,8 @@ def _calculate_plan_cost(billable_seconds: int, price_per_extra_minute_minor: in
     return billable_seconds * price_per_extra_minute_minor // 60
 
 
-async def get_period_usage_seconds(subscription: Subscription, exclude_call_id: UUID | None = None) -> int:
-    # Paid subs: [period_start, period_end). Trials have NULL period_end.
-    filters = [
-        Call.workspace_id == subscription.workspace_id,
-        Call.status == CallStatusEnum.COMPLETED,
-        Call.created_at >= subscription.current_period_start,
-    ]
-    if subscription.current_period_end is not None:
-        filters.append(Call.created_at < subscription.current_period_end)
-    if exclude_call_id is not None:
-        filters.append(Call.id != exclude_call_id)
-    async with db_context() as db:
-        result = await db.execute(select(func.coalesce(func.sum(Call.duration), 0)).where(*filters))
-        return int(result.scalar_one())
+async def get_period_usage_seconds(subscription: Subscription) -> int:
+    return subscription.period_bundle_seconds_used
 
 
 async def get_period_billed_minor(subscription: Subscription) -> int:
@@ -51,9 +37,6 @@ async def get_period_billed_minor(subscription: Subscription) -> int:
 
 
 RENEWAL_GRACE = timedelta(days=1)
-RENEWAL_DUE_LEAD = timedelta(hours=24)
-LOW_BALANCE_THRESHOLD_MINOR = 50_000  # 500 ₽
-LOW_BALANCE_ALERT_COOLDOWN = timedelta(hours=24)
 
 
 @dataclass(frozen=True)
@@ -69,8 +52,8 @@ def _spend_cap_exceeded(subscription: Subscription, billed_minor: int) -> bool:
     return subscription.spend_cap is not None and billed_minor >= subscription.spend_cap
 
 
-async def resolve_entitlement(subscription: Subscription | None, exclude_call_id: UUID | None = None) -> Entitlement:
-    entitlement = await _resolve_entitlement_uncapped(subscription, exclude_call_id)
+async def resolve_entitlement(subscription: Subscription | None) -> Entitlement:
+    entitlement = await _resolve_entitlement_uncapped(subscription)
     if (
         entitlement.admits
         and subscription is not None
@@ -86,10 +69,7 @@ async def resolve_entitlement(subscription: Subscription | None, exclude_call_id
     return entitlement
 
 
-async def _resolve_entitlement_uncapped(
-    subscription: Subscription | None,
-    exclude_call_id: UUID | None = None,
-) -> Entitlement:
+async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> Entitlement:
     if subscription is None:
         return Entitlement(
             False,
@@ -119,7 +99,7 @@ async def _resolve_entitlement_uncapped(
                 balance,
                 blocked_i18n_key="billing_blocked_trial_unavailable",
             )
-        remaining = max(0, plan.included_minutes * 60 - await get_period_usage_seconds(subscription, exclude_call_id))
+        remaining = max(0, plan.included_minutes * 60 - await get_period_usage_seconds(subscription))
         if remaining <= 0:
             return Entitlement(
                 False,
@@ -131,7 +111,7 @@ async def _resolve_entitlement_uncapped(
         return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
 
     if subscription.status == SubscriptionStatusEnum.ACTIVE and is_paid_through(subscription):
-        remaining = max(0, plan.included_minutes * 60 - await get_period_usage_seconds(subscription, exclude_call_id))
+        remaining = max(0, plan.included_minutes * 60 - await get_period_usage_seconds(subscription))
         if remaining > 0 or balance > 0:
             return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
         return Entitlement(
@@ -174,49 +154,135 @@ def is_renewal_due(subscription: Subscription, now: datetime) -> bool:
     return subscription.current_period_end <= now + RENEWAL_DUE_LEAD
 
 
-async def calculate_call_billing(workspace_id: UUID, duration_seconds: int, call_id: UUID | None = None) -> int:
-    # Cost of a single call in kopecks, scoped to the current period's bundle.
+@dataclass(frozen=True)
+class CallUsage:
+    workspace_id: UUID
+    call_id: UUID
+    seconds: int
+
+
+BILLABLE_STATUSES = [
+    SubscriptionStatusEnum.ACTIVE,
+    SubscriptionStatusEnum.TRIALING,
+    SubscriptionStatusEnum.PAST_DUE,
+]
+
+
+@dataclass(frozen=True)
+class Settlement:
+    bundle_seconds: int
+    billable_seconds: int
+    billed_minor: int
+
+
+async def _split_usage(subscription: Subscription, seconds: int) -> Settlement:
+    entitlement = await _resolve_entitlement_uncapped(subscription)
+    bundle_seconds = min(seconds, entitlement.included_seconds_remaining)
+    billable_seconds = seconds - bundle_seconds
+    return Settlement(
+        bundle_seconds=bundle_seconds,
+        billable_seconds=billable_seconds,
+        billed_minor=_calculate_plan_cost(billable_seconds, subscription.plan.price_per_extra_minute),
+    )
+
+
+async def price_running_total(workspace_id: UUID, seconds: int) -> int:
+    return await calculate_call_billing(workspace_id, seconds)
+
+
+async def settle_call_usage(usage: CallUsage) -> int:
+    if usage.seconds <= 0:
+        return 0
+
+    notify_low_balance = False
+    async with db_context() as db:
+        settled = await db.execute(
+            select(CostEvent.detail)
+            .where(
+                CostEvent.call_id == usage.call_id,
+                CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
+            )
+            .limit(1)
+        )
+        already = settled.scalar_one_or_none()
+        if already is not None:
+            return int(already.get("billed_minor", 0))
+
+        result = await db.execute(
+            select(Subscription)
+            .options(joinedload(Subscription.plan))
+            .where(
+                Subscription.workspace_id == usage.workspace_id,
+                Subscription.status.in_(BILLABLE_STATUSES),
+            )
+            .with_for_update(of=Subscription)
+        )
+        subscription = result.unique().scalar_one_or_none()
+        if subscription is None or subscription.plan is None:
+            logger.warning(f"settle_call_usage: workspace {usage.workspace_id} has no billable plan, charging 0")
+            return 0
+
+        settlement = await _split_usage(subscription, usage.seconds)
+        subscription.period_bundle_seconds_used += settlement.bundle_seconds
+        actual_debit = min(subscription.credit_balance, settlement.billed_minor)
+        subscription.credit_balance -= actual_debit
+        subscription.period_debit_minor += actual_debit
+        notify_low_balance = mark_low_balance_alert(subscription)
+        db.add(
+            CostEvent(
+                workspace_id=usage.workspace_id,
+                category=CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
+                amount_minor=actual_debit,
+                currency=CurrencyEnum.RUB,
+                source=None,
+                detail={
+                    "bundle_seconds": settlement.bundle_seconds,
+                    "billable_seconds": settlement.billable_seconds,
+                    "billed_minor": settlement.billed_minor,
+                },
+                call_id=usage.call_id,
+            )
+        )
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            return settlement.billed_minor
+
+    if notify_low_balance:
+        from src.taskiq.tasks.billing import notify_low_balance_task
+
+        await notify_low_balance_task.kiq(str(usage.workspace_id))
+    return settlement.billed_minor
+
+
+async def calculate_call_billing(workspace_id: UUID, duration_seconds: int) -> int:
     if duration_seconds <= 0:
         return 0
 
-    try:
-        async with db_context() as db:
-            result = await db.execute(
-                select(Subscription)
-                .options(joinedload(Subscription.plan))
-                .where(
-                    Subscription.workspace_id == workspace_id,
-                    Subscription.status.in_(
-                        [
-                            SubscriptionStatusEnum.ACTIVE,
-                            SubscriptionStatusEnum.TRIALING,
-                            SubscriptionStatusEnum.PAST_DUE,
-                        ]
-                    ),
-                )
+    async with db_context() as db:
+        result = await db.execute(
+            select(Subscription)
+            .options(joinedload(Subscription.plan))
+            .where(
+                Subscription.workspace_id == workspace_id,
+                Subscription.status.in_(BILLABLE_STATUSES),
             )
-            subscription = result.unique().scalar_one_or_none()
+        )
+        subscription = result.unique().scalar_one_or_none()
 
-        if subscription and subscription.plan:
-            entitlement = await _resolve_entitlement_uncapped(subscription, exclude_call_id=call_id)
-            billable_seconds = max(0, duration_seconds - entitlement.included_seconds_remaining)
-            return _calculate_plan_cost(billable_seconds, subscription.plan.price_per_extra_minute)
-
+    if subscription is None or subscription.plan is None:
         logger.warning(
             f"calculate_call_billing: workspace {workspace_id} has no active-like sub, charging 0 — needs review"
         )
         return 0
 
-    except Exception:
-        # Fail customer-favorable: a transient error must never bill an in-bundle call at the full rate.
-        logger.exception(f"Billing calculation failed for workspace {workspace_id}; charging 0 — needs review")
-        return 0
+    return (await _split_usage(subscription, duration_seconds)).billed_minor
 
 
 async def debit_balance(
     workspace_id: UUID,
     amount_minor: int,
-    strict: bool = False,
     cost_category: CostCategoryEnum | None = None,
     detail: dict[str, Any] | None = None,
     call_id: UUID | None = None,
@@ -224,7 +290,6 @@ async def debit_balance(
     if amount_minor <= 0:
         return
     debited = False
-    available = 0
     async with db_context() as db:
         if call_id is not None and cost_category is not None:
             already_charged = await db.execute(
@@ -240,56 +305,35 @@ async def debit_balance(
         subscription = result.scalar_one_or_none()
         notify_low_balance = False
         if subscription is not None:
-            available = subscription.credit_balance
-            if not strict or available >= amount_minor:
-                actual_debit = min(available, amount_minor) if not strict else amount_minor
-                subscription.credit_balance = available - actual_debit
-                subscription.period_debit_minor += actual_debit
-                notify_low_balance = mark_low_balance_alert(subscription)
-                if cost_category is not None:
-                    db.add(
-                        CostEvent(
-                            workspace_id=workspace_id,
-                            category=cost_category.value,
-                            amount_minor=actual_debit,
-                            currency=CurrencyEnum.RUB,
-                            source=None,
-                            detail=detail or {},
-                            call_id=call_id,
-                        )
+            actual_debit = min(subscription.credit_balance, amount_minor)
+            subscription.credit_balance -= actual_debit
+            subscription.period_debit_minor += actual_debit
+            notify_low_balance = mark_low_balance_alert(subscription)
+            if cost_category is not None:
+                db.add(
+                    CostEvent(
+                        workspace_id=workspace_id,
+                        category=cost_category.value,
+                        amount_minor=actual_debit,
+                        currency=CurrencyEnum.RUB,
+                        source=None,
+                        detail=detail or {},
+                        call_id=call_id,
                     )
-                try:
-                    await db.commit()
-                    debited = True
-                except IntegrityError:
-                    await db.rollback()
-                    return
+                )
+            try:
+                await db.commit()
+                debited = True
+            except IntegrityError:
+                await db.rollback()
+                return
     if debited and notify_low_balance:
-        from src.taskiq.tasks.billing import notify_low_balance_task  # avoid import cycle
+        from src.taskiq.tasks.billing import notify_low_balance_task
 
         await notify_low_balance_task.kiq(str(workspace_id))
-    if strict and not debited:
-        raise InsufficientBalanceError(required_minor=amount_minor, available_minor=available)
-
-
-def mark_low_balance_alert(subscription: Subscription) -> bool:
-    if not _should_alert_low_balance(subscription):
-        return False
-    subscription.low_balance_notified_at = utcnow()
-    return True
-
-
-def _should_alert_low_balance(subscription: Subscription) -> bool:
-    if subscription.credit_balance >= LOW_BALANCE_THRESHOLD_MINOR:
-        return False
-    last = subscription.low_balance_notified_at
-    return last is None or utcnow() - last >= LOW_BALANCE_ALERT_COOLDOWN
 
 
 async def on_payment_credited(workspace_id: UUID, amount_minor: int | None = None) -> None:
-    from src.taskiq.tasks.billing import revive_workspace_suspended_phones_task  # avoid import cycle
-
-    await revive_workspace_suspended_phones_task.kiq(str(workspace_id))
     await _emit_paid_conversion(workspace_id, amount_minor)
 
 

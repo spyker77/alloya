@@ -513,7 +513,14 @@
 					<MessageList messages={displayMessages} class="max-h-[500px]">
 						<div class="space-y-2 px-2">
 							{#each messageRows as row (row.key)}
-								{#if row.kind === 'whisper'}
+								{#if row.kind === 'event'}
+									<div
+										class="border-muted/50 text-muted-foreground/80 flex items-start justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
+									>
+										<span class="shrink-0 font-semibold tracking-wide uppercase">{m.calls_event_label()}</span>
+										<span class="truncate">{row.eventText}</span>
+									</div>
+								{:else if row.kind === 'whisper'}
 									<div
 										class="border-muted/50 text-muted-foreground flex items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
 									>

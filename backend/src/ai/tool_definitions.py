@@ -7,6 +7,8 @@ class ToolDefinition:
     name: str
     description: str
     parameters: dict[str, Any]
+    writes_external: bool
+    destructive: bool = False
 
     def to_realtime_format(self) -> dict[str, Any]:
         return {
@@ -19,6 +21,7 @@ class ToolDefinition:
 
 END_CALL = ToolDefinition(
     name="end_call",
+    writes_external=False,  # control-plane owned; nothing in a customer system
     description=(
         "Завершить звонок, положив трубку. Вызывайте этот инструмент МОЛЧА, ничего не произнося в этот "
         "момент — система сама произнесёт тёплое прощание перед завершением. Никогда не оставляйте линию "
@@ -30,6 +33,7 @@ END_CALL = ToolDefinition(
 
 TRANSFER_TO_HUMAN = ToolDefinition(
     name="transfer_to_human",
+    writes_external=False,  # control-plane owned; nothing in a customer system
     description=(
         "Перевести звонок на живого оператора, соединив с настроенным номером переадресации. "
         "Вызывайте этот инструмент МОЛЧА, ничего не произнося в этот момент — система сама сообщит "
@@ -42,6 +46,7 @@ TRANSFER_TO_HUMAN = ToolDefinition(
 
 SCHEDULE_CALLBACK = ToolDefinition(
     name="schedule_callback",
+    writes_external=False,  # control-plane owned; nothing in a customer system
     description=(
         "Запланировать обратный звонок собеседнику на определённую дату и время. "
         "Используйте, когда: собеседник просит перезвонить позже, хочет согласовать повторный звонок, "

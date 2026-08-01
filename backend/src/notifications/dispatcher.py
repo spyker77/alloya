@@ -24,7 +24,6 @@ class ResolvedChannel:
 async def resolve_active_channels(
     db: AsyncSession,
     user_ids: Iterable[UUID],
-    only_kinds: Iterable[NotificationChannelKindEnum] | None = None,
 ) -> list[ResolvedChannel]:
     ids = list(user_ids)
     if not ids:
@@ -33,8 +32,6 @@ async def resolve_active_channels(
         UserNotificationChannel.user_id.in_(ids),
         UserNotificationChannel.status == NotificationChannelStatusEnum.ACTIVE,
     )
-    if only_kinds is not None:
-        stmt = stmt.where(UserNotificationChannel.kind.in_(list(only_kinds)))
     rows = (await db.execute(stmt)).scalars().all()
     return [ResolvedChannel(user_id=r.user_id, kind=r.kind, destination=r.destination) for r in rows]
 
@@ -60,13 +57,3 @@ async def deliver_to_channels(
             ok = False
         results.setdefault(ch.user_id, {})[ch.kind] = ok
     return results
-
-
-async def dispatch_to_user(
-    db: AsyncSession,
-    user_id: UUID,
-    payload: NotificationPayload,
-    only_kinds: Iterable[NotificationChannelKindEnum] | None = None,
-) -> dict[NotificationChannelKindEnum, bool]:
-    channels = await resolve_active_channels(db, [user_id], only_kinds)
-    return (await deliver_to_channels(channels, payload)).get(user_id, {})

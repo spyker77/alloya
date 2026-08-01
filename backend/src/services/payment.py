@@ -22,11 +22,12 @@ from src.enums.billing import (
 )
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import get_db
-from src.infrastructure.payments.base import WIRE_PROVIDERS, WebhookEvent, WebhookEventType
+from src.infrastructure.payments.base import WIRE_PROVIDERS, WebhookEvent, WebhookEventType, payment_webhook_url
 from src.infrastructure.payments.factory import create_payment_provider
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
 from src.models.cost_event import CostEvent
+from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.schemas.billing import (
     ChangePlanResponse,
@@ -38,7 +39,7 @@ from src.schemas.billing import (
 from src.schemas.workspace import LegalEntityProfileResponse
 from src.services.billing import is_paid_through, on_payment_credited
 from src.services.invoice import InvoiceService
-from src.taskiq.tasks.billing import release_workspace_phones_task
+from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.utils.billing_dates import generate_order_ref, next_billing_date, prorate_amount
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -128,7 +129,7 @@ class PaymentService:
         newly_refunded = new_total - payment.refunded_amount  # 0 once the cap is hit → replay-safe
         payment.refunded_amount = new_total
         payment.refunded_at = utcnow()
-        revoke_plan_access = False
+        released: list[PhoneNumber] = []
         if newly_refunded > 0 and payment.plan_id is None:
             subscription = (
                 await self.db.execute(
@@ -156,15 +157,18 @@ class PaymentService:
             ).scalar_one_or_none()
             if subscription is not None and subscription.status == SubscriptionStatusEnum.ACTIVE:
                 subscription.status = SubscriptionStatusEnum.CANCELLED
-                revoke_plan_access = True
+                released = await PhoneNumberService(self.db).release_workspace_rented_phones(payment.workspace_id)
+                logger.info(
+                    f"Full refund of plan payment {payment.id} cancels the subscription "
+                    f"and releases {len(released)} phone(s)"
+                )
         elif newly_refunded > 0 and payment.plan_id is not None:
             logger.warning(
                 f"Partial refund on plan payment {payment.id} "
                 f"({new_total}/{payment.amount}) — subscription access left unchanged, needs review"
             )
         await self.db.commit()
-        if revoke_plan_access:
-            await release_workspace_phones_task.kiq(str(payment.workspace_id))
+        await publish_phone_statuses(payment.workspace_id, released)
         return payment
 
     async def list_active_plans(self) -> list[BillingPlan]:
@@ -256,8 +260,7 @@ class PaymentService:
         await self.db.commit()
 
         provider = create_payment_provider(payment_provider)
-        domain = CONFIG.DOMAIN
-        notification_url = f"https://{domain}/api/webhook/payment/{payment_provider.value}"
+        notification_url = payment_webhook_url(payment_provider)
         result = await provider.create_checkout(
             amount=price,
             currency=plan.currency.value,
@@ -618,8 +621,7 @@ class PaymentService:
         await self.db.flush()
 
         provider = create_payment_provider(payment_provider)
-        domain = CONFIG.DOMAIN
-        notification_url = f"https://{domain}/api/webhook/payment/{payment_provider.value}"
+        notification_url = payment_webhook_url(payment_provider)
 
         result = await provider.create_checkout(
             amount=amount,
@@ -726,7 +728,8 @@ class PaymentService:
             existing.billing_interval = billing_interval
             existing.current_period_start = now
             existing.current_period_end = next_billing_date(anchor_day, now, billing_interval)
-            existing.period_debit_minor = 0  # new period — reset the spend-cap counter (card/credit paths do too)
+            existing.period_debit_minor = 0
+            existing.period_bundle_seconds_used = 0
             existing.cancel_at_period_end = False
             existing.cancelled_at = None
             existing.retry_count = 0
@@ -858,8 +861,8 @@ class PaymentService:
             subscription.billing_anchor_day = now.day
             subscription.current_period_start = now
             subscription.current_period_end = next_billing_date(subscription.billing_anchor_day, now, billing_interval)
-            # New period anchor → spend-cap counter starts fresh.
             subscription.period_debit_minor = 0
+            subscription.period_bundle_seconds_used = 0
         subscription.plan_id = new_plan_id
         subscription.billing_interval = billing_interval
         subscription.cancel_at_period_end = False
@@ -879,7 +882,9 @@ class PaymentService:
             balance_applied=balance_applied,
         )
 
+        revived = await PhoneNumberService(self.db).revive_suspended_phones(workspace_id) if net_credit > 0 else []
         await self.db.commit()
+        await publish_phone_statuses(workspace_id, revived)
 
         return ChangePlanResponse(
             subscription=SubscriptionResponse.model_validate(subscription),
@@ -1115,7 +1120,9 @@ class PaymentService:
             if profile is not None:
                 profile.status = LegalEntityProfileStatusEnum.PAID
 
+        revived = await PhoneNumberService(self.db).revive_suspended_phones(payment.workspace_id) if credited else []
         await self.db.commit()
+        await publish_phone_statuses(payment.workspace_id, revived)
         if credited:
             await on_payment_credited(payment.workspace_id, credited_amount)
         logger.info(f"Payment {payment.id} succeeded for workspace {payment.workspace_id}")

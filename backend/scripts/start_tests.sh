@@ -16,4 +16,9 @@ echo "Checking for model<->migration drift..."
 alembic check
 
 echo "Running tests..."
-pytest
+set +e
+pytest ${PYTEST_ARGS:-}
+pytest_status=$?
+set -e
+echo "PYTEST_EXIT=${pytest_status}"
+exit ${pytest_status}

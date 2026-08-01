@@ -1,14 +1,22 @@
 import { getErrorMessage } from '$lib/utils';
 import * as m from '$lib/i18n/messages-shared';
 
+export const RESOURCE_TIMEOUT_MS = 60_000;
+
+export class ResourceTimeoutError extends Error {
+	constructor() {
+		super(m.errors_servernotresponding());
+		this.name = 'ResourceTimeoutError';
+	}
+}
+
 export interface ResourceOptions {
 	immediate?: boolean;
 	onError?: (err: unknown) => string;
+	timeoutMs?: number | null;
 }
 
 export interface RunOptions {
-	// Skip isLoading + error toggle. For background polling/reconnect refresh
-	// where a spinner flicker would hurt UX.
 	silent?: boolean;
 }
 
@@ -22,8 +30,12 @@ export interface Resource<T> {
 	setError(message: string): void;
 }
 
-export function createResource<T>(fetcher: () => Promise<T>, options: ResourceOptions = {}): Resource<T> {
+export function createResource<T>(
+	fetcher: (signal: AbortSignal) => Promise<T>,
+	options: ResourceOptions = {}
+): Resource<T> {
 	const onError = options.onError ?? ((err: unknown) => getErrorMessage(err, m.errors_generic()));
+	const timeoutMs = options.timeoutMs === undefined ? RESOURCE_TIMEOUT_MS : options.timeoutMs;
 
 	let data = $state<T | null>(null);
 	let error = $state('');
@@ -40,14 +52,27 @@ export function createResource<T>(fetcher: () => Promise<T>, options: ResourceOp
 			error = '';
 			isLoading = true;
 		}
+		const controller = new AbortController();
+		let deadline: ReturnType<typeof setTimeout> | null = null;
 		try {
-			const result = await fetcher();
+			const result = await (timeoutMs === null
+				? fetcher(controller.signal)
+				: Promise.race([
+						fetcher(controller.signal),
+						new Promise<never>((_, reject) => {
+							deadline = setTimeout(() => {
+								controller.abort();
+								reject(new ResourceTimeoutError());
+							}, timeoutMs);
+						})
+					]));
 			if (rt === runToken) data = result;
 			return result;
 		} catch (err) {
 			if (!silent && lt === loadToken) error = onError(err);
 			return undefined;
 		} finally {
+			if (deadline !== null) clearTimeout(deadline);
 			if (!silent && lt === loadToken) isLoading = false;
 		}
 	}

@@ -1,8 +1,14 @@
-import pytest
+from datetime import UTC, datetime, timedelta
 
-from src.enums.telephony import SentimentEnum, SpeakerEnum
+import pytest
+from sqlalchemy import text
+
+from src.enums.common import CurrencyEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum, SpeakerEnum
+from src.models.call import Call
 from src.models.message import Message
-from src.services.call import CallService
+from src.services import call as call_service
+from src.services.call import CallSearchTimeout, CallService
 
 
 async def _add_message(db, call_id, content, offset=None, seq=0):
@@ -162,3 +168,194 @@ async def test_prefix_applies_only_to_last_word(db_session, test_user, create_ca
     assert both == 1
     _, missing = await _search(db_session, test_user.workspace_id, "возврат отсутству")  # 2nd word absent
     assert missing == 0  # complete earlier words must still all be present (AND, not OR)
+
+
+CORPUS_START = datetime(2026, 1, 1, tzinfo=UTC)
+CORPUS_NOISE = 60
+CORPUS_GROUPS = {
+    "summary_and_transcript": 8,
+    "summary_only": 12,
+    "transcript_dense": 12,
+    "transcript_thin": 12,
+    "assistant_only": 8,
+}
+CORPUS_MATCHING = sum(CORPUS_GROUPS.values())
+CORPUS_OTHER_WORKSPACE = 15
+
+
+def _corpus_call(workspace_id, index, summary, assistant_name):
+    return Call(
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+79001112233",
+        outgoing_number="+79004445566",
+        status=CallStatusEnum.COMPLETED,
+        workspace_id=workspace_id,
+        currency=CurrencyEnum.RUB,
+        duration=60,
+        assistant_config={"name": assistant_name},
+        summary=summary,
+        created_at=CORPUS_START + timedelta(minutes=index),
+    )
+
+
+@pytest.fixture
+async def corpus(db_session, test_user, create_test_user):
+    """~110 calls / ~270 messages laid out as a rank ladder, highest first: summary+transcript (0.1216 + 0.0608)
+    > summary only (0.0608 x 2) > one dense message (0.0827) > five thin messages (max 0.0608, sum 0.3040)
+    > assistant name (0.0)."""
+    other = await create_test_user()
+    ws = test_user.workspace_id
+    groups: dict[str, list] = {name: [] for name in CORPUS_GROUPS}
+    transcripts: list[tuple[Call, list[tuple[str, int]]]] = []
+    index = 0
+
+    for _ in range(CORPUS_NOISE):
+        call = _corpus_call(ws, index, "Клиент уточнял график работы магазина", "Ассистент продаж")
+        transcripts.append((call, [("Подскажите, когда вы работаете в выходные", 1000)] * 3))
+        index += 1
+
+    for name, count in CORPUS_GROUPS.items():
+        for _ in range(count):
+            if name == "summary_and_transcript":
+                call = _corpus_call(ws, index, "Клиент запросил возврат предоплаты", "Ассистент продаж")
+                msgs = [("Оформите возврат, пожалуйста", 42000)]
+            elif name == "summary_only":
+                call = _corpus_call(ws, index, "Клиент запросил возврат предоплаты", "Ассистент продаж")
+                msgs = [("Спасибо, всё понятно, до свидания", 1000)]
+            elif name == "transcript_dense":
+                call = _corpus_call(ws, index, "Клиент уточнял график работы магазина", "Ассистент продаж")
+                msgs = [("возврат по заявке", 5000), ("возврат возврат возврат оформите заявку", 77000)]
+            elif name == "transcript_thin":
+                call = _corpus_call(ws, index, "Клиент уточнял график работы магазина", "Ассистент продаж")
+                msgs = [(f"нужен возврат по пункту {n}", 1000 * (n + 1)) for n in range(5)]
+            else:
+                call = _corpus_call(ws, index, "Клиент уточнял график работы магазина", "Отдел возвратов")
+                msgs = [("Спасибо, всё понятно, до свидания", 1000)]
+            groups[name].append(call)
+            transcripts.append((call, msgs))
+            index += 1
+
+    for _ in range(CORPUS_OTHER_WORKSPACE):
+        call = _corpus_call(other.workspace_id, index, "Чужой возврат предоплаты", "Отдел возвратов")
+        transcripts.append((call, [("возврат возврат возврат чужого клиента", 5000)]))
+        index += 1
+
+    db_session.add_all([call for call, _ in transcripts])
+    await db_session.flush()
+    for call, msgs in transcripts:
+        for sequence, (content, offset) in enumerate(msgs):
+            db_session.add(
+                Message(
+                    call_id=call.id,
+                    content=content,
+                    speaker=SpeakerEnum.CALLER,
+                    sequence=sequence,
+                    audio_offset_ms=offset,
+                )
+            )
+    await db_session.commit()
+    return {name: [call.id for call in calls] for name, calls in groups.items()}
+
+
+async def _all_pages(db, ws, term, page_size):
+    ids: list = []
+    page = 1
+    while True:
+        calls, total = await _search(db, ws, term, page=page, page_size=page_size)
+        if not calls:
+            return ids, total
+        ids.extend(call.id for call in calls)
+        page += 1
+
+
+async def _ordered_bands(db, ws):
+    calls, total = await _search(db, ws, "возврат", page=1, page_size=CORPUS_MATCHING)
+    ids = [c.id for c in calls]
+    bands, cursor = {}, 0
+    for name, size in CORPUS_GROUPS.items():
+        bands[name] = ids[cursor : cursor + size]
+        cursor += size
+    return calls, total, bands
+
+
+async def test_corpus_ranks_in_ladder_order(db_session, test_user, corpus):
+    _, total, bands = await _ordered_bands(db_session, test_user.workspace_id)
+    assert total == CORPUS_MATCHING
+    for name, band in bands.items():
+        assert sorted(band, key=str) == sorted(corpus[name], key=str), name
+
+
+async def test_within_a_rank_tie_the_newest_call_leads(db_session, test_user, corpus):
+    _, _, bands = await _ordered_bands(db_session, test_user.workspace_id)
+    assert bands["summary_only"] == list(reversed(corpus["summary_only"]))
+
+
+async def test_transcript_rank_is_max_not_sum(db_session, test_user, corpus):
+    _, _, bands = await _ordered_bands(db_session, test_user.workspace_id)
+    assert bands["transcript_dense"] == list(reversed(corpus["transcript_dense"]))
+    assert bands["transcript_thin"] == list(reversed(corpus["transcript_thin"]))
+
+
+async def test_best_message_is_the_densest_one(db_session, test_user, corpus):
+    calls, _, bands = await _ordered_bands(db_session, test_user.workspace_id)
+    dense = {c.id: c for c in calls if c.id in set(bands["transcript_dense"])}
+    assert {c.match.audio_offset_ms for c in dense.values()} == {77000}
+    assert {c.match.field for c in dense.values()} == {"transcript"}
+    thin = {c.id: c for c in calls if c.id in set(bands["transcript_thin"])}
+    assert {c.match.audio_offset_ms for c in thin.values()} == {1000}
+
+
+async def test_total_counts_calls_not_matching_messages(db_session, test_user, corpus):
+    _, total = await _search(db_session, test_user.workspace_id, "возврат", page=1, page_size=10)
+    assert total == CORPUS_MATCHING  # transcript_thin has 5 matching messages each — none may be double-counted
+
+
+async def test_pages_partition_the_result_set(db_session, test_user, corpus):
+    ids, _ = await _all_pages(db_session, test_user.workspace_id, "возврат", 7)
+    assert len(set(ids)) == CORPUS_MATCHING
+    whole, _ = await _search(db_session, test_user.workspace_id, "возврат", page=1, page_size=CORPUS_MATCHING)
+    assert ids == [c.id for c in whole]
+
+
+async def test_page_past_the_end_still_reports_the_total(db_session, test_user, corpus):
+    calls, total = await _search(db_session, test_user.workspace_id, "возврат", page=40, page_size=10)
+    assert calls == []
+    assert total == CORPUS_MATCHING
+
+
+async def test_other_workspace_never_leaks_at_volume(db_session, test_user, corpus):
+    ids, total = await _all_pages(db_session, test_user.workspace_id, "возврат", 7)
+    assert total == CORPUS_MATCHING
+    mine = {call_id for name in CORPUS_GROUPS for call_id in corpus[name]}
+    assert set(ids) == mine
+
+
+PLAN_COUNTS = text(
+    "SELECT coalesce(sum(generic_plans), 0) AS generic, coalesce(sum(custom_plans), 0) AS custom "
+    "FROM pg_prepared_statements WHERE statement LIKE '%ts_headline%' AND cardinality(parameter_types) > 0"
+)
+PLAN_CACHE_FLIP_AFTER = 6
+
+
+async def test_repeated_search_never_flips_to_a_generic_plan(db_session, test_user, corpus):
+    for _ in range(PLAN_CACHE_FLIP_AFTER + 2):
+        await _search(db_session, test_user.workspace_id, "возврат")
+
+    plans = (await db_session.execute(PLAN_COUNTS)).one()
+    assert plans.custom == PLAN_CACHE_FLIP_AFTER + 2
+    assert plans.generic == 0
+
+
+async def test_search_past_its_deadline_raises_clean_and_leaves_the_session_usable(
+    db_session,
+    test_user,
+    corpus,
+    monkeypatch,
+):
+    monkeypatch.setattr(call_service, "CALL_SEARCH_TIMEOUT_SECONDS", 0.001)
+    with pytest.raises(CallSearchTimeout):
+        await _search(db_session, test_user.workspace_id, "возврат")
+
+    monkeypatch.setattr(call_service, "CALL_SEARCH_TIMEOUT_SECONDS", 30)
+    _, total = await _search(db_session, test_user.workspace_id, "возврат")
+    assert total == CORPUS_MATCHING

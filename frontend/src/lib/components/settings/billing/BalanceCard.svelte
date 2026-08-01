@@ -12,6 +12,7 @@
 	import { Switch } from '$lib/components/ui/switch';
 	import { CreditCard } from 'lucide-svelte';
 	import { formatCostMinor, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
 	import { REGION } from '$lib/region';
 
@@ -60,7 +61,6 @@
 	let spendCapEnabled = $state(false);
 
 	let spendCapDraftRubles = $state<string>('');
-	let spendCapSaving = $state(false);
 
 	let persistedSpendCapEnabled = $derived(subscription?.spend_cap !== null && subscription?.spend_cap !== undefined);
 	let persistedSpendCapRubles = $derived(minorToRublesString(subscription?.spend_cap));
@@ -88,26 +88,32 @@
 		return Number.isFinite(value) && Number.isInteger(value) && value > 0;
 	}
 
-	async function saveSpendCap() {
-		const rubles = Number(spendCapDraftRubles);
-		if (spendCapEnabled && !isPositiveInteger(rubles)) {
-			toast.error(m.billing_spend_cap_invalid());
-			return;
-		}
-		spendCapSaving = true;
-		try {
+	const spendCapSave = createResource(
+		async () => {
 			await setSpendCap({
-				body: { spend_cap: spendCapEnabled ? rubles * 100 : null },
+				body: { spend_cap: spendCapEnabled ? Number(spendCapDraftRubles) * 100 : null },
 				throwOnError: true
 			});
 			await onReload();
 			await loadRunway();
 			toast.success(m.common_saved());
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_generic()));
-		} finally {
-			spendCapSaving = false;
+		},
+		{
+			onError: (err) => {
+				const message = getErrorMessage(err, m.errors_generic());
+				toast.error(message);
+				return message;
+			}
 		}
+	);
+
+	function saveSpendCap() {
+		const rubles = Number(spendCapDraftRubles);
+		if (spendCapEnabled && !isPositiveInteger(rubles)) {
+			toast.error(m.billing_spend_cap_invalid());
+			return;
+		}
+		void spendCapSave.run();
 	}
 </script>
 
@@ -161,7 +167,11 @@
 						<p class="font-medium">{m.billing_spend_cap_title()}</p>
 						<p class="text-muted-foreground text-sm">{m.billing_spend_cap_description()}</p>
 					</div>
-					<Switch bind:checked={spendCapEnabled} disabled={spendCapSaving} aria-label={m.billing_spend_cap_title()} />
+					<Switch
+						bind:checked={spendCapEnabled}
+						disabled={spendCapSave.isLoading}
+						aria-label={m.billing_spend_cap_title()}
+					/>
 				</div>
 				<div>
 					<Label for="spend-cap-input">{m.billing_spend_cap_amount()} ({currencySymbol})</Label>
@@ -175,7 +185,7 @@
 					/>
 				</div>
 				{#if spendCapDirty}
-					<Button disabled={spendCapSaving} onclick={saveSpendCap}>
+					<Button disabled={spendCapSave.isLoading} onclick={saveSpendCap}>
 						{m.billing_spend_cap_save()}
 					</Button>
 				{/if}

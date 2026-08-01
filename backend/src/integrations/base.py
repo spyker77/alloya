@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -48,8 +50,32 @@ class IntegrationContext:
     credentials: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class IntegrationOutcome:
+    text: str
+    wrote: bool = False
+    external_ref: str | None = None
+    action_blocked: bool = False
+
+    @classmethod
+    def read(cls, text: str) -> IntegrationOutcome:
+        return cls(text=text)
+
+    @classmethod
+    def written(cls, text: str, external_ref: str | None = None) -> IntegrationOutcome:
+        return cls(text=text, wrote=True, external_ref=external_ref)
+
+    @classmethod
+    def declined(cls, text: str) -> IntegrationOutcome:
+        return cls(text=text)
+
+    @classmethod
+    def blocked(cls, text: str) -> IntegrationOutcome:
+        return cls(text=text, action_blocked=True)
+
+
 Validator = Callable[[dict[str, Any]], Awaitable[ConnectResult]]
-Executor = Callable[[IntegrationContext, str, dict[str, Any]], Awaitable[str]]
+Executor = Callable[[IntegrationContext, str, dict[str, Any]], Awaitable[IntegrationOutcome]]
 MarketplaceInstaller = Callable[[dict[str, Any]], Awaitable[MarketplaceInstall]]
 MarketplaceUninstaller = Callable[[IntegrationContext], Awaitable[None]]
 
@@ -64,7 +90,6 @@ class ProviderSpec:
     tools: tuple[ToolDefinition, ...]
     validator: Validator
     executor: Executor
-    # Marketplace fields populated only when auth_method.type == MARKETPLACE_INSTALL.
     marketplace_listing_url: str | None = None
     marketplace_installer: MarketplaceInstaller | None = None
     marketplace_uninstaller: MarketplaceUninstaller | None = None
@@ -79,6 +104,10 @@ class IntegrationError(Exception):
 
 
 class IntegrationAuthError(IntegrationError):
+    pass
+
+
+class IntegrationBusinessError(IntegrationError):
     pass
 
 

@@ -7,6 +7,7 @@ from src.enums.integration import IntegrationProviderEnum, IntegrationStatusEnum
 from src.integrations import registry
 from src.integrations.base import (
     IntegrationAuthError,
+    IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationError,
     IntegrationNotFoundError,
@@ -14,10 +15,7 @@ from src.integrations.base import (
     IntegrationTransientError,
 )
 from src.integrations.crypto import get_default_crypto
-from src.integrations.dispatch import (
-    dispatch_integration_tool,
-    resolve_connection_for_tool,
-)
+from src.integrations.dispatch import dispatch_integration_tool, resolve_connection_for_tool
 from src.models.integration import IntegrationConnection
 from src.utils.time_utils import utcnow
 
@@ -81,7 +79,7 @@ async def test_dispatch_happy_path(
         "yclients_book_appointment",
         {"service_id": 42},
     )
-    assert result == "Бронь подтверждена."
+    assert result.text == "Бронь подтверждена."
 
 
 async def test_dispatch_with_no_active_connection_returns_apology(
@@ -98,7 +96,7 @@ async def test_dispatch_with_no_active_connection_returns_apology(
         {},
     )
     assert result is not None
-    assert "yclients" in result.lower()
+    assert "yclients" in result.text.lower()
 
 
 @pytest.mark.parametrize(
@@ -118,19 +116,13 @@ async def test_dispatch_with_no_active_connection_returns_apology(
         ),
         (
             IntegrationConfigError("missing required field"),
-            "missing required field",
+            "не удалось выполнить запрос во внешней системе",
             IntegrationStatusEnum.ACTIVE,
             False,
         ),
         (
             IntegrationNotFoundError("appointment 42"),
-            "appointment 42",
-            IntegrationStatusEnum.ACTIVE,
-            False,
-        ),
-        (
-            IntegrationTransientError("network glitch"),
-            "недоступен",
+            "не нашёл то, что вы запросили",
             IntegrationStatusEnum.ACTIVE,
             False,
         ),
@@ -171,11 +163,41 @@ async def test_dispatch_error_paths(
 
     assert result is not None
     if expected_substring:
-        assert expected_substring in result.lower()
+        assert expected_substring in result.text.lower()
     await db_session.refresh(connection)
     assert connection.status == expected_status
     if expects_last_error:
         assert connection.last_error is not None
+
+
+@pytest.mark.parametrize(
+    "exc,diagnostic",
+    [
+        (IntegrationConfigError("missing required field"), "missing required field"),
+        (IntegrationNotFoundError("appointment 42"), "appointment 42"),
+    ],
+)
+async def test_dispatch_keeps_english_diagnostics_out_of_model_text(
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+    exc,
+    diagnostic,
+):
+    spec = fake_integration_spec_factory(executor_result=exc)
+    registry.register(spec)
+    await _make_connection(db_session, test_user.workspace_id)
+
+    result = await dispatch_integration_tool(
+        test_user.workspace_id,
+        "yclients_book_appointment",
+        {},
+    )
+
+    assert result is not None
+    assert diagnostic not in result.text
 
 
 async def test_resolve_respects_enabled_connection_ids_allowlist(
@@ -251,7 +273,7 @@ async def test_dispatch_load_context_errors(
         )
 
     assert result is not None
-    assert expected_substring in result.lower()
+    assert expected_substring in result.text.lower()
 
 
 async def test_resolve_empty_allowlist_returns_none(
@@ -270,3 +292,54 @@ async def test_resolve_empty_allowlist_returns_none(
         [],
     )
     assert found is None
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        IntegrationBusinessError("Это время уже заняли — предложи другое свободное время."),
+        IntegrationConfigError("bad field"),
+        IntegrationRateLimitError("slow down"),
+        IntegrationNotFoundError("gone"),
+        RuntimeError("kaboom"),
+    ],
+)
+async def test_no_failure_path_ever_reports_a_write(
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+    failure,
+):
+    registry.register(fake_integration_spec_factory(executor_result=failure))
+    await _make_connection(db_session, test_user.workspace_id)
+
+    result = await dispatch_integration_tool(
+        test_user.workspace_id,
+        "yclients_book_appointment",
+        {"service_id": 42},
+    )
+
+    assert result is not None
+    assert result.text
+    assert result.wrote is False
+    assert result.external_ref is None
+
+
+async def test_a_transient_failure_propagates_instead_of_claiming_nothing_happened(
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    registry.register(fake_integration_spec_factory(executor_result=IntegrationTransientError("upstream down")))
+    connection = await _make_connection(db_session, test_user.workspace_id)
+
+    with pytest.raises(IntegrationTransientError):
+        await dispatch_integration_tool(test_user.workspace_id, "yclients_book_appointment", {"service_id": 42})
+
+    await db_session.refresh(connection)
+    assert connection.status == IntegrationStatusEnum.ACTIVE  # transient is not the connection's fault
+    assert connection.last_error is None

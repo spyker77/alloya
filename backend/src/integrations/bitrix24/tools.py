@@ -5,11 +5,12 @@ BITRIX24_TOOL_PREFIX = "bitrix24_"
 
 CREATE_LEAD = ToolDefinition(
     name="bitrix24_create_lead",
+    writes_external=True,
     description=(
-        "Create a CRM lead in Bitrix24 from the current call. "
-        "Use this when the caller is interested in a product or service and you need "
-        "the sales team to follow up. Always collect a name and phone before calling, "
-        "and pass any context (product they asked about, urgency) in 'comments'."
+        "Завести в Bitrix24 новый лид по текущему звонку. "
+        "Вызывайте, когда звонящий заинтересовался товаром или услугой и нужно, чтобы "
+        "отдел продаж связался с ним. Перед вызовом обязательно узнайте имя и телефон, "
+        "а весь контекст (о чём именно спрашивали, насколько срочно) передайте в 'comments'."
     ),
     parameters={
         "type": "object",
@@ -17,30 +18,30 @@ CREATE_LEAD = ToolDefinition(
             "title": {
                 "type": "string",
                 "description": (
-                    "Short lead title shown in the Bitrix24 board, e.g. 'Запрос на страховку — Иван Иванов'."
+                    "Короткий заголовок лида, который видно на доске Bitrix24, например «Запрос на страховку — Иван Иванов»."
                 ),
             },
             "name": {
                 "type": "string",
-                "description": "Caller's first name (or full name if surname is unknown).",
+                "description": "Имя звонящего (или имя и фамилия целиком, если фамилия неизвестна).",
             },
             "last_name": {
                 "type": "string",
-                "description": "Caller's last name. Omit if unknown.",
+                "description": "Фамилия звонящего. Не передавайте, если она неизвестна.",
             },
             "phone": {
                 "type": "string",
-                "description": "Caller's phone in E.164 (e.g. +79991234567).",
+                "description": "Телефон звонящего в формате E.164 (например, +79991234567).",
             },
             "email": {
                 "type": "string",
-                "description": "Optional email address provided by the caller.",
+                "description": "Необязательный адрес электронной почты, если звонящий его назвал.",
             },
             "comments": {
                 "type": "string",
                 "description": (
-                    "Free-form notes the operator should see — what the caller wants, "
-                    "preferred callback time, mentioned product names, etc."
+                    "Произвольные заметки для оператора: что нужно звонящему, "
+                    "удобное время для обратного звонка, упомянутые названия товаров и тому подобное."
                 ),
             },
         },
@@ -51,18 +52,19 @@ CREATE_LEAD = ToolDefinition(
 
 FIND_CONTACT = ToolDefinition(
     name="bitrix24_find_contact",
+    writes_external=False,
     description=(
-        "Look up an existing Bitrix24 contact by phone number. "
-        "Use this at the start of an inbound call to greet returning customers by "
-        "name and avoid creating duplicate leads. Returns the contact's name and id "
-        "or a 'not found' message."
+        "Найти в Bitrix24 существующий контакт по телефону. "
+        "Вызывайте в начале входящего звонка, чтобы обратиться к постоянному клиенту "
+        "по имени и не плодить дубли лидов. Возвращает имя и идентификатор контакта "
+        "либо сообщение о том, что ничего не нашлось."
     ),
     parameters={
         "type": "object",
         "properties": {
             "phone": {
                 "type": "string",
-                "description": "Caller's phone in E.164 (e.g. +79991234567).",
+                "description": "Телефон звонящего в формате E.164 (например, +79991234567).",
             },
         },
         "required": ["phone"],
@@ -72,29 +74,36 @@ FIND_CONTACT = ToolDefinition(
 
 LOG_CALL_NOTE = ToolDefinition(
     name="bitrix24_log_call_note",
+    writes_external=True,
     description=(
-        "Log a call summary as a Bitrix24 activity so the operator sees what was "
-        "discussed. Use this at the end of an informational call when no lead is "
-        "needed but the team should still have a record. The 'subject' is shown in "
-        "the activity feed; the 'description' carries the full notes."
+        "Зафиксировать итог разговора отдельным делом в Bitrix24, чтобы оператор видел, "
+        "о чём шла речь. Вызывайте в конце справочного звонка, когда лид не нужен, но "
+        "у команды всё равно должен остаться след. Поле 'subject' видно в ленте дел, "
+        "а полный текст заметки идёт в 'description'. Телефон обязателен: Bitrix24 "
+        "привязывает дело к контакту или лиду с этим номером. Если ни того ни другого "
+        "нет, инструмент ничего не изменит и прямо об этом сообщит — тогда сначала "
+        "вызовите bitrix24_create_lead, а уже потом сохраните заметку."
     ),
     parameters={
         "type": "object",
         "properties": {
             "subject": {
                 "type": "string",
-                "description": "Short headline, e.g. 'Звонок по поводу записи на сервис'.",
+                "description": "Короткий заголовок, например «Вопрос по гарантийному обслуживанию».",
             },
             "description": {
                 "type": "string",
-                "description": "Full notes about what the caller asked and what was answered.",
+                "description": "Полный текст заметки: о чём спросил звонящий и что ему ответили.",
             },
             "phone": {
                 "type": "string",
-                "description": "Caller's phone in E.164 — used to attach the activity to a contact.",
+                "description": (
+                    "Телефон звонящего в формате E.164 (например, +79991234567) — дело будет привязано "
+                    "к контакту или лиду, у которого уже есть этот номер."
+                ),
             },
         },
-        "required": ["subject", "description"],
+        "required": ["subject", "description", "phone"],
     },
 )
 

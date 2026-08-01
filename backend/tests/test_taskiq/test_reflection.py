@@ -53,7 +53,7 @@ async def test_reflect_creates_guidelines_on_learnable_call(db_session, test_use
     await db_session.commit()
 
     mock_result = ReflectionRunResult(
-        output=ReflectionResult(guidelines=[_make_guideline()]),
+        output=ReflectionResult(lapse="Не могу сказать, свяжитесь с нами позже.", guidelines=[_make_guideline()]),
         reflection_usage=None,
         dedup_usage=None,
     )
@@ -127,7 +127,10 @@ async def test_reflect_deduplicates_against_existing_guidelines(db_session, test
     await db_session.commit()
 
     mock_result = ReflectionRunResult(
-        output=ReflectionResult(guidelines=[_make_guideline("Подтверди номер телефона перед завершением звонка.")]),
+        output=ReflectionResult(
+            lapse="Не могу сказать, свяжитесь с нами позже.",
+            guidelines=[_make_guideline("Подтверди номер телефона перед завершением звонка.")],
+        ),
         reflection_usage=None,
         dedup_usage=None,
     )

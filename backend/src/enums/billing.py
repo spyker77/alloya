@@ -6,8 +6,7 @@ class BillingIntervalEnum(StrEnum):
     YEARLY = "yearly"
 
 
-# Slug of the hidden "trial" BillingPlan row seeded by the initial migration;
-# signup attaches a TRIALING Subscription keyed by this slug.
+SUBSCRIPTION_BEHAVIOR = {BillingIntervalEnum.MONTHLY: "CreateMonthly"}
 TRIAL_PLAN_SLUG = "trial"
 
 

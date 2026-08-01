@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createResource } from '$lib/utils/resource.svelte';
+import * as m from '$lib/i18n/messages-shared';
 
 describe('createResource', () => {
 	it('starts with empty data, no error, not loading', () => {
@@ -201,6 +202,80 @@ describe('createResource', () => {
 
 			expect(r.data).toBe(null);
 			expect(r.isLoading).toBe(false);
+		});
+	});
+	describe('deadline', () => {
+		it('recovers a hung fetcher: isLoading clears and the Russian message surfaces', async () => {
+			vi.useFakeTimers();
+			try {
+				const r = createResource(() => new Promise<string>(() => {}), { timeoutMs: 1000 });
+				const p = r.run();
+				expect(r.isLoading).toBe(true);
+
+				await vi.advanceTimersByTimeAsync(1000);
+				await p;
+
+				expect(r.isLoading).toBe(false);
+				expect(r.error).toBe(m.errors_servernotresponding());
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it('aborts the signal it hands the fetcher so a wired caller really cancels', async () => {
+			vi.useFakeTimers();
+			try {
+				let seen: AbortSignal | undefined;
+				const r = createResource(
+					(signal) => {
+						seen = signal;
+						return new Promise<string>(() => {});
+					},
+					{ timeoutMs: 1000 }
+				);
+				const p = r.run();
+				expect(seen?.aborted).toBe(false);
+
+				await vi.advanceTimersByTimeAsync(1000);
+				await p;
+
+				expect(seen?.aborted).toBe(true);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it('timeoutMs null leaves a long transfer alone', async () => {
+			vi.useFakeTimers();
+			try {
+				let resolve!: (v: string) => void;
+				const r = createResource(() => new Promise<string>((res) => (resolve = res)), { timeoutMs: null });
+				const p = r.run();
+
+				await vi.advanceTimersByTimeAsync(10 * 60_000);
+				expect(r.isLoading).toBe(true);
+				expect(r.error).toBe('');
+
+				resolve('done');
+				await p;
+				expect(r.data).toBe('done');
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it('a fetcher that finishes in time is untouched and clears its timer', async () => {
+			vi.useFakeTimers();
+			try {
+				const r = createResource(async () => 'quick', { timeoutMs: 1000 });
+				await r.run();
+				expect(r.data).toBe('quick');
+				expect(r.error).toBe('');
+				await vi.advanceTimersByTimeAsync(5000);
+				expect(r.error).toBe('');
+			} finally {
+				vi.useRealTimers();
+			}
 		});
 	});
 });

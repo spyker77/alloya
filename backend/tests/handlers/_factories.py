@@ -1,0 +1,102 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+from src.handlers.call import CallWebSocketHandler
+from src.handlers.call_helpers.audio_clock import AudioClock
+from src.handlers.call_helpers.clock import ConversationClock
+from src.handlers.call_helpers.dtmf import CallDTMFHandler
+from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.latency import CallLatencyObserver
+from src.handlers.call_helpers.lifecycle import CallLifecycleManager
+from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.session import CallSessionManager
+from src.handlers.call_helpers.state import (
+    CallState,
+    HangupState,
+    TaskState,
+    TokenUsage,
+    TurnLatencyTracker,
+)
+from src.handlers.call_helpers.tool_classification import NO_TOOLS
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.handlers.call_helpers.tool_runner import ToolCallRunner
+from src.handlers.call_helpers.tools import CallToolsExecutor
+from src.handlers.call_helpers.turn_engine import TurnEngine
+from src.handlers.web_call import WebCallHandler, WebCallState
+
+
+def make_call_handler(**overrides) -> CallWebSocketHandler:
+    handler = object.__new__(CallWebSocketHandler)
+    handler.call_id = "test-call"
+    handler.call = SimpleNamespace(id=uuid4(), workspace_id=None, call_variables=None, assistant_id=uuid4())
+    handler.websocket = AsyncMock()
+    handler.assistant_config = SimpleNamespace(teammates=[], forward_phone_number=None)
+    handler.telephony = AsyncMock()
+    handler.telephony_control = AsyncMock()
+    handler.live_manager = AsyncMock()
+    handler.system_message = ""
+    handler.state = CallState()
+    handler.hangup_state = HangupState()
+    handler.tasks = TaskState()
+    handler.tokens = TokenUsage()
+    handler.realtime = YandexRealtimeProvider()
+    handler.active_assistant_id = handler.call.assistant_id
+    handler.turn = TurnEngine()
+    handler.clock = ConversationClock()
+    handler.audio_clock = AudioClock()
+    handler.tools_executor = CallToolsExecutor(handler)
+    handler.tool_runner = ToolCallRunner(
+        lambda call: handler.handle_tool_call(call), "Call test-call", lambda: handler.tools_executor.tool_generation
+    )
+    handler.session_manager = CallSessionManager(handler)
+    handler.lifecycle_manager = CallLifecycleManager(handler)
+    handler.dtmf_handler = CallDTMFHandler(handler)
+    handler.call_session = None
+    handler._pcm_mirror_warned = set()
+    handler.openai_dispatcher = OpenAIEventDispatcher()
+    handler._setup_event_handlers()
+    handler.recorder = None
+    handler.provider_ws = AsyncMock()
+    for name, value in overrides.items():
+        setattr(handler, name, value)
+    return handler
+
+
+def make_web_handler(**overrides) -> WebCallHandler:
+    session_id = overrides.get("session_id", "test-web")
+    handler = object.__new__(WebCallHandler)
+    handler.session_id = session_id
+    handler.state = WebCallState(session_id=session_id)
+    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_id = uuid4()
+    handler.tools = NO_TOOLS
+    handler.realtime = OpenAIRealtimeProvider()
+    handler.turn = TurnEngine()
+    handler.clock = ConversationClock()
+    handler.audio_clock = AudioClock()
+    handler.turn_latency = TurnLatencyTracker()
+    handler._latency_observer = CallLatencyObserver(handler.turn_latency, handler.audio_clock, call_id=session_id)
+    handler.tool_runner = ToolCallRunner(
+        lambda call: handler._handle_tool_call(call), f"Web call {session_id}", lambda: handler.dispatcher.generation
+    )
+    handler.dispatcher = ToolDispatcher(
+        ctx=ToolContext(
+            assistant_config=handler.assistant_config,
+            assistant_id=handler.assistant_id,
+            session_id=session_id,
+        ),
+        transcript=handler.state.messages,
+    )
+    handler.provider_ws = AsyncMock()
+    handler.send_to_browser = AsyncMock()
+    for name, value in overrides.items():
+        setattr(handler, name, value)
+    return handler
+
+
+def make_mock_websocket() -> MagicMock:
+    ws = MagicMock()
+    ws.send_text = AsyncMock()
+    ws.close = AsyncMock()
+    return ws

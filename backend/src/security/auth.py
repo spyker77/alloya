@@ -139,7 +139,7 @@ async def get_current_user_from_token(token: str) -> AuthContext | None:
         return AuthContext(user=user, workspace=ActiveWorkspace(claims.active_workspace_id, role))
 
 
-async def resolve_workspace_from_api_key(api_key: str | None) -> UUID | None:
+async def resolve_workspace_from_api_key(api_key: str | None) -> tuple[UUID, WorkspaceRoleEnum] | None:
     if not api_key:
         return None
 
@@ -150,7 +150,10 @@ async def resolve_workspace_from_api_key(api_key: str | None) -> UUID | None:
         workspace_id = api_key_obj.workspace_id
         principal = await _api_key_principal(db, api_key_obj)
 
-    return workspace_id if principal else None
+    if principal is None:
+        return None
+    _user, role = principal
+    return workspace_id, role
 
 
 async def authenticate_websocket(websocket: WebSocket) -> AuthContext | None:

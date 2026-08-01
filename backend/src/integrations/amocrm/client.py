@@ -121,18 +121,15 @@ class AmocrmClient:
             raise IntegrationConfigError("amoCRM /account response is not a dict")
         return data
 
-    async def create_lead(self, lead: dict[str, Any]) -> int:
-        data = await self._request("POST", "/leads", json=[lead])
-        leads = []
-        if isinstance(data, dict):
-            embedded = data.get("_embedded") or {}
-            leads = embedded.get("leads") or []
-        if not leads:
-            raise IntegrationConfigError("amoCRM POST /leads returned no leads")
-        first = leads[0]
+    async def create_lead(self, lead: dict[str, Any]) -> tuple[int, bool]:
+        data = await self._request("POST", "/leads/complex", json=[lead])
+        first = data[0] if isinstance(data, list) and data else None
         if not isinstance(first, dict) or "id" not in first:
-            raise IntegrationConfigError(f"amoCRM POST /leads returned unexpected payload: {first!r}")
-        return int(first["id"])
+            raise IntegrationConfigError(f"amoCRM POST /leads/complex returned unexpected payload: {data!r:.500}")
+        try:
+            return int(first["id"]), bool(first.get("merged"))
+        except (TypeError, ValueError) as e:
+            raise IntegrationConfigError(f"amoCRM POST /leads/complex returned a non-numeric lead id: {first!r}") from e
 
     async def find_contact_by_query(self, query: str) -> dict[str, Any] | None:
         try:

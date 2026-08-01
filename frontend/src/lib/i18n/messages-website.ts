@@ -983,7 +983,7 @@ export const website_pricing_faq_aidetection_a = (): string =>
 	'Послушайте наши демо — большинство звонящих не замечают разницы. При необходимости ИИ может представиться как ассистент или перевести на человека в любой момент.';
 export const website_pricing_faq_aidetection_q = (): string => 'Клиенты поймут, что разговаривают с ИИ?';
 export const website_pricing_faq_calls_a = (): string =>
-	'От 8 ₽ до 12 ₽/мин сверх включённых, в зависимости от тарифа. Потребление видно в панели управления в любое время.';
+	'От 10 ₽ до 12 ₽/мин сверх включённых, в зависимости от тарифа. Потребление видно в панели управления в любое время.';
 export const website_pricing_faq_calls_q = (): string => 'Сколько стоит звонок?';
 export const website_pricing_faq_cancel_a = (): string =>
 	'Да, в любой момент. Без штрафов, без скрытых условий. Неиспользованные минуты сохраняются до конца периода.';
@@ -996,7 +996,7 @@ export const website_pricing_faq_legalentity_a = (): string =>
 export const website_pricing_faq_legalentity_q = (): string =>
 	'У меня ООО или ИП — можно получить счёт и закрывающие документы?';
 export const website_pricing_faq_metering_a = (): string =>
-	'Каждый тариф включает фиксированное число минут в месяц. Списание посекундное, чтобы вы не переплачивали за неполные минуты. Неиспользованные минуты не переносятся на следующий месяц. Превышение оплачивается по сниженному тарифу — ставка указана на странице «Цены» и видна в панели управления в любой момент.';
+	'Каждый тариф включает фиксированное число минут в месяц. Списание посекундное, чтобы вы не переплачивали за неполные минуты. Неиспользованные минуты не переносятся на следующий месяц. Превышение оплачивается по отдельной поминутной ставке — она указана на странице «Цены» и видна в панели управления в любой момент.';
 export const website_pricing_faq_metering_q = (): string => 'Как учитываются минуты и что происходит при превышении?';
 export const website_pricing_faq_mistakes_a = (): string =>
 	'Вы слушаете звонки в реальном времени и подсказываете ИИ прямо во время разговора — как наставник новому сотруднику. К тому же ваш ассистент учится после каждого звонка и не повторяет ошибок.';
@@ -1038,7 +1038,7 @@ export const website_pricing_faq_trial_q = (): string => 'Как работае�
 export const website_pricing_hero_subtitle = (): string => '*и не просит прибавку';
 export const website_pricing_hero_title = (): string => 'Дешевле администратора.';
 export const website_pricing_howitworks_step1_description = (): string =>
-	'Три тарифа с включёнными минутами. Чем больше объём — тем ниже цена.';
+	'Три тарифа с включёнными минутами. Чем выше тариф — тем дешевле минуты сверх пакета.';
 export const website_pricing_howitworks_step1_title = (): string => 'Выберите тариф';
 export const website_pricing_howitworks_step2_description = (): string =>
 	'Назначьте номер телефона. Ваш ИИ доступен сразу — 24/7.';
@@ -1844,10 +1844,10 @@ export const website_mcp_openclaw_step_use = (): string =>
 	'Перезапустите OpenClaw — инструменты аллоя станут доступны агенту.';
 
 // Hermes integration page.
-export const website_mcp_hermes_meta_title = (): string => 'Голосовая телефония для Hermes · аллоя';
+export const website_mcp_hermes_meta_title = (): string => 'Голосовая телефония для Hermes Agent · аллоя';
 export const website_mcp_hermes_meta_description = (): string =>
 	'Подключите агента Hermes к голосовой телефонии аллоя через MCP: совершайте звонки и читайте их историю, расшифровки и записи. Серверы в России, 152-ФЗ.';
-export const website_mcp_hermes_hero_title = (): string => 'Подключите Hermes к телефонии.';
+export const website_mcp_hermes_hero_title = (): string => 'Подключите Hermes Agent к телефонии.';
 export const website_mcp_hermes_hero_subtitle = (): string =>
 	'Дайте агенту Hermes возможность звонить и анализировать звонки — через MCP-сервер аллоя.';
 export const website_mcp_hermes_intro = (): string =>

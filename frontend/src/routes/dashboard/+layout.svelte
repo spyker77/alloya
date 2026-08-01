@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { beforeNavigate, goto, onNavigate } from '$app/navigation';
+	import { beforeNavigate, goto, invalidateAll, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -13,6 +13,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { Spinner } from '$lib/components/ui/spinner';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
@@ -27,7 +28,8 @@
 		Settings,
 		Search,
 		LogOut,
-		Plug
+		Plug,
+		WifiOff
 	} from 'lucide-svelte';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { Logo } from '$lib/components/ui/logo';
@@ -127,12 +129,15 @@
 		storage.set('sidebar-collapsed', isSidebarCollapsed);
 	}
 
-	// Redirect to login when auth check completes and user is not authenticated
 	$effect(() => {
-		if (!auth.state.isLoading && !auth.state.isAuthenticated) {
-			goto(auth.state.sessionExpired ? '/login?expired=1' : '/login');
-		}
+		if (auth.state.status === 'expired') goto('/login?expired=1');
+		else if (auth.state.status === 'anonymous') goto('/login');
 	});
+
+	async function reconnect() {
+		await auth.retryInit();
+		if (auth.state.isAuthenticated) await invalidateAll();
+	}
 
 	function toggleTheme() {
 		theme.toggle();
@@ -195,6 +200,10 @@
 {#if auth.state.isLoading}
 	<div class="bg-background lg:bg-dashboard-bg flex min-h-dvh items-center justify-center">
 		<Spinner size="lg" class="text-primary" />
+	</div>
+{:else if auth.state.isUnreachable}
+	<div class="bg-background lg:bg-dashboard-bg flex min-h-dvh items-center justify-center">
+		<LoadError icon={WifiOff} message={m.errors_serviceunavailable()} onRetry={reconnect} />
 	</div>
 {:else if auth.state.isAuthenticated}
 	<NavigationProgress />

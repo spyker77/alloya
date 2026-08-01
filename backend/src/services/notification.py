@@ -138,6 +138,11 @@ class NotificationService:
         return binding
 
     async def disable_channel(self, user_id: UUID, kind: NotificationChannelKindEnum) -> bool:
+        if kind is NotificationChannelKindEnum.EMAIL:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="notification_channel_cannot_be_disabled",
+            )
         # Hard delete so re-enrollment doesn't leak the previous chat id.
         result = await self.db.execute(
             delete(UserNotificationChannel).where(

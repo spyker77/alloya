@@ -296,7 +296,7 @@ async def test_whisper_publishes_to_redis(monkeypatch, test_client, auth_headers
     async def mock_redis_ctx():
         yield mock_redis
 
-    monkeypatch.setattr("src.api.calls.redis_context", mock_redis_ctx)
+    monkeypatch.setattr("src.services.live.redis_context", mock_redis_ctx)
 
     response = await test_client.post(
         f"/calls/{call.id}/whisper", json={"text": "Offer a discount"}, headers=auth_headers
@@ -329,7 +329,7 @@ async def test_whisper_success_admin_role(
     async def mock_redis_ctx():
         yield mock_redis
 
-    monkeypatch.setattr("src.api.calls.redis_context", mock_redis_ctx)
+    monkeypatch.setattr("src.services.live.redis_context", mock_redis_ctx)
 
     response = await test_client.post(f"/calls/{call.id}/whisper", json={"text": "Wrap up"}, headers=headers)
     assert response.status_code == 200

@@ -15,17 +15,22 @@ from src.integrations.base import (
     IntegrationAuthError,
     IntegrationConfigError,
     IntegrationContext,
+    IntegrationOutcome,
     MarketplaceInstall,
     ProviderSpec,
 )
 from src.integrations.yclients.client import YclientsClient
 from src.integrations.yclients.tools import (
     BOOK_APPOINTMENT,
+    CANCEL_APPOINTMENT,
     FIND_AVAILABLE_SLOTS,
+    FIND_MY_APPOINTMENT,
+    RESCHEDULE_APPOINTMENT,
     SEARCH_SERVICES,
     YCLIENTS_TOOL_PREFIX,
     YCLIENTS_TOOLS,
 )
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -160,13 +165,13 @@ def _build_client(context: IntegrationContext) -> YclientsClient:
     )
 
 
-async def _run_search_services(client: YclientsClient, args: dict[str, Any]) -> str:
+async def _run_search_services(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
     services = await client.list_services()
     query = (args.get("query") or "").strip().lower()
     if query:
         services = [s for s in services if query in (s.get("title") or "").lower()]
     if not services:
-        return "У этого салона пока нет услуг для бронирования."
+        return IntegrationOutcome.read("У этого салона пока нет услуг для бронирования.")
     lines = []
     for s in services[:25]:
         sid = s.get("id")
@@ -183,10 +188,10 @@ async def _run_search_services(client: YclientsClient, args: dict[str, Any]) -> 
             except TypeError, ValueError:
                 pass
         lines.append(" • ".join(bits))
-    return "Услуги:\n" + "\n".join(lines)
+    return IntegrationOutcome.read("Услуги:\n" + "\n".join(lines))
 
 
-async def _run_find_slots(client: YclientsClient, args: dict[str, Any]) -> str:
+async def _run_find_slots(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
     service_id = args.get("service_id")
     date = args.get("date")
     if service_id is None or not date:
@@ -198,15 +203,15 @@ async def _run_find_slots(client: YclientsClient, args: dict[str, Any]) -> str:
         staff_id=int(staff_id) if staff_id is not None else None,
     )
     if not times:
-        return f"На {date} свободных слотов нет. Предложите другую дату."
+        return IntegrationOutcome.read(f"На {date} свободных слотов нет. Предложите другую дату.")
     slots = []
     for t in times[:20]:
         time_str = t.get("time") or t.get("datetime")
         if time_str:
             slots.append(str(time_str))
     if not slots:
-        return f"На {date} свободных слотов нет."
-    return f"Свободные слоты на {date}: " + ", ".join(slots)
+        return IntegrationOutcome.read(f"На {date} свободных слотов нет.")
+    return IntegrationOutcome.read(f"Свободные слоты на {date}: " + ", ".join(slots))
 
 
 def _translate_book_error(message: str) -> str | None:
@@ -221,7 +226,7 @@ def _translate_book_error(message: str) -> str | None:
     return None
 
 
-async def _run_book_appointment(client: YclientsClient, args: dict[str, Any]) -> str:
+async def _run_book_appointment(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
     service_id = args.get("service_id")
     when = args.get("datetime")
     fullname = (args.get("fullname") or "").strip()
@@ -232,9 +237,8 @@ async def _run_book_appointment(client: YclientsClient, args: dict[str, Any]) ->
         "id": 1,
         "services": [int(service_id)],
         "datetime": str(when),
+        "staff_id": int(args["staff_id"]) if args.get("staff_id") is not None else 0,
     }
-    if args.get("staff_id") is not None:
-        appointment["staff_id"] = int(args["staff_id"])
     try:
         record = await client.book_record(
             phone=phone,
@@ -246,21 +250,71 @@ async def _run_book_appointment(client: YclientsClient, args: dict[str, Any]) ->
         hint = _translate_book_error(str(e))
         if hint is None:
             raise
-        return hint
+        return IntegrationOutcome.declined(hint)
     record_id = record.get("id") or record.get("record_id") or record.get("hash")
     if record_id:
-        return f"Запись подтверждена. Номер брони: {record_id}."
-    return "Запись подтверждена."
+        return IntegrationOutcome.written(f"Запись подтверждена. Номер брони: {record_id}.", str(record_id))
+    return IntegrationOutcome.written("Запись подтверждена.")
+
+
+async def _run_find_my_appointment(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
+    phone = (args.get("phone") or "").strip()
+    if not phone:
+        raise IntegrationConfigError("phone is required")
+
+    found = await client.find_client_by_phone(phone)
+    if found is None or not found.get("id"):
+        return IntegrationOutcome.read(f"Клиента с номером {phone} в базе салона нет, записей тоже.")
+
+    today = utcnow().date().isoformat()
+    records = await client.list_client_records(int(found["id"]), start_date=today)
+    upcoming = [r for r in records if isinstance(r, dict) and not r.get("deleted")]
+    if not upcoming:
+        return IntegrationOutcome.read("Предстоящих записей нет.")
+    return IntegrationOutcome.read("Записи:\n" + "\n".join(_describe_record(r) for r in upcoming[:5]))
+
+
+def _describe_record(record: dict[str, Any]) -> str:
+    when = str(record.get("datetime") or record.get("date") or "?")[:16].replace("T", " ")
+    services = ", ".join(str(s.get("title") or "") for s in record.get("services") or [] if isinstance(s, dict))
+    staff = (record.get("staff") or {}).get("name") if isinstance(record.get("staff"), dict) else None
+    parts = [f"№{record.get('id')}", when, services or "услуга не указана"]
+    if staff:
+        parts.append(f"мастер {staff}")
+    return "• " + ", ".join(p for p in parts if p)
+
+
+async def _run_reschedule_appointment(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
+    record_id = args.get("record_id")
+    when = (args.get("datetime") or "").strip()
+    if record_id is None or not when:
+        raise IntegrationConfigError("record_id and datetime are required to reschedule")
+
+    updated = await client.update_record(int(record_id), {"datetime": when})
+    moved_to = str(updated.get("datetime") or when)[:16].replace("T", " ")
+    return IntegrationOutcome.written(f"Запись №{record_id} перенесена на {moved_to}.", str(record_id))
+
+
+async def _run_cancel_appointment(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
+    record_id = args.get("record_id")
+    if record_id is None:
+        raise IntegrationConfigError("record_id is required to cancel")
+
+    await client.delete_record(int(record_id))
+    return IntegrationOutcome.written(f"Запись №{record_id} отменена.", str(record_id))
 
 
 TOOL_HANDLERS = {
     SEARCH_SERVICES.name: _run_search_services,
     FIND_AVAILABLE_SLOTS.name: _run_find_slots,
     BOOK_APPOINTMENT.name: _run_book_appointment,
+    FIND_MY_APPOINTMENT.name: _run_find_my_appointment,
+    RESCHEDULE_APPOINTMENT.name: _run_reschedule_appointment,
+    CANCEL_APPOINTMENT.name: _run_cancel_appointment,
 }
 
 
-async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> IntegrationOutcome:
     handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown YCLIENTS tool: {tool_name}")

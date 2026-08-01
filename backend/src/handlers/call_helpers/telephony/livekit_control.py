@@ -13,6 +13,7 @@ from src.security.destination_filter import looks_like_bad_destination
 logger = logging.getLogger(__name__)
 
 MAX_OUTBOUND_CALL = timedelta(hours=1)
+TRANSFER_RING_TIMEOUT = timedelta(seconds=18)
 ROOM_ALREADY_GONE = "not_found"  # LiveKit Twirp code when the room no longer exists
 
 
@@ -67,6 +68,7 @@ class LiveKitControlClient:
         name: str,
         from_number: str | None,
         action: str,
+        wait_for_answer: bool,
     ) -> bool:
         participant = api.CreateSIPParticipantRequest(
             sip_trunk_id=trunk_id,
@@ -76,11 +78,15 @@ class LiveKitControlClient:
             participant_name=name,
             max_call_duration=MAX_OUTBOUND_CALL,
         )
+        if wait_for_answer:
+            participant.wait_until_answered = True
+            participant.ringing_timeout = TRANSFER_RING_TIMEOUT
         if from_number is not None:
             participant.sip_number = from_number  # per-tenant caller-ID; left unset -> the trunk's default
         try:
             async with self._client() as lk:
                 await lk.sip.create_sip_participant(participant)
+            logger.info(f"LiveKit {action}: {identity} joined room {room_name} (to {to_number})")
             return True
         except Exception:
             logger.exception(f"Error during LiveKit {action} to {to_number} in room {room_name}")
@@ -95,6 +101,7 @@ class LiveKitControlClient:
         action: str,
         from_number: str | None,
         trunk_id: str | None,
+        wait_for_answer: bool,
     ) -> bool:
         if bad := looks_like_bad_destination(to_number):
             logger.warning(f"Refusing LiveKit {action} to disallowed destination {to_number} ({bad})")
@@ -107,6 +114,7 @@ class LiveKitControlClient:
             "name": name,
             "from_number": from_number,
             "action": action,
+            "wait_for_answer": wait_for_answer,
         }
 
         resolved = trunk_id if trunk_id is not None else await self._resolve_outbound_trunk_id()
@@ -115,7 +123,21 @@ class LiveKitControlClient:
             return False
         return await self._create_sip_participant(trunk_id=resolved, **call)
 
+    async def _room_has_participants(self, room_name: str) -> bool:
+        try:
+            async with self._client() as lk:
+                res = await lk.room.list_participants(api.ListParticipantsRequest(room=room_name))
+        except TwirpError as e:
+            return e.code != ROOM_ALREADY_GONE  # unknown state: let the dial decide rather than refuse blind
+        except Exception:
+            logger.exception(f"Error listing participants in {room_name}")
+            return True
+        return bool(res.participants)
+
     async def transfer_call(self, call_sid: str, to_number: str) -> bool:
+        if not await self._room_has_participants(call_sid):
+            logger.info(f"Refusing transfer to {to_number}: room {call_sid} is empty — the caller already left")
+            return False
         return await self._dial_sip_participant(
             room_name=call_sid,
             to_number=to_number,
@@ -124,6 +146,7 @@ class LiveKitControlClient:
             action="transfer",
             from_number=None,  # human transfer presents the trunk's default caller-ID
             trunk_id=None,  # always the shared platform trunk
+            wait_for_answer=True,  # the caller is already on the line; "dialled" is not "connected"
         )
 
     async def dial_outbound(self, room_name: str, to_number: str, from_number: str, trunk_id: str | None) -> bool:
@@ -135,4 +158,5 @@ class LiveKitControlClient:
             action="originate outbound call",
             from_number=from_number,
             trunk_id=trunk_id,
+            wait_for_answer=False,  # nobody is waiting on the line; the dialer reads answer off participant events
         )

@@ -5,51 +5,72 @@ AMOCRM_TOOL_PREFIX = "amocrm_"
 
 CREATE_LEAD = ToolDefinition(
     name="amocrm_create_lead",
+    writes_external=True,
     description=(
-        "Create a sales lead in amoCRM with the caller as the embedded contact. "
-        "Use this when the caller expresses buying intent and you need the sales "
-        "team to follow up. Always collect a name and phone before calling. The "
-        "'price' is optional — pass it only when the caller mentioned a budget."
+        "Оформить сделку в воронке продаж amoCRM и привязать к ней звонящего как клиента. "
+        "Вызывайте, когда звонящий выражает намерение купить и нужно, чтобы отдел продаж "
+        "связался с ним. Перед вызовом обязательно узнайте имя и телефон. Если "
+        "amocrm_find_contact уже вернул идентификатор этого звонящего, передайте его в "
+        "'contact_id' — иначе в amoCRM появится дубль карточки клиента. Поле 'price' "
+        "необязательное: заполняйте его, только если звонящий назвал бюджет."
     ),
     parameters={
         "type": "object",
         "properties": {
             "title": {
                 "type": "string",
-                "description": ("Short lead title shown in the amoCRM pipeline, e.g. 'Запрос на тур — Москва-Сочи'."),
+                "description": (
+                    "Короткий заголовок сделки, который видно в воронке amoCRM, например «Запрос на тур — Москва-Сочи»."
+                ),
             },
             "name": {
                 "type": "string",
-                "description": "Caller's first name (or full name if surname is unknown).",
+                "description": (
+                    "Имя звонящего (или имя и фамилия целиком, если фамилия неизвестна). Обязательно, "
+                    "если вы не передаёте contact_id: именно из него создаётся карточка нового клиента."
+                ),
             },
             "phone": {
                 "type": "string",
-                "description": "Caller's phone in E.164 (e.g. +79991234567).",
+                "description": (
+                    "Телефон звонящего в формате E.164 (например, +79991234567). "
+                    "Обязателен, если вы не передаёте contact_id."
+                ),
+            },
+            "contact_id": {
+                "type": "integer",
+                "description": (
+                    "Идентификатор уже существующей карточки клиента, к которой относится эта сделка, — "
+                    "тот, что вернул amocrm_find_contact. Передавайте его всякий раз, когда карточка "
+                    "звонящего уже известна, чтобы сделка привязалась к ней, а не породила дубль."
+                ),
             },
             "price": {
                 "type": "integer",
-                "description": "Optional deal value in rubles (no decimals).",
+                "description": "Необязательная сумма сделки в рублях, без копеек.",
             },
             "comment": {
                 "type": "string",
                 "description": (
-                    "Free-form notes the operator should see — what the caller wants, "
-                    "preferred callback time, mentioned products, etc."
+                    "Произвольные заметки для оператора: что нужно звонящему, "
+                    "удобное время для обратного звонка, упомянутые товары и тому подобное."
                 ),
             },
         },
-        "required": ["title", "name", "phone"],
+        "required": ["title"],
     },
 )
 
 
 FIND_CONTACT = ToolDefinition(
     name="amocrm_find_contact",
+    writes_external=False,
     description=(
-        "Look up an existing amoCRM contact by phone, email, or name. "
-        "Use this at the start of an inbound call to greet returning customers by "
-        "name and avoid creating duplicate leads. Returns the contact's name and id "
-        "or a 'not found' message."
+        "Найти в amoCRM карточку клиента по телефону, электронной почте или имени. "
+        "Вызывайте в начале входящего звонка, чтобы обратиться к постоянному клиенту по "
+        "имени и не плодить дубли карточек. Возвращает имя и идентификатор клиента либо "
+        "сообщение о том, что ничего не нашлось. Если идентификатор вернулся, передайте "
+        "его в параметр 'contact_id' инструмента amocrm_create_lead."
     ),
     parameters={
         "type": "object",
@@ -57,8 +78,8 @@ FIND_CONTACT = ToolDefinition(
             "query": {
                 "type": "string",
                 "description": (
-                    "Free-form query — phone in E.164, email address, or name. "
-                    "Phone matches are most reliable for inbound calls."
+                    "Произвольный запрос: телефон в формате E.164, адрес электронной почты или имя. "
+                    "На входящих звонках надёжнее всего искать по телефону."
                 ),
             },
         },

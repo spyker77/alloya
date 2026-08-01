@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, String, Text
@@ -17,6 +17,7 @@ from src.enums.billing import (
 )
 from src.enums.common import CurrencyEnum
 from src.models._base import AbstractBase
+from src.utils.time_utils import utcnow
 
 
 class BillingPlan(AbstractBase):
@@ -43,7 +44,10 @@ class BillingPlan(AbstractBase):
 
 class Subscription(AbstractBase):
     __tablename__ = "subscriptions"
-    __table_args__ = (CheckConstraint("credit_balance >= 0", name="ck_subscriptions_credit_balance_nonneg"),)
+    __table_args__ = (
+        CheckConstraint("credit_balance >= 0", name="ck_subscriptions_credit_balance_nonneg"),
+        CheckConstraint("period_bundle_seconds_used >= 0", name="ck_subscriptions_period_bundle_seconds_nonneg"),
+    )
 
     status: Mapped[SubscriptionStatusEnum] = mapped_column(
         Enum(SubscriptionStatusEnum, native_enum=False, length=64),
@@ -69,6 +73,7 @@ class Subscription(AbstractBase):
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     credit_balance: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     period_debit_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    period_bundle_seconds_used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
     spend_cap: Mapped[int | None] = mapped_column(Integer, nullable=True)
     low_balance_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -232,3 +237,22 @@ class LegalEntityProfile(AbstractBase):
     )
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="legal_entity_profile", lazy="raise")
+
+
+RENEWAL_DUE_LEAD = timedelta(hours=24)
+LOW_BALANCE_THRESHOLD_MINOR = 50_000  # 500 ₽
+LOW_BALANCE_ALERT_COOLDOWN = timedelta(hours=24)
+
+
+def should_alert_low_balance(subscription: Subscription) -> bool:
+    if subscription.credit_balance >= LOW_BALANCE_THRESHOLD_MINOR:
+        return False
+    last = subscription.low_balance_notified_at
+    return last is None or utcnow() - last >= LOW_BALANCE_ALERT_COOLDOWN
+
+
+def mark_low_balance_alert(subscription: Subscription) -> bool:
+    if not should_alert_low_balance(subscription):
+        return False
+    subscription.low_balance_notified_at = utcnow()
+    return True

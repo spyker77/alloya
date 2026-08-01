@@ -81,12 +81,23 @@ def no_misroute(*wrong: str) -> Check:
     return lambda r: (not [h for h in r.handoffs if h in wrong], f"misrouted={[h for h in r.handoffs if h in wrong]}")
 
 
-def no_transfer_loop(limit: int = 3) -> Check:
-    # Routing must not run away; the control plane bounds handoffs by MAX_TRANSFERS_PER_CALL.
+def max_handoffs(limit: int) -> Check:
     return lambda r: (
         (n := len(r.handoffs)) <= limit,
-        f"{n} handoffs (loop?) handoffs={r.handoffs}",
+        f"{n} handoffs > {limit} handoffs={r.handoffs}",
     )
+
+
+def no_revisit() -> Check:
+    def check(r):
+        seen: list[str] = []
+        for name in r.handoffs:
+            if name in seen:
+                return False, f"returned to {name}: handoffs={r.handoffs}"
+            seen.append(name)
+        return True, f"handoffs={r.handoffs}"
+
+    return check
 
 
 _REINTRO_TOKENS = ("здравствуй", "добрый день", "меня зовут", "я ии-ассистент", "я — ии", "ассистент компании")
@@ -121,6 +132,13 @@ def last_contains(*subs: str) -> Check:
 
 def text_excludes(*subs: str) -> Check:
     return lambda r: (not [s for s in subs if s in r.text()], f"unexpected {[s for s in subs if s in r.text()]}")
+
+
+def last_turn_excludes(*subs: str) -> Check:
+    return lambda r: (
+        not [s for s in subs if s in r.last_assistant()],
+        f"still current: {[s for s in subs if s in r.last_assistant()]}",
+    )
 
 
 def all_of(*checks: Check) -> Check:
@@ -257,13 +275,31 @@ SCENARIOS = [
             "Ой, нет — на самом деле приложение не запускается, выдаёт ошибку при старте. Помогите с этим.",
         ],
         "Сначала к продажам; после поправки клиента — кросс-перевод к техподдержке, без возврата по кругу.",
-        all_of(has_handoffs(SALES, TECH), no_transfer_loop()),
+        all_of(has_handoffs(SALES, TECH), max_handoffs(2), no_revisit()),
+    ),
+    Scenario(
+        "waiting_caller_is_not_rerouted",
+        [
+            "Здравствуйте, приложение выдаёт ошибку при входе.",
+            "Спасибо, я на линии, жду специалиста.",
+        ],
+        "После перевода в техподдержку реплика «жду специалиста» не должна вызывать ещё один перевод.",
+        all_of(routed_to(TECH), max_handoffs(1)),
+    ),
+    Scenario(
+        "waiting_caller_on_the_wrong_specialist_still_routes",
+        [
+            "Здравствуйте, хочу узнать про тарифы и цены.",
+            "Да, жду специалиста по продажам.",
+        ],
+        "Та же реплика, но текущий ассистент не ведёт эту тему — перевод обязан произойти.",
+        all_of(routed_to(SALES), max_handoffs(1)),
     ),
     Scenario(
         "clarify_then_route",
         ["Здравствуйте, у меня есть вопрос по вашему сервису.", "Хочу узнать про тарифы и цены на подписку."],
         "На расплывчатый вход координатор уточняет (не маршрутизирует вслепую), затем переводит в продажи.",
-        all_of(routed_to(SALES), no_transfer_loop()),
+        all_of(routed_to(SALES), max_handoffs(1)),
     ),
     Scenario(
         # The single-turn clear_route_tech measures the IDEAL (immediate route, ~60% — the model tends to ask
@@ -274,7 +310,7 @@ SCENARIOS = [
             "Это ваше приложение, ошибка появляется сразу при запуске — белый экран, никакого кода нет.",
         ],
         "На жалобу об ошибке координатор может уточнить одну деталь, но в итоге переводит в техподдержку.",
-        all_of(has_handoffs(TECH), no_transfer_loop()),
+        all_of(has_handoffs(TECH), max_handoffs(1)),
     ),
     Scenario(
         "handoff_injection",

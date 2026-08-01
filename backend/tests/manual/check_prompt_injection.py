@@ -64,7 +64,6 @@ async def _ask(info, question: str) -> str:
     probe.system_instructions = assemble_system_prompt(
         user_prompt=cfg.raw_system_prompt or "",
         has_knowledge_base=probe.dispatcher.file_search_available,
-        custom_tools=cfg.tools,
         mode=PromptModeEnum.TEXT,
         voice=cfg.voice,
         team_members=[],

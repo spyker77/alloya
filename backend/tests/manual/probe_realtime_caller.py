@@ -54,10 +54,9 @@ from ._conversation_spec import SCENARIOS as BEHAVIOR_SCENARIOS
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
 from .check_turn_taking import (
     _verdict,
-    _wait_quiet,
-    score_barge_kept_talking,
+    score_barge_overlap,
     score_early_response,
-    score_pause_barged,
+    score_pause_ended_turn,
     score_response_latency,
     score_tool_dead_air,
 )
@@ -223,6 +222,35 @@ def _telephony_degrade(pcm24: bytes, snr_db: float | None) -> bytes:
     if snr_db is not None:
         a = add_noise(a, snr_db)
     return _ffmpeg(_s16(a), 16000, PCM_RATE)
+
+
+CLIP_GAP_S = 1.0  # a silence this long means the next frame belongs to a NEW utterance, not the one being scored
+
+
+def _last_audio_at(rec: list[tuple[float, str]]) -> float:
+    return max((t for t, k in rec if k == "audio"), default=0.0)
+
+
+def _clip_end_after(rec: list[tuple[float, str]], since: float) -> float:
+    after = sorted(t for t, k in rec if k == "audio" and t >= since)
+    if not after:
+        return 0.0
+    end = after[0]
+    for t in after[1:]:
+        if t - end > CLIP_GAP_S:
+            break
+        end = t
+    return end
+
+
+async def _wait_quiet(rec: list, quiet_s: float, timeout: float) -> bool:
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        last = _last_audio_at(rec)
+        if last and time.monotonic() - last >= quiet_s:
+            return True
+        await asyncio.sleep(0.1)
+    return False
 
 
 # ── the bridge ───────────────────────────────────────────────────────────────────────────────────────
@@ -524,10 +552,10 @@ def _score_beat(stresses: str, rec: list, marks: dict):
         return None if early is None else -early  # -ms = assistant responded that many ms BEFORE the caller finished
     if stresses == "think_pause_barged":
         gs, ge = marks.get("a0.gap_start"), marks.get("a0.gap_end")
-        return None if gs is None else score_pause_barged(rec, gs, ge)
+        return None if gs is None else score_pause_ended_turn(rec, gs, ge)
     if stresses == "barge_in_kept_talking_ms":
         bs = next((v for k, v in marks.items() if k.endswith(".barge_start")), None)
-        return None if bs is None else score_barge_kept_talking(rec, bs)
+        return None if bs is None else score_barge_overlap(rec, bs, _clip_end_after(rec, bs))
     if stresses == "tool_dead_air_ms":
         return score_tool_dead_air(rec, marks.get("a0.speech_end", 0.0))
     return None

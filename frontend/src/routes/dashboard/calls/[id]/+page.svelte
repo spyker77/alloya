@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -131,6 +132,12 @@
 	let audioListen: AudioListenStore | null = $state(null);
 
 	let whisperText = $state('');
+	let expandedEvents = new SvelteSet<number>();
+
+	function toggleEvent(key: number) {
+		if (expandedEvents.has(key)) expandedEvents.delete(key);
+		else expandedEvents.add(key);
+	}
 	let pendingWhisperText = $state('');
 
 	const WHISPER_PRESETS = [
@@ -454,7 +461,7 @@
 			downloadBlob(blob, `call_${call.id}.mp3`);
 			toast.success(m.toasts_recordingdownloaded());
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtodownload()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtodownload()), timeoutMs: null }
 	);
 
 	const downloadTranscriptAction = createResource(
@@ -788,6 +795,15 @@
 		<Alert variant="error">{error}</Alert>
 	{/if}
 
+	{#if call?.error}
+		<Alert variant="warning">
+			<div class="flex items-center gap-2">
+				<CircleAlert class="h-4 w-4 shrink-0" />
+				<span>{m.calls_detail_calderror({ error: call.error })}</span>
+			</div>
+		</Alert>
+	{/if}
+
 	{#if downloadError}
 		<Alert variant="warning">
 			<div class="flex items-center gap-2">
@@ -966,6 +982,13 @@
 															· {formatMessageTime(segment.at)}
 														{/if}
 													</div>
+													{#if segment.reason}
+														<div class="text-muted-foreground/80 mt-0.5 text-xs italic">
+															{segment.reason}{#if segment.confidence !== null && segment.confidence !== undefined}
+																&nbsp;· {Math.round(segment.confidence * 100)}%
+															{/if}
+														</div>
+													{/if}
 												</div>
 												<ChevronRight class="text-muted-foreground h-4 w-4 shrink-0" />
 											</button>
@@ -1128,7 +1151,17 @@
 							<MessageList bind:this={messageListRef} messages={displayMessages} class="flex-1">
 								<div class="space-y-2 px-2 py-1">
 									{#each messageRows as row (row.key)}
-										{#if row.kind === 'whisper'}
+										{#if row.kind === 'event'}
+											<button
+												type="button"
+												class="border-muted/50 text-muted-foreground/80 hover:text-muted-foreground flex w-full items-start justify-center gap-1.5 border-b border-dashed py-1.5 text-left text-xs transition-colors"
+												aria-expanded={expandedEvents.has(row.key)}
+												onclick={() => toggleEvent(row.key)}
+											>
+												<span class="shrink-0 font-semibold tracking-wide uppercase">{m.calls_event_label()}</span>
+												<span class={expandedEvents.has(row.key) ? 'break-all' : 'truncate'}>{row.eventText}</span>
+											</button>
+										{:else if row.kind === 'whisper'}
 											<div
 												class="border-muted/50 text-muted-foreground flex items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
 											>

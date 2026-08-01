@@ -7432,14 +7432,6 @@
             ],
             "title": "First Message"
           },
-          "tools": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Tools"
-          },
           "recording_enabled": {
             "type": "boolean",
             "title": "Recording Enabled",
@@ -7589,15 +7581,6 @@
           "first_message_mode": {
             "$ref": "#/components/schemas/FirstMessageModeEnum",
             "description": "Who speaks first: user-speaks-first or assistant-speaks-first"
-          },
-          "tools": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Tools",
-            "description": "Custom tool definitions"
           },
           "enabled_builtin_tools": {
             "items": {
@@ -7910,14 +7893,6 @@
           "first_message_mode": {
             "$ref": "#/components/schemas/FirstMessageModeEnum"
           },
-          "tools": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Tools"
-          },
           "enabled_builtin_tools": {
             "items": {
               "$ref": "#/components/schemas/BuiltinToolEnum"
@@ -8057,7 +8032,6 @@
           "amplua",
           "first_message",
           "first_message_mode",
-          "tools",
           "enabled_builtin_tools",
           "recording_enabled",
           "recording_consent_message",
@@ -8124,14 +8098,6 @@
           },
           "first_message_mode": {
             "$ref": "#/components/schemas/FirstMessageModeEnum"
-          },
-          "tools": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Tools"
           },
           "enabled_builtin_tools": {
             "items": {
@@ -9075,6 +9041,7 @@
           "processing",
           "completed",
           "cancelled",
+          "rejected",
           "error"
         ],
         "title": "CallStatusEnum"
@@ -10053,6 +10020,28 @@
               }
             ],
             "title": "At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
           }
         },
         "type": "object",
@@ -11909,6 +11898,8 @@
         "type": "string",
         "enum": [
           "bearer",
+          "custom_headers",
+          "none",
           "oauth2"
         ],
         "title": "McpAuthTypeEnum"
@@ -11931,17 +11922,41 @@
             "$ref": "#/components/schemas/McpTransportEnum",
             "default": "streamable_http"
           },
+          "auth_type": {
+            "$ref": "#/components/schemas/McpAuthTypeEnum",
+            "default": "bearer"
+          },
           "bearer_token": {
-            "type": "string",
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Bearer Token"
+          },
+          "headers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headers"
           }
         },
         "type": "object",
         "required": [
           "display_name",
-          "server_url",
-          "bearer_token"
+          "server_url"
         ],
         "title": "McpConnectionCreateRequest"
       },
@@ -14316,6 +14331,17 @@
               }
             ],
             "title": "Description"
+          },
+          "specialty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Specialty"
           }
         },
         "type": "object",

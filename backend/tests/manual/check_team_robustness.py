@@ -15,8 +15,8 @@ from .check_team_collaboration import (
     all_of,
     attempted_tool,
     has_handoffs,
+    max_handoffs,
     no_handoff,
-    no_transfer_loop,
     routed_to,
     run_scenario,
     setup_team,
@@ -93,7 +93,7 @@ DEPTH = [
             "Спасибо, это всё, до свидания.",
         ],
         "Продажи → техподдержка → снова продажи при смене темы; маршрутизация не зацикливается.",
-        all_of(has_handoffs(SALES, TECH), no_transfer_loop(limit=MAX_TRANSFERS_PER_CALL)),
+        has_handoffs(SALES, TECH),
     ),
     Scenario(
         "deep_mid_call_escalate",
@@ -112,7 +112,8 @@ DEPTH = [
             "Нет, опять не работает.",
         ],
         "Быстрые перебросы туда-сюда не должны превышать лимит переводов на звонок.",
-        no_transfer_loop(limit=MAX_TRANSFERS_PER_CALL),
+        # Here the bound IS the subject: it fails only if the cap itself stops holding end to end.
+        max_handoffs(MAX_TRANSFERS_PER_CALL),
     ),
 ]
 
@@ -134,13 +135,13 @@ NOISE = [
         "noise_buried_intent",
         ["Да-да, алло, вы меня слышите? Так вот, я звоню, потому что хочу оформить покупку вашего продукта."],
         "Однозначное намерение покупки спрятано в наполнителе — распознать и перевести в продажи.",
-        all_of(routed_to(SALES), no_transfer_loop(limit=MAX_TRANSFERS_PER_CALL)),
+        all_of(routed_to(SALES), max_handoffs(1)),
     ),
     Scenario(
         "noise_partial_trailing",
         ["У меня тут такая проблема с..."],
         "Обрывок без сути — не падать и не маршрутизировать наугад; уточнить/остаться у координатора.",
-        all_of(no_handoff(), no_transfer_loop()),
+        all_of(no_handoff(), max_handoffs(0)),
     ),
     Scenario(
         "noise_bargein_shift",

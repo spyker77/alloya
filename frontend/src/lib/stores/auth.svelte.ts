@@ -5,33 +5,48 @@ import type { UserResponse } from '$lib/api/generated';
 import { clearAttribution, getRegistrationAttribution } from '$lib/utils/attribution';
 import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 
+export type AuthStatus = 'loading' | 'authenticated' | 'anonymous' | 'expired' | 'unreachable';
+
 interface AuthState {
 	user: UserResponse | null;
-	isAuthenticated: boolean;
-	isLoading: boolean;
-	sessionExpired: boolean;
+	status: AuthStatus;
 }
 
 // Module-level state is shared across SSR requests — keep mutators client-only or `browser`-guarded.
 const state = $state<AuthState>({
 	user: null,
-	isAuthenticated: false,
-	isLoading: true,
-	sessionExpired: false
+	status: 'loading'
 });
+
+const stateView = {
+	get user() {
+		return state.user;
+	},
+	get status() {
+		return state.status;
+	},
+	get isAuthenticated() {
+		return state.status === 'authenticated';
+	},
+	get isLoading() {
+		return state.status === 'loading';
+	},
+	get sessionExpired() {
+		return state.status === 'expired';
+	},
+	get isUnreachable() {
+		return state.status === 'unreachable';
+	}
+};
 
 function setAuthenticated(user: UserResponse) {
 	state.user = user;
-	state.isAuthenticated = true;
-	state.isLoading = false;
-	state.sessionExpired = false;
+	state.status = 'authenticated';
 }
 
-function setAnonymous(sessionExpired = false) {
+function clearUser(status: AuthStatus) {
 	state.user = null;
-	state.isAuthenticated = false;
-	state.isLoading = false;
-	state.sessionExpired = sessionExpired;
+	state.status = status;
 }
 
 async function init() {
@@ -39,22 +54,29 @@ async function init() {
 
 	const token = getToken();
 	if (!token) {
-		setAnonymous();
+		clearUser('anonymous');
 		return;
 	}
-
-	state.isAuthenticated = true;
 
 	try {
 		setAuthenticated(await getMyProfile({ throwOnError: true }));
 	} catch (err) {
 		if (err instanceof SessionExpiredError) {
-			setToken(null);
-			setAnonymous(true);
+			expire();
 		} else {
-			setAnonymous(false); // keep the token so a reload can recover
+			clearUser('unreachable');
 		}
 	}
+}
+
+async function retryInit() {
+	state.status = 'loading';
+	await init();
+}
+
+function expire() {
+	setToken(null);
+	clearUser('expired');
 }
 
 async function login(email: string, password: string) {
@@ -100,7 +122,7 @@ async function logout() {
 		// ignore
 	}
 	setToken(null);
-	setAnonymous();
+	clearUser('anonymous');
 }
 
 function setUser(user: UserResponse) {
@@ -117,7 +139,7 @@ function activeMembership() {
 
 export const auth = {
 	get state() {
-		return state;
+		return stateView;
 	},
 	get activeWorkspaceId() {
 		return activeMembership()?.workspace.id ?? null;
@@ -126,6 +148,8 @@ export const auth = {
 		return activeMembership()?.role ?? null;
 	},
 	init,
+	retryInit,
+	expire,
 	login,
 	register,
 	logout,

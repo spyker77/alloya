@@ -1,6 +1,5 @@
-import json
-
 import httpx
+import orjson
 import pytest
 
 from src.notifications.base import (
@@ -62,7 +61,7 @@ async def test_send_message_truncates_to_4096_chars():
     client = TelegramBotClient("123:abc", transport=httpx.MockTransport(handler))
     long_text = "x" * 5000
     await client.send_message(chat_id="7", text=long_text)
-    body = json.loads(seen["body"])
+    body = orjson.loads(seen["body"])
     assert len(body["text"]) == 4096
     assert body["text"] == "x" * 4096
 

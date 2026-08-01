@@ -3,7 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { createMcpConnection, deleteMcpConnection, listMcpConnections } from '$lib/api/generated';
-	import type { McpConnectionResponse as McpConnection, McpTransportEnum } from '$lib/api/generated';
+	import type { McpAuthTypeEnum, McpConnectionResponse as McpConnection, McpTransportEnum } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -44,19 +44,35 @@
 		return t === 'sse' ? m.mcpservers_transport_sse() : m.mcpservers_transport_streamable_http();
 	}
 
+	const authOptions = $derived([
+		{ value: 'bearer', label: m.mcpservers_auth_bearer() },
+		{ value: 'custom_headers', label: m.mcpservers_auth_headers() },
+		{ value: 'none', label: m.mcpservers_auth_none() }
+	]);
+
 	// Add dialog
 	let addDialogOpen = $state(false);
 	let displayName = $state('');
 	let serverUrl = $state('');
 	let transport = $state<McpTransportEnum>('streamable_http');
+	let authType = $state<McpAuthTypeEnum>('bearer');
 	let bearerToken = $state('');
+	let headerRows = $state<{ name: string; value: string }[]>([{ name: '', value: '' }]);
 	let saveError = $state('');
+
+	let filledHeaderRows = $derived(headerRows.filter((r) => r.name.trim() && r.value.trim()));
+	let headerRowsValid = $derived(
+		filledHeaderRows.length > 0 && headerRows.every((r) => (r.name.trim() ? r.value.trim() : !r.value.trim()))
+	);
+	let credentialReady = $derived(authType === 'none' || (authType === 'bearer' ? !!bearerToken : headerRowsValid));
 
 	function openAddDialog() {
 		displayName = '';
 		serverUrl = '';
 		transport = 'streamable_http';
+		authType = 'bearer';
 		bearerToken = '';
+		headerRows = [{ name: '', value: '' }];
 		saveError = '';
 		addDialogOpen = true;
 	}
@@ -77,7 +93,12 @@
 					display_name: displayName.trim(),
 					server_url: serverUrl.trim(),
 					transport,
-					bearer_token: bearerToken
+					auth_type: authType,
+					bearer_token: authType === 'bearer' ? bearerToken : null,
+					headers:
+						authType === 'custom_headers'
+							? Object.fromEntries(filledHeaderRows.map((r) => [r.name.trim(), r.value.trim()]))
+							: null
 				},
 				throwOnError: true
 			});
@@ -230,19 +251,78 @@
 			{/snippet}
 		</Field>
 
-		<Field label={m.mcpservers_token()} required hint={m.mcpservers_tokenhelp()}>
+		<Field label={m.mcpservers_auth()} hint={m.mcpservers_authhelp()}>
 			{#snippet control(props)}
-				<Input
+				<Select
 					{...props}
-					type="password"
-					bind:value={bearerToken}
-					autocomplete="off"
-					spellcheck={false}
-					enterkeyhint="done"
+					value={authType}
+					options={authOptions}
 					disabled={addAction.isLoading}
+					onchange={(v) => (authType = v as McpAuthTypeEnum)}
 				/>
 			{/snippet}
 		</Field>
+
+		{#if authType === 'bearer'}
+			<Field label={m.mcpservers_token()} required hint={m.mcpservers_tokenhelp()}>
+				{#snippet control(props)}
+					<Input
+						{...props}
+						type="password"
+						bind:value={bearerToken}
+						autocomplete="off"
+						spellcheck={false}
+						enterkeyhint="done"
+						disabled={addAction.isLoading}
+					/>
+				{/snippet}
+			</Field>
+		{:else if authType === 'custom_headers'}
+			<fieldset class="space-y-2">
+				<legend class="text-sm font-medium">{m.mcpservers_headers()}</legend>
+				<p class="text-muted-foreground text-sm">{m.mcpservers_headershelp()}</p>
+				{#each headerRows as row, i (i)}
+					<div class="flex gap-2">
+						<Input
+							bind:value={row.name}
+							placeholder={m.mcpservers_headername()}
+							aria-label={m.mcpservers_headername()}
+							autocomplete="off"
+							spellcheck={false}
+							disabled={addAction.isLoading}
+						/>
+						<Input
+							type="password"
+							bind:value={row.value}
+							placeholder={m.mcpservers_headervalue()}
+							aria-label={m.mcpservers_headervalue()}
+							autocomplete="off"
+							spellcheck={false}
+							disabled={addAction.isLoading}
+						/>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon"
+							aria-label={m.common_delete()}
+							disabled={addAction.isLoading || headerRows.length === 1}
+							onclick={() => (headerRows = headerRows.filter((_, idx) => idx !== i))}
+						>
+							<Trash2 class="size-4" />
+						</Button>
+					</div>
+				{/each}
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					disabled={addAction.isLoading || headerRows.length >= 8}
+					onclick={() => (headerRows = [...headerRows, { name: '', value: '' }])}
+				>
+					{m.mcpservers_addheader()}
+				</Button>
+			</fieldset>
+		{/if}
 
 		<div class="flex justify-end gap-2 pt-2">
 			<Button type="button" variant="outline" onclick={() => (addDialogOpen = false)} disabled={addAction.isLoading}>
@@ -251,7 +331,7 @@
 			<Button
 				type="submit"
 				loading={addAction.isLoading}
-				disabled={!displayName.trim() || !serverUrl.trim() || !bearerToken}
+				disabled={!displayName.trim() || !serverUrl.trim() || !credentialReady}
 			>
 				{addAction.isLoading ? m.mcpservers_connecting() : m.mcpservers_connect()}
 			</Button>

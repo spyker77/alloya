@@ -132,7 +132,7 @@ async def run_reflection(
     filtered, dedup_usage = await filter_semantic_duplicates(result.output.guidelines, existing_guidelines)
 
     return ReflectionRunResult(
-        output=ReflectionResult(guidelines=filtered),
+        output=ReflectionResult(lapse=result.output.lapse, guidelines=filtered),
         reflection_usage=result.usage,
         dedup_usage=dedup_usage,
     )

@@ -8,6 +8,8 @@ from src.handlers.call_helpers.messages import MessageBuilder
 
 logger = logging.getLogger(__name__)
 
+DTMF_INPUT_PREFIX = "Собеседник ввёл с клавиатуры телефона:"
+
 
 class CallDTMFHandler:
     def __init__(self, call_handler):
@@ -45,7 +47,7 @@ class CallDTMFHandler:
                     "content": [
                         {
                             "type": "input_text",
-                            "text": f"The user provided the following input via phone keypad: {dtmf_input}",
+                            "text": f"{DTMF_INPUT_PREFIX} {dtmf_input}",
                         }
                     ],
                 },

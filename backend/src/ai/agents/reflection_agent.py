@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import Agent, RunContext
 
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
@@ -37,11 +37,29 @@ class Guideline(BaseModel):
 
 
 class ReflectionResult(BaseModel):
+    lapse: str | None = Field(
+        default=None,
+        max_length=300,
+        description=(
+            "ДОСЛОВНАЯ реплика САМОГО ассистента из этого звонка, которая была хуже, чем следовало. "
+            "null, если такой реплики нет — если ассистент отработал корректно, если проблему создал "
+            "собеседник, или если урок уже есть в списке усвоенного. null — нормальный и частый ответ."
+        ),
+    )
     guidelines: list[Guideline] = Field(
         default_factory=list,
         max_length=2,
         description="0–2 новые рекомендации. Пустой список, если ассистент объективно не мог отработать лучше.",
     )
+
+    @model_validator(mode="after")
+    def no_lesson_without_a_misstep(self) -> "ReflectionResult":
+        if self.guidelines and not self.lapse:
+            raise ValueError(
+                "Нельзя выдать рекомендацию, не указав конкретную реплику ассистента, которая была хуже, "
+                "чем следовало. Либо процитируй её в поле lapse, либо верни пустой список."
+            )
+        return self
 
 
 @dataclass(frozen=True)
@@ -74,9 +92,12 @@ INSTRUCTIONS = """\
 
 ## Твоя задача
 
-Реши, мог ли АССИСТЕНТ (не собеседник) реально отработать лучше — и если да, \
-сформулируй до двух НОВЫХ поведенческих рекомендаций, которых ещё нет в списке выше. \
-Если всё ценное уже усвоено или ассистент отработал корректно — верни пустой список. \
+Сначала найди в звонке КОНКРЕТНУЮ реплику САМОГО ассистента, которая была хуже, чем \
+следовало, и процитируй её дословно в поле `lapse`. Если такой реплики нет — поставь \
+`lapse: null` и верни пустой список рекомендаций; это нормальный и частый ответ.
+
+Только если реплика найдена — сформулируй до двух НОВЫХ поведенческих рекомендаций, \
+которых ещё нет в списке выше. Рекомендация без процитированной реплики недопустима. \
 Не раздувай: одна отличная рекомендация лучше двух посредственных.
 
 ### Что можно критиковать
@@ -172,9 +193,9 @@ def build_instructions(ctx: RunContext[ReflectionDeps]) -> str:
     else:
         existing_block = "(пока ничего не усвоено — любой валидный урок будет новым)"
 
-    sentiment_value = deps.sentiment.value if deps.sentiment else "unknown"
+    sentiment_value = deps.sentiment.value if deps.sentiment else "неизвестна"
     sentiment_score = deps.sentiment_score if deps.sentiment_score is not None else 0.0
-    outcome_summary = deps.outcome_summary or "(no summary)"
+    outcome_summary = deps.outcome_summary or "(сводка отсутствует)"
 
     return INSTRUCTIONS.format(
         role_name=deps.role_name,

@@ -8,10 +8,11 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.enums.telephony import CallSessionStatusEnum, EndCallReasonEnum
+from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
 from src.infrastructure.db import get_db
 from src.models.call import Call
 from src.models.call_session import CallSession
+from src.services.call_termination import terminalize_call
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -151,6 +152,8 @@ class CallSessionService:
         if not stale_sessions:
             return 0
 
+        await self._terminalize_wedged_calls([session.call_id for session in stale_sessions])
+
         for session in stale_sessions:
             session.status = CallSessionStatusEnum.STALE
             session.ended_at = utcnow()
@@ -162,6 +165,13 @@ class CallSessionService:
 
         await self.db.commit()
         return len(stale_sessions)
+
+    async def _terminalize_wedged_calls(self, call_ids: list[UUID]) -> None:
+        result = await self.db.execute(select(Call.id, Call.started_at).where(Call.id.in_(call_ids)))
+        for call_id, started_at in result.all():
+            status = CallStatusEnum.COMPLETED if started_at is not None else CallStatusEnum.ERROR
+            if await terminalize_call(self.db, call_id, status, EndCallReasonEnum.HEARTBEAT_TIMEOUT):
+                logger.warning(f"Terminalized wedged call {call_id} as {status} — no heartbeat, handler is gone")
 
     async def get_all_active_sessions_with_call_data(self, workspace_id: UUID) -> list[dict]:
         result = await self.db.execute(

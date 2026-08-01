@@ -392,7 +392,6 @@ class AssistantService:
             system_prompt=source.system_prompt,
             voice=source.voice,
             amplua=source.amplua,
-            tools=source.tools,
             enabled_builtin_tools=source.enabled_builtin_tools,
             first_message_mode=source.first_message_mode,
             first_message=source.first_message,

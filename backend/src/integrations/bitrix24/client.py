@@ -23,6 +23,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
 WEBHOOK_PATH_RE = re.compile(r"/rest/(?P<user_id>\d+)/(?P<code>[A-Za-z0-9]+)/?$")
+AUTH_ERROR_CODES = frozenset({"INVALID_CREDENTIALS", "WRONG_AUTH_TYPE", "EXPIRED_TOKEN", "OAUTH"})
+RATE_LIMIT_ERROR_CODES = frozenset({"QUERY_LIMIT_EXCEEDED", "OPERATION_TIME_LIMIT"})
+NOT_FOUND_ERROR_CODES = frozenset({"NOT_FOUND", "ERROR_NOT_FOUND"})
 
 
 class Bitrix24WebhookCredentials:
@@ -111,11 +114,12 @@ class Bitrix24Client:
         except ValueError:
             payload = None
 
+        if isinstance(payload, dict) and ("error" in payload or "error_description" in payload):
+            error_code = str(payload.get("error") or "")
+            description = str(payload.get("error_description") or "") or error_code or "Bitrix24 error"
+            self._raise_for_error(method, error_code, description, status)
+
         if 200 <= status < 300:
-            if isinstance(payload, dict) and "error" in payload:
-                error_code = str(payload.get("error") or "")
-                description = str(payload.get("error_description") or error_code or "Bitrix24 error")
-                self._raise_for_error(method, error_code, description)
             return payload.get("result") if isinstance(payload, dict) else payload
 
         if status in (401, 403):
@@ -129,14 +133,19 @@ class Bitrix24Client:
         raise IntegrationTransientError(f"Bitrix24 server error ({status}): {body_text}")
 
     @staticmethod
-    def _raise_for_error(method: str, code: str, description: str) -> None:
+    def _raise_for_error(method: str, code: str, description: str, status: int) -> None:
         normalized = code.upper()
-        if normalized in {"INVALID_CREDENTIALS", "WRONG_AUTH_TYPE", "EXPIRED_TOKEN", "OAUTH"}:
+        if normalized in AUTH_ERROR_CODES:
             raise IntegrationAuthError(f"Bitrix24 auth error during {method}: {description}")
-        if normalized == "QUERY_LIMIT_EXCEEDED":
+        if normalized in RATE_LIMIT_ERROR_CODES:
             raise IntegrationRateLimitError(f"Bitrix24 rate limit during {method}: {description}")
-        if normalized in {"NOT_FOUND", "ERROR_NOT_FOUND"}:
+        if normalized in NOT_FOUND_ERROR_CODES:
             raise IntegrationNotFoundError(f"Bitrix24 entity not found during {method}: {description}")
+        # Only a rejected webhook flips the connection to NEEDS_REAUTH; a rejected field does not.
+        if status in (401, 403):
+            raise IntegrationAuthError(f"Bitrix24 rejected the webhook ({status}): {description}")
+        if status >= 500:
+            raise IntegrationTransientError(f"Bitrix24 server error during {method} ({status}): {description}")
         raise IntegrationConfigError(f"Bitrix24 rejected {method}: {description}")
 
     async def get_current_user(self) -> dict[str, Any]:
@@ -164,6 +173,12 @@ class Bitrix24Client:
         contact_id = contact_ids[0]
         contact = await self.call("crm.contact.get", {"id": contact_id})
         return contact if isinstance(contact, dict) else None
+
+    async def find_duplicates_by_phone(self, phone: str) -> dict[str, list[Any]]:
+        result = await self.call("crm.duplicate.findbycomm", {"type": "PHONE", "values": [phone]})
+        if not isinstance(result, dict):
+            return {}
+        return {key: value for key, value in result.items() if isinstance(value, list)}
 
     async def add_call_activity(self, fields: dict[str, Any]) -> int:
         result = await self.call("crm.activity.add", {"fields": fields})

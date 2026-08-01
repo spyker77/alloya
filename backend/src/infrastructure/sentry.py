@@ -13,6 +13,7 @@ def init_sentry() -> None:
         environment=CONFIG.ENVIRONMENT.value,
         release=CONFIG.APP_VERSION,
         send_default_pii=False,
+        include_local_variables=False,
         traces_sample_rate=0.0,
         profiles_sample_rate=0.0,
         attach_stacktrace=True,

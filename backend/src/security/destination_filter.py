@@ -33,10 +33,14 @@ def looks_like_bad_destination(phone: str) -> str | None:
     return None
 
 
+def allowed_country_codes_list() -> str:
+    return ", ".join(c.prefix for c in ALLOWED_COUNTRIES)
+
+
 def allowed_country_codes_phrase() -> str:
     prefixes = [c.prefix for c in ALLOWED_COUNTRIES]
     if not prefixes:
         return ""
     if len(prefixes) == 1:
         return f"кодом {prefixes[0]}"
-    return f"кодами {', '.join(prefixes)}"
+    return f"кодами {allowed_country_codes_list()}"

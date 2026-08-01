@@ -15,7 +15,11 @@ logger = logging.getLogger(__name__)
 # Yandex realtime transiently rejects an empty model turn with "INVALID_ARGUMENT: Empty text" — a benign
 # server-side hiccup, not a protocol failure; dropping the turn and continuing beats hard-killing the session.
 EMPTY_TEXT_MARKER = "Empty text"  # an empty model turn produced nothing → re-prompt for a real answer
-RECOVERABLE_ERROR_MARKERS = ("WAITING_FOR_TOOL_RESULT", EMPTY_TEXT_MARKER)
+# Yandex's own server-VAD tries to close the caller's turn while the agent is still generating and then
+# complains about its own command. We never send it (grep: no input_audio_buffer.commit anywhere), nothing
+# is lost, and the agent still produces its turn — so killing a live call over it is our bug, not theirs.
+ILLEGAL_COMMAND_MARKER = "illegal command"
+RECOVERABLE_ERROR_MARKERS = ("WAITING_FOR_TOOL_RESULT", EMPTY_TEXT_MARKER, ILLEGAL_COMMAND_MARKER)
 
 
 def _error_text(error: Any) -> str:
@@ -59,12 +63,27 @@ async def connect_realtime_ws(ws_url: str, ws_headers: dict) -> ClientConnection
     raise RuntimeError("unreachable")
 
 
+BLOCKED_ACTION_INSTRUCTIONS = (
+    "Действие во внешней системе НЕ выполнено. Скажи собеседнику прямо, что сделать это сейчас не получилось, "
+    "и объясни причину из результата инструмента. НЕ говори, что запись создана, изменена, перенесена или "
+    "отменена. Не вызывай инструменты в этом ответе и не повторяй это действие."
+)
+
+
+def blocked_action_command() -> dict:
+    return {
+        "type": "response.create",
+        "response": {"tool_choice": "none", "instructions": BLOCKED_ACTION_INSTRUCTIONS},
+    }
+
+
 async def send_tool_response(
     ws: Any,
     tool_call_id: str,
     tool_name: str,
     output: str,
     call_id: str,
+    action_blocked: bool,
 ) -> None:
     if not ws or not tool_call_id:
         logger.warning(f"Call {call_id} - Cannot send tool response: missing ws or call_id")
@@ -83,7 +102,8 @@ async def send_tool_response(
                 }
             ).decode()
         )
-        await ws.send(orjson.dumps({"type": "response.create"}).decode())
+        command = blocked_action_command() if action_blocked else trigger_response()
+        await ws.send(orjson.dumps(command).decode())
     except Exception:
         logger.exception(f"Call {call_id} - Error sending tool response for {tool_name}")
 

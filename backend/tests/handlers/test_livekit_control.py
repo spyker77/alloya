@@ -115,7 +115,7 @@ async def test_transfer_dials_human_into_room(monkeypatch):
     assert req.room_name == "room-7"
     assert req.sip_number == ""  # transfer uses the trunk default caller-ID
     assert req.max_call_duration.seconds > 0  # cost cap on the outbound leg
-    assert lk.aclose.await_count == 2  # resolve + create each open and close a client
+    assert lk.aclose.await_count == 3  # occupancy check + resolve + create each open and close a client
 
 
 async def test_dial_outbound_dials_callee_into_room(monkeypatch):
@@ -160,7 +160,7 @@ async def test_dial_returns_false_on_error(monkeypatch, dial):
     monkeypatch.setattr(client, "_api", lambda: lk)
 
     assert await dial(client, "room-7", "+74951234567") is False
-    assert lk.aclose.await_count == 2  # both clients (resolve + the failed create) still closed
+    assert lk.aclose.await_count == (3 if dial is _via_transfer else 2)
 
 
 async def test_initiate_livekit_call_returns_room_named_by_call_id(monkeypatch):

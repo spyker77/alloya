@@ -2,8 +2,7 @@ from datetime import datetime
 from typing import Annotated, Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
-from pydantic import ValidationError as PydanticValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from src.enums.assistant import (
     VOICE_AMPLUA_COMPATIBILITY,
@@ -15,20 +14,7 @@ from src.enums.assistant import (
     YandexVoiceEnum,
 )
 from src.schemas.knowledge import KnowledgeDocumentResponse
-from src.schemas.tool import CustomToolDefinition
 from src.security.phone import E164_PATTERN
-
-
-def validate_custom_tools(tools: list[dict]) -> list[dict]:
-    for index, tool in enumerate(tools):
-        try:
-            CustomToolDefinition.model_validate(tool)
-        except PydanticValidationError as e:
-            name = (tool.get("function") or {}).get("name") or tool.get("name") or f"#{index + 1}"
-            first = e.errors()[0]
-            field = ".".join(str(part) for part in first["loc"]) or "—"
-            raise ValueError(f"Инструмент «{name}», поле «{field}»: {first['msg']}") from e
-    return tools
 
 
 def validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str) -> None:
@@ -70,7 +56,6 @@ class AssistantCreate(BaseModel):
         ...,
         description="Who speaks first: user-speaks-first or assistant-speaks-first",
     )
-    tools: list[dict] = Field(default_factory=list, description="Custom tool definitions")
     enabled_builtin_tools: list[BuiltinToolEnum] = Field(default_factory=list, description="Built-in tools to enable")
     recording_enabled: bool = Field(..., description="Enable call recording")
     recording_consent_message: str | None = Field(
@@ -113,11 +98,6 @@ class AssistantCreate(BaseModel):
         ),
     )
 
-    @field_validator("tools")
-    @classmethod
-    def reject_malformed_tools(cls, v: list[dict]) -> list[dict]:
-        return validate_custom_tools(v)
-
     @model_validator(mode="after")
     def require_consent_message_when_recording(self) -> Self:
         if self.recording_enabled and not self.recording_consent_message:
@@ -159,7 +139,6 @@ class AssistantUpdate(BaseModel):
     amplua: YandexAmpluaEnum = None
     first_message: str | None = None
     first_message_mode: FirstMessageModeEnum = None
-    tools: list[dict] = None
     enabled_builtin_tools: list[BuiltinToolEnum] = None
     recording_enabled: bool = None
     recording_consent_message: str | None = None
@@ -170,11 +149,6 @@ class AssistantUpdate(BaseModel):
     self_improve_enabled: bool = None
     enabled_integration_connection_ids: list[UUID] | None = None
     enabled_mcp_connection_ids: list[UUID] | None = None
-
-    @field_validator("tools")
-    @classmethod
-    def reject_malformed_tools(cls, v: list[dict] | None) -> list[dict] | None:
-        return validate_custom_tools(v) if v is not None else v
 
     @model_validator(mode="after")
     def require_consent_message_when_recording(self) -> Self:
@@ -223,7 +197,6 @@ class AssistantResponse(BaseModel):
     amplua: YandexAmpluaEnum
     first_message: str | None
     first_message_mode: FirstMessageModeEnum
-    tools: list[dict]
     enabled_builtin_tools: StoredBuiltinTools
     recording_enabled: bool
     recording_consent_message: str | None

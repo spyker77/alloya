@@ -9,9 +9,11 @@ from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import (
     CallSessionStatusEnum,
     CallStatusEnum,
+    EndCallReasonEnum,
 )
 from src.models.assistant import assistant_knowledge_documents
 from src.models.call import Call
+from src.services.call_session import STALE_THRESHOLD_SECONDS
 from src.services.knowledge import KnowledgeService
 from src.taskiq.tasks.maintenance import (
     cleanup_stale_call_sessions_task,
@@ -206,3 +208,58 @@ async def test_reconcile_attaches_missing_files_when_link_errored_earlier(
     assert result["files_attached"] == 1
     await db_session.refresh(assistant)
     assert assistant.vector_store_id is not None
+
+
+async def test_stale_session_task_terminalizes_a_wedged_call_long_before_the_reaper(
+    db_session,
+    create_call,
+    create_phone_number,
+    create_call_session,
+    test_user,
+):
+    phone = await create_phone_number()
+    call = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id, started_at=None)
+    await create_call_session(
+        call_id=call.id,
+        phone_number_id=phone.id,
+        workspace_id=test_user.workspace_id,
+        last_heartbeat_at=utcnow() - timedelta(seconds=STALE_THRESHOLD_SECONDS + 10),
+    )
+    await db_session.commit()
+
+    assert (await reap_stuck_processing_calls_task())["stuck_calls_reaped"] == 0
+
+    result = await cleanup_stale_call_sessions_task()
+
+    assert result["stale_sessions_cleaned"] == 1
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.ERROR
+    assert call.end_call_reason == EndCallReasonEnum.HEARTBEAT_TIMEOUT
+
+
+async def test_stale_session_task_keeps_the_duration_of_a_call_that_did_connect(
+    db_session,
+    create_call,
+    create_phone_number,
+    create_call_session,
+    test_user,
+):
+    phone = await create_phone_number()
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        phone_number_id=phone.id,
+        started_at=utcnow() - timedelta(seconds=180),
+    )
+    await create_call_session(
+        call_id=call.id,
+        phone_number_id=phone.id,
+        workspace_id=test_user.workspace_id,
+        last_heartbeat_at=utcnow() - timedelta(seconds=STALE_THRESHOLD_SECONDS + 10),
+    )
+    await db_session.commit()
+
+    await cleanup_stale_call_sessions_task()
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.COMPLETED
+    assert 178 <= call.duration <= 185

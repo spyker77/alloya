@@ -151,8 +151,9 @@ async def test_release_workspace_rented_phones_includes_byoc_forwarding(db_sessi
     service = _make_service(db_session, manager)
 
     released = await service.release_workspace_rented_phones(test_user.workspace_id)
+    await db_session.commit()
 
-    assert released == 2
+    assert len(released) == 2
     await db_session.refresh(fwd)
     await db_session.refresh(rented)
     await db_session.refresh(byoc_sip)

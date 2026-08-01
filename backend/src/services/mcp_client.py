@@ -1,7 +1,9 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import re
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -12,14 +14,20 @@ from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 from src.enums.mcp import McpTransportEnum
+from src.services.mcp_session_pool import mcp_session_pool
 from src.utils.ssrf import UnsafeUrlError, assert_safe_url
 
 logger = logging.getLogger(__name__)
 
 MCP_CONNECT_TIMEOUT = 15.0  # transport + initialize + list_tools
-MCP_CALL_TIMEOUT = 20.0  # per tool invocation (bounds voice dead-air; tune later)
+MCP_CALL_TIMEOUT = 12.0
 MCP_MAX_TOOLS = 50
 MCP_MAX_DESC_LEN = 1024
+MCP_MAX_NAME_LEN = 48
+MCP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+MCP_MAX_SCHEMA_BYTES = 8192
+MCP_MAX_SCHEMA_DEPTH = 8
+MCP_MAX_RESULT_LEN = 8192
 
 
 class McpClientError(Exception):
@@ -45,9 +53,42 @@ def _no_redirect_http_client(
     return httpx.AsyncClient(**kwargs)
 
 
+def _strip_control_chars(text: str) -> str:
+    return "".join(ch for ch in text if ch == "\n" or ch == "\t" or ord(ch) >= 0x20)
+
+
 def _sanitize_description(text: str) -> str:
-    cleaned = "".join(ch for ch in text if ch == "\n" or ch == "\t" or ord(ch) >= 0x20)
-    return cleaned[:MCP_MAX_DESC_LEN].strip()
+    return _strip_control_chars(text)[:MCP_MAX_DESC_LEN].strip()
+
+
+def is_valid_tool_name(name: Any) -> bool:
+    return isinstance(name, str) and 0 < len(name) <= MCP_MAX_NAME_LEN and bool(MCP_NAME_RE.match(name))
+
+
+def _sanitize_schema(node: Any, depth: int = 0) -> Any:
+    if depth > MCP_MAX_SCHEMA_DEPTH:
+        return None
+    if isinstance(node, str):
+        return _strip_control_chars(node)[:MCP_MAX_DESC_LEN]
+    if isinstance(node, list):
+        return [cleaned for item in node if (cleaned := _sanitize_schema(item, depth + 1)) is not None]
+    if isinstance(node, dict):
+        return {
+            str(key)[:MCP_MAX_DESC_LEN]: cleaned
+            for key, value in node.items()
+            if (cleaned := _sanitize_schema(value, depth + 1)) is not None
+        }
+    return node
+
+
+def sanitize_tool_schema(schema: Any) -> dict:
+    empty = {"type": "object", "properties": {}}
+    if not isinstance(schema, dict):
+        return empty
+    cleaned = _sanitize_schema(schema)
+    if not isinstance(cleaned, dict) or not cleaned or len(orjson.dumps(cleaned)) > MCP_MAX_SCHEMA_BYTES:
+        return empty
+    return cleaned
 
 
 def _tool_annotations(tool: Any) -> dict | None:
@@ -71,91 +112,106 @@ async def _assert_url_allowed(url: str) -> None:
         raise McpUrlNotAllowedError(str(e)) from e
 
 
-def _result_to_text(result: Any) -> str:
+@dataclass(frozen=True)
+class McpToolResult:
+    text: str
+    is_error: bool
+
+
+def _result_to_text(result: Any) -> McpToolResult:
     if getattr(result, "structuredContent", None):
-        return orjson.dumps(result.structuredContent).decode()
-    parts = [text for item in (result.content or []) if (text := getattr(item, "text", None))]
-    return "\n".join(parts)
+        text = orjson.dumps(result.structuredContent).decode()
+    else:
+        parts = [part for item in (result.content or []) if (part := getattr(item, "text", None))]
+        text = "\n".join(parts)
+    if getattr(result, "isError", False):
+        return McpToolResult(f"Инструмент вернул ошибку: {text[:MCP_MAX_RESULT_LEN]}", True)
+    return McpToolResult(text[:MCP_MAX_RESULT_LEN], False)
 
 
 class McpClientService:
-    @asynccontextmanager
-    async def _open_session(
+    @staticmethod
+    def _session_factory(
+        server_url: str,
+        transport: McpTransportEnum,
+        headers: dict[str, str],
+        timeout: float,
+    ) -> Callable[[], AbstractAsyncContextManager[ClientSession]]:
+        @asynccontextmanager
+        async def open_session() -> AsyncIterator[ClientSession]:
+            if transport == McpTransportEnum.SSE:
+                async with (
+                    sse_client(
+                        server_url, headers=headers, timeout=timeout, httpx_client_factory=_no_redirect_http_client
+                    ) as (read, write),
+                    ClientSession(read, write) as session,
+                ):
+                    yield session
+            else:
+                async with (
+                    _no_redirect_http_client(headers=headers, timeout=httpx.Timeout(timeout)) as http_client,
+                    streamable_http_client(server_url, http_client=http_client) as (read, write, _),
+                    ClientSession(read, write) as session,
+                ):
+                    yield session
+
+        return open_session
+
+    async def _run(
         self,
         server_url: str,
         transport: McpTransportEnum,
-        token: str,
+        headers: dict[str, str],
+        op,
         timeout: float,
-    ) -> AsyncIterator[ClientSession]:
-        headers = {"Authorization": f"Bearer {token}"}
-        if transport == McpTransportEnum.SSE:
-            async with (
-                sse_client(
-                    server_url, headers=headers, timeout=timeout, httpx_client_factory=_no_redirect_http_client
-                ) as (read, write),
-                ClientSession(read, write) as session,
-            ):
-                await session.initialize()
-                yield session
-        else:
-            async with (
-                _no_redirect_http_client(headers=headers, timeout=httpx.Timeout(timeout)) as http_client,
-                streamable_http_client(server_url, http_client=http_client) as (read, write, _),
-                ClientSession(read, write) as session,
-            ):
-                await session.initialize()
-                yield session
+    ):
+        factory = self._session_factory(server_url, transport, headers, MCP_CONNECT_TIMEOUT)
+        async with asyncio.timeout(timeout):
+            await _assert_url_allowed(server_url)
+            return await mcp_session_pool.run(server_url, transport, headers, factory, op, timeout)
 
     async def discover_tools(
         self,
         server_url: str,
         transport: McpTransportEnum,
-        token: str,
+        headers: dict[str, str],
         timeout: float = MCP_CONNECT_TIMEOUT,
     ) -> list[dict]:
-        await _assert_url_allowed(server_url)
         try:
-            async with (
-                asyncio.timeout(timeout),
-                self._open_session(server_url, transport, token, timeout) as session,
-            ):
-                result = await session.list_tools()
+            result = await self._run(server_url, transport, headers, lambda s: s.list_tools(), timeout)
         except McpClientError:
             raise
         except Exception as e:
-            raise McpClientError(f"failed to list tools: {e}") from e
+            raise McpClientError(f"failed to list tools: {type(e).__name__}: {e}") from e
 
         return [
             {
                 "name": tool.name,
                 "description": _sanitize_description(tool.description or ""),
-                "parameters": tool.inputSchema or {"type": "object", "properties": {}},
+                "parameters": sanitize_tool_schema(tool.inputSchema),
                 "annotations": _tool_annotations(tool),
             }
             for tool in result.tools[:MCP_MAX_TOOLS]
+            if is_valid_tool_name(tool.name)
         ]
 
     async def call_tool(
         self,
         server_url: str,
         transport: McpTransportEnum,
-        token: str,
+        headers: dict[str, str],
         name: str,
         arguments: dict,
-    ) -> str:
-        await _assert_url_allowed(server_url)
+    ) -> McpToolResult:
+        def op(session: ClientSession):
+            return session.call_tool(name, arguments, read_timeout_seconds=timedelta(seconds=MCP_CALL_TIMEOUT))
+
         try:
-            async with (
-                asyncio.timeout(MCP_CALL_TIMEOUT),
-                self._open_session(server_url, transport, token, MCP_CONNECT_TIMEOUT) as session,
-            ):
-                result = await session.call_tool(
-                    name, arguments, read_timeout_seconds=timedelta(seconds=MCP_CALL_TIMEOUT)
-                )
+            result = await self._run(server_url, transport, headers, op, MCP_CALL_TIMEOUT)
         except McpClientError:
             raise
         except Exception as e:
-            raise McpClientError(f"tool call failed: {e}") from e
+            raise McpClientError(f"tool call failed: {type(e).__name__}: {e}") from e
         return _result_to_text(result)
 
 

@@ -15,13 +15,18 @@ def elapsed_call_seconds(ended_at: datetime) -> ColumnElement[int]:
     return cast(func.coalesce(func.greatest(elapsed, 0), 0), Integer)
 
 
-async def terminalize_call(db: AsyncSession, call_id: UUID, end_call_reason: EndCallReasonEnum) -> bool:
+async def terminalize_call(
+    db: AsyncSession,
+    call_id: UUID,
+    status: CallStatusEnum,
+    end_call_reason: EndCallReasonEnum,
+) -> bool:
     ended_at = utcnow()
     result = await db.execute(
         update(Call)
         .where(Call.id == call_id, Call.status == CallStatusEnum.PROCESSING)
         .values(
-            status=CallStatusEnum.COMPLETED,
+            status=status,
             ended_at=ended_at,
             end_call_reason=end_call_reason,
             duration=elapsed_call_seconds(ended_at),

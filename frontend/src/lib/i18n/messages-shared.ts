@@ -146,6 +146,7 @@ export const errors_pagenotfounddesc = (): string => 'Запрашиваемая
 export const errors_requestfailed = (p: { code: number }): string => `Ошибка запроса (код ${p.code})`;
 export const errors_servererror = (): string => 'Ошибка сервера';
 export const errors_servererrordesc = (): string => 'Возникла проблема при обработке запроса. Попробуйте позже.';
+export const errors_servernotresponding = (): string => 'Сервер не отвечает. Попробуйте ещё раз.';
 export const errors_serviceunavailable = (): string => 'Сервис временно недоступен';
 export const errors_unexpectederror = (): string => 'Произошла непредвиденная ошибка.';
 export const errors_validationerror = (): string => 'Проверьте введённые данные';

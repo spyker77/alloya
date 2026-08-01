@@ -53,7 +53,7 @@ from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import EventDispatcher, OpenAIEventDispatcher
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
-from src.infrastructure.db import engine, get_db
+from src.infrastructure.db import async_session_maker, engine, get_db
 from src.infrastructure.payments.factory import create_payment_provider
 from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
@@ -61,13 +61,21 @@ from src.infrastructure.rate_limiter import RateLimitConfig
 from src.infrastructure.redis import get_redis, redis_context
 from src.infrastructure.storage import close_storage, init_storage, save_file
 from src.integrations import registry as integration_registry
-from src.integrations.base import AuthField, AuthMethod, ConnectResult, IntegrationContext, ProviderSpec
+from src.integrations.base import (
+    AuthField,
+    AuthMethod,
+    ConnectResult,
+    IntegrationContext,
+    IntegrationOutcome,
+    ProviderSpec,
+)
 from src.integrations.crypto import get_default_crypto
 from src.main import app
 from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.campaign import Campaign
+from src.models.cost_event import CostEvent
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
 from src.models.phone_number import PhoneNumber
@@ -85,6 +93,7 @@ from src.services.fx import FX_REDIS_KEY
 from src.services.health import HealthService
 from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.services.live import LiveConnectionManager
+from src.services.mcp_session_pool import mcp_session_pool
 from src.services.numbers import (
     AttachedRental,
     AvailableNumber,
@@ -146,6 +155,12 @@ async def _clear_integration_token_cache():
         async for key in redis.scan_iter(match="integration:*:token:*"):
             await redis.delete(key)
     yield
+
+
+@pytest.fixture(autouse=True)
+async def _close_mcp_session_pool():
+    yield
+    await mcp_session_pool.aclose()
 
 
 @pytest.fixture(autouse=True)
@@ -251,6 +266,82 @@ async def fresh_session_db(_override_db, db_connection, monkeypatch):
     yield
 
 
+@dataclass
+class CommittedBillingWorld:
+    workspace_id: UUID
+    plan_id: UUID
+    subscription_id: UUID
+
+    async def add_completed_call(self, duration: int) -> UUID:
+        async with async_session_maker() as session:
+            call = Call(
+                direction=CallDirectionEnum.OUTGOING,
+                called_number="+1234567890",
+                outgoing_number="+0987654321",
+                status=CallStatusEnum.COMPLETED,
+                workspace_id=self.workspace_id,
+                currency=CurrencyEnum.RUB,
+                duration=duration,
+            )
+            session.add(call)
+            await session.commit()
+            return call.id
+
+    async def subscription(self) -> Subscription:
+        async with async_session_maker() as session:
+            result = await session.execute(select(Subscription).where(Subscription.id == self.subscription_id))
+            return result.scalar_one()
+
+    async def cost_events(self) -> list[CostEvent]:
+        async with async_session_maker() as session:
+            result = await session.execute(select(CostEvent).where(CostEvent.workspace_id == self.workspace_id))
+            return list(result.scalars().all())
+
+
+@pytest.fixture
+async def committed_billing_world(_override_db, monkeypatch):
+    monkeypatch.setattr("src.infrastructure.db.async_session_maker", async_session_maker)
+    now = utcnow()
+    anchor_day = now.day
+    async with async_session_maker() as session:
+        plan = BillingPlan(
+            name="Race",
+            slug=f"race-{uuid4().hex[:8]}",
+            tier="race",
+            monthly_price=990_000,
+            yearly_price=9_900_000,
+            currency=CurrencyEnum.RUB,
+            included_minutes=1_000,
+            price_per_extra_minute=1_200,
+            is_active=False,
+            sort_order=99,
+        )
+        workspace = Workspace(name="Race", slug=f"race-{uuid4().hex[:12]}")
+        session.add_all([plan, workspace])
+        await session.flush()
+        subscription = Subscription(
+            workspace_id=workspace.id,
+            plan_id=plan.id,
+            status=SubscriptionStatusEnum.ACTIVE,
+            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+            billing_anchor_day=anchor_day,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+            current_period_start=now,
+            current_period_end=next_billing_date(anchor_day, now, BillingIntervalEnum.MONTHLY),
+            credit_balance=10_000_000,
+        )
+        session.add(subscription)
+        await session.commit()
+        world = CommittedBillingWorld(workspace.id, plan.id, subscription.id)
+
+    yield world
+
+    async with async_session_maker() as session:
+        await session.execute(delete(Workspace).where(Workspace.id == world.workspace_id))
+        await session.execute(delete(BillingPlan).where(BillingPlan.id == world.plan_id))
+        await session.commit()
+
+
 @pytest.fixture
 async def redis_client():
     async for redis in get_redis():
@@ -291,7 +382,6 @@ async def patch_httpx_for_testing(monkeypatch, test_client):
         original_init(self, *args, **kwargs)
 
     monkeypatch.setattr(httpx.AsyncClient, "__init__", patched_init)
-    monkeypatch.setattr("src.services.custom_tool.assert_safe_url", lambda url: None)
 
 
 SEND_EMAIL_CONSUMERS = (
@@ -700,9 +790,7 @@ def tool_context(assistant_config_factory):
 
 @pytest.fixture
 def tool_dispatcher(tool_context):
-    with patch("src.handlers.call_helpers.tool_dispatch.get_custom_tool_service") as mock_get:
-        mock_get.return_value = MagicMock()
-        return ToolDispatcher(ctx=tool_context)
+    return ToolDispatcher(ctx=tool_context, transcript=[])
 
 
 @pytest.fixture
@@ -713,6 +801,7 @@ def call_tools_executor():
         handler.update_call_messages = AsyncMock()
         handler.request_hangup = AsyncMock()
         handler.enter_monitor_mode = AsyncMock()
+        handler._cp_play_reengagement = AsyncMock()
         handler.provider_ws = AsyncMock()
 
         handler.call = MagicMock()
@@ -1272,6 +1361,7 @@ def _integration_fake_tool() -> ToolDefinition:
     return ToolDefinition(
         name="yclients_book_appointment",
         description="Book an appointment in YCLIENTS.",
+        writes_external=True,
         parameters={
             "type": "object",
             "properties": {"service_id": {"type": "integer"}},
@@ -1311,7 +1401,7 @@ def fake_integration_spec_factory():
         provider: IntegrationProviderEnum = IntegrationProviderEnum.YCLIENTS,
         tool_prefix: str = "yclients_",
         validator_result: ConnectResult | Exception | None = None,
-        executor_result: str | Exception | None = None,
+        executor_result: str | IntegrationOutcome | Exception | None = None,
         auth_type: IntegrationAuthTypeEnum = IntegrationAuthTypeEnum.STATIC_TOKEN,
         marketplace_listing_url: str | None = None,
         marketplace_install_result=None,
@@ -1330,10 +1420,12 @@ def fake_integration_spec_factory():
                 raise validator_result
             return validator_result
 
-        async def _executor(_ctx: IntegrationContext, _name: str, _args: dict[str, Any]) -> str:
+        async def _executor(_ctx: IntegrationContext, _name: str, _args: dict[str, Any]) -> IntegrationOutcome:
             if isinstance(executor_result, Exception):
                 raise executor_result
-            return executor_result
+            if isinstance(executor_result, IntegrationOutcome):
+                return executor_result
+            return IntegrationOutcome.written(executor_result)
 
         installer = None
         if marketplace_install_result is not None:

@@ -6,6 +6,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from src.services.call import CallSearchTimeout
+
 
 class ErrorDetail(BaseModel):
     code: str
@@ -46,6 +48,20 @@ def setup_exception_handlers(app: FastAPI) -> None:
             headers=dict(exc.headers) if exc.headers else None,
         )
 
+    @app.exception_handler(CallSearchTimeout)
+    async def call_search_timeout_handler(request: Request, exc: CallSearchTimeout) -> JSONResponse:
+        error_response = ErrorResponse(
+            error=ErrorDetail(
+                code="search_too_expensive",
+                message="Поиск занял слишком много времени. Уточните запрос и попробуйте ещё раз.",
+            )
+        )
+
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content=error_response.model_dump(exclude_none=True),
+        )
+
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
         # Strip `ctx` — Pydantic V2 may stash non-serializable ValueError instances there.
@@ -69,7 +85,12 @@ def setup_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-        error_response = ErrorResponse(error=ErrorDetail(code="internal_error", message="An unexpected error occurred"))
+        error_response = ErrorResponse(
+            error=ErrorDetail(
+                code="internal_error",
+                message="Произошла непредвиденная ошибка",
+            )
+        )
 
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

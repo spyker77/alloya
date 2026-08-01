@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
 from typing import ClassVar
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import pytest
 from sqlalchemy import func, select
 
@@ -45,8 +45,6 @@ class _FakeResponse:
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
-            import httpx
-
             raise httpx.HTTPStatusError(
                 "err",
                 request=httpx.Request("POST", "https://api-metrika.yandex.net/"),
@@ -320,24 +318,14 @@ async def test_metrica_authorization_header(db_session, monkeypatch):
     assert _FakeClient.captured[0]["headers"]["Authorization"] == "OAuth token123"
 
 
-async def test_on_payment_credited_emits_paid_conversion(db_session, monkeypatch):
-    monkeypatch.setattr(
-        "src.taskiq.tasks.billing.revive_workspace_suspended_phones_task.kiq",
-        AsyncMock(),
-        raising=False,
-    )
+async def test_on_payment_credited_emits_paid_conversion(db_session):
     ws = await _make_workspace(db_session, {"ym_client_id": "CID"})
     await db_session.commit()
     await on_payment_credited(ws.id)
     assert await _count_events(db_session, ws.id) == 1
 
 
-async def test_on_payment_credited_skips_organic_workspace(db_session, monkeypatch):
-    monkeypatch.setattr(
-        "src.taskiq.tasks.billing.revive_workspace_suspended_phones_task.kiq",
-        AsyncMock(),
-        raising=False,
-    )
+async def test_on_payment_credited_skips_organic_workspace(db_session):
     ws = await _make_workspace(db_session, attribution=None)  # organic
     await db_session.commit()
     await on_payment_credited(ws.id)
@@ -345,12 +333,6 @@ async def test_on_payment_credited_skips_organic_workspace(db_session, monkeypat
 
 
 async def test_on_payment_credited_non_fatal_if_emit_raises(db_session, monkeypatch, caplog):
-    monkeypatch.setattr(
-        "src.taskiq.tasks.billing.revive_workspace_suspended_phones_task.kiq",
-        AsyncMock(),
-        raising=False,
-    )
-
     async def _boom(*args, **kwargs):
         raise RuntimeError("emit blew up")
 

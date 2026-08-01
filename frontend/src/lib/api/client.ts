@@ -33,10 +33,16 @@ export class ApiValidationError extends Error {
 }
 
 export class SessionExpiredError extends Error {
-	constructor(message = 'Session expired') {
+	constructor(message: string) {
 		super(message);
 		this.name = 'SessionExpiredError';
 	}
+}
+
+function fallbackMessage(statusCode: number): string {
+	if (RETRYABLE_STATUS.has(statusCode)) return m.errors_serviceunavailable();
+	if (statusCode === 401) return m.auth_sessionexpired();
+	return m.errors_requestfailed({ code: statusCode });
 }
 
 export function extractFieldErrors(detail: unknown): Record<string, string> {
@@ -71,7 +77,7 @@ export function fieldErrorFromMessage(message: string): Record<string, string> {
 }
 
 export function extractErrorMessage(error: unknown, statusCode: number): string {
-	if (!error) return m.errors_requestfailed({ code: statusCode });
+	if (!error) return fallbackMessage(statusCode);
 
 	const errorObj = typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : null;
 
@@ -99,7 +105,7 @@ export function extractErrorMessage(error: unknown, statusCode: number): string 
 			.join('; ');
 	}
 
-	return m.errors_requestfailed({ code: statusCode });
+	return fallbackMessage(statusCode);
 }
 
 export function toApiError(error: unknown, statusCode: number): Error {
@@ -196,7 +202,7 @@ client.setConfig({
 client.interceptors.error.use((error, response) => {
 	if (!response) return error instanceof Error ? error : new Error(String(error));
 
-	if (response.status === 401) return new SessionExpiredError();
+	if (response.status === 401) return new SessionExpiredError(extractErrorMessage(error, response.status));
 
 	return toApiError(error, response.status);
 });

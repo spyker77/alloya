@@ -1,4 +1,5 @@
 import logging
+import re
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
@@ -14,6 +15,51 @@ from src.schemas.mcp import McpConnectionCreateRequest
 from src.services.mcp_client import McpClientError, McpClientService, McpUrlNotAllowedError, get_mcp_client_service
 
 logger = logging.getLogger(__name__)
+
+MAX_CUSTOM_HEADERS = 8
+MAX_HEADER_NAME_LEN = 64
+MAX_HEADER_VALUE_LEN = 4096
+RESERVED_HEADER_NAMES = frozenset(
+    {
+        "host",
+        "content-length",
+        "content-type",
+        "connection",
+        "transfer-encoding",
+        "accept",
+        "upgrade",
+    }
+)
+HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+
+
+def connection_auth_headers(connection: McpConnection, crypto: IntegrationCrypto) -> dict[str, str]:
+    if connection.auth_type == McpAuthTypeEnum.NONE:
+        return {}
+    stored = crypto.decrypt(connection.encrypted_credentials, version=connection.encryption_key_version)
+    headers = stored.get("headers")
+    return {str(name): str(value) for name, value in headers.items()} if isinstance(headers, dict) else {}
+
+
+def validate_custom_headers(headers: dict[str, str]) -> dict[str, str]:
+    if not headers:
+        raise ValueError("at least one header is required")
+    if len(headers) > MAX_CUSTOM_HEADERS:
+        raise ValueError(f"at most {MAX_CUSTOM_HEADERS} headers are allowed")
+    cleaned: dict[str, str] = {}
+    for raw_name, raw_value in headers.items():
+        name = str(raw_name).strip()
+        value = str(raw_value)
+        if not HEADER_NAME_RE.match(name) or len(name) > MAX_HEADER_NAME_LEN:
+            raise ValueError(f"invalid header name: {name!r}")
+        if name.lower() in RESERVED_HEADER_NAMES:
+            raise ValueError(f"header {name} is set by the transport and cannot be overridden")
+        if not value or len(value) > MAX_HEADER_VALUE_LEN:
+            raise ValueError(f"header {name} needs a value of 1..{MAX_HEADER_VALUE_LEN} characters")
+        if any(ch in value for ch in ("\r", "\n", "\0")):
+            raise ValueError(f"header {name} must not contain control characters")
+        cleaned[name] = value
+    return cleaned
 
 
 class McpService:
@@ -49,19 +95,20 @@ class McpService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="mcp_connection_not_found")
         return connection
 
-    def decrypt_token(self, connection: McpConnection) -> str:
-        return self.crypto.decrypt_string(connection.encrypted_credentials, version=connection.encryption_key_version)
+    def auth_headers(self, connection: McpConnection) -> dict[str, str]:
+        return connection_auth_headers(connection, self.crypto)
 
     async def create_connection(self, workspace_id: UUID, payload: McpConnectionCreateRequest) -> McpConnection:
-        await self._validate(payload.transport, payload.server_url, payload.bearer_token)
+        headers = self._headers_for(payload)
+        await self._validate(payload.transport, payload.server_url, headers)
 
-        ciphertext, key_version = self.crypto.encrypt_string(payload.bearer_token)
+        ciphertext, key_version = self.crypto.encrypt({"headers": headers})
         connection = McpConnection(
             workspace_id=workspace_id,
             display_name=payload.display_name,
             server_url=payload.server_url,
             transport=payload.transport,
-            auth_type=McpAuthTypeEnum.BEARER,
+            auth_type=payload.auth_type,
             encrypted_credentials=ciphertext,
             encryption_key_version=key_version,
         )
@@ -79,9 +126,24 @@ class McpService:
         await self.db.delete(connection)
         await self.db.commit()
 
-    async def _validate(self, transport: McpTransportEnum, server_url: str, token: str) -> None:
+    @staticmethod
+    def _headers_for(payload: McpConnectionCreateRequest) -> dict[str, str]:
+        if payload.auth_type == McpAuthTypeEnum.BEARER:
+            if not payload.bearer_token:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="mcp_bearer_token_required")
+            return {"Authorization": f"Bearer {payload.bearer_token}"}
+        if payload.auth_type == McpAuthTypeEnum.CUSTOM_HEADERS:
+            try:
+                return validate_custom_headers(payload.headers or {})
+            except ValueError as e:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"mcp_invalid_header:{e}") from e
+        if payload.auth_type == McpAuthTypeEnum.NONE:
+            return {}
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="mcp_auth_type_unsupported")
+
+    async def _validate(self, transport: McpTransportEnum, server_url: str, headers: dict[str, str]) -> None:
         try:
-            await self.client.discover_tools(server_url, transport, token)
+            await self.client.discover_tools(server_url, transport, headers)
         except McpUrlNotAllowedError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"mcp_url_not_allowed:{e}") from e
         except McpClientError as e:

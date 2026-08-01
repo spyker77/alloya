@@ -165,15 +165,13 @@ async def test_admit_blocks_when_bundle_exhausted_and_balance_zero(
     test_user,
     create_subscription,
     create_billing_plan,
-    create_call,
 ):
     tight_plan = await create_billing_plan(
         slug=f"tight-{uuid4().hex[:8]}",
         included_minutes=10,
         price_per_extra_minute=1_000,
     )
-    await create_subscription(plan=tight_plan)  # default credit_balance=0
-    await create_call(duration=600)  # exhaust bundle
+    await create_subscription(plan=tight_plan, period_bundle_seconds_used=600)  # bundle spent, balance 0
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
@@ -214,11 +212,14 @@ async def test_exhausted_trial_is_blocked_even_holding_a_balance(
     test_user,
     create_subscription,
     create_billing_plan,
-    create_call,
 ):
     plan = await create_billing_plan(slug=f"trial-{uuid4().hex[:8]}", included_minutes=10)
-    await create_subscription(plan=plan, status=SubscriptionStatusEnum.TRIALING, credit_balance=100_000)
-    await create_call(duration=600)  # exhaust the 10 trial minutes
+    await create_subscription(
+        plan=plan,
+        status=SubscriptionStatusEnum.TRIALING,
+        credit_balance=100_000,
+        period_bundle_seconds_used=600,  # the 10 trial minutes are spent
+    )
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
 
@@ -230,11 +231,14 @@ async def test_trialing_exhausted_without_balance_is_blocked(
     test_user,
     create_subscription,
     create_billing_plan,
-    create_call,
 ):
     plan = await create_billing_plan(slug=f"trial-{uuid4().hex[:8]}", included_minutes=10)
-    await create_subscription(plan=plan, status=SubscriptionStatusEnum.TRIALING, credit_balance=0)
-    await create_call(duration=600)
+    await create_subscription(
+        plan=plan,
+        status=SubscriptionStatusEnum.TRIALING,
+        credit_balance=0,
+        period_bundle_seconds_used=600,
+    )
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
     assert "пробн" in reason.lower()

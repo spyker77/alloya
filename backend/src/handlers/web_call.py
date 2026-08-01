@@ -17,8 +17,11 @@ from src.ai.prompt_assembler import build_opening_directive, prepend_handoff_pre
 from src.ai.tool_definitions import END_CALL
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
+from src.handlers.call_helpers.audio_clock import AudioClock
+from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
+from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.messages import (
     MessageBuilder,
     MessageInput,
@@ -29,12 +32,17 @@ from src.handlers.call_helpers.messages import (
 from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response, trigger_response
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_output import process_response_output
-from src.handlers.call_helpers.session import (
-    BROWSER_AUDIO_FORMAT,
+from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT
+from src.handlers.call_helpers.state import TokenUsage, TurnLatencyTracker
+from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.handlers.call_helpers.tool_runner import ToolCallRunner
+from src.handlers.call_helpers.turn_engine import (
+    ForwardAudio,
+    TruncateResponse,
+    TurnEngine,
+    truncate_command,
 )
-from src.handlers.call_helpers.state import TokenUsage
-from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, tool_names_from_realtime_tools
-from src.handlers.call_helpers.turn_engine import ForwardAudio, TruncateResponse, TurnEngine, truncate_command
 from src.schemas.call import AssistantConfig
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
@@ -48,7 +56,6 @@ class WebCallState:
     start_time: datetime | None = None
     end_time: datetime | None = None
     messages: list[MessageInput] = field(default_factory=list)
-    last_activity_monotonic: float = 0.0
     waiting_for_initial_greeting: bool = False
     ending: bool = False
     finalized: bool = False
@@ -77,13 +84,24 @@ class WebCallHandler(ControlPlaneMixin):
         self.silence_monitor_task: asyncio.Task | None = None
         self.max_duration_task: asyncio.Task | None = None
         self.turn = TurnEngine()
-        self.tool_names: frozenset[str] = frozenset()  # names of the last-built tools (for leak recovery)
+        self.clock = ConversationClock()
+        self.audio_clock = AudioClock()
+        self.turn_latency = TurnLatencyTracker()
+        self._latency_observer = CallLatencyObserver(self.turn_latency, self.audio_clock, call_id=self.session_id)
+        self.tools: ToolClassification = NO_TOOLS
+        self.tool_runner = ToolCallRunner(
+            self._handle_tool_call,
+            f"Web call {self.session_id}",
+            self._cp_tool_generation,
+        )
         self.dispatcher = ToolDispatcher(
             ctx=ToolContext(
                 assistant_config=assistant_config,
                 assistant_id=assistant_id,
                 session_id=self.session_id,
-            )
+                test_mode=True,
+            ),
+            transcript=self.state.messages,
         )
 
     async def handle_session(self) -> None:
@@ -127,7 +145,9 @@ class WebCallHandler(ControlPlaneMixin):
                 with contextlib.suppress(Exception):
                     await ws.close()
             self._cancel_pending_control()
+            self._cancel_control_tail()
             self._cancel_post_swap_fallback()
+            await self.tool_runner.drain()
             for task in (self.silence_monitor_task, self.max_duration_task):
                 if task is not None and not task.done():
                     task.cancel()
@@ -161,7 +181,7 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _build_session_update(self, config, turn_detection, system_message: str) -> dict:
         tools = await self.dispatcher.build_tools("realtime")
-        self.tool_names = tool_names_from_realtime_tools(tools)
+        self.tools = classify_tools(tools)
         return self.realtime.build_session_update(
             config=config,
             system_message=system_message,
@@ -189,6 +209,7 @@ class WebCallHandler(ControlPlaneMixin):
                 if event_type == "audio":
                     ws = self.provider_ws  # re-read each frame; None/closing during a reconnect drops that audio
                     if ws is not None and ws.state.name == "OPEN":
+                        self.audio_clock.on_append(time.monotonic())
                         audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
                         await ws.send(orjson.dumps(audio_append).decode())
                         if self.realtime.meters_audio_seconds:  # per-second billing
@@ -216,6 +237,7 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _handle_openai_message(self, response: dict) -> None:
         event_type = response.get("type")
+        await self._latency_observer.on_openai_event(event_type or "", response, time.monotonic())
         match event_type:
             case "error":
                 err = response.get("error", response)
@@ -225,17 +247,17 @@ class WebCallHandler(ControlPlaneMixin):
                 await self.send_to_browser({"type": "error", "message": "Realtime provider error"})
                 self.state.finalized = True
             case "response.output_text.delta" if "delta" in response:
-                self.turn.on_text_delta(response["delta"], self.tool_names)
+                self.turn.on_text_delta(response["delta"], self.tools.names)
             case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:
+                if self._cp_ending:
+                    return
                 if self.realtime.meters_audio_seconds:  # per-second billing
                     self.state.tokens.add_output_audio(len(base64.b64decode(response["delta"])), 24000)
                 for intent in self.turn.on_audio_delta(response.get("item_id"), response["delta"]):
                     if isinstance(intent, ForwardAudio):
-                        # Mirror telephony: only audio the caller actually receives counts as activity —
-                        # discarded barge-in tails / leak-suppressed audio must not reset the silence clock,
-                        # and neither may the re-engagement nudge's own audio (see _idle_nudge_in_flight).
+                        self.clock.hold_audible_until(self.turn.playback_end_monotonic())
                         if not self._idle_nudge_in_flight:
-                            self.state.last_activity_monotonic = time.monotonic()
+                            self.clock.mark_activity()
                         await self.send_to_browser({"type": "audio", "audio": intent.delta})
             case "conversation.item.input_audio_transcription.completed":
                 transcript = response.get("transcript", "")
@@ -321,17 +343,18 @@ class WebCallHandler(ControlPlaneMixin):
         is_greeting = self.state.waiting_for_initial_greeting
 
         output_items = response.get("response", {}).get("output", [])
+        generation = self._cp_tool_generation()  # the tool set this turn was authored against
         out = await process_response_output(
             output_items,
-            self.tool_names,
-            self._handle_tool_call,
+            self.tools,
+            lambda call: self._dispatch_and_mark_terminal(call, generation),
             log_id=f"Web call {self.session_id}",
         )
 
         # Resolve the KB-recovery query BEFORE we append the model's turn below (so the caller's question is "pending").
         kb_query = self._cp_kb_recovery_query(out.narrated_search)
         heard = self.turn.audio_forwarded
-        committable = out.committable_text(heard)
+        committable = out.committable_text(heard, self.turn.was_interrupted())
         if committable:
             self.state.messages.append(MessageBuilder.assistant_message(committable))
             await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": committable})
@@ -345,7 +368,12 @@ class WebCallHandler(ControlPlaneMixin):
             self.state.waiting_for_initial_greeting = False
             self.vad_enable_task = asyncio.create_task(self._delayed_enable_turn_detection())
 
-        await self._cp_apply_control_tail(is_greeting, produced=out.produced_real_turn(heard), kb_query=kb_query)
+        self._cp_spawn_control_tail(is_greeting, out.produced_real_turn(heard), kb_query)
+
+    def _dispatch_and_mark_terminal(self, call: dict, generation: int):
+        if (call.get("name") or "") == END_CALL.name:
+            self.state.ending = True
+        return self.tool_runner.spawn(call, generation)
 
     async def _handle_tool_call(self, item: dict) -> None:
         # Realtime API hangs without function_call_output + response.create.
@@ -366,7 +394,7 @@ class WebCallHandler(ControlPlaneMixin):
         match tool_name:
             case END_CALL.name:
                 await self._end_browser_call("assistant_request")
-                await self._send_tool_response(call_id, tool_name, '{"status": "call_ended"}')
+                await self._send_tool_response(call_id, tool_name, '{"status": "call_ended"}', False)
 
             case _:
                 # Integration Hub tools first — workspace-scoped providers.
@@ -375,34 +403,42 @@ class WebCallHandler(ControlPlaneMixin):
                     await self.send_to_browser(
                         {"type": "tool_call", "name": tool_name, "message": f"Integration: {tool_name}"}
                     )
-                    await self._send_tool_response(call_id, tool_name, integration_output)
+                    await self._send_tool_response(
+                        call_id,
+                        tool_name,
+                        integration_output.text,
+                        integration_output.action_blocked,
+                    )
                     return
 
-                result = await self.dispatcher.execute_custom_tool(tool_name or "", call_id or "", args)
-                if result is not None:
-                    await self.send_to_browser(
-                        {"type": "tool_call", "name": tool_name, "message": f"Executing tool: {tool_name}"}
-                    )
-                    await self._send_tool_response(call_id, tool_name, result.output)
-                else:
-                    await self.send_to_browser(
-                        {"type": "tool_call", "name": tool_name, "message": f"Tool '{tool_name}' is not available"}
-                    )
-                    output = orjson.dumps(
-                        {
-                            "status": "not_available",
-                            "message": f"Tool '{tool_name}' is not available in web call testing.",
-                        }
-                    ).decode()
-                    await self._send_tool_response(call_id, tool_name, output)
+                mcp_output = await self.dispatcher.execute_mcp_tool(tool_name or "", args)
+                if mcp_output is not None:
+                    await self.send_to_browser({"type": "tool_call", "name": tool_name, "message": f"MCP: {tool_name}"})
+                    await self._send_tool_response(call_id, tool_name, mcp_output.text, mcp_output.action_blocked)
+                    return
 
-    async def _send_tool_response(self, call_id: str | None, tool_name: str, output: str) -> None:
+                await self.send_to_browser(
+                    {"type": "tool_call", "name": tool_name, "message": f"Tool '{tool_name}' is not available"}
+                )
+                output = orjson.dumps(
+                    {
+                        "status": "not_available",
+                        "message": (
+                            "Это тестовый звонок из личного кабинета, поэтому этот инструмент недоступен. "
+                            "Скажи собеседнику, что сейчас не можешь это сделать."
+                        ),
+                    }
+                ).decode()
+                await self._send_tool_response(call_id, tool_name, output, True)
+
+    async def _send_tool_response(self, call_id: str | None, tool_name: str, output: str, action_blocked: bool) -> None:
         await send_tool_response(
             ws=self.provider_ws,
             tool_call_id=call_id or "",
             tool_name=tool_name,
             output=output,
             call_id=self.session_id,
+            action_blocked=action_blocked,
         )
 
     @property
@@ -417,22 +453,16 @@ class WebCallHandler(ControlPlaneMixin):
     def _cp_ending(self) -> bool:
         return self.state.ending or self.state.finalized
 
-    def _cp_mark_activity(self) -> None:
-        self.state.last_activity_monotonic = time.monotonic()
-
-    @property
-    def _cp_last_activity_monotonic(self) -> float:
-        return self.state.last_activity_monotonic
-
-    @property
-    def _cp_audible_until_monotonic(self) -> float:
-        return self.turn.playback_end_monotonic()
-
     @property
     def _cp_cost_call_id(self) -> None:
         return None  # playground sessions aren't tied to a call record
 
-    async def _cp_swap(self, target_config: AssistantConfig) -> None:
+    async def _cp_swap(
+        self,
+        target_config: AssistantConfig,
+        reason: str | None = None,
+        confidence: float | None = None,
+    ) -> None:
         await self._swap_active_assistant(target_config)
         await self.send_to_browser({"type": "handoff", "assistant": target_config.name})
 
@@ -441,24 +471,25 @@ class WebCallHandler(ControlPlaneMixin):
         await self._end_browser_call("assistant_request")
 
     _cp_audio_rate = 24000  # browser leg is 24 kHz PCM16
+    _cp_chunk_seconds = TIMEOUTS.INJECTED_CHUNK_SECONDS
 
     @property
     def _cp_vector_store_id(self) -> str | None:
         return self.dispatcher.vector_store_id
 
     async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool:
-        logger.info(f"Web call {self.session_id} - schedule_callback dry-run for {callback_dt:%Y-%m-%d %H:%M}")
+        logger.info(f"Web call {self.session_id} - schedule_callback simulated for {callback_dt:%Y-%m-%d %H:%M}")
+        await self.send_to_browser(
+            {"type": "test_mode", "message": f"Перезвон на {callback_dt:%d.%m %H:%M} — в тестовом звонке не создаётся."}
+        )
         return True
 
     async def _cp_persist_assistant_line(self, text: str) -> None:
         self.state.messages.append(MessageBuilder.assistant_message(text))
         await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": text})
 
-    async def _cp_emit_pcm(self, pcm: bytes, rate: int) -> None:
-        if not self.state.finalized:
-            await self.send_to_browser({"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True})
-        playback_seconds = len(pcm) / (rate * 2)  # PCM16 = 2 bytes/sample
-        await asyncio.sleep(playback_seconds + TIMEOUTS.IDLE_ECHO_TAIL)
+    async def _cp_send_audio_chunk(self, pcm: bytes, rate: int) -> None:
+        await self.send_to_browser({"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True})
 
     async def _end_browser_call(self, reason: str) -> None:
         self.state.ending = True
@@ -475,6 +506,12 @@ class WebCallHandler(ControlPlaneMixin):
     async def _cp_drain_playback(self) -> None:
         await self._drain_assistant_audio()
 
+    def _cp_tool_generation(self) -> int:
+        return self.dispatcher.generation
+
+    async def _cp_prewarm_tools(self, target_config: AssistantConfig) -> None:
+        await self.dispatcher.prewarm(target_config)
+
     async def _cp_apply_escalate(self) -> None:
         logger.warning(f"Web call {self.session_id} - escalate applied on a leg that cannot transfer; ignored")
 
@@ -484,11 +521,13 @@ class WebCallHandler(ControlPlaneMixin):
         self.assistant_id = target_config.assistant_id
         self.system_message = prepend_handoff_preamble(target_config.system_prompt)
         self.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
-        self.dispatcher = ToolDispatcher(
-            ctx=ToolContext(
+        # Retargeted, not rebuilt: the write ledger inside bounds the CALL, so it must outlive the swap.
+        self.dispatcher.retarget(
+            ToolContext(
                 assistant_config=target_config,
                 assistant_id=target_config.assistant_id,
                 session_id=self.session_id,
+                test_mode=True,
             )
         )
         if self.provider_ws:

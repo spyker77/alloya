@@ -9,8 +9,11 @@ from src.ai.tool_call_parsing import (
     strip_narrated_control_tags,
     strip_tool_result_tags,
 )
+from src.handlers.call_helpers.tool_classification import ToolClassification
 
 logger = logging.getLogger(__name__)
+
+CUT_MARKER = "…"
 
 
 @dataclass(frozen=True)
@@ -19,12 +22,15 @@ class ResponseOutput:
     citations: list[dict]
     dispatched_tool: bool
     narrated_search: bool
+    refused_write: bool = False
 
-    def committable_text(self, audio_forwarded: bool) -> str:
-        return self.text if audio_forwarded else ""
+    def committable_text(self, audio_forwarded: bool, interrupted: bool) -> str:
+        if not audio_forwarded:
+            return ""
+        return f"{self.text}{CUT_MARKER}" if interrupted and self.text else self.text
 
     def produced_real_turn(self, audio_forwarded: bool) -> bool:
-        return (audio_forwarded or self.dispatched_tool) and not self.narrated_search
+        return (audio_forwarded or self.dispatched_tool) and not self.narrated_search and not self.refused_write
 
 
 DEAD_TURN_RECOVERY_INSTRUCTIONS = (
@@ -61,7 +67,7 @@ def extract_file_citations(output_items: list[dict]) -> list[dict]:
 
 async def process_response_output(
     output_items: list[dict],
-    tool_names: frozenset[str],
+    tools: ToolClassification,
     dispatch_tool_call: Callable[[dict], Awaitable[None]],
     log_id: str = "",
 ) -> ResponseOutput:
@@ -95,13 +101,20 @@ async def process_response_output(
     full_text = " ".join(t.strip() for t in transcripts if t and t.strip())
 
     narrated_server_tool = False
+    refused_write = False
     if not had_structured_call:
-        visible, leaked = extract_realtime_tool_leak(full_text, tool_names)
+        visible, leaked = extract_realtime_tool_leak(full_text, tools.names)
         if leaked is not None:
             full_text = visible
             if (leaked.name or "") == FILE_SEARCH_TOOL_NAME:
                 narrated_server_tool = True  # narrated, not executed by Yandex — off-band retrieval answers it
                 logger.info(f"{log_id} - Narrated file_search (not executed) → off-band retrieval")
+            elif (leaked.name or "") in tools.writes:
+                refused_write = True
+                if (leaked.name or "") in tools.unknown:
+                    logger.warning(f"{log_id} - refused NARRATED unclassified tool: {leaked.name}")
+                else:
+                    logger.error(f"{log_id} - refused NARRATED external write: {leaked.name}")
             else:
                 logger.info(f"{log_id} - Recovered leaked tool call: {leaked.name}")
                 dispatched_real_tool = True
@@ -110,7 +123,7 @@ async def process_response_output(
                 )
 
     visible = strip_narrated_control_tags(strip_tool_result_tags(strip_code_fences(full_text)))
-    leaked_names = [n for n in tool_names if n in visible]
+    leaked_names = [n for n in tools.names if n in visible]
     if leaked_names:
         logger.warning(f"{log_id} - tool name leaked into transcript (unrecovered): {sorted(leaked_names)}")
-    return ResponseOutput(visible, citations, dispatched_real_tool, narrated_server_tool)
+    return ResponseOutput(visible, citations, dispatched_real_tool, narrated_server_tool, refused_write)

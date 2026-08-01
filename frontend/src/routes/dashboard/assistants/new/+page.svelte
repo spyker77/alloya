@@ -42,7 +42,6 @@
 	let amplua = $state<YandexAmpluaType>(DEFAULT_AMPLUA);
 	let sendFirstMessage = $state(true);
 	let firstMessage = $state('');
-	let toolsJson = $state('');
 	let enabledBuiltinTools = $state<BuiltinToolEnum[]>([]);
 	let recordingEnabled = $state(true);
 	let recordingConsentMessage = $state(m.assistants_form_recordingconsentmessageplaceholder());
@@ -51,12 +50,9 @@
 	let selfImproveEnabled = $state(false);
 	let selectedRole = $state<AgentRole>('custom');
 	let selectedKnowledgeDocIds = $state<string[]>([]);
-	// New assistants default to "no allowlist" so they can use every active
-	// workspace integration out of the box; users opt in to scoping later.
 	let selectedIntegrationConnectionIds = $state<string[] | null>(null);
 	let selectedMcpConnectionIds = $state<string[] | null>(null);
 
-	// Role-based configuration — initialized from load function
 	let roles = $derived(data.roles);
 
 	let assistantFormRef: AssistantForm;
@@ -64,7 +60,7 @@
 	function applyRole(role: RoleDefinition) {
 		selectedRole = role.role as AgentRole;
 		name = '';
-		description = role.description;
+		description = '';
 		systemPrompt = role.default_prompt;
 		firstMessage = role.default_first_message || '';
 		sendFirstMessage = role.default_first_message_mode === FirstMessageMode.ASSISTANT_SPEAKS_FIRST;
@@ -83,7 +79,6 @@
 		}
 	});
 
-	// Photo staged during hiring (no assistant id yet); uploaded right after create.
 	let stagedAvatar = $state<File | null>(null);
 
 	const createAction = createResource(
@@ -98,7 +93,6 @@
 					? FirstMessageMode.ASSISTANT_SPEAKS_FIRST
 					: FirstMessageMode.USER_SPEAKS_FIRST,
 				first_message: firstMessage || null,
-				tools: toolsJson.trim() ? JSON.parse(toolsJson) : [],
 				enabled_builtin_tools: enabledBuiltinTools,
 				recording_enabled: recordingEnabled,
 				recording_consent_message: recordingConsentMessage || null,
@@ -212,7 +206,6 @@
 			bind:amplua
 			bind:sendFirstMessage
 			bind:firstMessage
-			bind:toolsJson
 			bind:enabledBuiltinTools
 			bind:recordingEnabled
 			bind:recordingConsentMessage

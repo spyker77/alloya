@@ -34,20 +34,29 @@ API, штатный реконсилёр (`reconcile_wire_invoices`) сам оп
 правами на выставление счетов и приём платежей. Токен хранится в секрет-сторе как
 `TBANK_BUSINESS_API_TOKEN`.
 
-2.3. Вебхук-подписки в кабинете Т-Банка настроены на:
+2.3. Вебхук-подписка в кабинете Т-Банка настроена на:
 
+```bash
+POST https://<домен>/api/webhook/payment/tbank
 ```
-POST https://alloya.ru/webhook/payment/tbank
-```
+
+Адрес строит `payment_webhook_url()` (`infrastructure/payments/base.py`) — единственное место,
+где он определён. Префикс `/api` обязателен: без него Traefik не маршрутизирует запрос и
+оплаченный счёт остаётся PENDING до сверки.
 
 С HTTP Basic-аутентификацией; пользователь и пароль внесены как
 `TBANK_BUSINESS_WEBHOOK_USER` и `TBANK_BUSINESS_WEBHOOK_PASSWORD`.
-<!-- TODO (verify): точные имена переменных окружения и URL вебхука резервного провайдера Т-Банк — сверить с кодом backend -->
 
-2.4. Класс `TBankBusinessProvider` доведён до полной реализации:
-`create_invoice`, `create_sbp_qr_link`, `get_invoice_status`, `verify_webhook`.
-До этого момента переключение нерабочее — стаб провайдера бросает
-`NotImplementedError`.
+2.4. Реквизиты Т-Банка заведены в секретах прода (`TBANK_BUSINESS_API_TOKEN`,
+`TBANK_BUSINESS_ACCOUNT_NUMBER`, оба `*_WEBHOOK_*`). Проверить перед переключением:
+
+```bash
+kubectl --context twc-alloya-k8s -n alloya-prod get secret alloya-secrets \
+  -o jsonpath='{.data}' | tr ',' '\n' | grep -i tbank
+```
+
+Пустой вывод означает, что резервный провайдер задеплоен без ключей и переключение
+не сработает — завести секреты ДО начала процедуры.
 
 ## 3. ПРОЦЕДУРА ПЕРЕКЛЮЧЕНИЯ
 

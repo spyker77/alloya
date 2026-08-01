@@ -2,6 +2,7 @@ import pytest
 
 from src.enums.integration import IntegrationProviderEnum
 from src.integrations import registry
+from src.integrations.registry import all_providers
 
 
 def test_register_and_get(fake_integration_spec_factory, clean_integration_registry):
@@ -57,3 +58,19 @@ def test_all_providers_in_enum_order(fake_integration_spec_factory, clean_integr
     registry.register(fake_integration_spec_factory(provider=IntegrationProviderEnum.YCLIENTS, tool_prefix="yclients_"))
     listed = [s.provider for s in registry.all_providers()]
     assert listed == [IntegrationProviderEnum.YCLIENTS, IntegrationProviderEnum.AMOCRM]
+
+
+def test_every_integration_tool_declares_whether_it_writes():
+    writes = {t.name for spec in all_providers() for t in spec.tools if t.writes_external}
+    assert writes == {
+        "amocrm_create_lead",
+        "bitrix24_create_lead",
+        "bitrix24_log_call_note",
+        "iiko_create_guest",
+        "iiko_book_table",
+        "retailcrm_create_order",
+        "retailcrm_log_call_note",
+        "yclients_book_appointment",
+        "yclients_reschedule_appointment",
+        "yclients_cancel_appointment",
+    }

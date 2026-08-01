@@ -100,40 +100,43 @@
 		void docsLoad.run({ silent });
 	}
 
-	const uploadAction = createResource(async () => {
-		const files = pendingFiles;
-		if (!files || files.length === 0) return;
-		let errorCount = 0;
-		const failedNames: string[] = [];
-		for (const file of files) {
-			try {
-				const doc = await uploadDocument({ body: { file }, throwOnError: true });
-				knowledgeDocs = [doc, ...knowledgeDocs];
-			} catch (err) {
-				console.error('Upload failed:', err);
-				errorCount++;
-				failedNames.push(file.name);
+	const uploadAction = createResource(
+		async () => {
+			const files = pendingFiles;
+			if (!files || files.length === 0) return;
+			let errorCount = 0;
+			const failedNames: string[] = [];
+			for (const file of files) {
+				try {
+					const doc = await uploadDocument({ body: { file }, throwOnError: true });
+					knowledgeDocs = [doc, ...knowledgeDocs];
+				} catch (err) {
+					console.error('Upload failed:', err);
+					errorCount++;
+					failedNames.push(file.name);
+				}
 			}
-		}
-		const successCount = files.length - errorCount;
-		if (successCount > 0) {
-			toast.success(
-				m.toasts_documentsuploaded({
-					count: successCount,
-					label: successCount === 1 ? m.common_document() : m.common_documents()
-				})
-			);
-		}
-		if (errorCount > 0) {
-			toast.error(
-				m.toasts_uploadfaileddetails({
-					count: errorCount,
-					label: errorCount === 1 ? m.common_file() : m.common_files(),
-					names: failedNames.join(', ')
-				})
-			);
-		}
-	});
+			const successCount = files.length - errorCount;
+			if (successCount > 0) {
+				toast.success(
+					m.toasts_documentsuploaded({
+						count: successCount,
+						label: successCount === 1 ? m.common_document() : m.common_documents()
+					})
+				);
+			}
+			if (errorCount > 0) {
+				toast.error(
+					m.toasts_uploadfaileddetails({
+						count: errorCount,
+						label: errorCount === 1 ? m.common_file() : m.common_files(),
+						names: failedNames.join(', ')
+					})
+				);
+			}
+		},
+		{ timeoutMs: null }
+	);
 
 	function handleFileUpload(files: File[]) {
 		pendingFiles = files;

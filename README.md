@@ -231,26 +231,33 @@ receiver fee on top).
   enforcement is automatic for any new debit reason — no separate plumbing
   needed when a new cost category is added
 
-**One hook** runs after every wallet credit — `services/billing.on_wallet_credited`:
+**A credit and its consequences commit together.** Every site that raises
+`credit_balance` — card top-up, wire-transfer reconciliation, plan-downgrade
+proration, rental-attach compensation, provider fee-delta refunds — calls
+`PhoneNumberService.revive_suspended_phones` before its own commit, while it
+still holds the `Subscription` row lock. The revive is pure DB (fee debit,
+`CostEvent`, status flip), so it shares the crediting transaction: a broker
+outage or a dead worker cannot lose it, and a failed revive rolls the credit
+back rather than leaving a funded workspace with dead numbers. The websocket
+notification is the only post-commit step.
 
-- Card top-ups, wire-transfer reconciliation, auto-reload charges, plan-
-  downgrade refunds, and future credit reasons all call this after committing
-- Currently triggers auto-revive of SUSPENDED phones when the new balance
-  can cover them; future side-effects (low-balance email cleared, analytics)
-  plug in here without touching credit sites individually
-- Counterpart to `debit_balance` — when a new credit reason is added, the
-  hook expands once, not at each call site
+**Cancellation is not a saga.** Releasing a number is pure DB — rented DIDs
+go back to the reuse pool and forwarding receivers become RELEASED
+tombstones, with no carrier API call, because numbers are never deleted at
+the carrier (the platform absorbs the small rolling fee and truly stale
+inventory is reconciled manually via the Exolve dashboard). So all three
+cancel paths — cancel-at-period-end, wire auto-cancel after retries, full
+plan refund — release inside the transaction that writes
+`status = CANCELLED`.
 
-**Cancellation is a saga.** Subscription `status = CANCELLED` is durable
-first. A taskiq task (`release_workspace_phones_task`) then frees the
-customer's numbers with retry-on-error + exponential backoff: rented DIDs go
-back to the reuse pool and forwarding receivers become RELEASED tombstones —
-pure DB status flips, no carrier API calls. Numbers are never deleted at the
-carrier; the platform absorbs the small rolling fee and truly stale
-inventory is reconciled manually via the Exolve dashboard. Each step is
-idempotent, so retries are safe. No periodic
-reconciliation cron is needed for the happy path — the queue with at-least-
-once semantics is the durability layer.
+**Two crons detect, they do not repair.** `detect_unrevived_suspended_phones_task`
+and `detect_unreleased_cancelled_phones_task` scan for the state pairs the
+above transactions make impossible (funded wallet + SUSPENDED phone;
+CANCELLED subscription + live rented phone) and log at error level with the
+offending workspace ids. If either fires, it is a bug to fix, not a state to
+sweep. Reconcilers that talk to an external party — `reconcile_pending_payments`,
+`reconcile_wire_invoices`, `reconcile_provisioning_phones` — stay repairers,
+because you cannot share a transaction with a PSP or a carrier.
 
 **Catalog cache lives in Valkey** — shared across all FastAPI workers in a
 k8s deployment. Without this, autoscaling out from 1 → N workers triggers

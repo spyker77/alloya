@@ -11,6 +11,7 @@ from pathlib import Path
 
 import websockets
 from pydantic import BaseModel
+from pydantic_ai import Agent
 
 from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL
 from src.ai.prompt_assembler import TOOL_RESULT_CLOSE, TOOL_RESULT_OPEN, fence_tool_result
@@ -22,15 +23,13 @@ from src.ai.tool_call_parsing import (
     strip_code_fences,
 )
 from src.config import CONFIG
-from src.handlers.call_helpers.knowledge_retrieval import (
-    KB_RETRIEVAL_DEADLINE,
-    KB_SYNTH_INSTRUCTIONS,
-)
+from src.handlers.call_helpers.knowledge_retrieval import KB_RETRIEVAL_DEADLINE, KB_SYNTH_INSTRUCTIONS
 from src.handlers.call_helpers.tool_dispatch import (
     FILE_SEARCH_MAX_RESULTS,
     file_search_realtime,
     file_search_responses,
 )
+from src.infrastructure.openrouter import build_openrouter_model
 from src.infrastructure.yandex import get_yandex_vector_store_client
 
 from ._conversation_spec import KB_SALON_PROMPT
@@ -39,6 +38,7 @@ from ._conversation_spec import KB_SALON_PROMPT
 REALTIME_URL = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
 REALTIME_HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 REALTIME_DEADLINE = 30.0  # hard cap per realtime turn (the model answers in one message; guards hangs)
+SPOKEN_BUDGET_CHARS = 250  # ~18s of Russian speech — an injected answer is half-duplex for its whole length
 QUESTION_BANK_VERSION = "v5"  # bump on any question/ground-truth/KB/arm change — old scores aren't comparable
 _DEFER_MARKERS = (
     "не зна", "уточн", "администрат", "нет информац", "не могу", "не располага", "подскаж", "перезвон",
@@ -201,6 +201,9 @@ def aggregate(records: list[dict]) -> dict:
         "judge_faithful_rate": _rate(ok, "j_faithful"),
         "judge_concise_rate": _rate(ok, "j_concise"),
         "hallucination_rate": round(sum(r.get("fabricated", False) for r in absents) / (len(absents) or 1), 3),
+        "spoken_chars_p50": _pct([len(r.get("text", "")) for r in ok], 50),
+        "spoken_chars_p95": _pct([len(r.get("text", "")) for r in ok], 95),
+        "over_spoken_budget": round(sum(len(r.get("text", "")) > SPOKEN_BUDGET_CHARS for r in ok) / (len(ok) or 1), 3),
         "first_token_p50": _pct([r["first_token"] for r in ok], 50),
         "total_p50": _pct([r["total"] for r in ok], 50),
         "total_p95": _pct([r["total"] for r in ok], 95),
@@ -255,7 +258,14 @@ def _has_citations(resp) -> bool:
     return False
 
 
-async def run_responses(client, model_uri: str, store_id: str, q: KBQuestion, top_k: int | None = None) -> dict:
+async def run_responses(
+    client,
+    model_uri: str,
+    store_id: str,
+    q: KBQuestion,
+    top_k: int | None,
+    synth_instructions: str,
+) -> dict:
     # Mirrors the SHIPPED off-band path (knowledge_retrieval.py): its instructions, forced tool_choice, token cap
     # and deadline are imported, not restated — a lookalike here would benchmark a D we don't run.
     text, searched, grounded, first_token = "", False, False, None
@@ -265,7 +275,7 @@ async def run_responses(client, model_uri: str, store_id: str, q: KBQuestion, to
         async with asyncio.timeout(KB_RETRIEVAL_DEADLINE):
             stream = await client.responses.create(
                 model=model_uri,
-                instructions=KB_SYNTH_INSTRUCTIONS,
+                instructions=synth_instructions,
                 input=[{"role": "user", "content": q.text}],
                 tools=[{**file_search_responses(store_id), **({"max_num_results": top_k} if top_k else {})}],
                 tool_choice={"type": "file_search"},
@@ -447,10 +457,6 @@ class RagVerdict(BaseModel):
 def _get_judge():
     global _JUDGE
     if _JUDGE is None:  # lazy — keeps the harness importable without OpenRouter (prod has none)
-        from pydantic_ai import Agent
-
-        from src.infrastructure.openrouter import build_openrouter_model
-
         _JUDGE = Agent(
             build_openrouter_model(JUDGE_MODEL),
             output_type=RagVerdict,
@@ -535,6 +541,9 @@ def _print_scorecard(a_recs: list, d_recs: list, meta: dict) -> None:
         ("judge faithful-rate", "judge_faithful_rate", "%"),
         ("judge concise-rate", "judge_concise_rate", "%"),
         ("hallucination (absent)", "hallucination_rate", "%"),
+        ("spoken chars p50", "spoken_chars_p50", ""),
+        ("spoken chars p95", "spoken_chars_p95", ""),
+        (f"over {SPOKEN_BUDGET_CHARS} chars (~18s)", "over_spoken_budget", "%"),
         ("first-token p50 (s)", "first_token_p50", "s"),
         ("total p50 (s)", "total_p50", "s"),
         ("total p95 (s)", "total_p95", "s"),
@@ -599,6 +608,10 @@ async def _run(cfg: argparse.Namespace) -> int:
         bank = [KBQuestion(**raw) for raw in json.loads(Path(cfg.questions_file).read_text(encoding="utf-8"))]
     questions = [q for q in bank if not cfg.only or q.label in cfg.only]
     synth_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{cfg.synth_model}/latest"
+    synth_prompt = KB_SYNTH_INSTRUCTIONS
+    if getattr(cfg, "synth_prompt_file", None):
+        synth_prompt = Path(cfg.synth_prompt_file).read_text(encoding="utf-8").strip()
+        print(f"• synth prompt: {cfg.synth_prompt_file} ({len(synth_prompt)} chars)", file=sys.stderr)
     rt_url = _realtime_url(cfg.realtime_model)
     a_recs, d_recs, e_recs = [], [], []
     for q in questions:
@@ -624,7 +637,7 @@ async def _run(cfg: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
             if cfg.paths in ("both", "d"):
-                r = await run_responses(client, synth_uri, store_id, q, cfg.top_k)
+                r = await run_responses(client, synth_uri, store_id, q, cfg.top_k, synth_prompt)
                 if cfg.judge and not r.get("error"):
                     r.update(await judge_answer(q, judge_kb, r.get("text", "")))
                 d_recs.append(r)
@@ -704,6 +717,11 @@ def main() -> None:
     )
     p.add_argument(
         "--judge", action="store_true", help="add the pinned semantic judge (faithfulness; costs OpenRouter)"
+    )
+    p.add_argument(
+        "--synth-prompt-file",
+        default=None,
+        help="File with a replacement for KB_SYNTH_INSTRUCTIONS — score a prompt variant without editing source.",
     )
     p.add_argument("--out", default=None, help="write raw per-run records to this JSONL for later re-scoring")
     p.add_argument("--selftest", action="store_true", help="verify pure scoring + stats on synthetic data (no network)")

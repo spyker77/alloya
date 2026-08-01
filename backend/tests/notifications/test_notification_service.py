@@ -138,13 +138,15 @@ async def test_complete_enrollment_rejects_blank_args(db_session, token, destina
     assert result is None
 
 
-async def test_disable_channel_deletes_binding(db_session, test_user):
+async def test_email_cannot_be_disabled_because_nothing_could_bring_it_back(db_session, test_user):
     service = NotificationService(db_session)
-    deleted = await service.disable_channel(test_user.user.id, NotificationChannelKindEnum.EMAIL)
-    assert deleted is True
 
+    with pytest.raises(HTTPException) as exc:
+        await service.disable_channel(test_user.user.id, NotificationChannelKindEnum.EMAIL)
+
+    assert exc.value.status_code == 400
     binding = await _get_binding(db_session, test_user.user.id, NotificationChannelKindEnum.EMAIL)
-    assert binding is None
+    assert binding is not None, "the fallback channel was deleted anyway"
 
 
 async def test_disable_channel_returns_false_for_missing(db_session, test_user):

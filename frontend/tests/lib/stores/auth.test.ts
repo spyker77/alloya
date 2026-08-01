@@ -78,7 +78,7 @@ describe('auth store', () => {
 
 		it('sets sessionExpired when token exists but getMyProfile fails with "Session expired"', async () => {
 			mockGetToken.mockReturnValue('invalid-token');
-			mockGetMyProfile.mockRejectedValue(new SessionExpiredError());
+			mockGetMyProfile.mockRejectedValue(new SessionExpiredError('expired'));
 
 			await auth.init();
 
@@ -136,7 +136,7 @@ describe('auth store', () => {
 
 		it('resets sessionExpired on successful login', async () => {
 			mockGetToken.mockReturnValue('old-token');
-			mockGetMyProfile.mockRejectedValue(new SessionExpiredError());
+			mockGetMyProfile.mockRejectedValue(new SessionExpiredError('expired'));
 			await auth.init();
 			expect(auth.state.sessionExpired).toBe(true);
 
@@ -234,7 +234,7 @@ describe('auth store', () => {
 
 		it('resets sessionExpired on logout', async () => {
 			mockGetToken.mockReturnValue('old-token');
-			mockGetMyProfile.mockRejectedValue(new SessionExpiredError());
+			mockGetMyProfile.mockRejectedValue(new SessionExpiredError('expired'));
 			await auth.init();
 			expect(auth.state.sessionExpired).toBe(true);
 

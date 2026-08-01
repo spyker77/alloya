@@ -17,29 +17,22 @@
 	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Alert } from '$lib/components/ui/alert';
-	import { createResource } from '$lib/utils/resource.svelte';
+	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
 	import { getErrorMessage } from '$lib/utils';
-	import { SEARCH_DEBOUNCE_MS } from '$lib/constants';
 	import { Plus, UsersRound } from 'lucide-svelte';
 
 	let { data } = $props();
-	let abortController: AbortController | null = null;
 
 	let teams: TeamResponse[] = $state([]);
-	let currentPage = $state(1);
 	let pageSize = $state(20);
-	let totalTeams = $state(0);
 	let error = $state('');
 	$effect.pre(() => {
 		teams = data.teams;
-		currentPage = data.currentPage;
 		pageSize = data.pageSize;
-		totalTeams = data.total;
 	});
 
 	let searchQuery = $state(page.url.searchParams.get('search') ?? '');
 	const hasActiveFilters = $derived(searchQuery !== '');
-	const totalPages = $derived(Math.max(1, Math.ceil(totalTeams / pageSize)));
 
 	function updateUrl(targetPage: number) {
 		const url = new URL(page.url);
@@ -50,63 +43,40 @@
 		return url.toString();
 	}
 
-	let debounceTimer: ReturnType<typeof setTimeout>;
-
-	const listFetch = createResource(
-		async () => {
-			abortController?.abort();
-			abortController = new AbortController();
-			const signal = abortController.signal;
-
-			replaceState(updateUrl(currentPage), {});
-
+	const list = createFilteredList({
+		pageSize: 20,
+		initialTotal: data.total,
+		initialPage: data.currentPage,
+		load: async (targetPage, signal) => {
+			replaceState(updateUrl(targetPage), {});
 			const response = await listTeams({
-				query: { page: currentPage, page_size: pageSize, search: searchQuery || undefined },
+				query: { page: targetPage, page_size: pageSize, search: searchQuery || undefined },
 				signal,
 				throwOnError: true
 			});
-			if (signal.aborted) return;
+			if (signal.aborted) return undefined;
 			teams = response.items;
-			totalTeams = response.total;
-			currentPage = response.page;
+			return { total: response.total, page: response.page };
 		},
-		{
-			onError: (err) => {
-				if (err instanceof Error && err.name === 'AbortError') return '';
-				return getErrorMessage(err, m.errors_failedtoloaddata());
-			}
-		}
-	);
-
-	$effect(() => {
-		if (listFetch.error) error = listFetch.error;
+		onError: (err) => getErrorMessage(err, m.errors_failedtoloaddata())
 	});
 
-	async function fetchFiltered(resetPage = true) {
-		if (resetPage) currentPage = 1;
-		clearTimeout(debounceTimer);
-		await listFetch.run();
-	}
+	const currentPage = $derived(list.page);
+	const totalPages = $derived(list.totalPages);
 
-	function handleSearchInput() {
-		clearTimeout(debounceTimer);
-		debounceTimer = setTimeout(() => fetchFiltered(), SEARCH_DEBOUNCE_MS);
-	}
+	$effect(() => {
+		if (list.error) error = list.error;
+	});
+
+	const handleSearchInput = () => list.search();
+	const goToPage = (targetPage: number) => list.goTo(targetPage);
 
 	function clearSearch() {
 		searchQuery = '';
-		fetchFiltered();
+		void list.apply();
 	}
 
-	async function goToPage(targetPage: number) {
-		if (targetPage < 1 || targetPage > totalPages) return;
-		currentPage = targetPage;
-		await listFetch.run();
-	}
-
-	onMount(() => {
-		return () => abortController?.abort();
-	});
+	onMount(() => list.dispose);
 </script>
 
 <DashboardPageMeta title={m.teams_title()} />
@@ -125,7 +95,7 @@
 		<Alert variant="error">{error}</Alert>
 	{/if}
 
-	{#if totalTeams === 0 && !hasActiveFilters}
+	{#if list.total === 0 && !hasActiveFilters}
 		<EmptyState icon={UsersRound} title={m.teams_empty_title()} description={m.teams_empty_description()} />
 	{:else}
 		<FilterBar
@@ -140,12 +110,12 @@
 			<NoResults onClear={clearSearch} />
 		{:else}
 			<div class="relative">
-				{#if listFetch.isLoading}
+				{#if list.isLoading}
 					<div class="bg-background/40 absolute inset-0 z-10 flex items-start justify-center rounded-lg pt-12">
 						<Spinner />
 					</div>
 				{/if}
-				<div class={listFetch.isLoading ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
+				<div class={list.isLoading ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
 					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 						{#each teams as team (team.id)}
 							<a href="/dashboard/teams/{team.id}" class="block">
@@ -178,9 +148,9 @@
 						<Pagination
 							{currentPage}
 							{totalPages}
-							totalItems={totalTeams}
+							totalItems={list.total}
 							{pageSize}
-							isLoading={listFetch.isLoading}
+							isLoading={list.isLoading}
 							onchange={goToPage}
 						/>
 					</div>

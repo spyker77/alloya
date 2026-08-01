@@ -34,14 +34,19 @@
 	let preview = $state<PlanChangePreviewResponse | null>(null);
 	let previewLoading = $state(false);
 
+	let plansAttempted = $state(false);
+
 	$effect(() => {
-		if (open) {
-			billingInterval = currentBillingInterval ?? 'monthly';
-			if (plans.length === 0 && !isLoading) void load();
+		if (!open) {
+			plansAttempted = false;
+			return;
 		}
+		billingInterval = currentBillingInterval ?? 'monthly';
+		if (plans.length === 0 && !isLoading && !plansAttempted) void load();
 	});
 
 	async function load() {
+		plansAttempted = true;
 		isLoading = true;
 		try {
 			plans = await listPlans({ throwOnError: true });
@@ -208,6 +213,8 @@
 				<p class="text-muted-foreground text-sm">
 					{m.settings_changeplan_preview_credit({ amount: previewAmount })}
 				</p>
+			{:else if preview === null}
+				<p class="text-destructive text-sm">{m.settings_changeplan_preview_failed()}</p>
 			{/if}
 		</div>
 	{:else}
@@ -277,7 +284,8 @@
 				</Button>
 				<Button
 					onclick={handleConfirm}
-					disabled={submittingPlanId !== null || (!isTrial && (previewLoading || (preview?.requires_topup ?? false)))}
+					disabled={submittingPlanId !== null ||
+						(!isTrial && (previewLoading || preview === null || preview.requires_topup))}
 				>
 					{#if submittingPlanId}<Spinner size="sm" class="mr-2" />{/if}
 					{m.common_confirm()}

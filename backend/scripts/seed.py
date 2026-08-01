@@ -23,7 +23,7 @@ from src.enums.telephony import (
     TelephonyProviderEnum,
 )
 from src.infrastructure.db import async_session_maker, engine
-from src.infrastructure.storage import init_storage, save_file
+from src.infrastructure.storage import close_storage, init_storage, save_file
 from src.models.assistant import Assistant
 from src.models.billing import BillingPlan, Payment, Subscription
 from src.models.call import Call
@@ -824,7 +824,6 @@ def build_assistant_config(assistant: Assistant) -> dict:
         enabled_builtin_tools=assistant.enabled_builtin_tools,
         first_message_mode=assistant.first_message_mode,
         first_message=assistant.first_message,
-        tools=assistant.tools,
         recording_enabled=assistant.recording_enabled,
         recording_consent_message=assistant.recording_consent_message,
         role_type=assistant.role_type,
@@ -1457,7 +1456,7 @@ async def seed_database() -> None:
             # Step 5: campaigns (cosmetic metadata only).
             await seed_campaigns(session, workspace_id, assistants)
 
-            # Step 6: Billing data (BillingPlan catalog itself comes from alembic).
+            # Step 6: Billing data.
             await seed_billing_data(session, workspace_id)
 
             print("\n✅ Seed data complete!")
@@ -1465,6 +1464,7 @@ async def seed_database() -> None:
             print("  Email: demo@alloya.ru")
             print("  Password: DemoPass0+")
     finally:
+        await close_storage()
         await engine.dispose()
 
 

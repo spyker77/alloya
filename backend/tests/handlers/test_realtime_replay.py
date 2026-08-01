@@ -1,4 +1,6 @@
+import asyncio
 import base64
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -6,11 +8,14 @@ from unittest.mock import AsyncMock
 import orjson
 import pytest
 import websockets
+from tests.handlers._factories import make_call_handler, make_web_handler
 
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
+from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.provider import is_recoverable_provider_error
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.turn_engine import TurnEngine
@@ -52,13 +57,14 @@ def _audio(item_id: str, delta: str) -> dict:
 
 
 def _web_handler(realtime) -> WebCallHandler:
-    h = object.__new__(WebCallHandler)
+    h = make_web_handler()
     h.session_id = "replay-web"
     h.state = WebCallState(session_id="replay-web")
     h.state.waiting_for_initial_greeting = False  # skip the VAD-enable task
     h.tool_names = frozenset({"end_call"})
     h.realtime = realtime  # explicit per test: the adapter IS the thing under test (meters_audio_seconds/speaks_pcm)
     h.turn = TurnEngine()
+    h.clock = ConversationClock()
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
@@ -92,6 +98,7 @@ async def test_web_replay_forwards_bargein_resumes_and_closes():
     h.provider_ws = tape
 
     await h.send_to_browser_from_openai()
+    await h._cp_await_tail()
 
     audio = [c.args[0]["audio"] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
     assert len(audio) == 3, f"expected 2×A + 1×B forwarded (tail + post-finalize dropped), got {len(audio)}"
@@ -147,9 +154,10 @@ async def test_web_replay_real_captured_yandex_session():
 
 
 def _telephony_handler() -> CallWebSocketHandler:
-    h = object.__new__(CallWebSocketHandler)
+    h = make_call_handler()
     h.call_id = "replay-tel"
     h.turn = TurnEngine()
+    h.clock = ConversationClock()
     h.state = CallState()
     h.state.latest_media_timestamp = 1000  # carrier media clock (set by the media stream in production)
     h.hangup_state = HangupState()
@@ -327,3 +335,59 @@ async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
     audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
     assert len(audio) == 1  # audio from the reconnected session forwarded (resumed)
     assert h.state.finalized is False  # clean resume, not ended
+
+
+async def test_a_provider_state_complaint_does_not_kill_the_call():
+    err = {"message": "Invalid request: illegal command FinalizeUserUtterance in state AGENT_PROCESSING"}
+    assert is_recoverable_provider_error(err) is True
+
+
+async def test_the_pump_keeps_reading_while_the_control_tail_runs():
+    handler = make_web_handler()
+    handler.send_to_browser = AsyncMock()
+    queue: asyncio.Queue = asyncio.Queue()
+    offered: dict[str, float] = {}
+    processed: dict[str, float] = {}
+
+    class QueueTape:
+        state = SimpleNamespace(name="OPEN")
+
+        async def send(self, message: str) -> None:
+            pass
+
+        def __aiter__(self):
+            return self._iter()
+
+        async def _iter(self):
+            while True:
+                item = await queue.get()
+                if item is None:
+                    return
+                yield item
+
+    async def producer() -> None:
+        await queue.put(orjson.dumps({"type": "response.done", "response": {"output": []}}).decode())
+        await asyncio.sleep(0.05)
+        offered["speech_started"] = time.monotonic()
+        await queue.put(orjson.dumps({"type": "input_audio_buffer.speech_started"}).decode())
+        await asyncio.sleep(0.8)
+        await queue.put(None)
+
+    async def slow_tail(*args, **kwargs) -> None:
+        await asyncio.sleep(0.5)
+
+    original = handler._handle_openai_message
+
+    async def timed(response: dict) -> None:
+        if response.get("type") == "input_audio_buffer.speech_started":
+            processed["speech_started"] = time.monotonic()
+        await original(response)
+
+    handler._cp_apply_control_tail = slow_tail
+    handler._handle_openai_message = timed
+    handler.provider_ws = QueueTape()
+
+    await asyncio.gather(handler.send_to_browser_from_openai(), producer())
+
+    delay = processed["speech_started"] - offered["speech_started"]
+    assert delay < 0.1, f"pump blocked {delay:.3f}s on the control tail — caller cannot barge in"

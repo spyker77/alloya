@@ -19,7 +19,8 @@ class TurnLatency:
     turn_index: int
     speech_stopped_at: float  # monotonic: server VAD detected end-of-turn (fires silence_duration after the last word)
     first_audio_at: float  # monotonic: first audio_delta received & sent to the caller
-    inference_ms: float  # speech_stopped → first audio_delta (model + TTS) — the ONLY measured turn latency
+    inference_ms: float  # speech_stopped → first audio_delta (model + TTS)
+    eou_delay_ms: float | None = None
 
 
 @dataclass
@@ -27,15 +28,19 @@ class TurnLatencyTracker:
     turns: list[TurnLatency] = field(default_factory=list)
     tool_timings: dict[int, dict] = field(default_factory=dict)  # keyed by turn index
     _pending_speech_stop: float | None = None  # monotonic ts of last speech_stopped
+    _pending_eou_delay: float | None = None  # measured VAD wait for that same turn
 
-    def mark_speech_stopped(self, mono_now: float) -> None:
+    def mark_speech_stopped(self, mono_now: float, eou_at: float | None = None) -> None:
         self._pending_speech_stop = mono_now
+        self._pending_eou_delay = None if eou_at is None else round((mono_now - eou_at) * 1000.0, 1)
 
     def mark_first_audio_delta(self, mono_now: float) -> TurnLatency | None:
         if self._pending_speech_stop is None:
             return None
         speech_stop = self._pending_speech_stop
+        eou_delay = self._pending_eou_delay
         self._pending_speech_stop = None
+        self._pending_eou_delay = None
 
         inference_ms = (mono_now - speech_stop) * 1000.0
         turn = TurnLatency(
@@ -43,6 +48,7 @@ class TurnLatencyTracker:
             speech_stopped_at=speech_stop,
             first_audio_at=mono_now,
             inference_ms=round(inference_ms, 1),
+            eou_delay_ms=eou_delay,
         )
         self.turns.append(turn)
         return turn
@@ -66,16 +72,18 @@ class TurnLatencyTracker:
         return {"values_ms": [], "min": 0.0, "max": 0.0, "mean": 0.0, "median": 0.0}
 
     def to_summary(self) -> dict:
-        # Consistent shape regardless of turn count.
-        base: dict = {
-            "turn_count": 0,
-            "inference": self._empty_stats(),
-        }
+        base: dict = {"turn_count": 0, "inference": self._empty_stats()}
         if self.turns:
             base = {
                 "turn_count": len(self.turns),
                 "inference": self._stats([t.inference_ms for t in self.turns]),
             }
+            measured_eou = [t.eou_delay_ms for t in self.turns if t.eou_delay_ms is not None]
+            if measured_eou:
+                base["eou_delay"] = self._stats(measured_eou)
+                base["felt"] = self._stats(
+                    [t.inference_ms + t.eou_delay_ms for t in self.turns if t.eou_delay_ms is not None]
+                )
         if self.tool_timings:
             base["tool_timings"] = self.tool_timings
         return base
@@ -86,7 +94,6 @@ class SpeechState:
     user_speaking: bool = False
     last_speech_start_offset_ms: int | None = None
     last_speech_end_monotonic: float = 0.0
-    last_activity_monotonic: float = 0.0
 
 
 def _idle_response_event() -> asyncio.Event:
@@ -135,7 +142,6 @@ class TaskState:
     hangup_playback: asyncio.Task | None = None
     session_heartbeat: asyncio.Task | None = None
     silence_monitor: asyncio.Task | None = None
-    whisper_listener: asyncio.Task | None = None
 
     def cancel_all(self) -> None:
         try:
@@ -150,7 +156,6 @@ class TaskState:
             self.hangup_playback,
             self.session_heartbeat,
             self.silence_monitor,
-            self.whisper_listener,
         ]:
             if task and task is not current and not task.done():
                 task.cancel()

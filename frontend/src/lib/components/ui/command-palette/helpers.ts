@@ -18,7 +18,3 @@ export function resolveLabel(item: CommandItem): string {
 export function isToggleShortcut(e: KeyboardEvent): boolean {
 	return e.key === 'k' && (e.metaKey || e.ctrlKey);
 }
-
-export function isCloseShortcut(e: KeyboardEvent, isOpen: boolean): boolean {
-	return e.key === 'Escape' && isOpen;
-}

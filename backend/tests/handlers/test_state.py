@@ -54,19 +54,6 @@ async def test_task_state_cancel_all_with_active_tasks():
     assert state.call_timeout.cancelled() or state.call_timeout.done()
 
 
-async def test_task_state_cancel_all_includes_whisper_listener():
-    async def dummy_task():
-        await asyncio.sleep(100)
-
-    state = TaskState()
-    state.whisper_listener = asyncio.create_task(dummy_task())
-
-    state.cancel_all()
-    await asyncio.sleep(0.01)
-
-    assert state.whisper_listener.cancelled() or state.whisper_listener.done()
-
-
 async def test_task_state_cancel_all_skips_current_task():
     state = TaskState()
 

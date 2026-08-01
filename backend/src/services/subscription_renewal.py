@@ -12,11 +12,12 @@ from src.enums.notification import NotificationEventEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.payments.base import WIRE_PROVIDERS
 from src.models.billing import LegalEntityProfile, Payment, Subscription
+from src.models.phone_number import PhoneNumber
 from src.services.billing import is_paid_through, is_renewal_due
 from src.services.invoice import InvoiceService
 from src.services.payment import PaymentService
+from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.services.workspace import get_workspace_owner
-from src.taskiq.tasks.billing import release_workspace_phones_task
 from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.billing_dates import next_billing_date
 from src.utils.currency import format_amount
@@ -85,6 +86,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                 subscription.billing_interval,
             )
             subscription.period_debit_minor = 0
+            subscription.period_bundle_seconds_used = 0
             subscription.retry_count = 0
             subscription.next_retry_at = None
             await db.commit()
@@ -137,6 +139,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
             subscription = (
                 await db.execute(select(Subscription).where(Subscription.id == sub_id).with_for_update())
             ).scalar_one()
+            released: list[PhoneNumber] = []
             subscription.retry_count += 1
             if subscription.retry_count <= len(RETRY_DELAYS_DAYS):
                 subscription.next_retry_at = utcnow() + timedelta(days=RETRY_DELAYS_DAYS[subscription.retry_count - 1])
@@ -148,10 +151,11 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                 subscription.cancelled_at = utcnow()
                 subscription.next_retry_at = None
                 wire_auto_cancelled = True
+                released = await PhoneNumberService(db).release_workspace_rented_phones(workspace_id)
                 logger.warning(f"Wire renewal {sub_id} auto-cancelled after {subscription.retry_count} attempts")
             await db.commit()
         if wire_auto_cancelled:
-            await release_workspace_phones_task.kiq(str(workspace_id))  # matches the card-path cancel
+            await publish_phone_statuses(workspace_id, released)
         return {"status": "failed", "reason": "t_api_error", "error": str(e)}
 
     if invoice_number is None:
@@ -176,7 +180,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         f"вашей организации — подписка активируется автоматически после поступления средств."
         f"{pdf_line}"
     )
-    await _notify_billing_event(owner_id, NotificationEventEnum.BILLING_PAST_DUE, subject, body_text)
+    await _notify_billing_event(owner_id, NotificationEventEnum.BILLING_INVOICE_ISSUED, subject, body_text)
 
     logger.info(
         f"Wire renewal {sub_id}: invoice issued (payment={payment_id}, number={invoice_number}, "
@@ -216,8 +220,9 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                 return {"status": "skipped", "reason": "cancel_pending_period_end"}
             workspace_id = subscription.workspace_id
             subscription.status = SubscriptionStatusEnum.CANCELLED
+            released = await PhoneNumberService(db).release_workspace_rented_phones(workspace_id)
             await db.commit()
-            await release_workspace_phones_task.kiq(str(workspace_id))
+            await publish_phone_statuses(workspace_id, released)
             logger.info(f"Subscription {sub_id} cancelled at period end")
             return {"status": "cancelled"}
 
@@ -280,6 +285,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                 subscription.current_period_start = new_period_start
                 subscription.current_period_end = new_period_end
                 subscription.period_debit_minor = 0
+                subscription.period_bundle_seconds_used = 0
                 invoice = await InvoiceService(db).create_renewal_invoice(
                     subscription=subscription,
                     plan=plan,

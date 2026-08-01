@@ -38,8 +38,8 @@
 		toggleSort,
 		type SortDirection
 	} from '$lib/utils';
-	import { VOICES, SEARCH_DEBOUNCE_MS } from '$lib/constants';
-	import { createResource } from '$lib/utils/resource.svelte';
+	import { VOICES } from '$lib/constants';
+	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
 	import { removedAssistantIds } from '$lib/stores/optimistic.svelte';
 	import {
 		Plus,
@@ -80,7 +80,6 @@
 	});
 
 	// AbortController for cancelling in-flight requests to prevent race conditions
-	let abortController: AbortController | null = null;
 
 	// Build a lookup map from assistant_id -> analytics item
 	const analyticsMap = $derived(
@@ -95,13 +94,9 @@
 	const assistantById = $derived(new Map(assistants.map((a) => [a.id, a])));
 
 	// Pagination state
-	let currentPage = $state(1);
 	let pageSize = $state(20);
-	let totalAssistants = $state(0);
 	let hasAssistants = $state(false);
 	$effect.pre(() => {
-		currentPage = data.currentPage;
-		totalAssistants = data.totalAssistants;
 		if (data.totalAssistants > 0) hasAssistants = true;
 	});
 
@@ -151,13 +146,11 @@
 	});
 
 	// Computed pagination values
-	const totalPages = $derived(Math.ceil(totalAssistants / pageSize) || 1);
 
 	// Check if any filter is active
 	const hasActiveFilters = $derived(searchQuery !== '' || voiceFilter !== 'all');
 
 	// Debounced server-side filter fetch
-	let debounceTimer: ReturnType<typeof setTimeout>;
 
 	function buildFilterParams() {
 		return {
@@ -177,27 +170,24 @@
 		return url.toString();
 	}
 
-	const listFetch = createResource(
-		async () => {
-			abortController?.abort();
-			abortController = new AbortController();
-			const signal = abortController.signal;
-
+	const list = createFilteredList({
+		pageSize: 20,
+		initialTotal: data.totalAssistants,
+		initialPage: data.currentPage,
+		load: async (targetPage, signal) => {
 			// Shallow URL sync — avoid re-running the page load (which refetches everything and flashes the page).
-			replaceState(updateUrl(currentPage), {});
+			replaceState(updateUrl(targetPage), {});
 
 			const [response, analytics] = await Promise.all([
 				listAssistants({
-					query: { page: currentPage, page_size: pageSize, ...buildFilterParams() },
+					query: { page: targetPage, page_size: pageSize, ...buildFilterParams() },
 					signal,
 					throwOnError: true
 				}),
 				getAssistantsAnalytics({ throwOnError: true })
 			]);
-			if (signal.aborted) return;
+			if (signal.aborted) return undefined;
 			assistants = response.items;
-			totalAssistants = response.total;
-			currentPage = response.page;
 			assistantsAnalytics = analytics;
 			// Drop optimistic removals only once both the list and the leaderboard no longer reference them.
 			for (const rid of removedAssistantIds) {
@@ -210,52 +200,29 @@
 				].some((e) => e?.assistant_id === rid);
 				if (!response.items.some((i) => i.id === rid) && !inLeaderboard) removedAssistantIds.delete(rid);
 			}
+			return { total: response.total, page: response.page };
 		},
-		{
-			onError: (err) => {
-				if (err instanceof Error && err.name === 'AbortError') return '';
-				return getErrorMessage(err, m.errors_failedtoloadassistants());
-			}
-		}
-	);
-
-	$effect(() => {
-		if (listFetch.error) error = listFetch.error;
+		onError: (err) => getErrorMessage(err, m.errors_failedtoloadassistants())
 	});
 
-	async function fetchFiltered(resetPage = true) {
-		if (resetPage) currentPage = 1;
-		clearTimeout(debounceTimer);
-		await listFetch.run();
-	}
+	const currentPage = $derived(list.page);
+	const totalPages = $derived(list.totalPages);
 
-	function handleSearchInput() {
-		clearTimeout(debounceTimer);
-		debounceTimer = setTimeout(() => fetchFiltered(), SEARCH_DEBOUNCE_MS);
-	}
+	$effect(() => {
+		if (list.error) error = list.error;
+	});
 
-	function handleFilterChange() {
-		fetchFiltered();
-	}
+	const handleSearchInput = () => list.search();
+	const handleFilterChange = () => void list.apply();
+	const goToPage = (targetPage: number) => list.goTo(targetPage);
 
 	function clearFilters() {
 		searchQuery = '';
 		voiceFilter = 'all';
-		fetchFiltered();
+		void list.apply();
 	}
 
-	async function goToPage(targetPage: number) {
-		if (targetPage < 1 || targetPage > totalPages) return;
-		currentPage = targetPage;
-		await listFetch.run();
-	}
-
-	onMount(() => {
-		// Cleanup: cancel any in-flight requests when component unmounts
-		return () => {
-			abortController?.abort();
-		};
-	});
+	onMount(() => list.dispose);
 </script>
 
 <DashboardPageMeta title={m.assistants_title()} />
@@ -450,12 +417,12 @@
 		</EmptyState>
 	{:else}
 		<div class="relative">
-			{#if listFetch.isLoading}
+			{#if list.isLoading}
 				<div class="bg-background/40 absolute inset-0 z-10 flex items-start justify-center rounded-lg pt-12">
 					<Spinner />
 				</div>
 			{/if}
-			<div class={listFetch.isLoading ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
+			<div class={list.isLoading ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
 				{#if sortedAssistants.length === 0}
 					<NoResults onClear={clearFilters} />
 				{:else}
@@ -598,9 +565,9 @@
 						<Pagination
 							{currentPage}
 							{totalPages}
-							totalItems={totalAssistants}
+							totalItems={list.total}
 							{pageSize}
-							isLoading={listFetch.isLoading}
+							isLoading={list.isLoading}
 							onchange={goToPage}
 						/>
 					</div>

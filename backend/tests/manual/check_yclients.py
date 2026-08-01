@@ -6,6 +6,13 @@ import sys
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from src.config import CONFIG
+from src.enums.integration import IntegrationProviderEnum
+from src.integrations.base import IntegrationContext
+from src.integrations.yclients.client import YclientsClient
+from src.integrations.yclients.provider import execute_tool, install_from_marketplace, uninstall_from_marketplace
+from src.integrations.yclients.tools import BOOK_APPOINTMENT, FIND_AVAILABLE_SLOTS, SEARCH_SERVICES
+
 
 def _section(title: str) -> None:
     print(f"\n{'─' * 60}\n{title}\n{'─' * 60}")
@@ -40,21 +47,6 @@ async def main() -> None:
 
     salon_id_str = _resolve(args.salon_id, "YCLIENTS_TEST_SALON_ID", "salon_id", "--salon-id")
     test_phone = (args.phone or os.environ.get("YCLIENTS_TEST_PHONE", "")).strip()
-
-    from src.config import CONFIG
-    from src.enums.integration import IntegrationProviderEnum
-    from src.integrations.base import IntegrationContext
-    from src.integrations.yclients.client import YclientsClient
-    from src.integrations.yclients.provider import (
-        execute_tool,
-        install_from_marketplace,
-        uninstall_from_marketplace,
-    )
-    from src.integrations.yclients.tools import (
-        BOOK_APPOINTMENT,
-        FIND_AVAILABLE_SLOTS,
-        SEARCH_SERVICES,
-    )
 
     if not (CONFIG.YCLIENTS_PARTNER_TOKEN or "").strip():
         print("❌ YCLIENTS_PARTNER_TOKEN not configured in .env")

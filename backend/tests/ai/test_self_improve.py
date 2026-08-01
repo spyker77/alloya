@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic import ValidationError
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.dedup_agent import DedupVerdict, dedup_agent
@@ -68,12 +69,19 @@ def test_build_enhanced_prompt_appends_guidelines():
     assert prompt.startswith("Ты помощник.")
 
 
-def test_normalize_guideline_lowercases():
-    assert normalize_guideline("Ask Caller") == normalize_guideline("ask caller")
-
-
-def test_normalize_guideline_strips_trailing_period():
-    assert normalize_guideline("Ask caller.") == normalize_guideline("Ask caller")
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("  Hello World  ", "hello world"),
+        ("Hello World.", "hello world"),
+        ("Hello World...", "hello world"),
+        ("Подтверди номер телефона.", "подтверди номер телефона"),
+        ("", ""),
+        ("   ", ""),
+    ],
+)
+def test_normalize_guideline_strips_case_whitespace_and_trailing_periods(raw, expected):
+    assert normalize_guideline(raw) == expected
 
 
 def test_normalize_guideline_strips_whitespace():
@@ -175,7 +183,10 @@ async def test_run_reflection_returns_none_on_failure(monkeypatch, error):
 async def test_run_reflection_assembles_result_with_separate_usages(monkeypatch):
     candidate = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
     reflection_result = MagicMock()
-    reflection_result.output = ReflectionResult(guidelines=[candidate])
+    reflection_result.output = ReflectionResult(
+        lapse="Не могу сказать, свяжитесь с нами позже.",
+        guidelines=[candidate],
+    )
     reflection_result.usage = RunUsage(input_tokens=500, output_tokens=120)
     monkeypatch.setattr(reflection_agent, "run", AsyncMock(return_value=reflection_result))
 
@@ -196,7 +207,10 @@ async def test_run_reflection_assembles_result_with_separate_usages(monkeypatch)
 async def test_run_reflection_skips_dedup_without_existing_guidelines(monkeypatch):
     candidate = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
     reflection_result = MagicMock()
-    reflection_result.output = ReflectionResult(guidelines=[candidate])
+    reflection_result.output = ReflectionResult(
+        lapse="Не могу сказать, свяжитесь с нами позже.",
+        guidelines=[candidate],
+    )
     reflection_result.usage = RunUsage(input_tokens=500, output_tokens=120)
     monkeypatch.setattr(reflection_agent, "run", AsyncMock(return_value=reflection_result))
 
@@ -209,3 +223,16 @@ async def test_run_reflection_skips_dedup_without_existing_guidelines(monkeypatc
     assert run.output.guidelines == [candidate]
     assert run.dedup_usage is None
     dedup_spy.assert_not_awaited()
+
+
+def test_a_guideline_cannot_be_returned_without_the_misstep_that_earned_it():
+    lesson = Guideline(
+        guideline="Уточняй у собеседника удобное время до конца разговора.",
+        reason="Ассистент закончил, не назначив время.",
+        transcript_excerpt="— Когда можно прийти? — Я передам ваш запрос.",
+    )
+    assert ReflectionResult().guidelines == []  # the empty answer stays trivially available
+    assert ReflectionResult(lapse="Я передам ваш запрос.", guidelines=[lesson]).guidelines == [lesson]
+
+    with pytest.raises(ValidationError):
+        ReflectionResult(guidelines=[lesson])

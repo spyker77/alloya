@@ -1,4 +1,5 @@
 import httpx
+import orjson
 import pytest
 
 from src.integrations.amocrm.client import AmocrmClient
@@ -113,28 +114,57 @@ async def test_get_request_retried_once_on_network_error():
     assert calls["count"] == 2
 
 
-async def test_create_lead_unwraps_embedded_envelope():
+def _complex_created(lead_id: int, contact_id: int | None, request_id: str) -> httpx.Response:
+    return _ok(
+        [
+            {
+                "id": lead_id,
+                "contact_id": contact_id,
+                "company_id": None,
+                "request_id": [request_id],
+                "merged": False,
+            }
+        ]
+    )
+
+
+async def test_create_lead_posts_batch_array_to_complex_endpoint():
     seen: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "POST"
-        assert request.url.path == "/api/v4/leads"
-        seen["body"] = request.read().decode()
-        return _ok({"_embedded": {"leads": [{"id": 5555}]}})
+        seen["method"] = request.method
+        seen["path"] = request.url.path
+        seen["content_type"] = request.headers.get("Content-Type")
+        seen["body"] = orjson.loads(request.read())
+        return _complex_created(15198335, 19663157, "qweasd")
 
     client = AmocrmClient(subdomain="acme", access_token="t", transport=httpx.MockTransport(handler))
-    lead_id = await client.create_lead({"name": "Test", "_embedded": {"contacts": []}})
-    assert lead_id == 5555
-    assert seen["body"].startswith("[")
+    lead = {"name": "Test", "_embedded": {"contacts": [{"id": 19663157}]}}
+    lead_id, merged = await client.create_lead(lead)
+
+    assert lead_id == 15198335
+    assert merged is False
+    assert seen["method"] == "POST"
+    assert seen["path"] == "/api/v4/leads/complex"
+    assert seen["content_type"] == "application/json"
+    assert seen["body"] == [lead]
 
 
-async def test_create_lead_raises_when_envelope_missing():
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        [{"contact_id": 19663157, "merged": False}],
+        {"_embedded": {"leads": [{"id": 5555}]}},
+    ],
+)
+async def test_create_lead_rejects_payload_without_a_lead_id(payload):
     client = AmocrmClient(
         subdomain="acme",
         access_token="t",
-        transport=httpx.MockTransport(lambda r: _ok({"_embedded": {"leads": []}})),
+        transport=httpx.MockTransport(lambda r: _ok(payload)),
     )
-    with pytest.raises(IntegrationConfigError):
+    with pytest.raises(IntegrationConfigError, match="/leads/complex"):
         await client.create_lead({"name": "x"})
 
 

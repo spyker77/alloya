@@ -290,6 +290,7 @@ class UserService:
 
             if owner_count <= 1 and member_count <= 1:
                 await PhoneNumberService(self.db).release_workspace_rented_phones(workspace_id)
+                await self.db.commit()
                 workspace = await self.db.get(Workspace, workspace_id)
                 external_keys = await collect_workspace_storage_keys(self.db, workspace_id)
                 vector_store_ids = await collect_workspace_vector_store_ids(self.db, workspace_id)

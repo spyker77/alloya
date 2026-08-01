@@ -5,8 +5,13 @@ from sqlalchemy import delete, select
 from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum, NotificationEventEnum
 from src.models.user_notification_channel import UserNotificationChannel
 from src.notifications.base import ChannelSpec, NotificationDeliveryError, NotificationPayload
-from src.notifications.dispatcher import dispatch_to_user
+from src.notifications.dispatcher import deliver_to_channels, resolve_active_channels
 from src.notifications.registry import CHANNELS
+
+
+async def _dispatch(db, user_id):
+    channels = await resolve_active_channels(db, [user_id])
+    return (await deliver_to_channels(channels, _payload())).get(user_id, {})
 
 
 def _payload() -> NotificationPayload:
@@ -54,7 +59,7 @@ async def test_dispatch_returns_empty_dict_when_no_bindings(db_session, test_use
     )
     await db_session.flush()
 
-    results = await dispatch_to_user(db_session, test_user.user.id, _payload())
+    results = await _dispatch(db_session, test_user.user.id)
     assert results == {}
 
 
@@ -76,7 +81,7 @@ async def test_dispatch_skips_inactive_bindings(db_session, test_user, clean_not
     binding.status = NotificationChannelStatusEnum.DISABLED
     await db_session.flush()
 
-    results = await dispatch_to_user(db_session, test_user.user.id, _payload())
+    results = await _dispatch(db_session, test_user.user.id)
     assert results == {}
     assert calls == []
 
@@ -90,7 +95,7 @@ async def test_dispatch_calls_sender_for_active_binding(db_session, test_user, c
 
     _register_fake_channel(NotificationChannelKindEnum.EMAIL, sender=_sender)
 
-    results = await dispatch_to_user(db_session, test_user.user.id, _payload())
+    results = await _dispatch(db_session, test_user.user.id)
 
     assert results == {NotificationChannelKindEnum.EMAIL: True}
     assert len(calls) == 1
@@ -114,41 +119,12 @@ async def test_dispatch_isolates_failures_per_channel(db_session, test_user, cle
         destination="555",
     )
 
-    results = await dispatch_to_user(db_session, test_user.user.id, _payload())
+    results = await _dispatch(db_session, test_user.user.id)
     # EMAIL still succeeded even though TELEGRAM blew up.
     assert results[NotificationChannelKindEnum.EMAIL] is True
     assert results[NotificationChannelKindEnum.TELEGRAM] is False
 
 
-async def test_dispatch_filters_by_only_kinds(db_session, test_user, clean_notification_registry):
-    seen_kinds: list[NotificationChannelKindEnum] = []
-
-    async def _sender_email(dest: str, payload: NotificationPayload) -> bool:
-        seen_kinds.append(NotificationChannelKindEnum.EMAIL)
-        return True
-
-    async def _sender_telegram(dest: str, payload: NotificationPayload) -> bool:
-        seen_kinds.append(NotificationChannelKindEnum.TELEGRAM)
-        return True
-
-    _register_fake_channel(NotificationChannelKindEnum.EMAIL, sender=_sender_email)
-    _register_fake_channel(NotificationChannelKindEnum.TELEGRAM, sender=_sender_telegram)
-    await _add_binding(
-        db_session,
-        test_user.user.id,
-        NotificationChannelKindEnum.TELEGRAM,
-        destination="555",
-    )
-
-    await dispatch_to_user(
-        db_session,
-        test_user.user.id,
-        _payload(),
-        only_kinds=[NotificationChannelKindEnum.TELEGRAM],
-    )
-    assert seen_kinds == [NotificationChannelKindEnum.TELEGRAM]
-
-
 async def test_dispatch_skips_unknown_user(db_session, clean_notification_registry):
-    results = await dispatch_to_user(db_session, uuid4(), _payload())
+    results = await _dispatch(db_session, uuid4())
     assert results == {}

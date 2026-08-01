@@ -1,5 +1,7 @@
 import logging
 from contextvars import ContextVar
+from dataclasses import dataclass
+from functools import wraps
 from typing import Annotated
 from uuid import UUID
 
@@ -9,6 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import AwareDatetime, Field
 
 from src.config import CONFIG
+from src.enums.common import WorkspaceRoleEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.storage import get_file_url
@@ -20,7 +23,7 @@ from src.schemas.mcp_telephony import (
     TranscriptTurn,
 )
 from src.security.auth import resolve_workspace_from_api_key
-from src.security.destination_filter import allowed_country_codes_phrase
+from src.security.destination_filter import allowed_country_codes_list
 from src.services.assistant import AssistantService
 from src.services.call import CallService
 from src.services.dial import (
@@ -34,8 +37,19 @@ from src.services.dial import (
 
 logger = logging.getLogger(__name__)
 
-_workspace_ctx: ContextVar[UUID | None] = ContextVar("mcp_workspace_id", default=None)
+MIN_WRITE_ROLE = WorkspaceRoleEnum.MEMBER
+
+
+@dataclass(frozen=True)
+class McpPrincipal:
+    workspace_id: UUID
+    role: WorkspaceRoleEnum
+
+
+_principal_ctx: ContextVar[McpPrincipal | None] = ContextVar("mcp_principal", default=None)
 _mcp_allowed_hosts = ["localhost", "127.0.0.1", "localhost:*", "127.0.0.1:*"]
+
+
 if CONFIG.DOMAIN and CONFIG.DOMAIN not in _mcp_allowed_hosts:
     _mcp_allowed_hosts.append(CONFIG.DOMAIN)
 
@@ -56,10 +70,37 @@ telephony_mcp = FastMCP(
 
 
 def _workspace_id() -> UUID:
-    ws = _workspace_ctx.get()
-    if ws is None:
+    principal = _principal_ctx.get()
+    if principal is None:
         raise PermissionError("not authenticated")
-    return ws
+    return principal.workspace_id
+
+
+def _assert_may_write() -> None:
+    principal = _principal_ctx.get()
+    if principal is None:
+        raise PermissionError("not authenticated")
+    if principal.role.rank < MIN_WRITE_ROLE.rank:
+        raise PermissionError(
+            f"This API key has {principal.role.value} access, which is read-only. "
+            f"Placing calls needs {MIN_WRITE_ROLE.value} or higher."
+        )
+
+
+def workspace_tool(annotations: ToolAnnotations):
+
+    def decorate(fn):
+        if annotations.readOnlyHint:
+            return telephony_mcp.tool(annotations=annotations)(fn)
+
+        @wraps(fn)
+        async def guarded(*args, **kwargs):
+            _assert_may_write()
+            return await fn(*args, **kwargs)
+
+        return telephony_mcp.tool(annotations=annotations)(guarded)
+
+    return decorate
 
 
 def _transcript_turns(call) -> list[TranscriptTurn]:
@@ -92,7 +133,7 @@ async def _send_unauthorized(send) -> None:
     await send({"type": "http.response.body", "body": b'{"error":"missing or invalid bearer token"}'})
 
 
-@telephony_mcp.tool(
+@workspace_tool(
     annotations=ToolAnnotations(
         readOnlyHint=True,
         idempotentHint=True,
@@ -135,7 +176,7 @@ async def get_call(
     return detail
 
 
-@telephony_mcp.tool(
+@workspace_tool(
     annotations=ToolAnnotations(
         readOnlyHint=False,
         destructiveHint=True,
@@ -173,12 +214,17 @@ async def make_call(
             call = await place_outbound_call(db, workspace_id, called_number, assistant_id, scheduled_at=scheduled_at)
         except DestinationBlocked as e:
             if e.reason == "country":
-                raise ValueError(f"Calls are only allowed to numbers with {allowed_country_codes_phrase()}.") from e
+                raise ValueError(
+                    f"Calls are only allowed to numbers with country code {allowed_country_codes_list()}."
+                ) from e
             raise ValueError("Calls to this number are not supported.") from e
         except AssistantNotFound as e:
             raise ValueError(f"Assistant {assistant_id} not found in this workspace.") from e
         except BillingNotAllowed as e:
-            raise ValueError(e.reason) from e
+            logger.info(f"mcp_make_call_billing_blocked: workspace={workspace_id}: {e.reason}")
+            raise ValueError(
+                "This workspace cannot place calls right now — check its plan and balance in the alloya dashboard."
+            ) from e
         except NoPhoneNumber as e:
             raise ValueError("No connected phone number in this workspace — add one first.") from e
         except ScheduledInPast as e:
@@ -197,7 +243,7 @@ async def make_call(
     )
 
 
-@telephony_mcp.tool(
+@workspace_tool(
     annotations=ToolAnnotations(
         readOnlyHint=True,
         idempotentHint=True,
@@ -230,7 +276,7 @@ async def list_calls(
         ]
 
 
-@telephony_mcp.tool(
+@workspace_tool(
     annotations=ToolAnnotations(
         readOnlyHint=True,
         idempotentHint=True,
@@ -258,15 +304,16 @@ def build_mcp_app():
             return
 
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
-        workspace_id = await resolve_workspace_from_api_key(_bearer_token(headers))
-        if workspace_id is None:
+        resolved = await resolve_workspace_from_api_key(_bearer_token(headers))
+        if resolved is None:
             await _send_unauthorized(send)
             return
 
-        token = _workspace_ctx.set(workspace_id)
+        workspace_id, role = resolved
+        token = _principal_ctx.set(McpPrincipal(workspace_id=workspace_id, role=role))
         try:
             await inner(scope, receive, send)
         finally:
-            _workspace_ctx.reset(token)
+            _principal_ctx.reset(token)
 
     return app

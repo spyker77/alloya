@@ -50,6 +50,7 @@ class TurnEngine:
         self.response_start_monotonic: float | None = None
         self.response_audio_bytes = 0
         self.audio_forwarded = False
+        self.heard_ms: int | None = None
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
         self.leak_guard.feed_text_delta(delta, tool_names)
@@ -89,7 +90,8 @@ class TurnEngine:
         item = self.discard_active()
         if item is None:
             return []
-        intent = TruncateResponse(item, self.played_ms())
+        self.heard_ms = self.played_ms()
+        intent = TruncateResponse(item, self.heard_ms)
         self.response_start_monotonic = None
         return [intent]
 
@@ -100,6 +102,10 @@ class TurnEngine:
     def on_response_done(self) -> None:
         self.leak_guard.reset()
         self.audio_forwarded = False
+        self.heard_ms = None
+
+    def was_interrupted(self) -> bool:
+        return self.heard_ms is not None
 
     def _now(self) -> float:
         return self._clock() if self._clock is not None else time.monotonic()

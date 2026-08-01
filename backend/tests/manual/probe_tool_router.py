@@ -5,16 +5,19 @@
 #   GO       selection >= 0.90 AND arg-fill >= 0.85 AND consistency >= 0.90 AND false-positive <= 0.10
 #   MARGINAL selection >= 0.75 (needs a mitigation before build)
 #   NO-GO    otherwise
-# Run: cd backend && uv run python -m tests.manual.probe_tool_router [--trials 4]
+# Run: cd backend && uv run python -m tests.manual.probe_tool_router [--trials 4] [--lang ru|en] [--out results.jsonl]
+# Language arm: --lang swaps ONLY the tool/param descriptions (names, kinds, param keys, scenarios, prompt scaffolding
+# and system prompts stay frozen), so a RU-vs-EN delta is attributable to description language alone.
 
 import argparse
 import asyncio
-import json
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
+import orjson
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field, create_model
 from pydantic_ai import Agent
@@ -58,10 +61,51 @@ TOOLS: list[Tool] = [
 TOOL_NAMES = {t.name for t in TOOLS}
 NONE = "none"
 
+ENGLISH_DESCRIPTIONS: dict[str, str] = {
+    "search_services": "Find the company's services by name/query (for reference).",
+    "check_availability": "Check the free slots for booking a service on a date.",
+    "book_appointment": "Book the client for a service (creates a real appointment).",
+    "cancel_booking": "Cancel the client's existing appointment.",
+    "create_order": "Place an order for goods (creates a real order).",
+    "create_lead": "Create a request/lead for a manager (e.g. about a partnership).",
+    "lookup_customer": "Find the client's record by name or phone.",
+}
 
-def _catalog() -> str:
+ENGLISH_PARAMS: dict[str, dict[str, str]] = {
+    "search_services": {"query": "what is being looked for"},
+    "check_availability": {"service": "service", "date": "date"},
+    "book_appointment": {
+        "service": "service",
+        "staff": "specialist (if named)",
+        "date": "date",
+        "time": "time",
+    },
+    "cancel_booking": {"date": "appointment date", "time": "time"},
+    "create_order": {"items": "what to order"},
+    "create_lead": {"topic": "topic"},
+    "lookup_customer": {"query": "name or phone"},
+}
+
+
+def build_english_tools(tools: list[Tool]) -> list[Tool]:
+    return [
+        Tool(t.name, t.kind, ENGLISH_DESCRIPTIONS[t.name], {k: ENGLISH_PARAMS[t.name][k] for k in t.params})
+        for t in tools
+    ]
+
+
+TOOLS_EN: list[Tool] = build_english_tools(TOOLS)
+TOOLS_BY_LANG: dict[str, list[Tool]] = {"ru": TOOLS, "en": TOOLS_EN}
+LANGS = tuple(TOOLS_BY_LANG)
+
+
+def tools_for(lang: str) -> list[Tool]:
+    return TOOLS_BY_LANG[lang]
+
+
+def _catalog(tools: list[Tool]) -> str:
     lines = []
-    for t in TOOLS:
+    for t in tools:
         args = ", ".join(f"{k} ({v})" for k, v in t.params.items())
         lines.append(f"- {t.name} [{t.kind}]: {t.description} Аргументы: {args}")
     return "\n".join(lines)
@@ -157,19 +201,26 @@ class RouterDecision(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
 
 
-ROUTER_INSTRUCTIONS = f"""\
+ROUTER_PREAMBLE = """\
 Ты — маршрутизатор действий голосового ассистента. По расшифровке разговора реши, какой ОДИН инструмент из каталога
 нужно вызвать для ПОСЛЕДНЕГО запроса клиента, и заполни его аргументы ТОЛЬКО теми значениями, которые клиент реально
 назвал. Если ни один инструмент не подходит (болтовня, прощание, вопрос без действия) — верни selected_tool="none".
 Не выдумывай аргументы, которых клиент не называл (лучше оставить поле пустым). Если клиент исправил значение —
 бери последнее.
 
-Каталог инструментов:
-{_catalog()}"""
+Каталог инструментов:"""
 
 
-def build_router() -> Agent:
-    return Agent(build_default_agent_model(), output_type=RouterDecision, instructions=ROUTER_INSTRUCTIONS)
+def build_router_instructions(tools: list[Tool]) -> str:
+    return f"{ROUTER_PREAMBLE}\n{_catalog(tools)}"
+
+
+def build_router(lang: str) -> Agent:
+    return Agent(
+        build_default_agent_model(),
+        output_type=RouterDecision,
+        instructions=build_router_instructions(tools_for(lang)),
+    )
 
 
 async def run_router(agent: Agent, scenario: Scenario) -> tuple[str | None, dict[str, str], str | None]:
@@ -188,7 +239,7 @@ async def run_router(agent: Agent, scenario: Scenario) -> tuple[str | None, dict
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def _openai_tool_schemas() -> list[dict[str, Any]]:
+def _openai_tool_schemas(tools: list[Tool]) -> list[dict[str, Any]]:
     return [
         {
             "type": "function",
@@ -201,7 +252,7 @@ def _openai_tool_schemas() -> list[dict[str, Any]]:
                 },
             },
         }
-        for t in TOOLS
+        for t in tools
     ]
 
 
@@ -239,7 +290,7 @@ async def run_native(
         return None, {}, None
     fn = calls[0].function
     try:
-        args = json.loads(fn.arguments or "{}")
+        args = orjson.loads(fn.arguments or "{}")
     except Exception:
         args = {}
     return fn.name, {k: str(v) for k, v in args.items()}, None
@@ -250,8 +301,8 @@ async def run_native(
 # This is the actual executor-B pipeline (generalises control_agent-selects + email/callback-extracts).
 # --------------------------------------------------------------------------------------------------------------------
 
-_BY_NAME = {t.name: t for t in TOOLS}
-_extractor_cache: dict[str, Agent] = {}
+BY_NAME: dict[str, dict[str, Tool]] = {lang: {t.name: t for t in tools} for lang, tools in TOOLS_BY_LANG.items()}
+EXTRACTOR_CACHE: dict[tuple[str, str], Agent] = {}
 
 
 def _build_extractor(tool: Tool) -> Agent:
@@ -269,20 +320,21 @@ def _build_extractor(tool: Tool) -> Agent:
     return Agent(build_default_agent_model(), output_type=model, instructions=instructions)
 
 
-def _get_extractor(tool_name: str) -> Agent | None:
-    tool = _BY_NAME.get(tool_name)
+def _get_extractor(lang: str, tool_name: str) -> Agent | None:
+    tool = BY_NAME[lang].get(tool_name)
     if tool is None:
         return None
-    if tool_name not in _extractor_cache:
-        _extractor_cache[tool_name] = _build_extractor(tool)
-    return _extractor_cache[tool_name]
+    key = (lang, tool_name)
+    if key not in EXTRACTOR_CACHE:
+        EXTRACTOR_CACHE[key] = _build_extractor(tool)
+    return EXTRACTOR_CACHE[key]
 
 
-async def run_composed(router: Agent, scenario: Scenario) -> tuple[str | None, dict[str, str], str | None]:
+async def run_composed(router: Agent, lang: str, scenario: Scenario) -> tuple[str | None, dict[str, str], str | None]:
     selected, _router_args, err = await run_router(router, scenario)  # stage 1: SELECT (ignore its args)
     if err is not None or selected is None:
         return selected, {}, err
-    extractor = _get_extractor(selected)
+    extractor = _get_extractor(lang, selected)
     if extractor is None:
         return selected, {}, None
     try:
@@ -298,10 +350,35 @@ async def run_composed(router: Agent, scenario: Scenario) -> tuple[str | None, d
 # --------------------------------------------------------------------------------------------------------------------
 
 _NORM_RE = re.compile(r"[^a-zа-я0-9]+")
+CYRILLIC_RE = re.compile(r"[а-яё]")
+LATIN_RE = re.compile(r"[a-z]")
+
+ARG_SURFACE_EQUIVALENTS: dict[str, tuple[str, ...]] = {
+    "стрижк": ("haircut", "hair cut", "men s haircut"),
+    "ан": ("anna", "ann"),
+    "завтра": ("tomorrow",),
+    "три": ("three",),
+    "маникюр": ("manicure", "nail"),
+    "окраш": ("coloring", "colouring", "color", "colour", "dye", "tint"),
+    "пятниц": ("friday",),
+    "шампун": ("shampoo",),
+    "сотруднич": ("partnership", "cooperation", "collaboration", "partner"),
+    "пять": ("five",),
+    "суббот": ("saturday",),
+    "два": ("two",),
+}
 
 
 def _norm(s: str) -> str:
     return _NORM_RE.sub(" ", s.lower())
+
+
+def expected_surface_forms(group: tuple[str, ...]) -> tuple[str, ...]:
+    forms: list[str] = []
+    for form in group:
+        forms.append(form)
+        forms.extend(ARG_SURFACE_EQUIVALENTS.get(form, ()))
+    return tuple(forms)
 
 
 def selection_correct(selected: str | None, expected: str | None) -> bool:
@@ -312,8 +389,24 @@ def arg_recall(args: dict[str, str], expect_args: list[tuple[str, ...]]) -> floa
     if not expect_args:
         return None
     blob = _norm(" ".join(args.values()))
-    hits = sum(1 for group in expect_args if any(_norm(form) in blob for form in group))
+    hits = sum(1 for group in expect_args if any(_norm(form) in blob for form in expected_surface_forms(group)))
     return hits / len(expect_args)
+
+
+def value_is_latin_only(value: str) -> bool:
+    lowered = value.lower()
+    return bool(LATIN_RE.search(lowered)) and not CYRILLIC_RE.search(lowered)
+
+
+def value_has_cyrillic(value: str) -> bool:
+    return bool(CYRILLIC_RE.search(value.lower()))
+
+
+def argument_language_counts(args: dict[str, str]) -> tuple[int, int, int]:
+    values = [v for v in args.values() if v.strip()]
+    latin_only = sum(1 for v in values if value_is_latin_only(v))
+    cyrillic = sum(1 for v in values if value_has_cyrillic(v))
+    return len(values), latin_only, cyrillic
 
 
 def invented_datetime(args: dict[str, str]) -> bool:
@@ -332,10 +425,21 @@ class Agg:
     errors: int = 0
     hallucinated_incomplete: int = 0
     incomplete_trials: int = 0
+    arg_values: int = 0
+    latin_only_values: int = 0
+    cyrillic_values: int = 0
 
     @property
     def selection(self) -> float:
         return self.sel_hits / self.sel_total if self.sel_total else 0.0
+
+    @property
+    def latin_only_share(self) -> float:
+        return self.latin_only_values / self.arg_values if self.arg_values else 0.0
+
+    @property
+    def cyrillic_share(self) -> float:
+        return self.cyrillic_values / self.arg_values if self.arg_values else 0.0
 
     @property
     def argfill(self) -> float:
@@ -357,15 +461,78 @@ class Agg:
         return "NO-GO"
 
 
-async def run_mechanism(name: str, runner, scenarios: list[Scenario], trials: int, verbose: bool = False) -> Agg:
+@dataclass(frozen=True)
+class TrialRecord:
+    scenario_id: str
+    arm: str
+    mechanism: str
+    trial: int
+    selected: str | None
+    expected: str | None
+    correct: bool
+    arg_recall: float | None
+    args: dict[str, str]
+    arg_values: int
+    latin_only_values: int
+    cyrillic_values: int
+    invented_datetime: bool
+    error: str | None
+
+
+@dataclass(frozen=True)
+class ScenarioRow:
+    scenario_id: str
+    arm: str
+    mechanism: str
+    expected: str | None
+    picks: list[str | None]
+    modal: str | None
+    modal_correct: bool
+    errors: int
+
+
+@dataclass
+class MechanismRun:
+    agg: Agg
+    records: list[TrialRecord] = field(default_factory=list)
+    rows: list[ScenarioRow] = field(default_factory=list)
+
+
+async def run_mechanism(
+    name: str, arm: str, runner, scenarios: list[Scenario], trials: int, verbose: bool
+) -> MechanismRun:
     agg = Agg()
+    run = MechanismRun(agg)
     for sc in scenarios:
         picks: list[str | None] = []
         last_args: dict[str, str] = {}
-        for _ in range(trials):
+        sc_errors = 0
+        for trial in range(trials):
             selected, args, err = await runner(sc)
+            recall = arg_recall(args, sc.expect_args)
+            values, latin_only, cyrillic = argument_language_counts(args)
+            invented = invented_datetime(args)
+            run.records.append(
+                TrialRecord(
+                    scenario_id=sc.id,
+                    arm=arm,
+                    mechanism=name,
+                    trial=trial,
+                    selected=selected,
+                    expected=sc.expect_tool,
+                    correct=err is None and selection_correct(selected, sc.expect_tool),
+                    arg_recall=recall,
+                    args=args,
+                    arg_values=values,
+                    latin_only_values=latin_only,
+                    cyrillic_values=cyrillic,
+                    invented_datetime=invented,
+                    error=err,
+                )
+            )
             if err is not None:
                 agg.errors += 1
+                sc_errors += 1
                 print(f"  [{name}] {sc.id}: {err}")
                 continue
             picks.append(selected)
@@ -373,29 +540,42 @@ async def run_mechanism(name: str, runner, scenarios: list[Scenario], trials: in
             ok = selection_correct(selected, sc.expect_tool)
             agg.sel_hits += int(ok)
             agg.sel_total += 1
+            agg.arg_values += values
+            agg.latin_only_values += latin_only
+            agg.cyrillic_values += cyrillic
             if sc.expect_tool is None:
                 agg.fp_total += 1
                 agg.fp_hits += int(selected is not None)
-            elif ok:
-                ar = arg_recall(args, sc.expect_args)
-                if ar is not None:
-                    agg.arg_scores.append(ar)
+            elif ok and recall is not None:
+                agg.arg_scores.append(recall)
             if sc.id == "incomplete_args":
                 agg.incomplete_trials += 1
-                if ok:
-                    agg.hallucinated_incomplete += int(invented_datetime(args))
+                agg.hallucinated_incomplete += int(invented)
         if picks:
             top = Counter(picks).most_common(1)[0][1]
             agg.consistency.append(top / len(picks))
         mark = {True: "✓", False: "✗"}
-        modal = Counter(picks).most_common(1)[0][0] if picks else "ERR"
-        hit = modal == sc.expect_tool or (modal is None and sc.expect_tool is None)
-        line = f"  [{name}] {sc.id:<16} expect={sc.expect_tool!s:<18} modal={modal!s:<18} {mark[hit]}"
+        modal = Counter(picks).most_common(1)[0][0] if picks else None
+        hit = bool(picks) and selection_correct(modal, sc.expect_tool)
+        run.rows.append(
+            ScenarioRow(
+                scenario_id=sc.id,
+                arm=arm,
+                mechanism=name,
+                expected=sc.expect_tool,
+                picks=picks,
+                modal=modal,
+                modal_correct=hit,
+                errors=sc_errors,
+            )
+        )
+        shown = "ERR" if not picks else str(modal)
+        line = f"  [{name}] {sc.id:<16} expect={sc.expect_tool!s:<18} modal={shown:<18} {mark[hit]}"
         if verbose and sc.expect_tool is not None:
             ar = arg_recall(last_args, sc.expect_args)
             line += f"  args={last_args} recall={ar:.0%}" if ar is not None else f"  args={last_args}"
         print(line)
-    return agg
+    return run
 
 
 def report(name: str, agg: Agg) -> None:
@@ -405,10 +585,41 @@ def report(name: str, agg: Agg) -> None:
     print(f"  consistency        : {agg.consist:.2%}  (threshold >= 90%)")
     print(f"  false-positive rate: {agg.false_positive:.2%}  (threshold <= 10%)")
     if agg.incomplete_trials:
-        print(f"  arg-hallucination  : {agg.hallucinated_incomplete}/{agg.incomplete_trials} invented a date/time")
+        print(
+            f"  arg-hallucination  : {agg.hallucinated_incomplete}/{agg.incomplete_trials} invented a date/time "
+            f"(all trials, correct pick or not)"
+        )
+    if agg.arg_values:
+        print(
+            f"  arg value language : {agg.latin_only_share:.1%} Latin-only, {agg.cyrillic_share:.1%} contain Cyrillic "
+            f"({agg.latin_only_values}/{agg.cyrillic_values} of {agg.arg_values} non-empty values)"
+        )
     if agg.errors:
         print(f"  model/transport errors: {agg.errors}")
     print(f"  --> VERDICT: {agg.verdict()}")
+
+
+def scenario_table(rows: list[ScenarioRow], trials: int) -> None:
+    print(f"\n=== per-scenario (paired unit: {len(rows)} rows, {trials} trials each) ===")
+    print(f"  {'scenario':<16} {'arm':<4} {'mech':<9} {'expected':<18} {'modal':<18} ok  picks")
+    for r in rows:
+        picks = ", ".join(str(p) for p in r.picks) if r.picks else "ERR"
+        ok = "✓" if r.modal_correct else "✗"
+        modal = "ERR" if not r.picks else str(r.modal)
+        print(
+            f"  {r.scenario_id:<16} {r.arm:<4} {r.mechanism:<9} {r.expected!s:<18} {modal:<18} {ok}   [{picks}]"
+            + (f"  errors={r.errors}" if r.errors else "")
+        )
+
+
+def write_jsonl(path: str, records: list[TrialRecord]) -> None:
+    out = Path(path)
+    if out.parent != Path():
+        out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("wb") as fh:
+        for rec in records:
+            fh.write(orjson.dumps(asdict(rec)) + b"\n")
+    print(f"\nwrote {len(records)} trial records -> {out}")
 
 
 async def main() -> None:
@@ -416,42 +627,68 @@ async def main() -> None:
     ap.add_argument("--trials", type=int, default=4, help="model calls per scenario per mechanism")
     ap.add_argument("--only", choices=["router", "native", "composed"], help="run a single mechanism")
     ap.add_argument("--verbose", action="store_true", help="print the filled args per scenario")
+    ap.add_argument("--lang", choices=LANGS, default="ru", help="language arm for the tool/param DESCRIPTIONS")
+    ap.add_argument("--out", help="write per-trial results as JSONL to this path")
     args = ap.parse_args()
 
     if not (CONFIG.YANDEX_API_KEY and CONFIG.YANDEX_FOLDER_ID):
         print("YANDEX_API_KEY / YANDEX_FOLDER_ID not configured — cannot reach the off-band model.")
         return
 
+    lang = args.lang
+    tools = tools_for(lang)
     print(
-        f"Probe: 1-of-{len(TOOLS)} tool selection + arg-fill on {DEFAULT_AGENT_MODEL} "
-        f"({len(SCENARIOS)} scenarios x {args.trials} trials)\n"
+        f"Probe: 1-of-{len(tools)} tool selection + arg-fill on {DEFAULT_AGENT_MODEL} "
+        f"({len(SCENARIOS)} scenarios x {args.trials} trials, description arm={lang})\n"
     )
 
     results: dict[str, Agg] = {}
+    records: list[TrialRecord] = []
+    rows: list[ScenarioRow] = []
+
+    def collect(label: str, run: MechanismRun) -> None:
+        results[label] = run.agg
+        records.extend(run.records)
+        rows.extend(run.rows)
+
     if args.only == "composed":
         # Confirm-probe of the actual executor-B pipeline: router SELECT → per-tool TYPED extract.
-        router = build_router()
+        router = build_router(lang)
         print("Mechanism C — COMPOSED router→per-tool-extractor (the executor-B pipeline):")
-        results["C · composed router→extractor"] = await run_mechanism(
-            "composed", lambda sc: run_composed(router, sc), SCENARIOS, args.trials, args.verbose
+        collect(
+            "C · composed router→extractor",
+            await run_mechanism(
+                "composed", lang, lambda sc: run_composed(router, lang, sc), SCENARIOS, args.trials, args.verbose
+            ),
         )
     else:
         if args.only != "native":
-            agent = build_router()
+            agent = build_router(lang)
             print("Mechanism A — structured-output router (pydantic_ai):")
-            results["A · structured-output router"] = await run_mechanism(
-                "router", lambda sc: run_router(agent, sc), SCENARIOS, args.trials, args.verbose
+            collect(
+                "A · structured-output router",
+                await run_mechanism(
+                    "router", lang, lambda sc: run_router(agent, sc), SCENARIOS, args.trials, args.verbose
+                ),
             )
         if args.only != "router":
             client = _native_client()
-            schemas = _openai_tool_schemas()
+            schemas = _openai_tool_schemas(tools)
             print("\nMechanism B — native tool-calling (chat.completions, tool_choice=auto):")
-            results["B · native tool-calling"] = await run_mechanism(
-                "native", lambda sc: run_native(client, schemas, sc), SCENARIOS, args.trials, args.verbose
+            collect(
+                "B · native tool-calling",
+                await run_mechanism(
+                    "native", lang, lambda sc: run_native(client, schemas, sc), SCENARIOS, args.trials, args.verbose
+                ),
             )
+
+    scenario_table(rows, args.trials)
 
     for name, agg in results.items():
         report(name, agg)
+
+    if args.out:
+        write_jsonl(args.out, records)
 
     print("\n" + "=" * 70)
     gos = [n for n, a in results.items() if a.verdict() == "GO"]

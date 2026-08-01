@@ -6,13 +6,14 @@ from uuid import uuid4
 
 import orjson
 import pytest
+from tests.handlers._factories import make_call_handler, make_web_handler
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.control import ControlOutcome
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, SpeakerEnum
-from src.handlers.call import CallWebSocketHandler
+from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL, TIMEOUTS
 from src.handlers.call_helpers.control_plane import (
     CALLBACK_SCHEDULED_LINE,
@@ -29,8 +30,9 @@ from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.session import CallSessionManager
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
+from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.turn_engine import TurnEngine
-from src.handlers.web_call import WebCallHandler, WebCallState
+from src.handlers.web_call import WebCallState
 from src.models.call import Call
 from src.schemas.call import TeammateRef
 
@@ -48,6 +50,7 @@ def _fast_echo_tail(monkeypatch):
     fast = replace(TIMEOUTS, IDLE_ECHO_TAIL=0.0)
     monkeypatch.setattr("src.handlers.call.TIMEOUTS", fast)
     monkeypatch.setattr("src.handlers.web_call.TIMEOUTS", fast)
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.TIMEOUTS", fast)
 
 
 class ParityLeg:
@@ -56,7 +59,7 @@ class ParityLeg:
     def __init__(self, name: str, handler) -> None:
         self.name = name
         self.h = handler
-        handler._launch_control_decision = lambda _msgs: None  # no real LLM control decision in a unit parity test
+        handler._launch_control_decision = lambda _msgs: None
 
     @property
     def idle_reengaged(self) -> bool:
@@ -77,17 +80,12 @@ class ParityLeg:
             self.h.turn.caller_speaking = v
 
     @property
-    def activity(self) -> float:
-        s = self.h.state
-        return s.speech.last_activity_monotonic if hasattr(s, "speech") else s.last_activity_monotonic
+    def idle_seconds(self) -> float:
+        return self.h.clock.elapsed_silence()
 
-    @activity.setter
-    def activity(self, v: float) -> None:
-        s = self.h.state
-        if hasattr(s, "speech"):
-            s.speech.last_activity_monotonic = v
-        else:
-            s.last_activity_monotonic = v
+    @idle_seconds.setter
+    def idle_seconds(self, v: float) -> None:
+        self.h.clock.idle_for(v)
 
     def assistant_lines(self) -> list[str]:
         if self.name == "web":
@@ -162,6 +160,7 @@ class ParityLeg:
             await self.h._handle_response_done({"response": {"output": output_items}})
         else:
             await self.h.handle_response_done({"response": {"output": output_items}})
+        await self.h._cp_await_tail()
 
     async def recoverable_error(self, *, file_search_attempted: bool) -> bool:
         self.h.turn.leak_guard.file_search_narrated = file_search_attempted
@@ -185,21 +184,22 @@ def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
     h._cp_play_reengagement = AsyncMock()  # bridge covered by dedicated tests; here we verify config-on-wire
     if leg.name == "web":
-        h.dispatcher = SimpleNamespace(build_tools=AsyncMock(return_value=[]))
+        h.dispatcher = SimpleNamespace(build_tools=AsyncMock(return_value=[]), generation=0)
     else:
-        h.tools_executor = SimpleNamespace(build_tools_list=AsyncMock(return_value=[]))
+        h.tools_executor = SimpleNamespace(build_tools_list=AsyncMock(return_value=[]), tool_generation=0)
         h.session_manager = CallSessionManager(h)
     return leg
 
 
 def _web_leg() -> ParityLeg:
-    h = object.__new__(WebCallHandler)
+    h = make_web_handler()
     h.session_id = "parity-web"
     h.state = WebCallState(session_id="parity-web")
     h.state.waiting_for_initial_greeting = False
-    h.tool_names = frozenset({"end_call"})
+    h.tools = ToolClassification(frozenset({"end_call"}), frozenset(), frozenset())
     h.realtime = OpenAIRealtimeProvider()
     h.turn = TurnEngine()
+    h.clock = ConversationClock()
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
@@ -220,9 +220,10 @@ def _web_leg() -> ParityLeg:
 
 
 def _telephony_leg() -> ParityLeg:
-    h = object.__new__(CallWebSocketHandler)
+    h = make_call_handler()
     h.call_id = "parity-tel"
     h.turn = TurnEngine()
+    h.clock = ConversationClock()
     h.turn.discarded_item_id = None
     h.state = CallState()
     h.state.latest_media_timestamp = 1000
@@ -263,7 +264,10 @@ def _telephony_leg() -> ParityLeg:
     h.finalize_call_once = AsyncMock()
     h.request_hangup = AsyncMock()
     h.send_mark = AsyncMock()
-    h.tools_executor = SimpleNamespace(tool_names=frozenset({"end_call"}))
+    h.tools_executor = SimpleNamespace(
+        tools=ToolClassification(frozenset({"end_call"}), frozenset(), frozenset()),
+        tool_generation=0,
+    )
     h.update_token_usage = AsyncMock()
     h.openai_dispatcher = OpenAIEventDispatcher()
     h._setup_event_handlers()
@@ -292,13 +296,13 @@ async def test_parity_idle_checkin_then_farewell(make_leg):
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_own_echo_is_ignored(make_leg):
     leg = make_leg()
-    leg.activity = 100.0
+    leg.idle_seconds = 100.0
     leg.h._idle_reengaged = True
     leg.h._cp_self_speech = IDLE_REENGAGE_LINE  # our nudge/goodbye is playing
 
     await leg.echo_barrage("вы всё ещё на связи")  # speech_started/stopped + a transcript of our own words
 
-    assert leg.activity == 100.0  # silence clock NOT reset → the hangup still progresses
+    assert leg.idle_seconds >= 100.0  # silence clock NOT reset → the hangup still progresses
     assert leg.idle_reengaged is True  # check-in NOT re-armed
     assert leg.caller_speaking is False  # echo did not flip the speaking latch
     assert leg.assistant_lines() == []  # echo NOT committed as anyone's turn
@@ -470,13 +474,17 @@ def _stub_kb_retrieval(monkeypatch) -> None:
 
 
 def _attach_kb(leg: ParityLeg) -> ParityLeg:
-    store = SimpleNamespace(vector_store_id="vs-parity")
+    store = SimpleNamespace(vector_store_id="vs-parity", generation=0)
     leg.h.assistant_config.workspace_id = None
     if leg.name == "web":
-        leg.h.tool_names = frozenset({"file_search"})
+        leg.h.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
         leg.h.dispatcher = store
     else:
-        leg.h.tools_executor = SimpleNamespace(tool_names=frozenset({"file_search"}), dispatcher=store)
+        leg.h.tools_executor = SimpleNamespace(
+            tools=ToolClassification(frozenset({"file_search"}), frozenset(), frozenset()),
+            dispatcher=store,
+            tool_generation=0,
+        )
     leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько стоит минута")]
     return leg
 

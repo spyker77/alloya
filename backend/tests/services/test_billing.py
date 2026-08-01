@@ -1,8 +1,12 @@
+import ast
+import asyncio
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import joinedload
 
 from src.ai.models import Unit, price_usage
@@ -13,9 +17,11 @@ from src.infrastructure.numbers.exolve_rental_manager import MINOR_UNITS_PER_MAJ
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.services.billing import (
+    CallUsage,
     _calculate_plan_cost,
     calculate_call_billing,
     resolve_entitlement,
+    settle_call_usage,
 )
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
@@ -24,15 +30,17 @@ from src.utils.time_utils import utcnow
 USD_TO_RUB = 77.0
 
 
-async def _count_cost_events() -> int:
+async def _count_cost_events(workspace_id) -> int:
     async with db_context() as db:
-        result = await db.execute(select(func.count()).select_from(CostEvent))
+        result = await db.execute(
+            select(func.count()).select_from(CostEvent).where(CostEvent.workspace_id == workspace_id)
+        )
         return result.scalar_one()
 
 
-async def _get_single_cost_event() -> CostEvent:
+async def _get_single_cost_event(workspace_id) -> CostEvent:
     async with db_context() as db:
-        result = await db.execute(select(CostEvent))
+        result = await db.execute(select(CostEvent).where(CostEvent.workspace_id == workspace_id))
         return result.scalar_one()
 
 
@@ -49,7 +57,7 @@ async def test_record_cost_realtime(test_user):
         test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-2.1", units
     )
 
-    event = await _get_single_cost_event()
+    event = await _get_single_cost_event(test_user.workspace_id)
     assert event.category == CostCategoryEnum.REALTIME_TOKENS
     assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
@@ -64,7 +72,7 @@ async def test_record_cost_zero_units_skipped(test_user):
     await CostService.record_cost(
         test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-2.1", {}
     )
-    assert await _count_cost_events() == 0
+    assert await _count_cost_events(test_user.workspace_id) == 0
 
 
 async def test_record_chat_completion(test_user):
@@ -77,7 +85,7 @@ async def test_record_chat_completion(test_user):
         100,
     )
 
-    event = await _get_single_cost_event()
+    event = await _get_single_cost_event(test_user.workspace_id)
     assert event.category == CostCategoryEnum.SENTIMENT_ANALYSIS
     assert event.currency == CurrencyEnum.RUB
     assert event.source == "gpt-5.6-sol"
@@ -97,7 +105,7 @@ async def test_record_chat_completion_zero_tokens_skipped(test_user):
         0,
     )
 
-    assert await _count_cost_events() == 0
+    assert await _count_cost_events(test_user.workspace_id) == 0
 
 
 async def test_record_chat_completion_extra_detail(test_user):
@@ -111,7 +119,7 @@ async def test_record_chat_completion_extra_detail(test_user):
         extra_detail={"original_query": "test"},
     )
 
-    event = await _get_single_cost_event()
+    event = await _get_single_cost_event(test_user.workspace_id)
     assert event.detail["original_query"] == "test"
     assert event.detail["usage"]["input_text_token"] == 200
     assert event.detail["usage"]["output_text_token"] == 50
@@ -128,7 +136,7 @@ async def test_record_external_usd_telephony(test_user):
         detail={"call_sid": "CA123"},
     )
 
-    event = await _get_single_cost_event()
+    event = await _get_single_cost_event(test_user.workspace_id)
     assert event.category == CostCategoryEnum.TELEPHONY_VOICE
     assert event.amount_minor == round(0.042 * USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
@@ -140,7 +148,7 @@ async def test_record_external_usd_telephony(test_user):
 
 async def test_record_external_usd_zero_amount_skipped(test_user):
     await CostService.record_external_usd(test_user.workspace_id, CostCategoryEnum.TELEPHONY_SMS, "exolve", 0.0)
-    assert await _count_cost_events() == 0
+    assert await _count_cost_events(test_user.workspace_id) == 0
 
 
 async def test_record_cost_none_call_id(test_user):
@@ -152,7 +160,7 @@ async def test_record_cost_none_call_id(test_user):
         {Unit.OUTPUT_TEXT_TOKEN: 100},
     )
 
-    event = await _get_single_cost_event()
+    event = await _get_single_cost_event(test_user.workspace_id)
     assert event.call_id is None
 
 
@@ -167,7 +175,7 @@ async def test_record_cost_with_call_id(create_call):
         {Unit.OUTPUT_TEXT_TOKEN: 200},
     )
 
-    event = await _get_single_cost_event()
+    event = await _get_single_cost_event(call.workspace_id)
     assert event.call_id == call.id
     assert event.workspace_id == call.workspace_id
 
@@ -223,17 +231,14 @@ async def test_call_billing_trial_no_usage_is_free(test_user):
     assert cost == 0
 
 
-async def test_call_billing_trial_overage_is_zero_kopecks(create_call, test_user):
-    # Consume ~45 minutes of the 60-minute trial cap.
-    await create_call(duration=2700)
+async def test_call_billing_trial_overage_is_zero_kopecks(create_subscription, test_user):
+    await create_subscription(status=SubscriptionStatusEnum.TRIALING, period_bundle_seconds_used=2700)
     cost = await calculate_call_billing(test_user.workspace_id, 600)
     assert cost == 0
 
 
-async def test_call_billing_paid_plan_partial_overage(create_subscription, create_call, test_user):
-    # Default ``test_billing_plan``: 1000 included minutes, 1200 kopecks/min.
-    await create_subscription()
-    await create_call(duration=59_000)  # 1000 min = 60_000s; 1000s of included remain.
+async def test_call_billing_paid_plan_partial_overage(create_subscription, test_user):
+    await create_subscription(period_bundle_seconds_used=59_000)  # 1000 min = 60_000s; 1000s of included remain.
     cost = await calculate_call_billing(test_user.workspace_id, 1_500)
     # billable = 1500 - 1000 = 500s; cost = 500 * 1200 // 60 = 10_000 kopecks.
     assert cost == 10_000
@@ -257,14 +262,13 @@ async def test_call_billing_no_subscription_charges_zero(test_user, db_session):
     assert cost == 0
 
 
-async def test_call_billing_db_error_fails_customer_favorable(monkeypatch, test_user):
-    # A transient error must never bill an in-bundle call at the full rate — charge 0 and alert.
+async def test_settlement_raises_instead_of_silently_charging_zero(monkeypatch, test_user):
     monkeypatch.setattr(
         "src.services.billing.db_context",
         MagicMock(side_effect=RuntimeError("db connection failed")),
     )
-    cost = await calculate_call_billing(test_user.workspace_id, 60)
-    assert cost == 0
+    with pytest.raises(RuntimeError):
+        await settle_call_usage(CallUsage(workspace_id=test_user.workspace_id, call_id=uuid4(), seconds=60))
 
 
 @pytest.mark.parametrize(
@@ -304,10 +308,8 @@ async def test_plan_billing_all_included_max(create_subscription, test_user):
     assert cost == 0
 
 
-async def test_plan_billing_partial_overage(create_subscription, create_call, test_user):
-    await create_subscription()
-    # Use 59,000 seconds first (leaving 1,000s of included time).
-    await create_call(duration=59_000)
+async def test_plan_billing_partial_overage(create_subscription, test_user):
+    await create_subscription(period_bundle_seconds_used=59_000)
 
     # New call: 1,500s → 1,000s free + 500s billed at 1,200 kopecks/min.
     cost = await calculate_call_billing(test_user.workspace_id, 1_500)
@@ -315,10 +317,8 @@ async def test_plan_billing_partial_overage(create_subscription, create_call, te
     assert cost == 10_000
 
 
-async def test_plan_billing_full_overage(create_subscription, create_call, test_user):
-    await create_subscription()
-    # Exhaust all 60,000 seconds of included time.
-    await create_call(duration=60_000)
+async def test_plan_billing_full_overage(create_subscription, test_user):
+    await create_subscription(period_bundle_seconds_used=60_000)
 
     # New call: 120s, all billed at 1,200 kopecks/min.
     cost = await calculate_call_billing(test_user.workspace_id, 120)
@@ -328,21 +328,18 @@ async def test_plan_billing_full_overage(create_subscription, create_call, test_
 
 async def test_plan_billing_period_scoping(create_subscription, create_call, test_user):
     now = utcnow()
-    # Create subscription with a narrow period (today only).
+    # A fresh period starts with the counter at zero, whatever calls exist in the table.
     await create_subscription(
         current_period_start=now - timedelta(hours=12),
         current_period_end=now + timedelta(hours=12),
     )
-
-    # Create a call OUTSIDE the billing period (2 days ago) — should NOT count.
     await create_call(duration=59_000, created_at=now - timedelta(days=2))
 
-    # New call within period: should have full included minutes available.
     cost = await calculate_call_billing(test_user.workspace_id, 300)
     assert cost == 0
 
 
-async def test_plan_billing_different_rate(create_billing_plan, create_subscription, create_call, test_user):
+async def test_plan_billing_different_rate(create_billing_plan, create_subscription, test_user):
     now = utcnow()
     oasis_plan = await create_billing_plan(
         name="Oasis",
@@ -361,10 +358,8 @@ async def test_plan_billing_different_rate(create_billing_plan, create_subscript
         plan=oasis_plan,
         current_period_start=now - timedelta(days=1),
         current_period_end=now + timedelta(days=29),
+        period_bundle_seconds_used=6_000,  # all included (100 min) already settled
     )
-
-    # Use all included (100 min = 6,000s).
-    await create_call(duration=6_000)
 
     # New call: 60s at 800 kopecks/min → 60 * 800 // 60 = 800 kopecks (= 8 RUB).
     cost = await calculate_call_billing(test_user.workspace_id, 60)
@@ -450,16 +445,21 @@ def test_calculate_plan_cost_is_currency_agnostic(
     assert _calculate_plan_cost(billable_seconds, price_per_minute_minor) == expected_minor
 
 
-async def test_current_call_is_excluded_from_its_own_bundle(create_subscription, create_call, test_user):
-    await create_subscription()
-    await create_call(duration=59_700)  # 300s of the 60_000s bundle remain
-    current = await create_call(duration=600)  # the call being finalized, already COMPLETED in the DB
+async def test_settling_a_call_allocates_only_what_the_bundle_had_left(committed_billing_world):
+    sub = await committed_billing_world.subscription()
+    async with db_context() as db:
+        await db.execute(
+            update(Subscription).where(Subscription.id == sub.id).values(period_bundle_seconds_used=59_700)
+        )
+        await db.commit()
+    call_id = await committed_billing_world.add_completed_call(duration=600)
 
-    priced = await calculate_call_billing(test_user.workspace_id, 600, call_id=current.id)
-    double_counted = await calculate_call_billing(test_user.workspace_id, 600)  # id omitted → the old behaviour
+    billed = await settle_call_usage(
+        CallUsage(workspace_id=committed_billing_world.workspace_id, call_id=call_id, seconds=600)
+    )
 
-    assert priced == 6_000  # 300s in-bundle free + 300s overage → 300 * 1200 // 60
-    assert double_counted == 12_000  # counts the call against itself: all 600s billed
+    assert billed == 6_000  # 300s in-bundle free + 300s overage → 300 * 1200 // 60
+    assert (await committed_billing_world.subscription()).period_bundle_seconds_used == 60_000
 
 
 async def _admitting_subscription(create_subscription, db_session, state: str, **overrides):
@@ -543,3 +543,73 @@ async def test_spend_cap_does_not_alter_billing(create_subscription, create_call
     cost = await calculate_call_billing(test_user.workspace_id, 60)  # well within included minutes
 
     assert cost == 0  # bundle discount preserved; the cap did not force full-rate billing
+
+
+async def _settle_600s(world, call_id):
+    return await settle_call_usage(CallUsage(workspace_id=world.workspace_id, call_id=call_id, seconds=600))
+
+
+async def _leave_300s_of_bundle(world):
+    async with db_context() as db:
+        await db.execute(
+            update(Subscription)
+            .where(Subscription.id == world.subscription_id)
+            .values(period_bundle_seconds_used=59_700)
+        )
+        await db.commit()
+
+
+async def test_two_calls_settling_sequentially_cannot_both_spend_the_same_bundle(committed_billing_world):
+    await _leave_300s_of_bundle(committed_billing_world)
+    first = await committed_billing_world.add_completed_call(duration=600)
+    second = await committed_billing_world.add_completed_call(duration=600)
+
+    priced = [
+        await _settle_600s(committed_billing_world, first),
+        await _settle_600s(committed_billing_world, second),
+    ]
+
+    # 1200s of demand against 300s of bundle → 900s billable in total, at 1200 kopecks/min.
+    assert sum(priced) == 900 * 1200 // 60
+    assert (await committed_billing_world.subscription()).period_bundle_seconds_used == 60_000
+
+
+async def test_two_calls_finalizing_together_cannot_both_spend_the_same_bundle(committed_billing_world):
+    await _leave_300s_of_bundle(committed_billing_world)
+    first = await committed_billing_world.add_completed_call(duration=600)
+    second = await committed_billing_world.add_completed_call(duration=600)
+
+    priced = await asyncio.gather(
+        _settle_600s(committed_billing_world, first),
+        _settle_600s(committed_billing_world, second),
+    )
+
+    # 1200s of demand against 300s of bundle → 900s billable in total, at 1200 kopecks/min.
+    assert sum(priced) == 900 * 1200 // 60, (
+        f"the two calls priced {priced} (total {sum(priced)}); together they may only consume the 300s that "
+        f"actually remained. Equal halves here means each read the bundle before the other's usage landed."
+    )
+    assert (await committed_billing_world.subscription()).period_bundle_seconds_used == 60_000
+
+
+def test_every_period_advance_also_resets_the_bundle_counter():
+    src_root = Path(__file__).resolve().parents[2] / "src"
+    offenders = []
+    for path in sorted(src_root.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            assigned = {
+                target.attr
+                for stmt in ast.walk(node)
+                if isinstance(stmt, ast.Assign)
+                for target in stmt.targets
+                if isinstance(target, ast.Attribute)
+            }
+            if "current_period_start" in assigned and "period_bundle_seconds_used" not in assigned:
+                offenders.append(f"{path.relative_to(src_root)}::{node.name}")
+
+    assert offenders == [], (
+        f"{offenders} advance the billing period without resetting period_bundle_seconds_used — "
+        f"the customer's bundle would stay exhausted forever"
+    )

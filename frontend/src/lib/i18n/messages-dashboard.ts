@@ -62,18 +62,21 @@ export const assistants_form_basicinfo = (): string => 'Об ассистент�
 export const assistants_form_basicinfodesc = (): string => 'Личность и характер ассистента.';
 export const assistants_form_consentmessagerequired = (): string =>
 	'Введите сообщение о согласии на запись или отключите запись разговора.';
-export const assistants_form_customtools = (): string => 'Дополнительные навыки';
-export const assistants_form_customtoolshelp = (): string =>
-	'Определите дополнительные навыки через HTTP-вебхук-серверы. Для каждого навыка нужны описание функции (function) и сервер с адресом вебхука.';
-export const assistants_form_description = (): string => 'Описание';
-export const assistants_form_descriptionplaceholder = (): string => 'Опишите, чем занимается этот ассистент...';
+export const assistants_form_description = (): string => 'Зона ответственности';
+export const assistants_form_descriptionplaceholder = (): string =>
+	'Например: запись на приём, перенос и отмена визитов';
+export const calls_event_label = (): string => 'Событие';
+export const calls_detail_calderror = (p: { error: string }): string => `Звонок завершился с ошибкой: ${p.error}`;
+export const assistants_form_promptplaceholderwarning = (): string =>
+	'В инструкции остались незаполненные поля («ЗАПОЛНИТЕ перед запуском»). Ассистент не станет спрашивать их у звонящего — он просто не сможет ответить на такие вопросы.';
+export const assistants_form_descriptionhint = (): string =>
+	'По этому описанию коллеги по команде решают, кому передать разговор. Чем конкретнее — тем точнее перевод.';
 export const assistants_form_enablerecording = (): string => 'Включить запись разговора';
 export const assistants_form_firstmessage = (): string => 'Приветствие';
 export const assistants_form_firstmessagedesc = (): string => 'Настройте приветственное сообщение.';
 export const assistants_form_firstmessageplaceholder = (): string => 'Здравствуйте! Чем могу помочь?';
 export const assistants_form_firstmessagerequired = (): string =>
 	'Введите приветственное сообщение или отключите приветствие.';
-export const assistants_form_formatjson = (): string => 'Форматировать JSON';
 export const assistants_form_forwardnumber = (): string => 'Номер для переадресации';
 export const assistants_form_forwardnumberrequired = (): string => 'Укажите корректный номер для переадресации.';
 export const assistants_form_forwardnumberhelp = (): string =>
@@ -108,10 +111,6 @@ export const assistants_form_systemprompt = (): string => 'Инструкции'
 export const assistants_form_systempromptdesc = (): string => 'Как ваш ассистент должен себя вести.';
 export const assistants_form_systempromptplaceholder = (): string =>
 	'Вы — дружелюбный ассистент службы поддержки клиентов...';
-export const assistants_form_tools = (): string => 'Навыки';
-export const assistants_form_toolsdesc = (): string => 'Что умеет ваш ассистент.';
-export const assistants_form_toolsjsoninvalid = (): string => 'Неверный синтаксис JSON';
-export const assistants_form_toolsjsonmustbearray = (): string => 'Пользовательские навыки должны быть JSON-массивом';
 export const assistants_form_transcriptemailduplicate = (): string => 'Этот адрес уже добавлен';
 export const assistants_form_transcriptemailhelp = (): string => 'Можно указать нескольких получателей.';
 export const assistants_form_transcriptemailinvalid = (): string => 'Введите корректный адрес электронной почты';
@@ -278,6 +277,8 @@ export const billing_topup_custom = (): string => 'Другая сумма';
 export const billing_topup_description = (): string =>
 	'Выберите сумму — деньги зачисляются на баланс сразу после оплаты.';
 export const billing_topup_min_amount = (): string => 'Минимальная сумма пополнения — 100 ₽.';
+export const billing_topup_no_redirect = (): string =>
+	'Не удалось перейти к оплате — платёж не прошёл. Попробуйте ещё раз.';
 export const billing_topup_save_card_hint = (): string => 'Карта автоматически сохранится для будущих списаний.';
 export const billing_topup_submit = (): string => 'Оплатить';
 export const billing_topup_title = (): string => 'Пополнить баланс';
@@ -840,6 +841,7 @@ export const settings_changeplan_description = (): string =>
 	'Выберите новый тариф. При повышении разница спишется сразу, при понижении — зачислится на баланс для следующего продления.';
 export const settings_changeplan_narrative_trial = (): string =>
 	'После подтверждения вы перейдёте на страницу оплаты. Тариф активируется сразу после списания.';
+export const settings_changeplan_preview_failed = (): string => 'Не удалось рассчитать сумму. Выберите тариф ещё раз.';
 export const settings_changeplan_preview_loading = (): string => 'Считаем сумму…';
 export const settings_changeplan_preview_debit = (p: { amount: string | number }): string =>
 	`Спишется ${p.amount} с баланса рабочего пространства.`;
@@ -1421,3 +1423,19 @@ export const partner_nostatements = (): string =>
 export const partner_col_currency = (): string => 'Валюта';
 export const partner_col_paiddate = (): string => 'Дата выплаты';
 export const partner_downloadcsv = (): string => 'Скачать CSV';
+
+export const mcpservers_auth = (): string => 'Авторизация';
+export const mcpservers_authhelp = (): string =>
+	'Как сервер вас узнаёт. Готовые серверы вендоров часто требуют свои заголовки, а не Bearer-токен.';
+export const mcpservers_auth_bearer = (): string => 'Bearer-токен';
+export const mcpservers_auth_headers = (): string => 'Свои заголовки';
+export const mcpservers_auth_none = (): string => 'Без авторизации';
+export const mcpservers_headers = (): string => 'Заголовки';
+export const mcpservers_headershelp = (): string =>
+	'Имя и значение — как указано в документации сервера. Например, X-Auth-Token и X-Account-Name.';
+export const mcpservers_headername = (): string => 'Имя заголовка';
+export const mcpservers_headervalue = (): string => 'Значение';
+export const mcpservers_addheader = (): string => 'Добавить заголовок';
+
+export const playground_realwrites = (): string =>
+	'Тестовый звонок работает с вашими реальными системами: записи и лиды создаются по-настоящему и помечаются «[ТЕСТ]». Изменение и отмена существующих записей в тестовом звонке недоступны.';

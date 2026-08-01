@@ -9,6 +9,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { formatCostMinor, getErrorMessage } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 
 	interface Props {
 		open: boolean;
@@ -19,15 +20,8 @@
 
 	const TOPUP_PRESETS_KOPECKS = [300_000, 1_000_000, 3_000_000, 10_000_000] as const;
 	let topupAmountKopecks = $state<number>(TOPUP_PRESETS_KOPECKS[1]);
-	let topupSubmitting = $state(false);
-
-	async function submitTopup() {
-		if (!topupAmountKopecks || topupAmountKopecks < 10_000) {
-			toast.error(m.billing_topup_min_amount());
-			return;
-		}
-		topupSubmitting = true;
-		try {
+	const topup = createResource(
+		async () => {
 			const origin = window.location.origin;
 			const resp = await topupBalance({
 				body: {
@@ -42,13 +36,24 @@
 				window.location.href = resp.redirect_url;
 				return;
 			}
-			open = false;
+			toast.error(m.billing_topup_no_redirect());
 			await onReload();
-		} catch (err) {
-			toast.error(getErrorMessage(err, m.common_saved()));
-		} finally {
-			topupSubmitting = false;
+		},
+		{
+			onError: (err) => {
+				const message = getErrorMessage(err, m.common_saved());
+				toast.error(message);
+				return message;
+			}
 		}
+	);
+
+	function submitTopup() {
+		if (!topupAmountKopecks || topupAmountKopecks < 10_000) {
+			toast.error(m.billing_topup_min_amount());
+			return;
+		}
+		void topup.run();
 	}
 </script>
 
@@ -87,7 +92,7 @@
 			<Button variant="outline" onclick={() => (open = false)}>
 				{m.billing_topup_cancel()}
 			</Button>
-			<Button disabled={topupSubmitting} onclick={submitTopup} data-testid="billing-topup-submit">
+			<Button disabled={topup.isLoading} onclick={submitTopup} data-testid="billing-topup-submit">
 				{m.billing_topup_submit()}
 			</Button>
 		</div>

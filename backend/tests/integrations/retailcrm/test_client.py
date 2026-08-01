@@ -1,5 +1,9 @@
+from collections.abc import Callable
+
 import httpx
+import orjson
 import pytest
+from tests.integrations.retailcrm._helpers import form_fields, ok
 
 from src.integrations.base import (
     IntegrationAuthError,
@@ -11,12 +15,8 @@ from src.integrations.base import (
 from src.integrations.retailcrm.client import RetailcrmClient
 
 
-def _ok(payload: dict) -> httpx.Response:
-    return httpx.Response(200, json={"success": True, **payload})
-
-
-def _http_status(status: int, body: dict | None = None) -> httpx.Response:
-    return httpx.Response(status, json=body or {})
+def make_client(handler: Callable[[httpx.Request], httpx.Response]) -> RetailcrmClient:
+    return RetailcrmClient(subdomain="acme", api_key="k", transport=httpx.MockTransport(handler))
 
 
 @pytest.mark.parametrize(
@@ -35,110 +35,147 @@ def test_constructor_rejects_invalid_input(kwargs):
 def test_constructor_accepts_bare_subdomain_and_defaults_tld():
     client = RetailcrmClient(subdomain="acme", api_key="k")
     assert client.subdomain == "acme"
-    assert client.base_url == "https://acme.retailcrm.ru/api/v5"
+    assert client.base_url == "https://acme.retailcrm.ru"
 
 
 def test_constructor_accepts_full_host_and_extracts_subdomain():
     client = RetailcrmClient(subdomain="acme.retailcrm.pro", api_key="k")
     assert client.subdomain == "acme"
-    assert client.base_url == "https://acme.retailcrm.pro/api/v5"
+    assert client.base_url == "https://acme.retailcrm.pro"
 
 
-async def test_request_sends_api_key_as_query_param():
+async def test_get_credentials_calls_the_unversioned_route():
     seen: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen["params"] = dict(request.url.params)
         seen["path"] = request.url.path
-        return _ok({"credentials": ["/api/v5/orders/create"]})
+        seen["params"] = dict(request.url.params)
+        return ok({"scopes": ["customer_read"], "siteAccess": "access_full"})
 
-    client = RetailcrmClient(
-        subdomain="acme",
-        api_key="my-key",
-        transport=httpx.MockTransport(handler),
-    )
-    await client.get_credentials()
-    assert seen["path"].endswith("/api/v5/credentials")
-    assert seen["params"]["apiKey"] == "my-key"
+    creds = await make_client(handler).get_credentials()
+    assert seen["path"] == "/api/credentials"
+    assert seen["params"]["apiKey"] == "k"
+    assert creds["scopes"] == ["customer_read"]
 
 
 async def test_get_credentials_raises_on_success_false():
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"success": False, "errorMsg": "bad key"})
 
-    client = RetailcrmClient(subdomain="acme", api_key="k", transport=httpx.MockTransport(handler))
     with pytest.raises(IntegrationConfigError):
-        await client.get_credentials()
+        await make_client(handler).get_credentials()
 
 
 async def test_list_sites_unwraps_sites_dict():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "success": True,
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        return ok(
+            {
                 "sites": {
                     "main": {"code": "main", "name": "Main store"},
                     "extra": {"code": "extra", "name": "Extra store"},
-                },
-            },
+                }
+            }
         )
 
-    client = RetailcrmClient(subdomain="acme", api_key="k", transport=httpx.MockTransport(handler))
-    sites = await client.list_sites()
+    sites = await make_client(handler).list_sites()
+    assert seen["path"] == "/api/v5/reference/sites"
     assert {s["code"] for s in sites} == {"main", "extra"}
 
 
-async def test_find_customer_by_phone_returns_first():
+async def test_find_customer_sends_a_legal_pagination_limit():
+    seen: dict = {}
+
     def handler(request: httpx.Request) -> httpx.Response:
-        assert "filter[name]" in request.url.params
-        return httpx.Response(
-            200,
-            json={"success": True, "customers": [{"id": 42, "firstName": "Anna"}]},
+        seen["path"] = request.url.path
+        seen["params"] = dict(request.url.params)
+        return ok({"customers": [], "pagination": {"limit": 20, "totalCount": 0}})
+
+    await make_client(handler).find_customer_by_phone("+79991234567")
+    assert seen["path"] == "/api/v5/customers"
+    assert seen["params"]["filter[name]"] == "+79991234567"
+    # PaginationFilter.limit is required and enumerated as 20 | 50 | 100 — 1 is a 400.
+    assert seen["params"]["limit"] == "20"
+
+
+async def test_find_customer_ignores_a_fuzzy_hit_that_does_not_own_the_number():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        # filter[name] searches ФИО *or* phone, so a name collision comes back looking like a hit.
+        return ok({"customers": [{"id": 1, "firstName": "Анна", "phones": [{"number": "+79995550000"}]}]})
+
+    assert await make_client(handler).find_customer_by_phone("+79991234567") is None
+
+
+async def test_find_customer_picks_the_row_that_owns_the_number():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return ok(
+            {
+                "customers": [
+                    {"id": 1, "firstName": "Анна", "phones": [{"number": "+79995550000"}]},
+                    {"id": 2, "firstName": "Иван", "phones": [{"number": "8 (999) 123-45-67"}]},
+                ]
+            }
         )
 
-    client = RetailcrmClient(subdomain="acme", api_key="k", transport=httpx.MockTransport(handler))
-    customer = await client.find_customer_by_phone("+79991234567")
+    customer = await make_client(handler).find_customer_by_phone("+79991234567")
     assert customer is not None
-    assert customer["id"] == 42
+    assert customer["id"] == 2
 
 
-async def test_find_customer_by_phone_returns_none_for_empty():
-    client = RetailcrmClient(
-        subdomain="acme",
-        api_key="k",
-        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"success": True, "customers": []})),
-    )
-    assert await client.find_customer_by_phone("+0") is None
+async def test_find_customer_returns_none_for_empty_result():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return ok({"customers": []})
+
+    assert await make_client(handler).find_customer_by_phone("+79991234567") is None
 
 
-async def test_create_order_returns_int_id():
-    captured: dict = {}
+async def test_list_manager_users_filters_to_active_managers():
+    seen: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        captured["method"] = request.method
-        captured["path"] = request.url.path
-        captured["body"] = request.read().decode()
-        return httpx.Response(200, json={"success": True, "id": 8888})
+        seen["path"] = request.url.path
+        seen["params"] = dict(request.url.params)
+        return ok({"users": [{"id": 12, "firstName": "Пётр", "isManager": True, "active": True}, "junk"]})
 
-    client = RetailcrmClient(subdomain="acme", api_key="k", transport=httpx.MockTransport(handler))
-    order_id = await client.create_order({"firstName": "Anna", "phone": "+7999"}, site="main")
+    users = await make_client(handler).list_manager_users()
+    assert seen["path"] == "/api/v5/users"
+    assert seen["params"]["filter[isManager]"] == "1"
+    assert seen["params"]["filter[active]"] == "1"
+    assert seen["params"]["limit"] == "20"
+    assert [u["id"] for u in users] == [12]
+
+
+async def test_create_order_posts_form_encoded_json_under_order():
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["method"] = request.method
+        seen["path"] = request.url.path
+        seen["fields"] = form_fields(request)
+        return ok({"id": 8888})
+
+    order_id = await make_client(handler).create_order({"firstName": "Анна", "phone": "+79991234567"}, site="main")
     assert order_id == 8888
-    assert captured["method"] == "POST"
-    assert captured["path"].endswith("/api/v5/orders/create")
-    # retailCRM expects the order JSON wrapped inside a form field named "order".
-    assert "order=" in captured["body"]
-    assert "site=main" in captured["body"]
+    assert seen["method"] == "POST"
+    assert seen["path"] == "/api/v5/orders/create"
+    assert seen["fields"]["site"] == "main"
+    assert orjson.loads(seen["fields"]["order"]) == {"firstName": "Анна", "phone": "+79991234567"}
 
 
-async def test_create_customer_task_returns_int_id():
-    client = RetailcrmClient(
-        subdomain="acme",
-        api_key="k",
-        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"success": True, "id": 17})),
-    )
-    task_id = await client.create_customer_task({"text": "note"})
+async def test_create_customer_task_posts_form_encoded_json_under_task():
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["fields"] = form_fields(request)
+        return ok({"id": 17})
+
+    task_id = await make_client(handler).create_customer_task({"text": "note", "performerId": 12})
     assert task_id == 17
+    assert seen["path"] == "/api/v5/tasks/create"
+    assert orjson.loads(seen["fields"]["task"]) == {"text": "note", "performerId": 12}
 
 
 @pytest.mark.parametrize(
@@ -153,10 +190,5 @@ async def test_create_customer_task_returns_int_id():
     ],
 )
 async def test_http_error_mapping(status, expected_exc):
-    client = RetailcrmClient(
-        subdomain="acme",
-        api_key="k",
-        transport=httpx.MockTransport(lambda r: _http_status(status)),
-    )
     with pytest.raises(expected_exc):
-        await client.get_credentials()
+        await make_client(lambda _r: httpx.Response(status, json={})).get_credentials()

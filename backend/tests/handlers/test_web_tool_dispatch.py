@@ -1,0 +1,76 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import orjson
+from tests.handlers._factories import make_web_handler
+
+from src.integrations.base import IntegrationOutcome
+
+BOOK = "yclients_book_appointment"
+MCP_TOOL = "mcp_abcd1234_search"
+
+
+def _handler():
+    h = make_web_handler()
+    h.session_id = "web-tools"
+    h.send_to_browser = AsyncMock()
+    h.provider_ws = AsyncMock()
+    h.dispatcher = SimpleNamespace(
+        execute_integration_tool=AsyncMock(return_value=None),
+        execute_mcp_tool=AsyncMock(return_value=None),
+        generation=0,
+    )
+    return h
+
+
+def _fenced(output: str) -> str:
+    assert output.startswith("<tool_result>") and output.endswith("</tool_result>")
+    return output.removeprefix("<tool_result>").removesuffix("</tool_result>").strip()
+
+
+def _tool_response(h) -> dict | None:
+    for call in h.provider_ws.send.call_args_list:
+        payload = orjson.loads(call.args[0])
+        if payload.get("type") == "conversation.item.create":
+            return payload["item"]
+    return None
+
+
+async def test_an_integration_tool_answers_the_model_and_shows_in_the_browser():
+    h = _handler()
+    h.dispatcher.execute_integration_tool = AsyncMock(return_value=IntegrationOutcome.written("Запись создана.", "7"))
+
+    await h._handle_tool_call({"name": BOOK, "call_id": "c1", "arguments": '{"service_id": 42}'})
+
+    h.dispatcher.execute_integration_tool.assert_awaited_once_with(BOOK, {"service_id": 42})
+    h.dispatcher.execute_mcp_tool.assert_not_awaited()  # integrations win the name, MCP is not also tried
+    assert _fenced(_tool_response(h)["output"]) == "Запись создана."
+    assert any("Integration" in c.args[0].get("message", "") for c in h.send_to_browser.call_args_list)
+
+
+async def test_an_mcp_tool_is_dispatched_when_no_integration_claims_the_name():
+    h = _handler()
+    h.dispatcher.execute_mcp_tool = AsyncMock(return_value=IntegrationOutcome.read("нашёл три записи"))
+
+    await h._handle_tool_call({"name": MCP_TOOL, "call_id": "c2", "arguments": '{"q": "x"}'})
+
+    h.dispatcher.execute_mcp_tool.assert_awaited_once_with(MCP_TOOL, {"q": "x"})
+    assert _fenced(_tool_response(h)["output"]) == "нашёл три записи"
+    assert any("MCP" in c.args[0].get("message", "") for c in h.send_to_browser.call_args_list)
+
+
+async def test_an_unclaimed_tool_still_gets_an_answer():
+    h = _handler()
+
+    await h._handle_tool_call({"name": "unknown_tool", "call_id": "c3", "arguments": "{}"})
+
+    assert orjson.loads(_fenced(_tool_response(h)["output"]))["status"] == "not_available"
+
+
+async def test_malformed_arguments_do_not_break_dispatch():
+    h = _handler()
+    h.dispatcher.execute_mcp_tool = AsyncMock(return_value=IntegrationOutcome.read("ok"))
+
+    await h._handle_tool_call({"name": MCP_TOOL, "call_id": "c4", "arguments": "{not json"})
+
+    h.dispatcher.execute_mcp_tool.assert_awaited_once_with(MCP_TOOL, {})

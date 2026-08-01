@@ -1,6 +1,7 @@
-import json
 import time
 from uuid import UUID
+
+import orjson
 
 from src.enums.telephony import CallStatusEnum, TelephonyProviderEnum
 from src.handlers.call_helpers.telephony import livekit_bridge as lb
@@ -10,7 +11,7 @@ _SECRET_PATH = "src.handlers.call_helpers.telephony.livekit_webhook.CONFIG.LIVEK
 
 
 def _body(**fields) -> bytes:
-    return json.dumps(fields).encode()
+    return orjson.dumps(fields)
 
 
 def _signed(secret: str, body: bytes, ts: str | None = None) -> dict:

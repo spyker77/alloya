@@ -5,6 +5,7 @@ import httpx
 
 from src.integrations.base import (
     IntegrationAuthError,
+    IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationNotFoundError,
     IntegrationRateLimitError,
@@ -21,6 +22,17 @@ DEFAULT_BASE_URL = "https://api.pms.bnovo.ru"
 
 TOKEN_CACHE_PROVIDER = "bnovo"
 TOKEN_CACHE_TTL_SECONDS = 23 * 60 * 60  # provider TTL is 24h; 1h headroom for skew/in-flight
+
+BOOKINGS_MAX_LIMIT = 50
+ROOM_TYPES_MAX_LIMIT = 30
+ROOM_TYPES_MAX_PAGES = 20
+
+AUTH_ATTEMPTS = 2
+
+TARIFF_DENIED_MESSAGE = (
+    "Bnovo не открывает нам наличие свободных номеров по этому доступу. "
+    "Скажите гостю, что наличие мест уточнит администратор."
+)
 
 
 class BnovoClient:
@@ -113,9 +125,26 @@ class BnovoClient:
         params: dict[str, Any] | None = None,
         json_body: Any | None = None,
     ) -> Any:
-        token = await self._ensure_token()
-        url = f"{self._base_url}{path}"
+        for attempt in range(AUTH_ATTEMPTS):
+            token = await self._ensure_token()
+            try:
+                return await self._send(method, path, token, params, json_body)
+            except IntegrationAuthError:
+                # Vendor: "если возвращаемый код ошибки 401, нужно получить новый токен" and repeat.
+                await self._drop_token_caches()
+                if attempt + 1 == AUTH_ATTEMPTS:
+                    raise
+        raise IntegrationTransientError(f"Bnovo could not complete {method} {path}")
 
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        token: str,
+        params: dict[str, Any] | None,
+        json_body: Any | None,
+    ) -> Any:
+        url = f"{self._base_url}{path}"
         last_exc: Exception | None = None
         attempts = DEFAULT_RETRIES if method.upper() == "GET" else 1
         for attempt in range(attempts):
@@ -137,11 +166,7 @@ class BnovoClient:
                 logger.warning(f"bnovo_http_error: method={method} path={path} err={e}")
                 continue
 
-            try:
-                return self._handle_response(method, path, response)
-            except IntegrationAuthError:
-                await self._drop_token_caches()
-                raise
+            return self._handle_response(method, path, response)
 
         raise IntegrationTransientError(f"Bnovo network failure for {method} {path}: {last_exc}")
 
@@ -157,11 +182,11 @@ class BnovoClient:
             except ValueError as e:
                 raise IntegrationTransientError(f"Bnovo returned non-JSON body: {e}") from e
 
-        if status in (401, 403):
-            # Token may have expired mid-call: drop the cache so the next
-            # method on this instance re-authenticates against /auth.
-            self._access_token = None
+        if status == 401:
             raise IntegrationAuthError(f"Bnovo rejected credentials ({status}): {body_text}")
+        if status == 403:
+            logger.warning(f"bnovo_tariff_denied: method={method} path={path} body={body_text}")
+            raise IntegrationBusinessError(TARIFF_DENIED_MESSAGE)
         if status == 404:
             raise IntegrationNotFoundError(f"Bnovo resource not found: {method} {path}")
         if status == 429:
@@ -176,7 +201,7 @@ class BnovoClient:
         date_from: str,
         date_to: str,
         data_type: str | None = None,
-        limit: int = 50,
+        limit: int = BOOKINGS_MAX_LIMIT,
         offset: int = 0,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {"date_from": date_from, "date_to": date_to, "limit": limit, "offset": offset}
@@ -199,15 +224,35 @@ class BnovoClient:
         envelope = data.get("data") or {}
         return envelope if isinstance(envelope, dict) else {}
 
-    async def list_room_types(self, limit: int = 30, offset: int = 0) -> list[dict[str, Any]]:
+    async def list_room_types(self, limit: int = ROOM_TYPES_MAX_LIMIT, offset: int = 0) -> dict[str, Any]:
         data = await self._request("GET", "/api/v1/roomtypes", params={"limit": limit, "offset": offset})
         if not isinstance(data, dict):
-            return []
+            return {"room_types": [], "meta": {}}
         envelope = data.get("data") or {}
-        if not isinstance(envelope, dict):
-            return []
-        room_types = envelope.get("room_types") or []
-        return [rt for rt in room_types if isinstance(rt, dict)]
+        return envelope if isinstance(envelope, dict) else {"room_types": [], "meta": {}}
+
+    async def list_all_room_types(self) -> list[dict[str, Any]]:
+        collected: list[dict[str, Any]] = []
+        offset = 0
+        for _ in range(ROOM_TYPES_MAX_PAGES):
+            envelope = await self.list_room_types(ROOM_TYPES_MAX_LIMIT, offset)
+            page = [rt for rt in (envelope.get("room_types") or []) if isinstance(rt, dict)]
+            collected.extend(page)
+            total = meta_total(envelope)
+            if not page or (total is not None and len(collected) >= total):
+                break
+            offset += ROOM_TYPES_MAX_LIMIT
+        return collected
+
+
+def meta_total(envelope: dict[str, Any]) -> int | None:
+    meta = envelope.get("meta")
+    if not isinstance(meta, dict):
+        return None
+    try:
+        return int(meta["total"])
+    except KeyError, TypeError, ValueError:
+        return None
 
 
 def _parse_retry_after(value: str | None) -> int | None:

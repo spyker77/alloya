@@ -1,12 +1,18 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from src.enums.assistant import BuiltinToolEnum
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
+from src.handlers.call_helpers.control_plane import TRANSFER_NO_ANSWER_LINE
+from src.handlers.call_helpers.telephony.livekit_control import TRANSFER_RING_TIMEOUT, LiveKitControlClient
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.schemas.call import TeammateRef
 
 
 def _dispatcher(config):
-    return ToolDispatcher(ctx=ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="s"))
+    return ToolDispatcher(ctx=ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="s"), transcript=[])
 
 
 async def test_team_gets_no_control_tools(assistant_config_factory):
@@ -22,7 +28,6 @@ async def test_team_gets_no_control_tools(assistant_config_factory):
 
 
 async def test_non_team_gets_no_control_flow_tools(assistant_config_factory):
-    # Control plane owns end/escalate/route for every call — the model gets no control-flow tools.
     config = assistant_config_factory(teammates=[])
     tools = await _dispatcher(config).build_tools("realtime")
     names = {t.get("name") for t in tools}
@@ -34,3 +39,74 @@ async def test_transfer_to_assistant_never_offered_in_responses_format(assistant
     config = assistant_config_factory(teammates=[TeammateRef(assistant_id=uuid4(), name="Designer", description="d")])
     tools = await _dispatcher(config).build_tools("responses")
     assert not any(t.get("name") == "transfer_to_assistant" for t in tools)
+
+
+def test_transfer_ring_fits_inside_the_silence_budget():
+    assert TRANSFER_RING_TIMEOUT.total_seconds() < LIMITS.SILENCE_TIMEOUT
+    assert TRANSFER_RING_TIMEOUT.total_seconds() < LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD
+
+
+async def test_the_transfer_dial_waits_for_pickup_but_origination_does_not():
+    seen = {}
+
+    class _Sip:
+        async def create_sip_participant(self, req):
+            seen[req.participant_identity] = req
+
+    class _Lk:
+        sip = _Sip()
+
+        async def aclose(self):
+            pass
+
+    client = LiveKitControlClient()
+    client._api = lambda: _Lk()
+    client._resolve_outbound_trunk_id = AsyncMock(return_value="trunk-1")
+
+    await client.transfer_call("room-1", "+79991234567")
+    await client.dial_outbound("room-2", "+79991234567", "+74950000000", "trunk-2")
+
+    transfer = seen["transfer-+79991234567"]
+    assert transfer.wait_until_answered is True
+    assert transfer.ringing_timeout.seconds == TRANSFER_RING_TIMEOUT.total_seconds()
+    assert seen["caller-+79991234567"].wait_until_answered is False
+
+
+async def test_a_transfer_nobody_answers_keeps_the_caller_with_the_assistant():
+    handler = SimpleNamespace(
+        call_id=uuid4(),
+        call=SimpleNamespace(call_sid="room-1"),
+        assistant_config=SimpleNamespace(forward_phone_number="+79991234567"),
+        telephony_control=SimpleNamespace(transfer_call=AsyncMock(return_value=False)),
+        update_call_messages=AsyncMock(),
+        enter_monitor_mode=AsyncMock(),
+        _cp_play_reengagement=AsyncMock(),
+    )
+
+    await CallToolsExecutor(handler).execute_transfer("+79991234567")
+
+    handler.enter_monitor_mode.assert_not_awaited()
+    spoken = [c.args[0] for c in handler._cp_play_reengagement.await_args_list]
+    assert spoken == [TRANSFER_NO_ANSWER_LINE], "the plane already announced; a second line stutters"
+
+
+async def test_no_operator_is_dialled_into_a_room_the_caller_already_left():
+    dialled = []
+
+    class _Room:
+        async def list_participants(self, req):
+            return SimpleNamespace(participants=[])
+
+    class _Lk:
+        room = _Room()
+        sip = SimpleNamespace(create_sip_participant=AsyncMock(side_effect=lambda r: dialled.append(r)))
+
+        async def aclose(self):
+            pass
+
+    client = LiveKitControlClient()
+    client._api = lambda: _Lk()
+    client._resolve_outbound_trunk_id = AsyncMock(return_value="trunk-1")
+
+    assert await client.transfer_call("room-gone", "+79991234567") is False
+    assert dialled == [], "an operator was dialled into an empty room"

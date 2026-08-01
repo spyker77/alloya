@@ -155,7 +155,7 @@ async def test_prompt_carries_current_assistant_identity(monkeypatch):
 
     monkeypatch.setattr(control.control_agent, "run", _capture)
     await decide_action([_caller("приложение выдаёт ошибку")], TEAM, "Техподдержка", "ошибки и настройка")
-    assert "Текущий ассистент: Техподдержка" in captured["prompt"]
+    assert "0. Техподдержка (сейчас ведёт разговор): ошибки и настройка" in captured["prompt"]
 
 
 def _mock_actions(
@@ -197,10 +197,16 @@ async def test_side_actions_ride_on_end(monkeypatch):
     assert set(out.actions) == {SideActionEnum.SCHEDULE_CALLBACK}
 
 
-async def test_reversible_callback_not_gated_by_confidence(monkeypatch):
+async def test_a_callback_is_not_scheduled_off_an_uncertain_turn(monkeypatch):
     _mock_actions(monkeypatch, ControlAction.STAY, [SideActionEnum.SCHEDULE_CALLBACK], confidence=0.5)
     out = await decide_action([_caller("да, перезвоните")], TEAM, CUR, CUR_DESC)
-    assert SideActionEnum.SCHEDULE_CALLBACK in out.actions  # reversible action rides the settle-gate at any confidence
+    assert out.actions == []
+
+
+async def test_a_confident_callback_still_rides_a_below_floor_flow_decision(monkeypatch):
+    _mock_actions(monkeypatch, ControlAction.ROUTE, [SideActionEnum.SCHEDULE_CALLBACK], confidence=0.9)
+    out = await decide_action([_caller("перезвоните завтра в три")], TEAM, CUR, CUR_DESC)
+    assert out.actions == [SideActionEnum.SCHEDULE_CALLBACK]
 
 
 async def test_side_actions_default_empty(monkeypatch):
@@ -213,3 +219,38 @@ async def test_pending_action_is_not_committed(monkeypatch):
     _mock_actions(monkeypatch, ControlAction.STAY, [], pending=[SideActionEnum.SCHEDULE_CALLBACK])
     out = await decide_action([_caller("перезвоните мне завтра")], TEAM, CUR, CUR_DESC)
     assert out.actions == []
+
+
+def _capture_prompt(monkeypatch) -> dict:
+    seen: dict = {}
+
+    async def run(prompt):
+        seen["prompt"] = prompt
+        return SimpleNamespace(
+            output=ControlDecision(action=ControlAction.STAY, target_index=0, confidence=0.9, reason="t"),
+            usage=MagicMock(),
+        )
+
+    monkeypatch.setattr(control.control_agent, "run", run)
+    return seen
+
+
+async def test_the_current_assistant_is_in_the_roster_as_zero(monkeypatch):
+    seen = _capture_prompt(monkeypatch)
+
+    await decide_action([_caller("жду специалиста")], TEAM, CUR, CUR_DESC)
+
+    prompt = seen["prompt"]
+    assert f"0. {CUR}" in prompt
+    assert CUR_DESC in prompt
+    assert f"1. {SALES.name}" in prompt  # teammates keep their existing 1..n numbering
+    assert f"2. {TECH.name}" in prompt
+
+
+async def test_choosing_zero_is_a_stay_not_a_swap(monkeypatch):
+    _mock_run(monkeypatch, ControlAction.ROUTE, target_index=0)
+
+    out = await decide_action([_caller("жду специалиста")], TEAM, CUR, CUR_DESC)
+
+    assert out.action == ControlAction.STAY
+    assert out.target is None

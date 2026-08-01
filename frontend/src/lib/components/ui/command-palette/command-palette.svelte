@@ -2,7 +2,7 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { Command } from 'bits-ui';
+	import { Command, Dialog } from 'bits-ui';
 	import { goto } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { listAssistants, listCalls } from '$lib/api/generated';
@@ -24,7 +24,7 @@
 	} from 'lucide-svelte';
 	import { ThemeIcon } from '$lib/components/ui/theme';
 
-	import { resolveLabel, isToggleShortcut, isCloseShortcut, type CommandItem } from './helpers';
+	import { resolveLabel, isToggleShortcut, type CommandItem } from './helpers';
 
 	let open = $state(false);
 	let search = $state('');
@@ -175,56 +175,42 @@
 			e.preventDefault();
 			open = !open;
 		}
-		if (isCloseShortcut(e, open)) {
-			e.preventDefault();
-			open = false;
+	}
+
+	function handleOpenChange(value: boolean) {
+		open = value;
+		if (value) {
+			loadEntities();
+		} else {
 			search = '';
 		}
 	}
 
 	function handleSelect(item: CommandItem) {
 		open = false;
-		search = '';
 		if (item.action) {
 			item.action();
 		} else if (item.href) {
 			goto(item.href);
 		}
 	}
-
-	$effect(() => {
-		if (open) {
-			loadEntities();
-			document.body.style.overflow = 'hidden';
-			tick().then(() => inputEl?.focus());
-		} else {
-			document.body.style.overflow = '';
-		}
-	});
 </script>
 
 <svelte:document onkeydown={handleKeydown} />
 
-<!-- Backdrop -->
-{#if open}
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div
-		class="glass-overlay fixed inset-0 z-[100]"
-		onclick={() => {
-			open = false;
-			search = '';
-		}}
-	>
-		<!-- svelte-ignore a11y_click_events_have_key_events -->
-		<!-- svelte-ignore a11y_interactive_supports_focus -->
-		<div
+<Dialog.Root bind:open onOpenChange={handleOpenChange}>
+	<Dialog.Portal>
+		<Dialog.Overlay
+			class="glass-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out fixed inset-0 z-[100]"
+		/>
+		<Dialog.Content
 			class="fixed inset-0 z-[101] flex items-start justify-center pt-[env(safe-area-inset-top)] sm:inset-auto sm:top-[20%] sm:left-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:px-4"
-			onclick={(e) => e.stopPropagation()}
-			role="dialog"
-			aria-modal="true"
-			aria-label={m.commandpalette_title()}
+			onOpenAutoFocus={(e) => {
+				e.preventDefault(); // land on the search box, not the first focusable child
+				tick().then(() => inputEl?.focus());
+			}}
 		>
+			<Dialog.Title class="sr-only">{m.commandpalette_title()}</Dialog.Title>
 			<Command.Root
 				class="glass border-border flex h-full w-full flex-col overflow-hidden sm:h-auto sm:rounded-xl sm:border sm:shadow-soft-lg"
 				shouldFilter={true}
@@ -240,10 +226,7 @@
 						bind:ref={inputEl}
 					/>
 					<button
-						onclick={() => {
-							open = false;
-							search = '';
-						}}
+						onclick={() => (open = false)}
 						class="text-muted-foreground hover:text-foreground rounded-md px-2 py-1 text-xs font-medium sm:hidden"
 					>
 						{m.commandpalette_footer_close()}
@@ -390,6 +373,6 @@
 					</span>
 				</div>
 			</Command.Root>
-		</div>
-	</div>
-{/if}
+		</Dialog.Content>
+	</Dialog.Portal>
+</Dialog.Root>

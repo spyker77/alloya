@@ -12,16 +12,15 @@ from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.factory import rental_cost_source_for
-from src.models.billing import Subscription
+from src.models.billing import RENEWAL_DUE_LEAD, Subscription, mark_low_balance_alert
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
-from src.services.billing import RENEWAL_DUE_LEAD, mark_low_balance_alert
 from src.services.conversion import upload_pending_conversions
 from src.services.fx import refresh_usd_rate
 from src.services.live import publish_phone_status_changed
 from src.services.partner import PartnerService
-from src.services.phone_number import PhoneNumberService
+from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.services.workspace import get_workspace_owner
 from src.taskiq import broker
 from src.taskiq.tasks.notification import dispatch_notification_task
@@ -246,15 +245,6 @@ async def charge_phone_renewals_task() -> dict[str, Any]:
 
 
 @broker.task(retry_on_error=True, max_retries=5)
-async def release_workspace_phones_task(workspace_id: str) -> dict[str, Any]:
-    wid = UUID(workspace_id)  # pure DB status flips — idempotent, retries are safe
-    async with db_context() as db:
-        released = await PhoneNumberService(db).release_workspace_rented_phones(wid)
-    logger.info(f"Released {released} phone(s) for cancelled workspace {wid}")
-    return {"status": "success", "released": released}
-
-
-@broker.task(retry_on_error=True, max_retries=5)
 async def notify_low_balance_task(workspace_id: str) -> dict[str, Any]:
     wid = UUID(workspace_id)
     async with db_context() as db:
@@ -279,16 +269,6 @@ async def notify_low_balance_task(workspace_id: str) -> dict[str, Any]:
     return {"status": "sent"}
 
 
-@broker.task(retry_on_error=True, max_retries=5)
-async def revive_workspace_suspended_phones_task(workspace_id: str) -> dict[str, Any]:
-    wid = UUID(workspace_id)
-    async with db_context() as db:
-        revived = await PhoneNumberService(db).revive_suspended_phones(wid)
-    if revived > 0:
-        logger.info(f"Revived {revived} phone(s) for credited workspace {wid}")
-    return {"status": "success", "revived": revived}
-
-
 @broker.task(schedule=[{"cron": "15 4 * * *"}])  # daily at 04:15 UTC, after the renewal sweep
 async def release_expired_suspended_phones_task() -> dict[str, Any]:
     try:
@@ -303,10 +283,8 @@ async def release_expired_suspended_phones_task() -> dict[str, Any]:
 
 
 @broker.task(schedule=[{"cron": "45 * * * *"}])  # hourly at :45
-async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
+async def detect_unreleased_cancelled_phones_task() -> dict[str, Any]:
     try:
-        re_enqueued = 0
-
         async with db_context() as db:
             result = await db.execute(
                 select(Subscription.workspace_id)
@@ -314,27 +292,20 @@ async def reconcile_cancelled_workspaces_task() -> dict[str, Any]:
                 .where(
                     Subscription.status == SubscriptionStatusEnum.CANCELLED,
                     PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                    PhoneNumber.status.in_(
-                        [
-                            PhoneNumberStatusEnum.ACTIVE,
-                            PhoneNumberStatusEnum.SUSPENDED,
-                            PhoneNumberStatusEnum.PROVISIONING,
-                        ]
-                    ),
+                    PhoneNumber.status.in_([PhoneNumberStatusEnum.ACTIVE, PhoneNumberStatusEnum.SUSPENDED]),
                 )
                 .distinct()
             )
             workspace_ids = [row[0] for row in result.all()]
 
-        for wid in workspace_ids:
-            await release_workspace_phones_task.kiq(str(wid))
-            re_enqueued += 1
-
-        if re_enqueued > 0:
-            logger.info(f"Re-enqueued release tasks for {re_enqueued} cancelled workspaces")
-        return {"status": "success", "re_enqueued": re_enqueued}
+        if workspace_ids:
+            logger.error(
+                f"Cancelled subscriptions still holding rented phones — the cancel transaction did not release: "
+                f"count={len(workspace_ids)} workspace_ids={[str(wid) for wid in workspace_ids]}"
+            )
+        return {"status": "success", "detected": len(workspace_ids)}
     except Exception as e:
-        logger.exception("Error in reconcile_cancelled_workspaces_task")
+        logger.exception("Error in detect_unreleased_cancelled_phones_task")
         return {"status": "error", "message": str(e)}
 
 
@@ -395,7 +366,9 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                         )
                     phone.phone_number = f"+{phone.sip_provider_resource_id}"  # resource_id is the bare E.164
                     service.pool_rented_phone(phone)
+                    revived = await service.revive_suspended_phones(workspace_id) if refund_minor else []
                     await db.commit()
+                    await publish_phone_statuses(workspace_id, revived)
                     pooled += 1
                     continue
                 await service._compensate_provisional_attach(phone.id, phone.workspace_id, refund_minor, cost_source)
@@ -429,14 +402,14 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
 
 
 @broker.task(schedule=[{"cron": "*/30 * * * *"}])  # every 30 minutes
-async def reconcile_pending_revives_task() -> dict[str, Any]:
+async def detect_unrevived_suspended_phones_task() -> dict[str, Any]:
     try:
         async with db_context() as db:
             result = await db.execute(
                 select(Subscription.workspace_id)
                 .join(PhoneNumber, PhoneNumber.workspace_id == Subscription.workspace_id)
                 .where(
-                    Subscription.credit_balance > 0,
+                    Subscription.credit_balance >= PhoneNumber.monthly_fee_minor,
                     PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
                     PhoneNumber.status == PhoneNumberStatusEnum.SUSPENDED,
                 )
@@ -444,16 +417,12 @@ async def reconcile_pending_revives_task() -> dict[str, Any]:
             )
             workspace_ids = [row[0] for row in result.all()]
 
-        revived_workspaces = 0
-        for wid in workspace_ids:
-            async with db_context() as db:
-                count = await PhoneNumberService(db).revive_suspended_phones(wid)
-            if count > 0:
-                revived_workspaces += 1
-
-        if revived_workspaces > 0:
-            logger.info(f"Reconciled {revived_workspaces} workspaces with stale SUSPENDED phones")
-        return {"status": "success", "revived_workspaces": revived_workspaces}
+        if workspace_ids:
+            logger.error(
+                f"Funded workspaces still holding SUSPENDED phones — the crediting transaction did not revive: "
+                f"count={len(workspace_ids)} workspace_ids={[str(wid) for wid in workspace_ids]}"
+            )
+        return {"status": "success", "detected": len(workspace_ids)}
     except Exception as e:
-        logger.exception("Error in reconcile_pending_revives_task")
+        logger.exception("Error in detect_unrevived_suspended_phones_task")
         return {"status": "error", "message": str(e)}

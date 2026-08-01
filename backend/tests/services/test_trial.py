@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, PaymentProviderEnum, SubscriptionStatusEnum
 from src.enums.common import WorkspaceRoleEnum
@@ -100,7 +100,6 @@ async def test_trial_admit_vs_usage(
     test_user,
     create_subscription,
     create_billing_plan,
-    create_call,
     usage_seconds: int,
     included_minutes: int,
     expected_allowed: bool,
@@ -118,9 +117,8 @@ async def test_trial_admit_vs_usage(
         plan=trial_plan,
         status=SubscriptionStatusEnum.TRIALING,
         payment_provider=None,
+        period_bundle_seconds_used=usage_seconds,
     )
-    if usage_seconds > 0:
-        await create_call(duration=usage_seconds)
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is expected_allowed
@@ -147,7 +145,7 @@ async def test_cancelled_subscription_blocks_admit(test_user, create_subscriptio
     assert "отменена" in reason.lower()
 
 
-async def test_billing_trial_plan_overage_is_zero(create_subscription, create_billing_plan, create_call, test_user):
+async def test_billing_trial_plan_overage_is_zero(create_subscription, create_billing_plan, test_user):
     trial_plan = await create_billing_plan(
         slug=f"trial-overage-{uuid4().hex[:8]}",
         included_minutes=10,
@@ -160,8 +158,8 @@ async def test_billing_trial_plan_overage_is_zero(create_subscription, create_bi
         plan=trial_plan,
         status=SubscriptionStatusEnum.TRIALING,
         payment_provider=None,
+        period_bundle_seconds_used=600,
     )
-    await create_call(duration=600)
 
     cost = await calculate_call_billing(test_user.workspace_id, 120)
     assert cost == 0
@@ -267,9 +265,14 @@ async def test_get_trial_summary_returns_usage_payload(test_user):
     assert summary["at_cap"] is False
 
 
-async def test_get_trial_summary_rounds_used_minutes_up(test_user, create_call):
+async def test_get_trial_summary_rounds_used_minutes_up(test_user, db_session):
     # 1 second of usage → should read as "1 minute used" / "59 remaining".
-    await create_call(duration=1)
+    await db_session.execute(
+        update(Subscription)
+        .where(Subscription.workspace_id == test_user.workspace_id)
+        .values(period_bundle_seconds_used=1)
+    )
+    await db_session.commit()
     summary = await get_trial_summary(test_user.workspace_id)
     assert summary is not None
     assert summary["used_minutes"] == 1
@@ -277,7 +280,7 @@ async def test_get_trial_summary_rounds_used_minutes_up(test_user, create_call):
     assert summary["at_cap"] is False
 
 
-async def test_get_trial_summary_flags_at_cap(test_user, create_subscription, create_billing_plan, create_call):
+async def test_get_trial_summary_flags_at_cap(test_user, create_subscription, create_billing_plan):
     trial_plan = await create_billing_plan(
         slug=f"trial-cap-{uuid4().hex[:8]}",
         included_minutes=10,
@@ -290,8 +293,8 @@ async def test_get_trial_summary_flags_at_cap(test_user, create_subscription, cr
         plan=trial_plan,
         status=SubscriptionStatusEnum.TRIALING,
         payment_provider=None,
+        period_bundle_seconds_used=600,  # 10 min exactly
     )
-    await create_call(duration=600)  # 10 min exactly
 
     summary = await get_trial_summary(test_user.workspace_id)
     assert summary is not None

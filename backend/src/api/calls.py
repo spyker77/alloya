@@ -14,7 +14,6 @@ from src.dependencies import (
     WorkspaceMember,
 )
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum
-from src.infrastructure.redis import redis_context
 from src.infrastructure.storage import get_file_url
 from src.schemas.call import (
     CallListResponse,
@@ -43,7 +42,7 @@ from src.services.dial import (
     NoPhoneNumber,
     place_outbound_call,
 )
-from src.services.live import LiveConnectionManager
+from src.services.live import publish_whisper
 from src.taskiq.tasks.call import process_call_task
 
 logger = logging.getLogger(__name__)
@@ -385,9 +384,6 @@ async def send_whisper(
             detail="Whisper доступен только для активных звонков",
         )
 
-    # Publish whisper to the call's Redis channel (picked up by the call handler).
-    async with redis_context() as redis:
-        channel = f"{LiveConnectionManager.WHISPER_CHANNEL_PREFIX}{call_id}"
-        await redis.publish(channel, body.text)
+    await publish_whisper(call_id, body.text)
 
     return LiveWhisperResponse(success=True)

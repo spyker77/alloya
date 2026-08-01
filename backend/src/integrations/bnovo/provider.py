@@ -8,21 +8,32 @@ from src.integrations.base import (
     AuthField,
     AuthMethod,
     ConnectResult,
-    IntegrationAuthError,
+    IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationContext,
+    IntegrationError,
+    IntegrationOutcome,
     ProviderSpec,
 )
-from src.integrations.bnovo.client import BnovoClient
-from src.integrations.bnovo.tools import BNOVO_TOOL_PREFIX, BNOVO_TOOLS, CHECK_AVAILABILITY, FIND_BOOKING_BY_PHONE
+from src.integrations.bnovo.client import BOOKINGS_MAX_LIMIT, TARIFF_DENIED_MESSAGE, BnovoClient, meta_total
+from src.integrations.bnovo.tools import (
+    AVAILABILITY_MAX_DAYS,
+    BNOVO_TOOL_PREFIX,
+    BNOVO_TOOLS,
+    CHECK_AVAILABILITY,
+    DEFAULT_BOOKING_LOOKAHEAD_DAYS,
+    DEFAULT_BOOKING_LOOKBACK_DAYS,
+    FIND_BOOKING_BY_PHONE,
+)
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_BOOKING_LOOKBACK_DAYS = 30
-DEFAULT_BOOKING_LOOKAHEAD_DAYS = 60
-AVAILABILITY_MAX_DAYS = 45
+BOOKINGS_MAX_PAGES = 8
+
+TIER_START = "start"
+TIER_PROFESSIONAL = "professional"
 
 
 AUTH_METHOD = AuthMethod(
@@ -61,28 +72,31 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
         raise IntegrationConfigError("api_password is required")
 
     client = BnovoClient(account_id=account_id, api_password=api_password)
-    # The auth call alone is enough to prove the credentials work; we then
-    # try to fetch room types so the connection has a friendly display name.
+    # The auth call alone proves the credentials work.
     await client._ensure_token()
 
-    display_name = f"Bnovo #{account_id}"
+    tier = TIER_PROFESSIONAL
+    room_types: list[dict[str, Any]] = []
     try:
-        room_types = await client.list_room_types(limit=1, offset=0)
-    except IntegrationAuthError:
-        raise
-    except Exception:
-        room_types = []
+        envelope = await client.list_room_types(1, 0)
+    except IntegrationBusinessError:
+        tier = TIER_START
+    except IntegrationError as e:
+        # The tariff probe is a nicety; a rate limit or a hiccup on it must not block onboarding.
+        logger.warning(f"bnovo_tier_probe_failed: account={account_id}: {e}")
+    else:
+        room_types = [rt for rt in (envelope.get("room_types") or []) if isinstance(rt, dict)]
 
+    display_name = f"Bnovo #{account_id}"
     if room_types:
-        first = room_types[0]
-        hotel_id = first.get("hotel_id")
+        hotel_id = room_types[0].get("hotel_id")
         if hotel_id:
             display_name = f"Bnovo hotel #{hotel_id}"
 
     return ConnectResult(
         external_account_id=str(account_id),
         external_account_name=display_name,
-        config={"account_id": account_id},
+        config={"account_id": account_id, "tier": tier},
     )
 
 
@@ -106,21 +120,23 @@ def _validate_iso_date(value: str) -> date:
         raise IntegrationConfigError(f"Invalid ISO date: {value!r}") from e
 
 
-def _format_room_types_summary(availability: dict[str, Any], type_names: dict[int, str]) -> str:
+def _format_room_types_summary(availability: dict[str, Any], type_names: dict[int, str], checkout_date: str) -> str:
     if not availability:
         return "По указанным датам свободных номеров нет."
 
     free_lines: list[str] = []
+    unnamed_free = 0
     for room_type_id, info in availability.items():
         if not isinstance(info, dict):
             continue
         per_day = info.get("availability") or {}
         if not isinstance(per_day, dict) or not per_day:
             continue
-        # The min count across requested days is what's actually bookable
-        # for the entire stay — partial-night availability isn't useful.
+        nights = {day: free for day, free in per_day.items() if day != checkout_date}
+        if not nights:
+            continue
         try:
-            min_free = min(int(v) for v in per_day.values())
+            min_free = min(int(v) for v in nights.values())
         except TypeError, ValueError:
             continue
         if min_free <= 0:
@@ -128,16 +144,26 @@ def _format_room_types_summary(availability: dict[str, Any], type_names: dict[in
         try:
             rt_id = int(room_type_id)
         except TypeError, ValueError:
-            rt_id = 0
-        name = type_names.get(rt_id) or f"тип {room_type_id}"
+            continue
+        # Never speak a raw id at a guest: an unnameable type is omitted rather than read out as «тип 71».
+        name = type_names.get(rt_id)
+        if not name:
+            unnamed_free += min_free
+            continue
         free_lines.append(f"• {name}: {min_free} шт.")
 
-    if not free_lines:
-        return "По указанным датам свободных номеров нет."
-    return "Свободные номера:\n" + "\n".join(free_lines)
+    if free_lines:
+        return "Свободные номера:\n" + "\n".join(free_lines)
+    if unnamed_free:
+        return "Свободные номера на эти даты есть, но я не могу назвать категории — уточните у администратора."
+    return "По указанным датам свободных номеров нет."
 
 
-async def _run_check_availability(client: BnovoClient, args: dict[str, Any]) -> str:
+async def _run_check_availability(
+    client: BnovoClient,
+    context: IntegrationContext,
+    args: dict[str, Any],
+) -> IntegrationOutcome:
     date_from_raw = (args.get("date_from") or "").strip()
     date_to_raw = (args.get("date_to") or "").strip()
     if not date_from_raw or not date_to_raw:
@@ -150,8 +176,12 @@ async def _run_check_availability(client: BnovoClient, args: dict[str, Any]) -> 
     if (date_to - date_from).days > AVAILABILITY_MAX_DAYS:
         raise IntegrationConfigError(f"date range cannot exceed {AVAILABILITY_MAX_DAYS} days")
 
+    if context.config.get("tier") == TIER_START:
+        # Recorded at connect time: availability is «Профессионал»-only, so skip a round-trip we know 403s.
+        raise IntegrationBusinessError(TARIFF_DENIED_MESSAGE)
+
     availability = await client.list_room_type_availability(date_from.isoformat(), date_to.isoformat())
-    room_types = await client.list_room_types(limit=30, offset=0)
+    room_types = await client.list_all_room_types()
     type_names: dict[int, str] = {}
     for rt in room_types:
         rt_id = rt.get("id")
@@ -162,10 +192,14 @@ async def _run_check_availability(client: BnovoClient, args: dict[str, Any]) -> 
             except TypeError, ValueError:
                 continue
 
-    return _format_room_types_summary(availability, type_names)
+    return IntegrationOutcome.read(_format_room_types_summary(availability, type_names, date_to.isoformat()))
 
 
-async def _run_find_booking_by_phone(client: BnovoClient, args: dict[str, Any]) -> str:
+async def _run_find_booking_by_phone(
+    client: BnovoClient,
+    context: IntegrationContext,
+    args: dict[str, Any],
+) -> IntegrationOutcome:
     phone = (args.get("phone") or "").strip()
     if not phone:
         raise IntegrationConfigError("phone is required")
@@ -183,39 +217,56 @@ async def _run_find_booking_by_phone(client: BnovoClient, args: dict[str, Any]) 
     if date_to <= date_from:
         raise IntegrationConfigError("date_to must be after date_from")
 
-    envelope = await client.list_bookings(
-        date_from=date_from.isoformat(),
-        date_to=date_to.isoformat(),
-        data_type="checkmate",
-        limit=50,
-        offset=0,
-    )
-    bookings = envelope.get("bookings") if isinstance(envelope, dict) else None
-    if not isinstance(bookings, list) or not bookings:
-        return f"Бронирований по номеру {phone} в этот период не нашлось."
+    scanned = 0
+    for page in range(BOOKINGS_MAX_PAGES):
+        envelope = await client.list_bookings(
+            date_from=date_from.isoformat(),
+            date_to=date_to.isoformat(),
+            data_type="checkmate",
+            limit=BOOKINGS_MAX_LIMIT,
+            offset=page * BOOKINGS_MAX_LIMIT,
+        )
+        bookings = envelope.get("bookings")
+        if not isinstance(bookings, list) or not bookings:
+            return IntegrationOutcome.read(f"Бронирований по номеру {phone} в этот период не нашлось.")
+        match = _match_booking(bookings, needle)
+        if match is not None:
+            return IntegrationOutcome.read(_describe_booking(match))
+        scanned += len(bookings)
+        total = meta_total(envelope)
+        if total is not None and scanned >= total:
+            return IntegrationOutcome.read(f"Бронирований по номеру {phone} в этот период не нашлось.")
 
+    logger.warning(f"bnovo_booking_scan_capped: pages={BOOKINGS_MAX_PAGES} scanned={scanned}")
+    return IntegrationOutcome.read(
+        f"Не удалось просмотреть все брони за этот период по номеру {phone}. "
+        "Попросите гостя назвать номер бронирования или сузить даты."
+    )
+
+
+def _match_booking(bookings: list[Any], needle: str) -> dict[str, Any] | None:
     for booking in bookings:
         if not isinstance(booking, dict):
             continue
         customer = booking.get("customer") or {}
         candidate = _normalise_phone(str(customer.get("phone") or ""))
         if candidate and candidate.endswith(needle[-10:]):
-            name = (
-                " ".join(
-                    p
-                    for p in (str(customer.get("name") or "").strip(), str(customer.get("surname") or "").strip())
-                    if p
-                )
-                or "(без имени)"
-            )
-            dates = booking.get("dates") or {}
-            arrival = str(dates.get("arrival") or "?")[:10]
-            departure = str(dates.get("departure") or "?")[:10]
-            number = booking.get("number") or booking.get("id")
-            room_name = booking.get("room_name") or "(номер не назначен)"
-            return f"Найдено бронирование {number}: {name}, заезд {arrival} → выезд {departure}, номер {room_name}."
+            return booking
+    return None
 
-    return f"Бронирований по номеру {phone} в этот период не нашлось."
+
+def _describe_booking(booking: dict[str, Any]) -> str:
+    customer = booking.get("customer") or {}
+    name = (
+        " ".join(p for p in (str(customer.get("name") or "").strip(), str(customer.get("surname") or "").strip()) if p)
+        or "(без имени)"
+    )
+    dates = booking.get("dates") or {}
+    arrival = str(dates.get("arrival") or "?")[:10]
+    departure = str(dates.get("departure") or "?")[:10]
+    number = booking.get("number") or booking.get("id")
+    room_name = booking.get("room_name") or "(номер не назначен)"
+    return f"Найдено бронирование {number}: {name}, заезд {arrival} → выезд {departure}, номер {room_name}."
 
 
 TOOL_HANDLERS = {
@@ -224,12 +275,12 @@ TOOL_HANDLERS = {
 }
 
 
-async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> str:
+async def execute_tool(context: IntegrationContext, tool_name: str, arguments: dict[str, Any]) -> IntegrationOutcome:
     handler = TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise IntegrationConfigError(f"Unknown Bnovo tool: {tool_name}")
     client = _build_client(context)
-    return await handler(client, arguments)
+    return await handler(client, context, arguments)
 
 
 SPEC = ProviderSpec(

@@ -2,26 +2,33 @@ from src.ai.tool_definitions import ToolDefinition
 
 BNOVO_TOOL_PREFIX = "bnovo_"
 
+DEFAULT_BOOKING_LOOKBACK_DAYS = 7
+DEFAULT_BOOKING_LOOKAHEAD_DAYS = 30
+AVAILABILITY_MAX_DAYS = 45
+
 
 CHECK_AVAILABILITY = ToolDefinition(
     name="bnovo_check_availability",
+    writes_external=False,
     description=(
-        "Check room availability in Bnovo PMS for a date range. Use this when "
-        "a hotel guest asks whether you have rooms free for specific check-in "
-        "and check-out dates. Returns available room types together with the "
-        "minimum number of rooms free across the requested period."
+        "Проверить в системе Bnovo, есть ли в отеле свободное размещение на указанный период. "
+        "Используйте, когда собеседник спрашивает, есть ли у вас свободные места на конкретные "
+        "даты заезда и выезда. Возвращает доступные категории размещения и минимальное число "
+        "свободных вариантов в каждой категории за все запрошенные ночи; сам день выезда "
+        "не учитывается."
     ),
     parameters={
         "type": "object",
         "properties": {
             "date_from": {
                 "type": "string",
-                "description": "Check-in date in ISO format (YYYY-MM-DD).",
+                "description": "Дата заезда в формате ISO (YYYY-MM-DD).",
             },
             "date_to": {
                 "type": "string",
                 "description": (
-                    "Check-out date in ISO format (YYYY-MM-DD). Must be after date_from and at most 45 days later."
+                    "Дата выезда в формате ISO (YYYY-MM-DD). Должна быть позже date_from, но не более чем на "
+                    f"{AVAILABILITY_MAX_DAYS} дней."
                 ),
             },
         },
@@ -32,30 +39,33 @@ CHECK_AVAILABILITY = ToolDefinition(
 
 FIND_BOOKING_BY_PHONE = ToolDefinition(
     name="bnovo_find_booking_by_phone",
+    writes_external=False,
     description=(
-        "Find an existing Bnovo booking by guest phone number within a date "
-        "window. Use this at the start of an inbound call to recognise a "
-        "returning or upcoming guest by their phone — for example to confirm "
-        "their reservation, arrival date and room. Returns the latest matching "
-        "booking, or a 'not found' message."
+        "Найти в системе Bnovo уже оформленное проживание гостя по номеру его телефона в пределах "
+        "выбранного периода дат. Используйте в начале входящего звонка, чтобы узнать постоянного или "
+        "ожидаемого гостя по номеру телефона — например, чтобы подтвердить факт проживания, дату заезда "
+        "и выбранную им категорию. Возвращает самое свежее подходящее проживание или сообщение о том, "
+        "что ничего не найдено."
     ),
     parameters={
         "type": "object",
         "properties": {
             "phone": {
                 "type": "string",
-                "description": "Caller's phone in any format (e.g. +79991234567 or 79991234567).",
+                "description": "Номер телефона собеседника в любом формате (например, +79991234567 или 79991234567).",
             },
             "date_from": {
                 "type": "string",
                 "description": (
-                    "Start of the search window in ISO format (YYYY-MM-DD). Defaults to 30 days ago if omitted."
+                    "Начало периода поиска в формате ISO (YYYY-MM-DD). Если не указано, используется дата "
+                    f"{DEFAULT_BOOKING_LOOKBACK_DAYS} дней назад."
                 ),
             },
             "date_to": {
                 "type": "string",
                 "description": (
-                    "End of the search window in ISO format (YYYY-MM-DD). Defaults to 90 days in the future if omitted."
+                    "Конец периода поиска в формате ISO (YYYY-MM-DD). Если не указано, используется дата через "
+                    f"{DEFAULT_BOOKING_LOOKAHEAD_DAYS} дней вперёд."
                 ),
             },
         },

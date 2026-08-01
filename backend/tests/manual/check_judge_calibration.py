@@ -1,12 +1,12 @@
 import asyncio
 import collections
-import json
 import os
 import statistics
 import sys
 import time
 from dataclasses import dataclass, field
 
+import orjson
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field, ValidationError
 
@@ -270,7 +270,7 @@ async def judge_1call(client: AsyncOpenAI, config: JudgeConfig, case: Calibratio
     parse_ok = True
     try:
         scores = JudgeScores.model_validate_json(content)
-    except ValidationError, json.JSONDecodeError:
+    except ValidationError, orjson.JSONDecodeError:
         scores = JudgeScores(faithfulness=0.0, relevancy=0.0, contextual_precision=0.0)
         parse_ok = False
     usage = response.usage

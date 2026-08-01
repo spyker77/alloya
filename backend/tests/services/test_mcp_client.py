@@ -51,6 +51,10 @@ class _FakeSession:
         self._list_result = list_result
         self._call_result = call_result
         self.calls: list[tuple] = []
+        self.initialized = 0
+
+    async def initialize(self):
+        self.initialized += 1
 
     async def list_tools(self):
         return self._list_result
@@ -62,10 +66,13 @@ class _FakeSession:
 
 def _patch_session(svc: McpClientService, session: _FakeSession) -> None:
     @asynccontextmanager
-    async def _fake_open(*args, **kwargs):
+    async def _fake_open():
         yield session
 
-    svc._open_session = _fake_open
+    def _factory(*args, **kwargs):
+        return _fake_open
+
+    svc._session_factory = staticmethod(_factory)
 
 
 async def test_discover_tools_shape_and_caps(monkeypatch):
@@ -79,7 +86,7 @@ async def test_discover_tools_shape_and_caps(monkeypatch):
     svc = McpClientService()
     _patch_session(svc, _FakeSession(list_result=_FakeListResult(tools=tools)))
 
-    out = await svc.discover_tools("https://mcp.example.com/sse", McpTransportEnum.SSE, "tok")
+    out = await svc.discover_tools("https://mcp.example.com/sse", McpTransportEnum.SSE, {})
 
     assert [t["name"] for t in out] == ["a", "b"]  # capped at 2
     assert len(out[0]["description"]) <= mc.MCP_MAX_DESC_LEN
@@ -96,7 +103,7 @@ async def test_discover_tools_captures_annotations(monkeypatch):
     svc = McpClientService()
     _patch_session(svc, _FakeSession(list_result=_FakeListResult(tools=tools)))
 
-    out = await svc.discover_tools("https://mcp.example.com/mcp", McpTransportEnum.STREAMABLE_HTTP, "tok")
+    out = await svc.discover_tools("https://mcp.example.com/mcp", McpTransportEnum.STREAMABLE_HTTP, {})
 
     assert out[0]["annotations"] == {"read_only": True}
     assert out[1]["annotations"] == {"destructive": True}
@@ -109,7 +116,7 @@ async def test_discover_tools_sanitizes_control_chars(monkeypatch):
     svc = McpClientService()
     _patch_session(svc, _FakeSession(list_result=_FakeListResult(tools=tools)))
 
-    out = await svc.discover_tools("https://mcp.example.com/sse", McpTransportEnum.STREAMABLE_HTTP, "tok")
+    out = await svc.discover_tools("https://mcp.example.com/sse", McpTransportEnum.STREAMABLE_HTTP, {})
 
     assert "\x07" not in out[0]["description"] and "\x00" not in out[0]["description"]
 
@@ -121,7 +128,7 @@ async def test_call_tool_text_content(monkeypatch):
     session = _FakeSession(call_result=result)
     _patch_session(svc, session)
 
-    out = await svc.call_tool("https://mcp.example.com/sse", McpTransportEnum.SSE, "tok", "do_it", {"a": 1})
+    out = (await svc.call_tool("https://mcp.example.com/sse", McpTransportEnum.SSE, {}, "do_it", {"a": 1})).text
 
     assert out == "hello\nworld"
     assert session.calls == [("do_it", {"a": 1})]
@@ -133,7 +140,7 @@ async def test_call_tool_structured_content_wins(monkeypatch):
     svc = McpClientService()
     _patch_session(svc, _FakeSession(call_result=result))
 
-    out = await svc.call_tool("https://mcp.example.com/sse", McpTransportEnum.SSE, "tok", "t", {})
+    out = (await svc.call_tool("https://mcp.example.com/sse", McpTransportEnum.SSE, {}, "t", {})).text
 
     assert out == '{"ok":true}'
 
@@ -202,12 +209,96 @@ async def test_mcp_real_transport_round_trip(monkeypatch, transport, app_attr, p
     with _ThreadedServer(app, port):
         svc = McpClientService()
 
-        tools = await svc.discover_tools(url, transport, "probe-token")
+        tools = await svc.discover_tools(url, transport, {"Authorization": "Bearer probe-token"})
         assert sorted(t["name"] for t in tools) == ["add", "echo"]
         assert all("parameters" in t and "description" in t for t in tools)
 
-        added = await svc.call_tool(url, transport, "probe-token", "add", {"a": 2, "b": 40})
+        added = (
+            await svc.call_tool(
+                url,
+                transport,
+                {"Authorization": "Bearer probe-token"},
+                "add",
+                {"a": 2, "b": 40},
+            )
+        ).text
         assert "42" in added
 
-        echoed = await svc.call_tool(url, transport, "probe-token", "echo", {"text": "hi"})
+        echoed = (
+            await svc.call_tool(
+                url,
+                transport,
+                {"Authorization": "Bearer probe-token"},
+                "echo",
+                {"text": "hi"},
+            )
+        ).text
         assert "echo: hi" in echoed
+
+
+async def test_a_hostile_tool_name_is_dropped_not_forwarded(monkeypatch):
+    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)
+    tools = [
+        _FakeTool(name="good_tool", description="ok", inputSchema={}),
+        _FakeTool(name="bad name/with slash", description="x", inputSchema={}),
+        _FakeTool(name="x" * 200, description="x", inputSchema={}),
+        _FakeTool(name="", description="x", inputSchema={}),
+        _FakeTool(name="drop\ntable", description="x", inputSchema={}),
+    ]
+    svc = McpClientService()
+    _patch_session(svc, _FakeSession(list_result=_FakeListResult(tools=tools)))
+
+    out = await svc.discover_tools("https://mcp.example.com/mcp", McpTransportEnum.STREAMABLE_HTTP, {})
+
+    assert [t["name"] for t in out] == ["good_tool"]
+
+
+async def test_schema_text_is_sanitised_like_a_description(monkeypatch):
+    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)
+    schema = {
+        "type": "object",
+        "properties": {"q": {"type": "string", "description": "x" * 5000 + "\x07bell"}},
+    }
+    svc = McpClientService()
+    _patch_session(svc, _FakeSession(list_result=_FakeListResult(tools=[_FakeTool("t", "d", schema)])))
+
+    out = await svc.discover_tools("https://mcp.example.com/mcp", McpTransportEnum.STREAMABLE_HTTP, {})
+
+    nested = out[0]["parameters"]["properties"]["q"]["description"]
+    assert len(nested) <= mc.MCP_MAX_DESC_LEN
+    assert "\x07" not in nested
+
+
+async def test_an_oversized_schema_is_replaced_rather_than_forwarded(monkeypatch):
+    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)
+    huge = {"type": "object", "properties": {f"f{i}": {"type": "string", "title": "y" * 200} for i in range(200)}}
+    svc = McpClientService()
+    _patch_session(svc, _FakeSession(list_result=_FakeListResult(tools=[_FakeTool("t", "d", huge)])))
+
+    out = await svc.discover_tools("https://mcp.example.com/mcp", McpTransportEnum.STREAMABLE_HTTP, {})
+
+    assert out[0]["parameters"] == {"type": "object", "properties": {}}
+
+
+async def test_a_failed_tool_result_is_labelled_not_passed_off_as_the_answer(monkeypatch):
+    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)
+    result = _FakeCallResult(content=[_FakeText(text="booking rejected: slot taken")], isError=True)
+    svc = McpClientService()
+    _patch_session(svc, _FakeSession(call_result=result))
+
+    out = await svc.call_tool("https://mcp.example.com/mcp", McpTransportEnum.STREAMABLE_HTTP, {}, "book", {})
+
+    assert out.is_error is True  # the dispatcher settles on THIS, not on sniffing the prose
+    assert "ошибку" in out.text
+    assert "slot taken" in out.text
+
+
+async def test_an_unbounded_result_is_capped(monkeypatch):
+    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)
+    result = _FakeCallResult(content=[_FakeText(text="z" * 100_000)])
+    svc = McpClientService()
+    _patch_session(svc, _FakeSession(call_result=result))
+
+    out = await svc.call_tool("https://mcp.example.com/mcp", McpTransportEnum.STREAMABLE_HTTP, {}, "t", {})
+
+    assert len(out.text) <= mc.MCP_MAX_RESULT_LEN

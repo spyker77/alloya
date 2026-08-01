@@ -202,12 +202,7 @@
 		campaign = freshCampaign;
 		stats = freshStats;
 
-		try {
-			const callsRes = await listCampaignCalls({ path: { campaign_id: id }, throwOnError: true });
-			calls = callsRes.items;
-		} catch {
-			// Campaign calls endpoint may fail for new campaigns
-		}
+		await callsLoad.run();
 	}
 
 	// Re-sync the form only when the loaded record changes (navigation/clone) — not on a same-record

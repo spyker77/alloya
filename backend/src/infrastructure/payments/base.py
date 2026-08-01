@@ -28,6 +28,10 @@ class WebhookEventType(StrEnum):
     REFUND = "payment.refund"
 
 
+def payment_webhook_url(provider: PaymentProviderEnum) -> str:
+    return f"https://{CONFIG.DOMAIN}/api/webhook/payment/{provider.value}"
+
+
 retry_transient = retry(
     retry=retry_if_exception_type((httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)),
     stop=stop_after_attempt(3),

@@ -53,6 +53,7 @@
 	let ws: WebSocket | null = null;
 
 	let transcripts: Array<{ speaker: 'user' | 'assistant' | 'handoff'; text: string }> = $state([]);
+	let testModeNotes: string[] = $state([]);
 	const transcriptPositions = $derived(groupPositions(transcripts, (entry) => entry.speaker));
 	let micContext: AudioContext | null = null;
 	let mediaStream: MediaStream | null = null;
@@ -200,6 +201,10 @@
 	function handleMessage(data: PlaygroundMessage) {
 		switch (data.type) {
 			case 'session.started':
+				break;
+
+			case 'test_mode':
+				if (data.message) testModeNotes = [...testModeNotes.slice(-2), String(data.message)];
 				break;
 
 			case 'transcript':
@@ -370,6 +375,18 @@
 				</Button>
 			</form>
 		{:else}
+			<Alert variant="warning" class="mb-4">
+				<div class="flex items-start gap-2">
+					<CircleAlert class="h-5 w-5 shrink-0" />
+					<div class="space-y-1">
+						<p class="text-sm">{m.playground_realwrites()}</p>
+						{#each testModeNotes as note (note)}
+							<p class="text-muted-foreground text-sm">{note}</p>
+						{/each}
+					</div>
+				</div>
+			</Alert>
+
 			{#if endState?.kind === 'ended' && !isConnected && !isConnecting}
 				<Alert variant="info" class="mb-4">
 					<div class="flex items-center justify-between gap-3">
