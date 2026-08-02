@@ -6,7 +6,7 @@ class ConversationClock:
 
     def __init__(self) -> None:
         self._last_activity = time.monotonic()
-        self._audible_until = 0.0
+        self._audible_until = float("-inf")
 
     def mark_activity(self) -> None:
         self._last_activity = time.monotonic()

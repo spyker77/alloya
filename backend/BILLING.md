@@ -149,7 +149,7 @@ omitted them showed a 70% margin that was never real.
 - **Маркировка звонков — 0.30 ₽ per outbound DIAL**, charged on unanswered attempts too. At a 25% answer
   rate that is 1.20 ₽ per connected call. It scales with answer rate, not duration, so it punishes campaigns
   hardest. Not currently in the model.
-- **Partner commission — 20 / 30 / 50% of customer spend, LIFETIME** (`services/partner.py`), +10% for 90
+- **Partner commission — 10 / 20 / 30% of customer spend, LIFETIME** (`services/partner.py`), +10% for 90
   days. This is a cost of revenue and it dwarfs most line items: at a 29.5% gross margin, an integrator-tier
   customer is roughly break-even and a strategist-tier one is deeply negative. Any margin figure that does
   not name a partner tier is a DIRECT-customer figure — say which.

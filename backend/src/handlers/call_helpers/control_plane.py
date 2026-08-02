@@ -3,6 +3,7 @@ import contextlib
 import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
+from time import monotonic
 from typing import Any
 
 import orjson
@@ -92,6 +93,7 @@ class ControlPlaneMixin(ABC):
     _cp_cost_call_id: Any
     _cp_audio_rate: int
     _cp_chunk_seconds: float
+    _cp_playback_lead_seconds: float
     _dead_turn_recovered: bool = False
     _control_task: asyncio.Task[Any] | None = None
     _cp_tail_task: asyncio.Task[Any] | None = None
@@ -341,12 +343,17 @@ class ControlPlaneMixin(ABC):
             self._cp_self_speech_aborted = False
             chunk = int(rate * PCM16_BYTES_PER_SAMPLE * self._cp_chunk_seconds)
             try:
+                started = monotonic()
+                sent_seconds = 0.0
                 for start in range(0, len(pcm), chunk):
                     if self._cp_playback_stopped or generation != self._cp_playback_generation:
                         break  # finalized, hanging up, the caller talked over us, or a newer clip pre-empted
                     piece = pcm[start : start + chunk]
                     await self._cp_send_audio_chunk(piece, rate)
-                    await asyncio.sleep(len(piece) / (rate * PCM16_BYTES_PER_SAMPLE))
+                    sent_seconds += len(piece) / (rate * PCM16_BYTES_PER_SAMPLE)
+                    delay = started + sent_seconds - self._cp_playback_lead_seconds - monotonic()
+                    if delay > 0:
+                        await asyncio.sleep(delay)
                 if generation == self._cp_playback_generation:
                     await asyncio.sleep(TIMEOUTS.IDLE_ECHO_TAIL)  # hold the echo guard through the round-trip
             finally:

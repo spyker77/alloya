@@ -35,6 +35,10 @@
 	const unsavedTracker = trackUnsaved('team', () => ({ name, description, memberIds, entryAssistantId }));
 
 	const testAssistantId = $derived(data.team.entry_assistant_id ?? data.team.members[0]?.id ?? null);
+	const testAssistantHasConnections = $derived.by(() => {
+		const a = data.assistants.find((item) => item.id === testAssistantId);
+		return (a?.enabled_integration_connection_ids?.length ?? 0) > 0 || (a?.enabled_mcp_connection_ids?.length ?? 0) > 0;
+	});
 
 	const saveAction = createResource(
 		async () => {
@@ -134,7 +138,12 @@
 	</PageHeader>
 
 	{#if showTestPanel && testAssistantId}
-		<AssistantTestCard assistantId={testAssistantId} subject="team" onclose={() => (showTestPanel = false)} />
+		<AssistantTestCard
+			assistantId={testAssistantId}
+			subject="team"
+			hasConnectedSystems={testAssistantHasConnections}
+			onclose={() => (showTestPanel = false)}
+		/>
 	{/if}
 
 	<form onsubmit={handleSubmit} novalidate class="space-y-6">

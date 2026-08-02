@@ -788,6 +788,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     _cp_audio_rate = 8000  # telephony caller leg is 8 kHz mulaw
     _cp_chunk_seconds = 0.02  # the carrier expects small, evenly paced frames
+    _cp_playback_lead_seconds = 0.0  # the carrier paces the wire; running ahead would just buffer at the SBC
 
     async def _cp_persist_assistant_line(self, text: str) -> None:
         await self.update_call_messages(MessageBuilder.assistant_message(text))

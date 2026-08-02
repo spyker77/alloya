@@ -222,11 +222,15 @@ async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard(monkeypatch):
     handler = _make_handler()
     handler.send_to_browser = AsyncMock()
     flags: list[tuple[float, bool]] = []
+    fake_now = 0.0
 
     async def rec_sleep(seconds):
+        nonlocal fake_now
         flags.append((seconds, handler._idle_nudge_in_flight))
+        fake_now += seconds
 
     monkeypatch.setattr("asyncio.sleep", rec_sleep)
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.monotonic", lambda: fake_now)
     rate, seconds = 24000, 2.0
     pcm = bytes(range(256)) * (int(rate * 2 * seconds) // 256)
 
@@ -237,7 +241,8 @@ async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard(monkeypatch):
     assert b"".join(sent) == pcm  # every byte, in order
     assert all(guard for _, guard in flags)  # guard up across every chunk and the tail
     assert flags[-1][0] == TIMEOUTS.IDLE_ECHO_TAIL
-    assert sum(s for s, _ in flags[:-1]) == pytest.approx(seconds, abs=0.01)
+    # paced to stay one lead AHEAD of the browser's playhead, so pcm-player never underruns
+    assert sum(s for s, _ in flags[:-1]) == pytest.approx(seconds - TIMEOUTS.INJECTED_PLAYBACK_LEAD, abs=0.01)
     assert handler._idle_nudge_in_flight is False
 
 

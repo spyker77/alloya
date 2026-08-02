@@ -80,6 +80,10 @@
 	type CallSortColumn = 'direction' | 'number' | 'duration' | 'cost' | 'status' | 'date';
 	let activeTab: Tab = $state('config');
 	let assistant: Assistant | null = $derived(data.assistant);
+	const assistantHasConnections = $derived(
+		(assistant?.enabled_integration_connection_ids?.length ?? 0) > 0 ||
+			(assistant?.enabled_mcp_connection_ids?.length ?? 0) > 0
+	);
 
 	// Analytics state
 	let analyticsSummary: AnalyticsSummary | null = $state(null);
@@ -457,7 +461,11 @@
 
 	<!-- Test Panel -->
 	{#if showTestPanel}
-		<AssistantTestCard assistantId={page.params.id!} onclose={() => (showTestPanel = false)} />
+		<AssistantTestCard
+			assistantId={page.params.id!}
+			hasConnectedSystems={assistantHasConnections}
+			onclose={() => (showTestPanel = false)}
+		/>
 	{/if}
 
 	<!-- Tab navigation -->

@@ -472,6 +472,7 @@ class WebCallHandler(ControlPlaneMixin):
 
     _cp_audio_rate = 24000  # browser leg is 24 kHz PCM16
     _cp_chunk_seconds = TIMEOUTS.INJECTED_CHUNK_SECONDS
+    _cp_playback_lead_seconds = TIMEOUTS.INJECTED_PLAYBACK_LEAD
 
     @property
     def _cp_vector_store_id(self) -> str | None:

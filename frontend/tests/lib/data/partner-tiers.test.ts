@@ -41,17 +41,17 @@ describe('PARTNER_TIERS', () => {
 		expect(featured[0].key).toBe('strategist');
 	});
 
-	it('matches Partner Agreement §4 (20/30/50 split, 100k/1M MRR floors)', () => {
+	it('matches Partner Agreement §4 (10/20/30 split, 100k/1M MRR floors)', () => {
 		const consultant = PARTNER_TIERS[0];
-		expect(consultant.share).toBe(0.2);
+		expect(consultant.share).toBe(0.1);
 		expect(consultant.threshold).toBe(0);
 
 		const integrator = PARTNER_TIERS[1];
-		expect(integrator.share).toBe(0.3);
+		expect(integrator.share).toBe(0.2);
 		expect(integrator.threshold).toBe(100_000);
 
 		const strategist = PARTNER_TIERS[2];
-		expect(strategist.share).toBe(0.5);
+		expect(strategist.share).toBe(0.3);
 		expect(strategist.threshold).toBe(1_000_000);
 	});
 
@@ -159,7 +159,7 @@ describe('Agreement & marketing copy aligns with tier data', () => {
 		expect(m.website_partners_track_strategist_requirement()).toContain(formatRu(strategist.threshold));
 	});
 
-	it('margin floor clause (6.1.1) cites the 20% floor', () => {
-		expect(m.website_legal_partneragreement_compensation_content()).toContain('20%');
+	it('margin floor clause (6.1.1) cites the 10% floor', () => {
+		expect(m.website_legal_partneragreement_compensation_content()).toContain('10%');
 	});
 });

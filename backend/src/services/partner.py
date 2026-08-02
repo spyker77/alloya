@@ -24,9 +24,9 @@ logger = logging.getLogger(__name__)
 
 # Mirrors Partner Agreement + frontend partner-tiers.ts
 PARTNER_TIERS: list[tuple[str, int, int]] = [
-    ("consultant", 20, 0),
-    ("integrator", 30, 100_000_00),  # 100 000 ₽
-    ("strategist", 50, 1_000_000_00),  # 1 000 000 ₽
+    ("consultant", 10, 0),
+    ("integrator", 20, 100_000_00),  # 100 000 ₽
+    ("strategist", 30, 1_000_000_00),  # 1 000 000 ₽
 ]
 STARTER_BONUS_PCT = 10
 STARTER_BONUS_DAYS = 90

@@ -33,9 +33,10 @@
 		assistantId: string;
 		onclose: () => void;
 		subject?: 'assistant' | 'team';
+		hasConnectedSystems?: boolean;
 	}
 
-	let { assistantId, onclose, subject = 'assistant' }: Props = $props();
+	let { assistantId, onclose, subject = 'assistant', hasConnectedSystems = false }: Props = $props();
 
 	type TestMode = 'phone' | 'voice';
 	let testMode: TestMode = $state('phone');
@@ -375,17 +376,21 @@
 				</Button>
 			</form>
 		{:else}
-			<Alert variant="warning" class="mb-4">
-				<div class="flex items-start gap-2">
-					<CircleAlert class="h-5 w-5 shrink-0" />
-					<div class="space-y-1">
-						<p class="text-sm">{m.playground_realwrites()}</p>
-						{#each testModeNotes as note (note)}
-							<p class="text-muted-foreground text-sm">{note}</p>
-						{/each}
+			{#if hasConnectedSystems || testModeNotes.length > 0}
+				<Alert variant="info" class="mb-4">
+					<div class="flex items-start gap-2">
+						<CircleAlert class="h-5 w-5 shrink-0" />
+						<div class="space-y-1">
+							{#if hasConnectedSystems}
+								<p class="text-sm">{m.playground_realwrites()}</p>
+							{/if}
+							{#each testModeNotes as note (note)}
+								<p class="text-muted-foreground text-sm">{note}</p>
+							{/each}
+						</div>
 					</div>
-				</div>
-			</Alert>
+				</Alert>
+			{/if}
 
 			{#if endState?.kind === 'ended' && !isConnected && !isConnecting}
 				<Alert variant="info" class="mb-4">

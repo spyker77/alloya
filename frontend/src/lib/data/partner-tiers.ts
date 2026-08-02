@@ -12,9 +12,9 @@ export interface PartnerTier {
 }
 
 export const PARTNER_TIERS: readonly PartnerTier[] = [
-	{ key: 'consultant', share: 0.2, threshold: 0, color: 'bg-arc-1', featured: false },
-	{ key: 'integrator', share: 0.3, threshold: 100_000, color: 'bg-arc-2', featured: false },
-	{ key: 'strategist', share: 0.5, threshold: 1_000_000, color: 'bg-arc-4', featured: true }
+	{ key: 'consultant', share: 0.1, threshold: 0, color: 'bg-arc-1', featured: false },
+	{ key: 'integrator', share: 0.2, threshold: 100_000, color: 'bg-arc-2', featured: false },
+	{ key: 'strategist', share: 0.3, threshold: 1_000_000, color: 'bg-arc-4', featured: true }
 ] as const;
 
 export const PARTNER_PROJECTOR_RANGE = {

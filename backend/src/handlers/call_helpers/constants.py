@@ -21,6 +21,7 @@ class CallTimeouts:
     IDLE_REENGAGE_LEAD: float = 10.0  # the single check-in lands this long before the silence hangup
     IDLE_REENGAGE_MIN_SILENCE: float = 8.0  # skip the check-in if the timeout is too short to leave room for it
     INJECTED_CHUNK_SECONDS: float = 0.5
+    INJECTED_PLAYBACK_LEAD: float = 0.2  # stay this far ahead of the browser's playhead so it never underruns mid-clip
     IDLE_ECHO_TAIL: float = 0.6  # keep the self-speech echo guard up this long after an injected nudge/goodbye ends
     POST_SWAP_ACK_TIMEOUT: float = 1.5  # fire the specialist's first reply anyway if the swap's session.updated is slow
     RUNNING_COST_BROADCAST_INTERVAL: float = 15.0  # throttle the per-turn live-cost recompute+broadcast

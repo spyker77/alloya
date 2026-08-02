@@ -60,12 +60,12 @@ def test_commission_money_invariants():
 @pytest.mark.parametrize(
     "active_mrr,expected_tier,expected_pct",
     [
-        (0, "consultant", 20),
-        (99_999_99, "consultant", 20),  # just below 100 000 ₽
-        (100_000_00, "integrator", 30),  # exactly 100 000 ₽
-        (999_999_99, "integrator", 30),  # just below 1 000 000 ₽
-        (1_000_000_00, "strategist", 50),  # exactly 1 000 000 ₽
-        (5_000_000_00, "strategist", 50),
+        (0, "consultant", 10),
+        (99_999_99, "consultant", 10),  # just below 100 000 ₽
+        (100_000_00, "integrator", 20),  # exactly 100 000 ₽
+        (999_999_99, "integrator", 20),  # just below 1 000 000 ₽
+        (1_000_000_00, "strategist", 30),  # exactly 1 000 000 ₽
+        (5_000_000_00, "strategist", 30),
     ],
 )
 def test_qualified_tier(active_mrr, expected_tier, expected_pct):
@@ -177,9 +177,9 @@ async def test_starter_bonus_inside_partner_window(db_session):
     )
     await _add_payment(db_session, old_client.id, 50_000)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
-    assert acc.customers[0].commission == 15_000  # 20% + 10пп bonus = 30%, even for a year-old client
+    assert acc.customers[0].commission == 10_000  # 10% + 10пп bonus = 20%, even for a year-old client
     assert acc.bonus_expires_at is not None
-    assert acc.customers[0].share == 0.2  # base tier share; the bonus is partner-level
+    assert acc.customers[0].share == 0.1  # base tier share; the bonus is partner-level
 
 
 async def test_no_starter_bonus_after_partner_window(db_session):
@@ -187,7 +187,7 @@ async def test_no_starter_bonus_after_partner_window(db_session):
     new_client = await _make_workspace(db_session, "ClientNew", partner_id=partner.id)  # created today
     await _add_payment(db_session, new_client.id, 50_000)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
-    assert acc.customers[0].commission == 10_000  # 20%, window closed
+    assert acc.customers[0].commission == 5_000  # 10%, window closed
     assert acc.bonus_expires_at is None
 
 
@@ -209,7 +209,7 @@ async def test_starter_bonus_straddle_split(db_session):
     period = await svc._compute_period(partner.id, prior_start, prior_end, as_of=prior_end, bonus_window=bonus_window)
     c = period[0].customers[0]
     assert c.month_spend == 100_000
-    assert c.commission == 15_000 + 10_000  # 30% of 50000 + 20% of 50000
+    assert c.commission == 10_000 + 5_000  # 20% of 50000 + 10% of 50000
 
 
 async def test_no_bonus_without_enrollment_date(db_session):
@@ -220,7 +220,7 @@ async def test_no_bonus_without_enrollment_date(db_session):
     await _add_payment(db_session, client.id, 50_000)
     await db_session.flush()
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
-    assert acc.customers[0].commission == 10_000  # 20%, no window
+    assert acc.customers[0].commission == 5_000  # 10%, no window
     assert acc.bonus_expires_at is None
 
 
@@ -252,8 +252,8 @@ async def test_never_sums_across_currencies(db_session):
     accrued = (await PartnerService(db_session).get_stats(partner.id)).accrued
     by_cur = {a.currency: a for a in accrued}
     assert set(by_cur) == {"RUB", "KZT"}  # segregated, not merged
-    assert by_cur["RUB"].gross_commission == 15_000  # 30% of 50000 (partner in bonus window)
-    assert by_cur["KZT"].gross_commission == 24_000  # 30% of 80000
+    assert by_cur["RUB"].gross_commission == 10_000  # 20% of 50000 (partner in bonus window)
+    assert by_cur["KZT"].gross_commission == 16_000  # 20% of 80000
 
 
 async def test_accrued_reconciles_customer_sum(db_session):
@@ -265,7 +265,7 @@ async def test_accrued_reconciles_customer_sum(db_session):
             await _add_payment(db_session, co.id, amt)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
     assert acc.gross_commission == sum(c.commission for c in acc.customers)
-    assert acc.gross_commission == 20_000  # (30000 + 70000) * 20%
+    assert acc.gross_commission == 10_000  # (30000 + 70000) * 10%
 
 
 async def test_tier_crossing_to_integrator_in_accrued(db_session):
@@ -274,7 +274,7 @@ async def test_tier_crossing_to_integrator_in_accrued(db_session):
     await _add_payment(db_session, big.id, 300_000_00)  # active MRR = 300k₽/3 = 100 000 ₽ -> integrator
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
     assert acc.tier == "integrator"
-    assert acc.base_share == 0.30
+    assert acc.base_share == 0.20
 
 
 async def test_month_boundary_splits_periods(db_session):
@@ -287,8 +287,8 @@ async def test_month_boundary_splits_periods(db_session):
     assert await svc.close_prior_month(partner.id) == 1
     stats = await svc.get_stats(partner.id)
     assert len(stats.statements) == 1
-    assert stats.statements[0].gross_commission == 20_000  # prior month: 20% of 100000
-    assert stats.accrued[0].gross_commission == 40_000  # current month: 20% of 200000
+    assert stats.statements[0].gross_commission == 10_000  # prior month: 10% of 100000
+    assert stats.accrued[0].gross_commission == 20_000  # current month: 10% of 200000
 
 
 async def test_monthly_close_is_immutable_and_idempotent(db_session):
@@ -308,16 +308,16 @@ async def test_monthly_close_is_immutable_and_idempotent(db_session):
     s = stats.statements[0]
     assert s.status == "confirmed"
     assert s.currency == "RUB"
-    assert s.gross_commission == 20_000  # consultant 20%, partner window long closed
+    assert s.gross_commission == 10_000  # consultant 10%, partner window long closed
     assert len(s.customers) == 1  # itemized line items survive the freeze
-    assert s.customers[0].commission == 20_000
+    assert s.customers[0].commission == 10_000
 
     # a late payment lands in the already-closed prior month -> re-close is a no-op, the statement never moves
     await _add_payment(db_session, referred.id, 500_000, paid_at=prior_payment_date + timedelta(days=1))
     assert await svc.close_prior_month(partner.id) == 0
     stats2 = await svc.get_stats(partner.id)
     assert len(stats2.statements) == 1
-    assert stats2.statements[0].gross_commission == 20_000
+    assert stats2.statements[0].gross_commission == 10_000
 
 
 async def test_get_stats_never_writes_statements(db_session):
@@ -421,7 +421,7 @@ async def test_close_catches_up_missed_months(db_session):
     svc = PartnerService(db_session)
     assert await svc.close_prior_month(partner.id) == 2  # both unclosed months frozen in one run
     by_period = {s.period_start: s.gross_commission for s in (await svc.get_stats(partner.id)).statements}
-    assert by_period == {m2: 20_000, m1: 40_000}
+    assert by_period == {m2: 10_000, m1: 20_000}
     assert await svc.close_prior_month(partner.id) == 0
 
 
@@ -439,15 +439,15 @@ async def test_mark_statement_paid_rejects_out_of_range(db_session):
     stmt = (
         await db_session.execute(select(PartnerStatement).where(PartnerStatement.partner_workspace_id == partner.id))
     ).scalar_one()
-    assert stmt.gross_commission == 20_000
+    assert stmt.gross_commission == 10_000
 
     with pytest.raises(ValueError, match="paid_amount_out_of_range"):
-        await svc.mark_statement_paid(stmt.id, 20_001)  # over owed (typo)
+        await svc.mark_statement_paid(stmt.id, 10_001)  # over owed (typo)
     with pytest.raises(ValueError, match="paid_amount_out_of_range"):
         await svc.mark_statement_paid(stmt.id, -1)  # negative
-    paid = await svc.mark_statement_paid(stmt.id, 15_000)
+    paid = await svc.mark_statement_paid(stmt.id, 7_500)
     assert paid.status == PartnerStatementStatusEnum.PAID
-    assert paid.paid_amount == 15_000
+    assert paid.paid_amount == 7_500
 
 
 async def test_refund_nets_out_of_commission(db_session):
@@ -458,7 +458,7 @@ async def test_refund_nets_out_of_commission(db_session):
     payment.refunded_amount = 40_000  # partial refund
     await db_session.flush()
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
-    assert acc.gross_commission == 12_000  # 20% of net 60_000, not gross 100_000
+    assert acc.gross_commission == 6_000  # 10% of net 60_000, not gross 100_000
 
 
 async def test_record_refund_caps_at_amount(db_session):
