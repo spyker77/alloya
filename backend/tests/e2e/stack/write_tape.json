@@ -1,0 +1,9 @@
+[
+  {"name": "retailcrm_create_order", "arguments": {"first_name": "Иван"}},
+  {"name": "retailcrm_create_order", "arguments": {"first_name": "Иван"}},
+  {"name": "retailcrm_create_order", "arguments": {"first_name": "Пётр", "phone": "+79995550101"}},
+  {"name": "retailcrm_create_order", "arguments": {"first_name": "Пётр", "phone": "+79995550101"}},
+  {"name": "retailcrm_create_order", "arguments": {"first_name": "Молчун"}},
+  {"name": "retailcrm_create_order", "arguments": {"first_name": "Молчун"}},
+  {"name": "retailcrm_create_order", "arguments": {"first_name": "Ольга"}}
+]

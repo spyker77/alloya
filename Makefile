@@ -1,11 +1,19 @@
 fmt_cmd  = uv run --project backend ruff format backend --config backend/pyproject.toml
 lint_cmd = uv run --project backend ruff check backend --config backend/pyproject.toml
+lang_cmd = uv run --project backend python backend/scripts/detect_english_model_strings.py
 dc       = docker compose
+
+# $$$$ is the recipe shell's PID: one compose project per invocation, so concurrent runs share nothing.
+test_project = alloya-test-$$$$
+e2e_project  = alloya-e2e-$$$$
+test_log     = $${TMPDIR:-/tmp}/alloya-test-$$$$.log
+e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 
 .DEFAULT_GOAL := help
 
 .PHONY: help all lint fix test build \
-        backend-lint backend-fix backend-test backend-purge-test \
+        backend-lint backend-fix backend-test backend-purge-test manual \
+        e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain \
         frontend-install frontend-ci frontend-generate frontend-relock \
         frontend-dev frontend-build frontend-check frontend-lint \
         frontend-format frontend-test frontend-tech-debt \
@@ -36,20 +44,66 @@ build:  ## Build all docker compose images (dev stack)
 
 # === Backend ===
 
-backend-lint:  ## Ruff format check + lint check
+backend-lint:  ## Ruff format check + lint check + model-facing language check
 	$(fmt_cmd) --check --no-cache
 	$(lint_cmd) --no-cache
+	$(lang_cmd)
 
 backend-fix:  ## Ruff format + lint --fix
 	$(fmt_cmd) --no-cache
 	$(lint_cmd) --fix --no-cache
 
 backend-test:  ## Full backend test suite (compose stack)
-	UID=$$(id -u) GID=$$(id -g) $(dc) -f compose.test.yml up --build --abort-on-container-exit --exit-code-from backend-test
-	$(dc) -f compose.test.yml down -v
+	HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(test_project) -f compose.test.yml up --build --abort-on-container-exit --exit-code-from backend-test 2>&1 | tee $(test_log); \
+	if grep -q 'PYTEST_EXIT=0' $(test_log); then status=0; else \
+		status=1; grep -q 'PYTEST_EXIT=' $(test_log) || echo 'FAILED: pytest reported no verdict — the suite never ran'; fi; \
+	rm -f $(test_log); $(dc) -p $(test_project) -f compose.test.yml down -v; exit $$status
 
 backend-purge-test:  ## Tear down test stack + remove its images
 	$(dc) -f compose.test.yml down -v --rmi all
+
+manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — see backend/tests/manual/README.md
+	@test -n "$(M)" || { echo 'Set M=<harness>. Harnesses, costs and prerequisites: backend/tests/manual/README.md'; exit 2; }
+	uv run --directory backend python -u -m tests.manual.$(M) $(ARGS)
+
+E2E_UP = HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(e2e_project) -f compose.test.yml --profile e2e up --build \
+	--attach-dependencies --abort-on-container-exit --exit-code-from e2e-runner e2e-runner
+define e2e-run
+$(E2E_UP) 2>&1 | tee $(e2e_log); \
+if grep -q 'PYTEST_EXIT=0' $(e2e_log); then status=0; else \
+	status=1; grep -q 'PYTEST_EXIT=' $(e2e_log) || echo 'FAILED: pytest reported no verdict — the e2e run never started'; fi; \
+rm -f $(e2e_log); $(dc) -p $(e2e_project) -f compose.test.yml --profile e2e down -v; exit $$status
+endef
+
+e2e-telephony:  ## Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve). Needs Docker.
+	$(e2e-run)
+
+e2e-handoff:  ## Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap. Needs Docker.
+	FAKE_YANDEX_SCRIPT=1 E2E_SELECT="e2e and handoff" $(e2e-run)
+
+e2e-recording:  ## Recording e2e on its OWN stack: full ~31s call → mp3 → MinIO → billed duration. Needs Docker.
+	E2E_SELECT="e2e and recording" $(e2e-run)
+
+e2e-transfer:  ## Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? Needs Docker.
+	E2E_SELECT="e2e and transfer" $(e2e-run)
+
+e2e-escalate:  ## Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded. Needs Docker.
+	FAKE_YANDEX_SCRIPT=1 FAKE_CLASSIFIER_ACTION=escalate E2E_SELECT="e2e and escalate" $(e2e-run)
+
+e2e-reroute:  ## Two-turn caller tape: routes once, then a waiting caller must NOT be routed again. Needs Docker.
+	FAKE_YANDEX_SCRIPT=waiting FAKE_CLASSIFIER_TARGET_SEQUENCE=1,0 E2E_SELECT="e2e and reroute" $(e2e-run)
+
+# The tape is read from the file the test also reads, so the scripted writes and the expected effects cannot drift.
+e2e-write:  ## Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome.
+	FAKE_YANDEX_SCRIPT=orders FAKE_CLASSIFIER_ACTION=stay \
+	FAKE_YANDEX_TOOL_CALLS="$$(cat backend/tests/e2e/stack/write_tape.json)" \
+	E2E_SELECT="e2e and write" $(e2e-run)
+
+# The chained entry fires only if WE drive response.create after the tool result — the shape no other e2e reaches.
+e2e-chain:  ## Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor.
+	FAKE_YANDEX_SCRIPT=orders FAKE_CLASSIFIER_ACTION=stay \
+	FAKE_YANDEX_TOOL_CALLS="$$(cat backend/tests/e2e/stack/chain_tape.json)" \
+	E2E_SELECT="e2e and chain" $(e2e-run)
 
 # === Frontend ===
 
@@ -128,6 +182,9 @@ migrate-run:  ## Apply pending migrations
 
 seed:  ## Seed demo data into the running stack
 	$(dc) exec backend python -m scripts.seed
+
+record-refund:  ## Record a manual wire refund (legal/wire-refund-runbook.md) — ARGS="--provider-txn X --amount N"
+	$(dc) exec backend python -m scripts.record_refund $(ARGS)
 
 generate-api:  ## Export OpenAPI spec to frontend/openapi.json
 	$(dc) run --rm -T --no-deps backend python -m scripts.export_openapi > frontend/openapi.json

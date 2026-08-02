@@ -1,0 +1,183 @@
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+from sqlalchemy.ext.asyncio import AsyncSession
+from tests.e2e.fake_vendor import VENDOR_HOST
+
+from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
+from src.enums.billing import BillingIntervalEnum, SubscriptionStatusEnum
+from src.enums.common import CountryCodeEnum, CurrencyEnum
+from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum, IntegrationStatusEnum
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, TelephonyProviderEnum
+from src.infrastructure.db import engine  # the REAL engine — bypasses the suite's rolled-back _override_db session
+from src.integrations.crypto import get_default_crypto
+from src.models.assistant import Assistant
+from src.models.billing import BillingPlan, Subscription
+from src.models.integration import IntegrationConnection
+from src.models.phone_number import PhoneNumber
+from src.models.team import Team
+from src.models.workspace import Workspace
+from src.utils.time_utils import utcnow
+
+COORDINATOR_NAME = "Координатор"
+SPECIALIST_NAME = "Техподдержка"
+SPECIALIST_DESCRIPTION = "технические проблемы, ошибки, вход в приложение"
+
+
+async def _seed_workspace_with_billing(db: AsyncSession) -> Workspace:
+    workspace = Workspace(
+        name="e2e",
+        slug=f"e2e-{uuid4().hex[:8]}",
+        country_code=CountryCodeEnum.RU,
+        billing_currency=CurrencyEnum.RUB,
+    )
+    db.add(workspace)
+    await db.flush()
+
+    plan = BillingPlan(
+        name="e2e-trial",
+        slug=f"e2e-trial-{uuid4().hex[:8]}",
+        tier="trial",
+        included_minutes=1000,  # >0 so a TRIALING workspace passes can_workspace_make_calls
+        price_per_extra_minute=0,
+        monthly_price=0,
+        yearly_price=0,
+        currency=CurrencyEnum.RUB,
+        is_active=True,
+    )
+    db.add(plan)
+    await db.flush()
+
+    db.add(
+        Subscription(
+            workspace_id=workspace.id,
+            plan_id=plan.id,
+            status=SubscriptionStatusEnum.TRIALING,
+            billing_anchor_day=1,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+            current_period_start=utcnow(),
+            credit_balance=0,
+        )
+    )
+    return workspace
+
+
+def _assistant(workspace_id: UUID, name: str, **overrides) -> Assistant:
+    defaults = {
+        "workspace_id": workspace_id,
+        "name": name,
+        "system_prompt": "Ты — помощник.",
+        "voice": YandexVoiceEnum.MARINA.value,
+        "first_message_mode": FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
+        "first_message": "Здравствуйте!",
+        "recording_enabled": False,
+    }
+    return Assistant(**{**defaults, **overrides})
+
+
+def _active_phone(workspace_id: UUID, assistant_id: UUID, number: str) -> PhoneNumber:
+    return PhoneNumber(
+        workspace_id=workspace_id,
+        assistant_id=assistant_id,
+        phone_number=number,
+        provider=TelephonyProviderEnum.LIVEKIT,
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        capabilities={"voice": True},
+    )
+
+
+async def seed_inbound_assistant(number: str) -> UUID:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        workspace = await _seed_workspace_with_billing(db)
+        assistant = _assistant(workspace.id, "e2e assistant")
+        db.add(assistant)
+        await db.flush()
+        db.add(_active_phone(workspace.id, assistant.id, number))
+        await db.commit()
+        return workspace.id
+
+
+async def seed_recording_assistant(number: str) -> UUID:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        workspace = await _seed_workspace_with_billing(db)
+        assistant = _assistant(workspace.id, "e2e recording assistant", recording_enabled=True)
+        db.add(assistant)
+        await db.flush()
+        db.add(_active_phone(workspace.id, assistant.id, number))
+        await db.commit()
+        return workspace.id
+
+
+async def seed_escalating_assistant(number: str, forward_to: str) -> UUID:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        workspace = await _seed_workspace_with_billing(db)
+        assistant = _assistant(workspace.id, "e2e escalating assistant", forward_phone_number=forward_to)
+        db.add(assistant)
+        await db.flush()
+        db.add(_active_phone(workspace.id, assistant.id, number))
+        await db.commit()
+        return workspace.id
+
+
+async def seed_writing_assistant(number: str) -> UUID:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        workspace = await _seed_workspace_with_billing(db)
+        assistant = _assistant(workspace.id, "e2e writing assistant")
+        db.add(assistant)
+        await db.flush()
+        db.add(_active_phone(workspace.id, assistant.id, number))
+
+        encrypted, key_version = get_default_crypto().encrypt({"subdomain": VENDOR_HOST, "api_key": "e2e-api-key"})
+        db.add(
+            IntegrationConnection(
+                workspace_id=workspace.id,
+                provider=IntegrationProviderEnum.RETAILCRM,
+                display_name="e2e retailCRM",
+                external_account_id=VENDOR_HOST,
+                auth_type=IntegrationAuthTypeEnum.STATIC_TOKEN,
+                encrypted_credentials=encrypted,
+                encryption_key_version=key_version,
+                config={"subdomain": VENDOR_HOST},
+                status=IntegrationStatusEnum.ACTIVE,
+            )
+        )
+        await db.commit()
+        return workspace.id
+
+
+@dataclass(frozen=True)
+class SeededTeam:
+    workspace_id: UUID
+    coordinator_id: UUID
+    specialist_id: UUID
+
+
+async def seed_inbound_team(number: str) -> SeededTeam:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        workspace = await _seed_workspace_with_billing(db)
+
+        team = Team(name="e2e team", workspace_id=workspace.id)
+        db.add(team)
+        await db.flush()
+
+        coordinator = _assistant(
+            workspace.id,
+            COORDINATOR_NAME,
+            description="приём обращений и общие вопросы",
+            team_id=team.id,
+            is_team_entry=True,
+        )
+        specialist = _assistant(
+            workspace.id,
+            SPECIALIST_NAME,
+            description=SPECIALIST_DESCRIPTION,
+            team_id=team.id,
+            is_team_entry=False,
+        )
+        db.add_all([coordinator, specialist])
+        await db.flush()
+
+        db.add(_active_phone(workspace.id, coordinator.id, number))
+        await db.commit()
+        return SeededTeam(workspace.id, coordinator.id, specialist.id)

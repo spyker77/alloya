@@ -1,0 +1,17 @@
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50200
+  port_range_end: 50250
+  use_external_ip: false
+  stun_servers: []
+redis:
+  address: valkey-test:6379
+logging:
+  level: warn
+keys:
+  devkey: e2e_secret_e2e_secret_e2e_secret0
+webhook:
+  api_key: devkey
+  urls:
+    - http://dispatcher:9000/livekit/webhook

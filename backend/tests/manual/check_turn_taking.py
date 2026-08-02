@@ -84,7 +84,7 @@ TAPES: list[Tape] = [
         "think_pause_ended_turn",
         [ThinkPause("Мне нужно записаться на", 1.3, "маникюр, где-то на выходных")],
         "a 1.3s hesitation is past p99 and DOES end the turn today. Tolerating it needs a ~1400ms window, "
-        "measured at +470ms felt latency on every turn (make vad-sweep) — tracked, not gated.",
+        "measured at +470ms felt latency on every turn (make manual M=probe_yandex_endpointing --sweep) — tracked, not gated.",
     ),
     Tape(
         "barge_in",

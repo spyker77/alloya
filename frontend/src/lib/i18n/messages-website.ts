@@ -893,8 +893,7 @@ export const website_partners_faq_title = (): string => 'Частые вопро
 export const website_partners_faq_whitelabel_a = (): string =>
 	'На уровне «Стратег» обсуждаем индивидуальные форматы партнёрства, включая работу под общим брендом. Условия — по запросу основателям.';
 export const website_partners_faq_whitelabel_q = (): string => 'Можно работать под своим брендом?';
-export const website_partners_hero_subtitle = (): string =>
-	'Получайте долю с каждого платежа. Пишите основателям напрямую.';
+export const website_partners_hero_subtitle = (): string => 'Получайте долю с каждого платежа.';
 export const website_partners_hero_title = (): string => 'Прямое партнёрство.';
 export const website_partners_howitworks_step1_description = (): string =>
 	'Двухминутная форма или сообщение в Telegram. Отвечают сами основатели — не бот.';

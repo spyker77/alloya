@@ -12,7 +12,7 @@ mid-turn pause from a real end-of-turn — which fixed-silence `server_vad` fund
 real pipecat eval set (`smart-turn-data-v3.2-test`), with 95% bootstrap CIs:
 
 | | acc [95% CI] | F1 | false-cutoff (FPR) | AUC |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | **real-human English** (native labels) | **95.7% [94.7, 96.7]** | 0.96 | 5.7% | 0.993 |
 | real-human English via **8k telephony** | 93.2% [91.0, 95.4] | 0.93 | 10.0% | — |
 | 8k + 5 dB noise | 89.6% [86.8, 92.2] | 0.90 | 16.8% | — |
@@ -61,7 +61,7 @@ Operating point = the threshold whose false-cutoff stays within a budget, and th
 it (missed endpoints fall back to the fixed max-window latency, they are not lost):
 
 | condition | AUC | thr @ ≤2% cutoff (missed) | thr @ ≤5% cutoff (missed) |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | eng-human clean-16k | 0.99 | 0.95 (14% missed) | 0.60 (**4% missed**) |
 | eng-human via-8k | 0.99 | 0.97 (17%) | 0.81 (6%) |
 | eng-human 8k+10 dB noise | 0.97 | 0.96 (34%) | 0.91 (21%) |
@@ -92,7 +92,7 @@ Neither is the operation the controller performs.
 **Closed out 2026-07-18 — every remaining avenue measured, all dead.** The B3 verdict above was narrower than the
 conclusion drawn from it, so the three untested escapes were run:
 
-- **B4 — PRE-SILENCE RE-ARM (`make vad-rearm`): DEAD at every lead.** 500/300/200/100/50/0/−100 ms all wedge the
+- **B4 — PRE-SILENCE RE-ARM (`make manual M=probe_yandex_endpointing ARGS="--b4 ..."`): DEAD at every lead.** 500/300/200/100/50/0/−100 ms all wedge the
   VAD for the rest of the session. The update does take effect for the turn in flight (715 ms @500 ms lead), then
   no `speech_stopped` ever fires again. ★And the tier-2 control — re-arming **between** turns on an idle line —
   **also wedges**. So it is not "a value change inside the endpoint window" that poisons the session, as B3
@@ -107,7 +107,7 @@ conclusion drawn from it, so the three untested escapes were run:
 
 **Net: there is no adaptive turn-taking on Yandex by any mechanism we can reach — not the commit event, not the
 window (at any moment), and not the audio stream (it is wall-clock).** The static `CALL_VAD_SILENCE_MS` constant is
-the only knob that exists, and `make vad-sweep` is how to price it. This also means the 100% `think_pause` barge
+the only knob that exists, and `make manual M=probe_yandex_endpointing ARGS="--sweep ..."` is how to price it. This also means the 100% `think_pause` barge
 measured by the OpenAI caller harness cannot be fixed by endpointing at all — only by retuning that one constant,
 or downstream of the VAD.
 

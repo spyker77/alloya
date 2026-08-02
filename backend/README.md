@@ -24,6 +24,7 @@ make up              # Start all services
 make backend-test    # Run backend tests
 make backend-lint    # Lint backend (ruff format + ruff check)
 make backend-fix     # Auto-fix backend lint issues
+make e2e-telephony   # Full call e2e: real backend+dispatcher+LiveKit, fake Yandex (no PSTN)
 make migrate-run     # Apply migrations
 make migrate-gen desc="change"  # Generate migration
 make migrate-check   # Verify no pending migrations

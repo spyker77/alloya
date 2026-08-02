@@ -1,0 +1,198 @@
+import asyncio
+import logging
+
+import pytest
+from livekit import api
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from tests.e2e.seed import (
+    seed_inbound_assistant,
+    seed_inbound_team,
+    seed_recording_assistant,
+    seed_writing_assistant,
+)
+
+from src.enums.telephony import CallStatusEnum, SipTransportEnum, SpeakerEnum
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
+from src.infrastructure.db import engine
+from src.infrastructure.livekit import livekit_api
+from src.models.call import Call
+from src.models.message import Message
+
+logger = logging.getLogger(__name__)
+
+CALLED = "+70000000001"
+CALLER = "+70000000002"
+SIP_ADDRESS = "livekit-sip:5060"  # loopback trunk aims back at our own SIP edge → INVITE re-enters as inbound
+CALLER_ROOM_PREFIX = f"call_{CALLER}_"
+
+
+@pytest.fixture
+def called():
+    return CALLED
+
+
+@pytest.fixture(scope="session")
+async def seeded_workspace():
+    return await seed_inbound_assistant(CALLED)
+
+
+@pytest.fixture(scope="session")
+async def seeded_team():
+    return await seed_inbound_team(CALLED)
+
+
+@pytest.fixture(scope="session")
+async def seeded_recording_workspace():
+    return await seed_recording_assistant(CALLED)
+
+
+@pytest.fixture(scope="session")
+async def writing_workspace():
+    return await seed_writing_assistant(CALLED)
+
+
+@pytest.fixture
+def finalized_call():
+    async def _await_final(workspace_id, is_settled, timeout: float = 90.0) -> Call:
+        deadline = asyncio.get_running_loop().time() + timeout
+        seen: Call | None = None
+        while True:
+            async with AsyncSession(engine, expire_on_commit=False) as db:
+                rows = await db.execute(
+                    select(Call)
+                    .where(
+                        Call.workspace_id == workspace_id,
+                        Call.status == CallStatusEnum.COMPLETED,
+                        Call.call_sid.startswith(CALLER_ROOM_PREFIX, autoescape=True),
+                    )
+                    .order_by(Call.started_at.desc())
+                )
+                calls = list(rows.scalars().all())
+            # The predicate SELECTS the leg under test rather than merely gating "newest wins".
+            settled = next((call for call in calls if is_settled(call)), None)
+            if settled is not None:
+                return settled
+            seen = calls[0] if calls else seen
+            if asyncio.get_running_loop().time() > deadline:
+                if seen is not None:
+                    return seen  # hand back the real row so the test's own assertion states what was missing
+                raise AssertionError(f"no COMPLETED call for workspace {workspace_id} within {timeout}s")
+            await asyncio.sleep(1)
+
+    return _await_final
+
+
+@pytest.fixture
+def workspace_messages():
+    async def _fetch(workspace_id) -> list[str]:
+        # ALL messages (incl. the SYSTEM handoff line), read through the real engine.
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            rows = await db.execute(
+                select(Message.content).join(Call, Message.call_id == Call.id).where(Call.workspace_id == workspace_id)
+            )
+            return [c for (c,) in rows.all()]
+
+    return _fetch
+
+
+@pytest.fixture
+def assistant_transcripts():
+    async def _fetch(workspace_id) -> list[str]:
+        # Commits from the app process, so read through the real engine (not the rolled-back _override_db session).
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            rows = await db.execute(
+                select(Message.content)
+                .join(Call, Message.call_id == Call.id)
+                .where(Call.workspace_id == workspace_id, Message.speaker == SpeakerEnum.ASSISTANT)
+            )
+            return [c for (c,) in rows.all()]
+
+    return _fetch
+
+
+@pytest.fixture(scope="session")
+async def livekit_ready():
+    for _ in range(30):
+        lk = livekit_api()
+        try:
+            await lk.sip.list_sip_inbound_trunk(api.ListSIPInboundTrunkRequest())
+            return
+        except Exception:
+            await asyncio.sleep(2)
+        finally:
+            await lk.aclose()
+    raise RuntimeError("livekit SIP stack did not become ready")
+
+
+@pytest.fixture(scope="session")
+async def loopback_trunk(livekit_ready):
+    mgr = LiveKitSipTrunkManager()
+    inbound = await mgr.create_inbound_trunk("e2e-inbound", [CALLED], None, None)
+    await mgr.create_dispatch_rule("e2e-dispatch", inbound)
+    return await mgr.create_outbound_trunk("e2e-loopback", SIP_ADDRESS, SipTransportEnum.UDP, [CALLED], None, None)
+
+
+@pytest.fixture(scope="session")
+def dial_loopback(loopback_trunk):
+    async def _dial(room: str = "e2e-caller", to: str = CALLED) -> None:
+        lk = livekit_api()
+        req = api.CreateSIPParticipantRequest(
+            sip_trunk_id=loopback_trunk,
+            sip_call_to=to,
+            sip_number=CALLER,  # see CALLER: presenting CALLED here makes the app answer the rig's own dial
+            room_name=room,
+            participant_identity="caller",
+            participant_name="caller",
+        )
+        try:
+            # Returns on INVITE dispatch, not ringback; bound it so a hang can't wedge the test.
+            await asyncio.wait_for(lk.sip.create_sip_participant(req), timeout=12)
+        except Exception as exc:  # ringback timeout / non-200 is expected without an answerer — log, don't mask
+            logger.warning("loopback dial failed: %s", exc)
+        finally:
+            await lk.aclose()
+
+    return _dial
+
+
+@pytest.fixture
+def list_rooms():
+    async def _list() -> list[str]:
+        lk = livekit_api()
+        try:
+            resp = await lk.room.list_rooms(api.ListRoomsRequest())
+            return [r.name for r in resp.rooms]
+        finally:
+            await lk.aclose()
+
+    return _list
+
+
+async def room_names() -> list[str]:
+    lk = livekit_api()
+    try:
+        resp = await lk.room.list_rooms(api.ListRoomsRequest())
+        return [r.name for r in resp.rooms]
+    finally:
+        await lk.aclose()
+
+
+async def room_participants(room: str) -> list[str]:
+    lk = livekit_api()
+    try:
+        resp = await lk.room.list_participants(api.ListParticipantsRequest(room=room))
+        return sorted(p.identity for p in resp.participants)
+    except Exception:
+        return []  # a deleted room 404s — no participants by definition
+    finally:
+        await lk.aclose()
+
+
+async def await_participant(room: str, identity: str, timeout: float = 25.0) -> bool:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        if identity in await room_participants(room):
+            return True
+        await asyncio.sleep(0.5)
+    return False

@@ -98,13 +98,13 @@ SHUTDOWN = ShutdownConstants()
 
 
 # Yandex server_vad fires the moment trailing silence exceeds this, so it is a straight trade: felt latency on
-# EVERY turn against cutting off a caller who was only thinking. Measured 2026-07-17 on both axes (`make vad-sweep`
+# EVERY turn against cutting off a caller who was only thinking. Measured 2026-07-17 on both axes (`make manual M=probe_yandex_endpointing ARGS="--sweep ..."`
 # for latency, smart_turn/pause_histogram for the false-cutoff rate over 65 min of real human speech via a real 8k
 # path): 700→~800ms felt / 1.30 cutoffs per min of speech; 900→~931ms / 0.57; 1100→~1241ms / 0.21. 900 is the knee —
 # 700→900 buys an interruption back for 180ms, 900→1100 costs 861ms for the same because the pause distribution is
 # asymptotic past p99=630ms while latency keeps climbing. 931ms also stays under the 1s mark; 1100 does not.
-# There is NO adaptive alternative: any mid-call turn_detection update permanently wedges the session (`make vad-rearm`).
-# Re-priced 2026-07-28 (`make vad-sweep`, first-audio median): 900→1088ms, 1100→1282ms, 1400→1560ms. Tolerating a
+# There is NO adaptive alternative: any mid-call turn_detection update permanently wedges the session (`make manual M=probe_yandex_endpointing ARGS="--b4 ..."`).
+# Re-priced 2026-07-28 (`make manual M=probe_yandex_endpointing ARGS="--sweep ..."`, first-audio median): 900→1088ms, 1100→1282ms, 1400→1560ms. Tolerating a
 # 1.3s hesitation needs ~1400 and costs every caller ~470ms — see the think_pause_long tape.
 CALL_VAD_SILENCE_MS = 900
 

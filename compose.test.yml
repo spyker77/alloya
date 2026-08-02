@@ -1,11 +1,17 @@
 name: alloya-test
 
+x-backend: &backend
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+  image: alloya-test-backend
+  user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+  volumes:
+    - ./backend:/app
+
 services:
   backend-test:
-    container_name: backend-test
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    <<: *backend
     depends_on:
       db-test:
         condition: service_healthy
@@ -14,39 +20,204 @@ services:
       minio-test:
         condition: service_healthy
     env_file: .env.test
-    command: [ "./scripts/start_tests.sh" ]
-    user: "${UID:-1000}:${GID:-1000}"
-    volumes:
-      - ./backend:/app
+    command: ["./scripts/start_tests.sh"]
+    environment:
+      PYTEST_ARGS: "${PYTEST_ARGS:-}"
 
   db-test:
-    container_name: db-test
     image: postgres:18-alpine
     env_file: .env.test
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 3s
       retries: 5
 
   valkey-test:
-    container_name: valkey-test
     image: valkey/valkey:9.0-alpine
     healthcheck:
-      test: [ "CMD", "valkey-cli", "ping" ]
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 3
 
   minio-test:
-    container_name: minio-test
     image: minio/minio:latest
-    command: [ "server", "/data" ]
+    command: ["server", "/data"]
     env_file: .env.test
     healthcheck:
-      test: [ "CMD", "mc", "ready", "local" ]
+      test: ["CMD", "mc", "ready", "local"]
       interval: 5s
       timeout: 3s
       retries: 3
+
+  livekit-server:
+    profiles: ["e2e"]
+    image: livekit/livekit-server:v1.13.2
+    depends_on:
+      valkey-test:
+        condition: service_healthy
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - ./backend/tests/e2e/stack/livekit.e2e.yaml:/etc/livekit.yaml:ro
+
+  livekit-sip:
+    profiles: ["e2e"]
+    image: livekit/sip:v1.5.0
+    depends_on:
+      valkey-test:
+        condition: service_healthy
+      livekit-server:
+        condition: service_started
+    command: ["--config", "/etc/sip.yaml"]
+    environment:
+      LIVEKIT_WS_URL: ws://livekit-server:7880
+      LIVEKIT_API_KEY: devkey
+      LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0
+    volumes:
+      - ./backend/tests/e2e/stack/sip.e2e.yaml:/etc/sip.yaml:ro
+
+  fake-yandex:
+    <<: *backend
+    profiles: ["e2e"]
+    environment:
+      FAKE_YANDEX_SCRIPT: ${FAKE_YANDEX_SCRIPT:-} # "1" (set by `make e2e-handoff`) voices a caller routing intent
+      FAKE_YANDEX_TOOL_CALLS: ${FAKE_YANDEX_TOOL_CALLS:-}
+    command: ["python", "-m", "tests.e2e.fake_yandex", "9101", "0.0.0.0"]
+
+  fake-classifier:
+    <<: *backend
+    profiles: ["e2e"]
+    environment:
+      FAKE_CLASSIFIER_ACTION: ${FAKE_CLASSIFIER_ACTION:-route} # make e2e-escalate overrides this to escalate
+      FAKE_CLASSIFIER_TARGET_INDEX: "1" # the seeded team has one specialist → #1 in the roster
+      FAKE_CLASSIFIER_TARGET_SEQUENCE: ${FAKE_CLASSIFIER_TARGET_SEQUENCE:-}
+      FAKE_CLASSIFIER_CONFIDENCE: "0.95"
+    command: ["python", "-m", "tests.e2e.fake_classifier", "9102", "0.0.0.0"]
+
+  fake-speechkit:
+    <<: *backend
+    profiles: ["e2e"]
+    command: ["python", "-m", "tests.e2e.fake_speechkit", "9103", "0.0.0.0"]
+
+  fake-vendor:
+    <<: *backend
+    profiles: ["e2e"]
+    networks:
+      default:
+        aliases:
+          - e2e.retailcrm.ru
+    command:
+      [
+        "python",
+        "-m",
+        "tests.e2e.fake_vendor",
+        "443",
+        "9104",
+        "/app/tests/e2e/stack/tls",
+        "0.0.0.0",
+      ]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9104/e2e/received"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  e2e-migrate:
+    <<: *backend
+    profiles: ["e2e"]
+    depends_on:
+      db-test:
+        condition: service_healthy
+    env_file: .env.test
+    command:
+      [
+        "bash",
+        "-c",
+        "./scripts/wait-for-it.sh db-test:5432 -s -t 60 --strict -- alembic upgrade head",
+      ]
+
+  app:
+    <<: *backend
+    profiles: ["e2e"]
+    depends_on:
+      e2e-migrate:
+        condition: service_completed_successfully
+      valkey-test:
+        condition: service_healthy
+      minio-test:
+        condition: service_healthy
+      fake-yandex:
+        condition: service_started
+      fake-classifier:
+        condition: service_started
+      fake-speechkit:
+        condition: service_started
+      fake-vendor:
+        condition: service_healthy
+    env_file: .env.test
+    environment:
+      DOMAIN: app:8000
+      SSL_CERT_FILE: /app/tests/e2e/stack/tls/trust.pem
+      MEDIA_STREAM_SCHEME: ws
+      YANDEX_REALTIME_BASE_URL: ws://fake-yandex:9101
+      YANDEX_BASE_URL: http://fake-classifier:9102/v1 # control-plane classifier → deterministic fake
+      SPEECHKIT_TTS_URL: http://fake-speechkit:9103/tts/v3/utteranceSynthesis # injected-audio synth → fake
+      LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: e2e-loopback
+      LIVEKIT_API_URL: http://livekit-server:7880
+      LIVEKIT_API_KEY: devkey
+      LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0
+      LIVEKIT_WEBHOOK_SECRET: e2e_webhook_secret_e2e_webhook_secret
+    command: ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  dispatcher:
+    <<: *backend
+    profiles: ["e2e"]
+    depends_on:
+      livekit-server:
+        condition: service_started
+      app:
+        condition: service_healthy
+    env_file: .env.test
+    environment:
+      LIVEKIT_API_URL: http://livekit-server:7880
+      LIVEKIT_API_KEY: devkey
+      LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0
+      LIVEKIT_WEBHOOK_SECRET: e2e_webhook_secret_e2e_webhook_secret
+      PUBLIC_BASE_URL: http://app:8000
+    command:
+      [
+        "uvicorn",
+        "src.handlers.call_helpers.telephony.livekit_dispatcher:create_app",
+        "--factory",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "9000",
+      ]
+
+  e2e-runner:
+    <<: *backend
+    profiles: ["e2e"]
+    depends_on:
+      app:
+        condition: service_healthy
+      dispatcher:
+        condition: service_started
+      livekit-sip:
+        condition: service_started
+    env_file: .env.test
+    environment:
+      LIVEKIT_API_URL: http://livekit-server:7880
+      LIVEKIT_API_KEY: devkey
+      LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0
+      LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: e2e-loopback
+      E2E_SELECT: ${E2E_SELECT:-e2e and telephony}
+    command: ["./scripts/start_e2e_tests.sh"]

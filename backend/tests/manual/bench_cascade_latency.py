@@ -14,7 +14,9 @@ from src.infrastructure.yandex import get_yandex_vector_store_client
 
 from ._conversation_spec import _salon_config
 
-REALTIME_FIRST_AUDIO_MS = 1088  # `make vad-sweep` median at silence_duration_ms=900
+REALTIME_FIRST_AUDIO_MS = (
+    1088  # `make manual M=probe_yandex_endpointing ARGS="--sweep ..."` median at silence_duration_ms=900
+)
 VAD_WINDOW_MS = 900
 
 TURNS = [
@@ -106,7 +108,9 @@ async def main_async(repeats: int) -> int:
     summarize("TTS whole-utterance", tts_full)
     summarize("cascade after endpointing", totals)
     print()
-    print(f"  realtime, same anchor      median {REALTIME_FIRST_AUDIO_MS:7.0f} ms   (make vad-sweep, 900ms window)")
+    print(
+        f"  realtime, same anchor      median {REALTIME_FIRST_AUDIO_MS:7.0f} ms   (make manual M=probe_yandex_endpointing --sweep, 900ms window)"
+    )
     if totals:
         delta = statistics.median(totals) - REALTIME_FIRST_AUDIO_MS
         verdict = "CASCADE SLOWER" if delta > 0 else "CASCADE FASTER"

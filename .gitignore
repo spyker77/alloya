@@ -51,6 +51,9 @@ compose.observability.yml
 # Backend output
 backend/output/
 
+# Certificate the e2e fake vendor mints for itself at container start
+backend/tests/e2e/stack/tls/
+
 # Node / SvelteKit / Vite / openapi-ts generated SDK
 frontend/node_modules/
 frontend/.svelte-kit/

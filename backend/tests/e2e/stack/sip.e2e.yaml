@@ -1,0 +1,7 @@
+sip_port: 5060
+rtp_port: "20000-20050"
+use_external_ip: false
+redis:
+  address: valkey-test:6379
+logging:
+  level: warn

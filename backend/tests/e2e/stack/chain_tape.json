@@ -1,0 +1,4 @@
+[
+  {"name": "retailcrm_find_customer", "arguments": {}, "chain": true},
+  {"name": "retailcrm_create_order", "arguments": {"first_name": "Иван", "customer_id": 5150}}
+]

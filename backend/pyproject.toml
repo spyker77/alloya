@@ -77,8 +77,20 @@ known-first-party = ["src", "alembic"]
 [tool.pytest.ini_options]
 pythonpath = "."
 testpaths = ["tests"]
+markers = [
+    "e2e: full-stack telephony e2e needing Docker (livekit-server+sip); excluded by default, run via `make e2e-*`",
+    "telephony: the baseline e2e subset (no special fakes/env); run via `make e2e-telephony`",
+    "handoff: e2e subset that also needs the scripted caller + fake classifier; run via `make e2e-handoff`",
+    "recording: e2e subset that makes a full ~31s recording call; runs on its OWN stack via `make e2e-recording` so it never contends with the trunk canary",
+    "transfer: e2e subset probing LiveKit teardown semantics on a transferred SIP leg; run via `make e2e-transfer`",
+    "escalate: e2e subset driving a REAL inbound call through an escalate to a human; run via `make e2e-escalate`",
+    "reroute: e2e subset driving a TWO-turn caller tape to prove a waiting caller is not routed twice; run via `make e2e-reroute`",
+    "write: e2e subset driving scripted write tool calls into a fake vendor over real TLS, to prove the ledger/cap/read-back guards; run via `make e2e-write`",
+    "chain: e2e subset driving a lookup->write tool CHAIN inside one caller turn, to prove the handler drives the follow-up turn; run via `make e2e-chain`",
+]
 addopts = [
     "-n=auto",
+    "-m=not e2e",
     "--cov=src",
     "--cov-branch",
     "--cov-fail-under=80",

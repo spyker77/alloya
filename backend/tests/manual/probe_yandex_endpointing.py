@@ -17,9 +17,9 @@
 #      B4 measures whether that is safe and HOW LATE it can be — and since Smart Turn only sees the trailing-off
 #      prosody at a small lead, the minimum safe lead IS the ceiling on tier-3 semantic VAD.
 #
-# Run: `make yandex-endpointing`  → the A/B1/B2/B3 verdicts (re-tests the bet Smart Turn is parked on)
-#      `make vad-sweep`          → prices the VAD window; how to retune CALL_VAD_SILENCE_MS
-#      `make vad-rearm`          → B4: the minimum safe re-arm lead (decides tier-2 vs tier-3)
+# Run: `make manual M=probe_yandex_endpointing`  → the A/B1/B2/B3 verdicts (re-tests the bet Smart Turn is parked on)
+#      `make manual M=probe_yandex_endpointing ARGS="--sweep ..."`          → prices the VAD window; how to retune CALL_VAD_SILENCE_MS
+#      `make manual M=probe_yandex_endpointing ARGS="--b4 ..."`          → B4: the minimum safe re-arm lead (decides tier-2 vs tier-3)
 #
 # Re-run BOTH after any Yandex realtime model roll: this file's findings are claims about a THIRD PARTY, and unlike
 # our-code findings they expire silently. It targets DEFAULT_REALTIME_MODEL on purpose — a pinned literal would
