@@ -23,7 +23,7 @@ export default defineConfig({
 		// Interceptors (auth refresh, Pydantic 422 parsing) are attached
 		// to the generated ``client`` imperatively from ``$lib/api/client.ts``.
 		'@hey-api/client-fetch',
-		'@hey-api/typescript',
+		{ name: '@hey-api/typescript', enums: 'javascript' },
 		{
 			name: '@hey-api/sdk',
 			// Return payload directly — the client throws on non-2xx (see

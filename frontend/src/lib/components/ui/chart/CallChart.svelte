@@ -50,6 +50,7 @@
 	});
 	const maxCount = $derived(Math.max(...chartData.map((d) => d.calls), 1));
 	const totalCalls = $derived(chartData.reduce((acc, d) => acc + d.calls, 0));
+	const otherTotal = $derived(chartData.reduce((acc, d) => acc + Math.max(d.calls - d.completed - d.errors, 0), 0));
 
 	const chartHeight = 140;
 </script>
@@ -71,13 +72,19 @@
 			</span>
 			<div class="flex items-center gap-4">
 				<div class="flex items-center gap-2">
-					<div class="bg-primary h-2 w-2 rounded-full"></div>
+					<div class="bg-chart-2 h-2 w-2 rounded-full"></div>
 					<span class="text-muted-foreground text-xs">{m.dashboard_completed()}</span>
 				</div>
 				<div class="flex items-center gap-2">
 					<div class="bg-destructive h-2 w-2 rounded-full"></div>
 					<span class="text-muted-foreground text-xs">{m.dashboard_error()}</span>
 				</div>
+				{#if otherTotal > 0}
+					<div class="flex items-center gap-2">
+						<div class="bg-muted-foreground/50 h-2 w-2 rounded-full"></div>
+						<span class="text-muted-foreground text-xs">{m.dashboard_chart_other()}</span>
+					</div>
+				{/if}
 			</div>
 		</div>
 
@@ -97,13 +104,15 @@
 					{@const barHeightPx = day.calls > 0 ? Math.max((day.calls / maxCount) * chartHeight, 16) : 0}
 					{@const completedPx = day.calls > 0 ? (day.completed / day.calls) * barHeightPx : 0}
 					{@const errorPx = day.calls > 0 ? (day.errors / day.calls) * barHeightPx : 0}
+					{@const otherCount = Math.max(day.calls - day.completed - day.errors, 0)}
+					{@const otherPx = Math.max(barHeightPx - completedPx - errorPx, 0)}
 					{@const isActive = activeTooltip === day.date}
 
 					<div class="group relative flex min-w-0 flex-1 flex-col items-center justify-end">
 						{#if day.calls > 0}
 							<button
 								type="button"
-								class="focus-visible:ring-ring relative flex w-full origin-bottom cursor-pointer touch-manipulation flex-col items-center justify-end gap-1 rounded-sm transition-transform duration-200 ease-out hover:scale-110 focus-visible:ring-2 focus-visible:outline-none"
+								class="focus-visible:ring-ring relative flex w-full origin-bottom cursor-pointer touch-manipulation flex-col items-center justify-end gap-0.5 rounded-sm transition-transform duration-200 ease-out hover:scale-110 focus-visible:ring-2 focus-visible:outline-none"
 								onclick={(e) => {
 									e.stopPropagation();
 									toggleTooltip(day.date);
@@ -119,7 +128,7 @@
 								<!-- Completed segment - pill shape -->
 								{#if day.completed > 0}
 									<div
-										class="bg-primary shadow-primary/30 w-2.5 origin-bottom sm:w-4 lg:w-5 [animation:var(--animate-grow-up)] rounded-full shadow-lg [animation-delay:var(--delay,0ms)]"
+										class="bg-chart-2 w-1.5 origin-bottom [animation:var(--animate-grow-up)] rounded-full [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
 										style:height="{completedPx}px"
 									></div>
 								{/if}
@@ -127,8 +136,16 @@
 								<!-- Error segment - pill shape -->
 								{#if day.errors > 0}
 									<div
-										class="bg-destructive shadow-destructive/30 w-2.5 origin-bottom sm:w-4 lg:w-5 [animation:var(--animate-grow-up)] rounded-full shadow-lg [animation-delay:var(--delay,0ms)]"
+										class="bg-destructive w-1.5 origin-bottom [animation:var(--animate-grow-up)] rounded-full [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
 										style:height="{errorPx}px"
+									></div>
+								{/if}
+
+								<!-- Everything not completed and not failed: queued, scheduled, cancelled, rejected -->
+								{#if otherCount > 0}
+									<div
+										class="bg-muted-foreground/50 w-1.5 origin-bottom [animation:var(--animate-grow-up)] rounded-full [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
+										style:height="{otherPx}px"
 									></div>
 								{/if}
 							</button>
@@ -160,6 +177,12 @@
 							{/if}
 							{#if day.errors > 0}
 								<div class="text-error-700 mt-0.5">{day.errors} {m.dashboard_error().toLowerCase()}</div>
+							{/if}
+							{#if otherCount > 0}
+								<div class="text-muted-foreground mt-0.5">
+									{otherCount}
+									{m.dashboard_chart_other().toLowerCase()}
+								</div>
 							{/if}
 						</div>
 					</div>

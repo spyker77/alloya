@@ -21,7 +21,7 @@
 		<Icon class="text-muted-foreground h-4 w-4" />
 	</CardHeader>
 	<CardContent>
-		<div class="text-2xl font-bold">{@render value()}</div>
+		<div class="text-2xl font-bold tabular-nums">{@render value()}</div>
 		{#if subtitle}
 			{@render subtitle()}
 		{/if}

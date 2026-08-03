@@ -212,7 +212,7 @@
 		>
 			<Dialog.Title class="sr-only">{m.commandpalette_title()}</Dialog.Title>
 			<Command.Root
-				class="glass border-border flex h-full w-full flex-col overflow-hidden sm:h-auto sm:rounded-xl sm:border sm:shadow-soft-lg"
+				class="glass border-border sm:shadow-soft-lg flex h-full w-full flex-col overflow-hidden sm:h-auto sm:rounded-xl sm:border"
 				shouldFilter={true}
 				loop={true}
 			>

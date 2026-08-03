@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-import httpx
+import httpx2
 import orjson
 import pytest
 
@@ -27,19 +27,19 @@ def _make_context(config: dict | None = None) -> IntegrationContext:
     )
 
 
-def _token_response() -> httpx.Response:
-    return httpx.Response(200, json={"correlationId": "x", "token": "test-token"})
+def _token_response() -> httpx2.Response:
+    return httpx2.Response(200, json={"correlationId": "x", "token": "test-token"})
 
 
-def _error_response(status: int) -> httpx.Response:
-    return httpx.Response(
+def _error_response(status: int) -> httpx2.Response:
+    return httpx2.Response(
         status,
         json={"correlationId": "3fa85f64-5717-4562-b3fc-2c963f66afa6", "errorDescription": "rejected", "error": None},
     )
 
 
-def _organizations_response() -> httpx.Response:
-    return httpx.Response(200, json={"organizations": [{"id": "org-1", "name": "Cafe Pushkin"}]})
+def _organizations_response() -> httpx2.Response:
+    return httpx2.Response(200, json={"organizations": [{"id": "org-1", "name": "Cafe Pushkin"}]})
 
 
 def _phones_sent(bodies: list[dict]) -> list[str]:
@@ -49,14 +49,14 @@ def _phones_sent(bodies: list[dict]) -> list[str]:
 async def test_validator_returns_connect_result(patch_integration_client):
     probes: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith("/organizations"):
             return _organizations_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             probes.append(orjson.loads(request.read()))
-            return httpx.Response(200, json={})
+            return httpx2.Response(200, json={})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -70,14 +70,14 @@ async def test_validator_returns_connect_result(patch_integration_client):
 async def test_validator_probes_the_guests_info_group(patch_integration_client):
     probes: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith("/organizations"):
             return _organizations_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             probes.append(orjson.loads(request.read()))
-            return httpx.Response(200, json={})
+            return httpx2.Response(200, json={})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -91,7 +91,7 @@ async def test_validator_probes_the_guests_info_group(patch_integration_client):
 async def test_validator_treats_a_rejected_probe_as_group_present(patch_integration_client):
     probes: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith("/organizations"):
@@ -108,7 +108,7 @@ async def test_validator_treats_a_rejected_probe_as_group_present(patch_integrat
 
 
 async def test_validator_fails_when_the_guests_info_group_is_missing(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith("/organizations"):
@@ -124,11 +124,11 @@ async def test_validator_fails_when_the_guests_info_group_is_missing(patch_integ
 
 
 async def test_validator_raises_when_no_organizations(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith("/organizations"):
-            return httpx.Response(200, json={"organizations": []})
+            return httpx2.Response(200, json={"organizations": []})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -143,11 +143,11 @@ async def test_validator_rejects_blank_login(patch_integration_client):
 
 
 async def test_executor_find_customer_returns_full_name(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
-            return httpx.Response(200, json={"id": "c-42", "name": "Анна", "surname": "Karenina"})
+            return httpx2.Response(200, json={"id": "c-42", "name": "Анна", "surname": "Karenina"})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -158,10 +158,10 @@ async def test_executor_find_customer_returns_full_name(patch_integration_client
 
 
 async def test_executor_find_customer_handles_no_match(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
-        return httpx.Response(200, json={})
+        return httpx2.Response(200, json={})
 
     patch_integration_client(IikoCloudClient, handler)
     output = await iiko_provider.execute_tool(_make_context(), "iiko_find_customer", {"phone": "+79991234567"})
@@ -177,12 +177,12 @@ async def test_executor_find_customer_requires_phone(patch_integration_client):
 async def test_executor_find_customer_normalises_phone(patch_integration_client):
     bodies: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             bodies.append(orjson.loads(request.read()))
-            return httpx.Response(200, json={"id": "c-1", "name": "Анна"})
+            return httpx2.Response(200, json={"id": "c-1", "name": "Анна"})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -193,12 +193,12 @@ async def test_executor_find_customer_normalises_phone(patch_integration_client)
 async def test_executor_find_customer_canonicalises_russian_leading_8(patch_integration_client):
     bodies: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             bodies.append(orjson.loads(request.read()))
-            return httpx.Response(200, json={"id": "c-1", "name": "Анна"})
+            return httpx2.Response(200, json={"id": "c-1", "name": "Анна"})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -210,15 +210,15 @@ async def test_executor_find_customer_canonicalises_russian_leading_8(patch_inte
 async def test_executor_find_customer_falls_back_through_variants(patch_integration_client):
     bodies: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             body = orjson.loads(request.read())
             bodies.append(body)
             if body.get("phone") == "79991234567":
-                return httpx.Response(200, json={"id": "c-1", "name": "Анна"})
-            return httpx.Response(200, json={})
+                return httpx2.Response(200, json={"id": "c-1", "name": "Анна"})
+            return httpx2.Response(200, json={})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -230,14 +230,14 @@ async def test_executor_find_customer_falls_back_through_variants(patch_integrat
 async def test_executor_find_customer_survives_a_rejected_variant(patch_integration_client):
     bodies: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             body = orjson.loads(request.read())
             bodies.append(body)
             if body.get("phone") == "79991234567":
-                return httpx.Response(200, json={"id": "c-1", "name": "Анна"})
+                return httpx2.Response(200, json={"id": "c-1", "name": "Анна"})
             return _error_response(400)
         return _error_response(400)
 
@@ -250,7 +250,7 @@ async def test_executor_find_customer_survives_a_rejected_variant(patch_integrat
 async def test_executor_find_customer_reraises_when_every_variant_is_rejected(patch_integration_client):
     bodies: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
@@ -267,14 +267,14 @@ async def test_executor_find_customer_reraises_when_every_variant_is_rejected(pa
 async def test_executor_create_guest_returns_id(patch_integration_client):
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
-            return httpx.Response(200, json={})
+            return httpx2.Response(200, json={})
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             captured["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"id": "guest-7"})
+            return httpx2.Response(200, json={"id": "guest-7"})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -292,14 +292,14 @@ async def test_executor_create_guest_returns_id(patch_integration_client):
 async def test_executor_create_guest_opts_a_new_guest_out_of_marketing(patch_integration_client):
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
-            return httpx.Response(200, json={})
+            return httpx2.Response(200, json={})
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             captured["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"id": "guest-7"})
+            return httpx2.Response(200, json={"id": "guest-7"})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -321,14 +321,14 @@ async def test_executor_create_guest_opts_a_new_guest_out_of_marketing(patch_int
 async def test_executor_create_guest_skips_the_write_when_there_is_nothing_to_change(patch_integration_client):
     writes: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
-            return httpx.Response(200, json={"id": "c-1", "name": "Анна", "surname": "Каренина"})
+            return httpx2.Response(200, json={"id": "c-1", "name": "Анна", "surname": "Каренина"})
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             writes.append(request.url.path)
-            return httpx.Response(200, json={"id": "c-1"})
+            return httpx2.Response(200, json={"id": "c-1"})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -346,14 +346,14 @@ async def test_executor_create_guest_skips_the_write_when_there_is_nothing_to_ch
 async def test_executor_create_guest_fills_only_the_missing_field(patch_integration_client):
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
-            return httpx.Response(200, json={"id": "c-1", "name": "Анна"})
+            return httpx2.Response(200, json={"id": "c-1", "name": "Анна"})
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             captured["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"id": "c-1"})
+            return httpx2.Response(200, json={"id": "c-1"})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -378,15 +378,15 @@ async def test_executor_create_guest_fills_in_a_missing_name(patch_integration_c
     lookups: list[dict] = []
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             lookups.append(orjson.loads(request.read()))
-            return httpx.Response(200, json={"id": "c-1"})
+            return httpx2.Response(200, json={"id": "c-1"})
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             captured["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"id": "c-1"})
+            return httpx2.Response(200, json={"id": "c-1"})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -405,7 +405,7 @@ async def test_executor_create_guest_survives_a_rejected_lookup(patch_integratio
     lookups: list[dict] = []
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
@@ -413,7 +413,7 @@ async def test_executor_create_guest_survives_a_rejected_lookup(patch_integratio
             return _error_response(400)
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             captured["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"id": "guest-9"})
+            return httpx2.Response(200, json={"id": "guest-9"})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -488,12 +488,12 @@ RESERVE_CONTEXT = {
 async def test_find_free_tables_subtracts_existing_reserves(patch_integration_client):
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith("/reserve/restaurant_sections_workload"):
             seen["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"reserves": [{"id": "r1", "tableIds": ["t-4"]}]})
+            return httpx2.Response(200, json={"reserves": [{"id": "r1", "tableIds": ["t-4"]}]})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -514,12 +514,12 @@ async def test_find_free_tables_subtracts_existing_reserves(patch_integration_cl
 async def test_booking_sends_the_documented_required_set(patch_integration_client):
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith("/reserve/create"):
             seen["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"reserveInfo": {"id": "res-9", "creationStatus": "Success"}})
+            return httpx2.Response(200, json={"reserveInfo": {"id": "res-9", "creationStatus": "Success"}})
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -548,11 +548,11 @@ async def test_booking_sends_the_documented_required_set(patch_integration_clien
 
 
 async def test_a_rejected_booking_is_not_reported_as_confirmed(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith("/reserve/create"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "reserveInfo": {

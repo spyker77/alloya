@@ -1,17 +1,38 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createFilteredList } from '$lib/utils/filtered-list.svelte';
+import { flushSync } from 'svelte';
+import { mountFilteredList, type FilteredListHarness } from './filtered-list-harness.svelte';
 import { SEARCH_DEBOUNCE_MS } from '$lib/constants';
+
+const settle = async () => {
+	flushSync();
+	await vi.advanceTimersByTimeAsync(0);
+};
+
+let mounted: FilteredListHarness[] = [];
+
+function harness(
+	load: (page: number, signal: AbortSignal) => Promise<{ total: number; page: number } | undefined>,
+	seed: { initialTotal: number; initialPage: number } = { initialTotal: 0, initialPage: 1 }
+) {
+	const h = mountFilteredList(load, seed.initialTotal, seed.initialPage);
+	mounted.push(h);
+	return h;
+}
 
 function makeList(
 	load: (page: number, signal: AbortSignal) => Promise<{ total: number; page: number } | undefined>,
 	seed: { initialTotal: number; initialPage: number } = { initialTotal: 0, initialPage: 1 }
 ) {
-	return createFilteredList({ pageSize: 20, load, onError: () => 'boom', ...seed });
+	return harness(load, seed).list;
 }
 
 describe('createFilteredList', () => {
 	beforeEach(() => vi.useFakeTimers());
-	afterEach(() => vi.useRealTimers());
+	afterEach(() => {
+		for (const h of mounted) h.destroy();
+		mounted = [];
+		vi.useRealTimers();
+	});
 
 	it('adopts the server-rendered total before any client load', () => {
 		const load = vi.fn(async (page: number) => ({ total: 40, page }));
@@ -145,6 +166,21 @@ describe('createFilteredList', () => {
 
 		await list.reload();
 		expect(list.error).toBe('');
+	});
+
+	it('re-seeds when the server re-runs load, instead of pinning the first snapshot', async () => {
+		const load = vi.fn(async (page: number) => ({ total: 91, page }));
+		const h = harness(load, { initialTotal: 91, initialPage: 3 });
+
+		expect(h.list.total).toBe(91);
+		expect(h.list.totalPages).toBe(5);
+
+		h.reseed(120, 3);
+		await settle();
+
+		expect(h.list.total).toBe(120);
+		expect(h.list.totalPages).toBe(6);
+		expect(load).not.toHaveBeenCalled();
 	});
 
 	it('surfaces a real failure', async () => {

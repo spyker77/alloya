@@ -102,6 +102,17 @@ describe('parseContactsCsv', () => {
 		expect(ok('﻿+79991234567,Иван')).toEqual([{ phone: '+79991234567', name: 'Иван' }]);
 	});
 
+	it('trims a non-breaking space in front of a phone number', () => {
+		expect(ok('\u00A0+79991234567,Иван')).toEqual([{ phone: '+79991234567', name: 'Иван' }]);
+	});
+
+	it('skips a line containing only non-breaking space instead of rejecting the file', () => {
+		expect(ok('+79991234567,Иван\n\u00A0\n+79991234568,Анна')).toEqual([
+			{ phone: '+79991234567', name: 'Иван' },
+			{ phone: '+79991234568', name: 'Анна' }
+		]);
+	});
+
 	it('surfaces a malformed CSV (unclosed quote) as a clear error, not a mis-parse', () => {
 		const result = parseContactsCsv('+79991234567,"unclosed');
 		expect(result).toEqual({ valid: false, error: m.campaigns_form_csvmalformed() });

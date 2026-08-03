@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_random_exponential
 
 from src.config import CONFIG
@@ -18,10 +18,10 @@ EMAIL_MAX_WAIT = 10  # seconds
 
 def _is_retryable(exc: BaseException) -> bool:
     # 429/5xx are transient; other 4xx are deterministic (bad key, bad payload) — retrying burns time.
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, httpx2.HTTPStatusError):
         code = exc.response.status_code
         return code == 429 or code >= 500
-    return isinstance(exc, httpx.TransportError | OSError)
+    return isinstance(exc, httpx2.TransportError | OSError)
 
 
 async def send_email(to: str | list[str], subject: str, html: str, reply_to: str | None = None) -> bool:
@@ -58,7 +58,7 @@ async def send_email(to: str | list[str], subject: str, html: str, reply_to: str
             reraise=True,
         )
         async def _send_with_retry() -> dict:
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 response = await client.post(
                     UNIONE_API_URL,
                     headers={"Content-Type": "application/json", "X-API-KEY": CONFIG.UNIONE_API_KEY},
@@ -73,7 +73,7 @@ async def send_email(to: str | list[str], subject: str, html: str, reply_to: str
         logger.info(f"Email sent: {subject} (job_id: {job_id}, recipients: {len(recipients)})")
         return True
 
-    except httpx.HTTPStatusError, httpx.TransportError, OSError:
+    except httpx2.HTTPStatusError, httpx2.TransportError, OSError:
         logger.exception(f"Failed to send email after {EMAIL_MAX_RETRIES} attempts ({subject})")
         return False
     except Exception:

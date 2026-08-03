@@ -5,7 +5,7 @@ from datetime import timedelta
 from enum import StrEnum
 from typing import Any
 
-import httpx
+import httpx2
 import orjson
 
 from src.config import CONFIG
@@ -42,7 +42,7 @@ class _SbpQrStatus(StrEnum):
 
 
 class TBankBusinessProvider:
-    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, transport: httpx2.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
 
     def _auth_headers(self) -> dict[str, str]:
@@ -57,14 +57,14 @@ class TBankBusinessProvider:
 
     @retry_transient
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.post(f"{self._base_url()}{path}", json=payload, headers=self._auth_headers())
             resp.raise_for_status()
             return resp.json()
 
     @retry_transient
     async def _get(self, path: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.get(f"{self._base_url()}{path}", headers=self._auth_headers())
             resp.raise_for_status()
             return resp.json()
@@ -132,11 +132,11 @@ class TBankBusinessProvider:
 
         try:
             result = await self._post(INVOICE_SEND_PATH, payload)
-        except httpx.HTTPStatusError as e:
+        except httpx2.HTTPStatusError as e:
             err_body = e.response.text[:500] if e.response is not None else ""
             logger.warning(f"T-API create_invoice HTTP error: status={e.response.status_code} body={err_body!r}")
             return InvoiceResult(success=False, error=f"T-API HTTP {e.response.status_code}: {err_body[:200]}")
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.exception("T-API create_invoice transport error")
             return InvoiceResult(success=False, error=str(e))
 
@@ -177,11 +177,11 @@ class TBankBusinessProvider:
 
         try:
             result = await self._post(SBP_QR_ONETIME_PATH, payload)
-        except httpx.HTTPStatusError as e:
+        except httpx2.HTTPStatusError as e:
             err_body = e.response.text[:500] if e.response is not None else ""
             logger.warning(f"T-API SBP QR HTTP error: status={e.response.status_code} body={err_body!r}")
             return SbpQrResult(success=False, error=f"T-API HTTP {e.response.status_code}: {err_body[:200]}")
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.exception("T-API SBP QR transport error")
             return SbpQrResult(success=False, error=str(e))
 
@@ -197,7 +197,7 @@ class TBankBusinessProvider:
     async def get_status(self, transaction_id: str) -> WebhookEvent | None:
         try:
             result = await self._get(INVOICE_INFO_PATH_TEMPLATE.format(invoice_id=transaction_id))
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.warning(f"T-API get_status failed for transaction_id={transaction_id}: {e}")
             return None
 

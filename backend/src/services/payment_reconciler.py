@@ -117,12 +117,12 @@ class PaymentReconciler:
                     Call.status == CallStatusEnum.COMPLETED,
                     Call.billed_cost > 0,
                     Call.ended_at >= cutoff,
-                    Call.id.not_in(
-                        select(CostEvent.call_id).where(
-                            CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
-                            CostEvent.call_id.is_not(None),
-                        )
-                    ),
+                    ~select(CostEvent.id)
+                    .where(
+                        CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
+                        CostEvent.call_id == Call.id,
+                    )
+                    .exists(),
                 )
                 .limit(BATCH_SIZE)
             )

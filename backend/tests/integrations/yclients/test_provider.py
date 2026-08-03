@@ -3,7 +3,7 @@ import hashlib
 import hmac
 from uuid import uuid4
 
-import httpx
+import httpx2
 import orjson
 import pytest
 
@@ -23,8 +23,8 @@ PARTNER_TOKEN = "partner-tkn"
 USER_TOKEN = "system-user-tkn"
 
 
-def _ok(payload: dict | list) -> httpx.Response:
-    return httpx.Response(200, json={"success": True, "data": payload, "meta": {}})
+def _ok(payload: dict | list) -> httpx2.Response:
+    return httpx2.Response(200, json={"success": True, "data": payload, "meta": {}})
 
 
 def _signed_install_query(
@@ -69,7 +69,7 @@ async def test_marketplace_installer_completes(monkeypatch, patch_integration_cl
     _set_yclients_env(monkeypatch)
     seen: list[tuple[str, str]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append((request.method, request.url.path))
         if request.url.path == "/marketplace/partner/callback":
             return _ok({"installed": True})
@@ -155,8 +155,8 @@ async def test_marketplace_installer_rejects_non_numeric_salon_id(monkeypatch, p
 async def test_marketplace_installer_propagates_auth_error(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(401, json={"meta": {"message": "bad partner token"}})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(401, json={"meta": {"message": "bad partner token"}})
 
     patch_integration_client(YclientsClient, handler)
     with pytest.raises(IntegrationAuthError):
@@ -167,10 +167,10 @@ async def test_marketplace_installer_falls_back_when_company_lookup_fails(monkey
     _set_yclients_env(monkeypatch)
 
     # Timezone lookup is best-effort; install should still succeed if get_company errors out.
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/marketplace/partner/callback":
             return _ok({"installed": True})
-        return httpx.Response(500, json={"meta": {"message": "boom"}})
+        return httpx2.Response(500, json={"meta": {"message": "boom"}})
 
     patch_integration_client(YclientsClient, handler)
     install = await yclients_provider.install_from_marketplace(_signed_install_query())
@@ -181,7 +181,7 @@ async def test_marketplace_installer_falls_back_when_company_lookup_fails(monkey
 async def test_executor_search_services_returns_lines(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.url.path == "/api/v1/book_services/42"
         return _ok(
             {
@@ -204,7 +204,7 @@ async def test_executor_search_services_returns_lines(monkeypatch, patch_integra
 async def test_executor_search_services_filters_by_query(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         return _ok({"services": [{"id": 1, "title": "Маникюр"}, {"id": 2, "title": "Стрижка"}]})
 
     patch_integration_client(YclientsClient, handler)
@@ -229,7 +229,7 @@ async def test_executor_search_services_requires_user_token(monkeypatch, patch_i
 async def test_executor_find_slots_returns_times(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.url.path.startswith("/api/v1/book_times/")
         return _ok([{"time": "11:00"}, {"time": "12:30"}, {"time": "15:00"}])
 
@@ -262,7 +262,7 @@ async def test_executor_book_appointment_returns_record_id(monkeypatch, patch_in
     _set_yclients_env(monkeypatch)
     seen_body: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.method == "POST"
         assert request.url.path == "/api/v1/book_record/42"
         seen_body.update(orjson.loads(request.content))
@@ -303,7 +303,7 @@ async def test_executor_book_appointment_validates_required_fields(monkeypatch, 
 
 async def test_executor_book_appointment_propagates_not_found(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    patch_integration_client(YclientsClient, lambda r: httpx.Response(404, json={}))
+    patch_integration_client(YclientsClient, lambda r: httpx2.Response(404, json={}))
     with pytest.raises(IntegrationNotFoundError):
         await yclients_provider.execute_tool(
             _make_context(),
@@ -321,7 +321,7 @@ async def test_executor_book_appointment_includes_email_when_provided(monkeypatc
     _set_yclients_env(monkeypatch)
     seen_body: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen_body.update(orjson.loads(request.content))
         return _ok([{"id": 1}])
 
@@ -355,8 +355,8 @@ async def test_executor_book_appointment_translates_known_rejections(
 ):
     _set_yclients_env(monkeypatch)
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"success": False, "data": None, "meta": {"message": yclients_message}})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"success": False, "data": None, "meta": {"message": yclients_message}})
 
     patch_integration_client(YclientsClient, handler)
     output = await yclients_provider.execute_tool(
@@ -378,8 +378,8 @@ async def test_executor_book_appointment_translates_known_rejections(
 async def test_executor_book_appointment_propagates_unrecognised_rejections(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"success": False, "data": None, "meta": {"message": "Internal validation X"}})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"success": False, "data": None, "meta": {"message": "Internal validation X"}})
 
     patch_integration_client(YclientsClient, handler)
     with pytest.raises(IntegrationConfigError):
@@ -431,7 +431,7 @@ async def test_uninstall_calls_partner_endpoint_on_happy_path(monkeypatch, patch
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", PARTNER_TOKEN)
     seen: list[tuple[str, str]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append((request.method, request.url.path))
         return _ok({"uninstalled": True})
 
@@ -455,7 +455,7 @@ async def test_uninstall_short_circuits_when_config_incomplete(monkeypatch, patc
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", PARTNER_TOKEN)
     called = False
 
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         nonlocal called
         called = True
         return _ok({})
@@ -469,7 +469,7 @@ async def test_uninstall_short_circuits_when_partner_token_missing(monkeypatch, 
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", "")
     called = False
 
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         nonlocal called
         called = True
         return _ok({})
@@ -484,8 +484,8 @@ async def test_uninstall_short_circuits_when_partner_token_missing(monkeypatch, 
 async def test_uninstall_swallows_client_errors(monkeypatch, patch_integration_client):
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", PARTNER_TOKEN)
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(500, json={"meta": {"message": "boom"}})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(500, json={"meta": {"message": "boom"}})
 
     patch_integration_client(YclientsClient, handler)
     await yclients_provider.uninstall_from_marketplace(
@@ -542,7 +542,7 @@ async def test_find_my_appointment_sends_the_documented_lookup(monkeypatch, patc
     _set_yclients_env(monkeypatch)
     seen: list[tuple[str, dict]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append((request.url.path, dict(request.url.params)))
         if request.url.path == "/api/v1/clients/42":
             return _ok([{"id": 572, "name": "Анна", "phone": "79991234567"}])
@@ -569,7 +569,7 @@ async def test_find_my_appointment_sends_the_documented_lookup(monkeypatch, patc
 async def test_find_my_appointment_does_not_claim_someone_elses_booking(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/api/v1/clients/42":
             return _ok([{"id": 1, "name": "Пётр", "phone": "79991234500"}])
         raise AssertionError("records must not be fetched for a non-matching client")
@@ -588,7 +588,7 @@ async def test_reschedule_sends_a_put_to_the_record(monkeypatch, patch_integrati
     _set_yclients_env(monkeypatch)
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["method"] = request.method
         seen["path"] = request.url.path
         seen["body"] = orjson.loads(request.content)
@@ -612,10 +612,10 @@ async def test_cancel_sends_a_delete_and_reports_the_write(monkeypatch, patch_in
     _set_yclients_env(monkeypatch)
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["method"] = request.method
         seen["path"] = request.url.path
-        return httpx.Response(204)
+        return httpx2.Response(204)
 
     patch_integration_client(YclientsClient, handler)
     output = await yclients_provider.execute_tool(_make_context(), "yclients_cancel_appointment", {"record_id": 9999})

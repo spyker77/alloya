@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Literal
 
-import httpx
+import httpx2
 import websockets
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
@@ -129,15 +129,15 @@ def expected_prefix(connection_id: str) -> str:
 
 
 def sweep_stale_connections(auth: dict) -> None:
-    response = httpx.get(f"{API_BASE_URL}/api/mcp/connections", headers=auth, timeout=10)
+    response = httpx2.get(f"{API_BASE_URL}/api/mcp/connections", headers=auth, timeout=10)
     response.raise_for_status()
     for item in response.json().get("items", []):
         if item["display_name"] == MCP_DISPLAY_NAME:
-            httpx.delete(f"{API_BASE_URL}/api/mcp/connections/{item['id']}", headers=auth, timeout=10)
+            httpx2.delete(f"{API_BASE_URL}/api/mcp/connections/{item['id']}", headers=auth, timeout=10)
 
 
 def create_connection(auth: dict) -> str:
-    response = httpx.post(
+    response = httpx2.post(
         f"{API_BASE_URL}/api/mcp/connections",
         headers=auth,
         json={
@@ -153,7 +153,7 @@ def create_connection(auth: dict) -> str:
 
 
 def delete_connection(auth: dict, connection_id: str) -> None:
-    httpx.delete(f"{API_BASE_URL}/api/mcp/connections/{connection_id}", headers=auth, timeout=10)
+    httpx2.delete(f"{API_BASE_URL}/api/mcp/connections/{connection_id}", headers=auth, timeout=10)
 
 
 def setup_assistant(auth: dict, connection_id: str) -> str:

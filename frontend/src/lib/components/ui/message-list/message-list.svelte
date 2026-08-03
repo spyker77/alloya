@@ -11,6 +11,7 @@
 	import * as m from '$lib/i18n/messages-shared';
 	import { cn } from '$lib/utils';
 	import { SCROLL_AT_BOTTOM_THRESHOLD_PX } from '$lib/constants';
+	import { scrollBehavior } from '$lib/motion';
 	import { ArrowDown } from 'lucide-svelte';
 
 	let { class: className, messages = [], children, ...restProps }: MessageListProps = $props();
@@ -34,7 +35,7 @@
 		if (container) {
 			container.scrollTo({
 				top: container.scrollHeight,
-				behavior: 'smooth'
+				behavior: scrollBehavior()
 			});
 			userHasScrolledUp = false;
 		}
@@ -43,7 +44,7 @@
 	export function scrollToIndex(index: number) {
 		if (!container) return;
 		const target = container.querySelector(`[data-message-index="${index}"]`) as HTMLElement | null;
-		if (target) target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+		if (target) target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 	}
 
 	export function getIsUserScrolledUp(): boolean {
@@ -63,7 +64,7 @@
 				if (container) {
 					container.scrollTo({
 						top: container.scrollHeight,
-						behavior: 'smooth'
+						behavior: scrollBehavior()
 					});
 				}
 			});

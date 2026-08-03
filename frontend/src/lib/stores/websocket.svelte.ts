@@ -119,6 +119,8 @@ class WebSocketStore {
 	#maxReconnectAttempts = MAX_RECONNECT_ATTEMPTS;
 	#eventHandlers = new Map<string, Array<(event: WebSocketEvent) => void>>();
 	#hasConnectedBefore = false;
+	#recoveryListenersBound = false;
+	#wantsConnection = false;
 
 	get status() {
 		return this.#status;
@@ -149,8 +151,23 @@ class WebSocketStore {
 	}
 
 	connect() {
+		this.#wantsConnection = true;
+		this.#bindRecoveryListeners();
 		this.#reconnectAttempts = 0;
 		this.#attemptConnect();
+	}
+
+	#bindRecoveryListeners() {
+		if (!browser || this.#recoveryListenersBound) return;
+		this.#recoveryListenersBound = true;
+		const resume = () => {
+			if (!this.#wantsConnection || this.#ws || this.#status === 'connecting') return;
+			if (document.visibilityState === 'hidden') return;
+			this.#reconnectAttempts = 0;
+			this.#attemptConnect();
+		};
+		window.addEventListener('online', resume);
+		document.addEventListener('visibilitychange', resume);
 	}
 
 	#attemptConnect() {
@@ -165,7 +182,6 @@ class WebSocketStore {
 		}
 
 		this.#status = 'connecting';
-		this.#error = null;
 
 		try {
 			// Token via Sec-WebSocket-Protocol (not URL) to avoid leaking in logs.
@@ -225,8 +241,12 @@ class WebSocketStore {
 							}
 						})
 						.catch(() => {
-							this.#status = 'error';
-							this.#error = 'Authentication expired';
+							if (event.code === 4001) {
+								this.#status = 'error';
+								this.#error = 'Authentication expired';
+							} else {
+								this.#scheduleReconnect();
+							}
 						});
 					return;
 				}
@@ -244,16 +264,17 @@ class WebSocketStore {
 	}
 
 	#scheduleReconnect() {
-		if (this.#reconnectAttempts < this.#maxReconnectAttempts) {
-			const delay = Math.min(BASE_RECONNECT_DELAY_MS * Math.pow(2, this.#reconnectAttempts), MAX_RECONNECT_DELAY_MS);
-			this.#reconnectTimeout = setTimeout(() => this.#attemptConnect(), delay);
-			this.#reconnectAttempts++;
-		} else {
+		if (!this.#wantsConnection) return;
+		if (this.#reconnectAttempts >= this.#maxReconnectAttempts) {
 			this.#error = m.errors_networkreconnect();
 		}
+		const delay = Math.min(BASE_RECONNECT_DELAY_MS * Math.pow(2, this.#reconnectAttempts), MAX_RECONNECT_DELAY_MS);
+		this.#reconnectTimeout = setTimeout(() => this.#attemptConnect(), delay);
+		this.#reconnectAttempts++;
 	}
 
 	disconnect() {
+		this.#wantsConnection = false;
 		this.#stopHeartbeat();
 		if (this.#reconnectTimeout) {
 			clearTimeout(this.#reconnectTimeout);

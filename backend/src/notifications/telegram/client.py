@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 
 from src.notifications.base import NotificationAuthError, NotificationConfigError, NotificationDeliveryError
 
@@ -21,7 +21,7 @@ class TelegramBotClient:
         self,
         bot_token: str,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not bot_token:
             raise NotificationConfigError("Telegram bot token is required")
@@ -36,14 +36,14 @@ class TelegramBotClient:
     async def _call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
         url = f"{self.base_url}/{method}"
         try:
-            async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+            async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
                 response = await http.post(url, json=payload or {})
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             raise NotificationDeliveryError(f"Telegram network failure for {method}: {e}") from e
 
         return self._handle_response(method, response)
 
-    def _handle_response(self, method: str, response: httpx.Response) -> Any:
+    def _handle_response(self, method: str, response: httpx2.Response) -> Any:
         status = response.status_code
         body_text = response.text[:500]
         try:

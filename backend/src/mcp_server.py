@@ -5,7 +5,7 @@ from functools import wraps
 from typing import Annotated
 from uuid import UUID
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import AwareDatetime, Field
@@ -53,18 +53,12 @@ _mcp_allowed_hosts = ["localhost", "127.0.0.1", "localhost:*", "127.0.0.1:*"]
 if CONFIG.DOMAIN and CONFIG.DOMAIN not in _mcp_allowed_hosts:
     _mcp_allowed_hosts.append(CONFIG.DOMAIN)
 
-telephony_mcp = FastMCP(
+telephony_mcp = MCPServer(
     "alloya",
     instructions=(
         "Telephony tools for an alloya workspace: place outbound calls, read call "
         "history and per-call details (transcripts and recordings), and list the "
         "assistants available to run a call."
-    ),
-    stateless_http=True,
-    streamable_http_path="/",
-    transport_security=TransportSecuritySettings(
-        enable_dns_rebinding_protection=True,
-        allowed_hosts=_mcp_allowed_hosts,
     ),
 )
 
@@ -90,7 +84,7 @@ def _assert_may_write() -> None:
 def workspace_tool(annotations: ToolAnnotations):
 
     def decorate(fn):
-        if annotations.readOnlyHint:
+        if annotations.read_only_hint:
             return telephony_mcp.tool(annotations=annotations)(fn)
 
         @wraps(fn)
@@ -296,7 +290,14 @@ async def list_assistants(
 
 
 def build_mcp_app():
-    inner = telephony_mcp.streamable_http_app()
+    inner = telephony_mcp.streamable_http_app(
+        streamable_http_path="/",
+        stateless_http=True,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=_mcp_allowed_hosts,
+        ),
+    )
 
     async def app(scope, receive, send):
         if scope["type"] != "http":

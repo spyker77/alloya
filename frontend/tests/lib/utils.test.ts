@@ -10,6 +10,7 @@ import {
 	formatCostMinor,
 	formatDateShort,
 	formatDateISO,
+	todayLocalISO,
 	formatChartLabel,
 	formatChartTooltip,
 	formatNumber,
@@ -653,17 +654,17 @@ describe('formatDurationLong', () => {
 	});
 
 	it.each([
-		[60, '1 минута'],
+		[60, '1 минуту'],
 		[120, '2 минуты'],
 		[300, '5 минут'],
 		[3600, '1 час'],
 		[7200, '2 часа'],
 		[18000, '5 часов'],
 		[30, '30 секунд'],
-		[1, '1 секунда'],
+		[1, '1 секунду'],
 		[2, '2 секунды'],
 		[11 * 60, '11 минут'], // 11–14 take genitive plural
-		[21 * 60, '21 минута'] // 21, 31, 41… take singular
+		[21 * 60, '21 минуту'] // 21, 31, 41… take the singular, in the accusative slot «провели …»
 	])('%d seconds → %s', (seconds, expected) => {
 		expect(formatDurationLong(seconds)).toBe(expected);
 	});
@@ -895,4 +896,22 @@ describe('activateOnKey', () => {
 		expect(press(' ')).toEqual({ fired: true, prevented: true }));
 	it('ignores other keys without preventing default', () =>
 		expect(press('a')).toEqual({ fired: false, prevented: false }));
+});
+
+describe('todayLocalISO', () => {
+	it('returns the viewer local calendar date, not the UTC one', () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-03-11T22:30:00Z'));
+		const local = new Date();
+		const expected = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')}`;
+		expect(todayLocalISO()).toBe(expected);
+		vi.useRealTimers();
+	});
+
+	it('walks back whole calendar days, crossing a month boundary', () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-03-03T12:00:00Z'));
+		expect(todayLocalISO(5)).toBe('2026-02-26');
+		vi.useRealTimers();
+	});
 });

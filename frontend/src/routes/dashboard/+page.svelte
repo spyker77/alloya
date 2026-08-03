@@ -25,7 +25,7 @@
 		deriveRunway,
 		formatCostMinor,
 		formatDate,
-		formatDateISO,
+		todayLocalISO,
 		formatDuration,
 		formatDurationLong,
 		formatNumber
@@ -60,7 +60,6 @@
 	let callsData = $state<AnalyticsCallsResponse | null>(data.callsData);
 	let totalAssistants = $derived(data.totalAssistants);
 	let recentCalls = $derived(data.recentCalls);
-	let error = $state('');
 
 	// svelte-ignore state_referenced_locally
 	let phoneNumbers = $state<PhoneNumberResponse[]>(data.phoneNumbers);
@@ -173,8 +172,8 @@
 
 	const periodFetch = createResource(
 		async () => {
-			const endDate = formatDateISO(new Date());
-			const startDate = formatDateISO(new Date(Date.now() - PERIOD_DAYS[period] * 24 * 60 * 60 * 1000));
+			const endDate = todayLocalISO();
+			const startDate = todayLocalISO(PERIOD_DAYS[period]);
 			const [summaryRes, callsRes] = await Promise.all([
 				getAnalyticsSummary({
 					query: { start_date: startDate, end_date: endDate },
@@ -254,14 +253,11 @@
 				segments={periodSegments}
 				value={period}
 				onchange={(id) => changePeriod(id as DashboardPeriod)}
+				disabled={periodFetch.isLoading}
 				class="w-full sm:w-auto"
 			/>
 		{/snippet}
 	</PageHeader>
-
-	{#if error}
-		<Alert variant="error">{error}</Alert>
-	{/if}
 
 	{#if suspendedPhoneCount > 0}
 		<Alert variant="warning" icon={TriangleAlert}>
@@ -286,7 +282,7 @@
 	<RunwayCard {runway} blocked={callsBlocked} blockedKey={callsBlockedKey} />
 
 	<!-- Period-aware primary stats -->
-	<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+	<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 		<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
 			{#snippet value()}{summary?.total_calls ?? 0}{/snippet}
 			{#snippet subtitle()}<p class="text-muted-foreground text-xs">{periodLabel}</p>{/snippet}
@@ -310,7 +306,7 @@
 	</div>
 
 	<!-- KPI row: things that don't change with period (current state) -->
-	<div class="grid gap-4 md:grid-cols-2">
+	<div class="grid gap-4 @2xl:grid-cols-2">
 		<StatCard title={m.dashboard_totalassistants()} icon={Users}>
 			{#snippet value()}{totalAssistants}{/snippet}
 			{#snippet subtitle()}<a
@@ -333,7 +329,11 @@
 	</div>
 
 	<!-- Chart + Sentiment for the same period -->
-	<div class="grid gap-4 lg:grid-cols-3">
+	<div
+		class={periodFetch.isLoading
+			? 'pointer-events-none grid gap-4 opacity-50 transition-opacity @4xl:grid-cols-3'
+			: 'grid gap-4 transition-opacity @4xl:grid-cols-3'}
+	>
 		<Card class="lg:col-span-2">
 			<CardHeader>
 				<CardTitle>{m.dashboard_callactivity()}</CardTitle>

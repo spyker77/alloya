@@ -2,7 +2,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import httpx
+import httpx2
 
 from src.config import CONFIG
 from src.infrastructure.numbers.exolve_rental_manager import ExolveRentalManager
@@ -12,13 +12,13 @@ logger = logging.getLogger(__name__)
 
 HTTP_TIMEOUT = 15.0
 
-_exolve_http_client_singleton: httpx.AsyncClient | None = None
+_exolve_http_client_singleton: httpx2.AsyncClient | None = None
 
 
-def _exolve_http_client() -> httpx.AsyncClient:
+def _exolve_http_client() -> httpx2.AsyncClient:
     global _exolve_http_client_singleton
     if _exolve_http_client_singleton is None:
-        _exolve_http_client_singleton = httpx.AsyncClient(timeout=HTTP_TIMEOUT)
+        _exolve_http_client_singleton = httpx2.AsyncClient(timeout=HTTP_TIMEOUT)
     return _exolve_http_client_singleton
 
 

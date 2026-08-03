@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 
 from src.integrations.base import (
     IntegrationAuthError,
@@ -32,7 +32,7 @@ class YclientsClient:
         partner_token: str | None = None,
         company_id: int | None = None,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not user_token and not partner_token:
             raise IntegrationConfigError("YCLIENTS requires at least a partner_token or user_token")
@@ -67,13 +67,13 @@ class YclientsClient:
         attempts = DEFAULT_RETRIES if method.upper() == "GET" else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
                     response = await http.request(method, url, params=params, json=json, headers=headers)
-            except httpx.TimeoutException as e:
+            except httpx2.TimeoutException as e:
                 last_exc = e
                 logger.warning(f"yclients_timeout: method={method} path={path} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as e:
+            except httpx2.HTTPError as e:
                 last_exc = e
                 logger.warning(f"yclients_http_error: method={method} path={path} err={e}")
                 continue
@@ -82,7 +82,7 @@ class YclientsClient:
 
         raise IntegrationTransientError(f"YCLIENTS network failure for {method} {path}: {last_exc}")
 
-    def _handle_response(self, method: str, path: str, response: httpx.Response) -> Any:
+    def _handle_response(self, method: str, path: str, response: httpx2.Response) -> Any:
         status = response.status_code
         if 200 <= status < 300:
             if status == 204 or not response.content:
@@ -254,7 +254,7 @@ YCLIENTS_BUSINESS_ERRORS = {
 }
 
 
-def _business_error(response: httpx.Response) -> str | None:
+def _business_error(response: httpx2.Response) -> str | None:
     try:
         payload = response.json()
     except ValueError:

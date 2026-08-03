@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 
 from src.integrations.base import (
     IntegrationAuthError,
@@ -42,7 +42,7 @@ class BnovoClient:
         api_password: str,
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not account_id:
             raise IntegrationConfigError("Bnovo account id is required")
@@ -78,14 +78,14 @@ class BnovoClient:
         if cached:
             self._access_token = cached
             return cached
-        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+        async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
             try:
                 response = await http.post(
                     f"{self._base_url}/api/v1/auth",
                     json={"id": self._account_id, "password": self._api_password},
                     headers={"Accept": "application/json", "Content-Type": "application/json"},
                 )
-            except httpx.HTTPError as e:
+            except httpx2.HTTPError as e:
                 raise IntegrationTransientError(f"Bnovo auth network failure: {e}") from e
 
         if response.status_code in (401, 403, 404):
@@ -149,7 +149,7 @@ class BnovoClient:
         attempts = DEFAULT_RETRIES if method.upper() == "GET" else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
                     response = await http.request(
                         method,
                         url,
@@ -157,11 +157,11 @@ class BnovoClient:
                         json=json_body,
                         headers=self._headers(token),
                     )
-            except httpx.TimeoutException as e:
+            except httpx2.TimeoutException as e:
                 last_exc = e
                 logger.warning(f"bnovo_timeout: method={method} path={path} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as e:
+            except httpx2.HTTPError as e:
                 last_exc = e
                 logger.warning(f"bnovo_http_error: method={method} path={path} err={e}")
                 continue
@@ -170,7 +170,7 @@ class BnovoClient:
 
         raise IntegrationTransientError(f"Bnovo network failure for {method} {path}: {last_exc}")
 
-    def _handle_response(self, method: str, path: str, response: httpx.Response) -> Any:
+    def _handle_response(self, method: str, path: str, response: httpx2.Response) -> Any:
         status = response.status_code
         body_text = response.text[:500]
 

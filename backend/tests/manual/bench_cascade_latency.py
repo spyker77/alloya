@@ -5,7 +5,7 @@ import statistics
 import sys
 import time
 
-import httpx
+import httpx2
 import orjson
 
 from src.ai.models import get_chat_model
@@ -60,7 +60,7 @@ async def tts_ms(text: str) -> tuple[float, float, float]:
     first = None
     total = 0
     async with (
-        httpx.AsyncClient(timeout=30.0) as client,
+        httpx2.AsyncClient(timeout=30.0) as client,
         client.stream("POST", CONFIG.SPEECHKIT_TTS_URL, headers=headers, content=orjson.dumps(body)) as r,
     ):
         async for line in r.aiter_lines():

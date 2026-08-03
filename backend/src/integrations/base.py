@@ -95,7 +95,7 @@ class ProviderSpec:
     marketplace_uninstaller: MarketplaceUninstaller | None = None
 
 
-# Client methods MUST translate every external error into one of these — never raise raw httpx.
+# Client methods MUST translate every external error into one of these — never raise raw httpx2.
 # Dispatcher uses these to decide what to tell the LLM and whether to flip connection status.
 
 

@@ -814,7 +814,7 @@
 	{/if}
 
 	{#if isLoading}
-		<div class="grid gap-6 lg:grid-cols-2">
+		<div class="grid gap-6 @4xl:grid-cols-2">
 			<Card>
 				<CardHeader class="pb-4">
 					<div class="flex items-start justify-between">
@@ -860,7 +860,7 @@
 			</Card>
 		</div>
 	{:else if call}
-		<div class="grid gap-6 lg:grid-cols-2">
+		<div class="grid gap-6 @4xl:grid-cols-2">
 			<div bind:this={leftColumnEl} class="self-start">
 				<Card>
 					<CardHeader class="pb-4">
@@ -1018,17 +1018,17 @@
 							</div>
 						{/if}
 
-						<div class="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+						<div class="grid grid-cols-1 gap-3 sm:gap-4 @xl:grid-cols-3">
 							<div class="bg-muted/30 rounded-xl p-3 text-center">
-								<div class="text-foreground text-2xl font-bold">{displayDuration}</div>
+								<div class="text-foreground text-2xl font-bold tabular-nums">{displayDuration}</div>
 								<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_duration()}</div>
 							</div>
 							<div class="bg-muted/30 rounded-xl p-3 text-center">
-								<div class="text-foreground text-2xl font-bold">{displayCost}</div>
+								<div class="text-foreground text-2xl font-bold tabular-nums">{displayCost}</div>
 								<div class="text-muted-foreground mt-0.5 text-xs">{displayCostLabel}</div>
 							</div>
 							<div class="bg-muted/30 rounded-xl p-3 text-center">
-								<div class="text-foreground text-2xl font-bold">
+								<div class="text-foreground text-2xl font-bold tabular-nums">
 									{#if call.latency}
 										{formatLatency(call.latency.median_ms)}
 									{:else}
@@ -1188,7 +1188,7 @@
 
 							{#if isLive}
 								<div class="border-border mt-4 space-y-2 border-t pt-3">
-									<div class="scrollbar-thin flex gap-1.5 overflow-x-auto pb-1">
+									<div class="flex scrollbar-thin gap-1.5 overflow-x-auto pb-1">
 										{#each WHISPER_PRESETS as preset (preset.key)}
 											<button
 												class="border-border text-muted-foreground hover:bg-muted hover:text-foreground shrink-0 cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-50"

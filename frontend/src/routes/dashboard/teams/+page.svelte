@@ -25,7 +25,6 @@
 
 	let teams: TeamResponse[] = $state([]);
 	let pageSize = $state(20);
-	let error = $state('');
 	$effect.pre(() => {
 		teams = data.teams;
 		pageSize = data.pageSize;
@@ -45,8 +44,8 @@
 
 	const list = createFilteredList({
 		pageSize: 20,
-		initialTotal: data.total,
-		initialPage: data.currentPage,
+		serverTotal: () => data.total,
+		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
 			replaceState(updateUrl(targetPage), {});
 			const response = await listTeams({
@@ -63,10 +62,6 @@
 
 	const currentPage = $derived(list.page);
 	const totalPages = $derived(list.totalPages);
-
-	$effect(() => {
-		if (list.error) error = list.error;
-	});
 
 	const handleSearchInput = () => list.search();
 	const goToPage = (targetPage: number) => list.goTo(targetPage);
@@ -91,8 +86,8 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if error}
-		<Alert variant="error">{error}</Alert>
+	{#if list.error}
+		<Alert variant="error">{list.error}</Alert>
 	{/if}
 
 	{#if list.total === 0 && !hasActiveFilters}
@@ -116,7 +111,7 @@
 					</div>
 				{/if}
 				<div class={list.isLoading ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
-					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+					<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 						{#each teams as team (team.id)}
 							<a href="/dashboard/teams/{team.id}" class="block">
 								<Card class="card-interactive h-full">

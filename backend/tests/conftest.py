@@ -9,12 +9,12 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 from uuid import UUID, uuid4
 
-import httpx
+import httpx2
 import orjson
 import pytest
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -359,29 +359,6 @@ async def root_test_client():
     # For routes mounted at the app root (e.g. /health) instead of under /api.
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
-
-
-@pytest.fixture
-def mock_httpx_client():
-    def _build(handler) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=15.0)
-
-    return _build
-
-
-@pytest.fixture
-async def patch_httpx_for_testing(monkeypatch, test_client):
-
-    await test_client.delete("/testing/tools/requests")  # clear any previous test state
-
-    original_init = httpx.AsyncClient.__init__
-
-    def patched_init(self, *args, **kwargs):
-        kwargs["transport"] = ASGITransport(app=app)
-        kwargs["base_url"] = "http://test"
-        original_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(httpx.AsyncClient, "__init__", patched_init)
 
 
 SEND_EMAIL_CONSUMERS = (
@@ -1076,7 +1053,7 @@ def patch_wire_provider(monkeypatch):
         provider_cls = _provider_classes[provider_enum]
         captured: dict = {"requests": []}
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             captured["requests"].append(
                 {
                     "url": str(request.url),
@@ -1085,11 +1062,11 @@ def patch_wire_provider(monkeypatch):
                     "body": orjson.loads(request.content) if request.content else None,
                 }
             )
-            return httpx.Response(status, json=response_body)
+            return httpx2.Response(status, json=response_body)
 
         def patched_factory(enum):
             if enum == provider_enum:
-                return provider_cls(transport=httpx.MockTransport(handler))
+                return provider_cls(transport=httpx2.MockTransport(handler))
             return create_payment_provider(enum)
 
         monkeypatch.setattr("src.services.payment.create_payment_provider", patched_factory)
@@ -1104,12 +1081,12 @@ def mock_json_handler():
     def _make(response_json: dict, status_code: int = 200):
         last: dict = {}
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             last["request"] = request
             last["url"] = str(request.url)
             last["body"] = orjson.loads(request.content) if request.content else None
             last["headers"] = dict(request.headers)
-            return httpx.Response(status_code, json=response_json)
+            return httpx2.Response(status_code, json=response_json)
 
         handler.last = last
         return handler
@@ -1462,7 +1439,7 @@ def fake_integration_spec_factory():
 @pytest.fixture
 def patch_integration_client(monkeypatch):
     def _patch(client_class: type, handler) -> None:
-        transport = httpx.MockTransport(handler)
+        transport = httpx2.MockTransport(handler)
         real_init = client_class.__init__
 
         def _wrapped(self, *args, **kwargs):

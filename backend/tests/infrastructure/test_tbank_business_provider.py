@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import orjson
 import pytest
 
@@ -15,7 +15,7 @@ def test_factory_creates_tbank_business_provider(tbank_config):
 
 async def test_create_invoice_rejects_non_rub_currency(tbank_config, mock_json_handler):
     tbank_config()
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(mock_json_handler({})))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(mock_json_handler({})))
 
     result = await provider.create_invoice(
         invoice_number="100",
@@ -35,7 +35,7 @@ async def test_create_invoice_rejects_non_rub_currency(tbank_config, mock_json_h
 
 async def test_create_invoice_rejects_non_numeric_invoice_number(tbank_config, mock_json_handler):
     tbank_config()
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(mock_json_handler({})))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(mock_json_handler({})))
 
     result = await provider.create_invoice(
         invoice_number="INV-100",
@@ -55,7 +55,7 @@ async def test_create_invoice_rejects_non_numeric_invoice_number(tbank_config, m
 
 async def test_create_invoice_rejects_too_long_invoice_number(tbank_config, mock_json_handler):
     tbank_config()
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(mock_json_handler({})))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(mock_json_handler({})))
 
     result = await provider.create_invoice(
         invoice_number="1234567890123456",  # 16 digits — over the 15 limit
@@ -76,7 +76,7 @@ async def test_create_invoice_rejects_too_long_invoice_number(tbank_config, mock
 @pytest.mark.parametrize("bad_inn", ["123", "abcdefghij", "1234567890a", "12345678901"])  # too short, alpha, 11-digit
 async def test_create_invoice_rejects_invalid_inn(bad_inn, tbank_config, mock_json_handler):
     tbank_config()
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(mock_json_handler({})))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(mock_json_handler({})))
 
     result = await provider.create_invoice(
         invoice_number="100",
@@ -96,7 +96,7 @@ async def test_create_invoice_rejects_invalid_inn(bad_inn, tbank_config, mock_js
 
 async def test_create_invoice_rejects_invalid_kpp(tbank_config, mock_json_handler):
     tbank_config()
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(mock_json_handler({})))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(mock_json_handler({})))
 
     result = await provider.create_invoice(
         invoice_number="100",
@@ -123,7 +123,7 @@ async def test_create_invoice_accepts_null_kpp_for_individual_entrepreneur(tbank
             "incomingInvoiceUrl": "https://x/in",
         }
     )
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_invoice(
         invoice_number="2024010100001",
@@ -152,7 +152,7 @@ async def test_create_invoice_request_body_matches_t_api_schema(tbank_config, mo
             "incomingInvoiceUrl": "https://x/in",
         }
     )
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_invoice(
         invoice_number="100500",
@@ -196,7 +196,7 @@ async def test_create_invoice_request_body_matches_t_api_schema(tbank_config, mo
 async def test_create_invoice_omits_contact_phone_when_not_provided(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"invoiceId": "tbk_x"})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     await provider.create_invoice(
         invoice_number="1",
@@ -221,7 +221,7 @@ async def test_create_invoice_uses_default_account_number_when_configured(monkey
         "40702810800000012345",
     )
     handler = mock_json_handler({"invoiceId": "inv-1"})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     await provider.create_invoice(
         invoice_number="1",
@@ -242,7 +242,7 @@ async def test_create_invoice_uses_default_account_number_when_configured(monkey
 async def test_create_invoice_handles_t_api_http_error(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"message": "invalid payer.inn"}, status_code=422)
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_invoice(
         invoice_number="100",
@@ -264,9 +264,9 @@ async def test_create_invoice_handles_transport_error(tbank_config):
     tbank_config()
 
     def handler(_request):
-        raise httpx.ConnectTimeout("simulated connection timeout")
+        raise httpx2.ConnectTimeout("simulated connection timeout")
 
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_invoice(
         invoice_number="100",
@@ -288,9 +288,9 @@ async def test_get_status_handles_transport_error(tbank_config):
     tbank_config()
 
     def handler(_request):
-        raise httpx.ConnectTimeout("simulated connection timeout")
+        raise httpx2.ConnectTimeout("simulated connection timeout")
 
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     event = await provider.get_status("any-id")
     assert event is None
@@ -299,7 +299,7 @@ async def test_get_status_handles_transport_error(tbank_config):
 async def test_create_invoice_handles_missing_invoice_id_in_response(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_invoice(
         invoice_number="100",
@@ -320,7 +320,7 @@ async def test_create_invoice_handles_missing_invoice_id_in_response(tbank_confi
 async def test_get_status_paid_maps_to_payment_succeeded(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "PAID"})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     event = await provider.get_status("tbk_uuid_abc")
 
@@ -335,7 +335,7 @@ async def test_get_status_paid_maps_to_payment_succeeded(tbank_config, mock_json
 async def test_get_status_submitted_maps_to_payment_authorized(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "SUBMITTED"})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     event = await provider.get_status("tbk_uuid_def")
 
@@ -346,7 +346,7 @@ async def test_get_status_submitted_maps_to_payment_authorized(tbank_config, moc
 async def test_get_status_unknown_status_returns_unknown_event(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "EXPIRED"})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     event = await provider.get_status("tbk_uuid_xxx")
 
@@ -357,7 +357,7 @@ async def test_get_status_unknown_status_returns_unknown_event(tbank_config, moc
 async def test_get_status_uses_double_openapi_path(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "PAID"})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     await provider.get_status("the-uuid")
 
@@ -457,7 +457,7 @@ async def test_base_url_reads_from_config_at_request_time(monkeypatch, tbank_con
     )
 
     handler = mock_json_handler({"invoiceId": "sb-1"})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     await provider.create_invoice(
         invoice_number="1",
@@ -478,7 +478,7 @@ async def test_base_url_reads_from_config_at_request_time(monkeypatch, tbank_con
 async def test_get_status_handles_lowercase_status_defensively(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "paid"})  # lowercase
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     event = await provider.get_status("u")
 
@@ -489,7 +489,7 @@ async def test_get_status_handles_lowercase_status_defensively(tbank_config, moc
 async def test_create_sbp_qr_success_returns_deeplink(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"qrId": "sbp_uuid_xyz", "payload": "https://qr.nspk.ru/AS123XYZ"})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_sbp_qr_link(
         amount=990000,
@@ -519,7 +519,7 @@ async def test_create_sbp_qr_rejects_zero_amount(tbank_config):
 async def test_create_sbp_qr_truncates_purpose_to_t_api_limit(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"qrId": "x", "payload": "https://x"})
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     long_purpose = "ы" * 300  # 300 Cyrillic chars
     result = await provider.create_sbp_qr_link(amount=1000, purpose=long_purpose)
@@ -531,7 +531,7 @@ async def test_create_sbp_qr_truncates_purpose_to_t_api_limit(tbank_config, mock
 async def test_create_sbp_qr_handles_missing_qr_id_in_response(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"payload": "https://x"})  # no qrId
-    provider = TBankBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_sbp_qr_link(amount=1000, purpose="x")
     assert result.success is False

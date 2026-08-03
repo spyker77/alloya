@@ -1,24 +1,24 @@
 from unittest.mock import AsyncMock, patch
 
-import httpx
+import httpx2
 import pytest
 
 from src.infrastructure.email import send_email
 
 
-def _ok_response() -> httpx.Response:
-    return httpx.Response(
+def _ok_response() -> httpx2.Response:
+    return httpx2.Response(
         200,
         json={"status": "success", "job_id": "test_job"},
-        request=httpx.Request("POST", "https://goapi.unisender.ru/ru/transactional/api/v1/email/send.json"),
+        request=httpx2.Request("POST", "https://goapi.unisender.ru/ru/transactional/api/v1/email/send.json"),
     )
 
 
-def _error_response(status_code: int) -> httpx.Response:
-    return httpx.Response(
+def _error_response(status_code: int) -> httpx2.Response:
+    return httpx2.Response(
         status_code,
         json={"status": "error", "message": "fail"},
-        request=httpx.Request("POST", "https://goapi.unisender.ru/ru/transactional/api/v1/email/send.json"),
+        request=httpx2.Request("POST", "https://goapi.unisender.ru/ru/transactional/api/v1/email/send.json"),
     )
 
 
@@ -39,7 +39,7 @@ async def test_send_email_success(to, reply_to, expected_recipients, expected_re
     mock_post = AsyncMock(return_value=_ok_response())
     with (
         patch("src.infrastructure.email.CONFIG") as mock_config,
-        patch("src.infrastructure.email.httpx.AsyncClient") as mock_client_cls,
+        patch("src.infrastructure.email.httpx2.AsyncClient") as mock_client_cls,
     ):
         mock_config.EMAIL_ENABLED = True
         mock_config.UNIONE_API_KEY = "test_key"
@@ -78,7 +78,7 @@ async def test_send_email_success(to, reply_to, expected_recipients, expected_re
 async def test_send_email_should_not_send(email_enabled, api_key, recipients, reason):
     with (
         patch("src.infrastructure.email.CONFIG") as mock_config,
-        patch("src.infrastructure.email.httpx.AsyncClient") as mock_client_cls,
+        patch("src.infrastructure.email.httpx2.AsyncClient") as mock_client_cls,
     ):
         mock_config.EMAIL_ENABLED = email_enabled
         mock_config.UNIONE_API_KEY = api_key
@@ -93,7 +93,7 @@ async def test_send_email_exception():
     mock_post = AsyncMock(side_effect=Exception("Unexpected"))
     with (
         patch("src.infrastructure.email.CONFIG") as mock_config,
-        patch("src.infrastructure.email.httpx.AsyncClient") as mock_client_cls,
+        patch("src.infrastructure.email.httpx2.AsyncClient") as mock_client_cls,
     ):
         mock_config.EMAIL_ENABLED = True
         mock_config.UNIONE_API_KEY = "test_key"
@@ -123,7 +123,7 @@ async def test_send_email_retries_on_transient_error(side_effects):
     mock_post = AsyncMock(side_effect=side_effects)
     with (
         patch("src.infrastructure.email.CONFIG") as mock_config,
-        patch("src.infrastructure.email.httpx.AsyncClient") as mock_client_cls,
+        patch("src.infrastructure.email.httpx2.AsyncClient") as mock_client_cls,
         patch("src.infrastructure.email.EMAIL_MIN_WAIT", 0),
         patch("src.infrastructure.email.EMAIL_MAX_WAIT", 0),
     ):
@@ -146,7 +146,7 @@ async def test_send_email_does_not_retry_deterministic_client_errors():
     mock_post = AsyncMock(return_value=_error_response(403))
     with (
         patch("src.infrastructure.email.CONFIG") as mock_config,
-        patch("src.infrastructure.email.httpx.AsyncClient") as mock_client_cls,
+        patch("src.infrastructure.email.httpx2.AsyncClient") as mock_client_cls,
         patch("src.infrastructure.email.EMAIL_MIN_WAIT", 0),
         patch("src.infrastructure.email.EMAIL_MAX_WAIT", 0),
     ):
@@ -168,7 +168,7 @@ async def test_send_email_exhausts_retries_on_persistent_error():
     mock_post = AsyncMock(return_value=_error_response(429))
     with (
         patch("src.infrastructure.email.CONFIG") as mock_config,
-        patch("src.infrastructure.email.httpx.AsyncClient") as mock_client_cls,
+        patch("src.infrastructure.email.httpx2.AsyncClient") as mock_client_cls,
         patch("src.infrastructure.email.EMAIL_MIN_WAIT", 0),
         patch("src.infrastructure.email.EMAIL_MAX_WAIT", 0),
     ):

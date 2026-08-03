@@ -18,6 +18,7 @@ export {
 	parseUTCDate,
 	formatDate,
 	formatDateISO,
+	todayLocalISO,
 	formatDateShort,
 	formatChartLabel,
 	formatChartTooltip,

@@ -70,17 +70,11 @@ class VectorStoreBackend:
 
     async def attached_file_ids(self, vector_store_id: str) -> set[str]:
         ids: set[str] = set()
-        after: str | None = None
         try:
-            while True:
-                kwargs = {"vector_store_id": vector_store_id, "limit": 100}
-                if after:
-                    kwargs["after"] = after
-                page = await self.client.vector_stores.files.list(**kwargs)
-                ids.update(getattr(f, "id", "") for f in page.data if getattr(f, "id", ""))
-                if not getattr(page, "has_more", False):
-                    break
-                after = page.last_id
+            page = await self.client.vector_stores.files.list(vector_store_id=vector_store_id, limit=100)
+            async for file in page:
+                if file.id:
+                    ids.add(file.id)
         except Exception as e:
             logger.warning(f"vector_stores.files.list failed for {vector_store_id}: {e}")
         return ids

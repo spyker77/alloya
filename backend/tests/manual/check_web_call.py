@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-import httpx
+import httpx2
 import websockets
 
 from ._helper import (
@@ -61,7 +61,7 @@ def decode_to_pcm16_24k(path: str, max_seconds: float) -> bytes:
 def attach_knowledge(base_url: str, auth: dict, assistant_id: str, path: str) -> None:
     fname = Path(path).name
     with Path(path).open("rb") as f:
-        resp = httpx.post(
+        resp = httpx2.post(
             f"{base_url}/api/knowledge", headers=auth, files={"file": (fname, f, "text/markdown")}, timeout=30
         )
     resp.raise_for_status()
@@ -69,7 +69,7 @@ def attach_knowledge(base_url: str, auth: dict, assistant_id: str, path: str) ->
     print(f"  uploaded {fname} ({doc_id}); waiting for indexing...")
     deadline = time.time() + 120
     while time.time() < deadline:
-        items = httpx.get(f"{base_url}/api/knowledge?page_size=100", headers=auth, timeout=15).json().get("items", [])
+        items = httpx2.get(f"{base_url}/api/knowledge?page_size=100", headers=auth, timeout=15).json().get("items", [])
         doc = next((d for d in items if d["id"] == doc_id), None)
         status = doc.get("status") if doc else None
         if status == "ready":
@@ -80,7 +80,7 @@ def attach_knowledge(base_url: str, auth: dict, assistant_id: str, path: str) ->
         time.sleep(3)
     else:
         raise RuntimeError("document not ready within timeout")
-    r = httpx.patch(
+    r = httpx2.patch(
         f"{base_url}/api/assistants/{assistant_id}", headers=auth, json={"knowledge_document_ids": [doc_id]}, timeout=15
     )
     r.raise_for_status()

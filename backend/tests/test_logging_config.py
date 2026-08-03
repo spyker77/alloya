@@ -1,7 +1,12 @@
+import ast
+import importlib.metadata
+import importlib.util
 import logging
+from pathlib import Path
 
 import pytest
 
+from src import logging_config
 from src.logging_config import RedactSensitiveQueryParamsFilter, _redact_query
 
 
@@ -25,7 +30,6 @@ def test_redact_query_passthrough_when_only_safe_params():
 
 
 def test_redact_query_handles_url_encoded_values():
-    # Standard base64 encoding contains '+' and '=' which get URL-encoded as %2B / %3D.
     redacted = _redact_query("/cb?user_data=YWJj%2BdGVzdA%3D%3D&salon_id=1")
     assert "user_data=***" in redacted
     assert "YWJj" not in redacted
@@ -70,3 +74,42 @@ def test_filter_passthrough_for_records_without_args():
     flt = RedactSensitiveQueryParamsFilter()
     assert flt.filter(record) is True
     assert record.getMessage() == "raw message no args"
+
+
+def test_every_http_client_logger_is_silenced():
+    logging_config._logging_configured = False
+    logging_config.setup_logging()
+    for name in logging_config.HTTP_CLIENT_LOGGERS:
+        assert logging.getLogger(name).level == logging.WARNING, (
+            f"{name} logs `HTTP Request: <method> <full-url>` at INFO — customer URLs would reach stdout"
+        )
+
+
+def test_http_client_loggers_covers_every_httpx_transport_imported_by_src():
+    src = Path(logging_config.__file__).parent
+    imported: set[str] = set()
+    for path in src.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imported.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                imported.add(node.module.split(".")[0])
+    transports = {name for name in imported if name.startswith("httpx")}
+    assert transports, "expected src/ to import at least one httpx transport"
+    uncovered = transports - set(logging_config.HTTP_CLIENT_LOGGERS)
+    assert not uncovered, f"{uncovered} imported by src/ but not silenced in HTTP_CLIENT_LOGGERS"
+
+
+def test_http_client_loggers_covers_transports_pulled_in_by_dependencies():
+    installed: set[str] = set()
+    for dist in importlib.metadata.distributions():
+        top_level = dist.read_text("top_level.txt")
+        if top_level:
+            installed.update(top_level.split())
+        installed.add((dist.metadata["Name"] or "").replace("-", "_"))
+    transports = {name for name in installed if name.startswith("httpx") and importlib.util.find_spec(name)}
+    uncovered = transports - set(logging_config.HTTP_CLIENT_LOGGERS)
+    assert not uncovered, (
+        f"{uncovered} is installed and logs request URLs at INFO, but is not in HTTP_CLIENT_LOGGERS. "
+        "A transport we never import ourselves still leaks: openai and pydantic-ai use httpx."
+    )

@@ -156,7 +156,7 @@
 			<CardDescription>{m.settings_compliance_actionsdesc()}</CardDescription>
 		</CardHeader>
 		<CardContent>
-			<div class="grid gap-4 sm:grid-cols-2">
+			<div class="grid gap-4 @xl:grid-cols-2">
 				<!-- Export -->
 				<div class="bg-muted/30 space-y-3 rounded-xl p-4">
 					<div class="flex items-center gap-2">

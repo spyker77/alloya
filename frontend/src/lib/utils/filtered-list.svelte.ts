@@ -8,8 +8,8 @@ export interface FilteredListResult {
 
 export interface FilteredListOptions {
 	pageSize: number;
-	initialTotal: number;
-	initialPage: number;
+	serverTotal: () => number;
+	serverPage: () => number;
 	load: (page: number, signal: AbortSignal) => Promise<FilteredListResult | undefined>;
 	onError: (err: unknown) => string;
 }
@@ -28,10 +28,15 @@ export interface FilteredList {
 }
 
 export function createFilteredList(options: FilteredListOptions): FilteredList {
-	let page = $state(options.initialPage);
-	let total = $state(options.initialTotal);
+	let page = $state(options.serverPage());
+	let total = $state(options.serverTotal());
 	let controller: AbortController | null = null;
 	let debounce: ReturnType<typeof setTimeout> | null = null;
+
+	$effect.pre(() => {
+		page = options.serverPage();
+		total = options.serverTotal();
+	});
 
 	function abandonInFlight(): void {
 		controller?.abort();

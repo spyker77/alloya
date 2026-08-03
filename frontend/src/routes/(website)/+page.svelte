@@ -47,7 +47,7 @@
 		<TagBadge icon={AudioLines} label={m.website_hero_badge()} />
 	</div>
 
-	<h1 class="text-foreground text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl xl:text-7xl">
+	<h1 class="text-foreground text-4xl font-extrabold tracking-tight text-balance sm:text-5xl lg:text-6xl xl:text-7xl">
 		{m.website_hero_titleline1()}<TextReveal delay={600}
 			><span class="text-primary">{m.website_hero_titlehighlight()}</span></TextReveal
 		>

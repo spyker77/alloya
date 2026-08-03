@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-import httpx
+import httpx2
 import orjson
 import pytest
 
@@ -16,8 +16,8 @@ from src.integrations.base import (
 )
 
 
-def _ok(payload) -> httpx.Response:
-    return httpx.Response(200, json=payload)
+def _ok(payload) -> httpx2.Response:
+    return httpx2.Response(200, json=payload)
 
 
 def _make_context() -> IntegrationContext:
@@ -32,7 +32,7 @@ def _make_context() -> IntegrationContext:
 
 
 async def test_validator_returns_connect_result(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.url.path == "/api/v4/account"
         return _ok(
             {
@@ -66,12 +66,12 @@ async def test_validator_rejects_missing_fields(patch_integration_client, payloa
 
 
 async def test_validator_propagates_auth_error(patch_integration_client):
-    patch_integration_client(AmocrmClient, lambda r: httpx.Response(401, json={}))
+    patch_integration_client(AmocrmClient, lambda r: httpx2.Response(401, json={}))
     with pytest.raises(IntegrationAuthError):
         await amocrm_provider.validate_credentials({"subdomain": "acme", "access_token": "tkn"})
 
 
-def _complex_created(lead_id: int, contact_id: int | None) -> httpx.Response:
+def _complex_created(lead_id: int, contact_id: int | None) -> httpx2.Response:
     return _ok(
         [
             {
@@ -86,7 +86,7 @@ def _complex_created(lead_id: int, contact_id: int | None) -> httpx.Response:
 
 
 def _capturing_handler(captured: dict, lead_id: int, contact_id: int | None):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         captured["path"] = request.url.path
         captured["body"] = orjson.loads(request.read())
         return _complex_created(lead_id, contact_id)
@@ -200,7 +200,7 @@ def test_create_lead_tool_exposes_optional_contact_id():
 
 
 async def test_executor_find_contact_returns_match(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.url.path == "/api/v4/contacts"
         return _ok({"_embedded": {"contacts": [{"id": 99, "name": "Анна"}]}})
 
@@ -215,7 +215,7 @@ async def test_executor_find_contact_returns_match(patch_integration_client):
 
 
 async def test_executor_find_contact_handles_no_match(patch_integration_client):
-    patch_integration_client(AmocrmClient, lambda r: httpx.Response(204))
+    patch_integration_client(AmocrmClient, lambda r: httpx2.Response(204))
     output = await amocrm_provider.execute_tool(
         _make_context(),
         "amocrm_find_contact",

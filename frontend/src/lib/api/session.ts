@@ -1,3 +1,4 @@
+import type { RefreshResponse } from '$lib/api/generated';
 import { storage } from '$lib/utils/storage';
 import { RETRYABLE_STATUS, DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BASE_MS, sleep, backoffMs } from './retry';
 
@@ -46,7 +47,7 @@ async function performRefresh(): Promise<boolean> {
 			return false;
 		}
 		if (response.ok) {
-			const data = await response.json();
+			const data: RefreshResponse = await response.json();
 			setToken(data.access_token);
 			return true;
 		}

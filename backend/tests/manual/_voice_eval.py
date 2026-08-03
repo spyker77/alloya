@@ -3,7 +3,7 @@ import base64
 import re
 import time
 
-import httpx
+import httpx2
 import numpy as np
 import orjson
 import websockets
@@ -112,7 +112,7 @@ def _rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(x.astype(np.float64) ** 2) + 1e-9))
 
 
-def _synth8k(text: str, voice: str, client: httpx.Client) -> np.ndarray:
+def _synth8k(text: str, voice: str, client: httpx2.Client) -> np.ndarray:
     r = client.post(
         TTS_URL,
         headers={"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"},
@@ -171,7 +171,7 @@ def _mulaw_channel(pcm8k: np.ndarray) -> np.ndarray:
     return np.frombuffer(ulaw2lin(lin2ulaw(pcm8k.tobytes())), dtype=np.int16)
 
 
-async def _stt(pcm: np.ndarray, client: httpx.AsyncClient, sem: asyncio.Semaphore) -> str:
+async def _stt(pcm: np.ndarray, client: httpx2.AsyncClient, sem: asyncio.Semaphore) -> str:
     async with sem:
         for _ in range(3):
             try:

@@ -27,6 +27,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import { SkeletonTable } from '$lib/components/ui/skeleton';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
@@ -259,9 +260,7 @@
 			</CardHeader>
 			<CardContent>
 				{#if membersLoad.isLoading}
-					<div class="flex items-center justify-center py-12">
-						<Spinner size="lg" />
-					</div>
+					<SkeletonTable columns={4} />
 				{:else if membersLoad.error}
 					<LoadError onRetry={() => membersLoad.run()} />
 				{:else if members.length === 0}
@@ -385,9 +384,7 @@
 			</CardHeader>
 			<CardContent>
 				{#if invitesLoad.isLoading}
-					<div class="flex items-center justify-center py-12">
-						<Spinner size="lg" />
-					</div>
+					<SkeletonTable columns={4} />
 				{:else if invitesLoad.error}
 					<LoadError onRetry={() => invitesLoad.run()} />
 				{:else if invites.length === 0}

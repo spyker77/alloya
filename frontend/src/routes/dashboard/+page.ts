@@ -6,15 +6,14 @@ import {
 	listPhoneNumbers
 } from '$lib/api/generated';
 import { PERIOD_DAYS, PERIOD_GRANULARITY, type DashboardPeriod } from '$lib/constants';
+import { todayLocalISO } from '$lib/utils';
 import type { PageLoad } from './$types';
 
 const DEFAULT_PERIOD: DashboardPeriod = 'month';
 
 export const load: PageLoad = async () => {
-	const endDate = new Date();
-	const startDate = new Date(Date.now() - PERIOD_DAYS[DEFAULT_PERIOD] * 24 * 60 * 60 * 1000);
-	const startISO = startDate.toISOString().slice(0, 10);
-	const endISO = endDate.toISOString().slice(0, 10);
+	const startISO = todayLocalISO(PERIOD_DAYS[DEFAULT_PERIOD]);
+	const endISO = todayLocalISO();
 
 	const [summary, callsData, assistantsRes, phonesRes, recentRes] = await Promise.all([
 		getAnalyticsSummary({

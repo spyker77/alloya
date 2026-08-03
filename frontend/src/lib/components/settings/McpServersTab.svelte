@@ -9,9 +9,9 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Select } from '$lib/components/ui/select';
 	import { Field } from '$lib/components/ui/field';
-	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import { SkeletonTable } from '$lib/components/ui/skeleton';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Alert } from '$lib/components/ui/alert';
@@ -151,9 +151,7 @@
 	</CardHeader>
 	<CardContent>
 		{#if connectionsLoad.isLoading}
-			<div class="flex items-center justify-center py-12">
-				<Spinner size="lg" />
-			</div>
+			<SkeletonTable columns={4} />
 		{:else if connectionsLoad.error}
 			<LoadError onRetry={() => connectionsLoad.run()} />
 		{:else if connections.length === 0}

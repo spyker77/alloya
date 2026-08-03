@@ -2,7 +2,7 @@ import importlib
 import pkgutil
 from uuid import uuid4
 
-import httpx
+import httpx2
 import orjson
 import pytest
 from openai import AsyncOpenAI
@@ -26,7 +26,7 @@ def _model_against(app) -> OpenAIChatModel:
     client = AsyncOpenAI(
         api_key="test",
         base_url="http://fake/v1",
-        http_client=httpx.AsyncClient(transport=httpx.ASGITransport(app=app)),
+        http_client=httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)),
     )
     return OpenAIChatModel("gpt://folder/aliceai-llm-flash/latest", provider=OpenAIProvider(openai_client=client))
 
@@ -134,8 +134,8 @@ async def test_a_confident_decision_still_carries_its_side_action(monkeypatch):
 
 
 async def _decide(app, parameters: dict) -> dict:
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://fake") as client:
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://fake") as client:
         response = await client.post(
             "/v1/chat/completions",
             json={"tools": [{"function": {"name": "final_result", "parameters": parameters}}]},

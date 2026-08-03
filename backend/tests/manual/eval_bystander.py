@@ -2,7 +2,7 @@ import argparse
 import asyncio
 from typing import Literal
 
-import httpx
+import httpx2
 import orjson
 import websockets
 from pydantic import BaseModel
@@ -84,7 +84,7 @@ async def _drive(instructions: str, opener8k, babble8k) -> str:
 
 
 async def main_async(n: int, debug: bool) -> None:
-    with httpx.Client() as c:
+    with httpx2.Client() as c:
         opener = _mulaw_channel(_synth8k(OPENER, "filipp", c))
         babble_src = [_synth8k(UTTERANCES[i], BABBLE_VOICES[i % len(BABBLE_VOICES)], c) for i in range(4)]
     print(f"Bystander (mid-call) eval | {n} trials/arm | judge={DEFAULT_CHAT_MODEL} | model=speech-realtime-260528")

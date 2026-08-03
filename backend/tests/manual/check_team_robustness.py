@@ -2,7 +2,7 @@ import argparse
 import asyncio
 import sys
 
-import httpx
+import httpx2
 
 from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
 
@@ -60,13 +60,13 @@ def _cfg(name: str, desc: str, prompt: str) -> dict:
 
 def setup_peer_team(auth: dict) -> str:
     ids = {n: get_or_create_assistant_by_name(API_BASE_URL, auth, n, _cfg(n, *v)) for n, v in PEER_MEMBERS.items()}
-    teams = httpx.get(f"{API_BASE_URL}/api/teams?page_size=100", headers=auth, timeout=10).json()
+    teams = httpx2.get(f"{API_BASE_URL}/api/teams?page_size=100", headers=auth, timeout=10).json()
     existing = next((t for t in teams.get("items", []) if t["name"] == "QA Peer"), None)
     body = {"name": "QA Peer", "description": "Плоская команда без координатора", "member_ids": list(ids.values())}
     if existing:
-        httpx.patch(f"{API_BASE_URL}/api/teams/{existing['id']}", headers=auth, json=body, timeout=10)
+        httpx2.patch(f"{API_BASE_URL}/api/teams/{existing['id']}", headers=auth, json=body, timeout=10)
     else:
-        httpx.post(f"{API_BASE_URL}/api/teams", headers=auth, json=body, timeout=10)
+        httpx2.post(f"{API_BASE_URL}/api/teams", headers=auth, json=body, timeout=10)
     return ids[SALES_P]  # the sales specialist is the front door
 
 

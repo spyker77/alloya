@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-import httpx
+import httpx2
 import orjson
 import pytest
 from tests.integrations.retailcrm._helpers import form_fields, ok
@@ -15,8 +15,8 @@ from src.integrations.base import (
 from src.integrations.retailcrm.client import RetailcrmClient
 
 
-def make_client(handler: Callable[[httpx.Request], httpx.Response]) -> RetailcrmClient:
-    return RetailcrmClient(subdomain="acme", api_key="k", transport=httpx.MockTransport(handler))
+def make_client(handler: Callable[[httpx2.Request], httpx2.Response]) -> RetailcrmClient:
+    return RetailcrmClient(subdomain="acme", api_key="k", transport=httpx2.MockTransport(handler))
 
 
 @pytest.mark.parametrize(
@@ -47,7 +47,7 @@ def test_constructor_accepts_full_host_and_extracts_subdomain():
 async def test_get_credentials_calls_the_unversioned_route():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["path"] = request.url.path
         seen["params"] = dict(request.url.params)
         return ok({"scopes": ["customer_read"], "siteAccess": "access_full"})
@@ -59,8 +59,8 @@ async def test_get_credentials_calls_the_unversioned_route():
 
 
 async def test_get_credentials_raises_on_success_false():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"success": False, "errorMsg": "bad key"})
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"success": False, "errorMsg": "bad key"})
 
     with pytest.raises(IntegrationConfigError):
         await make_client(handler).get_credentials()
@@ -69,7 +69,7 @@ async def test_get_credentials_raises_on_success_false():
 async def test_list_sites_unwraps_sites_dict():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["path"] = request.url.path
         return ok(
             {
@@ -88,7 +88,7 @@ async def test_list_sites_unwraps_sites_dict():
 async def test_find_customer_sends_a_legal_pagination_limit():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["path"] = request.url.path
         seen["params"] = dict(request.url.params)
         return ok({"customers": [], "pagination": {"limit": 20, "totalCount": 0}})
@@ -101,7 +101,7 @@ async def test_find_customer_sends_a_legal_pagination_limit():
 
 
 async def test_find_customer_ignores_a_fuzzy_hit_that_does_not_own_the_number():
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         # filter[name] searches ФИО *or* phone, so a name collision comes back looking like a hit.
         return ok({"customers": [{"id": 1, "firstName": "Анна", "phones": [{"number": "+79995550000"}]}]})
 
@@ -109,7 +109,7 @@ async def test_find_customer_ignores_a_fuzzy_hit_that_does_not_own_the_number():
 
 
 async def test_find_customer_picks_the_row_that_owns_the_number():
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         return ok(
             {
                 "customers": [
@@ -125,7 +125,7 @@ async def test_find_customer_picks_the_row_that_owns_the_number():
 
 
 async def test_find_customer_returns_none_for_empty_result():
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         return ok({"customers": []})
 
     assert await make_client(handler).find_customer_by_phone("+79991234567") is None
@@ -134,7 +134,7 @@ async def test_find_customer_returns_none_for_empty_result():
 async def test_list_manager_users_filters_to_active_managers():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["path"] = request.url.path
         seen["params"] = dict(request.url.params)
         return ok({"users": [{"id": 12, "firstName": "Пётр", "isManager": True, "active": True}, "junk"]})
@@ -150,7 +150,7 @@ async def test_list_manager_users_filters_to_active_managers():
 async def test_create_order_posts_form_encoded_json_under_order():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["method"] = request.method
         seen["path"] = request.url.path
         seen["fields"] = form_fields(request)
@@ -167,7 +167,7 @@ async def test_create_order_posts_form_encoded_json_under_order():
 async def test_create_customer_task_posts_form_encoded_json_under_task():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["path"] = request.url.path
         seen["fields"] = form_fields(request)
         return ok({"id": 17})
@@ -191,4 +191,4 @@ async def test_create_customer_task_posts_form_encoded_json_under_task():
 )
 async def test_http_error_mapping(status, expected_exc):
     with pytest.raises(expected_exc):
-        await make_client(lambda _r: httpx.Response(status, json={})).get_credentials()
+        await make_client(lambda _r: httpx2.Response(status, json={})).get_credentials()

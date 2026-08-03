@@ -480,7 +480,7 @@
 		{#if campaign}
 			<form onsubmit={handleSubmit} novalidate class="space-y-6">
 				<!-- Stats Cards -->
-				<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
 					<StatCard title={m.campaigns_stats_totalcontacts()} icon={Users}>
 						{#snippet value()}{stats?.total_contacts ?? 0}{/snippet}
 					</StatCard>

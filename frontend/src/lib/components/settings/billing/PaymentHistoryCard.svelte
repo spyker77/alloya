@@ -4,8 +4,8 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { Spinner } from '$lib/components/ui/spinner';
 	import { SortableTableHead, Table, TableBody, TableCell, TableHeader, TableRow } from '$lib/components/ui/table';
+	import { SkeletonTable } from '$lib/components/ui/skeleton';
 	import { CreditCard } from 'lucide-svelte';
 	import { formatCostMajor, formatDate, minorToMajor, toggleSort, type SortDirection } from '$lib/utils';
 	import { getStatusBadgeVariant } from '$lib/constants';
@@ -71,9 +71,7 @@
 	</CardHeader>
 	<CardContent>
 		{#if isLoading}
-			<div class="flex items-center justify-center py-12">
-				<Spinner size="lg" />
-			</div>
+			<SkeletonTable columns={4} />
 		{:else if sortedPayments.length > 0}
 			<!-- Mobile card view -->
 			<div class="grid gap-3 md:hidden">

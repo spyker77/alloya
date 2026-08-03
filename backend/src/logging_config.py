@@ -25,6 +25,8 @@ SENSITIVE_QUERY_PARAMS = {
     "auth",
 }
 
+HTTP_CLIENT_LOGGERS = ("httpx", "httpx2")
+
 
 def _redact_query(value: str) -> str:
     if "?" not in value:
@@ -77,7 +79,8 @@ def setup_logging(log_level: str | None = None) -> None:
     access_logger.addFilter(RedactSensitiveQueryParamsFilter())
     logging.getLogger("fastapi").setLevel(logging.INFO)
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for http_client_logger in HTTP_CLIENT_LOGGERS:
+        logging.getLogger(http_client_logger).setLevel(logging.WARNING)
 
     _logging_configured = True
 

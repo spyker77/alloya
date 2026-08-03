@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-import httpx
+import httpx2
 
 from src.config import CONFIG
 from src.services.exolve_pricing import exolve_call_cost_rub
@@ -50,7 +50,7 @@ def fetch_call_data(base_url: str, auth_headers: dict, call_id: str, max_retries
 
     for attempt in range(max_retries):
         try:
-            response = httpx.get(f"{base_url}/api/calls/{call_id}/status", headers=auth_headers, timeout=10)
+            response = httpx2.get(f"{base_url}/api/calls/{call_id}/status", headers=auth_headers, timeout=10)
 
             if response.status_code != 200:
                 print(f"   HTTP {response.status_code}: {response.text}")
@@ -78,7 +78,7 @@ def fetch_call_data(base_url: str, auth_headers: dict, call_id: str, max_retries
 
 def fetch_call_detail(base_url: str, auth_headers: dict, call_id: str) -> dict | None:
     try:
-        response = httpx.get(f"{base_url}/api/calls/{call_id}", headers=auth_headers, timeout=10)
+        response = httpx2.get(f"{base_url}/api/calls/{call_id}", headers=auth_headers, timeout=10)
         if response.status_code == 200:
             return response.json()
     except Exception as e:
@@ -700,7 +700,7 @@ def execute_round(
     print(f"{'=' * 60}")
 
     try:
-        response = httpx.post(
+        response = httpx2.post(
             f"{base_url}/api/calls/dial",
             headers=auth_headers,
             json={"called_number": phone_number, "assistant_id": caller_id},
@@ -754,7 +754,7 @@ def restore_phone(base_url: str, auth_headers: dict, phone_id: str, prev_assista
         return
     print("\n  Restoring phone to previous assistant...")
     try:
-        httpx.patch(
+        httpx2.patch(
             f"{base_url}/api/phone-numbers/{phone_id}",
             headers=auth_headers,
             json={"assistant_id": prev_assistant},

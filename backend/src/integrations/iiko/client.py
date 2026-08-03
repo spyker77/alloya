@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 
 from src.integrations.base import (
     IntegrationAuthError,
@@ -32,7 +32,7 @@ class IikoCloudClient:
         api_login: str,
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         clean_login = (api_login or "").strip()
         if not clean_login:
@@ -84,13 +84,13 @@ class IikoCloudClient:
         attempts = DEFAULT_RETRIES if path in RETRY_PATHS else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
                     response = await http.post(url, json=body or {}, headers=self._headers(token))
-            except httpx.TimeoutException as e:
+            except httpx2.TimeoutException as e:
                 last_exc = e
                 logger.warning(f"iiko_timeout: path={path} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as e:
+            except httpx2.HTTPError as e:
                 last_exc = e
                 logger.warning(f"iiko_http_error: path={path} err={e}")
                 continue
@@ -108,7 +108,7 @@ class IikoCloudClient:
 
         raise IntegrationTransientError(f"iiko network failure for POST {path}: {last_exc}")
 
-    def _handle_response(self, path: str, response: httpx.Response) -> Any:
+    def _handle_response(self, path: str, response: httpx2.Response) -> Any:
         status = response.status_code
         body_text = response.text[:500]
 

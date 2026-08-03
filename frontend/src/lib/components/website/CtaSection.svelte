@@ -41,7 +41,7 @@
 		<div class="glow-border glass shadow-soft-lg mx-auto max-w-2xl rounded-3xl p-8 text-center sm:p-12">
 			<h2
 				class={cn(
-					'text-foreground font-bold tracking-tight',
+					'text-foreground font-bold tracking-tight text-balance',
 					compact ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-4xl'
 				)}
 			>

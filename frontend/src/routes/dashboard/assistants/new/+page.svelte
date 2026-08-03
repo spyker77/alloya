@@ -153,7 +153,7 @@
 			<CardDescription>{m.assistants_roles_description()}</CardDescription>
 		</CardHeader>
 		<CardContent>
-			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 				{#each roles as role (role.role)}
 					{@const RoleIcon = getRoleByBackendKey(role.role).icon}
 					<button

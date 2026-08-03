@@ -42,7 +42,7 @@ def _audio_line(data: bytes) -> dict:
 
 def _patch_client(monkeypatch, body: str, status_code: int = 200) -> list[dict]:
     sent: list[dict] = []
-    monkeypatch.setattr(speechkit.httpx, "AsyncClient", lambda **_: _FakeClient(_FakeResp(body, status_code), sent))
+    monkeypatch.setattr(speechkit.httpx2, "AsyncClient", lambda **_: _FakeClient(_FakeResp(body, status_code), sent))
     return sent
 
 

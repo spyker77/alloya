@@ -55,7 +55,7 @@ services:
 
   livekit-server:
     profiles: ["e2e"]
-    image: livekit/livekit-server:v1.13.2
+    image: livekit/livekit-server:v1.13.5
     depends_on:
       valkey-test:
         condition: service_healthy
@@ -65,7 +65,7 @@ services:
 
   livekit-sip:
     profiles: ["e2e"]
-    image: livekit/sip:v1.5.0
+    image: livekit/sip:v1.8.0
     depends_on:
       valkey-test:
         condition: service_healthy

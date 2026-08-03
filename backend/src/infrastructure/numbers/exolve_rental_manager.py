@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 
 from src.config import CONFIG
 from src.infrastructure.numbers.exolve_api import ExolveApi
@@ -43,7 +43,7 @@ class ExolveRentalManager:
     # type (mobile/landline/8-800) + category (tier) + region; we fold type+category into the catalog
     # `name` so `attach` can recover them. Per-number price lives on GetFree, not the reference catalog,
     # so catalog/region fees are 0 here and the real price is returned by `attach`.
-    def __init__(self, http_client: httpx.AsyncClient) -> None:
+    def __init__(self, http_client: httpx2.AsyncClient) -> None:
         self._api = ExolveApi(http_client)
 
     async def list_catalog(self, country_code: str) -> RentalCatalog:

@@ -3,7 +3,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx
+import httpx2
 import orjson
 import pytest
 from sqlalchemy import select
@@ -58,7 +58,7 @@ class WriteRun:
 
 
 async def _vendor_orders() -> list[dict]:
-    async with httpx.AsyncClient(timeout=10) as http:
+    async with httpx2.AsyncClient(timeout=10) as http:
         response = await http.get(VENDOR_INTROSPECTION_URL)
         response.raise_for_status()
         return response.json()["orders"]

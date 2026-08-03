@@ -59,28 +59,30 @@
 		<ChevronDown class="text-muted-foreground h-4 w-4 shrink-0" />
 	</Select.Trigger>
 
-	<Select.Content
-		class="glass text-popover-foreground border-border z-50 max-h-60 w-[var(--bits-floating-anchor-width)] min-w-[8rem] overflow-auto rounded-lg border p-1 shadow-soft-lg"
-		sideOffset={4}
-	>
-		{#each options as option (option.value)}
-			<Select.Item
-				value={option.value}
-				label={option.label}
-				disabled={option.disabled}
-				class={cn(
-					'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm outline-none select-none',
-					'data-[highlighted]:bg-muted data-[highlighted]:text-foreground',
-					'data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
-				)}
-			>
-				{option.label}
-				{#if option.value === value}
-					<span class="absolute right-2 flex h-3.5 w-3.5 items-center justify-center">
-						<Check class="h-4 w-4" />
-					</span>
-				{/if}
-			</Select.Item>
-		{/each}
-	</Select.Content>
+	<Select.Portal>
+		<Select.Content
+			class="glass text-popover-foreground border-border shadow-soft-lg z-(--z-floating) max-h-60 w-[var(--bits-floating-anchor-width)] min-w-[8rem] overflow-auto rounded-lg border p-1"
+			sideOffset={4}
+		>
+			{#each options as option (option.value)}
+				<Select.Item
+					value={option.value}
+					label={option.label}
+					disabled={option.disabled}
+					class={cn(
+						'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm outline-none select-none',
+						'data-[highlighted]:bg-muted data-[highlighted]:text-foreground',
+						'data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
+					)}
+				>
+					{option.label}
+					{#if option.value === value}
+						<span class="absolute right-2 flex h-3.5 w-3.5 items-center justify-center">
+							<Check class="h-4 w-4" />
+						</span>
+					{/if}
+				</Select.Item>
+			{/each}
+		</Select.Content>
+	</Select.Portal>
 </Select.Root>

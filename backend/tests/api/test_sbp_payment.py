@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import sqlalchemy
 from sqlalchemy import select
 
@@ -304,7 +304,7 @@ async def test_legal_entity_lookup_handles_dadata_transport_error(test_client, a
     monkeypatch.setattr("src.config.CONFIG.DADATA_API_KEY", "test-dadata-key")
 
     async def fake_post(payload):
-        raise httpx.ConnectTimeout("dadata down")
+        raise httpx2.ConnectTimeout("dadata down")
 
     monkeypatch.setattr(dadata_module, "_post", fake_post)
 

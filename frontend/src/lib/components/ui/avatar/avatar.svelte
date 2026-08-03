@@ -39,7 +39,7 @@
 {#if showFallback}
 	<span
 		class={cn(
-			'inline-flex shrink-0 items-center justify-center rounded-full font-semibold leading-none text-white select-none',
+			'inline-flex shrink-0 items-center justify-center rounded-full leading-none font-semibold text-white select-none',
 			SIZE_CLASSES[size],
 			className
 		)}

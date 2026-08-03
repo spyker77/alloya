@@ -50,8 +50,8 @@
 		DEFAULT_VOICE,
 		coerceVoice,
 		PERIOD_DAYS,
-		LEGACY_PERIOD_GRANULARITY,
-		type LegacyChartPeriod,
+		PERIOD_GRANULARITY,
+		type DashboardPeriod,
 		type VoiceType
 	} from '$lib/constants';
 	import {
@@ -63,7 +63,7 @@
 	import {
 		formatCostMinor,
 		formatDate,
-		formatDateISO,
+		todayLocalISO,
 		formatDuration,
 		formatNumber,
 		getErrorMessage,
@@ -91,8 +91,8 @@
 	let assistantCalls: Call[] = $state([]);
 	let assistantCallsTotal = $state(0);
 	let isLoadingAnalytics = $state(false);
-	let chartPeriod: LegacyChartPeriod = $state('7d');
-	let chartGranularity = $derived(LEGACY_PERIOD_GRANULARITY[chartPeriod]);
+	let chartPeriod: DashboardPeriod = $state('week');
+	let chartGranularity = $derived(PERIOD_GRANULARITY[chartPeriod]);
 	const assistantCallsPageSize = 10;
 
 	async function loadAnalytics(showLoading = true) {
@@ -103,8 +103,8 @@
 			isLoadingAnalytics = true;
 		}
 		try {
-			const endDate = formatDateISO(new Date());
-			const startDate = formatDateISO(new Date(Date.now() - PERIOD_DAYS[chartPeriod] * 24 * 60 * 60 * 1000));
+			const endDate = todayLocalISO();
+			const startDate = todayLocalISO(PERIOD_DAYS[chartPeriod]);
 
 			const [summaryRes, callsRes, assistantCallsRes] = await Promise.all([
 				getAnalyticsSummary({
@@ -136,7 +136,7 @@
 		}
 	}
 
-	async function updateChartPeriod(period: LegacyChartPeriod) {
+	async function updateChartPeriod(period: DashboardPeriod) {
 		if (period === chartPeriod) return;
 		chartPeriod = period;
 		await loadAnalytics(false);
@@ -494,7 +494,7 @@
 							<div class="skeleton-shimmer mt-1.5 h-4 w-48 rounded-sm"></div>
 						</CardHeader>
 						<CardContent class="space-y-4">
-							<div class="grid gap-4 md:grid-cols-2">
+							<div class="grid gap-4 @2xl:grid-cols-2">
 								<div class="space-y-2">
 									<div class="skeleton-shimmer h-4 w-16 rounded-sm"></div>
 									<div class="skeleton-shimmer h-10 w-full rounded-sm"></div>
@@ -585,7 +585,7 @@
 		{#if isLoadingAnalytics && !analyticsSummary}
 			<!-- Analytics Skeleton (only on initial load) -->
 			<div class="space-y-6">
-				<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
 					{#each Array.from({ length: 4 }) as _, i (i)}
 						<Card>
 							<CardContent class="p-6">
@@ -611,17 +611,18 @@
 					</div>
 					<SegmentedControl
 						segments={[
-							{ id: '7d', label: m.dashboard_period7d() },
-							{ id: '30d', label: m.dashboard_period30d() },
-							{ id: '90d', label: m.dashboard_period90d() }
+							{ id: 'week', label: m.dashboard_period_week() },
+							{ id: 'month', label: m.dashboard_period_month() },
+							{ id: 'quarter', label: m.dashboard_period_quarter() },
+							{ id: 'year', label: m.dashboard_period_year() }
 						]}
 						value={chartPeriod}
-						onchange={(id) => updateChartPeriod(id as LegacyChartPeriod)}
+						onchange={(id) => updateChartPeriod(id as DashboardPeriod)}
 					/>
 				</div>
 
 				<!-- Summary Cards -->
-				<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
 					<Card>
 						<CardContent class="p-6">
 							<div class="text-muted-foreground text-sm font-medium">{m.dashboard_totalcalls()}</div>
@@ -669,8 +670,7 @@
 								{getSentimentLabel(analyticsSummary.sentiment)}
 							</div>
 							<div class="text-muted-foreground mt-1 text-xs">
-								{analyticsSummary.sentiment.total}
-								{m.assistants_analytics_analyzed()}
+								{m.assistants_analytics_analyzed({ count: analyticsSummary.sentiment.total })}
 							</div>
 						</CardContent>
 					</Card>
@@ -692,7 +692,7 @@
 				{/if}
 
 				<!-- Cost Summary & Sentiment Breakdown (Side by Side) -->
-				<div class="grid gap-4 md:grid-cols-2">
+				<div class="grid gap-4 @2xl:grid-cols-2">
 					<!-- Cost Summary -->
 					<Card>
 						<CardHeader>
@@ -700,7 +700,7 @@
 							<CardDescription>{m.assistants_analytics_costsummarydesc()}</CardDescription>
 						</CardHeader>
 						<CardContent>
-							<div class="grid gap-4 sm:grid-cols-2">
+							<div class="grid gap-4 @xl:grid-cols-2">
 								<div>
 									<div class="text-muted-foreground text-sm">{m.dashboard_totalcost()}</div>
 									<div class="text-2xl font-bold">

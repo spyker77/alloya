@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 
 from src.integrations.base import (
     IntegrationAuthError,
@@ -27,7 +27,7 @@ class AmocrmClient:
         subdomain: str,
         access_token: str,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         clean_subdomain = (subdomain or "").strip().lower()
         if not clean_subdomain:
@@ -74,13 +74,13 @@ class AmocrmClient:
         attempts = DEFAULT_RETRIES if method.upper() == "GET" else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
                     response = await http.request(method, url, params=params, json=json, headers=self._headers())
-            except httpx.TimeoutException as e:
+            except httpx2.TimeoutException as e:
                 last_exc = e
                 logger.warning(f"amocrm_timeout: method={method} path={path} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as e:
+            except httpx2.HTTPError as e:
                 last_exc = e
                 logger.warning(f"amocrm_http_error: method={method} path={path} err={e}")
                 continue
@@ -89,7 +89,7 @@ class AmocrmClient:
 
         raise IntegrationTransientError(f"amoCRM network failure for {method} {path}: {last_exc}")
 
-    def _handle_response(self, method: str, path: str, response: httpx.Response) -> Any:
+    def _handle_response(self, method: str, path: str, response: httpx2.Response) -> Any:
         status = response.status_code
         body_text = response.text[:500]
 

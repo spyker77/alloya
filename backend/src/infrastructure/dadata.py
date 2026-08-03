@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 
 from src.config import CONFIG
 from src.enums.billing import LegalFormEnum
@@ -55,7 +55,7 @@ async def _post(payload: dict[str, Any]) -> dict[str, Any]:
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+    async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT) as client:
         resp = await client.post(DADATA_FINDBYID_URL, json=payload, headers=headers)
         resp.raise_for_status()
         return resp.json()
@@ -68,7 +68,7 @@ async def lookup_by_inn(inn: str) -> LegalEntityLookupResponse | None:
 
     try:
         result = await _post({"query": inn, "count": 1})
-    except httpx.HTTPError as e:
+    except httpx2.HTTPError as e:
         logger.warning(f"DaData lookup transport error for inn={inn}: {e}")
         return None
 

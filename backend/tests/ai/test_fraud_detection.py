@@ -1,8 +1,9 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic_ai.models.test import TestModel
 
-from src.ai.agents.fraud_agent import FraudResult
+from src.ai.agents.fraud_agent import FraudResult, fraud_agent
 from src.ai.fraud_detection import FraudClassification, classify_fraud, decide, metadata_signals
 from src.enums.fraud import FraudRiskLevelEnum
 from src.enums.telephony import SpeakerEnum
@@ -69,12 +70,10 @@ async def test_classify_fraud_skips_too_short():
     assert await classify_fraud([MessageInput(speaker=SpeakerEnum.SYSTEM, content="x")] * 5) is None  # no real turns
 
 
-async def test_classify_fraud_returns_result(monkeypatch):
-    run_result = MagicMock()
-    run_result.output = _result(FraudRiskLevelEnum.HIGH)
-    run_result.usage = MagicMock()  # usage is a property now (not a method)
-    monkeypatch.setattr("src.ai.fraud_detection.fraud_agent.run", AsyncMock(return_value=run_result))
-    out = await classify_fraud(_convo(2))
+async def test_classify_fraud_returns_result():
+    override = _result(FraudRiskLevelEnum.HIGH)
+    with fraud_agent.override(model=TestModel(custom_output_args=override.model_dump())):
+        out = await classify_fraud(_convo(2))
     assert isinstance(out, FraudClassification)
     assert out.result.risk_level == FraudRiskLevelEnum.HIGH
 

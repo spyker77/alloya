@@ -1,6 +1,12 @@
 import { browser } from '$app/environment';
 
-export { prefersReducedMotion } from 'svelte/motion';
+import { prefersReducedMotion } from 'svelte/motion';
+
+export { prefersReducedMotion };
+
+export function scrollBehavior(): ScrollBehavior {
+	return prefersReducedMotion.current ? 'auto' : 'smooth';
+}
 
 export function motionMs(token: string, fallback = 0): number {
 	if (!browser) return fallback;

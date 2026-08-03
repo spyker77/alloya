@@ -129,12 +129,12 @@ class TelephonyCostReconciler:
                     Call.status == CallStatusEnum.COMPLETED,
                     Call.call_sid.is_not(None),
                     Call.ended_at >= cutoff,
-                    Call.id.not_in(
-                        select(CostEvent.call_id).where(
-                            CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE,
-                            CostEvent.call_id.is_not(None),
-                        )
-                    ),
+                    ~select(CostEvent.id)
+                    .where(
+                        CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE,
+                        CostEvent.call_id == Call.id,
+                    )
+                    .exists(),
                 )
                 .limit(self.BATCH_SIZE)
             )

@@ -379,7 +379,7 @@
 		<Alert variant="error">{wsState.error}</Alert>
 	{/if}
 
-	<div class="grid gap-6 lg:grid-cols-3">
+	<div class="grid gap-6 @4xl:grid-cols-3">
 		<Card class="lg:col-span-1">
 			<CardHeader>
 				<CardTitle class="text-lg">{m.live_callslist()}</CardTitle>
@@ -542,7 +542,7 @@
 
 					{#if selectedCall.status === CallStatus.PROCESSING}
 						<div class="border-border mt-4 space-y-2 border-t pt-3">
-							<div class="scrollbar-thin flex gap-1.5 overflow-x-auto pb-1">
+							<div class="flex scrollbar-thin gap-1.5 overflow-x-auto pb-1">
 								{#each WHISPER_PRESETS as preset (preset.key)}
 									<button
 										class="border-border text-muted-foreground hover:bg-muted hover:text-foreground shrink-0 cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-50"
@@ -587,7 +587,7 @@
 
 				{#if selectedCall && selectedCall.status !== CallStatus.PROCESSING}
 					{@const conversationMessageCount = selectedCall.messages?.filter(isConversationMessage).length || 0}
-					<div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+					<div class="mt-4 grid grid-cols-1 gap-3 sm:gap-4 @xl:grid-cols-3">
 						<div class="bg-muted/30 rounded-xl p-3 text-center">
 							<div class="text-foreground text-2xl font-bold">
 								{formatDuration(selectedCall.duration)}

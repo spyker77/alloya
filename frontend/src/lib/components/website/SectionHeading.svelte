@@ -13,11 +13,11 @@
 </script>
 
 <div class={cn('mb-12 max-w-3xl lg:mb-16', align === 'center' && 'mx-auto text-center', className)}>
-	<h2 class="text-foreground text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl">
+	<h2 class="text-foreground text-3xl font-bold tracking-tight text-balance sm:text-4xl lg:text-5xl">
 		{@render title()}
 	</h2>
 	{#if subtitle}
-		<p class="text-muted-foreground mt-4 text-lg sm:text-xl">
+		<p class="text-muted-foreground mt-4 text-lg text-pretty sm:text-xl">
 			{@render subtitle()}
 		</p>
 	{/if}

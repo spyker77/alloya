@@ -30,7 +30,6 @@
 	let { data } = $props();
 	let campaigns: Campaign[] = $derived(data.campaigns);
 	let assistants = $derived(data.assistants);
-	let error = $state('');
 	let pageSize = $state(20);
 
 	// Filter state — initialized from URL params
@@ -72,8 +71,8 @@
 
 	const list = createFilteredList({
 		pageSize: 20,
-		initialTotal: data.totalCampaigns,
-		initialPage: data.currentPage,
+		serverTotal: () => data.totalCampaigns,
+		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
 			replaceState(updateUrl(targetPage), {});
 			const response = await listCampaigns({
@@ -90,10 +89,6 @@
 
 	const currentPage = $derived(list.page);
 	const totalPages = $derived(list.totalPages);
-
-	$effect(() => {
-		if (list.error) error = list.error;
-	});
 
 	const handleSearchInput = () => list.search();
 	const handleFilterChange = () => void list.apply();
@@ -154,8 +149,8 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if error}
-		<Alert variant="error">{error}</Alert>
+	{#if list.error}
+		<Alert variant="error">{list.error}</Alert>
 	{/if}
 
 	{#if list.total > 0 || hasActiveFilters}

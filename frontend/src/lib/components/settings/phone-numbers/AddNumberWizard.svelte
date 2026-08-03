@@ -63,7 +63,7 @@
 		type="button"
 		{onclick}
 		aria-label={title}
-		class="group flex flex-col items-start gap-3 rounded-lg border-2 p-4 text-left transition-all focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:outline-none {primary
+		class="group focus-visible:ring-primary flex flex-col items-start gap-3 rounded-lg border-2 p-4 text-left transition-all focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none {primary
 			? 'border-primary/40 hover:border-primary hover:bg-primary/5'
 			: 'border-border hover:border-foreground/30 hover:bg-muted/30'}"
 	>
@@ -86,7 +86,7 @@
 
 {#snippet shell()}
 	{#if step === 'goal'}
-		<div class="grid gap-3 sm:grid-cols-2">
+		<div class="grid gap-3 @xl:grid-cols-2">
 			{@render choice(
 				Radio,
 				m.settings_addnumber_goal_new(),
@@ -102,7 +102,7 @@
 			)}
 		</div>
 	{:else if step === 'connect'}
-		<div class="grid gap-3 sm:grid-cols-2">
+		<div class="grid gap-3 @xl:grid-cols-2">
 			{@render choice(
 				PhoneForwarded,
 				m.settings_phonenumber_addforwarding(),
@@ -128,7 +128,7 @@
 				type="button"
 				onclick={back}
 				aria-label={m.settings_addnumber_back()}
-				class="text-muted-foreground hover:text-foreground -ml-1 mb-4 inline-flex items-center gap-1 rounded text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:outline-none"
+				class="text-muted-foreground hover:text-foreground focus-visible:ring-primary mb-4 -ml-1 inline-flex items-center gap-1 rounded text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
 			>
 				<ChevronLeft class="h-4 w-4" strokeWidth={2} aria-hidden="true" />
 				{m.settings_addnumber_back()}

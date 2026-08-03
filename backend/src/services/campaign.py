@@ -266,7 +266,9 @@ class CampaignService:
             return False
 
         pending_result = await self.db.execute(
-            select(func.count(Call.id)).where(
+            select(func.count())
+            .select_from(Call)
+            .where(
                 Call.campaign_id == campaign_id,
                 Call.status.in_([CallStatusEnum.QUEUED, CallStatusEnum.PROCESSING]),
             )

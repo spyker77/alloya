@@ -230,12 +230,11 @@ describe('WebSocketStore', () => {
 		expect(ws.error).toBe('Authentication expired');
 	});
 
-	it('gives up after MAX_RECONNECT_ATTEMPTS and surfaces a network-reconnect error', async () => {
+	it('surfaces a network-reconnect error past MAX_RECONNECT_ATTEMPTS but never stops retrying', async () => {
 		const ws = await loadStore();
 		ws.connect();
 		sockets[0].onopen?.();
 
-		// 5 abnormal closes → 5 backoff schedules; 6th finds attempts exhausted.
 		for (let i = 0; i < 6; i++) {
 			const last = sockets[sockets.length - 1];
 			last.onclose?.({ code: 1011 });
@@ -243,6 +242,12 @@ describe('WebSocketStore', () => {
 		}
 
 		expect(ws.error).toBe('network-reconnect');
+
+		const attemptsSoFar = sockets.length;
+		sockets[sockets.length - 1].onclose?.({ code: 1011 });
+		await vi.runAllTimersAsync();
+
+		expect(sockets.length).toBeGreaterThan(attemptsSoFar);
 	});
 
 	it('onerror sets error status', async () => {

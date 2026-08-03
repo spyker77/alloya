@@ -178,7 +178,7 @@
 		<Alert variant="error">{error}</Alert>
 	{/if}
 
-	<div class="grid gap-6 lg:grid-cols-2">
+	<div class="grid gap-6 @4xl:grid-cols-2">
 		<!-- Update Email -->
 		<Card>
 			<form onsubmit={handleUpdateEmail}>

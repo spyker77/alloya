@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import ClassVar
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from sqlalchemy import func, select
 
@@ -45,10 +45,10 @@ class _FakeResponse:
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
-            raise httpx.HTTPStatusError(
+            raise httpx2.HTTPStatusError(
                 "err",
-                request=httpx.Request("POST", "https://api-metrika.yandex.net/"),
-                response=httpx.Response(self.status_code, request=httpx.Request("POST", "https://x/")),
+                request=httpx2.Request("POST", "https://api-metrika.yandex.net/"),
+                response=httpx2.Response(self.status_code, request=httpx2.Request("POST", "https://x/")),
             )
 
 
@@ -74,7 +74,7 @@ def _mock_metrica(monkeypatch, status_code: int = 200):
     monkeypatch.setattr(conversion_module.CONFIG, "METRICA_ENABLED", True)
     monkeypatch.setattr(conversion_module.CONFIG, "METRICA_OAUTH_TOKEN", "token123")
     monkeypatch.setattr(conversion_module.CONFIG, "METRICA_COUNTER_ID", "98765")
-    monkeypatch.setattr("src.infrastructure.metrica.httpx.AsyncClient", lambda: _FakeClient(status_code))
+    monkeypatch.setattr("src.infrastructure.metrica.httpx2.AsyncClient", lambda: _FakeClient(status_code))
     monkeypatch.setattr("src.infrastructure.metrica.METRICA_MIN_WAIT", 0)
     monkeypatch.setattr("src.infrastructure.metrica.METRICA_MAX_WAIT", 0)
 

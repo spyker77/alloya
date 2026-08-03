@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import orjson
 import pytest
 
@@ -10,12 +10,12 @@ from src.notifications.base import (
 from src.notifications.max.client import MaxBotClient
 
 
-def _ok(body) -> httpx.Response:
-    return httpx.Response(200, json=body)
+def _ok(body) -> httpx2.Response:
+    return httpx2.Response(200, json=body)
 
 
-def _http_status(status: int, body: dict | None = None) -> httpx.Response:
-    return httpx.Response(status, json=body or {})
+def _http_status(status: int, body: dict | None = None) -> httpx2.Response:
+    return httpx2.Response(status, json=body or {})
 
 
 def test_constructor_rejects_empty_token():
@@ -26,7 +26,7 @@ def test_constructor_rejects_empty_token():
 async def test_send_message_to_user_uses_bare_authorization_header():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["method"] = request.method
         seen["path"] = request.url.path
         seen["query"] = dict(request.url.params)
@@ -34,7 +34,7 @@ async def test_send_message_to_user_uses_bare_authorization_header():
         seen["body"] = request.content
         return _ok({"message": {"id": "abc"}})
 
-    client = MaxBotClient("secret-token", transport=httpx.MockTransport(handler))
+    client = MaxBotClient("secret-token", transport=httpx2.MockTransport(handler))
     result = await client.send_message_to_user(user_id="42", text="привет")
 
     assert seen["method"] == "POST"
@@ -50,11 +50,11 @@ async def test_send_message_to_user_uses_bare_authorization_header():
 async def test_send_message_truncates_to_4000_chars():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["body"] = request.content
         return _ok({"message": {}})
 
-    client = MaxBotClient("token", transport=httpx.MockTransport(handler))
+    client = MaxBotClient("token", transport=httpx2.MockTransport(handler))
     long_text = "x" * 5000
     await client.send_message_to_user(user_id="1", text=long_text)
     # The text field should be truncated to exactly 4000 chars even though
@@ -67,11 +67,11 @@ async def test_send_message_truncates_to_4000_chars():
 async def test_send_message_with_link_attaches_inline_keyboard():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["body"] = request.content
         return _ok({"message": {}})
 
-    client = MaxBotClient("token", transport=httpx.MockTransport(handler))
+    client = MaxBotClient("token", transport=httpx2.MockTransport(handler))
     await client.send_message_to_user(
         user_id="1",
         text="hello",
@@ -83,10 +83,10 @@ async def test_send_message_with_link_attaches_inline_keyboard():
 
 
 async def test_get_me_returns_dict():
-    def handler(_: httpx.Request) -> httpx.Response:
+    def handler(_: httpx2.Request) -> httpx2.Response:
         return _ok({"user_id": 5, "name": "Alloya", "is_bot": True})
 
-    client = MaxBotClient("token", transport=httpx.MockTransport(handler))
+    client = MaxBotClient("token", transport=httpx2.MockTransport(handler))
     me = await client.get_me()
     assert me["user_id"] == 5
 
@@ -105,7 +105,7 @@ async def test_get_me_returns_dict():
 async def test_http_error_mapping(status, expected_exc):
     client = MaxBotClient(
         "token",
-        transport=httpx.MockTransport(lambda r: _http_status(status, {"error": "boom"})),
+        transport=httpx2.MockTransport(lambda r: _http_status(status, {"error": "boom"})),
     )
     with pytest.raises(expected_exc):
         await client.send_message_to_user(user_id="1", text="hi")

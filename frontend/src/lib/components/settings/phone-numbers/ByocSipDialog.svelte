@@ -207,7 +207,7 @@
 				</Label>
 			</div>
 
-			<div class="grid gap-3 sm:grid-cols-2">
+			<div class="grid gap-3 @xl:grid-cols-2">
 				<div class="space-y-2">
 					<Label for="byocSipUsername">{m.settings_phonebyoc_username()}</Label>
 					<Input

@@ -1,7 +1,7 @@
 from pathlib import Path
 from uuid import uuid4
 
-import httpx
+import httpx2
 
 from src.config import CONFIG
 from src.infrastructure.storage import (
@@ -127,7 +127,7 @@ async def test_get_file_url_is_direct_and_fetchable():
     assert not url.startswith("/storage/"), f"No same-origin proxy path expected: {url}"
 
     # The presigned signature must validate against the real endpoint (proves the host is intact).
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         response = await client.get(url)
     assert response.status_code == 200, response.text
     assert response.content == audio_data

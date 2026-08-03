@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-import httpx
+import httpx2
 import orjson
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -49,9 +49,9 @@ def resolve_test_forward_phone(cli_value: str | None) -> str:
 
 def check_server(base_url: str) -> None:
     try:
-        httpx.get(f"{base_url}/health", timeout=5)
+        httpx2.get(f"{base_url}/health", timeout=5)
         print("✅ Server is running")
-    except httpx.ConnectError:
+    except httpx2.ConnectError:
         print("❌ Server is not running!")
         print("💡 Start the server with: make up")
         sys.exit(1)
@@ -76,7 +76,7 @@ class AuthHeaders(dict):
         if time.monotonic() - self._obtained_at < self._REFRESH_AFTER_SECS:
             return  # still fresh
 
-        resp = httpx.post(
+        resp = httpx2.post(
             f"{self._base_url}/api/auth/login",
             json={"email": self._email, "password": self._password},
             timeout=10,
@@ -91,7 +91,7 @@ class AuthHeaders(dict):
 
 
 def get_auth_headers(base_url: str, email: str = DEFAULT_EMAIL, password: str = DEFAULT_PASSWORD) -> AuthHeaders:
-    login_response = httpx.post(f"{base_url}/api/auth/login", json={"email": email, "password": password}, timeout=10)
+    login_response = httpx2.post(f"{base_url}/api/auth/login", json={"email": email, "password": password}, timeout=10)
 
     if login_response.status_code == 200:
         token = login_response.json()["access_token"]
@@ -99,7 +99,7 @@ def get_auth_headers(base_url: str, email: str = DEFAULT_EMAIL, password: str = 
         return AuthHeaders(token, base_url, email, password)
 
     # User doesn't exist, register first.
-    register_response = httpx.post(
+    register_response = httpx2.post(
         f"{base_url}/api/auth/register",
         json={"email": email, "password": password},
         timeout=10,
@@ -121,7 +121,7 @@ def get_or_create_assistant_by_name(
     config: dict,
     update_existing: bool = True,
 ) -> str:
-    response = httpx.get(f"{base_url}/api/assistants?page_size=100", headers=auth_headers, timeout=10)
+    response = httpx2.get(f"{base_url}/api/assistants?page_size=100", headers=auth_headers, timeout=10)
 
     if response.status_code == 200:
         for assistant in response.json().get("items", []):
@@ -131,7 +131,7 @@ def get_or_create_assistant_by_name(
                     # Update the existing assistant with the new config.
                     print(f"📝 Updating existing assistant: {name} ({assistant_id})...")
                     config["name"] = name
-                    update_response = httpx.patch(
+                    update_response = httpx2.patch(
                         f"{base_url}/api/assistants/{assistant_id}",
                         headers=auth_headers,
                         json=config,
@@ -148,7 +148,7 @@ def get_or_create_assistant_by_name(
     # Create new assistant.
     print(f"📝 Creating assistant: {name}...")
     config["name"] = name
-    create_response = httpx.post(f"{base_url}/api/assistants", headers=auth_headers, json=config, timeout=10)
+    create_response = httpx2.post(f"{base_url}/api/assistants", headers=auth_headers, json=config, timeout=10)
 
     if create_response.status_code in [200, 201]:
         assistant = create_response.json()
@@ -171,7 +171,7 @@ def monitor_call(
 
     while time.time() - start_time < timeout:
         try:
-            response = httpx.get(f"{base_url}/api/calls/{job_id}/status", headers=auth_headers, timeout=10)
+            response = httpx2.get(f"{base_url}/api/calls/{job_id}/status", headers=auth_headers, timeout=10)
 
             if response.status_code != 200:
                 print(f"❌ Failed to get status: {response.status_code}")
@@ -208,7 +208,7 @@ def monitor_call(
 def cleanup_test_call(base_url: str, auth_headers: dict, call_id: str) -> None:
     print("\n🧹 Cleaning up test call...")
     try:
-        response = httpx.post(f"{base_url}/api/calls/{call_id}/hangup", headers=auth_headers, timeout=10)
+        response = httpx2.post(f"{base_url}/api/calls/{call_id}/hangup", headers=auth_headers, timeout=10)
         if response.status_code == 200:
             print("✓ Test call cleaned up (phone slot released)")
         else:
@@ -346,7 +346,7 @@ def upload_knowledge_document(base_url: str, auth_headers: dict, file_path) -> s
     print(f"📄 Uploading {file_path.name}...")
 
     with file_path.open("rb") as f:
-        response = httpx.post(
+        response = httpx2.post(
             f"{base_url}/api/knowledge",
             headers=auth_headers,
             files={"file": (file_path.name, f, "text/markdown")},
@@ -368,7 +368,7 @@ def wait_for_processing(base_url: str, auth_headers: dict, doc_id: str, timeout:
 
     start = time.time()
     while time.time() - start < timeout:
-        response = httpx.get(f"{base_url}/api/knowledge/{doc_id}", headers=auth_headers, timeout=10)
+        response = httpx2.get(f"{base_url}/api/knowledge/{doc_id}", headers=auth_headers, timeout=10)
 
         if response.status_code != 200:
             print(f"❌ Failed to check status: {response.status_code}")
@@ -394,7 +394,7 @@ def wait_for_processing(base_url: str, auth_headers: dict, doc_id: str, timeout:
 def link_document_to_assistant(base_url: str, auth_headers: dict, assistant_id: str, doc_id: str) -> None:
     print("🔗 Linking document to assistant...")
 
-    response = httpx.patch(
+    response = httpx2.patch(
         f"{base_url}/api/assistants/{assistant_id}",
         headers=auth_headers,
         json={"knowledge_document_ids": [doc_id]},
@@ -410,7 +410,7 @@ def link_document_to_assistant(base_url: str, auth_headers: dict, assistant_id: 
 
 
 def assign_phone_to_assistant(base_url: str, auth_headers: dict, assistant_id: str) -> tuple[str, str, str | None]:
-    response = httpx.get(f"{base_url}/api/phone-numbers", headers=auth_headers, timeout=10)
+    response = httpx2.get(f"{base_url}/api/phone-numbers", headers=auth_headers, timeout=10)
     if response.status_code != 200:
         print(f"❌ Failed to list phone numbers: {response.status_code} - {response.text}")
         sys.exit(1)
@@ -435,7 +435,7 @@ def assign_phone_to_assistant(base_url: str, auth_headers: dict, assistant_id: s
         return phone_id, phone_number, previous_assistant
 
     print(f"📱 Reassigning {phone_number} to assistant {assistant_id}...")
-    update_response = httpx.patch(
+    update_response = httpx2.patch(
         f"{base_url}/api/phone-numbers/{phone_id}",
         headers=auth_headers,
         json={"assistant_id": assistant_id},
@@ -617,7 +617,7 @@ def validate_self_improve_results(
 
 
 def find_inbound_call(base_url: str, auth_headers: dict, outbound_call_id: str) -> dict | None:
-    response = httpx.get(
+    response = httpx2.get(
         f"{base_url}/api/calls?page_size=10&sort_by=created_at&sort_order=desc",
         headers=auth_headers,
         timeout=10,

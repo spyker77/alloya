@@ -1,7 +1,8 @@
 import { plural } from './plural';
 import { common_calls_count } from './messages-shared';
 
-export const assistants_analytics_analyzed = (): string => 'звонков проанализировано';
+export const assistants_analytics_analyzed = (p: { count: number }): string =>
+	`${p.count} ${plural(p.count, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонков' })} проанализировано`;
 export const assistants_analytics_avgcostpercall = (): string => 'Средняя стоимость звонка';
 export const assistants_analytics_avgduration = (): string => 'Среднее время звонка';
 export const assistants_analytics_callvolume = (): string => 'Количество звонков';
@@ -10,8 +11,8 @@ export const assistants_analytics_completed = (): string => 'завершено'
 export const assistants_analytics_costsummary = (): string => 'Расходы';
 export const assistants_analytics_costsummarydesc = (): string => 'Использование и расходы по этому ассистенту.';
 export const assistants_analytics_errors = (): string => 'ошибок';
-export const assistants_analytics_mixed = (): string => 'Смешанный';
-export const assistants_analytics_mostlypositive = (): string => 'В основном позитивный';
+export const assistants_analytics_mixed = (): string => 'Смешанное';
+export const assistants_analytics_mostlypositive = (): string => 'В основном позитивное';
 export const assistants_analytics_needsattention = (): string => 'Требует внимания';
 export const assistants_analytics_nodata = (): string =>
 	'Данных пока нет. Совершите несколько звонков с этим ассистентом, чтобы увидеть показатели эффективности.';
@@ -117,7 +118,7 @@ export const assistants_form_transcriptemailinvalid = (): string => 'Введи�
 export const assistants_form_transcriptemailplaceholder = (): string => 'email@example.com';
 export const assistants_form_transcriptemails = (): string => 'Отправка результатов звонка';
 export const assistants_form_transcriptemailsdesc = (): string =>
-	'Отправлять транскрипции и резюме звонков этим получателям по почте после каждого звонка. Для личных уведомлений в Telegram или MAX откройте Настройки → Уведомления.';
+	'Отправлять транскрипции и резюме звонков этим получателям по почте после каждого звонка.';
 export const assistants_form_transferenable = (): string => 'Разрешить перевод звонка';
 export const assistants_form_transfertool = (): string => 'Перевод звонка';
 export const assistants_form_transfertooldesc = (): string =>
@@ -388,6 +389,7 @@ export const calls_status_completed = (): string => 'Завершён';
 export const calls_status_error = (): string => 'Ошибка';
 export const calls_status_processing = (): string => 'Обработка';
 export const calls_status_queued = (): string => 'В очереди';
+export const calls_status_rejected = (): string => 'Отклонён';
 export const calls_status_scheduled = (): string => 'Запланирован';
 export const calls_stats_avgpercall = (): string => 'Среднее за звонок';
 export const calls_subtitle = (): string => 'Просмотр и управление историей звонков.';
@@ -537,6 +539,7 @@ export const dashboard_completed_count = (p: { count: number }): string =>
 	});
 export const dashboard_createfirstassistant = (): string => 'Создайте первого ассистента';
 export const dashboard_error = (): string => 'Ошибка';
+export const dashboard_chart_other = (): string => 'Прочие';
 export const dashboard_error_count = (p: { count: number }): string =>
 	plural(p.count, {
 		one: `${p.count} ошибка`,
@@ -561,9 +564,6 @@ export const dashboard_nocallsdescription = (): string =>
 export const dashboard_nocallsinperiod = (): string => 'Нет звонков за этот период';
 export const dashboard_nocallsyet = (): string => 'Звонков пока нет';
 export const dashboard_nosentimentdata = (): string => 'Нет данных о настроении';
-export const dashboard_period30d = (): string => '30 дней';
-export const dashboard_period7d = (): string => '7 дней';
-export const dashboard_period90d = (): string => '90 дней';
 export const dashboard_period_month = (): string => 'Месяц';
 export const dashboard_period_month_label = (): string => 'За последние 30 дней';
 export const dashboard_period_quarter = (): string => 'Квартал';

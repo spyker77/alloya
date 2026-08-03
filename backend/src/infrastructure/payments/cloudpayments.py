@@ -5,7 +5,7 @@ from base64 import b64encode
 from enum import StrEnum
 from typing import Any
 
-import httpx
+import httpx2
 import orjson
 
 from src.config import CONFIG
@@ -30,7 +30,7 @@ class _CloudPaymentsStatus(StrEnum):
 
 
 class CloudPaymentsProvider:
-    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, transport: httpx2.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
 
     def _auth(self) -> tuple[str, str]:
@@ -38,7 +38,7 @@ class CloudPaymentsProvider:
 
     @retry_transient
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.post(f"{BASE_URL}{path}", json=payload, auth=self._auth())
             resp.raise_for_status()
             return resp.json()
@@ -86,7 +86,7 @@ class CloudPaymentsProvider:
             logger.warning(f"CloudPayments checkout failed: {error_msg}")
             return CheckoutResult(success=False, error=error_msg)
 
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.exception("CloudPayments API error during checkout")
             return CheckoutResult(success=False, error=str(e))
 
@@ -130,14 +130,14 @@ class CloudPaymentsProvider:
             error_msg = result.get("Message") or "Unknown error"
             logger.warning(f"CloudPayments subscription checkout failed: {error_msg}")
             return CheckoutResult(success=False, error=error_msg)
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.exception("CloudPayments API error during subscription checkout")
             return CheckoutResult(success=False, error=str(e))
 
     async def find_subscription_id(self, account_id: str) -> str | None:
         try:
             result = await self._post("/subscriptions/find", {"accountId": account_id})
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.warning(f"CloudPayments /subscriptions/find failed for account_id={account_id}: {e}")
             return None
         if not result.get("Success"):
@@ -152,7 +152,7 @@ class CloudPaymentsProvider:
     async def cancel_subscription(self, subscription_id: str) -> bool:
         try:
             result = await self._post("/subscriptions/cancel", {"Id": subscription_id})
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.warning(f"CloudPayments /subscriptions/cancel failed for id={subscription_id}: {e}")
             return False
         return bool(result.get("Success"))
@@ -160,7 +160,7 @@ class CloudPaymentsProvider:
     async def get_status(self, transaction_id: str) -> WebhookEvent | None:
         try:
             result = await self._post("/payments/find", {"InvoiceId": transaction_id})
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.warning(f"CloudPayments /payments/find failed for transaction_id={transaction_id}: {e}")
             return None
 

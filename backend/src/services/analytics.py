@@ -23,7 +23,7 @@ from src.schemas.analytics import (
     SentimentBreakdown,
 )
 from src.utils.db_utils import local_ts
-from src.utils.time_utils import current_business_time
+from src.utils.time_utils import current_business_time, local_day_end, local_day_start
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +68,9 @@ class AnalyticsService:
         ).where(Call.workspace_id == workspace_id)
 
         if start_date:
-            query = query.where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) >= start_date)
+            query = query.where(Call.created_at >= local_day_start(start_date, CONFIG.TIMEZONE))
         if end_date:
-            query = query.where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) <= end_date)
+            query = query.where(Call.created_at < local_day_end(end_date, CONFIG.TIMEZONE))
         if assistant_id:
             query = query.where(Call.assistant_id == assistant_id)
 
@@ -124,8 +124,8 @@ class AnalyticsService:
                 func.coalesce(func.sum(Call.billed_cost), 0).label("cost"),
             )
             .where(Call.workspace_id == workspace_id)
-            .where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) >= start_date)
-            .where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) <= end_date)
+            .where(Call.created_at >= local_day_start(start_date, CONFIG.TIMEZONE))
+            .where(Call.created_at < local_day_end(end_date, CONFIG.TIMEZONE))
             .group_by(period_expr)
             .order_by(period_expr)
         )
@@ -188,8 +188,9 @@ class AnalyticsService:
             )
             .join(Call, Call.assistant_id == Assistant.id)
             .where(Assistant.workspace_id == workspace_id)
-            .where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) >= start_date)
-            .where(func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) <= end_date)
+            .where(Call.workspace_id == workspace_id)
+            .where(Call.created_at >= local_day_start(start_date, CONFIG.TIMEZONE))
+            .where(Call.created_at < local_day_end(end_date, CONFIG.TIMEZONE))
             .group_by(Assistant.id, Assistant.name)
             .order_by(func.count(Call.id).desc())
         )

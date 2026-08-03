@@ -13,6 +13,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import { SkeletonTable } from '$lib/components/ui/skeleton';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
@@ -167,9 +168,7 @@
 		{/if}
 
 		{#if apiKeysLoad.isLoading}
-			<div class="flex items-center justify-center py-12">
-				<Spinner size="lg" />
-			</div>
+			<SkeletonTable columns={5} />
 		{:else if apiKeysLoad.error}
 			<LoadError onRetry={() => apiKeysLoad.run()} />
 		{:else if apiKeys.length === 0}

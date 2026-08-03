@@ -1,3 +1,4 @@
+import type { CallStatusEnum } from '$lib/api/generated';
 import * as m from '$lib/i18n/messages-dashboard';
 import { PaymentStatus, type PaymentStatusType, SubscriptionStatus, type SubscriptionStatusType } from '$lib/constants';
 
@@ -20,8 +21,9 @@ const CALL_STATUS = {
 	error: m.calls_status_error,
 	processing: m.calls_status_processing,
 	queued: m.calls_status_queued,
+	rejected: m.calls_status_rejected,
 	scheduled: m.calls_status_scheduled
-} as const;
+} as const satisfies Record<CallStatusEnum, () => string>;
 
 export function callStatusLabel(status: string) {
 	return CALL_STATUS[status as keyof typeof CALL_STATUS]?.() ?? status;

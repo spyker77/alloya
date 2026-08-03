@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 
 from src.enums.integration import IntegrationProviderEnum
@@ -15,8 +15,8 @@ from src.integrations.bnovo.tools import FIND_BOOKING_BY_PHONE
 DOC_BOOKINGS_MAX_LIMIT = 50
 
 
-def _auth_response(token: str = "test-jwt") -> httpx.Response:
-    return httpx.Response(
+def _auth_response(token: str = "test-jwt") -> httpx2.Response:
+    return httpx2.Response(
         200,
         json={"data": {"access_token": token, "token_type": "bearer", "expires_in": 86400}},
     )
@@ -38,11 +38,11 @@ def _make_context(config: dict | None = None) -> IntegrationContext:
 
 
 async def test_validator_returns_connect_result_with_hotel_id(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/roomtypes"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap(
                     {
@@ -51,7 +51,7 @@ async def test_validator_returns_connect_result_with_hotel_id(patch_integration_
                     }
                 ),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     result = await bnovo_provider.validate_credentials({"account_id": 32145, "api_password": "secret"})
@@ -61,12 +61,12 @@ async def test_validator_returns_connect_result_with_hotel_id(patch_integration_
 
 
 async def test_validator_falls_back_when_room_types_empty(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/roomtypes"):
-            return httpx.Response(200, json=_wrap({"room_types": [], "meta": {}}))
-        return httpx.Response(404)
+            return httpx2.Response(200, json=_wrap({"room_types": [], "meta": {}}))
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     result = await bnovo_provider.validate_credentials({"account_id": 32145, "api_password": "secret"})
@@ -89,11 +89,11 @@ async def test_validator_rejects_bad_credentials(patch_integration_client, crede
 
 
 async def test_check_availability_returns_free_room_types(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/availability/roomtypes"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap(
                     {
@@ -111,7 +111,7 @@ async def test_check_availability_returns_free_room_types(patch_integration_clie
                 ),
             )
         if request.url.path.endswith("/api/v1/roomtypes"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap(
                     {
@@ -123,7 +123,7 @@ async def test_check_availability_returns_free_room_types(patch_integration_clie
                     }
                 ),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -138,14 +138,14 @@ async def test_check_availability_returns_free_room_types(patch_integration_clie
 
 
 async def test_check_availability_handles_no_free_rooms(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/availability/roomtypes"):
-            return httpx.Response(200, json=_wrap({}))
+            return httpx2.Response(200, json=_wrap({}))
         if request.url.path.endswith("/api/v1/roomtypes"):
-            return httpx.Response(200, json=_wrap({"room_types": [], "meta": {}}))
-        return httpx.Response(404)
+            return httpx2.Response(200, json=_wrap({"room_types": [], "meta": {}}))
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -173,11 +173,11 @@ async def test_check_availability_validates_dates(patch_integration_client, argu
 
 
 async def test_find_booking_by_phone_matches_on_last_10_digits(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/bookings"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap(
                     {
@@ -209,7 +209,7 @@ async def test_find_booking_by_phone_matches_on_last_10_digits(patch_integration
                     }
                 ),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -224,12 +224,12 @@ async def test_find_booking_by_phone_matches_on_last_10_digits(patch_integration
 
 
 async def test_find_booking_by_phone_handles_no_match(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/bookings"):
-            return httpx.Response(200, json=_wrap({"bookings": [], "meta": {"total": 0}}))
-        return httpx.Response(404)
+            return httpx2.Response(200, json=_wrap({"bookings": [], "meta": {"total": 0}}))
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -243,13 +243,13 @@ async def test_find_booking_by_phone_handles_no_match(patch_integration_client):
 async def test_find_booking_by_phone_uses_default_date_window(patch_integration_client):
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/bookings"):
             seen["params"] = dict(request.url.params)
-            return httpx.Response(200, json=_wrap({"bookings": [], "meta": {}}))
-        return httpx.Response(404)
+            return httpx2.Response(200, json=_wrap({"bookings": [], "meta": {}}))
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     await bnovo_provider.execute_tool(
@@ -304,14 +304,14 @@ async def test_find_booking_by_phone_pages_past_the_first_50(patch_integration_c
     }
     seen: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/bookings"):
             params = dict(request.url.params)
             seen.append(params)
             offset = int(params["offset"])
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap(
                     {
@@ -320,7 +320,7 @@ async def test_find_booking_by_phone_pages_past_the_first_50(patch_integration_c
                     }
                 ),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -336,7 +336,7 @@ async def test_find_booking_by_phone_pages_past_the_first_50(patch_integration_c
 async def test_find_booking_by_phone_stops_paging_once_meta_total_is_covered(patch_integration_client):
     seen: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/bookings"):
@@ -344,11 +344,11 @@ async def test_find_booking_by_phone_stops_paging_once_meta_total_is_covered(pat
             seen.append(params)
             offset = int(params["offset"])
             rows = [_booking(offset + i, f"+7(900)000-00-{i:02d}") for i in range(50 if offset == 0 else 10)]
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap({"bookings": rows, "meta": {"total": 60, "limit": 50, "offset": offset}}),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -363,7 +363,7 @@ async def test_find_booking_by_phone_stops_paging_once_meta_total_is_covered(pat
 async def test_find_booking_by_phone_admits_it_could_not_scan_everything(patch_integration_client):
     seen: list[dict] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/bookings"):
@@ -371,11 +371,11 @@ async def test_find_booking_by_phone_admits_it_could_not_scan_everything(patch_i
             seen.append(params)
             offset = int(params["offset"])
             rows = [_booking(offset + i, f"+7(900)000-00-{i:02d}") for i in range(DOC_BOOKINGS_MAX_LIMIT)]
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap({"bookings": rows, "meta": {"total": 99999, "limit": 50, "offset": offset}}),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -390,11 +390,11 @@ async def test_find_booking_by_phone_admits_it_could_not_scan_everything(patch_i
 
 
 async def test_check_availability_ignores_the_check_out_day(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/availability/roomtypes"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap(
                     {
@@ -407,11 +407,11 @@ async def test_check_availability_ignores_the_check_out_day(patch_integration_cl
                 ),
             )
         if request.url.path.endswith("/api/v1/roomtypes"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap({"room_types": [{"id": 71, "name": "Стандарт"}], "meta": {"total": 1, "limit": 30}}),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -423,11 +423,11 @@ async def test_check_availability_ignores_the_check_out_day(patch_integration_cl
 
 
 async def test_check_availability_never_speaks_a_raw_room_type_id(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/availability/roomtypes"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap(
                     {
@@ -445,11 +445,11 @@ async def test_check_availability_never_speaks_a_raw_room_type_id(patch_integrat
                 ),
             )
         if request.url.path.endswith("/api/v1/roomtypes"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap({"room_types": [{"id": 71, "name": "Стандарт"}], "meta": {"total": 1, "limit": 30}}),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -468,11 +468,11 @@ async def test_check_availability_names_a_room_type_from_the_second_page(patch_i
         30: [{"id": 71, "name": "Люкс с видом"}],
     }
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/availability/roomtypes"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap(
                     {
@@ -486,11 +486,11 @@ async def test_check_availability_names_a_room_type_from_the_second_page(patch_i
             )
         if request.url.path.endswith("/api/v1/roomtypes"):
             offset = int(dict(request.url.params)["offset"])
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap({"room_types": names[offset], "meta": {"total": 31, "limit": 30, "offset": offset}}),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     output = await bnovo_provider.execute_tool(
@@ -502,10 +502,10 @@ async def test_check_availability_names_a_room_type_from_the_second_page(patch_i
 
 
 async def test_check_availability_on_start_tier_is_a_business_error(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
-        return httpx.Response(403, json={"error": {"code": 403, "message": "Access denied"}})
+        return httpx2.Response(403, json={"error": {"code": 403, "message": "Access denied"}})
 
     patch_integration_client(BnovoClient, handler)
     with pytest.raises(IntegrationBusinessError) as excinfo:
@@ -520,7 +520,7 @@ async def test_check_availability_on_start_tier_is_a_business_error(patch_integr
 async def test_check_availability_skips_the_call_when_start_tier_was_recorded(patch_integration_client):
     calls: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.append(request.url.path)
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
@@ -539,12 +539,12 @@ async def test_check_availability_skips_the_call_when_start_tier_was_recorded(pa
 
 
 async def test_validator_records_start_tier_when_paid_probe_is_denied(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/roomtypes"):
-            return httpx.Response(403, json={"error": {"code": 403, "message": "Access denied"}})
-        return httpx.Response(404)
+            return httpx2.Response(403, json={"error": {"code": 403, "message": "Access denied"}})
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     result = await bnovo_provider.validate_credentials({"account_id": 32145, "api_password": "secret"})
@@ -553,11 +553,11 @@ async def test_validator_records_start_tier_when_paid_probe_is_denied(patch_inte
 
 
 async def test_validator_records_professional_tier_when_paid_probe_succeeds(patch_integration_client):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
         if request.url.path.endswith("/api/v1/roomtypes"):
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=_wrap(
                     {
@@ -566,7 +566,7 @@ async def test_validator_records_professional_tier_when_paid_probe_succeeds(patc
                     }
                 ),
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
     result = await bnovo_provider.validate_credentials({"account_id": 32145, "api_password": "secret"})

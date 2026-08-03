@@ -2,7 +2,7 @@ import asyncio
 import types
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
 from livekit import api, rtc
 
@@ -114,9 +114,9 @@ class _FakeDisp:
         return "room_started"
 
 
-async def _post(disp: _FakeDisp, body: bytes, headers: dict[str, str]) -> httpx.Response:
-    transport = httpx.ASGITransport(app=build_app(disp))
-    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+async def _post(disp: _FakeDisp, body: bytes, headers: dict[str, str]) -> httpx2.Response:
+    transport = httpx2.ASGITransport(app=build_app(disp))
+    async with httpx2.AsyncClient(transport=transport, base_url="http://t") as client:
         return await client.post("/livekit/webhook", content=body, headers=headers)
 
 

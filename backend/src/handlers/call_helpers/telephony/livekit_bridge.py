@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-import httpx
+import httpx2
 import orjson
 import websockets
 from livekit import api, rtc
@@ -79,7 +79,7 @@ def split_stream_token(ws_url: str) -> tuple[str, str]:
 
 async def fetch_media_stream_url(caller: str, called: str, session_id: str) -> tuple[str, str]:
     body, headers = build_inbound_request(caller, called, session_id)
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx2.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
             f"{CONFIG.PUBLIC_BASE_URL.rstrip('/')}/api/webhook/call/attach",
             content=body,
@@ -98,7 +98,7 @@ async def report_disposition(call_id: str, disconnect_reason: int) -> None:
         headers[TIMESTAMP_HEADER] = ts
         headers[SIGNATURE_HEADER] = compute_signature(CONFIG.LIVEKIT_WEBHOOK_SECRET, ts, body)
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx2.AsyncClient(timeout=10.0) as client:
             (
                 await client.post(
                     f"{CONFIG.PUBLIC_BASE_URL.rstrip('/')}/api/webhook/call/disposition",
@@ -193,7 +193,7 @@ async def run_bridge(
         if ws_url is None:
             try:
                 call_id, ws_url = await fetch_media_stream_url(caller=caller, called=called, session_id=room_name)
-            except httpx.HTTPStatusError as e:
+            except httpx2.HTTPStatusError as e:
                 # 503 (no capacity) / 422 (rejected) — release the caller cleanly, don't crash.
                 logger.warning(f"inbound webhook rejected '{room_name}' ({e.response.status_code}); tearing down")
                 return

@@ -272,6 +272,7 @@
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Shadow System — pure black at low alpha (was brand-tinted, read muddy)
 	   ───────────────────────────────────────────────────────────────────────── */
+	--elevation-ring: 0 0 0 0 transparent;
 	--shadow-soft: 0 2px 8px -2px oklch(0% 0 0 / 0.08), 0 4px 16px -4px oklch(0% 0 0 / 0.04);
 	--shadow-soft-sm: 0 1px 4px -1px oklch(0% 0 0 / 0.06), 0 2px 8px -2px oklch(0% 0 0 / 0.03);
 	--shadow-soft-lg: 0 4px 16px -4px oklch(0% 0 0 / 0.1), 0 8px 32px -8px oklch(0% 0 0 / 0.06);
@@ -329,12 +330,6 @@
 	--color-foreground: oklch(98% 0.001 325);
 	--color-border: oklch(25% 0.012 325);
 	--color-input: oklch(28% 0.014 325);
-	--color-ring: oklch(65% 0.26 325); /* matches light --color-primary */
-
-	/* Brand voice — identical to light mode */
-	--color-primary: oklch(65% 0.26 325);
-	--color-primary-foreground: oklch(100% 0 0);
-	--color-primary-hover: oklch(58% 0.27 325);
 
 	/* Tonal scale — STILL theme-aware: body text on dark bg needs LIGHT brand
 	   tones; on light bg needs DARK ones. The text/contrast direction inverts
@@ -355,35 +350,9 @@
 	--color-secondary-foreground: oklch(98% 0.001 325);
 	--color-secondary-hover: oklch(25% 0.012 325);
 
-	/* Accent — identical to light */
-	--color-accent: oklch(55% 0.24 270);
-	--color-accent-foreground: oklch(100% 0 0);
-
-	/* Destructive — identical to light */
-	--color-destructive: oklch(58% 0.22 25);
-	--color-destructive-foreground: oklch(100% 0 0);
-	--color-destructive-hover: oklch(52% 0.23 25);
-
-	/* Semantic colors — identical to light. Only -700 (text variant) inverts
-	   because text contrast against the canvas is what changes between themes. */
-	--color-success: oklch(68% 0.17 145);
-	--color-success-foreground: oklch(15% 0.04 145);
-	--color-success-muted: oklch(68% 0.17 145 / 0.18);
 	--color-success-700: oklch(85% 0.16 145); /* light on dark bg (ratio unverified) */
-
-	--color-warning: oklch(75% 0.18 80);
-	--color-warning-foreground: oklch(20% 0.04 78);
-	--color-warning-muted: oklch(75% 0.18 80 / 0.18);
 	--color-warning-700: oklch(82% 0.15 80); /* 11:1 as text on dark card — AAA */
-
-	--color-error: oklch(58% 0.22 25);
-	--color-error-foreground: oklch(100% 0 0);
-	--color-error-muted: oklch(58% 0.22 25 / 0.18);
 	--color-error-700: oklch(80% 0.15 25); /* use for error text on dark bg — plain --color-error is only 4.06:1 here */
-
-	--color-info: oklch(58% 0.18 240);
-	--color-info-foreground: oklch(100% 0 0);
-	--color-info-muted: oklch(58% 0.18 240 / 0.18);
 	--color-info-700: oklch(82% 0.16 240);
 
 	/* Muted */
@@ -401,12 +370,9 @@
 	/* Sidebar */
 	--color-sidebar: oklch(15% 0.006 325);
 	--color-sidebar-foreground: oklch(80% 0.012 325);
-	--color-sidebar-primary: oklch(65% 0.26 325); /* matches brand */
-	--color-sidebar-primary-foreground: oklch(100% 0 0);
 	--color-sidebar-accent: oklch(22% 0.012 325);
 	--color-sidebar-accent-foreground: oklch(98% 0.001 325);
 	--color-sidebar-border: oklch(24% 0.012 325);
-	--color-sidebar-ring: oklch(65% 0.26 325);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Surface Elevation System — clean tonal layering
@@ -419,34 +385,20 @@
 	/* Dashboard — deepest canvas for floating card layout */
 	--color-dashboard-bg: oklch(11% 0.004 325);
 
-	/* Brand Arc — identical to light mode */
-	--color-arc-1: oklch(65% 0.26 325);
-	--color-arc-2: oklch(70% 0.24 15);
-	--color-arc-3: oklch(76% 0.2 145);
-	--color-arc-4: oklch(60% 0.23 270);
-
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Shadow System — Flat shadows for dark mode (subtle, no dual shadow)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--shadow-soft: 0 2px 8px -2px oklch(0% 0 0 / 0.5);
-	--shadow-soft-sm: 0 1px 4px -1px oklch(0% 0 0 / 0.4);
+	--elevation-ring: inset 0 1px 0 0 oklch(100% 0 0 / 0.05), 0 0 0 1px oklch(100% 0 0 / 0.1);
+	--shadow-soft: var(--elevation-ring), 0 2px 8px -2px oklch(0% 0 0 / 0.5);
+	--shadow-soft-sm: var(--elevation-ring), 0 1px 4px -1px oklch(0% 0 0 / 0.4);
 	--shadow-soft-lg: 0 4px 16px -4px oklch(0% 0 0 / 0.6);
 	--shadow-inset: inset 0 1px 2px oklch(0% 0 0 / 0.4);
-
-	/* ─────────────────────────────────────────────────────────────────────────
-	   Chart Colors — identical to light mode (single-color logic). Reuses
-	   semantic palette values where hue overlaps so a chart-2 green bar reads
-	   the same as a success-state dot.
-	   ───────────────────────────────────────────────────────────────────────── */
-	--color-chart-1: oklch(65% 0.26 325);
-	--color-chart-2: oklch(68% 0.17 145);
-	--color-chart-3: oklch(75% 0.18 80);
-	--color-chart-4: oklch(58% 0.18 240);
-	--color-chart-5: oklch(55% 0.24 270);
-	--color-chart-6: oklch(65% 0.15 195);
 }
 
 @theme {
+	--z-modal: 50;
+	--z-floating: 60;
+
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Border radius — semantic scale, intent-driven.
 	   Each tier maps to one class of UI element. Don't mix tiers within a role.
@@ -836,22 +788,11 @@ input[type='number'] {
    Custom Scrollbar
    ═══════════════════════════════════════════════════════════════════════════ */
 
-::-webkit-scrollbar {
-	width: 8px;
-	height: 8px;
-}
-
-::-webkit-scrollbar-track {
-	background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-	background: color-mix(in srgb, var(--color-muted-foreground) 50%, transparent);
-	border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-	background: var(--color-primary);
+html {
+	overflow-y: scroll;
+	scrollbar-gutter: stable;
+	scrollbar-width: thin;
+	scrollbar-color: color-mix(in srgb, var(--color-muted-foreground) 50%, transparent) transparent;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -947,9 +888,11 @@ input[type='number'] {
 		box-shadow var(--motion-fast) ease;
 }
 
-.card-interactive:hover {
-	transform: translateY(-2px);
-	box-shadow: var(--shadow-soft-lg);
+@media (hover: hover) {
+	.card-interactive:hover {
+		transform: translateY(-2px);
+		box-shadow: var(--elevation-ring), var(--shadow-soft-lg);
+	}
 }
 
 .card-interactive:active {
@@ -986,17 +929,15 @@ input[type='number'] {
 		transform 0.15s ease;
 }
 
-.row-interactive:hover {
-	background-color: var(--color-muted);
+@media (hover: hover) {
+	.row-interactive:hover {
+		background-color: var(--color-muted);
+	}
 }
 
 .row-interactive:active {
 	transform: scale(0.995);
 }
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   Button Effects
-   ═══════════════════════════════════════════════════════════════════════════ */
 
 /* ═══════════════════════════════════════════════════════════════════════════
    Progress Bar Animations
@@ -1066,33 +1007,8 @@ textarea {
 	transform: scale(0.98);
 }
 
-/*
- * bits-ui floating wrapper fix.
- * bits-ui injects a <div data-bits-floating-content-wrapper> as a sibling inside
- * the trigger's parent. Even though it's position:fixed, Tailwind v4 space-y-*
- * (which uses margin-block-end on :not(:last-child)) still counts it as a sibling,
- * causing layout shifts when the wrapper becomes the new last child.
- * Fix: zero out the wrapper's own margins AND the margin on the element directly
- * before it (which was previously :last-child before the wrapper was injected).
- */
 [data-bits-floating-content-wrapper] {
-	margin: 0 !important;
-}
-
-:has(+ [data-bits-floating-content-wrapper]:last-child) {
-	margin-block-end: 0 !important;
-}
-
-/*
- * bits-ui dialog containment fix.
- * bits-ui sets `contain: content` on Dialog.Content for performance, but this
- * creates a paint containment boundary that clips any Select/DatePicker floating
- * popovers rendered inside the dialog. Override to `style layout` (keep style
- * and layout containment for performance) but drop paint containment so floating
- * elements can overflow the dialog bounds.
- */
-[data-dialog-content] {
-	contain: style layout !important;
+	z-index: var(--z-floating);
 }
 
 button,
@@ -1174,77 +1090,6 @@ input[type='range'] {
 /* Note: Range slider styling is handled by the Slider component */
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   Loading Transitions
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-/* Content reveal animation - used when loading completes */
-@keyframes content-reveal {
-	from {
-		opacity: 0;
-		transform: translateY(8px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-.animate-content-reveal {
-	animation: content-reveal 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-/* Staggered content reveal for lists/grids */
-.animate-content-reveal-stagger > * {
-	opacity: 0;
-	animation: content-reveal 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-content-reveal-stagger > *:nth-child(1) {
-	animation-delay: 0ms;
-}
-.animate-content-reveal-stagger > *:nth-child(2) {
-	animation-delay: 30ms;
-}
-.animate-content-reveal-stagger > *:nth-child(3) {
-	animation-delay: 60ms;
-}
-.animate-content-reveal-stagger > *:nth-child(4) {
-	animation-delay: 90ms;
-}
-.animate-content-reveal-stagger > *:nth-child(5) {
-	animation-delay: 120ms;
-}
-.animate-content-reveal-stagger > *:nth-child(6) {
-	animation-delay: 150ms;
-}
-.animate-content-reveal-stagger > *:nth-child(7) {
-	animation-delay: 180ms;
-}
-.animate-content-reveal-stagger > *:nth-child(8) {
-	animation-delay: 210ms;
-}
-.animate-content-reveal-stagger > *:nth-child(9) {
-	animation-delay: 240ms;
-}
-.animate-content-reveal-stagger > *:nth-child(10) {
-	animation-delay: 270ms;
-}
-
-/* Fade out for skeleton loaders */
-@keyframes content-fade-out {
-	from {
-		opacity: 1;
-	}
-	to {
-		opacity: 0;
-	}
-}
-
-.animate-fade-out {
-	animation: content-fade-out 0.15s ease-out forwards;
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
    Stat Cards (informational)
    ═══════════════════════════════════════════════════════════════════════════ */
 
@@ -1262,8 +1107,10 @@ input[type='range'] {
 		transform 0.1s ease;
 }
 
-.table-row-interactive:hover {
-	background-color: var(--color-muted);
+@media (hover: hover) {
+	.table-row-interactive:hover {
+		background-color: var(--color-muted);
+	}
 }
 
 .table-row-interactive:active {
@@ -1421,14 +1268,6 @@ input[type='range'] {
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
 		scroll-behavior: auto !important;
-	}
-
-	.animate-content-reveal,
-	.animate-content-reveal-stagger > *,
-	.animate-fade-out {
-		animation: none !important;
-		opacity: 1 !important;
-		transform: none !important;
 	}
 
 	.skeleton-shimmer {

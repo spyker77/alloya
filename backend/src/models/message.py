@@ -14,7 +14,6 @@ class Message(AbstractBase):
     speaker: Mapped[SpeakerEnum] = mapped_column(
         Enum(SpeakerEnum, native_enum=False, length=64),
         nullable=False,
-        index=True,
     )
     content: Mapped[str] = mapped_column(Text, nullable=False)
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)

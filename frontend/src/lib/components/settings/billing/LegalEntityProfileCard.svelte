@@ -285,7 +285,7 @@
 					<Spinner size="lg" />
 				</div>
 			{:else}
-				<div class="grid gap-4 md:grid-cols-2">
+				<div class="grid gap-4 @2xl:grid-cols-2">
 					<Field class="md:col-span-2" label={m.settings_legal_form()} required error={legalFieldErrors.legal_form}>
 						{#snippet control(props)}
 							<Select

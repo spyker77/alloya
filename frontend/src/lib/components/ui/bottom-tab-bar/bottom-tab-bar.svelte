@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { scrollBehavior } from '$lib/motion';
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
 	import { onMount, untrack, type Component } from 'svelte';
@@ -108,7 +109,7 @@
 		if (idx < 0) return;
 		untrack(() => {
 			const el = tabEls[idx];
-			el?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+			el?.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest', inline: 'center' });
 			requestAnimationFrame(() => measureIndicator());
 		});
 	});

@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import orjson
 import pytest
 
@@ -16,8 +16,8 @@ CUSTOMER_INFO_PATH = "/loyalty/iiko/customer/info"
 CREATE_OR_UPDATE_PATH = "/loyalty/iiko/customer/create_or_update"
 
 
-def _error_response(status: int) -> httpx.Response:
-    return httpx.Response(
+def _error_response(status: int) -> httpx2.Response:
+    return httpx2.Response(
         status,
         json={"correlationId": "3fa85f64-5717-4562-b3fc-2c963f66afa6", "errorDescription": "rejected", "error": None},
     )
@@ -27,9 +27,9 @@ def _token_handler(extra: dict | None = None):
 
     extra = extra or {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"correlationId": "x", "token": "minted-token"})
+            return httpx2.Response(200, json={"correlationId": "x", "token": "minted-token"})
         for path_suffix, response in extra.items():
             if request.url.path.endswith(path_suffix):
                 return response
@@ -57,15 +57,15 @@ def test_default_base_url():
 async def test_access_token_is_minted_lazily_and_cached():
     calls: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.append(request.url.path)
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "tok-1"})
+            return httpx2.Response(200, json={"token": "tok-1"})
         if request.url.path.endswith("/organizations"):
-            return httpx.Response(200, json={"organizations": [{"id": "org-1", "name": "Cafe"}]})
+            return httpx2.Response(200, json={"organizations": [{"id": "org-1", "name": "Cafe"}]})
         return _error_response(400)
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     await client.list_organizations()
     await client.list_organizations()
 
@@ -81,13 +81,13 @@ async def test_access_token_is_shared_across_client_instances(redis_client):
 
     calls: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         calls.append(request.url.path)
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "shared-tok"})
-        return httpx.Response(200, json={"organizations": []})
+            return httpx2.Response(200, json={"token": "shared-tok"})
+        return httpx2.Response(200, json={"organizations": []})
 
-    transport = httpx.MockTransport(handler)
+    transport = httpx2.MockTransport(handler)
     client_a = IikoCloudClient(api_login="login-shared", transport=transport)
     await client_a.list_organizations()
 
@@ -100,10 +100,10 @@ async def test_access_token_is_shared_across_client_instances(redis_client):
 
 
 async def test_access_token_missing_token_field_raises_auth_error():
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"correlationId": "x"})
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"correlationId": "x"})
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     with pytest.raises(IntegrationAuthError):
         await client.list_organizations()
 
@@ -111,14 +111,14 @@ async def test_access_token_missing_token_field_raises_auth_error():
 async def test_request_sends_bearer_token_header():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "abc-token"})
+            return httpx2.Response(200, json={"token": "abc-token"})
         seen["auth"] = request.headers.get("authorization")
         seen["content_type"] = request.headers.get("content-type")
-        return httpx.Response(200, json={"organizations": []})
+        return httpx2.Response(200, json={"organizations": []})
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     await client.list_organizations()
     assert seen["auth"] == "Bearer abc-token"
     assert seen["content_type"] == "application/json"
@@ -127,7 +127,7 @@ async def test_request_sends_bearer_token_header():
 async def test_list_organizations_unwraps_payload():
     handler = _token_handler(
         {
-            "/organizations": httpx.Response(
+            "/organizations": httpx2.Response(
                 200,
                 json={
                     "organizations": [
@@ -138,7 +138,7 @@ async def test_list_organizations_unwraps_payload():
             )
         }
     )
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     organizations = await client.list_organizations()
     assert [o["id"] for o in organizations] == ["org-1", "org-2"]
 
@@ -146,15 +146,15 @@ async def test_list_organizations_unwraps_payload():
 async def test_find_customer_sends_the_documented_phone_discriminator():
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "t"})
+            return httpx2.Response(200, json={"token": "t"})
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             captured["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"id": "c-1"})
+            return httpx2.Response(200, json={"id": "c-1"})
         return _error_response(400)
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     await client.find_customer_by_phone("org-1", "+79991234567")
 
     # GetCustomerInfoRequest: required "type" discriminator, additionalProperties: false.
@@ -162,8 +162,8 @@ async def test_find_customer_sends_the_documented_phone_discriminator():
 
 
 async def test_find_customer_returns_none_when_response_lacks_id():
-    handler = _token_handler({CUSTOMER_INFO_PATH: httpx.Response(200, json={})})
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    handler = _token_handler({CUSTOMER_INFO_PATH: httpx2.Response(200, json={})})
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     result = await client.find_customer_by_phone("org-1", "+79991234567")
     assert result is None
 
@@ -171,13 +171,13 @@ async def test_find_customer_returns_none_when_response_lacks_id():
 async def test_find_customer_returns_dict_when_id_present():
     handler = _token_handler(
         {
-            CUSTOMER_INFO_PATH: httpx.Response(
+            CUSTOMER_INFO_PATH: httpx2.Response(
                 200,
                 json={"id": "3fa85f64-5717-4562-b3fc-2c963f66afa6", "name": "Анна", "surname": "Каренина"},
             )
         }
     )
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     result = await client.find_customer_by_phone("org-1", "+79991234567")
     assert result is not None
     assert result["id"] == "3fa85f64-5717-4562-b3fc-2c963f66afa6"
@@ -187,15 +187,15 @@ async def test_find_customer_returns_dict_when_id_present():
 async def test_create_or_update_new_guest_is_not_enrolled_in_marketing():
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "t"})
+            return httpx2.Response(200, json={"token": "t"})
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             captured["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"id": "guest-99"})
+            return httpx2.Response(200, json={"id": "guest-99"})
         return _error_response(400)
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     customer_id = await client.create_or_update_customer(
         "org-1",
         phone="+79991234567",
@@ -222,15 +222,15 @@ async def test_create_or_update_new_guest_is_not_enrolled_in_marketing():
 async def test_create_or_update_existing_guest_leaves_consent_untouched():
     captured: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "t"})
+            return httpx2.Response(200, json={"token": "t"})
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             captured["body"] = orjson.loads(request.read())
-            return httpx.Response(200, json={"id": "guest-99"})
+            return httpx2.Response(200, json={"id": "guest-99"})
         return _error_response(400)
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     await client.create_or_update_customer(
         "org-1",
         phone="+79991234567",
@@ -245,12 +245,12 @@ async def test_create_or_update_existing_guest_leaves_consent_untouched():
 
 
 async def test_auth_error_clears_cached_token():
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "tok-1"})
+            return httpx2.Response(200, json={"token": "tok-1"})
         return _error_response(401)
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     with pytest.raises(IntegrationAuthError):
         await client.list_organizations()
     # 401 should invalidate the cached token so the next call re-mints.
@@ -270,12 +270,12 @@ async def test_auth_error_clears_cached_token():
     ],
 )
 async def test_http_error_mapping(status, expected_exc):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "tok"})
+            return httpx2.Response(200, json={"token": "tok"})
         return _error_response(status)
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     with pytest.raises(expected_exc):
         await client.list_organizations()
 
@@ -283,15 +283,15 @@ async def test_http_error_mapping(status, expected_exc):
 async def test_customer_info_408_is_not_retried_on_the_wire():
     attempts: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "t"})
+            return httpx2.Response(200, json={"token": "t"})
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             attempts.append(request.url.path)
             return _error_response(408)
         return _error_response(400)
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     with pytest.raises(IntegrationTransientError):
         await client.find_customer_by_phone("org-1", "+79991234567")
     assert len(attempts) == 1
@@ -300,15 +300,15 @@ async def test_customer_info_408_is_not_retried_on_the_wire():
 async def test_create_or_update_408_is_not_retried():
     attempts: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "t"})
+            return httpx2.Response(200, json={"token": "t"})
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             attempts.append(request.url.path)
             return _error_response(408)
         return _error_response(400)
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     with pytest.raises(IntegrationTransientError):
         await client.create_or_update_customer(
             "org-1",
@@ -322,21 +322,21 @@ async def test_create_or_update_408_is_not_retried():
 
 
 async def test_network_failure_raises_transient_error():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("boom")
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("boom")
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     with pytest.raises(IntegrationTransientError):
         await client.list_organizations()
 
 
 async def test_rate_limit_parses_retry_after_header():
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
-            return httpx.Response(200, json={"token": "tok"})
-        return httpx.Response(429, json={}, headers={"Retry-After": "42"})
+            return httpx2.Response(200, json={"token": "tok"})
+        return httpx2.Response(429, json={}, headers={"Retry-After": "42"})
 
-    client = IikoCloudClient(api_login="login", transport=httpx.MockTransport(handler))
+    client = IikoCloudClient(api_login="login", transport=httpx2.MockTransport(handler))
     with pytest.raises(IntegrationRateLimitError) as exc_info:
         await client.list_organizations()
     assert exc_info.value.retry_after_seconds == 42

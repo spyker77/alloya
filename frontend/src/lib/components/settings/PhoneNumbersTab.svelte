@@ -27,6 +27,7 @@
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { SkeletonRows } from '$lib/components/ui/skeleton';
 	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
@@ -303,9 +304,7 @@
 	</CardHeader>
 	<CardContent>
 		{#if phonesLoad.isLoading}
-			<div class="flex items-center justify-center py-12">
-				<Spinner size="lg" />
-			</div>
+			<SkeletonRows />
 		{:else if phonesLoad.error}
 			<LoadError onRetry={() => phonesLoad.run()} />
 		{:else if phoneNumbers.length === 0}

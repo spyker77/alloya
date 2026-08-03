@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic_ai import RunContext
+from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.outcome_agent import OutcomeDeps, OutcomeResult, build_instructions, outcome_agent
@@ -183,30 +184,27 @@ async def test_analyze_sentiment_too_few_messages():
     assert result is None
 
 
-async def test_analyze_sentiment_successful(monkeypatch):
+async def test_analyze_sentiment_successful():
     mock_output = SentimentResult(
         summary="Customer asked about menu and was satisfied.",
         sentiment=SentimentEnum.POSITIVE,
         sentiment_score=0.8,
         mood_curve=[],
     )
-    mock_result = MagicMock()
-    mock_result.output = mock_output
-    mock_result.usage = RunUsage(input_tokens=200, output_tokens=80)  # attribute, not a call — src reads result.usage
-    monkeypatch.setattr(sentiment_agent, "run", AsyncMock(return_value=mock_result))
 
     messages = [
         MessageInput(SpeakerEnum.ASSISTANT, "Welcome! How can I help?"),
         MessageInput(SpeakerEnum.CALLER, "What's on the menu today?"),
     ]
 
-    result = await analyze_sentiment(messages)
+    with sentiment_agent.override(model=TestModel(custom_output_args=mock_output.model_dump())):
+        result = await analyze_sentiment(messages)
 
     assert result is not None
     assert result.result.sentiment == SentimentEnum.POSITIVE
     assert result.result.sentiment_score == 0.8
     assert result.result.summary == "Customer asked about menu and was satisfied."
-    assert result.usage.input_tokens == 200 and result.usage.output_tokens == 80
+    assert result.usage.input_tokens > 0
 
 
 @pytest.mark.parametrize("error", [Exception("API Error"), TimeoutError()], ids=["generic_exception", "timeout"])

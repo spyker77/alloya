@@ -1,6 +1,6 @@
 import time
 
-import httpx
+import httpx2
 import jwt as jwt_lib
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -46,7 +46,7 @@ def test_factory_creates_tochka_business_provider():
 async def test_create_invoice_builds_correct_request_body(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Data": {"documentId": "doc-uuid-123"}, "Links": {}, "Meta": {}})
-    provider = TochkaBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_invoice(
         invoice_number="1762800000123",
@@ -96,7 +96,7 @@ async def test_create_invoice_builds_correct_request_body(tochka_config, mock_js
 async def test_create_invoice_uses_ip_type_for_12_digit_inn(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Data": {"documentId": "doc-x"}, "Links": {}, "Meta": {}})
-    provider = TochkaBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
     await provider.create_invoice(
         invoice_number="2",
@@ -155,7 +155,7 @@ async def test_create_invoice_rejects_invalid_inn(tochka_config):
 async def test_create_invoice_handles_http_error(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Errors": [{"Code": "bad-account"}]}, status_code=400)
-    provider = TochkaBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_invoice(
         invoice_number="1",
@@ -175,7 +175,7 @@ async def test_create_invoice_handles_http_error(tochka_config, mock_json_handle
 async def test_create_invoice_handles_missing_document_id_in_response(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Data": {}, "Links": {}, "Meta": {}})
-    provider = TochkaBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_invoice(
         invoice_number="1",
@@ -204,7 +204,7 @@ async def test_sbp_qr_builds_correct_request_body(tochka_config, mock_json_handl
             "Meta": {},
         }
     )
-    provider = TochkaBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
     result = await provider.create_sbp_qr_link(
         amount=1_250_00,  # 1250 RUB in kopecks
@@ -253,7 +253,7 @@ async def test_sbp_qr_rejects_missing_merchant_id(tochka_config):
 async def test_get_status_maps_paid(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Data": {"paymentStatus": "payment_paid"}, "Links": {}, "Meta": {}})
-    provider = TochkaBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
     event = await provider.get_status("doc-uuid-123")
     assert event is not None
@@ -266,7 +266,7 @@ async def test_get_status_maps_paid(tochka_config, mock_json_handler):
 async def test_get_status_maps_expired_to_failed(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Data": {"paymentStatus": "payment_expired"}, "Links": {}, "Meta": {}})
-    provider = TochkaBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
     event = await provider.get_status("doc-x")
     assert event.event_type == WebhookEventType.PAYMENT_FAILED
@@ -275,7 +275,7 @@ async def test_get_status_maps_expired_to_failed(tochka_config, mock_json_handle
 async def test_get_status_maps_waiting_to_authorized(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Data": {"paymentStatus": "payment_waiting"}, "Links": {}, "Meta": {}})
-    provider = TochkaBusinessProvider(transport=httpx.MockTransport(handler))
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
     event = await provider.get_status("doc-x")
     assert event.event_type == WebhookEventType.PAYMENT_AUTHORIZED
@@ -284,10 +284,10 @@ async def test_get_status_maps_waiting_to_authorized(tochka_config, mock_json_ha
 async def test_get_status_returns_none_on_transport_error(tochka_config):
     tochka_config()
 
-    def boom(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("network down")
+    def boom(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("network down")
 
-    provider = TochkaBusinessProvider(transport=httpx.MockTransport(boom))
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(boom))
     event = await provider.get_status("doc-x")
     assert event is None
 
@@ -458,7 +458,7 @@ async def test_public_key_parser_handles_real_tochka_jwk_format(monkeypatch):
         async def get(self, url):
             return _FakeResponse(real_jwk_body)
 
-    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(httpx2, "AsyncClient", _FakeAsyncClient)
 
     key = await tochka_business._fetch_public_key()
     # Must be a usable RSA public key object, not a string.

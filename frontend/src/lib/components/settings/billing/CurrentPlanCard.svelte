@@ -92,7 +92,7 @@
 					</Badge>
 				</div>
 
-				<div class="grid gap-3 sm:grid-cols-2">
+				<div class="grid gap-3 @xl:grid-cols-2">
 					<div class="bg-muted/30 rounded-xl p-4">
 						<p class="text-muted-foreground text-xs">{m.settings_trial_remaining()}</p>
 						<p class="mt-1 text-lg font-semibold" class:text-error-700={trialSummary.at_cap}>
@@ -135,7 +135,7 @@
 					</p>
 				</div>
 
-				<div class="grid gap-3 {planRunway ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}">
+				<div class="grid gap-3 {planRunway ? '@xl:grid-cols-3' : '@xl:grid-cols-2'}">
 					{#if planRunway}
 						<div class="bg-muted/30 rounded-xl p-4">
 							<p class="text-muted-foreground text-xs">{m.settings_plan_remaining()}</p>

@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from src.config import CONFIG
@@ -18,6 +18,16 @@ def current_business_time() -> datetime:
 
 def iso_date(d: date) -> str:
     return d.isoformat()
+
+
+def local_day_start(day: date, tz: str) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=ZoneInfo(tz)).astimezone(UTC)
+
+
+def local_day_end(day: date, tz: str) -> datetime:
+    if day >= date.max:
+        return datetime(date.max.year, date.max.month, date.max.day, 23, 59, 59, 999999, tzinfo=UTC)
+    return local_day_start(day + timedelta(days=1), tz)
 
 
 def from_iso(value: str) -> datetime:

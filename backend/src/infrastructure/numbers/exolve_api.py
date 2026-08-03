@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from src.config import CONFIG
@@ -13,17 +13,17 @@ BASE_URL = "https://api.exolve.ru/number"
 
 
 def _is_transient_safe(exc: BaseException) -> bool:
-    if isinstance(exc, httpx.RequestError):
+    if isinstance(exc, httpx2.RequestError):
         return True
-    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
+    return isinstance(exc, httpx2.HTTPStatusError) and exc.response.status_code >= 500
 
 
 def _is_transient_unsafe(exc: BaseException) -> bool:
-    return isinstance(exc, httpx.RequestError)
+    return isinstance(exc, httpx2.RequestError)
 
 
 class ExolveApi:
-    def __init__(self, http_client: httpx.AsyncClient) -> None:
+    def __init__(self, http_client: httpx2.AsyncClient) -> None:
         self._http_client = http_client
 
     async def post_idempotent(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -38,7 +38,7 @@ class ExolveApi:
         wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
         reraise=True,
     )
-    async def _send_idempotent(self, path: str, body: dict[str, Any]) -> httpx.Response:
+    async def _send_idempotent(self, path: str, body: dict[str, Any]) -> httpx2.Response:
         resp = await self._http_client.post(f"{BASE_URL}/{path}", json=body, headers=self._headers())
         if resp.status_code >= 500:
             resp.raise_for_status()
@@ -50,7 +50,7 @@ class ExolveApi:
         wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
         reraise=True,
     )
-    async def _send_non_idempotent(self, path: str, body: dict[str, Any]) -> httpx.Response:
+    async def _send_non_idempotent(self, path: str, body: dict[str, Any]) -> httpx2.Response:
         return await self._http_client.post(f"{BASE_URL}/{path}", json=body, headers=self._headers())
 
     def _headers(self) -> dict[str, str]:
@@ -59,11 +59,11 @@ class ExolveApi:
     async def _envelope(self, path: str, body: dict[str, Any], sender) -> dict[str, Any]:
         try:
             resp = await sender(path, body)
-        except httpx.ConnectError as e:
+        except httpx2.ConnectError as e:
             raise SipReachabilityError(f"Cannot reach Exolve API: {e}") from e
-        except httpx.TimeoutException as e:
+        except httpx2.TimeoutException as e:
             raise SipReachabilityError(f"Exolve API timed out: {e}") from e
-        except httpx.HTTPStatusError as e:
+        except httpx2.HTTPStatusError as e:
             raise NumberManagementError(
                 f"Exolve {path} server error: HTTP {e.response.status_code}",
                 status_code=e.response.status_code,

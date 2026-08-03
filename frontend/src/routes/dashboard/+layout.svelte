@@ -397,7 +397,7 @@
 					: 'lg:ml-[calc(var(--spacing-sidebar-expanded)+var(--spacing-sidebar-inset)*2)]'
 			)}
 		>
-			<div class="min-w-0 flex-1 p-4 sm:p-6 lg:px-8 lg:pt-8 lg:pb-(--spacing-sidebar-inset)">
+			<div class="@container min-w-0 flex-1 p-4 sm:p-6 lg:px-8 lg:pt-8 lg:pb-(--spacing-sidebar-inset)">
 				<TrialBanner />
 				{@render children()}
 			</div>

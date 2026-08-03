@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 
-import httpx
+import httpx2
 import websockets
 from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import LLMJudge
@@ -48,7 +48,7 @@ END_LINGER_S = 12.0  # after the caller's goodbye, the agent confirms then end_c
 
 
 def _synth(text: str) -> bytes:
-    resp = httpx.post(
+    resp = httpx2.post(
         TTS_URL,
         headers={"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"},
         data={

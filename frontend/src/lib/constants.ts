@@ -1,40 +1,40 @@
 import type {
-	BuiltinToolEnum,
-	CallDirectionEnum,
-	CallOutcomeEnum,
 	CallStatusEnum,
-	CampaignStatusEnum,
-	EndCallReasonEnum,
-	FirstMessageModeEnum,
-	InvoiceStatusEnum,
-	KnowledgeDocumentStatusEnum,
-	LegalEntityProfileStatusEnum,
-	PaymentProviderEnum,
 	PaymentStatusEnum,
 	ScheduleTypeEnum,
-	SentimentEnum,
 	SpeakerEnum,
-	SubscriptionStatusEnum,
-	WorkspaceRoleEnum
+	SubscriptionStatusEnum
 } from '$lib/api/generated';
 
-export const CallStatus = {
-	SCHEDULED: 'scheduled',
-	QUEUED: 'queued',
-	PROCESSING: 'processing',
-	COMPLETED: 'completed',
-	CANCELLED: 'cancelled',
-	ERROR: 'error'
-} as const satisfies Record<string, CallStatusEnum>;
+import {
+	CallDirectionEnum as CallDirection,
+	CallStatusEnum as CallStatus,
+	CampaignStatusEnum as CampaignStatus,
+	FirstMessageModeEnum as FirstMessageMode,
+	KnowledgeDocumentStatusEnum as KnowledgeDocumentStatus,
+	PaymentStatusEnum as PaymentStatus,
+	ScheduleTypeEnum as ScheduleType,
+	SentimentEnum as Sentiment,
+	SpeakerEnum as Speaker,
+	SubscriptionStatusEnum as SubscriptionStatus,
+	WorkspaceRoleEnum as WorkspaceRole
+} from '$lib/api/generated';
+
+export {
+	CallDirection,
+	CallStatus,
+	CampaignStatus,
+	FirstMessageMode,
+	KnowledgeDocumentStatus,
+	PaymentStatus,
+	ScheduleType,
+	Sentiment,
+	Speaker,
+	SubscriptionStatus,
+	WorkspaceRole
+};
 
 export type CallStatusType = CallStatusEnum;
-
-export const CallDirection = {
-	OUTGOING: 'outgoing',
-	INCOMING: 'incoming'
-} as const satisfies Record<string, CallDirectionEnum>;
-
-export type CallDirectionType = CallDirectionEnum;
 
 // Frontend-only; backend persists transcripts via SpeakerEnum.
 export const MessageRole = {
@@ -45,128 +45,15 @@ export const MessageRole = {
 
 export type MessageRoleType = (typeof MessageRole)[keyof typeof MessageRole];
 
-export const Speaker = {
-	CALLER: 'caller',
-	ASSISTANT: 'assistant',
-	TOOL_CALL: 'tool_call',
-	SYSTEM: 'system'
-} as const satisfies Record<string, SpeakerEnum>;
-
 export type SpeakerType = SpeakerEnum;
-
-export const Sentiment = {
-	POSITIVE: 'positive',
-	NEUTRAL: 'neutral',
-	NEGATIVE: 'negative'
-} as const satisfies Record<string, SentimentEnum>;
-
-export type SentimentType = SentimentEnum;
-
-export const EndCallReason = {
-	USER_HANGUP: 'user_hangup',
-	ASSISTANT_HANGUP: 'assistant_hangup',
-	MAX_DURATION_REACHED: 'max_duration_reached',
-	SILENCE_TIMEOUT: 'silence_timeout',
-	ERROR: 'error',
-	NO_ANSWER: 'no_answer',
-	BUSY: 'busy',
-	ASSISTANT_REQUEST: 'assistant_request',
-	HEARTBEAT_TIMEOUT: 'heartbeat_timeout',
-	UNKNOWN: 'unknown'
-} as const satisfies Record<string, EndCallReasonEnum>;
-
-export type EndCallReasonType = EndCallReasonEnum;
-
-export const CampaignStatus = {
-	DRAFT: 'draft',
-	SCHEDULED: 'scheduled',
-	RUNNING: 'running',
-	PAUSED: 'paused',
-	COMPLETED: 'completed',
-	STOPPED: 'stopped'
-} as const satisfies Record<string, CampaignStatusEnum>;
-
-export type CampaignStatusType = CampaignStatusEnum;
-
-export const ScheduleType = {
-	IMMEDIATE: 'immediate',
-	SCHEDULED: 'scheduled',
-	RECURRING: 'recurring'
-} as const satisfies Record<string, ScheduleTypeEnum>;
 
 export type ScheduleTypeType = ScheduleTypeEnum;
 
-export const KnowledgeDocumentStatus = {
-	PROCESSING: 'processing',
-	READY: 'ready',
-	FAILED: 'failed'
-} as const satisfies Record<string, KnowledgeDocumentStatusEnum>;
-
-export type KnowledgeDocumentStatusType = KnowledgeDocumentStatusEnum;
-
-export const WorkspaceRole = {
-	OWNER: 'owner',
-	ADMIN: 'admin',
-	MEMBER: 'member',
-	VIEWER: 'viewer'
-} as const satisfies Record<string, WorkspaceRoleEnum>;
-
-export type WorkspaceRoleType = WorkspaceRoleEnum;
-
-export const FirstMessageMode = {
-	ASSISTANT_SPEAKS_FIRST: 'assistant-speaks-first',
-	USER_SPEAKS_FIRST: 'user-speaks-first'
-} as const satisfies Record<string, FirstMessageModeEnum>;
-
-export type FirstMessageModeType = FirstMessageModeEnum;
-
-export const BuiltinTool = {
-	TRANSFER: 'transfer'
-} as const satisfies Record<string, BuiltinToolEnum>;
-
-export type BuiltinToolType = BuiltinToolEnum;
-
-export const SubscriptionStatus = {
-	TRIALING: 'trialing',
-	ACTIVE: 'active',
-	PAST_DUE: 'past_due',
-	CANCELLED: 'cancelled'
-} as const satisfies Record<string, SubscriptionStatusEnum>;
-
 export type SubscriptionStatusType = SubscriptionStatusEnum;
-
-export const PaymentStatus = {
-	PENDING: 'pending',
-	SUCCEEDED: 'succeeded',
-	FAILED: 'failed'
-} as const satisfies Record<string, PaymentStatusEnum>;
 
 export type PaymentStatusType = PaymentStatusEnum;
 
-export const InvoiceStatus = {
-	FINALIZED: 'finalized',
-	VOIDED: 'voided'
-} as const satisfies Record<string, InvoiceStatusEnum>;
-
-export type InvoiceStatusType = InvoiceStatusEnum;
-
 // `bank_transfer` covers wire-transfer billing for Russian legal entities.
-export const PaymentProvider = {
-	CLOUDPAYMENTS: 'cloudpayments',
-	BEPAID: 'bepaid',
-	BANK_TRANSFER: 'bank_transfer'
-} as const satisfies Record<string, PaymentProviderEnum>;
-
-export type PaymentProviderType = PaymentProviderEnum;
-
-export const LegalEntityProfileStatus = {
-	DRAFT: 'draft',
-	INVOICE_REQUESTED: 'invoice_requested',
-	INVOICED: 'invoiced',
-	PAID: 'paid'
-} as const satisfies Record<string, LegalEntityProfileStatusEnum>;
-
-export type LegalEntityProfileStatusType = LegalEntityProfileStatusEnum;
 
 export const BillingPlanTier = {
 	SPROUT: 'sprout',
@@ -176,16 +63,6 @@ export const BillingPlanTier = {
 
 export type BillingPlanTierType = (typeof BillingPlanTier)[keyof typeof BillingPlanTier];
 
-export const CallOutcome = {
-	RESOLVED: 'resolved', // goal achieved (booked, confirmed, resolved, etc.)
-	PARTIAL: 'partial', // progress, follow-up pending
-	UNRESOLVED: 'unresolved', // couldn't complete
-	NO_CONNECTION: 'no_connection', // no answer, busy, voicemail, invalid number
-	ERROR: 'error' // technical failure / timeout
-} as const satisfies Record<string, CallOutcomeEnum>;
-
-export type CallOutcomeType = CallOutcomeEnum;
-
 export const StatusBadgeVariant: Record<string, 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'error'> =
 	{
 		[CallStatus.SCHEDULED]: 'secondary',
@@ -193,6 +70,7 @@ export const StatusBadgeVariant: Record<string, 'default' | 'secondary' | 'outli
 		[CallStatus.PROCESSING]: 'warning',
 		[CallStatus.COMPLETED]: 'success',
 		[CallStatus.CANCELLED]: 'outline',
+		[CallStatus.REJECTED]: 'error',
 		[CallStatus.ERROR]: 'error',
 		// 'scheduled'/'completed' campaign statuses share Call values above.
 		[CampaignStatus.RUNNING]: 'success',
@@ -286,17 +164,14 @@ export const LIVE_CALL_SAMPLE_RATE = 8000;
 
 export const PCM16_MAX_VALUE = 32768;
 
-export const PERIOD_DAYS: Record<string, number> = {
-	'7d': 6,
-	'30d': 29,
-	'90d': 89,
+export type DashboardPeriod = 'week' | 'month' | 'quarter' | 'year';
+
+export const PERIOD_DAYS: Record<DashboardPeriod, number> = {
 	week: 6,
 	month: 29,
 	quarter: 89,
 	year: 364
 };
-
-export type DashboardPeriod = 'week' | 'month' | 'quarter' | 'year';
 
 export type ChartGranularity = 'day' | 'week' | 'month';
 
@@ -305,13 +180,6 @@ export const PERIOD_GRANULARITY: Record<DashboardPeriod, ChartGranularity> = {
 	month: 'day',
 	quarter: 'week',
 	year: 'month'
-};
-
-export type LegacyChartPeriod = '7d' | '30d' | '90d';
-export const LEGACY_PERIOD_GRANULARITY: Record<LegacyChartPeriod, ChartGranularity> = {
-	'7d': 'day',
-	'30d': 'week',
-	'90d': 'month'
 };
 
 export const AUDIO_SKIP_SECONDS = 10;

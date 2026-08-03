@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
-import httpx
+import httpx2
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from src.config import CONFIG
@@ -33,7 +33,7 @@ def payment_webhook_url(provider: PaymentProviderEnum) -> str:
 
 
 retry_transient = retry(
-    retry=retry_if_exception_type((httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)),
+    retry=retry_if_exception_type((httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)),
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
     reraise=True,

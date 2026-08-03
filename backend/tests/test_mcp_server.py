@@ -2,7 +2,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from mcp import ClientSession
@@ -220,13 +220,13 @@ async def test_make_call_rejects_past_schedule(test_user, test_assistant, create
 EXPECTED_TOOLS = {"make_call", "list_calls", "get_call", "list_assistants"}
 
 
-def _http_client(app, key: str | None = None) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+def _http_client(app, key: str | None = None) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://localhost",
         headers={"Authorization": f"Bearer {key}"} if key else {},
         follow_redirects=True,
-        timeout=httpx.Timeout(30.0),
+        timeout=httpx2.Timeout(30.0),
     )
 
 
@@ -252,7 +252,7 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
         # Authenticated client: discovery + read + write, all through the real /mcp transport.
         async with (
             _http_client(app, key) as http_client,
-            streamable_http_client("http://localhost/mcp", http_client=http_client) as (read, write, _),
+            streamable_http_client("http://localhost/mcp", http_client=http_client) as (read, write),
             ClientSession(read, write) as session,
         ):
             await session.initialize()
@@ -261,7 +261,7 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
             assert {t.name for t in tools.tools} == EXPECTED_TOOLS  # exactly the curated surface, no extras
 
             assistants = await session.call_tool("list_assistants", {})
-            assert assistants.isError is False
+            assert assistants.is_error is False
             assert test_assistant.name in assistants.content[0].text
 
             with patch("src.services.dial.process_call_task") as task:
@@ -269,14 +269,14 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
                 placed = await session.call_tool(
                     "make_call", {"called_number": "+79991234567", "assistant_id": str(test_assistant.id)}
                 )
-            assert placed.isError is False
+            assert placed.is_error is False
             assert "queued" in placed.content[0].text
             task.kiq.assert_awaited_once()
 
             blocked = await session.call_tool(
                 "make_call", {"called_number": "+12025551234", "assistant_id": str(test_assistant.id)}
             )
-            assert blocked.isError is True  # guard rejection surfaces as a tool error, not a transport crash
+            assert blocked.is_error is True  # guard rejection surfaces as a tool error, not a transport crash
 
         # DNS-rebinding protection: an authenticated request with a disallowed Host is refused (421).
         async with _http_client(app, key) as bad_host_client:
@@ -289,7 +289,7 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
         with pytest.raises(Exception):  # noqa: B017 — any failure is acceptable; the point is it does NOT connect
             async with (
                 _http_client(app) as http_client,
-                streamable_http_client("http://localhost/mcp", http_client=http_client) as (read, write, _),
+                streamable_http_client("http://localhost/mcp", http_client=http_client) as (read, write),
                 ClientSession(read, write) as session,
             ):
                 await session.initialize()

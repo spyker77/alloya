@@ -121,7 +121,7 @@
 				{#if stats.accrued.length > 1}
 					<h3 class="text-muted-foreground text-sm font-medium">{acc.currency}</h3>
 				{/if}
-				<div class="grid gap-4 sm:grid-cols-2">
+				<div class="grid gap-4 @xl:grid-cols-2">
 					<StatCard title={m.partner_tier()} icon={Award}>
 						{#snippet value()}{tierLabel(acc.tier)}{/snippet}
 						{#snippet subtitle()}
@@ -269,7 +269,7 @@
 			</CardContent>
 		</Card>
 
-		<div class="grid gap-4 sm:grid-cols-2">
+		<div class="grid gap-4 @xl:grid-cols-2">
 			<StatCardSkeleton />
 			<StatCardSkeleton />
 		</div>

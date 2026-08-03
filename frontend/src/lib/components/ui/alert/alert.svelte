@@ -5,9 +5,9 @@
 		base: 'text-foreground/80 rounded-xl p-3 text-sm',
 		variants: {
 			variant: {
-				info: 'bg-info-muted',
+				info: 'bg-info-muted text-info-700',
 				success: 'bg-success-muted text-success-700',
-				warning: 'bg-warning-muted',
+				warning: 'bg-warning-muted text-warning-700',
 				error: 'bg-error-muted text-error-700',
 				neutral: 'bg-muted/50'
 			}

@@ -105,7 +105,7 @@
 			<CardDescription>{m.teams_templates_description()}</CardDescription>
 		</CardHeader>
 		<CardContent>
-			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 				{#each data.templates as template (template.id)}
 					{@const Icon = TEMPLATE_ICONS[template.icon] ?? Users}
 					<button

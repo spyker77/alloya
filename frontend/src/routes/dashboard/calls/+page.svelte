@@ -82,7 +82,6 @@
 	let summary = $derived(data.summary);
 	const hasCalls = $derived((summary?.total_calls ?? 0) > 0);
 	const assistantById = $derived(new Map(assistants.map((a) => [a.id, a])));
-	let error = $state('');
 	let showNewCallForm = $state(false);
 	let hangingUpCallId = $state<string | null>(null);
 	let cancellingCallId = $state<string | null>(null);
@@ -151,8 +150,8 @@
 
 	const list = createFilteredList({
 		pageSize: 20,
-		initialTotal: data.totalCalls,
-		initialPage: data.currentPage,
+		serverTotal: () => data.totalCalls,
+		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
 			replaceState(updateUrl(targetPage), {});
 			const response = await listCalls({
@@ -169,10 +168,6 @@
 
 	const currentPage = $derived(list.page);
 	const totalPages = $derived(list.totalPages);
-
-	$effect(() => {
-		if (list.error) error = list.error;
-	});
 
 	const handleSearchInput = () => list.search();
 	const handleFilterChange = () => void list.apply();
@@ -375,8 +370,8 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if error}
-		<Alert variant="error">{error}</Alert>
+	{#if list.error}
+		<Alert variant="error">{list.error}</Alert>
 	{/if}
 
 	{#if showNewCallForm}
@@ -387,7 +382,7 @@
 			</CardHeader>
 			<CardContent>
 				<form onsubmit={handleNewCall} class="space-y-4">
-					<div class="grid gap-4 md:grid-cols-2">
+					<div class="grid gap-4 @2xl:grid-cols-2">
 						<div class="space-y-2">
 							<Label for="toNumber">{m.calls_form_phonenumber()} *</Label>
 							<PhoneInput
@@ -426,7 +421,7 @@
 
 	{#if hasCalls}
 		<!-- Stats Cards -->
-		<div class="grid gap-4 md:grid-cols-5">
+		<div class="grid gap-4 @xl:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-5">
 			<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
 				{#snippet value()}{summary?.total_calls ?? 0}{/snippet}
 				{#snippet subtitle()}<p class="text-muted-foreground text-xs">{m.dashboard_alltime()}</p>{/snippet}

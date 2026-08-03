@@ -19,6 +19,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { SkeletonRows } from '$lib/components/ui/skeleton';
 	import {
 		Table,
 		TableBody,
@@ -46,7 +47,6 @@
 
 	// svelte-ignore state_referenced_locally
 	let knowledgeDocs = $state<KnowledgeDocument[]>(data.documents);
-	let error = $state('');
 	let isDeletingDocument = $state<string | null>(null);
 	let showDeleteDocConfirm = $state<string | null>(null);
 	let pendingFiles = $state<File[] | null>(null);
@@ -91,10 +91,6 @@
 		},
 		{ onError: () => m.errors_failedtoloaddata() }
 	);
-
-	$effect(() => {
-		if (docsLoad.error) error = docsLoad.error;
-	});
 
 	function loadDocuments(silent = false) {
 		void docsLoad.run({ silent });
@@ -213,8 +209,8 @@
 <div class="space-y-6">
 	<PageHeader title={m.knowledge_title()} description={m.knowledge_description()} />
 
-	{#if error}
-		<Alert variant="error">{error}</Alert>
+	{#if docsLoad.error}
+		<Alert variant="error">{docsLoad.error}</Alert>
 	{/if}
 
 	<Card>
@@ -244,9 +240,7 @@
 
 	<!-- Documents -->
 	{#if docsLoad.isLoading && knowledgeDocs.length === 0}
-		<div class="flex items-center justify-center py-8">
-			<Spinner size="lg" />
-		</div>
+		<SkeletonRows />
 	{:else if knowledgeDocs.length === 0}
 		<div class="py-8 text-center">
 			<div class="bg-primary/15 mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-2xl">

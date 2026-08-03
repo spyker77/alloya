@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { scrollBehavior } from '$lib/motion';
 	import * as m from '$lib/i18n/messages-dashboard';
 	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -56,7 +57,7 @@
 		if (hasError) {
 			await tick();
 			const el = document.querySelector('[aria-invalid="true"]') as HTMLElement;
-			el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+			el?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
 			el?.focus();
 		}
 		return !hasError;

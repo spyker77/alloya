@@ -2,7 +2,7 @@ import logging
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
-import httpx
+import httpx2
 import orjson
 
 from src.infrastructure.redis import redis_context
@@ -22,7 +22,7 @@ RATE_SANITY_RANGE = (20.0, 1000.0)
 
 
 async def _fetch_cbr() -> float:
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with httpx2.AsyncClient(timeout=15) as client:
         response = await client.get(CBR_DAILY_URL)
         response.raise_for_status()
     root = ET.fromstring(response.content)
@@ -35,7 +35,7 @@ async def _fetch_cbr() -> float:
 
 
 async def _fetch_cbr_mirror() -> float:
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with httpx2.AsyncClient(timeout=15) as client:
         response = await client.get(CBR_MIRROR_URL)
         response.raise_for_status()
     usd = orjson.loads(response.content)["Valute"]["USD"]
@@ -43,7 +43,7 @@ async def _fetch_cbr_mirror() -> float:
 
 
 async def _fetch_erapi() -> float:
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with httpx2.AsyncClient(timeout=15) as client:
         response = await client.get(ERAPI_URL)
         response.raise_for_status()
     return float(orjson.loads(response.content)["rates"]["RUB"])

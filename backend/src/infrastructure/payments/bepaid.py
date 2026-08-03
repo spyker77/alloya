@@ -4,7 +4,7 @@ import logging
 from enum import StrEnum
 from typing import Any
 
-import httpx
+import httpx2
 import orjson
 
 from src.config import CONFIG
@@ -36,7 +36,7 @@ class _BePaidTxType(StrEnum):
 
 
 class BePaidProvider:
-    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, transport: httpx2.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
 
     def _auth(self) -> tuple[str, str]:
@@ -44,7 +44,7 @@ class BePaidProvider:
 
     @retry_transient
     async def _checkout_post(self, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.post(
                 CHECKOUT_URL,
                 json=payload,
@@ -60,7 +60,7 @@ class BePaidProvider:
 
     @retry_transient
     async def _gateway_get(self, path: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.get(
                 f"{GATEWAY_URL}{path}",
                 auth=self._auth(),
@@ -71,7 +71,7 @@ class BePaidProvider:
 
     @retry_transient
     async def _gateway_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.post(
                 f"{GATEWAY_URL}{path}",
                 json=payload,
@@ -144,14 +144,14 @@ class BePaidProvider:
             logger.warning(f"bePaid checkout failed: {error_msg}")
             return CheckoutResult(success=False, error=error_msg)
 
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.exception("bePaid API error during checkout")
             return CheckoutResult(success=False, error=str(e))
 
     async def get_status(self, transaction_id: str) -> WebhookEvent | None:
         try:
             result = await self._gateway_get(f"/transactions/tracking_id/{transaction_id}")
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.warning(f"bePaid tracking_id lookup failed for transaction_id={transaction_id}: {e}")
             return None
 

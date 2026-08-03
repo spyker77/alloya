@@ -73,7 +73,7 @@
 	<Popover.Portal>
 		<Popover.Content
 			sideOffset={4}
-			class="glass text-popover-foreground border-border z-50 w-[var(--bits-floating-anchor-width)] min-w-[12rem] overflow-hidden rounded-lg border p-0 shadow-soft-lg"
+			class="glass text-popover-foreground border-border shadow-soft-lg z-(--z-floating) w-[var(--bits-floating-anchor-width)] min-w-[12rem] overflow-hidden rounded-lg border p-0"
 		>
 			<Command.Root shouldFilter={true} loop={true}>
 				<div class="border-border flex items-center gap-2 border-b px-3">

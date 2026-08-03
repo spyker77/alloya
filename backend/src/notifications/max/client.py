@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-import httpx
+import httpx2
 
 from src.notifications.base import NotificationAuthError, NotificationConfigError, NotificationDeliveryError
 
@@ -21,7 +21,7 @@ class MaxBotClient:
         self,
         bot_token: str,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not bot_token:
             raise NotificationConfigError("MAX bot token is required")
@@ -45,18 +45,18 @@ class MaxBotClient:
     ) -> Any:
         url = f"{self.base_url}{path}"
         try:
-            async with httpx.AsyncClient(
+            async with httpx2.AsyncClient(
                 timeout=self._timeout,
                 transport=self._transport,
                 headers=self._headers(),
             ) as http:
                 response = await http.request(method, url, params=params, json=json_body)
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             raise NotificationDeliveryError(f"MAX network failure for {method} {path}: {e}") from e
 
         return self._handle_response(method, path, response)
 
-    def _handle_response(self, method: str, path: str, response: httpx.Response) -> Any:
+    def _handle_response(self, method: str, path: str, response: httpx2.Response) -> Any:
         status = response.status_code
         body_text = response.text[:500]
         try:

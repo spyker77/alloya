@@ -118,6 +118,14 @@ export function formatDateISO(date: Date | string): string {
 	return d.toISOString().split('T')[0];
 }
 
+export function todayLocalISO(daysAgo = 0): string {
+	const d = new Date();
+	d.setDate(d.getDate() - daysAgo);
+	const month = String(d.getMonth() + 1).padStart(2, '0');
+	const day = String(d.getDate()).padStart(2, '0');
+	return `${d.getFullYear()}-${month}-${day}`;
+}
+
 export function formatDateShort(dateString: string, includeYear = false): string {
 	return parseUTCDate(dateString).toLocaleDateString(getLocale(), {
 		day: 'numeric',
@@ -207,9 +215,9 @@ export function formatDurationLong(seconds: number | null | undefined): string {
 	const parts: string[] = [];
 	if (hours > 0) parts.push(`${hours} ${plural(hours, { one: 'час', few: 'часа', many: 'часов', other: 'часов' })}`);
 	if (minutes > 0)
-		parts.push(`${minutes} ${plural(minutes, { one: 'минута', few: 'минуты', many: 'минут', other: 'минут' })}`);
+		parts.push(`${minutes} ${plural(minutes, { one: 'минуту', few: 'минуты', many: 'минут', other: 'минут' })}`);
 	if (secs > 0)
-		parts.push(`${secs} ${plural(secs, { one: 'секунда', few: 'секунды', many: 'секунд', other: 'секунд' })}`);
+		parts.push(`${secs} ${plural(secs, { one: 'секунду', few: 'секунды', many: 'секунд', other: 'секунд' })}`);
 	return parts.join(' ');
 }
 

@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -9,11 +10,15 @@ from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, TRANSFER_TO_HUM
 
 logger = logging.getLogger(__name__)
 
+
+JSON_SCANNER = json.JSONDecoder()
+
 CODE_FENCE = "```"
 INLINE_TOOL_CALL_MARKER = "[TOOL_CALL_START]"
 INLINE_TOOL_CALL_END = "[TOOL_CALL_END]"
 FILE_SEARCH_TOOL_NAME = "file_search"
 TRANSFER_TO_ASSISTANT_TOOL_NAME = "transfer_to_assistant"
+
 CONTROL_PLANE_TOOL_NAMES = frozenset(
     {
         END_CALL.name,
@@ -22,6 +27,7 @@ CONTROL_PLANE_TOOL_NAMES = frozenset(
         TRANSFER_TO_ASSISTANT_TOOL_NAME,
     }
 )
+
 TOOL_RESULT_TAG_RE = re.compile(r"</?tool_result>", re.IGNORECASE)
 TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.IGNORECASE | re.DOTALL)
 NARRATED_TOOL_TAG_RE = re.compile(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*/?\s*>")
@@ -148,38 +154,13 @@ def strip_code_fences(text: str) -> str:
 
 
 def _iter_json_objects(text: str):
-    # Yield every balanced {...} (string-aware) as (substring, start, end_exclusive), left to right.
     i = 0
-    n = len(text)
-    while i < n:
-        start = text.find("{", i)
-        if start == -1:
-            return
-        depth = 0
-        in_string = False
-        escaped = False
-        end = -1
-        for j in range(start, n):
-            ch = text[j]
-            if in_string:
-                if escaped:
-                    escaped = False
-                elif ch == "\\":
-                    escaped = True
-                elif ch == '"':
-                    in_string = False
-                continue
-            if ch == '"':
-                in_string = True
-            elif ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    end = j + 1
-                    break
-        if end == -1:
-            return  # unbalanced tail — nothing more to parse
+    while (start := text.find("{", i)) != -1:
+        try:
+            _, end = JSON_SCANNER.raw_decode(text, start)
+        except ValueError:
+            i = start + 1
+            continue
         yield text[start:end], start, end
         i = end
 

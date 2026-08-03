@@ -18,7 +18,7 @@ services:
 
   livekit-server:
     container_name: livekit-server
-    image: livekit/livekit-server:v1.13.2
+    image: livekit/livekit-server:v1.13.5
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     network_mode: host # bind the NIC directly (7880/7881 + the RTC UDP range 50000-50100)
@@ -32,7 +32,7 @@ services:
 
   livekit-sip:
     container_name: livekit-sip
-    image: livekit/sip:v1.5.0
+    image: livekit/sip:v1.8.0
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     network_mode: host # bind the public IP for SIP 5060 + the RTP range

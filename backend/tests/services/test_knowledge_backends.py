@@ -1,7 +1,9 @@
 import asyncio
 from unittest.mock import MagicMock
 
+import httpx2
 import pytest
+from openai import AsyncOpenAI
 
 from src.services.knowledge_backends import FakeKnowledgeBackend, VectorStoreBackend, get_knowledge_backend
 
@@ -66,10 +68,33 @@ async def test_delete_file_is_best_effort(db_session, mock_vs_client):
     await VectorStoreBackend(db_session).delete_file("file-1")
 
 
-async def test_attached_file_ids_paginates(db_session, mock_vs_client):
-    page1 = MagicMock(data=[MagicMock(id="f1"), MagicMock(id="f2")], has_more=True, last_id="f2")
-    page2 = MagicMock(data=[MagicMock(id="f3")], has_more=False, last_id="f3")
-    mock_vs_client.vector_stores.files.list.side_effect = [page1, page2]
+def _vs_file(file_id: str) -> dict:
+    return {
+        "id": file_id,
+        "object": "vector_store.file",
+        "created_at": 0,
+        "vector_store_id": "vs-1",
+        "status": "completed",
+        "usage_bytes": 1,
+    }
+
+
+async def test_attached_file_ids_paginates(db_session, monkeypatch):
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        after = request.url.params.get("after")
+        if after is None:
+            body = {"object": "list", "data": [_vs_file("f1"), _vs_file("f2")], "has_more": True}
+        else:
+            assert after == "f2"
+            body = {"object": "list", "data": [_vs_file("f3")], "has_more": False}
+        return httpx2.Response(200, json=body)
+
+    client = AsyncOpenAI(
+        api_key="test",
+        base_url="https://stub.invalid/v1",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+    monkeypatch.setattr("src.services.knowledge_backends.get_yandex_vector_store_client", lambda: client)
 
     result = await VectorStoreBackend(db_session).attached_file_ids("vs-1")
 

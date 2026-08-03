@@ -25,7 +25,7 @@ Exolve trunk + cutover steps in [`backend/README.md`](../../backend/README.md) (
 | `livekit.yaml` | `<VM_VPC_IP>` | `192.168.0.14` (VM's private VPC IP) | ✓ filled |
 | `livekit.yaml` | `<DISPATCHER_HOST>` | `alloya.ru` (path-routed `/livekit/webhook`, reuses cert — no new DNS) | ✓ filled |
 | `nftables.conf` | `EXOLVE_CIDRS` | `80.75.130.99` (outbound) + `80.75.130.101` (inbound) | ✓ filled |
-| `.env.prod` (on VM) | `<LIVEKIT_API_SECRET>` | the LiveKit signing secret (same as the cluster's) | ⬜ TODO |
+| `.env.prod` (on VM) | `<LIVEKIT_API_SECRET>` | the LiveKit signing secret (same as the cluster's `alloya-livekit` secret) | ✓ in place — never in git, so refill it on every VM rebuild |
 
 ## Deploy
 

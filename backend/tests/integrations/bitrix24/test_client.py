@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import pytest
 
 from src.integrations.base import (
@@ -13,16 +13,16 @@ from src.integrations.bitrix24.client import Bitrix24Client, Bitrix24WebhookCred
 VALID_WEBHOOK = "https://acme.bitrix24.ru/rest/12/abcdef0123456789/"
 
 
-def _ok(result) -> httpx.Response:
-    return httpx.Response(200, json={"result": result, "time": {"start": 0, "finish": 0}})
+def _ok(result) -> httpx2.Response:
+    return httpx2.Response(200, json={"result": result, "time": {"start": 0, "finish": 0}})
 
 
-def _err_envelope(error: str, description: str = "") -> httpx.Response:
-    return httpx.Response(200, json={"error": error, "error_description": description})
+def _err_envelope(error: str, description: str = "") -> httpx2.Response:
+    return httpx2.Response(200, json={"error": error, "error_description": description})
 
 
-def _http_status(status: int, body: dict | None = None, headers: dict | None = None) -> httpx.Response:
-    return httpx.Response(status, json=body or {}, headers=headers or {})
+def _http_status(status: int, body: dict | None = None, headers: dict | None = None) -> httpx2.Response:
+    return httpx2.Response(status, json=body or {}, headers=headers or {})
 
 
 def test_parse_webhook_extracts_portal_user_and_code():
@@ -60,12 +60,12 @@ def test_client_constructor_rejects_invalid_url():
 async def test_call_posts_to_method_json():
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["method"] = request.method
         seen["path"] = request.url.path
         return _ok({"ID": 1, "NAME": "Anna"})
 
-    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx.MockTransport(handler))
+    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx2.MockTransport(handler))
     result = await client.call("user.current")
     assert seen["method"] == "POST"
     assert seen["path"].endswith("/rest/12/abcdef0123456789/user.current.json")
@@ -73,10 +73,10 @@ async def test_call_posts_to_method_json():
 
 
 async def test_get_current_user_returns_dict():
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         return _ok({"ID": 12, "NAME": "Иван", "LAST_NAME": "Петров", "TIME_ZONE": "Europe/Moscow"})
 
-    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx.MockTransport(handler))
+    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx2.MockTransport(handler))
     user = await client.get_current_user()
     assert user["NAME"] == "Иван"
     assert user["TIME_ZONE"] == "Europe/Moscow"
@@ -94,7 +94,7 @@ async def test_get_current_user_returns_dict():
 async def test_error_envelope_mapping(error_code, expected_exc):
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(lambda r: _err_envelope(error_code, "details")),
+        transport=httpx2.MockTransport(lambda r: _err_envelope(error_code, "details")),
     )
     with pytest.raises(expected_exc):
         await client.get_current_user()
@@ -113,7 +113,7 @@ async def test_error_envelope_mapping(error_code, expected_exc):
 async def test_http_status_mapping(status, body, expected_exc):
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(lambda r: _http_status(status, body=body)),
+        transport=httpx2.MockTransport(lambda r: _http_status(status, body=body)),
     )
     with pytest.raises(expected_exc):
         await client.get_current_user()
@@ -122,8 +122,8 @@ async def test_http_status_mapping(status, body, expected_exc):
 async def test_query_limit_exceeded_on_503_maps_to_rate_limit():
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(
-            lambda r: httpx.Response(
+        transport=httpx2.MockTransport(
+            lambda r: httpx2.Response(
                 503,
                 json={
                     "error": "QUERY_LIMIT_EXCEEDED",
@@ -139,8 +139,8 @@ async def test_query_limit_exceeded_on_503_maps_to_rate_limit():
 async def test_operation_time_limit_on_429_maps_to_rate_limit():
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(
-            lambda r: httpx.Response(
+        transport=httpx2.MockTransport(
+            lambda r: httpx2.Response(
                 429,
                 json={
                     "error": "OPERATION_TIME_LIMIT",
@@ -157,8 +157,8 @@ async def test_operation_time_limit_on_429_maps_to_rate_limit():
 async def test_method_error_on_400_surfaces_error_description():
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(
-            lambda r: httpx.Response(
+        transport=httpx2.MockTransport(
+            lambda r: httpx2.Response(
                 400,
                 json={"error": "", "error_description": "The field RESPONSIBLE_ID is not defined or invalid"},
             )
@@ -174,8 +174,8 @@ async def test_method_error_on_400_surfaces_error_description():
 async def test_forbidden_envelope_still_flips_to_auth():
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(
-            lambda r: httpx.Response(403, json={"error": "", "error_description": "Access denied."})
+        transport=httpx2.MockTransport(
+            lambda r: httpx2.Response(403, json={"error": "", "error_description": "Access denied."})
         ),
     )
     with pytest.raises(IntegrationAuthError):
@@ -185,24 +185,24 @@ async def test_forbidden_envelope_still_flips_to_auth():
 async def test_idempotent_call_retried_once_on_network_error():
     calls = {"count": 0}
 
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         calls["count"] += 1
         if calls["count"] == 1:
-            raise httpx.ConnectError("boom")
+            raise httpx2.ConnectError("boom")
         return _ok({"ID": 1})
 
-    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx.MockTransport(handler))
+    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx2.MockTransport(handler))
     user = await client.get_current_user()
     assert user["ID"] == 1
     assert calls["count"] == 2
 
 
 async def test_add_lead_returns_int_id():
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.url.path.endswith("/crm.lead.add.json")
         return _ok(7777)
 
-    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx.MockTransport(handler))
+    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx2.MockTransport(handler))
     lead_id = await client.add_lead({"TITLE": "Test"})
     assert lead_id == 7777
 
@@ -210,20 +210,20 @@ async def test_add_lead_returns_int_id():
 async def test_add_lead_accepts_string_id():
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(lambda r: _ok("4242")),
+        transport=httpx2.MockTransport(lambda r: _ok("4242")),
     )
     assert await client.add_lead({"TITLE": "x"}) == 4242
 
 
 async def test_find_contact_returns_first_match():
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/crm.duplicate.findbycomm.json"):
             return _ok({"CONTACT": [9, 12]})
         if request.url.path.endswith("/crm.contact.get.json"):
             return _ok({"ID": "9", "NAME": "Anna", "LAST_NAME": "K"})
         return _ok({})
 
-    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx.MockTransport(handler))
+    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx2.MockTransport(handler))
     contact = await client.find_contact_by_phone("+79991234567")
     assert contact is not None
     assert contact["ID"] == "9"
@@ -232,7 +232,7 @@ async def test_find_contact_returns_first_match():
 async def test_find_contact_returns_none_when_empty():
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(lambda r: _ok({})),
+        transport=httpx2.MockTransport(lambda r: _ok({})),
     )
     assert await client.find_contact_by_phone("+0") is None
 
@@ -240,7 +240,7 @@ async def test_find_contact_returns_none_when_empty():
 async def test_add_call_activity_returns_int_id():
     client = Bitrix24Client(
         VALID_WEBHOOK,
-        transport=httpx.MockTransport(lambda r: _ok(101)),
+        transport=httpx2.MockTransport(lambda r: _ok(101)),
     )
     activity_id = await client.add_call_activity({"SUBJECT": "x", "DESCRIPTION": "y"})
     assert activity_id == 101

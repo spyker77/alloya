@@ -144,7 +144,7 @@
 
 	<!-- ── Provider catalog (connected accounts merged inline per card) ── -->
 	<section class="space-y-4">
-		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+		<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 			{#each providers as provider (provider.provider)}
 				{@const providerConnections = connections.filter((c) => c.provider === provider.provider)}
 				{@const comingSoon = isComingSoon(provider.provider)}

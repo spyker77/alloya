@@ -4,7 +4,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from src.config import CONFIG
@@ -24,9 +24,8 @@ from src.services.email import (
     send_transcript_email,
 )
 from src.taskiq import broker
-from src.utils.db_utils import local_ts
 from src.utils.phone import counterparty_number
-from src.utils.time_utils import current_business_time, from_iso
+from src.utils.time_utils import current_business_time, from_iso, local_day_end, local_day_start
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +235,8 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
             .options(joinedload(Call.assistant))
             .where(
                 Call.workspace_id == ws_id,
-                func.date(local_ts(Call.created_at, CONFIG.TIMEZONE)) == yesterday,  # bucket on the LOCAL day
+                Call.created_at >= local_day_start(yesterday, CONFIG.TIMEZONE),
+                Call.created_at < local_day_end(yesterday, CONFIG.TIMEZONE),
                 Call.status == CallStatusEnum.COMPLETED,
             )
             .order_by(Call.created_at.desc())

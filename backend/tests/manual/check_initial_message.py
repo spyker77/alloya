@@ -3,7 +3,7 @@ import sys
 import time
 from dataclasses import dataclass
 
-import httpx
+import httpx2
 
 from ._helper import (
     assign_phone_to_assistant,
@@ -277,7 +277,7 @@ def _validate_scenario(
 
 def _find_inbound_call(auth_headers: dict, outbound_call_id: str, max_wait: int = 10) -> dict | None:
     for _attempt in range(max_wait):
-        response = httpx.get(
+        response = httpx2.get(
             f"{API_BASE_URL}/api/calls?page_size=20&sort_by=created_at&sort_order=desc",
             headers=auth_headers,
             timeout=10,
@@ -322,7 +322,7 @@ def run_scenario(
     # Initiate call.
     print(f"  📱 Dialing {phone_number}...")
     try:
-        response = httpx.post(
+        response = httpx2.post(
             f"{API_BASE_URL}/api/calls/dial",
             headers=auth_headers,
             json={"called_number": phone_number, "assistant_id": caller_id},
@@ -371,7 +371,7 @@ def run_scenario(
         return len(failed) == 0, passed, failed
 
     inbound_id = inbound_call["id"]
-    inbound_response = httpx.get(f"{API_BASE_URL}/api/calls/{inbound_id}/status", headers=auth_headers, timeout=10)
+    inbound_response = httpx2.get(f"{API_BASE_URL}/api/calls/{inbound_id}/status", headers=auth_headers, timeout=10)
 
     if inbound_response.status_code != 200:
         return False, [], [f"Could not fetch inbound call details: {inbound_response.status_code}"]
@@ -427,7 +427,7 @@ def main():
         phone_number = args.to
     else:
         # Use the first available phone number.
-        response = httpx.get(f"{API_BASE_URL}/api/phone-numbers", headers=auth_headers, timeout=10)
+        response = httpx2.get(f"{API_BASE_URL}/api/phone-numbers", headers=auth_headers, timeout=10)
         if response.status_code != 200 or not response.json().get("items"):
             print("❌ No phone numbers available. Use --to to specify a number.")
             sys.exit(1)

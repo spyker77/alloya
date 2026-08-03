@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
+import httpx2
 import orjson
 
 from src.handlers.call_helpers.telephony import livekit_bridge as lb
@@ -181,7 +181,7 @@ async def test_releases_resources_on_webhook_rejection(monkeypatch):
     resp = MagicMock(status_code=503)
 
     async def _reject(*a, **k):
-        raise httpx.HTTPStatusError("rejected", request=MagicMock(), response=resp)
+        raise httpx2.HTTPStatusError("rejected", request=MagicMock(), response=resp)
 
     monkeypatch.setattr(lb, "fetch_media_stream_url", _reject)
 

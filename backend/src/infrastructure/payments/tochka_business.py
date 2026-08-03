@@ -6,7 +6,7 @@ from datetime import timedelta
 from enum import StrEnum
 from typing import Any
 
-import httpx
+import httpx2
 import jwt
 from jwt.algorithms import RSAAlgorithm
 
@@ -54,11 +54,11 @@ async def _fetch_public_key() -> Any:
         if PUBLIC_KEY_CACHE["key"] and (now - PUBLIC_KEY_CACHE["fetched_at"]) < PUBLIC_KEY_TTL_SECONDS:
             return PUBLIC_KEY_CACHE["key"]
         try:
-            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+            async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT) as client:
                 resp = await client.get(CONFIG.TOCHKA_BUSINESS_WEBHOOK_PUBLIC_KEY_URL)
                 resp.raise_for_status()
                 body = resp.text.strip()
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.warning(f"Tochka public key fetch failed: {e}")
             return None
         try:
@@ -72,7 +72,7 @@ async def _fetch_public_key() -> Any:
 
 
 class TochkaBusinessProvider:
-    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, transport: httpx2.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
 
     def _auth_headers(self) -> dict[str, str]:
@@ -91,14 +91,14 @@ class TochkaBusinessProvider:
 
     @retry_transient
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.post(f"{self._base_url()}{path}", json=payload, headers=self._auth_headers())
             resp.raise_for_status()
             return resp.json()
 
     @retry_transient
     async def _get(self, path: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+        async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.get(f"{self._base_url()}{path}", headers=self._auth_headers())
             resp.raise_for_status()
             return resp.json()
@@ -169,11 +169,11 @@ class TochkaBusinessProvider:
 
         try:
             result = await self._post(INVOICE_CREATE_PATH, payload)
-        except httpx.HTTPStatusError as e:
+        except httpx2.HTTPStatusError as e:
             err_body = e.response.text[:500] if e.response is not None else ""
             logger.warning(f"Tochka create_invoice HTTP error: status={e.response.status_code} body={err_body!r}")
             return InvoiceResult(success=False, error=f"Tochka HTTP {e.response.status_code}: {err_body[:200]}")
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.exception("Tochka create_invoice transport error")
             return InvoiceResult(success=False, error=str(e))
 
@@ -226,11 +226,11 @@ class TochkaBusinessProvider:
 
         try:
             result = await self._post(path, payload)
-        except httpx.HTTPStatusError as e:
+        except httpx2.HTTPStatusError as e:
             err_body = e.response.text[:500] if e.response is not None else ""
             logger.warning(f"Tochka SBP QR HTTP error: status={e.response.status_code} body={err_body!r}")
             return SbpQrResult(success=False, error=f"Tochka HTTP {e.response.status_code}: {err_body[:200]}")
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.exception("Tochka SBP QR transport error")
             return SbpQrResult(success=False, error=str(e))
 
@@ -251,7 +251,7 @@ class TochkaBusinessProvider:
         )
         try:
             result = await self._get(path)
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.warning(f"Tochka get_status failed for transaction_id={transaction_id}: {e}")
             return None
 

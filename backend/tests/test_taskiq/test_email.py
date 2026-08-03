@@ -1,8 +1,10 @@
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
+from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum
 from src.taskiq.tasks.email import (
     send_contact_form_notification_task,
@@ -386,3 +388,32 @@ async def test_ops_email_task_exception_returns_error(invoke, delivery_fn):
 
     assert result["status"] == "error"
     assert "boom" in result["message"]
+
+
+async def test_send_daily_digest_task_uses_local_day_boundaries(db_session, test_user, create_call):
+    tz = ZoneInfo(CONFIG.TIMEZONE)
+    target_day = date(2026, 3, 11)
+
+    def at_local(day, hour, minute, second, microsecond=0):
+        return datetime(day.year, day.month, day.day, hour, minute, second, microsecond, tzinfo=tz)
+
+    await create_call(status=CallStatusEnum.COMPLETED, created_at=at_local(target_day, 0, 0, 0))
+    await create_call(status=CallStatusEnum.COMPLETED, created_at=at_local(target_day, 23, 59, 59, 999999))
+    await create_call(
+        status=CallStatusEnum.COMPLETED,
+        created_at=at_local(target_day - timedelta(days=1), 23, 59, 59, 999999),
+    )
+    await create_call(status=CallStatusEnum.COMPLETED, created_at=at_local(target_day + timedelta(days=1), 0, 0, 0))
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.email.send_daily_digest_email") as mock_send,
+        patch("src.taskiq.tasks.email.current_business_time") as mock_now,
+    ):
+        mock_send.return_value = True
+        mock_now.return_value = at_local(target_day + timedelta(days=1), 9, 0, 0)
+
+        result = await send_daily_digest_task(str(test_user.workspace_id), to_emails=["manager@example.com"])
+
+    assert result["status"] == "sent"
+    assert result["call_count"] == 2

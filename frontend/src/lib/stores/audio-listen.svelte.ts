@@ -6,9 +6,7 @@ import { PCMPlayer } from '$lib/utils/pcm-player';
 type ListenStatus = 'disconnected' | 'connecting' | 'connected';
 
 type ListenEvent =
-	| { type: 'listening_started'; call_id: string }
-	| { type: 'audio'; audio: string }
-	| { type: 'call_ended' };
+	{ type: 'listening_started'; call_id: string } | { type: 'audio'; audio: string } | { type: 'call_ended' };
 
 export class AudioListenStore {
 	#status = $state<ListenStatus>('disconnected');

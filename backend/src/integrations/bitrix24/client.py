@@ -6,7 +6,7 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 
 from src.integrations.base import (
     IntegrationAuthError,
@@ -64,7 +64,7 @@ class Bitrix24Client:
         self,
         webhook_url: str,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         self._creds = Bitrix24WebhookCredentials.parse(webhook_url)
         self._timeout = timeout
@@ -91,13 +91,13 @@ class Bitrix24Client:
         attempts = DEFAULT_RETRIES if payload is None else 1
         for attempt in range(attempts):
             try:
-                async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
                     response = await http.post(url, json=payload or {})
-            except httpx.TimeoutException as e:
+            except httpx2.TimeoutException as e:
                 last_exc = e
                 logger.warning(f"bitrix24_timeout: method={method} attempt={attempt + 1}")
                 continue
-            except httpx.HTTPError as e:
+            except httpx2.HTTPError as e:
                 last_exc = e
                 logger.warning(f"bitrix24_http_error: method={method} err={e}")
                 continue
@@ -106,7 +106,7 @@ class Bitrix24Client:
 
         raise IntegrationTransientError(f"Bitrix24 network failure for {method}: {last_exc}")
 
-    def _handle_response(self, method: str, response: httpx.Response) -> Any:
+    def _handle_response(self, method: str, response: httpx2.Response) -> Any:
         status = response.status_code
         body_text = response.text[:500]
         try:

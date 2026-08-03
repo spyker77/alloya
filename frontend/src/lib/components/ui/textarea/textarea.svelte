@@ -14,12 +14,22 @@
 
 	let el = $state<HTMLTextAreaElement | null>(null);
 
+	function fit(node: HTMLTextAreaElement) {
+		node.style.height = 'auto';
+		node.style.height = node.scrollHeight + 'px';
+	}
+
 	$effect(() => {
 		void value;
-		if (autoResize && el) {
-			el.style.height = 'auto';
-			el.style.height = el.scrollHeight + 'px';
-		}
+		if (autoResize && el) fit(el);
+	});
+
+	$effect(() => {
+		if (!autoResize || !el) return;
+		const node = el;
+		const observer = new ResizeObserver(() => fit(node));
+		observer.observe(node);
+		return () => observer.disconnect();
 	});
 </script>
 
@@ -27,6 +37,5 @@
 	bind:this={el}
 	bind:value
 	aria-invalid={invalid || undefined}
-	class={cn(inputVariants({ size: 'textarea', invalid }), className)}
-	{...restProps}
-></textarea>
+	class={cn(inputVariants({ size: 'textarea', invalid }), autoResize && 'max-h-[50vh] overflow-y-auto', className)}
+	{...restProps}></textarea>

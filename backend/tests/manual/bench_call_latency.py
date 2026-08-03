@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
+import httpx2
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
 
@@ -113,7 +113,7 @@ WITH_TOOLS_CALLER = {
 
 
 def find_inbound_call(base_url: str, auth_headers: dict, outbound_call_id: str) -> dict | None:
-    response = httpx.get(
+    response = httpx2.get(
         f"{base_url}/api/calls?page_size=10&sort_by=created_at&sort_order=desc",
         headers=auth_headers,
         timeout=10,
@@ -188,7 +188,7 @@ def run_round(
     print(f"\n  {label} {ts} Dialling {phone_number}...")
 
     try:
-        response = httpx.post(
+        response = httpx2.post(
             f"{base_url}/api/calls/dial",
             headers=auth_headers,
             json={"called_number": phone_number, "assistant_id": caller_id},
@@ -340,7 +340,7 @@ def run_scenario(
         # Restore phone.
         if prev_assistant:
             with contextlib.suppress(Exception):
-                httpx.patch(
+                httpx2.patch(
                     f"{base_url}/api/phone-numbers/{phone_id}",
                     headers=auth_headers,
                     json={"assistant_id": prev_assistant},

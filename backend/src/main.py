@@ -30,13 +30,11 @@ from src.api.phone_numbers import router as phone_numbers_router
 from src.api.playground import router as playground_router
 from src.api.roles import router as roles_router
 from src.api.teams import router as teams_router
-from src.api.testing import router as testing_router
 from src.api.users import router as users_router
 from src.api.voices import router as voices_router
 from src.api.webhook import router as webhook_router
 from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
-from src.enums.common import EnvironmentEnum
 from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
 from src.infrastructure.numbers.factory import close_exolve_http_client
@@ -165,8 +163,6 @@ api_router.include_router(notification_webhooks_router, include_in_schema=False)
 api_router.include_router(integration_webhooks_router, include_in_schema=False)
 api_router.include_router(playground_router, include_in_schema=False)
 api_router.include_router(live_router, include_in_schema=False)
-if CONFIG.ENVIRONMENT != EnvironmentEnum.PROD:
-    api_router.include_router(testing_router, include_in_schema=False)
 
 app.include_router(api_router)
 

@@ -57,7 +57,6 @@
 	let { data } = $props();
 
 	let assistants: Assistant[] = $state([]);
-	let error = $state('');
 	// Hide optimistically-removed assistants from the leaderboard highlights too, not just the list.
 	let leaderboard = $derived.by(() => {
 		const lb = data.leaderboard;
@@ -172,8 +171,8 @@
 
 	const list = createFilteredList({
 		pageSize: 20,
-		initialTotal: data.totalAssistants,
-		initialPage: data.currentPage,
+		serverTotal: () => data.totalAssistants,
+		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
 			// Shallow URL sync — avoid re-running the page load (which refetches everything and flashes the page).
 			replaceState(updateUrl(targetPage), {});
@@ -208,10 +207,6 @@
 	const currentPage = $derived(list.page);
 	const totalPages = $derived(list.totalPages);
 
-	$effect(() => {
-		if (list.error) error = list.error;
-	});
-
 	const handleSearchInput = () => list.search();
 	const handleFilterChange = () => void list.apply();
 	const goToPage = (targetPage: number) => list.goTo(targetPage);
@@ -237,8 +232,8 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if error}
-		<Alert variant="error">{error}</Alert>
+	{#if list.error}
+		<Alert variant="error">{list.error}</Alert>
 	{/if}
 
 	{#snippet leaderboardLink(entry: AssistantLeaderboardEntry)}
@@ -260,7 +255,7 @@
 
 	{#if hasAssistants}
 		<!-- Performance Stats -->
-		<div class="grid gap-4 md:grid-cols-5">
+		<div class="grid gap-4 @xl:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-5">
 			<!-- Top Performer -->
 			<StatCard title={m.assistants_leaderboard_topperformer()} icon={Trophy}>
 				{#snippet value()}

@@ -163,7 +163,7 @@
 					<CardTitle>{m.teams_form_members()}</CardTitle>
 					<CardDescription>{m.teams_form_membershint()}</CardDescription>
 				</CardHeader>
-				<CardContent class="grid gap-2 sm:grid-cols-2">
+				<CardContent class="grid gap-2 @xl:grid-cols-2">
 					{#each data.team.members as member (member.id)}
 						<a
 							href="/dashboard/assistants/{member.id}"

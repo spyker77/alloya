@@ -120,106 +120,111 @@
 		<CalendarIcon class="text-muted-foreground h-4 w-4 shrink-0" />
 	</DatePicker.Trigger>
 
-	<DatePicker.Content
-		class="glass text-popover-foreground border-border shadow-soft-lg z-50 rounded-xl border p-4"
-		sideOffset={4}
-	>
-		<DatePicker.Calendar>
-			{#snippet children({ months, weekdays })}
-				<DatePicker.Header class="flex items-center justify-between pb-3">
-					<DatePicker.PrevButton
-						data-pressable
-						class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition-colors"
-					>
-						<ChevronLeft class="h-4 w-4" />
-					</DatePicker.PrevButton>
-					<DatePicker.Heading class="text-sm font-medium" />
-					<DatePicker.NextButton
-						data-pressable
-						class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition-colors"
-					>
-						<ChevronRight class="h-4 w-4" />
-					</DatePicker.NextButton>
-				</DatePicker.Header>
+	<DatePicker.Portal>
+		<DatePicker.Content
+			class="glass text-popover-foreground border-border shadow-soft-lg z-(--z-floating) rounded-xl border p-4"
+			sideOffset={4}
+		>
+			<DatePicker.Calendar>
+				{#snippet children({ months, weekdays })}
+					<DatePicker.Header class="flex items-center justify-between pb-3">
+						<DatePicker.PrevButton
+							data-pressable
+							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition-colors"
+						>
+							<ChevronLeft class="h-4 w-4" />
+						</DatePicker.PrevButton>
+						<DatePicker.Heading class="text-sm font-medium" />
+						<DatePicker.NextButton
+							data-pressable
+							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition-colors"
+						>
+							<ChevronRight class="h-4 w-4" />
+						</DatePicker.NextButton>
+					</DatePicker.Header>
 
-				{#each months as month (month.value)}
-					<DatePicker.Grid class="w-full border-collapse space-y-1 select-none">
-						<DatePicker.GridHead>
-							<DatePicker.GridRow class="flex w-full">
-								{#each weekdays as day (day)}
-									<DatePicker.HeadCell class="text-muted-foreground w-9 text-center text-xs font-medium">
-										{day.slice(0, 2)}
-									</DatePicker.HeadCell>
-								{/each}
-							</DatePicker.GridRow>
-						</DatePicker.GridHead>
-						<DatePicker.GridBody>
-							{#each month.weeks as weekDates (weekDates)}
+					{#each months as month (month.value)}
+						<DatePicker.Grid class="w-full border-collapse space-y-1 select-none">
+							<DatePicker.GridHead>
 								<DatePicker.GridRow class="flex w-full">
-									{#each weekDates as date (date)}
-										<DatePicker.Cell {date} month={month.value} class="relative p-0 text-center text-sm">
-											<DatePicker.Day
-												class={cn(
-													'relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-sm font-normal transition-all',
-													'hover:bg-muted',
-													'data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:font-medium',
-													'data-[disabled]:text-muted-foreground/30 data-[disabled]:pointer-events-none',
-													'data-[outside-month]:text-muted-foreground/30 data-[outside-month]:pointer-events-none',
-													'data-[unavailable]:text-muted-foreground data-[unavailable]:line-through'
-												)}
-											>
-												<div
-													class={cn('bg-primary absolute top-[5px] hidden h-1 w-1 rounded-full', 'data-[today]:block')}
-													data-today={(() => {
-														try {
-															const t = today(tz);
-															return date.day === t.day && date.month === t.month && date.year === t.year
-																? ''
-																: undefined;
-														} catch {
-															return undefined;
-														}
-													})()}
-												></div>
-												{date.day}
-											</DatePicker.Day>
-										</DatePicker.Cell>
+									{#each weekdays as day (day)}
+										<DatePicker.HeadCell class="text-muted-foreground w-9 text-center text-xs font-medium">
+											{day.slice(0, 2)}
+										</DatePicker.HeadCell>
 									{/each}
 								</DatePicker.GridRow>
-							{/each}
-						</DatePicker.GridBody>
-					</DatePicker.Grid>
-				{/each}
-			{/snippet}
-		</DatePicker.Calendar>
-
-		<!-- Time picker -->
-		<div class="border-border mt-3 flex items-center gap-2 border-t pt-3">
-			<DatePicker.Input
-				class="border-input bg-background flex flex-1 items-center rounded-md border px-2 py-1.5 text-sm"
-			>
-				{#snippet children({ segments })}
-					{#each segments as { part, value: segValue }, i (part + i)}
-						{#if part === 'literal'}
-							<DatePicker.Segment {part} class="text-muted-foreground px-0.5">
-								{segValue}
-							</DatePicker.Segment>
-						{:else}
-							<DatePicker.Segment
-								{part}
-								class={cn(
-									'rounded-sm px-1 py-0.5 tabular-nums',
-									'hover:bg-muted focus:bg-muted focus:text-foreground',
-									'aria-[valuetext=Empty]:text-muted-foreground',
-									'focus-visible:ring-0 focus-visible:outline-none'
-								)}
-							>
-								{segValue}
-							</DatePicker.Segment>
-						{/if}
+							</DatePicker.GridHead>
+							<DatePicker.GridBody>
+								{#each month.weeks as weekDates (weekDates)}
+									<DatePicker.GridRow class="flex w-full">
+										{#each weekDates as date (date)}
+											<DatePicker.Cell {date} month={month.value} class="relative p-0 text-center text-sm">
+												<DatePicker.Day
+													class={cn(
+														'relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-sm font-normal transition-all',
+														'hover:bg-muted',
+														'data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:font-medium',
+														'data-[disabled]:text-muted-foreground/30 data-[disabled]:pointer-events-none',
+														'data-[outside-month]:text-muted-foreground/30 data-[outside-month]:pointer-events-none',
+														'data-[unavailable]:text-muted-foreground data-[unavailable]:line-through'
+													)}
+												>
+													<div
+														class={cn(
+															'bg-primary absolute top-[5px] hidden h-1 w-1 rounded-full',
+															'data-[today]:block'
+														)}
+														data-today={(() => {
+															try {
+																const t = today(tz);
+																return date.day === t.day && date.month === t.month && date.year === t.year
+																	? ''
+																	: undefined;
+															} catch {
+																return undefined;
+															}
+														})()}
+													></div>
+													{date.day}
+												</DatePicker.Day>
+											</DatePicker.Cell>
+										{/each}
+									</DatePicker.GridRow>
+								{/each}
+							</DatePicker.GridBody>
+						</DatePicker.Grid>
 					{/each}
 				{/snippet}
-			</DatePicker.Input>
-		</div>
-	</DatePicker.Content>
+			</DatePicker.Calendar>
+
+			<!-- Time picker -->
+			<div class="border-border mt-3 flex items-center gap-2 border-t pt-3">
+				<DatePicker.Input
+					class="border-input bg-background flex flex-1 items-center rounded-md border px-2 py-1.5 text-sm"
+				>
+					{#snippet children({ segments })}
+						{#each segments as { part, value: segValue }, i (part + i)}
+							{#if part === 'literal'}
+								<DatePicker.Segment {part} class="text-muted-foreground px-0.5">
+									{segValue}
+								</DatePicker.Segment>
+							{:else}
+								<DatePicker.Segment
+									{part}
+									class={cn(
+										'rounded-sm px-1 py-0.5 tabular-nums',
+										'hover:bg-muted focus:bg-muted focus:text-foreground',
+										'aria-[valuetext=Empty]:text-muted-foreground',
+										'focus-visible:ring-0 focus-visible:outline-none'
+									)}
+								>
+									{segValue}
+								</DatePicker.Segment>
+							{/if}
+						{/each}
+					{/snippet}
+				</DatePicker.Input>
+			</div>
+		</DatePicker.Content>
+	</DatePicker.Portal>
 </DatePicker.Root>

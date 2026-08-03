@@ -2,7 +2,7 @@ import argparse
 import asyncio
 import sys
 
-import httpx
+import httpx2
 
 from src.handlers.call_helpers.tool_dispatch import MCP_TOOL_PREFIX
 
@@ -30,13 +30,13 @@ def _expected_tool(connection_id: str, tool: str) -> str:
 
 
 def _assistants(base_url: str, auth: dict) -> dict[str, str]:
-    response = httpx.get(f"{base_url}/api/assistants?page_size=100", headers=auth, timeout=10)
+    response = httpx2.get(f"{base_url}/api/assistants?page_size=100", headers=auth, timeout=10)
     response.raise_for_status()
     return {item["name"]: item["id"] for item in response.json().get("items", [])}
 
 
 def _team(base_url: str, auth: dict, name: str) -> dict:
-    response = httpx.get(f"{base_url}/api/teams?page_size=100", headers=auth, timeout=10)
+    response = httpx2.get(f"{base_url}/api/teams?page_size=100", headers=auth, timeout=10)
     response.raise_for_status()
     for item in response.json().get("items", []):
         if item["name"] == name:
@@ -51,7 +51,7 @@ def _require(names: dict[str, str], wanted: str) -> str:
 
 
 def _mcp_connections(base_url: str, auth: dict) -> dict[str, dict]:
-    response = httpx.get(f"{base_url}/api/mcp/connections", headers=auth, timeout=10)
+    response = httpx2.get(f"{base_url}/api/mcp/connections", headers=auth, timeout=10)
     response.raise_for_status()
     return {item["display_name"]: item for item in response.json().get("items", [])}
 

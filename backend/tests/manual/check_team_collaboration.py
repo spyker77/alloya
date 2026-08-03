@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-import httpx
+import httpx2
 import websockets
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
@@ -365,13 +365,13 @@ def setup_team(auth_headers: dict) -> str:
         name: get_or_create_assistant_by_name(API_BASE_URL, auth_headers, name, _assistant_config(name))
         for name in MEMBERS
     }
-    teams = httpx.get(f"{API_BASE_URL}/api/teams?page_size=100", headers=auth_headers, timeout=10).json()
+    teams = httpx2.get(f"{API_BASE_URL}/api/teams?page_size=100", headers=auth_headers, timeout=10).json()
     existing = next((t for t in teams.get("items", []) if t["name"] == "QA Команда"), None)
     body = {"name": "QA Команда", "description": "Сценарии перевода", "member_ids": list(ids.values())}
     if existing:
-        httpx.patch(f"{API_BASE_URL}/api/teams/{existing['id']}", headers=auth_headers, json=body, timeout=10)
+        httpx2.patch(f"{API_BASE_URL}/api/teams/{existing['id']}", headers=auth_headers, json=body, timeout=10)
     else:
-        httpx.post(f"{API_BASE_URL}/api/teams", headers=auth_headers, json=body, timeout=10)
+        httpx2.post(f"{API_BASE_URL}/api/teams", headers=auth_headers, json=body, timeout=10)
     return ids[ENTRY]
 
 

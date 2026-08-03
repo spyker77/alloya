@@ -2,48 +2,37 @@ import socket
 import threading
 import time
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import pytest
 import uvicorn
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 
 from src.enums.mcp import McpTransportEnum
 from src.services import mcp_client as mc
 from src.services.mcp_client import McpClientService
 
 
-@dataclass
-class _FakeAnnotations:
-    readOnlyHint: bool | None = None
-    destructiveHint: bool | None = None
-    idempotentHint: bool | None = None
-    openWorldHint: bool | None = None
+def _FakeAnnotations(**kwargs) -> ToolAnnotations:
+    return ToolAnnotations(**kwargs)
 
 
-@dataclass
-class _FakeTool:
-    name: str
-    description: str | None
-    inputSchema: dict
-    annotations: _FakeAnnotations | None = None
+def _FakeTool(name: str, description: str | None = None, inputSchema: dict | None = None, annotations=None) -> Tool:
+    return Tool(name=name, description=description, inputSchema=inputSchema or {}, annotations=annotations)
 
 
 @dataclass
 class _FakeListResult:
-    tools: list[_FakeTool]
+    tools: list[Tool]
 
 
-@dataclass
-class _FakeText:
-    text: str
+def _FakeText(text: str) -> TextContent:
+    return TextContent(type="text", text=text)
 
 
-@dataclass
-class _FakeCallResult:
-    content: list = field(default_factory=list)
-    structuredContent: dict | None = None
-    isError: bool = False
+def _FakeCallResult(content: list | None = None, structuredContent: dict | None = None, isError: bool = False):
+    return CallToolResult(content=content or [], structuredContent=structuredContent, isError=isError)
 
 
 class _FakeSession:
@@ -151,8 +140,8 @@ async def test_no_redirect_http_client_disables_redirects():
         assert client.headers["Authorization"] == "Bearer t"
 
 
-def _build_probe_server() -> FastMCP:
-    server = FastMCP("alloya-probe")
+def _build_probe_server() -> MCPServer:
+    server = MCPServer("alloya-probe")
 
     @server.tool()
     def echo(text: str) -> str:

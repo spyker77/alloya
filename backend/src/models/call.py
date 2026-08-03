@@ -24,6 +24,9 @@ class Call(AbstractBase):
         Index("uq_calls_call_sid", "call_sid", unique=True, postgresql_where="call_sid IS NOT NULL"),
         Index("ix_calls_workspace_created", "workspace_id", "created_at"),
         Index("ix_calls_workspace_status_created", "workspace_id", "status", "created_at"),
+        Index("ix_calls_status_ended", "status", "ended_at"),
+        Index("ix_calls_campaign_status", "campaign_id", "status"),
+        Index("ix_calls_created_at", "created_at"),
     )
 
     direction: Mapped[CallDirectionEnum] = mapped_column(
@@ -53,7 +56,6 @@ class Call(AbstractBase):
     outcome: Mapped[CallOutcomeEnum | None] = mapped_column(
         Enum(CallOutcomeEnum, native_enum=False, length=64),
         nullable=True,
-        index=True,
     )
     outcome_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome_extracted_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
@@ -62,7 +64,6 @@ class Call(AbstractBase):
     fraud_risk_level: Mapped[FraudRiskLevelEnum | None] = mapped_column(
         Enum(FraudRiskLevelEnum, native_enum=False, length=32),
         nullable=True,
-        index=True,
     )
     search_vector: Mapped[str | None] = mapped_column(
         TSVECTOR,
@@ -99,7 +100,7 @@ class Call(AbstractBase):
         index=True,
         default=CallStatusEnum.QUEUED,
     )
-    call_sid: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    call_sid: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),

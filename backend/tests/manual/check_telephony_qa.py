@@ -3,7 +3,7 @@ import asyncio
 import time
 from datetime import UTC, datetime
 
-import httpx
+import httpx2
 from pydantic import BaseModel
 from pydantic_ai import Agent
 
@@ -115,7 +115,7 @@ async def _judge(goal: str, transcript: str) -> Verdict:
 
 def _fetch_transcript(base_url: str, auth_headers: dict, call_id: str) -> str:
     try:
-        resp = httpx.get(f"{base_url}/api/calls/{call_id}", headers=auth_headers, timeout=10)
+        resp = httpx2.get(f"{base_url}/api/calls/{call_id}", headers=auth_headers, timeout=10)
         resp.raise_for_status()
         messages = resp.json().get("messages", [])
     except Exception as e:
@@ -130,7 +130,7 @@ def _fetch_transcript(base_url: str, auth_headers: dict, call_id: str) -> str:
 
 
 def _phone_id_and_owner(base_url: str, auth_headers: dict, number: str) -> tuple[str, str | None]:
-    resp = httpx.get(f"{base_url}/api/phone-numbers", headers=auth_headers, timeout=10)
+    resp = httpx2.get(f"{base_url}/api/phone-numbers", headers=auth_headers, timeout=10)
     resp.raise_for_status()
     item = next((p for p in resp.json().get("items", []) if p.get("phone_number") == number), None)
     if not item:
@@ -139,7 +139,7 @@ def _phone_id_and_owner(base_url: str, auth_headers: dict, number: str) -> tuple
 
 
 def _assign_number(base_url: str, auth_headers: dict, phone_id: str, assistant_id: str | None) -> None:
-    httpx.patch(
+    httpx2.patch(
         f"{base_url}/api/phone-numbers/{phone_id}",
         headers=auth_headers,
         json={"assistant_id": assistant_id},
@@ -158,7 +158,7 @@ def _find_inbound_leg(base_url: str, auth_headers: dict, dest_number: str, dial_
     # The inbound leg = the INCOMING call to dest_number created after we dialled. Reliable because dest is a
     # dedicated QA number with no other traffic (unlike bench's "most recent incoming in the whole workspace").
     for _ in range(15):
-        resp = httpx.get(
+        resp = httpx2.get(
             f"{base_url}/api/calls?page_size=25&sort_by=created_at&sort_order=desc", headers=auth_headers, timeout=10
         )
         for call in resp.json().get("items", []):
@@ -176,7 +176,7 @@ def run_scenario(base_url: str, auth_headers: dict, name: str, spec: dict, calle
 
     dial_ts = datetime.now(UTC)
     try:
-        resp = httpx.post(
+        resp = httpx2.post(
             f"{base_url}/api/calls/dial",
             headers=auth_headers,
             json={"called_number": DEST_NUMBER, "assistant_id": caller_id},
@@ -203,7 +203,7 @@ def run_scenario(base_url: str, auth_headers: dict, name: str, spec: dict, calle
         return result
 
     target_id = inbound["id"]
-    detail = httpx.get(f"{base_url}/api/calls/{target_id}", headers=auth_headers, timeout=10).json()
+    detail = httpx2.get(f"{base_url}/api/calls/{target_id}", headers=auth_headers, timeout=10).json()
     transcript = _fetch_transcript(base_url, auth_headers, target_id)
     result["turns"] = len([m for m in detail.get("messages", []) if (m.get("content") or "").strip()])
     result["outcome"] = detail.get("outcome")

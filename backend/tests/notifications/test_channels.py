@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import pytest
 
 from src.enums.notification import NotificationEventEnum
@@ -89,15 +89,15 @@ async def test_telegram_send_calls_bot_api(monkeypatch):
 
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
         seen["body"] = request.content
-        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+        return httpx2.Response(200, json={"ok": True, "result": {"message_id": 1}})
 
     real_init = TelegramBotClient.__init__
 
     def patched_init(self, bot_token, timeout=8.0, transport=None):
-        real_init(self, bot_token, timeout=timeout, transport=httpx.MockTransport(handler))
+        real_init(self, bot_token, timeout=timeout, transport=httpx2.MockTransport(handler))
 
     monkeypatch.setattr(TelegramBotClient, "__init__", patched_init)
 
@@ -132,16 +132,16 @@ async def test_max_send_calls_bot_api(monkeypatch):
 
     seen: dict = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
         seen["body"] = request.content
         seen["auth"] = request.headers.get("authorization")
-        return httpx.Response(200, json={"message": {"id": "abc"}})
+        return httpx2.Response(200, json={"message": {"id": "abc"}})
 
     real_init = MaxBotClient.__init__
 
     def patched_init(self, bot_token, timeout=8.0, transport=None):
-        real_init(self, bot_token, timeout=timeout, transport=httpx.MockTransport(handler))
+        real_init(self, bot_token, timeout=timeout, transport=httpx2.MockTransport(handler))
 
     monkeypatch.setattr(MaxBotClient, "__init__", patched_init)
 

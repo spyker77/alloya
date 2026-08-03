@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import orjson
 import pytest
 from tests.integrations.retailcrm._helpers import form_fields, ok, router
@@ -19,7 +19,7 @@ CALLER_PHONE = "+79991234567"
 
 
 def credentials(scopes: list[str] | None):
-    def respond(_request: httpx.Request) -> httpx.Response:
+    def respond(_request: httpx2.Request) -> httpx2.Response:
         payload: dict[str, Any] = {"siteAccess": "access_full"}
         if scopes is not None:
             payload["scopes"] = scopes
@@ -28,18 +28,18 @@ def credentials(scopes: list[str] | None):
     return respond
 
 
-def sites_main(_request: httpx.Request) -> httpx.Response:
+def sites_main(_request: httpx2.Request) -> httpx2.Response:
     return ok({"sites": {"main": {"code": "main", "name": "Main store"}}})
 
 
 def managers(user_id: int):
-    def respond(_request: httpx.Request) -> httpx.Response:
+    def respond(_request: httpx2.Request) -> httpx2.Response:
         return ok({"users": [{"id": user_id, "firstName": "Пётр", "isManager": True, "active": True}]})
 
     return respond
 
 
-def statuses(_request: httpx.Request) -> httpx.Response:
+def statuses(_request: httpx2.Request) -> httpx2.Response:
     return ok({"statuses": {"assembling": {"name": "Комплектуется", "active": True}}})
 
 
@@ -57,7 +57,7 @@ def make_context(config: dict | None = None) -> IntegrationContext:
 async def test_validator_calls_the_unversioned_credentials_route(patch_integration_client):
     seen: dict = {}
 
-    def creds(request: httpx.Request) -> httpx.Response:
+    def creds(request: httpx2.Request) -> httpx2.Response:
         seen["path"] = request.url.path
         return ok({"scopes": ALL_SCOPES})
 
@@ -79,7 +79,7 @@ async def test_validator_calls_the_unversioned_credentials_route(patch_integrati
 async def test_validator_returns_connect_result_with_site_and_performer(patch_integration_client):
     seen: dict = {}
 
-    def users(request: httpx.Request) -> httpx.Response:
+    def users(request: httpx2.Request) -> httpx2.Response:
         seen["params"] = dict(request.url.params)
         return managers(12)(request)
 
@@ -150,8 +150,8 @@ async def test_validator_does_not_block_when_scopes_are_unpopulated(patch_integr
 
 
 async def test_validator_survives_optional_endpoints_being_refused(patch_integration_client):
-    def refuse(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(403, json={"success": False, "errorMsg": "Access denied"})
+    def refuse(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(403, json={"success": False, "errorMsg": "Access denied"})
 
     patch_integration_client(
         RetailcrmClient,
@@ -183,7 +183,7 @@ async def test_validator_rejects_missing_fields(patch_integration_client, creds)
 
 
 async def test_validator_propagates_auth_error(patch_integration_client):
-    patch_integration_client(RetailcrmClient, router({"/credentials": lambda _r: httpx.Response(401, json={})}))
+    patch_integration_client(RetailcrmClient, router({"/credentials": lambda _r: httpx2.Response(401, json={})}))
     with pytest.raises(IntegrationAuthError):
         await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
 
@@ -191,7 +191,7 @@ async def test_validator_propagates_auth_error(patch_integration_client):
 async def test_create_order_omits_the_undefined_customer_block(patch_integration_client):
     seen: dict = {}
 
-    def orders(request: httpx.Request) -> httpx.Response:
+    def orders(request: httpx2.Request) -> httpx2.Response:
         seen["fields"] = form_fields(request)
         return ok({"id": 5555})
 
@@ -223,7 +223,7 @@ async def test_create_order_omits_the_undefined_customer_block(patch_integration
 async def test_create_order_links_an_existing_customer_by_id(patch_integration_client, customer_id):
     seen: dict = {}
 
-    def orders(request: httpx.Request) -> httpx.Response:
+    def orders(request: httpx2.Request) -> httpx2.Response:
         seen["fields"] = form_fields(request)
         return ok({"id": 5555})
 
@@ -267,7 +267,7 @@ async def test_create_order_validates_required_fields(patch_integration_client, 
 
 
 async def test_find_customer_reports_the_owner_of_the_number(patch_integration_client):
-    def customers(_request: httpx.Request) -> httpx.Response:
+    def customers(_request: httpx2.Request) -> httpx2.Response:
         return ok(
             {
                 "customers": [
@@ -288,7 +288,7 @@ async def test_find_customer_reports_the_owner_of_the_number(patch_integration_c
 
 
 async def test_find_customer_rejects_a_name_only_fuzzy_hit(patch_integration_client):
-    def customers(_request: httpx.Request) -> httpx.Response:
+    def customers(_request: httpx2.Request) -> httpx2.Response:
         return ok({"customers": [{"id": 42, "firstName": "Anna", "phones": [{"number": "+79990000000"}]}]})
 
     patch_integration_client(RetailcrmClient, router({"/customers": customers}))
@@ -310,7 +310,7 @@ async def test_log_call_note_keeps_text_within_the_documented_limit(patch_integr
     long_notes = ("Спрашивал про доставку и сроки. " * 40).strip()
     seen: dict = {}
 
-    def tasks(request: httpx.Request) -> httpx.Response:
+    def tasks(request: httpx2.Request) -> httpx2.Response:
         seen["fields"] = form_fields(request)
         return ok({"id": 8888})
 
@@ -335,7 +335,7 @@ async def test_log_call_note_keeps_text_within_the_documented_limit(patch_integr
 async def test_log_call_note_assigns_the_configured_performer(patch_integration_client):
     seen: dict = {}
 
-    def tasks(request: httpx.Request) -> httpx.Response:
+    def tasks(request: httpx2.Request) -> httpx2.Response:
         seen["fields"] = form_fields(request)
         return ok({"id": 8888})
 
@@ -357,7 +357,7 @@ async def test_log_call_note_assigns_the_configured_performer(patch_integration_
 async def test_log_call_note_omits_performer_when_connect_could_not_resolve_one(patch_integration_client):
     seen: dict = {}
 
-    def tasks(request: httpx.Request) -> httpx.Response:
+    def tasks(request: httpx2.Request) -> httpx2.Response:
         seen["fields"] = form_fields(request)
         return ok({"id": 8888})
 
@@ -375,7 +375,7 @@ async def test_log_call_note_omits_performer_when_connect_could_not_resolve_one(
 async def test_log_call_note_attaches_the_customer_that_owns_the_number(patch_integration_client):
     seen: dict = {}
 
-    def customers(_request: httpx.Request) -> httpx.Response:
+    def customers(_request: httpx2.Request) -> httpx2.Response:
         return ok(
             {
                 "customers": [
@@ -385,7 +385,7 @@ async def test_log_call_note_attaches_the_customer_that_owns_the_number(patch_in
             }
         )
 
-    def tasks(request: httpx.Request) -> httpx.Response:
+    def tasks(request: httpx2.Request) -> httpx2.Response:
         seen["fields"] = form_fields(request)
         return ok({"id": 99})
 
@@ -402,7 +402,7 @@ async def test_log_call_note_attaches_the_customer_that_owns_the_number(patch_in
 async def test_log_call_note_survives_a_refused_customer_lookup(patch_integration_client):
     seen: dict = {}
 
-    def tasks(request: httpx.Request) -> httpx.Response:
+    def tasks(request: httpx2.Request) -> httpx2.Response:
         seen["fields"] = form_fields(request)
         return ok({"id": 99})
 
@@ -410,7 +410,7 @@ async def test_log_call_note_survives_a_refused_customer_lookup(patch_integratio
         RetailcrmClient,
         router(
             {
-                "/customers": lambda _r: httpx.Response(400, json={"success": False, "errorMsg": "limit invalid"}),
+                "/customers": lambda _r: httpx2.Response(400, json={"success": False, "errorMsg": "limit invalid"}),
                 "/tasks/create": tasks,
             }
         ),
@@ -462,7 +462,7 @@ ORDER_CONTEXT = {"subdomain": "acme", "status_names": {"assembling": "Компл
 async def test_order_status_by_number_translates_the_status_code(patch_integration_client):
     seen: dict = {}
 
-    def orders(request: httpx.Request) -> httpx.Response:
+    def orders(request: httpx2.Request) -> httpx2.Response:
         seen["params"] = dict(request.url.params)
         return ok(
             {
@@ -496,7 +496,7 @@ async def test_order_status_by_number_translates_the_status_code(patch_integrati
 
 
 async def test_order_status_does_not_read_out_someone_elses_order(patch_integration_client):
-    def orders(_request: httpx.Request) -> httpx.Response:
+    def orders(_request: httpx2.Request) -> httpx2.Response:
         return ok({"orders": [{"number": "12345", "status": "assembling", "phone": "+79990000000"}]})
 
     patch_integration_client(RetailcrmClient, router({"/orders": orders}))
@@ -515,10 +515,10 @@ async def test_order_status_does_not_read_out_someone_elses_order(patch_integrat
 async def test_order_status_by_phone_goes_through_the_customer(patch_integration_client):
     seen: dict = {}
 
-    def customers(request: httpx.Request) -> httpx.Response:
+    def customers(request: httpx2.Request) -> httpx2.Response:
         return ok({"customers": [{"id": 42, "firstName": "Анна", "phones": [{"number": "+79991234567"}]}]})
 
-    def orders(request: httpx.Request) -> httpx.Response:
+    def orders(request: httpx2.Request) -> httpx2.Response:
         seen["params"] = dict(request.url.params)
         return ok({"orders": [{"number": "777", "status": "assembling", "createdAt": "2026-05-01 10:00:00"}]})
 

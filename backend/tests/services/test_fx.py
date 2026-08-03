@@ -40,7 +40,7 @@ class _FakeClient:
 
 
 def _mock_http(monkeypatch, content: bytes) -> None:
-    monkeypatch.setattr(fx.httpx, "AsyncClient", lambda timeout: _FakeClient(content))
+    monkeypatch.setattr(fx.httpx2, "AsyncClient", lambda timeout: _FakeClient(content))
 
 
 async def _rate(value: float):

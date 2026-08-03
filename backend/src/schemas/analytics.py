@@ -14,6 +14,14 @@ class GranularityEnum(StrEnum):
     MONTH = "month"
 
 
+MAX_SPAN_DAYS: dict[GranularityEnum, int] = {
+    GranularityEnum.HOUR: 31,
+    GranularityEnum.DAY: 366,
+    GranularityEnum.WEEK: 1100,
+    GranularityEnum.MONTH: 3660,
+}
+
+
 class SentimentBreakdown(BaseModel):
     positive: int
     neutral: int

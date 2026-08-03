@@ -2,7 +2,7 @@ import time
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-import httpx
+import httpx2
 import orjson
 import pytest
 from livekit import api, rtc
@@ -102,15 +102,15 @@ async def test_disposition_pipeline_end_to_end(test_client, db_session, test_use
 
     captured: dict = {}
 
-    def _capture(request: httpx.Request) -> httpx.Response:
+    def _capture(request: httpx2.Request) -> httpx2.Response:
         captured["content"] = request.content
         captured["headers"] = dict(request.headers)
-        return httpx.Response(200)
+        return httpx2.Response(200)
 
-    transport = httpx.MockTransport(_capture)
-    real_client = httpx.AsyncClient  # capture before the patch so the factory doesn't recurse
+    transport = httpx2.MockTransport(_capture)
+    real_client = httpx2.AsyncClient  # capture before the patch so the factory doesn't recurse
     monkeypatch.setattr(
-        "src.handlers.call_helpers.telephony.livekit_bridge.httpx.AsyncClient",
+        "src.handlers.call_helpers.telephony.livekit_bridge.httpx2.AsyncClient",
         lambda **_kw: real_client(transport=transport),
     )
 

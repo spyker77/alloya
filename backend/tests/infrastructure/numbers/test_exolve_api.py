@@ -1,6 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
+import httpx2
 import pytest
 
 from src.infrastructure.numbers.exolve_api import ExolveApi
@@ -43,9 +43,9 @@ async def test_client_error_raises_number_management_error():
 
 async def test_connect_error_is_reachability():
     with pytest.raises(SipReachabilityError):
-        await _api(exc=httpx.ConnectError("down")).post_idempotent("v1/X", {})
+        await _api(exc=httpx2.ConnectError("down")).post_idempotent("v1/X", {})
 
 
 async def test_timeout_is_reachability():
     with pytest.raises(SipReachabilityError):
-        await _api(exc=httpx.TimeoutException("slow")).post_non_idempotent("v1/X", {})
+        await _api(exc=httpx2.TimeoutException("slow")).post_non_idempotent("v1/X", {})

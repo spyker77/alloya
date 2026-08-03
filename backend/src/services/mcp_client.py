@@ -4,10 +4,9 @@ import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any
 
-import httpx
+import httpx2
 import orjson
 from mcp import ClientSession
 from mcp.client.sse import sse_client
@@ -40,9 +39,9 @@ class McpUrlNotAllowedError(McpClientError):
 
 def _no_redirect_http_client(
     headers: dict[str, str] | None = None,
-    timeout: httpx.Timeout | None = None,
-    auth: httpx.Auth | None = None,
-) -> httpx.AsyncClient:
+    timeout: httpx2.Timeout | None = None,
+    auth: httpx2.Auth | None = None,
+) -> httpx2.AsyncClient:
     kwargs: dict[str, Any] = {"follow_redirects": False}
     if timeout is not None:
         kwargs["timeout"] = timeout
@@ -50,7 +49,7 @@ def _no_redirect_http_client(
         kwargs["headers"] = headers
     if auth is not None:
         kwargs["auth"] = auth
-    return httpx.AsyncClient(**kwargs)
+    return httpx2.AsyncClient(**kwargs)
 
 
 def _strip_control_chars(text: str) -> str:
@@ -91,15 +90,23 @@ def sanitize_tool_schema(schema: Any) -> dict:
     return cleaned
 
 
+def _field(obj: Any, *names: str) -> Any:
+    for name in names:
+        value = getattr(obj, name, None)
+        if value is not None:
+            return value
+    return None
+
+
 def _tool_annotations(tool: Any) -> dict | None:
     ann = getattr(tool, "annotations", None)
     if ann is None:
         return None
     hints = {
-        "read_only": getattr(ann, "readOnlyHint", None),
-        "destructive": getattr(ann, "destructiveHint", None),
-        "idempotent": getattr(ann, "idempotentHint", None),
-        "open_world": getattr(ann, "openWorldHint", None),
+        "read_only": _field(ann, "read_only_hint", "readOnlyHint"),
+        "destructive": _field(ann, "destructive_hint", "destructiveHint"),
+        "idempotent": _field(ann, "idempotent_hint", "idempotentHint"),
+        "open_world": _field(ann, "open_world_hint", "openWorldHint"),
     }
     present = {k: v for k, v in hints.items() if v is not None}
     return present or None
@@ -119,12 +126,13 @@ class McpToolResult:
 
 
 def _result_to_text(result: Any) -> McpToolResult:
-    if getattr(result, "structuredContent", None):
-        text = orjson.dumps(result.structuredContent).decode()
+    structured = _field(result, "structured_content", "structuredContent")
+    if structured:
+        text = orjson.dumps(structured).decode()
     else:
         parts = [part for item in (result.content or []) if (part := getattr(item, "text", None))]
         text = "\n".join(parts)
-    if getattr(result, "isError", False):
+    if _field(result, "is_error", "isError") is True:
         return McpToolResult(f"Инструмент вернул ошибку: {text[:MCP_MAX_RESULT_LEN]}", True)
     return McpToolResult(text[:MCP_MAX_RESULT_LEN], False)
 
@@ -149,8 +157,8 @@ class McpClientService:
                     yield session
             else:
                 async with (
-                    _no_redirect_http_client(headers=headers, timeout=httpx.Timeout(timeout)) as http_client,
-                    streamable_http_client(server_url, http_client=http_client) as (read, write, _),
+                    _no_redirect_http_client(headers=headers, timeout=httpx2.Timeout(timeout)) as http_client,
+                    streamable_http_client(server_url, http_client=http_client) as (read, write),
                     ClientSession(read, write) as session,
                 ):
                     yield session
@@ -188,7 +196,7 @@ class McpClientService:
             {
                 "name": tool.name,
                 "description": _sanitize_description(tool.description or ""),
-                "parameters": sanitize_tool_schema(tool.inputSchema),
+                "parameters": sanitize_tool_schema(_field(tool, "input_schema", "inputSchema")),
                 "annotations": _tool_annotations(tool),
             }
             for tool in result.tools[:MCP_MAX_TOOLS]
@@ -204,7 +212,7 @@ class McpClientService:
         arguments: dict,
     ) -> McpToolResult:
         def op(session: ClientSession):
-            return session.call_tool(name, arguments, read_timeout_seconds=timedelta(seconds=MCP_CALL_TIMEOUT))
+            return session.call_tool(name, arguments, read_timeout_seconds=float(MCP_CALL_TIMEOUT))
 
         try:
             result = await self._run(server_url, transport, headers, op, MCP_CALL_TIMEOUT)
