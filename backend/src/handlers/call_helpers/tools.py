@@ -41,14 +41,14 @@ class CallToolsExecutor:
         self._ensure_dispatcher().retarget(self._build_context())
 
     @property
-    def tool_generation(self) -> int:
+    def generation(self) -> int:
         return self.dispatcher.generation if self.dispatcher else 0
 
     async def prewarm(self, target_config: AssistantConfig) -> None:
         await self._ensure_dispatcher().prewarm(target_config)
 
     async def build_tools_list(self) -> list:
-        tools = await self._ensure_dispatcher().build_tools("realtime")
+        tools = await self._ensure_dispatcher().build_tools()
         self.tools = classify_tools(tools)
         return tools
 

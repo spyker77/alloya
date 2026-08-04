@@ -7,6 +7,7 @@ from sqlalchemy import case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.ai.agents.specialty_agent import derive_specialty
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import get_db
 from src.infrastructure.storage import delete_file, save_file
@@ -208,6 +209,7 @@ class AssistantService:
 
     async def create_assistant(self, data: AssistantCreate, workspace_id: UUID) -> Assistant:
         assistant = await self.stage_assistant(data, workspace_id)
+        assistant.specialty = await derive_specialty(assistant.system_prompt)
         await self.db.commit()
         return await self.get_assistant_by_id(assistant.id, workspace_id)
 
@@ -219,6 +221,9 @@ class AssistantService:
         update_data = data.model_dump(exclude_unset=True)
         knowledge_document_ids = update_data.pop("knowledge_document_ids", None)
         knowledge_docs_was_set = "knowledge_document_ids" in data.model_dump(exclude_unset=True)
+
+        if update_data.get("system_prompt") not in (None, assistant.system_prompt):
+            assistant.specialty = await derive_specialty(update_data["system_prompt"])
 
         # voice/amplua cross-validation: when only one of them is changing, validate against the existing other.
         if "voice" in update_data or "amplua" in update_data:

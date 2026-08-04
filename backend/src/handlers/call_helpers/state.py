@@ -91,7 +91,6 @@ class TurnLatencyTracker:
 
 @dataclass
 class SpeechState:
-    user_speaking: bool = False
     last_speech_start_offset_ms: int | None = None
     last_speech_end_monotonic: float = 0.0
 

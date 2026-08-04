@@ -64,6 +64,12 @@ _YANDEX_CACHED_TURN = {
 }
 
 
+def _open_ws():
+    ws = AsyncMock()
+    ws.state.name = "OPEN"
+    return ws
+
+
 def _make_closing_handler() -> CallWebSocketHandler:
     handler = make_call_handler()
     handler.turn = TurnEngine()
@@ -145,7 +151,6 @@ def _make_leak_handler() -> CallWebSocketHandler:
     )
     handler._control_task = None
     handler.handle_tool_call = AsyncMock()
-    handler.handle_audio_delta = AsyncMock()
     handler.update_call_messages = AsyncMock()
     handler.update_token_usage = AsyncMock()
     return handler
@@ -159,7 +164,7 @@ async def test_text_leak_gates_audio():
 
     # Audio arriving after the leak is detected must not be forwarded to the caller.
     await handler._handle_audio_delta_event({"delta": "base64audio"})
-    handler.handle_audio_delta.assert_not_called()
+    handler.telephony.send_audio.assert_not_awaited()  # spy the TRANSPORT, never the unit under test
 
 
 async def test_clean_text_does_not_gate_audio():
@@ -168,7 +173,7 @@ async def test_clean_text_does_not_gate_audio():
     assert handler.turn.leak_guard.suppress_audio is False
 
     await handler._handle_audio_delta_event({"delta": "base64audio"})
-    handler.handle_audio_delta.assert_called_once()
+    handler.telephony.send_audio.assert_awaited_once()
 
 
 async def test_narrated_query_tag_gates_audio():
@@ -179,7 +184,7 @@ async def test_narrated_query_tag_gates_audio():
     assert handler.turn.leak_guard.suppress_audio is True
 
     await handler._handle_audio_delta_event({"delta": "base64audio"})
-    handler.handle_audio_delta.assert_not_called()
+    handler.telephony.send_audio.assert_not_awaited()  # spy the TRANSPORT, never the unit under test
 
 
 async def test_narrated_query_tag_does_not_gate_audio_without_file_search():
@@ -190,14 +195,14 @@ async def test_narrated_query_tag_does_not_gate_audio_without_file_search():
             frozenset(),
             frozenset(),
         ),
-        tool_generation=0,
+        generation=0,
     )
     for delta in ["добавьте поле ", '<input query="', 'телефон"> на страницу']:
         await handler._handle_output_text_delta_event({"delta": delta})
     assert handler.turn.leak_guard.suppress_audio is False
 
     await handler._handle_audio_delta_event({"delta": "base64audio"})
-    handler.handle_audio_delta.assert_called_once()
+    handler.telephony.send_audio.assert_awaited_once()
 
 
 async def test_response_done_structured_call_skips_leak_recovery():
@@ -421,7 +426,7 @@ async def test_transcription_refreshes_silence_activity():
 
 async def test_silence_monitor_spares_speaking_caller(monkeypatch):
     handler = _make_control_handler()
-    handler.state.speech.user_speaking = True
+    handler.turn.caller_speaking = True
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
     ticks = [0]
@@ -625,13 +630,12 @@ def _make_control_handler() -> CallWebSocketHandler:
     handler.swap_active_assistant = AsyncMock()
     handler.request_hangup = AsyncMock()
     handler.update_call_messages = AsyncMock()
-    handler._cp_drain_playback = AsyncMock()
     handler.lifecycle_manager = SimpleNamespace(drain_playback=AsyncMock())
     handler.tools_executor = SimpleNamespace(
         execute_transfer=AsyncMock(),
         _send_tool_response=AsyncMock(),
         handle_tool_call=AsyncMock(),
-        tool_generation=0,
+        generation=0,
         prewarm=AsyncMock(),
     )
     return handler
@@ -663,7 +667,7 @@ async def test_control_decision_dispatches_route_and_escalate():
 async def test_control_escalate_announces_before_transfer():
     handler = _make_control_handler()
     handler.state.finalized = False
-    handler.state.speech.user_speaking = False
+    handler.turn.caller_speaking = False
     handler._cp_apply_escalate = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
 
@@ -677,7 +681,7 @@ async def test_control_escalate_announces_before_transfer():
 async def test_control_escalate_deferred_while_caller_speaking():
     handler = _make_control_handler()
     handler.state.finalized = False
-    handler.state.speech.user_speaking = True  # caller mid-utterance — don't yank them to a human
+    handler.turn.caller_speaking = True  # caller mid-utterance — don't yank them to a human
     handler._cp_apply_escalate = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
 
@@ -730,7 +734,7 @@ async def test_control_route_swaps_and_defers_reply_to_session_updated(monkeypat
     handler = _make_control_handler()
     target = SimpleNamespace(team_id=handler.assistant_config.team_id, name="Tech", assistant_id=uuid4())
     _patch_load(monkeypatch, target)
-    handler.state.speech.user_speaking = False
+    handler.turn.caller_speaking = False
 
     await handler._apply_route(TeammateRef(assistant_id=target.assistant_id, name="Tech", description="d"))
 
@@ -750,7 +754,7 @@ async def test_control_route_swaps_and_defers_reply_to_session_updated(monkeypat
 async def test_post_swap_reply_fallback_fires_when_session_updated_never_arrives(monkeypatch):
     handler = _make_control_handler()
     handler._pending_post_swap_reply = True  # a swap armed the reply, but the provider never acked session.updated
-    monkeypatch.setattr("asyncio.sleep", AsyncMock())  # skip the real POST_SWAP_ACK_TIMEOUT wait
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())  # skip the real SESSION_UPDATED_ACK wait
 
     await handler._post_swap_reply_fallback()
 
@@ -759,36 +763,36 @@ async def test_post_swap_reply_fallback_fires_when_session_updated_never_arrives
     assert handler._pending_post_swap_reply is False
 
 
-async def test_route_drains_playback_before_swap(monkeypatch):
+async def test_route_supersedes_playback_before_swap(monkeypatch):
     handler = _make_control_handler()
     target = SimpleNamespace(team_id=handler.assistant_config.team_id, name="Tech", assistant_id=uuid4())
     _patch_load(monkeypatch, target)
-    handler.state.speech.user_speaking = False
+    handler.turn.caller_speaking = False
     order: list[str] = []
-    handler._cp_drain_playback = AsyncMock(side_effect=lambda: order.append("drain"))
+    handler._cp_supersede_playback = AsyncMock(side_effect=lambda: order.append("supersede"))
     handler.swap_active_assistant = AsyncMock(side_effect=lambda *a, **k: order.append("swap"))
 
     await handler._apply_route(TeammateRef(assistant_id=target.assistant_id, name="Tech", description="d"))
 
-    assert order == ["drain", "swap"]  # the coordinator's line finishes before the voice swaps
+    assert order == ["supersede", "swap"]  # the coordinator's line finishes before the voice swaps
 
 
 async def test_escalate_drains_playback_before_bridge():
     handler = _make_control_handler()
     order: list[str] = []
-    handler.lifecycle_manager = SimpleNamespace(drain_playback=AsyncMock(side_effect=lambda: order.append("drain")))
+    handler.lifecycle_manager = SimpleNamespace(drain_playback=AsyncMock(side_effect=lambda: order.append("supersede")))
     handler.tools_executor.execute_transfer = AsyncMock(side_effect=lambda *a, **k: order.append("bridge"))
 
     await CallWebSocketHandler._cp_apply_escalate(handler)
 
-    assert order == ["drain", "bridge"]  # a spoken "соединяю вас" finishes before the bridge cuts it
+    assert order == ["supersede", "bridge"]  # a spoken "соединяю вас" finishes before the bridge cuts it
 
 
 async def test_control_route_deferred_entirely_when_caller_speaking(monkeypatch):
     handler = _make_control_handler()
     target = SimpleNamespace(team_id=handler.assistant_config.team_id, name="Tech", assistant_id=uuid4())
     _patch_load(monkeypatch, target)
-    handler.state.speech.user_speaking = True  # caller barging in / correcting
+    handler.turn.caller_speaking = True  # caller barging in / correcting
 
     await handler._apply_route(TeammateRef(assistant_id=target.assistant_id, name="Tech", description="d"))
 
@@ -810,7 +814,7 @@ async def test_control_route_rejects_cross_team_target(monkeypatch):
 
 async def test_control_route_respects_transfer_budget():
     handler = _make_control_handler()
-    handler.transfer_count = control_plane_module.MAX_TRANSFERS_PER_CALL  # budget exhausted
+    handler.transfer_count = control_plane_module.LIMITS.MAX_TRANSFERS_PER_CALL  # budget exhausted
     await handler._apply_route(TeammateRef(assistant_id=uuid4(), name="Tech", description="d"))
     handler.swap_active_assistant.assert_not_called()  # short-circuits before loading the target
 
@@ -1009,7 +1013,7 @@ async def test_new_response_recovers_stuck_user_speaking_telephony():
     handler.clock = ConversationClock()
     handler.call_id = "test-stale-speaking"
     handler.state = CallState()
-    handler.state.speech.user_speaking = True  # speech_stopped never arrived
+    handler.turn.caller_speaking = True  # speech_stopped never arrived
     handler.hangup_state = HangupState()
     handler.websocket = SimpleNamespace()
     handler.telephony = SimpleNamespace(send_audio=AsyncMock(return_value=True))
@@ -1020,7 +1024,7 @@ async def test_new_response_recovers_stuck_user_speaking_telephony():
 
     await handler.handle_audio_delta({"delta": audio, "item_id": "item_new"})
 
-    assert handler.state.speech.user_speaking is False
+    assert handler.turn.caller_speaking is False
 
 
 async def test_ai_end_records_the_call_although_teardown_cancels_the_hangup_task(
@@ -1163,7 +1167,7 @@ async def test_idle_reengage_fires_once_then_stops():
 
 async def test_idle_reengage_spares_speaking_caller():
     handler = _make_lifecycle_handler()
-    handler.state.speech.user_speaking = True
+    handler.turn.caller_speaking = True
     handler._cp_play_reengagement = AsyncMock()
 
     await handler._maybe_idle_reengage(22, 30)
@@ -1223,7 +1227,7 @@ async def test_telephony_drops_own_nudge_echo_during_playback():
 
     assert handler.clock.elapsed_silence() >= 100.0  # clock not reset → hangup still progresses
     assert handler._idle_reengaged is True  # check-in not re-armed by the echo
-    assert handler.state.speech.user_speaking is False  # echo didn't flip the speaking latch
+    assert handler.turn.caller_speaking is False  # echo didn't flip the speaking latch
     handler.update_call_messages.assert_not_awaited()  # echo not committed as a caller turn
 
 
@@ -1327,9 +1331,13 @@ async def test_nudge_audio_does_not_reset_the_silence_clock():
     assert handler.clock.elapsed_silence() < 0.5  # provider frame = liveness
 
     handler.clock = ConversationClock()
+    handler.clock.idle_for(5.0)
     await handler._emit_audio_frame(delta)
-    assert handler.clock.elapsed_silence() < 0.5  # our own egress is audible, so also not silence
-    assert handler.clock.elapsed_silence() >= 0  # ...but never credited beyond the audio itself
+    assert handler.clock.elapsed_silence() == pytest.approx(5.0, abs=0.5), (
+        "the raw byte-pusher must not credit the clock by itself: it also carries injected SpeechKit clips, "
+        "whose whole duration _cp_play_pcm already claims up front, and provider audio is claimed through "
+        "playback by handle_audio_delta. A hold-to-now here says 'sent' when the contract is 'heard'."
+    )
 
 
 async def test_silence_monitor_nudges_then_hangs_up_if_unanswered(monkeypatch):
@@ -1407,7 +1415,7 @@ async def test_request_hangup_grace_not_cut_by_concurrent_hangup():
 
 async def test_end_call_grace_waits_min_grace(monkeypatch):
     handler = _make_lifecycle_handler()
-    handler.state.speech.user_speaking = False
+    handler.turn.caller_speaking = False
     handler.state.speech.last_speech_end_monotonic = 0  # nobody spoke recently
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -1425,7 +1433,7 @@ async def test_end_call_grace_waits_min_grace(monkeypatch):
 
 async def test_end_call_grace_caps_when_user_keeps_speaking(monkeypatch):
     handler = _make_lifecycle_handler()
-    handler.state.speech.user_speaking = True  # never stops → must cap at MAX_WAIT
+    handler.turn.caller_speaking = True  # never stops → must cap at MAX_WAIT
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
 
@@ -1444,10 +1452,10 @@ def test_user_recently_spoke_branches(monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
 
-    handler.state.speech.user_speaking = True
+    handler.turn.caller_speaking = True
     assert handler._user_recently_spoke() is True
 
-    handler.state.speech.user_speaking = False
+    handler.turn.caller_speaking = False
     handler.state.speech.last_speech_end_monotonic = 0
     assert handler._user_recently_spoke() is False  # never spoke
 
@@ -1700,9 +1708,9 @@ async def test_silence_timer_resets_only_for_forwarded_audio(monkeypatch):
     assert handler.clock.elapsed_silence() == 500.0  # untouched
     handler.telephony.send_audio.assert_not_called()
 
-    # Forwarded audio → the line is live now.
+    # Forwarded audio → the line is live now, and stays "audible" for as long as it takes to PLAY.
     await handler.handle_audio_delta({"delta": audio, "item_id": "item_NEW"})
-    assert handler.clock.elapsed_silence() == 0.0
+    assert handler.clock.elapsed_silence() == pytest.approx(-0.020)  # 160 mulaw bytes = 20 ms still unheard
     handler.telephony.send_audio.assert_awaited_once()
 
 
@@ -1843,12 +1851,13 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
         teammates=[],
     )
     handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
-    handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock())
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
     old_ws = AsyncMock()
     handler.provider_ws = old_ws
     new_ws = AsyncMock()
+    new_ws.state.name = "OPEN"
+    handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
 
     await handler._cp_reconnect_session()
@@ -1860,8 +1869,8 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
     assert handler.state.waiting_for_initial_greeting is False  # no re-greeting
     handler.finalize_call_once.assert_not_awaited()  # reconnect succeeded, call not ended
 
-    handler.session_manager.send_reconnect_config.assert_awaited_once()
-    augmented = handler.session_manager.send_reconnect_config.await_args.args[1]
+    handler._cp_push_session_update.assert_awaited_once()
+    augmented = handler._cp_push_session_update.await_args.args[2]
     assert augmented.startswith("BASE PROMPT")
     assert "НЕ здоровайся заново" in augmented and "расскажи о сервисе" in augmented  # summary carried
 
@@ -1883,6 +1892,7 @@ async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
     handler.provider_ws = AsyncMock()
+    handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(side_effect=RuntimeError("no session"))
     )
@@ -1911,7 +1921,6 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
         amplua=YandexAmpluaEnum.FRIENDLY,
     )
     handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
-    handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock())
     handler.finalize_call_once = AsyncMock()
     handler._cp_play_pcm = AsyncMock()  # swallow audio egress
 
@@ -1924,6 +1933,8 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
         AsyncMock(return_value=b"\x00\x00"),
     )
     new_ws = AsyncMock()
+    new_ws.state.name = "OPEN"
+    handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
     handler.provider_ws = AsyncMock()
 
@@ -1932,7 +1943,7 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)  # bridge really persisted
     driven = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
     item = next(m for m in driven if m["type"] == "conversation.item.create")
-    assert item["item"]["content"][0]["text"] == "расскажи о сервисе"  # real caller turn re-driven, not the bridge
+    assert "расскажи о сервисе" in item["item"]["content"][0]["text"]  # real caller turn re-driven, not the bridge
     assert any(m["type"] == "response.create" for m in driven)
 
 
@@ -1947,13 +1958,13 @@ async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypa
     handler.system_message = "BASE"
     handler.assistant_config = SimpleNamespace(teammates=[])
     handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
-    handler.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock(side_effect=RuntimeError("socket died")))
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
     handler.provider_ws = AsyncMock()
+    handler._cp_push_session_update = AsyncMock(side_effect=RuntimeError("socket died"))
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.connect_realtime_ws",
-        AsyncMock(return_value=AsyncMock()),
+        AsyncMock(return_value=_open_ws()),
     )
 
     await handler._cp_reconnect_session()  # must NOT raise
@@ -2068,7 +2079,7 @@ async def test_a_route_records_why_it_chose_that_specialist(monkeypatch):
     handler = _make_control_handler()
     target = SimpleNamespace(team_id=handler.assistant_config.team_id, name="Tech", assistant_id=uuid4())
     _patch_load(monkeypatch, target)
-    handler.state.speech.user_speaking = False
+    handler.turn.caller_speaking = False
     handler.call.assistant_config_history = None
     handler.call.assistant_config = {"name": "Координатор"}
     handler.call.assistant_id = uuid4()

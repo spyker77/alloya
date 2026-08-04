@@ -7,7 +7,7 @@ from pydantic_ai.usage import RunUsage
 from src.ai.agents.outcome_agent import OutcomeDeps, OutcomeResult, outcome_agent
 from src.ai.agents.sentiment_agent import SentimentResult, sentiment_agent
 from src.enums.telephony import CallOutcomeEnum, SpeakerEnum
-from src.handlers.call_helpers.constants import ANALYSIS
+from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.messages import MessageInput
 from src.utils.time_utils import utcnow
 
@@ -86,7 +86,7 @@ async def _classify_with_llm(conversation: list[MessageInput], system_prompt: st
     try:
         transcript = _format_transcript(conversation)
         deps = OutcomeDeps(current_time=utcnow(), system_prompt=system_prompt)
-        async with asyncio.timeout(ANALYSIS.OUTCOME_TIMEOUT):
+        async with asyncio.timeout(LIMITS.OUTCOME_TIMEOUT):
             result = await outcome_agent.run(f"Классифицируй итог этого звонка:\n\n{transcript}", deps=deps)
         logger.info(
             f"LLM outcome classification: {result.output.outcome.value} "
@@ -94,7 +94,7 @@ async def _classify_with_llm(conversation: list[MessageInput], system_prompt: st
         )
         return ClassificationResult(outcome=result.output, usage=result.usage)
     except TimeoutError:
-        logger.warning(f"Outcome classification timed out after {ANALYSIS.OUTCOME_TIMEOUT}s")
+        logger.warning(f"Outcome classification timed out after {LIMITS.OUTCOME_TIMEOUT}s")
         return None
     except Exception:
         logger.exception("Failed to classify outcome with LLM")

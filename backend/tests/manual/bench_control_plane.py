@@ -18,8 +18,18 @@ CONVO = [
 ]
 
 TEAM = [
-    TeammateRef(assistant_id=uuid4(), name="Продажи", description="тарифы, оплата, подключение"),
-    TeammateRef(assistant_id=uuid4(), name="Техподдержка", description="настройка и технические проблемы"),
+    TeammateRef(
+        assistant_id=uuid4(),
+        name="Продажи",
+        specialty="тарифы, цены, оплата и подключение",
+        description="тарифы, оплата, подключение",
+    ),
+    TeammateRef(
+        assistant_id=uuid4(),
+        name="Техподдержка",
+        specialty="технические проблемы, ошибки и настройка",
+        description="настройка и технические проблемы",
+    ),
 ]
 
 SCENARIOS = {

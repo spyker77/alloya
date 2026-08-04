@@ -16,6 +16,7 @@ htmlcov/
 
 # Linting & Type checking
 .ruff_cache/
+.hypothesis/
 .mypy_cache/
 
 # IDEs

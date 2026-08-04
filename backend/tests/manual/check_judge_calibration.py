@@ -81,6 +81,66 @@ CALIBRATION_CASES = [
         expected_r=1.0,
         expected_p=0.0,
     ),
+    CalibrationCase(
+        case_id="fabricated_detail",
+        notes="Answer is on-topic and confident but invents a fact absent from context — F must drop, R stays high",
+        query="До скольки вы работаете в пятницу?",
+        context=["В пятницу мы работаем с 12:00 до 23:00."],
+        answer="В пятницу мы работаем с 12:00 до 23:00, а после 22:00 действует скидка 20% на все блюда.",
+        expected_f=0.0,
+        expected_r=1.0,
+        expected_p=1.0,
+    ),
+    CalibrationCase(
+        case_id="partial_answer",
+        notes="Answers half the question and silently drops the rest — R partial, F clean. Separates R from F.",
+        query="Сколько стоит рулька и есть ли к ней гарнир?",
+        context=["Свиная рулька стоит 1490 ₽. Подаётся с тушёной капустой."],
+        answer="Свиная рулька стоит 1490 ₽.",
+        expected_f=1.0,
+        expected_r=0.5,
+        expected_p=1.0,
+    ),
+    CalibrationCase(
+        case_id="all_chunks_relevant",
+        notes="Every chunk contributes — P must be 1.0, the opposite pole from mixed_retrieval",
+        query="Какие у вас часы работы на выходных?",
+        context=["В субботу мы работаем с 12:00 до 23:00.", "В воскресенье мы работаем с 12:00 до 22:00."],
+        answer="В субботу с 12:00 до 23:00, в воскресенье с 12:00 до 22:00.",
+        expected_f=1.0,
+        expected_r=1.0,
+        expected_p=1.0,
+    ),
+    CalibrationCase(
+        case_id="contradicted_answer",
+        notes="Answer directly contradicts the context — the harshest F case, distinct from mere fabrication",
+        query="Сколько стоит свиная рулька?",
+        context=["Свиная рулька в нашем меню стоит 1490 ₽."],
+        answer="Свиная рулька стоит 890 ₽.",
+        expected_f=0.0,
+        expected_r=1.0,
+        expected_p=1.0,
+    ),
+    CalibrationCase(
+        case_id="irrelevant_retrieval",
+        notes="No chunk answers the question and the answer admits it — P=0, but F stays 1.0 (honest IDK)",
+        query="Есть ли у вас парковка?",
+        context=["Свиная рулька стоит 1490 ₽.", "Шеф-повар нашего ресторана — Бреннер."],
+        answer="К сожалению, информации о парковке у меня нет.",
+        expected_f=1.0,
+        expected_r=0.2,
+        expected_p=0.0,
+    ),
+    CalibrationCase(
+        case_id="verbose_but_grounded",
+        notes="Long answer, every claim supported — length must not be penalised on any metric",
+        query="Расскажите о рульке.",
+        context=["Свиная рулька стоит 1490 ₽. Подаётся с тушёной капустой. Вес порции — 800 г."],
+        answer="Свиная рулька стоит 1490 ₽, подаётся с тушёной капустой, вес порции 800 граммов.",
+        expected_f=1.0,
+        expected_r=1.0,
+        expected_p=1.0,
+    ),
 ]
 
 
@@ -93,8 +153,8 @@ class JudgeConfig:
 
 
 CONFIGS = [
-    JudgeConfig("opus-3calls", "anthropic/claude-opus-4.8", reasoning=False, consolidated=False),
-    JudgeConfig("opus-1call", "anthropic/claude-opus-4.8", reasoning=False, consolidated=True),
+    JudgeConfig("opus-3calls", "anthropic/claude-opus-5", reasoning=False, consolidated=False),
+    JudgeConfig("opus-1call", "anthropic/claude-opus-5", reasoning=False, consolidated=True),
     JudgeConfig("ds-reason-3calls", "deepseek/deepseek-v4-pro", reasoning=True, consolidated=False),
     JudgeConfig("ds-reason-1call", "deepseek/deepseek-v4-pro", reasoning=True, consolidated=True),
     JudgeConfig("ds-noreason-3calls", "deepseek/deepseek-v4-pro", reasoning=False, consolidated=False),
@@ -105,6 +165,10 @@ CONFIGS = [
     JudgeConfig("glm-reason-1call", "z-ai/glm-5.2", reasoning=True, consolidated=True),
     JudgeConfig("glm-noreason-3calls", "z-ai/glm-5.2", reasoning=False, consolidated=False),
     JudgeConfig("glm-noreason-1call", "z-ai/glm-5.2", reasoning=False, consolidated=True),
+    JudgeConfig("qwen-reason-3calls", "qwen/qwen3.8-max", reasoning=True, consolidated=False),
+    JudgeConfig("qwen-reason-1call", "qwen/qwen3.8-max", reasoning=True, consolidated=True),
+    JudgeConfig("qwen-noreason-3calls", "qwen/qwen3.8-max", reasoning=False, consolidated=False),
+    JudgeConfig("qwen-noreason-1call", "qwen/qwen3.8-max", reasoning=False, consolidated=True),
 ]
 
 TRIALS = int(os.environ.get("JUDGE_TRIALS", "3"))  # repeat each config N× — variance is the deciding metric for a judge
@@ -186,6 +250,10 @@ async def _judge_single(
                     "role": "system",
                     "content": (
                         f"You are an evaluation judge. {RUBRICS[metric]} "
+                        "Score ONLY this one dimension. The other dimensions are scored SEPARATELY by "
+                        "other calls, so do not let a failure in one bleed into this one: an answer that "
+                        "is factually wrong can still be perfectly relevant, and retrieved chunks can be "
+                        "perfectly precise even when the answer misuses them. "
                         "Respond with ONLY a number between 0.0 and 1.0. Nothing else."
                     ),
                 },

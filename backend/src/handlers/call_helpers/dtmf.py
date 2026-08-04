@@ -3,12 +3,12 @@ import logging
 import orjson
 
 from src.enums.telephony import MessageRoleEnum
-from src.handlers.call_helpers.constants import DTMF
 from src.handlers.call_helpers.messages import MessageBuilder
 
 logger = logging.getLogger(__name__)
 
 DTMF_INPUT_PREFIX = "Собеседник ввёл с клавиатуры телефона:"
+DTMF_TERMINATION_CHAR = "#"
 
 
 class CallDTMFHandler:
@@ -21,7 +21,7 @@ class CallDTMFHandler:
             if not digit:
                 return
 
-            if digit == DTMF.TERMINATION_CHAR:
+            if digit == DTMF_TERMINATION_CHAR:
                 await self._flush_buffer(provider_ws)
             else:
                 self.buffer.append(digit)

@@ -7,6 +7,7 @@ from fastapi import Depends
 from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.ai.agents.kb_qualifier_agent import normalize_knowledge_text
 from src.enums.knowledge import (
     KnowledgeDocumentStatusEnum,
     KnowledgeSyncReasonEnum,
@@ -67,7 +68,8 @@ class KnowledgeService:
 
     async def process_document(self, doc: KnowledgeDocument, file_data: bytes) -> list[UUID]:
         if not doc.vector_store_file_id:
-            file_id = await self.backend.upload_file(doc.filename, file_data, doc.content_type)
+            indexed_data = await self._indexable_bytes(doc, file_data)
+            file_id = await self.backend.upload_file(doc.filename, indexed_data, doc.content_type)
             try:
                 doc.vector_store_file_id = file_id
                 await self.db.commit()
@@ -76,6 +78,21 @@ class KnowledgeService:
                 raise
 
         return await self.linked_assistant_ids(doc)
+
+    async def _indexable_bytes(self, doc: KnowledgeDocument, file_data: bytes) -> bytes:
+        try:
+            document = file_data.decode("utf-8")
+        except UnicodeDecodeError, ValueError:
+            return file_data
+        try:
+            normalized = await normalize_knowledge_text(document)
+        except Exception:
+            logger.exception(f"KB normalization failed for {doc.id} — indexing the original document")
+            return file_data
+        if normalized == document:
+            return file_data
+        logger.info(f"KB normalization co-located qualifiers for {doc.id}: {len(document)} -> {len(normalized)} chars")
+        return normalized.encode("utf-8")
 
     async def linked_assistant_ids(self, doc: KnowledgeDocument) -> list[UUID]:
         if not doc.vector_store_file_id:

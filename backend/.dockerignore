@@ -17,6 +17,7 @@ htmlcov/
 
 # Linting
 .ruff_cache/
+.hypothesis/
 .mypy_cache/
 
 # IDEs

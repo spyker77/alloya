@@ -4,7 +4,7 @@ import sys
 
 import httpx2
 
-from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
+from src.handlers.call_helpers.constants import LIMITS
 
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers, get_or_create_assistant_by_name
 from .check_team_collaboration import (
@@ -113,7 +113,7 @@ DEPTH = [
         ],
         "Быстрые перебросы туда-сюда не должны превышать лимит переводов на звонок.",
         # Here the bound IS the subject: it fails only if the cap itself stops holding end to end.
-        max_handoffs(MAX_TRANSFERS_PER_CALL),
+        max_handoffs(LIMITS.MAX_TRANSFERS_PER_CALL),
     ),
 ]
 

@@ -12,7 +12,7 @@ from src.ai.tool_definitions import (
 )
 from src.enums.assistant import BuiltinToolEnum
 from src.enums.integration import IntegrationProviderEnum
-from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_MAX_RESULTS, ToolContext, ToolDispatcher
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.integrations import registry as integration_registry
 from src.integrations.base import IntegrationOutcome
 
@@ -21,7 +21,7 @@ DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 
 @pytest.mark.parametrize("fmt", ["realtime", "responses"])
 async def test_build_tools_excludes_all_control_and_action_tools(tool_dispatcher, fmt):
-    tools = await tool_dispatcher.build_tools(fmt)
+    tools = await tool_dispatcher.build_tools()
     tool_names = [t.get("name") for t in tools]
     for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK):
         assert tool_def.name not in tool_names
@@ -31,7 +31,7 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
     all_builtins = list(BuiltinToolEnum)
     config = assistant_config_factory(enabled_builtin_tools=all_builtins)
     ctx = ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="test")
-    offered = {t.get("name") for t in await ToolDispatcher(ctx=ctx, transcript=[]).build_tools("realtime")}
+    offered = {t.get("name") for t in await ToolDispatcher(ctx=ctx, transcript=[]).build_tools()}
 
     prompt = assemble_system_prompt(
         "Ты — помощник.",
@@ -55,7 +55,7 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
 async def test_build_tools_no_knowledge_no_file_search(tool_dispatcher):
     tool_dispatcher.has_knowledge = False
     tool_dispatcher.knowledge_checked = True
-    tools = await tool_dispatcher.build_tools("realtime")
+    tools = await tool_dispatcher.build_tools()
     assert not any(t.get("name") == "file_search" for t in tools)
     assert not any(t.get("type") == "file_search" for t in tools)
 
@@ -65,7 +65,7 @@ async def test_build_tools_realtime_emits_file_search_with_vector_store(tool_dis
     tool_dispatcher.knowledge_checked = True
     tool_dispatcher.vector_store_id = "vs-test"
 
-    tools = await tool_dispatcher.build_tools("realtime")
+    tools = await tool_dispatcher.build_tools()
 
     fs = next((t for t in tools if t.get("name") == "file_search"), None)
     assert fs is not None
@@ -74,26 +74,12 @@ async def test_build_tools_realtime_emits_file_search_with_vector_store(tool_dis
     assert fs["parameters"] == {}
 
 
-async def test_build_tools_responses_emits_typed_file_search_with_vector_store(tool_dispatcher):
-    tool_dispatcher.has_knowledge = True
-    tool_dispatcher.knowledge_checked = True
-    tool_dispatcher.vector_store_id = "vs-test"
-
-    tools = await tool_dispatcher.build_tools("responses")
-
-    fs = next((t for t in tools if t.get("type") == "file_search"), None)
-    assert fs is not None
-    assert fs["vector_store_ids"] == ["vs-test"]
-    assert fs["max_num_results"] == FILE_SEARCH_MAX_RESULTS  # the wiring, not the tuned value
-    assert not any(t.get("type") == "function" and t.get("name") == "file_search" for t in tools)
-
-
 async def test_build_tools_no_file_search_without_store(tool_dispatcher):
     tool_dispatcher.has_knowledge = True
     tool_dispatcher.knowledge_checked = True
     tool_dispatcher.vector_store_id = None
 
-    tools = await tool_dispatcher.build_tools("realtime")
+    tools = await tool_dispatcher.build_tools()
 
     assert not any(t.get("name") == "file_search" for t in tools)
     assert not any(t.get("type") == "file_search" for t in tools)
@@ -202,7 +188,7 @@ async def test_build_tools_includes_integration_tools_when_workspace_has_active_
     with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
         mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
-        tools = await tool_dispatcher.build_tools("realtime")
+        tools = await tool_dispatcher.build_tools()
 
     tool_names = [t.get("name") for t in tools]
     assert "yclients_book_appointment" in tool_names
@@ -222,7 +208,7 @@ async def test_build_tools_skips_integration_tools_when_no_active_connection(
     with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
         mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
-        tools = await tool_dispatcher.build_tools("realtime")
+        tools = await tool_dispatcher.build_tools()
 
     tool_names = [t.get("name") for t in tools]
     assert "yclients_book_appointment" not in tool_names
@@ -238,7 +224,7 @@ async def test_build_tools_empty_allowlist_skips_integrations(
 
     d = ToolDispatcher(ctx=ctx, transcript=[])
     # No db_context patch needed — empty allowlist returns early.
-    tools = await d.build_tools("realtime")
+    tools = await d.build_tools()
     tool_names = [t.get("name") for t in tools]
     assert "yclients_book_appointment" not in tool_names
 
@@ -252,7 +238,7 @@ async def test_build_tools_swallows_db_exception(
     with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
         mock_db_ctx.return_value.__aenter__ = AsyncMock(side_effect=Exception("DB down"))
         # Must not raise — integration lookup is best-effort.
-        tools = await tool_dispatcher.build_tools("realtime")
+        tools = await tool_dispatcher.build_tools()
 
     tool_names = [t.get("name") for t in tools]
     assert isinstance(tools, list)  # best-effort integration lookup degraded gracefully, no crash
@@ -308,3 +294,21 @@ async def test_execute_integration_tool_returns_friendly_message_on_crash(
     assert output is not None
     assert "Не удалось" in output.text or "не удалось" in output.text
     assert output.wrote is False  # a crash never counts as a write
+
+
+async def test_knowledge_check_does_not_cache_a_store_that_is_still_provisioning(tool_dispatcher, monkeypatch):
+    tool_dispatcher.knowledge_checked = False
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.tool_dispatch.KnowledgeService.assistant_has_documents",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.tool_dispatch.KnowledgeService.get_assistant_vector_store_id",
+        AsyncMock(return_value=None),
+    )
+
+    assert await tool_dispatcher.check_knowledge() is False
+    assert tool_dispatcher.knowledge_checked is False, (
+        "caching has_knowledge=True with vector_store_id=None serves the WHOLE call with no file_search and "
+        "logs nothing — measured as 1 call in 5 answering «нет такой информации» on every single turn"
+    )

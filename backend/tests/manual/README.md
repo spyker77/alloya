@@ -19,6 +19,7 @@ make manual M=<harness> [ARGS="..."]
 | `check_turn_taking` | Full-duplex turn-taking tapes: barge-in, latency, pauses, dead air. | dev stack up |
 | `eval_voice` | Full behavioural voice eval over a real `/web-call`, scored by an LLM judge. | real model + judge, dev stack up |
 | `check_rag_ab` | KB-retrieval A/B decision harness. | real model, dev stack up |
+| `check_kb_depth` | Grounded KB accuracy by conversation depth and by failure family (`--family depth\|qualifier\|contradiction\|temporal\|neardup`, `--kb-file` for a real customer document). | real model, dev stack up |
 | `check_web_call` | Web-call liveness: greeting, STT, real assistant audio bytes. | dev stack up |
 | `bench_cascade_latency` | Is a cascaded STT→LLM→TTS pipeline affordable versus the realtime socket? | real Yandex |
 | `probe_yandex_endpointing` | Can we commit an in-flight turn early? Prices the VAD window. | real model |

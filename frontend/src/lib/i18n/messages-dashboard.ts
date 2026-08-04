@@ -70,8 +70,6 @@ export const calls_event_label = (): string => 'Событие';
 export const calls_detail_calderror = (p: { error: string }): string => `Звонок завершился с ошибкой: ${p.error}`;
 export const assistants_form_promptplaceholderwarning = (): string =>
 	'В инструкции остались незаполненные поля («ЗАПОЛНИТЕ перед запуском»). Ассистент не станет спрашивать их у звонящего — он просто не сможет ответить на такие вопросы.';
-export const assistants_form_descriptionhint = (): string =>
-	'По этому описанию коллеги по команде решают, кому передать разговор. Чем конкретнее — тем точнее перевод.';
 export const assistants_form_enablerecording = (): string => 'Включить запись разговора';
 export const assistants_form_firstmessage = (): string => 'Приветствие';
 export const assistants_form_firstmessagedesc = (): string => 'Настройте приветственное сообщение.';

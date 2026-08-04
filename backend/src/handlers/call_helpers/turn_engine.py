@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from src.ai.tool_call_parsing import RealtimeLeakGuard
 
 PCM16_BYTES_PER_SAMPLE = 2
-PCM16_BYTES_PER_MS = PCM16_BYTES_PER_SAMPLE * 24000 / 1000
 
 
 @dataclass(frozen=True)
@@ -50,6 +49,8 @@ class TurnEngine:
         self.response_start_monotonic: float | None = None
         self.response_audio_bytes = 0
         self.audio_forwarded = False
+        self.last_audio_out_monotonic = 0.0
+        self.last_provider_event_monotonic = 0.0
         self.heard_ms: int | None = None
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
@@ -77,13 +78,25 @@ class TurnEngine:
     def on_audio_delta(self, item_id: str | None, delta: str) -> list[Intent]:
         if self.is_audio_dropped(item_id):
             return []
-        if self.begin_response(item_id):
-            self.caller_speaking = False  # new response → recover from a missing speech_stopped
+        self.account_audio_out(item_id, delta)
+        return [ForwardAudio(delta)]
+
+    def account_audio_out(self, item_id: str | None, delta: str) -> bool:
+        started = self.begin_response(item_id)
+        if started:
+            self.caller_speaking = False
             self.response_start_monotonic = self._now()
             self.response_audio_bytes = 0
         self.response_audio_bytes += _decoded_len(delta)
+        self.mark_audio_out()
+        return started
+
+    def mark_provider_event(self) -> None:
+        self.last_provider_event_monotonic = self._now()
+
+    def mark_audio_out(self) -> None:
         self.audio_forwarded = True
-        return [ForwardAudio(delta)]
+        self.last_audio_out_monotonic = self._now()
 
     def on_speech_started(self) -> list[Intent]:
         self.caller_speaking = True
@@ -115,16 +128,16 @@ class TurnEngine:
             return 0
         return max(0, int((self._now() - self.response_start_monotonic) * 1000))
 
-    def remaining_playback_ms(self) -> int:
+    def remaining_playback_ms(self, bytes_per_ms: float) -> int:
         if self.response_start_monotonic is None or self.response_audio_bytes <= 0:
             return 0
-        total_ms = self.response_audio_bytes / PCM16_BYTES_PER_MS
+        total_ms = self.response_audio_bytes / bytes_per_ms
         return max(0, int(total_ms - self.played_ms()))
 
-    def playback_end_monotonic(self) -> float:
+    def playback_end_monotonic(self, bytes_per_ms: float) -> float:
         if self.response_start_monotonic is None or self.response_audio_bytes <= 0:
             return 0.0
-        return self.response_start_monotonic + (self.response_audio_bytes / PCM16_BYTES_PER_MS) / 1000
+        return self.response_start_monotonic + (self.response_audio_bytes / bytes_per_ms) / 1000
 
 
 def _decoded_len(b64: str) -> int:

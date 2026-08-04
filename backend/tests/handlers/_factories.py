@@ -10,7 +10,6 @@ from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
-from src.handlers.call_helpers.session import CallSessionManager
 from src.handlers.call_helpers.state import (
     CallState,
     HangupState,
@@ -47,9 +46,8 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.audio_clock = AudioClock()
     handler.tools_executor = CallToolsExecutor(handler)
     handler.tool_runner = ToolCallRunner(
-        lambda call: handler.handle_tool_call(call), "Call test-call", lambda: handler.tools_executor.tool_generation
+        lambda call: handler.handle_tool_call(call), "Call test-call", lambda: handler.tools_executor.generation
     )
-    handler.session_manager = CallSessionManager(handler)
     handler.lifecycle_manager = CallLifecycleManager(handler)
     handler.dtmf_handler = CallDTMFHandler(handler)
     handler.call_session = None
@@ -58,6 +56,7 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler._setup_event_handlers()
     handler.recorder = None
     handler.provider_ws = AsyncMock()
+    handler.provider_ws.state.name = "OPEN"
     for name, value in overrides.items():
         setattr(handler, name, value)
     return handler
@@ -89,6 +88,7 @@ def make_web_handler(**overrides) -> WebCallHandler:
         transcript=handler.state.messages,
     )
     handler.provider_ws = AsyncMock()
+    handler.provider_ws.state.name = "OPEN"
     handler.send_to_browser = AsyncMock()
     for name, value in overrides.items():
         setattr(handler, name, value)

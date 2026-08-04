@@ -2,6 +2,7 @@ import { getErrorMessage } from '$lib/utils';
 import * as m from '$lib/i18n/messages-shared';
 
 export const RESOURCE_TIMEOUT_MS = 60_000;
+export const RESOURCE_PENDING_MS = 400;
 
 export class ResourceTimeoutError extends Error {
 	constructor() {
@@ -24,6 +25,7 @@ export interface Resource<T> {
 	readonly data: T | null;
 	readonly error: string;
 	readonly isLoading: boolean;
+	readonly isPending: boolean;
 	run(opts?: RunOptions): Promise<T | undefined>;
 	refresh(): Promise<void>;
 	reset(): void;
@@ -40,8 +42,18 @@ export function createResource<T>(
 	let data = $state<T | null>(null);
 	let error = $state('');
 	let isLoading = $state(false);
+	let isPending = $state(false);
+	let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 	let runToken = 0; // bump per run; only the latest commits data — drops stale out-of-order responses
 	let loadToken = 0; // bump per non-silent run; gates isLoading/error so a silent poll can't strand the spinner
+
+	function settlePending() {
+		if (pendingTimer !== null) {
+			clearTimeout(pendingTimer);
+			pendingTimer = null;
+		}
+		isPending = false;
+	}
 
 	async function run(opts?: RunOptions): Promise<T | undefined> {
 		const silent = opts?.silent === true;
@@ -51,6 +63,12 @@ export function createResource<T>(
 			lt = ++loadToken;
 			error = '';
 			isLoading = true;
+			if (!isPending && pendingTimer === null) {
+				pendingTimer = setTimeout(() => {
+					pendingTimer = null;
+					isPending = isLoading;
+				}, RESOURCE_PENDING_MS);
+			}
 		}
 		const controller = new AbortController();
 		let deadline: ReturnType<typeof setTimeout> | null = null;
@@ -73,7 +91,10 @@ export function createResource<T>(
 			return undefined;
 		} finally {
 			if (deadline !== null) clearTimeout(deadline);
-			if (!silent && lt === loadToken) isLoading = false;
+			if (!silent && lt === loadToken) {
+				isLoading = false;
+				settlePending();
+			}
 		}
 	}
 
@@ -83,6 +104,7 @@ export function createResource<T>(
 		data = null;
 		error = '';
 		isLoading = false;
+		settlePending();
 	}
 
 	function setError(message: string) {
@@ -106,6 +128,9 @@ export function createResource<T>(
 		},
 		get isLoading() {
 			return isLoading;
+		},
+		get isPending() {
+			return isPending;
 		},
 		run,
 		refresh,

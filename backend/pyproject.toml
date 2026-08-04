@@ -55,6 +55,7 @@ dev = [
     "pytest==9.0.3",
     "pytest-cov==7.1.0",
     "pytest-xdist==3.8.0",
+    "hypothesis==6.165.1",
     "pydantic-evals==2.22.0",
 ]
 
@@ -88,6 +89,11 @@ markers = [
     "reroute: e2e subset driving a TWO-turn caller tape to prove a waiting caller is not routed twice; run via `make e2e-reroute`",
     "write: e2e subset driving scripted write tool calls into a fake vendor over real TLS, to prove the ledger/cap/read-back guards; run via `make e2e-write`",
     "chain: e2e subset driving a lookup->write tool CHAIN inside one caller turn, to prove the handler drives the follow-up turn; run via `make e2e-chain`",
+    "stall: e2e subset where the provider accepts a response.create and answers NOTHING, to prove the response-owed watchdog escalates re-drive->reconnect->end; run via `make e2e-stall`",
+    "barge: e2e subset where the caller interrupts a LIVE streaming response, to prove the cut marker reaches the transcript; run via `make e2e-barge`",
+    "webstall: e2e subset driving the REAL /web-call socket against a stalled provider — the web leg had no real-stack coverage; run via `make e2e-webstall`",
+    "acksilent: e2e subset where the provider ACKS the turn then dies, to prove an ack buys it no immunity — the ladder still recovers; run via `make e2e-acksilent`",
+    "playback: e2e subset where the provider answers with a LONG clip, to prove the silence ladder measures what the caller HEARD rather than what we sent; run via `make e2e-playback`",
 ]
 addopts = [
     "-n=auto",

@@ -1,4 +1,7 @@
 import asyncio
+import base64
+import contextlib
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -11,7 +14,8 @@ from src.enums.assistant import OpenAIVoiceEnum
 from src.enums.telephony import CallDirectionEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL
+from src.handlers.call_helpers.constants import LIMITS
+from src.handlers.call_helpers.control_plane import PROVIDER_STALLED_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
@@ -96,10 +100,7 @@ class TeamLeg:
         return self.h.state.finalized
 
     def set_caller_speaking(self, v: bool) -> None:
-        if self.name == "telephony":
-            self.h.state.speech.user_speaking = v
-        else:
-            self.h.turn.caller_speaking = v
+        self.h.turn.caller_speaking = v
 
     def message_count(self) -> int:
         return len(self.h.state.messages)
@@ -127,6 +128,38 @@ class TeamLeg:
 
     async def dead_turn(self) -> None:  # a response.done that produced nothing, with no control decision pending
         await self.h._cp_apply_control_tail(False, False, None)
+
+    async def provider_audio_reaches_caller(self) -> None:
+        delta = base64.b64encode(b"\x00" * 640).decode()
+        if self.name == "telephony":  # only the TRANSPORT is mocked (factory) — the real accounting must run
+            await self.h._handle_audio_delta_event({"delta": delta, "item_id": "i1"})
+        else:
+            await self.h._handle_openai_message(
+                {"type": "response.output_audio.delta", "delta": delta, "item_id": "i1", "response_id": "r1"}
+            )
+
+    def spy_on_vad(self) -> AsyncMock:
+        spy = AsyncMock()
+        self.h._cp_enable_caller_vad = spy
+        return spy
+
+    async def caller_barges_in(self) -> None:
+        self.h.turn.begin_response("resp-item")
+        if self.name == "telephony":
+            self.h.state.response_start_timestamp = 0
+            self.h.state.latest_media_timestamp = 1200
+            self.h.telephony = SimpleNamespace(send_clear=AsyncMock())
+            await self.h.handle_speech_started_event()
+        else:
+            for _ in self.h.turn.on_speech_started():
+                pass
+
+    def spy_on_real_drain(self, calls: list) -> None:
+        drain = AsyncMock(side_effect=lambda: calls.append("drain"))
+        if self.name == "telephony":
+            self.h.lifecycle_manager.drain_playback = drain
+        else:
+            self.h._drain_assistant_audio = drain
 
     async def spawn_tool_call(self, generation: int) -> None:
         await self.h.tool_runner.spawn({"name": BOOK, "call_id": "c1", "arguments": "{}"}, generation)
@@ -190,7 +223,6 @@ def _telephony_leg() -> TeamLeg:
         outgoing_number="+74950000000",
     )
     h.update_call_messages = AsyncMock()
-    h.session_manager = SimpleNamespace(enable_turn_detection=AsyncMock())
     h.tools_executor = CallToolsExecutor(h)
     h.lifecycle_manager = SimpleNamespace(drain_playback=AsyncMock())
     h._cp_play_reengagement = AsyncMock()
@@ -213,7 +245,7 @@ def _web_leg() -> TeamLeg:
     h._dead_turn_recovered = False
     h.provider_ws = AsyncMock()
     h.send_to_browser = AsyncMock()
-    h._enable_turn_detection = AsyncMock()
+    h._cp_enable_caller_vad = AsyncMock()
     h._cp_play_reengagement = AsyncMock()
     return TeamLeg("web", h)
 
@@ -257,12 +289,12 @@ async def test_parity_cross_team_target_rejected(make_leg):
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_budget_exhausted_sticks_with_current_assistant(make_leg):
     leg = make_leg()
-    leg.h.transfer_count = MAX_TRANSFERS_PER_CALL  # cap already hit
+    leg.h.transfer_count = LIMITS.MAX_TRANSFERS_PER_CALL  # cap already hit
 
     await leg.route(B_REF)
 
     assert leg.active_name == "Координатор"  # no swap
-    assert leg.transfer_count == MAX_TRANSFERS_PER_CALL  # unchanged
+    assert leg.transfer_count == LIMITS.MAX_TRANSFERS_PER_CALL  # unchanged
     assert leg.ended is False  # graceful stickiness, not a dead/stranded call
 
 
@@ -317,13 +349,13 @@ async def test_parity_history_preserved_across_swap(make_leg):
 
 # 8. if the caller STARTS speaking during the drain, the swap still lands but the forced reply is skipped
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_post_swap_reply_skipped_when_caller_speaks_during_drain(make_leg):
+async def test_parity_post_swap_reply_skipped_when_caller_speaks_during_supersede(make_leg):
     leg = make_leg()
 
     async def _drain_then_caller_speaks() -> None:
         leg.set_caller_speaking(True)  # caller barges in while the coordinator's line drains
 
-    leg.h._cp_drain_playback = AsyncMock(side_effect=_drain_then_caller_speaks)
+    leg.h._cp_supersede_playback = AsyncMock(side_effect=_drain_then_caller_speaks)
 
     await leg.route(B_REF)
     await leg.session_updated()  # even once the session is acked, the caller is now speaking → suppress the reply
@@ -371,12 +403,12 @@ async def test_parity_transfer_cap_holds_across_a_chain(make_leg):
     await leg.route(B_REF)  # hop 1 → Техподдержка
     await leg.route(D_REF)  # hop 2 → Продажи
     await leg.route(B_REF)  # hop 3 → Техподдержка (cap reached)
-    assert leg.transfer_count == MAX_TRANSFERS_PER_CALL
+    assert leg.transfer_count == LIMITS.MAX_TRANSFERS_PER_CALL
     assert leg.active_name == "Техподдержка"
 
     await leg.route(D_REF)  # hop 4 → refused
 
-    assert leg.transfer_count == MAX_TRANSFERS_PER_CALL  # not incremented past the cap
+    assert leg.transfer_count == LIMITS.MAX_TRANSFERS_PER_CALL  # not incremented past the cap
     assert leg.active_name == "Техподдержка"  # still the 3rd assistant — no runaway ping-pong
     assert leg.ended is False
 
@@ -399,14 +431,14 @@ async def test_parity_write_ledger_survives_a_handoff(make_leg):
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_refused_route_is_audible_to_the_caller(make_leg):
     leg = make_leg()
-    for _ in range(MAX_TRANSFERS_PER_CALL):
+    for _ in range(LIMITS.MAX_TRANSFERS_PER_CALL):
         await leg.route(B_REF)
         leg.h._routed_this_utterance = False
     spoken_before = leg.reengagement_lines()
 
     await leg.route(D_REF)  # over the cap
 
-    assert leg.transfer_count == MAX_TRANSFERS_PER_CALL
+    assert leg.transfer_count == LIMITS.MAX_TRANSFERS_PER_CALL
     assert len(leg.reengagement_lines()) == len(spoken_before) + 1, "the caller was left waiting in silence"
 
 
@@ -433,7 +465,6 @@ async def test_parity_a_tool_call_authored_before_the_swap_is_never_dispatched(m
 
     await leg.route(B_REF)  # the swap retargets the dispatcher onto Техподдержка's connections
     await leg.spawn_tool_call(authored_under)
-
     leg.dispatcher.execute_integration_tool.assert_not_awaited()
     leg.dispatcher.execute_mcp_tool.assert_not_awaited()
 
@@ -446,7 +477,6 @@ async def test_parity_a_tool_call_authored_after_the_swap_still_runs(make_leg):
 
     await leg.route(B_REF)
     await leg.spawn_tool_call(leg.h._cp_tool_generation())
-
     leg.dispatcher.execute_integration_tool.assert_awaited_once()
 
 
@@ -471,7 +501,7 @@ async def test_parity_no_forced_steering_between_the_swap_and_its_ack(make_leg):
 
 # 15. the incoming assistant's MCP servers are probed WHILE the outgoing line drains, not after it
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_tool_prewarm_overlaps_the_playback_drain(make_leg):
+async def test_parity_tool_prewarm_overlaps_the_playback_supersede(make_leg):
     leg = make_leg()
     order: list[str] = []
 
@@ -485,10 +515,193 @@ async def test_parity_tool_prewarm_overlaps_the_playback_drain(make_leg):
         await asyncio.sleep(0.02)
         order.append("prewarm-end")
 
-    leg.h._cp_drain_playback = _drain
+    leg.h._cp_supersede_playback = _drain
     leg.h._cp_prewarm_tools = _prewarm
 
     await leg.route(B_REF)
 
     assert order.index("prewarm-start") < order.index("drain-end"), "the probe waited for the drain to finish"
     assert leg.active_name == "Техподдержка"
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_swap_supersedes_audio_and_never_waits_for_the_grace_drain(monkeypatch, make_leg):
+    leg = make_leg()
+    calls: list[str] = []
+    leg.h._cp_supersede_playback = AsyncMock(side_effect=lambda: calls.append("supersede"))
+    leg.spy_on_real_drain(calls)
+    leg.h._cp_prewarm_tools = AsyncMock()
+
+    await leg.route(B_REF)
+
+    assert "supersede" in calls, (
+        "a swap must DROP the audio in flight: the caller's new request already replaced the answer being "
+        "spoken, and waiting it out lost the handoff entirely (measured on both a KB and an MCP scenario)"
+    )
+    assert "drain" not in calls, (
+        "the grace drain belongs to END/hangup (WEB_HANGUP_GRACE=15s, TELEPHONY_HANGUP_GRACE) — reusing a "
+        "hangup primitive for a swap is what dropped the route"
+    )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_caller_turn_arms_the_response_debt(make_leg):
+    leg = make_leg()
+
+    leg.h._cp_on_caller_turn()
+
+    assert leg.h._cp_owed_since > 0.0, (
+        "both legs must owe the caller a reply the moment they stop speaking — a recovery spawned from a "
+        "provider event cannot fire when the provider sends nothing at all"
+    )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_greeting_owes_the_caller_on_both_legs(make_leg):
+    leg = make_leg()
+
+    leg.h._cp_owe_the_caller()
+
+    assert leg.h._cp_owed_since > 0.0, (
+        "the greeting is an obligation like any other; while arming was a call site somebody had to "
+        "remember, the greeting path was the one nobody did"
+    )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_audio_out_pays_the_debt_on_both_legs(make_leg):
+    leg = make_leg()
+
+    leg.h.turn.last_audio_out_monotonic = 100.0
+    assert leg.h._cp_response_debt_open(armed_at=50.0) is False, "audio after arming pays the debt"
+    assert leg.h._cp_response_debt_open(armed_at=150.0) is True, "audio from a PREVIOUS turn must not pay it"
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_wedged_session_is_reconnected_on_both_legs(make_leg):
+    leg = make_leg()
+    leg.h._reconnect_count = 0
+
+    await leg.h._cp_escalate_unresponsive_session()
+
+    assert leg.h._reconnect_requested is True, (
+        "before this, _reconnect_requested was set in exactly ONE place — the empty-text ladder — so any "
+        "other way a session can wedge had no route to a reconnect on either leg"
+    )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_spent_leg_ends_rather_than_holding_a_silent_caller(make_leg):
+    leg = make_leg()
+    leg.h._reconnect_count = LIMITS.MAX_SESSION_RECONNECTS
+    leg.h._cp_play_reengagement = AsyncMock(return_value=True)
+    leg.h._cp_apply_end = AsyncMock()
+
+    await leg.h._cp_escalate_unresponsive_session()
+
+    leg.h._cp_play_reengagement.assert_awaited_once_with(PROVIDER_STALLED_LINE)
+    leg.h._cp_apply_end.assert_awaited_once()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_real_provider_audio_settles_the_debt_on_both_legs(make_leg):
+    leg = make_leg()
+    armed_at = leg.h.turn._now()
+
+    await leg.provider_audio_reaches_caller()
+
+    assert leg.h._cp_response_debt_open(armed_at) is False, (
+        "the caller HEARD the answer, so the response-owed ladder must stand down. Telephony set only "
+        "turn.audio_forwarded and never turn.last_audio_out_monotonic, so its debt was never discharged: "
+        "every healthy phone turn would be re-driven at RESPONSE_OWED_DEADLINE and reconnected at 2x it, "
+        "speaking the reconnect bridge over a working conversation. The old parity test missed it by "
+        "ASSIGNING last_audio_out_monotonic instead of driving audio."
+    )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_real_silence_loop_drives_the_debt_on_both_legs(make_leg, monkeypatch):
+    leg = make_leg()
+    fast = replace(
+        control_plane_module.TIMEOUTS,
+        PROVIDER_QUIET_DEADLINE=0.0,
+        SILENCE_CHECK_INTERVAL=0.01,
+    )
+    monkeypatch.setattr(control_plane_module, "TIMEOUTS", fast)
+    monkeypatch.setattr("src.handlers.call.TIMEOUTS", fast)
+    monkeypatch.setattr("src.handlers.web_call.TIMEOUTS", fast)
+    leg.h.turn.audio_forwarded = False
+    leg.h._cp_on_caller_turn()
+
+    loop = asyncio.create_task(leg.h._silence_monitor_loop())
+    await asyncio.sleep(0.08)
+    leg.h.state.finalized = True
+    loop.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await loop
+
+    assert leg.h._cp_redriven is True, (
+        "the loop must actually reach the tick on this leg — a tick that raises inside it is swallowed by "
+        "nothing and kills the loop, taking the re-drive, the reconnect, the idle nudge and the silence "
+        "hangup down with it"
+    )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_real_loop_reaches_the_greeting_rung_on_both_legs(make_leg, monkeypatch):
+    leg = make_leg()
+    fast = replace(
+        control_plane_module.TIMEOUTS,
+        PROVIDER_QUIET_DEADLINE=0.0,
+        SILENCE_CHECK_INTERVAL=0.01,
+    )
+    monkeypatch.setattr(control_plane_module, "TIMEOUTS", fast)
+    monkeypatch.setattr("src.handlers.call.TIMEOUTS", fast)
+    monkeypatch.setattr("src.handlers.web_call.TIMEOUTS", fast)
+    leg.h.turn.audio_forwarded = False
+    leg.h.state.waiting_for_initial_greeting = True
+    vad = leg.spy_on_vad()
+    leg.h._cp_owe_the_caller()
+
+    loop = asyncio.create_task(leg.h._silence_monitor_loop())
+    await asyncio.sleep(0.08)
+    leg.h.state.finalized = True
+    loop.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await loop
+
+    (
+        vad.assert_awaited(),
+        (
+            "the greeting rung did not actually unmute the caller on this leg. The tick swallows exceptions so "
+            "the loop survives, which means a per-leg wiring error here is invisible unless the EFFECT is "
+            "asserted — the caller is left muted on a line that produced no audio at all"
+        ),
+    )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_barged_in_turn_is_marked_cut_on_both_legs(make_leg):
+    leg = make_leg()
+
+    await leg.caller_barges_in()
+
+    assert leg.h.turn.was_interrupted() is True, (
+        "telephony truncates at the carrier media clock but never stored that position as heard_ms, so "
+        "was_interrupted() was permanently False: every barged-in turn was persisted — and fed to sentiment, "
+        "outcome and reflection — as if the caller had heard the whole sentence"
+    )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_swap_drops_the_outgoing_assistants_tail_on_both_legs(make_leg):
+    leg = make_leg()
+    leg.h.turn.begin_response("outgoing-item")
+    leg.h._cp_prewarm_tools = AsyncMock()
+
+    await leg.h._cp_supersede_playback()
+
+    assert leg.h.turn.is_audio_dropped("outgoing-item") is True, (
+        "on web only stop_playback was sent, which clears what is QUEUED — deltas of the superseded "
+        "response kept arriving and playing, so the outgoing assistant talked over its own handoff"
+    )

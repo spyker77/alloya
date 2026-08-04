@@ -162,9 +162,6 @@ class Assumptions:
 
     tts_chars_per_line: float
 
-    # Dead-turn KB recovery invocations per call — each is one forced file_search + a synthesis call.
-    kb_retrievals_per_call: float
-
     # Post-call agents. Fraud is unconditional; reflection is behind self_improve_enabled.
     reflection_enabled: bool
 
@@ -187,7 +184,6 @@ def central_assumptions() -> Assumptions:
         barge_in_waste_fraction=0.08,
         tts_requests_per_call=2.0,
         tts_chars_per_line=180.0,
-        kb_retrievals_per_call=0.3,
         reflection_enabled=True,
         acquiring_fee_pct=3.0,
         inbound_rub_per_minute=0.0,
@@ -206,7 +202,6 @@ def optimistic_assumptions() -> Assumptions:
         barge_in_waste_fraction=0.0,
         tts_requests_per_call=1.0,
         tts_chars_per_line=120.0,
-        kb_retrievals_per_call=0.0,
         reflection_enabled=False,
         acquiring_fee_pct=1.5,
         inbound_rub_per_minute=0.0,
@@ -225,7 +220,6 @@ def pessimistic_assumptions() -> Assumptions:
         barge_in_waste_fraction=0.15,
         tts_requests_per_call=4.0,
         tts_chars_per_line=400.0,
-        kb_retrievals_per_call=1.0,
         reflection_enabled=True,
         acquiring_fee_pct=4.0,
         inbound_rub_per_minute=0.50,
@@ -270,7 +264,6 @@ SENTIMENT_AGENT = AgentSpec("Sentiment + summary", 2_245, 1_328, 41, 0, False, 8
 OUTCOME_AGENT = AgentSpec("Outcome classification", 3_023, 1_493, 34, 0, True, 200, 0.0)
 FRAUD_AGENT = AgentSpec("Fraud detection", 2_551, 1_208, 95, 0, False, 60, 0.0)
 REFLECTION_AGENT = AgentSpec("Self-learning reflection", 5_204, 1_809, 41, 0, False, 300, 0.0)
-KB_SYNTH_AGENT = AgentSpec("KB retrieval synthesis", 859, 0, 28, 6, False, 120, 0.0)
 
 
 def tokens(chars: float, assume: Assumptions) -> float:
@@ -332,7 +325,6 @@ class CallCost:
     realtime_text: float
     control_plane: float
     post_call: float
-    kb_retrieval: float
     speechkit_tts: float
     telephony: float
     storage: float
@@ -344,7 +336,6 @@ class CallCost:
             ("Realtime text tokens", self.realtime_text),
             ("Control-plane classifier", self.control_plane),
             ("Post-call agents", self.post_call),
-            ("KB retrieval (file_search)", self.kb_retrieval),
             ("SpeechKit TTS [unbilled today]", self.speechkit_tts),
             ("Telephony (Exolve)", self.telephony),
             ("Recording storage", self.storage),
@@ -372,9 +363,6 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
     if assume.reflection_enabled:
         post += agent_call_rub(REFLECTION_AGENT, shape, assume)
 
-    file_search = registry_rate(DEFAULT_AGENT_MODEL, Unit.FILE_SEARCH_REQUEST)
-    kb = assume.kb_retrievals_per_call * (agent_call_rub(KB_SYNTH_AGENT, shape, assume) + file_search)
-
     units_per_line = math.ceil(assume.tts_chars_per_line / SPEECHKIT_CHARS_PER_UNIT)
     tts = assume.tts_requests_per_call * units_per_line * SPEECHKIT_RUB_PER_REQUEST
 
@@ -385,7 +373,6 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
         realtime_text=realtime_text_rub(shape, assume),
         control_plane=control,
         post_call=post,
-        kb_retrieval=kb,
         speechkit_tts=tts,
         telephony=telephony_rub(shape, assume),
         storage=(shape.duration_seconds / 60.0) * assume.storage_rub_per_call_minute,
@@ -492,7 +479,6 @@ def print_founder_inputs(assume: Assumptions) -> None:
         ("barge-in wasted output audio", f"{assume.barge_in_waste_fraction}", "metered before the discard check"),
         ("SpeechKit lines / call", f"{assume.tts_requests_per_call}", "NOT recorded by CostService at all"),
         ("SpeechKit chars / line", f"{assume.tts_chars_per_line}", "TTS v3 bills 1 unit per 250 chars"),
-        ("KB retrievals / call", f"{assume.kb_retrievals_per_call}", "dead-turn recovery only"),
         ("acquiring fee %", f"{assume.acquiring_fee_pct}", "CloudPayments publishes no rate card"),
         ("inbound ₽/min", f"{assume.inbound_rub_per_minute}", "Exolve publishes only 8-800 (3,05 ₽/мин)"),
         ("platform infra ₽/month", f"{assume.platform_infra_rub_monthly}", "k8s + PG + Valkey + S3 + LB + obs"),
@@ -603,7 +589,7 @@ def print_leaks() -> None:
     print("\n=== Cost paths the product does not bill or record ===\n")
     for line in (
         "SpeechKit TTS      real cash out, zero CostEvent — no Unit exists for it (src/ai/models.py:10)",
-        "Realtime tools     TOOL_TEXT_TOKEN + FILE_SEARCH_REQUEST have live rates but to_units() omits both",
+        "Realtime tools     native file_search is resolved SERVER-SIDE: the realtime socket emits no tool-token field and no file_search_call event, so the 0.3 RUB/search is real cash we CANNOT observe — reconcile from Yandex billing, not from CostEvents",
         "Cancelled control  superseded classifier runs were served by Yandex; only the winner is recorded",
         "Playground         web_call.py:557 records cost with call_id=None and never debits the customer",
         "Partial debit      billing.py accepts min(balance, cost) and writes off the rest silently",

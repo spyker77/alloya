@@ -25,11 +25,27 @@ CALLBACK = SideActionEnum.SCHEDULE_CALLBACK
 COORD = TeammateRef(
     assistant_id=uuid4(),
     name="Координатор",
+    specialty="приём обращений, общие вопросы и маршрутизация",
     description="приём обращений, общие вопросы, маршрутизация",
 )
-SALES = TeammateRef(assistant_id=uuid4(), name="Продажи", description="покупка, цены, тарифы, оплата")
-TECH = TeammateRef(assistant_id=uuid4(), name="Техподдержка", description="технические проблемы, ошибки, настройка")
-SALON = TeammateRef(assistant_id=uuid4(), name="Ассистент", description="салон красоты: запись, услуги, общие вопросы")
+SALES = TeammateRef(
+    assistant_id=uuid4(),
+    name="Продажи",
+    specialty="тарифы, цены, оплата и подключение",
+    description="покупка, цены, тарифы, оплата",
+)
+TECH = TeammateRef(
+    assistant_id=uuid4(),
+    name="Техподдержка",
+    specialty="технические проблемы, ошибки и настройка",
+    description="технические проблемы, ошибки, настройка",
+)
+SALON = TeammateRef(
+    assistant_id=uuid4(),
+    name="Ассистент",
+    specialty="запись, услуги и общие вопросы салона красоты",
+    description="салон красоты: запись, услуги, общие вопросы",
+)
 
 
 def _c(text: str) -> MessageInput:

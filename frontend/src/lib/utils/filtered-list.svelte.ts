@@ -20,6 +20,7 @@ export interface FilteredList {
 	readonly totalPages: number;
 	readonly error: string;
 	readonly isLoading: boolean;
+	readonly isPending: boolean;
 	search(): void;
 	apply(): Promise<void>;
 	goTo(target: number): Promise<void>;
@@ -106,6 +107,9 @@ export function createFilteredList(options: FilteredListOptions): FilteredList {
 		},
 		get isLoading() {
 			return resource.isLoading;
+		},
+		get isPending() {
+			return resource.isPending;
 		},
 		search,
 		apply,

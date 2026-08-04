@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -41,7 +40,6 @@ from src.services.mcp_client import McpClientError, get_mcp_client_service
 
 logger = logging.getLogger(__name__)
 
-ToolFormat = Literal["realtime", "responses"]
 
 # Per-connection prefix namespaces MCP tools so two connections (or an MCP tool and a
 # builtin/custom tool) can't collide. Reversed at dispatch by matching the connection id.
@@ -66,7 +64,6 @@ def _mcp_writes_external(annotations: dict | None) -> bool | None:
 
 
 FILE_SEARCH_TOOL_NAME = "file_search"
-FILE_SEARCH_MAX_RESULTS = 8
 
 
 @dataclass
@@ -99,20 +96,11 @@ class ToolDispatcher:
         self.knowledge_checked = False
         self.vector_store_id = None
 
-    @property
-    def file_search_available(self) -> bool:
-        # Mirror build_tools' gate so the prompt hint never tells the model to call an unattached file_search.
-        return self.has_knowledge and self.vector_store_id is not None
-
-    async def build_tools(self, fmt: ToolFormat) -> list[dict]:
+    async def build_tools(self) -> list[dict]:
         tools: list[dict] = []
 
         if await self.check_knowledge() and self.vector_store_id:
-            tools.append(
-                file_search_realtime(self.vector_store_id)
-                if fmt == "realtime"
-                else file_search_responses(self.vector_store_id)
-            )
+            tools.append(file_search_realtime(self.vector_store_id))
 
         tools.extend(
             {**_to_realtime(tool_def), "writes_external": tool_def.writes_external}
@@ -399,6 +387,12 @@ class ToolDispatcher:
                 self.has_knowledge = await ks.assistant_has_documents(self.ctx.assistant_id)
                 if self.has_knowledge:
                     self.vector_store_id = await ks.get_assistant_vector_store_id(self.ctx.assistant_id)
+            if self.has_knowledge and not self.vector_store_id:
+                logger.warning(
+                    f"Session {self.ctx.session_id} - knowledge linked but the vector store is not provisioned yet; "
+                    "retrying next turn instead of serving the whole call without file_search"
+                )
+                return False
             self.knowledge_checked = True
         except Exception:
             logger.warning(f"Session {self.ctx.session_id} - Failed to check knowledge availability")
@@ -414,11 +408,3 @@ def _to_realtime(tool_def) -> dict:
 def file_search_realtime(store_id: str) -> dict:
     # Yandex quirk: `description` carries the vector_store_id for this special tool.
     return {"type": "function", "name": FILE_SEARCH_TOOL_NAME, "description": store_id, "parameters": {}}
-
-
-def file_search_responses(store_id: str) -> dict:
-    return {
-        "type": FILE_SEARCH_TOOL_NAME,
-        "vector_store_ids": [store_id],
-        "max_num_results": FILE_SEARCH_MAX_RESULTS,
-    }

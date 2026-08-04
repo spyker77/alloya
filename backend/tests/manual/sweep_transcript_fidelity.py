@@ -90,7 +90,7 @@ async def main() -> None:
         ),
         transcript=[],
     )
-    tools = await dispatcher.build_tools("realtime")
+    tools = await dispatcher.build_tools()
     classified = classify_tools(tools)
     url, headers = get_realtime_provider(DEFAULT_REALTIME_MODEL).connection_params(DEFAULT_REALTIME_MODEL)
 

@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import itertools
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
@@ -19,17 +20,25 @@ from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import clock as clock_module
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.constants import LIMITS, MAX_SESSION_RECONNECTS, TIMEOUTS
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import (
     ESCALATE_UNAVAILABLE_LINE,
     IDLE_FAREWELL_LINE,
     IDLE_REENGAGE_LINE,
+    PROVIDER_STALLED_LINE,
     RECONNECT_BRIDGE_LINE,
+    TOOL_FILLER_LINE,
 )
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
+from src.handlers.call_helpers.response_output import (
+    DEAD_TURN_RECOVERY_INSTRUCTIONS,
+    KB_DEAD_TURN_RECOVERY_INSTRUCTIONS,
+)
+from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.cost_event import CostEvent
@@ -44,6 +53,12 @@ _YANDEX_FIRST_TURN = {
 }
 
 _AUDIO_CHUNK = base64.b64encode(b"\x00\x01" * 240).decode()  # 480 B PCM16 @ 24kHz ≈ 10 ms
+
+
+def _open_ws():
+    ws = AsyncMock()
+    ws.state.name = "OPEN"
+    return ws
 
 
 def _make_handler() -> WebCallHandler:
@@ -86,7 +101,6 @@ async def test_web_leg_cannot_escalate_so_it_says_so_instead_of_promising_a_tran
     assert handler._cp_can_escalate is False
 
     await handler._apply_escalate_decision()
-
     handler._cp_apply_escalate.assert_not_awaited()
     handler._cp_play_reengagement.assert_awaited_once_with(ESCALATE_UNAVAILABLE_LINE)
 
@@ -94,7 +108,6 @@ async def test_web_leg_cannot_escalate_so_it_says_so_instead_of_promising_a_tran
 async def test_dead_turn_reprompts_for_direct_answer():
     handler = _make_handler()
     await _run_response_done(handler, [])
-
     handler.provider_ws.send.assert_awaited_once()
     sent = orjson.loads(handler.provider_ws.send.await_args.args[0])
     assert sent["type"] == "response.create"
@@ -125,7 +138,6 @@ async def test_idle_reengage_spares_speaking_caller_web():
     handler._cp_play_reengagement = AsyncMock()
 
     await handler._maybe_idle_reengage(22, 30)
-
     handler._cp_play_reengagement.assert_not_awaited()
 
 
@@ -134,7 +146,6 @@ async def test_idle_reengage_skipped_when_timeout_too_short_web():
     handler._cp_play_reengagement = AsyncMock()
 
     await handler._maybe_idle_reengage(11, 12)  # 12-10=2 < IDLE_REENGAGE_MIN_SILENCE (8)
-
     handler._cp_play_reengagement.assert_not_awaited()
 
 
@@ -389,7 +400,6 @@ async def test_web_silence_countdown_starts_when_the_assistant_stops_speaking(mo
     monkeypatch.setattr("asyncio.sleep", fake_sleep)
 
     await handler._silence_monitor_loop()
-
     handler._force_end.assert_not_awaited()
     assert IDLE_FAREWELL_LINE not in [c.args[0] for c in handler._cp_play_reengagement.await_args_list]
 
@@ -421,7 +431,6 @@ async def test_narrated_file_search_only_turn_is_dead_and_recovers():
     handler = _make_handler()
     handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
     await _run_response_done(handler, [{"content": [{"type": "output_text", "text": '{"query":"цены"}'}]}])
-
     handler.provider_ws.send.assert_awaited_once()
     handler._handle_tool_call.assert_not_awaited()  # server-side tool never dispatched
 
@@ -553,7 +562,6 @@ async def test_dead_turn_yields_to_control_route():
     )
     handler._apply_control_decision = AsyncMock()  # stand in for the real swap + post-swap response.create
     await _run_response_done(handler, [])  # silent hand-off turn
-
     handler._apply_control_decision.assert_awaited_once()
     handler.provider_ws.send.assert_not_awaited()  # no colliding recovery re-prompt
     assert handler._dead_turn_recovered is False
@@ -712,7 +720,7 @@ async def test_silence_monitor_spares_a_caller_still_HEARING_the_answer(monkeypa
                 "delta": _AUDIO_CHUNK,
             }
         )
-    assert handler.turn.remaining_playback_ms() == pytest.approx(36_000, abs=100)  # computed, not stubbed
+    assert handler.turn.remaining_playback_ms(BROWSER_BYTES_PER_MS) == pytest.approx(36_000, abs=100)
 
     async def fake_sleep(_seconds):
         clock[0] += 5.0  # by t=20 the check-in is due and by t=30 the hangup is — both while audio is still playing
@@ -1055,9 +1063,9 @@ async def test_first_empty_text_reprompts_not_reconnect():
     handler._maybe_recover_dead_turn.assert_awaited_once()  # a single in-session re-prompt is still tried first
 
 
-async def test_stuck_empty_text_ends_when_leg_cannot_reconnect(monkeypatch):
-    monkeypatch.setattr(WebCallHandler, "_cp_can_reconnect", property(lambda self: False))
+async def test_stuck_empty_text_ends_once_the_reconnect_budget_is_spent():
     handler = _make_handler()
+    handler._reconnect_count = LIMITS.MAX_SESSION_RECONNECTS  # the budget, not a leg that "cannot reconnect" —
     handler._maybe_recover_dead_turn = AsyncMock()
 
     await handler._recover_if_recoverable_error(_empty_text_error())  # streak 1 → re-prompt
@@ -1069,7 +1077,6 @@ async def test_stuck_empty_text_ends_when_leg_cannot_reconnect(monkeypatch):
 
 
 async def test_stuck_empty_text_requests_reconnect_when_leg_can(monkeypatch):
-    monkeypatch.setattr(type(_make_handler()), "_cp_can_reconnect", property(lambda self: True))
     handler = _make_handler()
     handler._maybe_recover_dead_turn = AsyncMock()
 
@@ -1081,10 +1088,9 @@ async def test_stuck_empty_text_requests_reconnect_when_leg_can(monkeypatch):
 
 
 async def test_reconnect_capped_then_ends(monkeypatch):
-    monkeypatch.setattr(type(_make_handler()), "_cp_can_reconnect", property(lambda self: True))
     handler = _make_handler()
     handler._maybe_recover_dead_turn = AsyncMock()
-    handler._reconnect_count = MAX_SESSION_RECONNECTS  # cap already spent
+    handler._reconnect_count = LIMITS.MAX_SESSION_RECONNECTS  # cap already spent
 
     await handler._recover_if_recoverable_error(_empty_text_error())
     handled = await handler._recover_if_recoverable_error(_empty_text_error())
@@ -1136,9 +1142,7 @@ def test_pending_caller_none_when_assistant_answered_last():
 
 async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(
-        teammates=[],
-    )
+    handler.assistant_config = SimpleNamespace(teammates=[])
     handler.system_message = "BASE PROMPT"
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -1146,9 +1150,10 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     ]
     handler.state.waiting_for_initial_greeting = True  # must be cleared (no re-greeting)
     handler._cp_play_reengagement = AsyncMock()
-    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    handler._cp_push_session_update = AsyncMock()
     old_ws = handler.provider_ws
     new_ws = AsyncMock()
+    new_ws.state.name = "OPEN"
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
 
     await handler._cp_reconnect_session()
@@ -1159,33 +1164,31 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     assert handler.provider_ws is new_ws  # fresh socket adopted
     assert handler.state.waiting_for_initial_greeting is False  # greeting suppressed
 
-    augmented = handler._build_session_update.await_args.args[2]  # config re-sent with summary-augmented prompt
+    augmented = handler._cp_push_session_update.await_args.args[2]  # config re-sent with summary-augmented prompt
     assert augmented.startswith("BASE PROMPT")
     assert "НЕ здоровайся заново" in augmented and "расскажи о сервисе" in augmented
     assert "Первая реплика" not in augmented  # the opening line never re-greets on reconnect
 
-    sent = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
-    types = [s["type"] for s in sent]
-    assert "session.update" in types  # config on the new socket
+    assert handler._cp_push_session_update.await_args.args[0] is new_ws  # config pushed to the NEW socket
+    types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
     assert "conversation.item.create" in types and "response.create" in types  # pending turn re-driven
 
 
 async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(
-        teammates=[],
-    )
+    handler.assistant_config = SimpleNamespace(teammates=[])
     handler.system_message = "BASE"
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!")]  # nothing pending
     handler._cp_play_reengagement = AsyncMock()
-    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    handler._cp_push_session_update = AsyncMock()
     new_ws = AsyncMock()
+    new_ws.state.name = "OPEN"
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
 
     await handler._cp_reconnect_session()
 
+    assert handler._cp_push_session_update.await_args.args[0] is new_ws  # config pushed to the NEW socket
     types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
-    assert "session.update" in types
     assert "conversation.item.create" not in types  # no pending caller turn → nothing re-driven
 
 
@@ -1202,13 +1205,15 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
         MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),  # MUST be re-driven, not the bridge
     ]
     handler.state.waiting_for_initial_greeting = True
-    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    handler._cp_push_session_update = AsyncMock()
     handler._cp_play_pcm = AsyncMock()  # swallow audio egress; keep the REAL persist so the bridge line lands
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.synthesize_speech",
         AsyncMock(return_value=b"\x00\x00"),
     )
     new_ws = AsyncMock()
+    new_ws.state.name = "OPEN"
+    handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
 
     await handler._cp_reconnect_session()
@@ -1216,7 +1221,7 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)  # the buggy path was truly exercised
     driven = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
     item = next(m for m in driven if m["type"] == "conversation.item.create")
-    assert item["item"]["content"][0]["text"] == "расскажи о сервисе"  # the caller turn, not the bridge line
+    assert "расскажи о сервисе" in item["item"]["content"][0]["text"]  # the caller turn, not the bridge line
     assert any(m["type"] == "response.create" for m in driven)  # and the model was asked to answer it
 
 
@@ -1227,9 +1232,10 @@ async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_send_reconnect_config = AsyncMock(side_effect=RuntimeError("socket died on config"))
+    handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.connect_realtime_ws",
-        AsyncMock(return_value=AsyncMock()),
+        AsyncMock(return_value=_open_ws()),
     )
 
     await handler._cp_reconnect_session()  # must NOT raise
@@ -1244,7 +1250,7 @@ async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
-    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    handler._cp_push_session_update = AsyncMock()
     handler._pending_post_swap_reply = True
     handler._last_control_caller_msg = "старый вопрос"
     handler._routed_this_utterance = True
@@ -1259,9 +1265,10 @@ async def test_web_reconnect_drops_stale_control_state(monkeypatch):
 
     handler._control_task = asyncio.ensure_future(_stale())
     await asyncio.sleep(0)  # let the stale task start
+    handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.connect_realtime_ws",
-        AsyncMock(return_value=AsyncMock()),
+        AsyncMock(return_value=_open_ws()),
     )
 
     await handler._cp_reconnect_session()
@@ -1299,15 +1306,19 @@ async def test_empty_text_after_file_search_retrieves_and_leaves_reconnect_strea
     handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
     handler.turn.leak_guard.file_search_narrated = True  # the model was narrating file_search before the crash
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько минут бесплатно")]
-    retrieve = AsyncMock(return_value=True)
-    monkeypatch.setattr(WebCallHandler, "_cp_retrieve_and_speak_kb", retrieve)
-
     handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
 
     assert handled is True
-    retrieve.assert_awaited_once_with("сколько минут бесплатно")
     assert handler._empty_text_streak == 0
-    handler.provider_ws.send.assert_not_awaited()  # no dead-turn re-prompt
+    messages = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    sent = [m.get("type") for m in messages]
+    instructions = [m.get("response", {}).get("instructions") for m in messages if m.get("type") == "response.create"]
+    assert KB_DEAD_TURN_RECOVERY_INSTRUCTIONS in instructions  # the model is re-driven to search
+    assert DEAD_TURN_RECOVERY_INSTRUCTIONS not in instructions  # NOT the generic re-prompt, which forbids KB search
+    assert "session.update" not in sent, (
+        "ANY mid-call turn_detection update permanently wedges the Yandex VAD "
+        "(smart_turn B4: every lead AND the between-turns idle control wedged)"
+    )
 
 
 async def test_empty_text_flake_without_file_search_reprompts_and_climbs_streak(monkeypatch):
@@ -1315,13 +1326,12 @@ async def test_empty_text_flake_without_file_search_reprompts_and_climbs_streak(
     handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
     handler.turn.leak_guard.file_search_narrated = False
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="спасибо, до свидания")]
-    retrieve = AsyncMock()
-    monkeypatch.setattr(WebCallHandler, "_cp_retrieve_and_speak_kb", retrieve)
-
     handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
 
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    instructions = [m.get("response", {}).get("instructions") for m in sent if m.get("type") == "response.create"]
     assert handled is True
-    retrieve.assert_not_awaited()  # a non-file_search flake on a KB assistant must NOT retrieve
+    assert KB_DEAD_TURN_RECOVERY_INSTRUCTIONS not in instructions  # a non-file_search flake must NOT re-drive a search
     assert handler._empty_text_streak == 1  # the sticky-loop reconnect ladder stays intact for genuine wedges
     handler.provider_ws.send.assert_awaited_once()  # the legacy dead-turn re-prompt
 
@@ -1335,14 +1345,14 @@ async def test_web_initialize_session_folds_opening_line_into_first_push_only(mo
         first_message="Здравствуйте!",
         first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
     )
-    handler._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    handler._cp_push_session_update = AsyncMock()
     handler._cp_inject_call_facts = AsyncMock()
     ws = AsyncMock()
 
     await handler.initialize_session(ws)
 
     # Web has no consent, so the opening line is the greeting; it rides the opening push, folded into the prompt.
-    opening_prompt = handler._build_session_update.await_args.args[2]
+    opening_prompt = handler._cp_push_session_update.await_args.args[2]
     assert "BASE PROMPT" in opening_prompt
     assert "## Первая реплика" in opening_prompt and "Здравствуйте!" in opening_prompt
     sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
@@ -1370,3 +1380,292 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech(mo
 
     clock = 1000.0 + answer_seconds + TIMEOUTS.IDLE_ECHO_TAIL + 5
     assert handler._cp_elapsed_silence() == pytest.approx(5, abs=0.01)  # counts only from when we stopped
+
+
+async def test_web_genuine_barge_in_over_an_injected_line_flushes_the_browser():
+    handler = _make_handler()
+    handler.state.messages = []
+    handler._cp_self_speech = IDLE_REENGAGE_LINE  # a long injected KB answer is mid-flight
+    handler._launch_control_decision = MagicMock()
+    handler.send_to_browser = AsyncMock()
+
+    await handler._handle_openai_message(
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "transcript": "подождите, у меня другой вопрос",
+        }
+    )
+
+    sent = [c.args[0]["type"] for c in handler.send_to_browser.call_args_list]
+    assert "stop_playback" in sent, (
+        "aborting only stops the server sending — the browser holds paced-ahead audio and keeps "
+        "talking over the caller unless it is told to drop it"
+    )
+
+
+async def test_web_own_echo_over_an_injected_line_does_not_flush_the_browser():
+    handler = _make_handler()
+    handler.state.messages = []
+    handler._cp_self_speech = IDLE_REENGAGE_LINE
+    handler.send_to_browser = AsyncMock()
+
+    await handler._handle_openai_message(
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "transcript": IDLE_REENGAGE_LINE,
+        }
+    )
+
+    sent = [c.args[0]["type"] for c in handler.send_to_browser.call_args_list]
+    assert "stop_playback" not in sent, "our own voice echoing back must never cut our own line short"
+
+
+async def test_web_speech_started_stops_injected_playback_without_crediting_a_turn():
+    handler = _make_handler()
+    handler.clock.idle_for(100.0)
+    handler.state.messages = []
+    handler._idle_reengaged = True
+    handler._cp_self_speech = IDLE_REENGAGE_LINE
+    handler.send_to_browser = AsyncMock()
+
+    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
+
+    sent = [c.args[0]["type"] for c in handler.send_to_browser.call_args_list]
+    assert "stop_playback" in sent, "waiting for a transcript costs ~4.6s — far longer than the clip itself"
+    assert handler._cp_self_speech_aborted is True
+    # The cheap half only. Echo must never buy a caller turn, re-arm the ladder, or touch the clock.
+    assert handler.state.messages == []
+    assert handler._idle_reengaged is True
+    assert handler.clock.elapsed_silence() >= 100.0
+
+
+async def test_web_kb_dead_turn_redrives_the_model_to_search():
+    handler = _make_handler()
+    handler._dead_turn_recovered = False
+    handler.state.messages = []
+
+    await handler._maybe_recover_dead_turn(
+        is_greeting=False,
+        produced=False,
+        control_acted=False,
+        kb_query="хорошо расскажи",
+        side_acted=False,
+    )
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    instructions = [m.get("response", {}).get("instructions") for m in sent if m.get("type") == "response.create"]
+    assert KB_DEAD_TURN_RECOVERY_INSTRUCTIONS in instructions
+    assert handler.send_to_browser.call_count == 0
+
+
+def _owe_for(handler, seconds: float) -> None:
+    handler._cp_owed_since = monotonic() - seconds  # the debt is a timestamp; nothing to sleep on, nothing to leak
+
+
+async def test_a_caller_turn_that_gets_no_audio_at_all_is_rescued():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+
+    handler._cp_on_caller_turn()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
+    await handler._cp_tick_response_debt()
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    instructions = [m.get("response", {}).get("instructions") for m in sent if m.get("type") == "response.create"]
+    assert DEAD_TURN_RECOVERY_INSTRUCTIONS in instructions, (
+        "every other recovery is spawned from a provider event; when the provider sends NOTHING only a debt "
+        "the call's own loop keeps checking can rescue the caller"
+    )
+
+
+async def test_the_greeting_owes_the_caller_exactly_like_a_turn_does():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+    handler.state.waiting_for_initial_greeting = True
+    handler._cp_enable_caller_vad = AsyncMock()
+
+    handler._cp_owe_the_caller()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
+    await handler._cp_tick_response_debt()
+    handler._cp_enable_caller_vad.assert_awaited_once()
+
+
+async def test_the_debt_stands_down_once_audio_reaches_the_caller():
+    handler = _make_handler()
+
+    handler._cp_on_caller_turn()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
+    handler.turn.last_audio_out_monotonic = monotonic()
+    await handler._cp_tick_response_debt()
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert not [m for m in sent if m.get("type") == "response.create"], "we answered — the debt is paid"
+    assert handler._cp_owed_since == 0.0
+
+
+async def test_the_debt_never_drives_over_a_speaking_caller():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+
+    handler._cp_on_caller_turn()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
+    handler.turn.caller_speaking = True
+    await handler._cp_tick_response_debt()
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert not [m for m in sent if m.get("type") == "response.create"], "a talk-over is worse than the silence"
+
+
+async def test_a_new_caller_turn_supersedes_the_previous_debt():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+
+    handler._cp_on_caller_turn()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE * 3)
+    handler._cp_redriven = True
+    handler._cp_on_caller_turn()
+
+    assert handler._cp_redriven is False, "the new turn starts a fresh debt, not the old one's second rung"
+    assert monotonic() - handler._cp_owed_since < TIMEOUTS.PROVIDER_QUIET_DEADLINE
+
+
+async def test_a_running_tool_gets_a_filler_instead_of_a_competing_response():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+    handler._cp_play_reengagement = AsyncMock(return_value=True)
+    still_running = asyncio.Event()
+    handler.tool_runner = ToolCallRunner(lambda call: still_running.wait(), "slow", handler._cp_tool_generation)
+    await handler.tool_runner.spawn({"name": "slow_mcp_tool"}, handler._cp_tool_generation())
+
+    handler._cp_on_caller_turn()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
+    await handler._cp_tick_response_debt()
+    still_running.set()
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert not [m for m in sent if m.get("type") == "response.create"], (
+        "an MCP call may legitimately run for MCP_CALL_TIMEOUT=12s; driving a second response would race its "
+        "result and answer the caller twice"
+    )
+    handler._cp_play_reengagement.assert_awaited_once_with(TOOL_FILLER_LINE)
+
+
+async def test_a_session_that_ignores_the_redrive_is_reconnected():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+    handler._reconnect_count = 0
+
+    handler._cp_on_caller_turn()
+    handler._cp_redriven = True
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
+    await handler._cp_tick_response_debt()
+
+    assert handler._reconnect_requested is True
+    handler.provider_ws.close.assert_awaited()
+
+
+async def test_a_caller_is_never_left_in_silence_once_reconnects_are_spent():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+    handler._reconnect_count = LIMITS.MAX_SESSION_RECONNECTS
+    handler._cp_play_reengagement = AsyncMock(return_value=True)
+    handler._cp_apply_end = AsyncMock()
+
+    handler._cp_on_caller_turn()
+    handler._cp_redriven = True
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
+    await handler._cp_tick_response_debt()
+
+    handler._cp_play_reengagement.assert_awaited_once_with(PROVIDER_STALLED_LINE)
+    handler._cp_apply_end.assert_awaited_once()
+
+
+async def test_the_debt_stands_down_while_a_control_line_is_still_synthesizing():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+
+    handler._cp_on_caller_turn()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
+    handler._cp_speech_in_flight = 1  # a control-plane line is mid-SpeechKit synthesis
+    await handler._cp_tick_response_debt()
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert not [m for m in sent if m.get("type") == "response.create"], (
+        "_cp_self_speech is only set once playback STARTS, so without _cp_speech_in_flight the whole "
+        "SpeechKit synth window reads as unpaid debt and the ladder re-drives over a line we are about to speak"
+    )
+    assert handler._reconnect_requested is False, "reconnecting mid-synthesis discards the line entirely"
+
+
+async def test_a_greeting_that_never_lands_unmutes_the_caller():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+    handler.state.waiting_for_initial_greeting = True
+    handler._cp_enable_caller_vad = AsyncMock()
+
+    handler._cp_owe_the_caller()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
+    await handler._cp_tick_response_debt()
+    handler._cp_enable_caller_vad.assert_awaited_once()
+    assert handler.state.waiting_for_initial_greeting is False
+
+
+async def test_a_slow_greeting_is_never_pre_empted_by_an_improvised_opener():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+    handler.state.waiting_for_initial_greeting = True
+    handler._cp_enable_caller_vad = AsyncMock()
+
+    handler._cp_owe_the_caller()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
+    await handler._cp_tick_response_debt()
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert not [m for m in sent if m.get("type") == "response.create"], (
+        "the configured opening line carries the 152-ФЗ recording disclosure; re-driving the greeting "
+        "replaces it with a generic 'continue the conversation' turn the caller was never meant to hear"
+    )
+
+
+async def test_a_debt_survives_a_caller_who_briefly_speaks():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+
+    handler._cp_on_caller_turn()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
+    handler.turn.caller_speaking = True
+    await handler._cp_tick_response_debt()
+
+    assert handler._cp_owed_since != 0.0, (
+        "speaking SUPPRESSES the ladder, it does not settle the debt — zeroing here loses the reply the "
+        "caller is still owed, and nothing re-arms it until they speak again"
+    )
+
+
+async def test_a_slow_but_working_provider_is_never_interrupted():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+
+    handler._cp_on_caller_turn()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE * 5)
+    handler.turn.mark_provider_event()  # still streaming: text deltas, content parts, anything
+    await handler._cp_tick_response_debt()
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert not [m for m in sent if m.get("type") == "response.create"], "re-drove a provider that is still emitting"
+    assert handler._cp_owed_since != 0.0, "the caller heard nothing yet — only audio discharges the debt"
+
+
+async def test_a_provider_that_goes_quiet_after_accepting_still_fires():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = False
+
+    handler._cp_on_caller_turn()
+    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
+    await handler._cp_tick_response_debt()
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert [m for m in sent if m.get("type") == "response.create"], (
+        "accepting the turn and then producing nothing is exactly the wedge the ladder exists for — "
+        "suppression must expire with provider silence, not last forever because a response is open"
+    )

@@ -21,7 +21,6 @@ MODEL_FACING_MODULE_GLOBS = (
     "handlers/web_call.py",
     "handlers/call_helpers/control_plane.py",
     "handlers/call_helpers/dtmf.py",
-    "handlers/call_helpers/knowledge_retrieval.py",
     "handlers/call_helpers/readback.py",
     "handlers/call_helpers/session.py",
     "handlers/call_helpers/test_mode.py",

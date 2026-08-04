@@ -1,15 +1,17 @@
 import argparse
+import asyncio
 import math
 import os
 import statistics
 import sys
 import time
+from functools import cache
 from pathlib import Path
 
 import httpx2
 
-from src.config import CONFIG
 from src.services.exolve_pricing import exolve_call_cost_rub
+from src.services.fx import get_usd_to_rub
 
 from ._helper import (
     DEFAULT_DB_URL,
@@ -33,9 +35,13 @@ TELEPHONY_RECORDING_PER_MIN_USD = 0.0
 # DID monthly rental — verify against Exolve (АО «МТТ») pricing (the codebase only carries OUTBOUND dial rates).
 TELEPHONY_DID_MONTHLY_USD = 1.15  # placeholder
 
-# USD/RUB exchange rate (matches CONFIG.USD_TO_RUB default; override as needed). Customer revenue is NOT a flat
-# rate — it's each call's actual billed_cost from calculate_call_billing (plan bundle + per-minute overage, in RUB).
-USD_RUB_RATE = float(CONFIG.USD_TO_RUB)
+
+# The SAME live rate production bills COGS at, not a static constant — a profile run against a stale rate
+# reports a margin the business never had. Customer revenue is each call's real billed_cost, in RUB.
+@cache
+def usd_rub_rate() -> float:
+    return asyncio.run(get_usd_to_rub())
+
 
 # Default monthly call volume for amortizing fixed costs
 DEFAULT_MONTHLY_CALLS = 300
@@ -164,7 +170,7 @@ def compute_cost_breakdown(
         exolve_source = f"cost event — {telephony_voice_source} (reconciled)"
     else:
         called_number = (call_detail or {}).get("called_number") or ""
-        exolve_call_usd = exolve_call_cost_rub(called_number, duration) / USD_RUB_RATE
+        exolve_call_usd = exolve_call_cost_rub(called_number, duration) / usd_rub_rate()
         exolve_source = "estimate — exolve_call_cost_rub (not yet reconciled)"
 
     # Recording is all-in on the Exolve (АО «МТТ») carrier price (= 0).
@@ -205,7 +211,7 @@ def compute_cost_breakdown(
     # --- Revenue: the call's ACTUAL customer charge (calculate_call_billing → call.billed_cost), kopecks → RUB.
     # 0 for an in-bundle call (minutes were prepaid) — that's the true marginal revenue for this call. ---
     revenue_rub = ((call_detail or {}).get("billed_cost") or 0) / 100.0
-    revenue_usd = revenue_rub / USD_RUB_RATE
+    revenue_usd = revenue_rub / usd_rub_rate()
     effective_rate_rub_per_min = revenue_rub / duration_min if duration_min > 0 else 0
 
     # --- Margin ---
@@ -213,7 +219,7 @@ def compute_cost_breakdown(
     margin_pct = (margin_usd / revenue_usd * 100) if revenue_usd > 0 else 0
 
     # --- Break-even rate: RUB/min this call must charge to cover its COGS ---
-    breakeven_rub_per_min = (total_cogs_usd * USD_RUB_RATE) / duration_min if duration_min > 0 else 0
+    breakeven_rub_per_min = (total_cogs_usd * usd_rub_rate()) / duration_min if duration_min > 0 else 0
 
     return {
         "call_id": call_data.get("call_id") or (call_detail or {}).get("id", "unknown"),
@@ -297,7 +303,7 @@ def print_cost_report(b: dict) -> None:
     print(line(f"Customer billing    {dur_str} (actual billed_cost)      = RUB {b['revenue_rub']:.2f}"))
     print(
         line(
-            f"                    (approx ${b['revenue_usd']:.4f} @ {USD_RUB_RATE} RUB/USD; "
+            f"                    (approx ${b['revenue_usd']:.4f} @ {usd_rub_rate()} RUB/USD; "
             f"effective RUB {b['effective_rate_rub_per_min']:.2f}/min)"
         )
     )

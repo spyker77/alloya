@@ -1,14 +1,20 @@
 import asyncio
 import logging
+from contextlib import asynccontextmanager
+from datetime import datetime
 
+import httpx2
 import pytest
+import websockets
 from livekit import api
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests.e2e.seed import (
+    WEB_CALLER_PASSWORD,
     seed_inbound_assistant,
     seed_inbound_team,
     seed_recording_assistant,
+    seed_web_caller,
     seed_writing_assistant,
 )
 
@@ -25,6 +31,9 @@ CALLED = "+70000000001"
 CALLER = "+70000000002"
 SIP_ADDRESS = "livekit-sip:5060"  # loopback trunk aims back at our own SIP edge → INVITE re-enters as inbound
 CALLER_ROOM_PREFIX = f"call_{CALLER}_"
+APP_BASE_URL = "http://app:8000"
+TOKEN_SUBPROTOCOL_PREFIX = "access_token."  # mirrors src/security/auth.py
+APP_SUBPROTOCOL = "alloya.v1"
 
 
 @pytest.fixture
@@ -92,6 +101,21 @@ def workspace_messages():
                 select(Message.content).join(Call, Message.call_id == Call.id).where(Call.workspace_id == workspace_id)
             )
             return [c for (c,) in rows.all()]
+
+    return _fetch
+
+
+@pytest.fixture
+def assistant_timeline():
+    async def _fetch(workspace_id) -> list[tuple[str, datetime]]:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            rows = await db.execute(
+                select(Message.content, Message.created_at)
+                .join(Call, Message.call_id == Call.id)
+                .where(Call.workspace_id == workspace_id, Message.speaker == SpeakerEnum.ASSISTANT)
+                .order_by(Message.created_at)
+            )
+            return list(rows.all())
 
     return _fetch
 
@@ -196,3 +220,20 @@ async def await_participant(room: str, identity: str, timeout: float = 25.0) -> 
             return True
         await asyncio.sleep(0.5)
     return False
+
+
+@pytest.fixture
+def web_call():
+    @asynccontextmanager
+    async def _open():
+        workspace_id, assistant_id, email = await seed_web_caller()
+        async with httpx2.AsyncClient(base_url=APP_BASE_URL, timeout=30) as client:
+            resp = await client.post("/api/auth/login", json={"email": email, "password": WEB_CALLER_PASSWORD})
+            resp.raise_for_status()
+            token = resp.json()["access_token"]
+        url = f"{APP_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
+        subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
+        async with websockets.connect(url, subprotocols=subprotocols, max_size=None) as ws:
+            yield workspace_id, ws
+
+    return _open

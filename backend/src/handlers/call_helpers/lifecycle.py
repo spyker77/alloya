@@ -31,7 +31,7 @@ class CallLifecycleManager:
 
     async def drain_playback(self) -> None:
         try:
-            deadline = time.monotonic() + TIMEOUTS.HANGUP_GRACE_PERIOD
+            deadline = time.monotonic() + TIMEOUTS.TELEPHONY_HANGUP_GRACE
 
             # Polling marks_pending (mutated by external websocket handler) against a deadline —
             # asyncio.Event would need refactor of the producer; polling is the right shape here.

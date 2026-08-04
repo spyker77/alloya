@@ -1,5 +1,6 @@
 import base64
 
+from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.turn_engine import ForwardAudio, TruncateResponse, TurnEngine
 
 _TOOLS = frozenset({"end_call", "transfer_to_assistant"})
@@ -83,13 +84,13 @@ def test_remaining_playback_ms_for_drain():
     two_seconds = base64.b64encode(b"\x00\x01" * 24000 * 2).decode()
     eng.on_audio_delta("A", two_seconds)
     _advance(eng, 0.5)  # 0.5s already played → ~1.5s still queued
-    assert eng.remaining_playback_ms() == 1500
+    assert eng.remaining_playback_ms(BROWSER_BYTES_PER_MS) == 1500
 
 
 def test_clocks_return_zero_with_no_active_response():
     eng = _engine()
     assert eng.played_ms() == 0  # no response anchored yet
-    assert eng.remaining_playback_ms() == 0  # nothing queued → nothing to drain
+    assert eng.remaining_playback_ms(BROWSER_BYTES_PER_MS) == 0  # nothing queued → nothing to drain
 
 
 def test_response_done_resets_leak_guard():

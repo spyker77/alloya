@@ -6,7 +6,7 @@ from tests.e2e.fake_vendor import VENDOR_HOST
 
 from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
 from src.enums.billing import BillingIntervalEnum, SubscriptionStatusEnum
-from src.enums.common import CountryCodeEnum, CurrencyEnum
+from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum, IntegrationStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, TelephonyProviderEnum
 from src.infrastructure.db import engine  # the REAL engine — bypasses the suite's rolled-back _override_db session
@@ -16,12 +16,16 @@ from src.models.billing import BillingPlan, Subscription
 from src.models.integration import IntegrationConnection
 from src.models.phone_number import PhoneNumber
 from src.models.team import Team
+from src.models.user import User
 from src.models.workspace import Workspace
+from src.models.workspace_membership import WorkspaceMembership
+from src.security.password import get_password_hash
 from src.utils.time_utils import utcnow
 
 COORDINATOR_NAME = "Координатор"
 SPECIALIST_NAME = "Техподдержка"
 SPECIALIST_DESCRIPTION = "технические проблемы, ошибки, вход в приложение"
+WEB_CALLER_PASSWORD = "E2eWebCall0+"
 
 
 async def _seed_workspace_with_billing(db: AsyncSession) -> Workspace:
@@ -181,3 +185,24 @@ async def seed_inbound_team(number: str) -> SeededTeam:
         db.add(_active_phone(workspace.id, coordinator.id, number))
         await db.commit()
         return SeededTeam(workspace.id, coordinator.id, specialist.id)
+
+
+async def seed_web_caller() -> tuple[UUID, UUID, str]:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        workspace = await _seed_workspace_with_billing(db)
+        assistant = _assistant(workspace.id, "e2e web assistant")
+        db.add(assistant)
+        email = f"e2e-web-{uuid4().hex[:8]}@alloya.ru"
+        user = User(email=email, password_hash=get_password_hash(WEB_CALLER_PASSWORD), is_active=True)
+        db.add(user)
+        await db.flush()
+        db.add(
+            WorkspaceMembership(
+                user_id=user.id,
+                workspace_id=workspace.id,
+                role=WorkspaceRoleEnum.OWNER,
+                joined_at=utcnow(),
+            )
+        )
+        await db.commit()
+        return workspace.id, assistant.id, email

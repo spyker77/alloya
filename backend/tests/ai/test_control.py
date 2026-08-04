@@ -6,7 +6,7 @@ import pytest
 
 from src.ai import control
 from src.ai.agents.control_agent import ControlAction, ControlDecision, SideActionEnum
-from src.ai.control import ControlOutcome, decide_action
+from src.ai.control import ControlOutcome, _roster_line, decide_action
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
@@ -254,3 +254,17 @@ async def test_choosing_zero_is_a_stay_not_a_swap(monkeypatch):
 
     assert out.action == ControlAction.STAY
     assert out.target is None
+
+
+def test_roster_line_ignores_the_display_description():
+    line = _roster_line(1, "Мария", "запись на приём")
+    assert "запись на приём" in line
+    assert _roster_line.__code__.co_argcount == 3, (
+        "description is a human-facing label an operator may leave stale; routing must read system_prompt "
+        "only — a stale label misrouted a booking request to the complaints specialist (9/12 vs 12/12)"
+    )
+
+
+def test_roster_line_reads_the_stored_specialty():
+    assert "запись на приём" in _roster_line(1, "Мария", "запись на приём и перенос визитов")
+    assert _roster_line(2, "Пётр", None).endswith("—"), "no specialty yet renders as an explicit blank, not a crash"

@@ -11,7 +11,6 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.ai.control import summarize_specialty
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.common import CurrencyEnum
@@ -616,7 +615,7 @@ class CallService:
         if my_team_id is None:
             return []
         result = await self.db.execute(
-            select(Assistant.id, Assistant.name, Assistant.description, Assistant.system_prompt)
+            select(Assistant.id, Assistant.name, Assistant.description, Assistant.specialty)
             .where(
                 Assistant.team_id == my_team_id,
                 Assistant.id != assistant_id,
@@ -629,7 +628,7 @@ class CallService:
                 assistant_id=row.id,
                 name=row.name,
                 description=row.description,
-                specialty=summarize_specialty(row.system_prompt),
+                specialty=row.specialty,
             )
             for row in result.all()
         ]

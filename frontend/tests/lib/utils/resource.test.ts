@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createResource } from '$lib/utils/resource.svelte';
+import { createResource, RESOURCE_PENDING_MS } from '$lib/utils/resource.svelte';
 import * as m from '$lib/i18n/messages-shared';
 
 describe('createResource', () => {
@@ -93,6 +93,78 @@ describe('createResource', () => {
 
 		expect(r.error).toBe(''); // never set, since silent
 		expect(r.isLoading).toBe(false);
+	});
+
+	describe('isPending', () => {
+		it('stays false for a fetch that beats the delay, so a fast switch never dims the content', async () => {
+			vi.useFakeTimers();
+			try {
+				let resolve!: (v: string) => void;
+				const r = createResource(() => new Promise<string>((res) => (resolve = res)));
+
+				const p = r.run();
+				expect(r.isLoading).toBe(true);
+
+				await vi.advanceTimersByTimeAsync(RESOURCE_PENDING_MS - 100);
+				resolve('fresh');
+				await p;
+
+				expect(r.isPending).toBe(false);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it('turns true once the fetch outlasts the delay, so a slow one still reports itself', async () => {
+			vi.useFakeTimers();
+			try {
+				const r = createResource(() => new Promise<string>(() => {}), { timeoutMs: null });
+				void r.run();
+
+				await vi.advanceTimersByTimeAsync(RESOURCE_PENDING_MS);
+
+				expect(r.isPending).toBe(true);
+				expect(r.isLoading).toBe(true);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it('clears on settle and on reset, so a dim can never outlive its own fetch', async () => {
+			vi.useFakeTimers();
+			try {
+				let resolve!: (v: string) => void;
+				const r = createResource(() => new Promise<string>((res) => (resolve = res)));
+				const p = r.run();
+				await vi.advanceTimersByTimeAsync(RESOURCE_PENDING_MS);
+				expect(r.isPending).toBe(true);
+
+				resolve('done');
+				await p;
+				expect(r.isPending).toBe(false);
+
+				void r.run();
+				await vi.advanceTimersByTimeAsync(RESOURCE_PENDING_MS);
+				r.reset();
+				expect(r.isPending).toBe(false);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it('never arms on a silent poll — nobody asked, so nothing may dim', async () => {
+			vi.useFakeTimers();
+			try {
+				const r = createResource(() => new Promise<string>(() => {}), { timeoutMs: null });
+				void r.run({ silent: true });
+
+				await vi.advanceTimersByTimeAsync(RESOURCE_PENDING_MS * 2);
+
+				expect(r.isPending).toBe(false);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
 	});
 
 	it('immediate option fires fetcher at construction time', async () => {

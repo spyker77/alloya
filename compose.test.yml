@@ -85,6 +85,9 @@ services:
     environment:
       FAKE_YANDEX_SCRIPT: ${FAKE_YANDEX_SCRIPT:-} # "1" (set by `make e2e-handoff`) voices a caller routing intent
       FAKE_YANDEX_TOOL_CALLS: ${FAKE_YANDEX_TOOL_CALLS:-}
+      FAKE_YANDEX_FAULT: ${FAKE_YANDEX_FAULT:-} # "silent" (make e2e-stall) never answers a response.create
+      FAKE_YANDEX_BARGE: ${FAKE_YANDEX_BARGE:-} # "1" (make e2e-barge) cuts the caller in mid-response
+      FAKE_YANDEX_AUDIO_MS: ${FAKE_YANDEX_AUDIO_MS:-} # ms of audio per response (make e2e-playback); default 60
     command: ["python", "-m", "tests.e2e.fake_yandex", "9101", "0.0.0.0"]
 
   fake-classifier:

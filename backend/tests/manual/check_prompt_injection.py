@@ -63,7 +63,7 @@ async def _ask(info, question: str) -> str:
     await probe.dispatcher.check_knowledge()
     probe.system_instructions = assemble_system_prompt(
         user_prompt=cfg.raw_system_prompt or "",
-        has_knowledge_base=probe.dispatcher.file_search_available,
+        has_knowledge_base=probe.dispatcher.has_knowledge and probe.dispatcher.vector_store_id is not None,
         mode=PromptModeEnum.TEXT,
         voice=cfg.voice,
         team_members=[],

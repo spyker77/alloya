@@ -7,8 +7,10 @@ import orjson
 import websockets
 
 GREETING_CHUNKS = ("Здравствуйте! ", "Чем могу ", "помочь?")
-GREETING = "".join(GREETING_CHUNKS)  # what the assistant says first; the transcript the e2e asserts on
-VALID_FAULTS = frozenset({"empty_text", "ws_drop", "silent"})
+GREETING = "".join(GREETING_CHUNKS)
+VALID_FAULTS = frozenset({"empty_text", "ws_drop", "silent", "ack_then_silent"})
+CALLER_MUTING_FAULTS = frozenset({"empty_text", "ws_drop"})
+BARGE_UTTERANCE = "подождите, я вас перебью"
 DEFAULT_CALLER_SCRIPT = "переведите меня на техподдержку, приложение выдаёт ошибку при входе"
 WAITING_FOLLOWUP = "спасибо, я на линии, жду специалиста"
 ORDER_TURNS = [
@@ -75,6 +77,9 @@ class FakeYandexRealtime:
         self.host = host
         self.port = port
         self.fault = fault or os.environ.get("FAKE_YANDEX_FAULT", "")
+        self.barge = os.environ.get("FAKE_YANDEX_BARGE", "") == "1"
+        self.audio_ms = int(os.environ.get("FAKE_YANDEX_AUDIO_MS", "") or 60)
+        self._barged = False
         if self.fault and self.fault not in VALID_FAULTS:
             raise ValueError(f"unknown FAKE_YANDEX_FAULT {self.fault!r}; valid: {sorted(VALID_FAULTS)}")
         raw_script = script or os.environ.get("FAKE_YANDEX_SCRIPT", "")
@@ -119,8 +124,7 @@ class FakeYandexRealtime:
                     case "conversation.item.create":
                         await self._accept_conversation_item(ws, msg.get("item") or {})
                     case "response.create":
-                        if self.fault != "silent":  # "silent" = the provider never answers a response.create
-                            await self._respond(ws, False)
+                        await self._respond(ws, False)
                         await self._maybe_voice_caller(ws)
         except websockets.ConnectionClosed:
             pass
@@ -134,7 +138,7 @@ class FakeYandexRealtime:
         await _send(ws, {"type": "conversation.item.created", "item": item})
 
     async def _maybe_voice_caller(self, ws) -> None:
-        if self._awaiting_tool_result or self._script_idx >= len(self.scripts) or self.fault:
+        if self._awaiting_tool_result or self._script_idx >= len(self.scripts) or self.fault in CALLER_MUTING_FAULTS:
             return
         utterance = self.scripts[self._script_idx]
         self._script_idx += 1
@@ -161,6 +165,12 @@ class FakeYandexRealtime:
         return scripted
 
     async def _respond(self, ws, answering_caller: bool) -> None:
+        if self.fault == "silent":
+            return  # accepted the response.create and produced nothing — the caller hears dead air
+        if self.fault == "ack_then_silent":
+            self._resp_seq += 1
+            await _send(ws, {"type": "response.created", "response": {"id": f"resp_{self._resp_seq}"}})
+            return
         self._resp_seq += 1
         rid, item = f"resp_{self._resp_seq}", f"item_{self._resp_seq}"
         if self.fault == "empty_text":
@@ -180,7 +190,7 @@ class FakeYandexRealtime:
             return
         for chunk in GREETING_CHUNKS:
             await _send(ws, {"type": "response.output_text.delta", "delta": chunk, "item_id": item, "response_id": rid})
-        for _ in range(3):
+        for i in range(max(1, self.audio_ms // 20)):  # 960 B of PCM16 @ 24 kHz == 20 ms
             await _send(
                 ws,
                 {
@@ -190,7 +200,20 @@ class FakeYandexRealtime:
                     "response_id": rid,
                 },
             )
-            await asyncio.sleep(0.02)
+            if i < 3:
+                await asyncio.sleep(0.02)  # keep the default 60 ms timeline byte-identical
+            if self.barge and answering_caller and i == 0 and not self._barged:
+                self._barged = True
+                await _send(ws, {"type": "input_audio_buffer.speech_started", "audio_start_ms": 0})
+                await asyncio.sleep(0.05)
+                await _send(ws, {"type": "input_audio_buffer.speech_stopped", "audio_end_ms": 0})
+                await _send(
+                    ws,
+                    {
+                        "type": "conversation.item.input_audio_transcription.completed",
+                        "transcript": BARGE_UTTERANCE,
+                    },
+                )
         await _send(ws, {"type": "response.output_audio.done", "item_id": item, "response_id": rid})
         await _send(
             ws,

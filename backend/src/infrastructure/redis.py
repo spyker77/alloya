@@ -5,6 +5,8 @@ from redis.asyncio import ConnectionPool, Redis
 
 from src.config import CONFIG
 
+REDIS_POOL_MAX_CONNECTIONS = 50
+
 _redis_pool: ConnectionPool | None = None
 
 
@@ -14,7 +16,7 @@ def _get_pool() -> ConnectionPool:
         _redis_pool = ConnectionPool.from_url(
             CONFIG.REDIS_URL,
             decode_responses=True,
-            max_connections=50,
+            max_connections=REDIS_POOL_MAX_CONNECTIONS,
             retry_on_timeout=True,
             socket_connect_timeout=5,
             socket_timeout=5,

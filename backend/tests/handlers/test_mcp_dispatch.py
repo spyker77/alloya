@@ -54,7 +54,7 @@ async def test_build_tools_live_fetches_and_prefixes(assistant_config_factory):
     d._load_mcp_connections = AsyncMock(return_value=[conn])
 
     with _patched_client(discover=AsyncMock(return_value=_tools("echo", "lookup"))):
-        tools = await d.build_tools("realtime")
+        tools = await d.build_tools()
 
     names = [t.get("name") for t in tools]
     prefix = _mcp_prefix(conn.id)
@@ -69,7 +69,7 @@ async def test_build_tools_skips_unreachable_server(assistant_config_factory):
 
     # A dead/slow server must not block setup — its tools are simply absent.
     with _patched_client(discover=AsyncMock(side_effect=McpClientError("down"))):
-        tools = await d.build_tools("realtime")
+        tools = await d.build_tools()
 
     assert not any((t.get("name") or "").startswith(_mcp_prefix(conn.id)) for t in tools)
 
@@ -229,7 +229,7 @@ async def test_build_tools_never_downgrades_a_previous_write_classification(assi
     d._load_mcp_connections = AsyncMock(return_value=[])
 
     with _patched_client():
-        await d.build_tools("realtime")
+        await d.build_tools()
 
     assert "yclients_book_appointment" in d.write_tools
 

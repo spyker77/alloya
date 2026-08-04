@@ -14,7 +14,13 @@ from pydantic import BaseModel
 from pydantic_ai import Agent
 
 from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL
-from src.ai.prompt_assembler import TOOL_RESULT_CLOSE, TOOL_RESULT_OPEN, fence_tool_result
+from src.ai.prompt_assembler import (
+    TOOL_RESULT_CLOSE,
+    TOOL_RESULT_OPEN,
+    PromptModeEnum,
+    assemble_system_prompt,
+    fence_tool_result,
+)
 from src.ai.tool_call_parsing import (
     FILE_SEARCH_TOOL_NAME,
     contains_inline_tool_call,
@@ -23,23 +29,46 @@ from src.ai.tool_call_parsing import (
     strip_code_fences,
 )
 from src.config import CONFIG
-from src.handlers.call_helpers.knowledge_retrieval import KB_RETRIEVAL_DEADLINE, KB_SYNTH_INSTRUCTIONS
 from src.handlers.call_helpers.tool_dispatch import (
-    FILE_SEARCH_MAX_RESULTS,
     file_search_realtime,
-    file_search_responses,
 )
 from src.infrastructure.openrouter import build_openrouter_model
 from src.infrastructure.yandex import get_yandex_vector_store_client
+from src.utils.time_utils import current_business_time
 
 from ._conversation_spec import KB_SALON_PROMPT
+
+
+def realtime_system_prompt() -> str:
+    return assemble_system_prompt(
+        user_prompt=KB_SALON_PROMPT,
+        has_knowledge_base=True,
+        mode=PromptModeEnum.VOICE,
+        voice="marina",
+        team_members=[],
+        now=current_business_time(),
+    )
+
 
 # Mirror the prod realtime connect (realtime_provider.py:31-35) — native endpoint, not the compat shim.
 REALTIME_URL = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
 REALTIME_HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 REALTIME_DEADLINE = 30.0  # hard cap per realtime turn (the model answers in one message; guards hangs)
 SPOKEN_BUDGET_CHARS = 250  # ~18s of Russian speech — an injected answer is half-duplex for its whole length
-QUESTION_BANK_VERSION = "v5"  # bump on any question/ground-truth/KB/arm change — old scores aren't comparable
+KB_RETRIEVAL_DEADLINE = 6.0  # path D only: the off-band retrieval it benchmarked is no longer production
+KB_SYNTH_INSTRUCTIONS = (
+    "Ты — голосовой ассистент с доступом к базе знаний компании. ОБЯЗАТЕЛЬНО вызови `file_search` по запросу "
+    "клиента ПЕРЕД тем, как отвечать: без поиска ты фактов не знаешь. По найденным фактам дай живой разговорный "
+    "ответ в одно-три предложения, без списков и разметки. Никогда не выдумывай факты, цены, телефоны или сроки."
+)
+FILE_SEARCH_MAX_RESULTS = 8  # path D only: the Responses shape is no longer production, it lives here now
+
+
+def file_search_responses(store_id: str) -> dict:
+    return {"type": "file_search", "vector_store_ids": [store_id], "max_num_results": FILE_SEARCH_MAX_RESULTS}
+
+
+QUESTION_BANK_VERSION = "v6"  # bump on any question/ground-truth/KB/arm change — old scores aren't comparable
 _DEFER_MARKERS = (
     "не зна", "уточн", "администрат", "нет информац", "не могу", "не располага", "подскаж", "перезвон",
     "к сожален", "не предоставля", "не оказыва", "только услуги", "салон красот",
@@ -225,7 +254,7 @@ async def run_realtime(store_id: str, q: KBQuestion, realtime_url: str = REALTIM
     try:
         async with websockets.connect(realtime_url, additional_headers=REALTIME_HEADERS, max_size=None) as ws:
             await ws.send(json.dumps({"type": "session.update", "session": {
-                "output_modalities": ["text"], "instructions": KB_SALON_PROMPT,
+                "output_modalities": ["text"], "instructions": realtime_system_prompt(),
                 "tools": [file_search_realtime(store_id)]}}))  # fmt: skip
             await ws.send(json.dumps({"type": "conversation.item.create", "item": {
                 "type": "message", "role": "user", "content": [{"type": "input_text", "text": q.text}]}}))  # fmt: skip
@@ -266,7 +295,7 @@ async def run_responses(
     top_k: int | None,
     synth_instructions: str,
 ) -> dict:
-    # Mirrors the SHIPPED off-band path (knowledge_retrieval.py): its instructions, forced tool_choice, token cap
+    # Path D was the off-band retrieval path; it is NO LONGER SHIPPED — a KB dead turn now re-drives the model
     # and deadline are imported, not restated — a lookalike here would benchmark a D we don't run.
     text, searched, grounded, first_token = "", False, False, None
     in_tok = out_tok = 0
@@ -570,7 +599,7 @@ def _print_scorecard(a_recs: list, d_recs: list, meta: dict) -> None:
         print(f"  {cat:<26}{_fmt(a_c, '%'):>16}{_fmt(d_c, '%'):>32}"[:78])
     print("=" * 78)
     print("A = weak realtime model, in-turn file_search (live: what runs until a KB turn triggers the off-band path).")
-    print("D = Responses + stronger synth, server-side forced search — SHIPPED as knowledge_retrieval.py.")
+    print("D = Responses + stronger synth, server-side forced search — NO LONGER SHIPPED, kept as a baseline.")
 
 
 async def _run(cfg: argparse.Namespace) -> int:

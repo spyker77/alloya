@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -289,7 +290,6 @@ async def test_web_fatal_error_finalizes():
 async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
     h = _telephony_handler()
     h._cp_play_reengagement = AsyncMock()  # bridge audio covered by dedicated tests; focus is the outer-while resume
-    h.session_manager = SimpleNamespace(send_reconnect_config=AsyncMock())
     h.assistant_config = SimpleNamespace(
         teammates=[],
         name="Replay",
@@ -300,6 +300,7 @@ async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
     h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе")]
 
     fresh = _Tape([_audio("B", _PCM24)])  # the reconnected session streams a real answer
+    h._cp_push_session_update = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=fresh))
     h.provider_ws = _Tape([_ERR_EMPTY_TEXT, _ERR_EMPTY_TEXT])  # streak reaches 2 → reconnect requested
 
@@ -314,7 +315,7 @@ async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
 async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
     h = _web_handler(OpenAIRealtimeProvider())
     h._cp_play_reengagement = AsyncMock()
-    h._build_session_update = AsyncMock(return_value={"type": "session.update", "session": {}})
+    h._cp_push_session_update = AsyncMock()
     h.assistant_config = SimpleNamespace(
         teammates=[],
         workspace_id=None,
@@ -326,6 +327,7 @@ async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
     h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе")]
 
     fresh = _Tape([_audio("B", _WEB_CHUNK)])
+    h._cp_push_session_update = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=fresh))
     h.provider_ws = _Tape([_ERR_EMPTY_TEXT, _ERR_EMPTY_TEXT])
 
@@ -391,3 +393,38 @@ async def test_the_pump_keeps_reading_while_the_control_tail_runs():
 
     delay = processed["speech_started"] - offered["speech_started"]
     assert delay < 0.1, f"pump blocked {delay:.3f}s on the control tail — caller cannot barge in"
+
+
+async def test_every_turn_in_a_real_healthy_session_is_acked_so_the_ladder_stays_quiet():
+    capture = json.loads((Path(__file__).parent / "fixtures" / "yandex_capture_bargein.json").read_text())
+    events = capture if isinstance(capture, list) else capture.get("events", capture.get("frames", []))
+    inbound = [
+        e
+        for e in events
+        if isinstance(e, dict)
+        and (e.get("type") or "").startswith(("response.", "input_audio_buffer.", "conversation."))
+    ]
+    turns = sum(1 for e in inbound if e.get("type") == "input_audio_buffer.speech_stopped")
+    acks = sum(1 for e in inbound if e.get("type") == "response.created")
+    assert turns and acks, "the capture must contain both caller turns and acks, else this proves nothing"
+    assert acks >= turns, (
+        f"a healthy session acked {acks} of {turns} caller turns. The ladder treats an UNACKED turn as a "
+        f"wedge, so any real turn that goes unacked would be false-positive recovery — re-driving and "
+        f"reconnecting over a working call"
+    )
+
+    handler = _web_handler(OpenAIRealtimeProvider())
+    handler._cp_play_reengagement = AsyncMock(return_value=True)
+    handler._cp_enable_caller_vad = AsyncMock()
+    tape = _Tape(inbound)
+    handler.provider_ws = tape
+
+    async for raw in tape:
+        await handler._cp_dispatch_provider_event(raw)
+        await handler._cp_tick_response_debt()
+
+    assert not [m for m in tape.sent if m.get("type") == "response.create"], (
+        f"the ladder re-drove a healthy session — false-positive recovery. sent: {tape.sent}"
+    )
+    assert handler._reconnect_requested is False
+    handler._cp_play_reengagement.assert_not_awaited()

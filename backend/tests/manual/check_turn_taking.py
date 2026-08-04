@@ -67,6 +67,22 @@ class Tape:
 
 TAPES: list[Tape] = [
     Tape(
+        "latency_series",
+        "response_latency_series",
+        [
+            Say("Здравствуйте, я хочу записаться на женскую стрижку на завтра"),
+            Say("А сколько стоит окрашивание в один тон?"),
+            Say("Понятно, спасибо"),
+            Say("А маникюр с покрытием гель-лаком у вас делают, и сколько это займёт по времени?"),
+            Say("Давайте тогда на утро"),
+            Say("Скажите, а есть ли скидка, если делать стрижку и маникюр вместе в один визит?"),
+            Say("Хорошо, записывайте"),
+            Say("Спасибо, до свидания"),
+        ],
+        "the DISTRIBUTION of caller-perceived reply latency over a full conversation — short turns, KB turns "
+        "and closers — because one reading from one turn cannot bound a deadline",
+    ),
+    Tape(
         "response_latency",
         "response_latency_ms",
         [Say("Здравствуйте, я хочу записаться на женскую стрижку на завтра")],
@@ -133,15 +149,45 @@ def score_response_latency(rec: list[tuple[float, str]], speech_end: float) -> i
     return None if first is None else round((first - speech_end) * 1000)
 
 
+def latency_series(rec: list[tuple[float, str]], marks: dict) -> list[int]:
+    ends = sorted((v, k) for k, v in marks.items() if k.endswith(".speech_end"))
+    injected_at = {t for t, k in rec if k == "^injected"}
+    model_audio = sorted(t for t, k in rec if k == "audio" and t not in injected_at)
+    out = []
+    for i, (speech_end, _) in enumerate(ends):
+        ceiling = ends[i + 1][0] if i + 1 < len(ends) else float("inf")
+        first = next((t for t in model_audio if speech_end <= t < ceiling), None)
+        if first is not None:
+            out.append(round((first - speech_end) * 1000))
+    return out
+
+
+def rescued_turns(rec: list[tuple[float, str]], marks: dict) -> int:
+    ends = sorted((v, k) for k, v in marks.items() if k.endswith(".speech_end"))
+    injected_at = {t for t, k in rec if k == "^injected"}
+    n = 0
+    for i, (speech_end, _) in enumerate(ends):
+        ceiling = ends[i + 1][0] if i + 1 < len(ends) else float("inf")
+        window = [(t, t in injected_at) for t, k in rec if k == "audio" and speech_end <= t < ceiling]
+        if window and all(inj for _, inj in window):
+            n += 1
+    return n
+
+
 def score_early_response(rec: list[tuple[float, str]], speech_start: float, speech_end: float) -> int | None:
     xs = [t for t, k in rec if k == "audio" and speech_start <= t < speech_end]
     return None if not xs else round((speech_end - min(xs)) * 1000)  # ms the assistant spoke BEFORE the caller finished
 
 
+def _first_drop(rec: list[tuple[float, str]], since: float) -> float | None:
+    drops = [t for t in (_first(rec, "user_on", since), _first(rec, "queue_drop", since)) if t is not None]
+    return min(drops) if drops else None
+
+
 def score_barge_overlap(rec: list[tuple[float, str]], barge_start: float, audible_until: float) -> int | None:
     if audible_until <= barge_start:
         return None  # already quiet at the cut-in — nothing was interrupted
-    stopped = _first(rec, "user_on", barge_start)  # the browser drops its queued audio on this broadcast
+    stopped = _first_drop(rec, barge_start)  # the browser drops its queued audio on this broadcast
     end = audible_until if stopped is None else min(stopped, audible_until)
     return round(max(0.0, end - barge_start) * 1000)
 
@@ -155,7 +201,7 @@ def score_injected_barge(rec: list[tuple[float, str]], barge_start: float) -> in
         if t - clip_end > 1.0:
             break
         clip_end = t
-    stopped = _first(rec, "user_on", barge_start)  # the browser drops the queue here, whichever comes first
+    stopped = _first_drop(rec, barge_start)  # the browser drops the queue here, whichever comes first
     end = clip_end if stopped is None else min(stopped, clip_end)
     return round(max(0.0, end - barge_start) * 1000), ("audio-stop" if end == clip_end else "guard-drop")
 
@@ -198,6 +244,10 @@ VERDICT_SEVERITY = {"PASS": 0, "n/a": 0, "EARLY": 1, "NO-OVERLAP": 1, "WARN": 1,
 def _verdict(metric: str, value) -> str:
     if value is None:
         return "n/a"
+    if metric == "response_latency_series":
+        # Grade the WORST turn in the run: a distribution whose tail fails is a failing conversation,
+        # and a mean would let one dead turn hide behind seven fast ones.
+        return "n/a" if not value else _verdict("response_latency_ms", max(value))
     if metric == "think_pause_ended_turn":
         return "FAIL" if value else "PASS"
     if metric == "response_latency_ms" and value < 0:
@@ -393,13 +443,16 @@ async def _drive(token: str, assistant_id: str, tape: Tape, echo_gain: float) ->
                             echo = asyncio.create_task(_send_audio(ws, back))
                             echo_tasks.add(echo)
                             echo.add_done_callback(echo_tasks.discard)
-                        rec.append((time.monotonic(), "audio"))
+                        frame_at = time.monotonic()  # ONE stamp: the injected marker must be joinable to its frame
+                        rec.append((frame_at, "audio"))
                         if injected:
-                            rec.append((time.monotonic(), "^injected"))  # control-plane clip, not model audio
+                            rec.append((frame_at, "^injected"))  # control-plane clip, not model audio
                         play.add(len(base64.b64decode(m.get("audio", ""))), injected)
                         speaking.set()
                     case "user_speaking":
                         rec.append((time.monotonic(), "user_on" if m.get("speaking") else "user_off"))
+                    case "stop_playback":
+                        rec.append((time.monotonic(), "queue_drop"))
                     case "transcript":
                         rec.append((time.monotonic(), "transcript"))
                     case "tool_call":
@@ -441,6 +494,8 @@ def _score(tape: Tape, rec: list, marks: dict) -> tuple[str, object]:
     metric = tape.stresses
     if metric == "response_latency_ms":
         return metric, score_response_latency(rec, marks.get("a0.speech_end", 0.0))
+    if metric == "response_latency_series":
+        return metric, latency_series(rec, marks)
     if metric == "think_pause_ended_turn":
         gs, ge = marks.get("a0.gap_start"), marks.get("a0.gap_end")
         return metric, None if gs is None else score_pause_ended_turn(rec, gs, ge)
@@ -461,7 +516,7 @@ def _score(tape: Tape, rec: list, marks: dict) -> tuple[str, object]:
     return metric, None
 
 
-async def _run(only: list[str], assistant_id: str | None, dump: bool, echo_gain: float) -> int:
+async def _run(only: list[str], assistant_id: str | None, dump: bool, echo_gain: float, repeat: int) -> int:
     check_server(API_BASE_URL)
     auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
     token = auth["Authorization"].split(" ", 1)[1]
@@ -474,7 +529,10 @@ async def _run(only: list[str], assistant_id: str | None, dump: bool, echo_gain:
 
     tapes = [t for t in TAPES if not only or t.label in only]
     rows, worst = [], 0
-    for tape in tapes:
+    series: list[int] = []
+    rescued = 0
+    turns_seen = 0
+    for tape in [t for _ in range(repeat) for t in tapes]:
         print(f"\n▶ {tape.label}  ({tape.stresses})", file=sys.stderr)
         try:
             rec, marks, st = await _drive(token, assistant_id, tape, echo_gain)
@@ -491,6 +549,13 @@ async def _run(only: list[str], assistant_id: str | None, dump: bool, echo_gain:
         if dump or verdict in {"NO-REPLY", "FAIL", "ERROR"}:
             print(timeline(rec, marks), file=sys.stderr)
         worst = max(worst, VERDICT_SEVERITY[verdict])
+        if metric == "response_latency_series":
+            n_rescued = rescued_turns(rec, marks)
+            rescued += n_rescued
+            turns_seen += len(tape.acts)
+            series.extend(value or [])
+            flag = f"  [{n_rescued} rescued by the control plane]" if n_rescued else ""
+            print(f"  · {len(value or [])} model replies: {value}{flag}  (running n={len(series)})", file=sys.stderr)
         detail = st["error"] or (value if value is not None else "—")
         rows.append((tape.label, metric, verdict, detail))
 
@@ -500,6 +565,20 @@ async def _run(only: list[str], assistant_id: str | None, dump: bool, echo_gain:
     for label, metric, verdict, value in rows:
         print(f"{label:<18}{metric:<28}{verdict:<8}{value}")
     print("=" * 78)
+    if series:
+        series.sort()
+        q = lambda pct: series[min(len(series) - 1, int(len(series) * pct))]
+        print(
+            f"caller-perceived reply latency  n={len(series)}  "
+            f"p50={q(0.50)}ms  p90={q(0.90)}ms  p95={q(0.95)}ms  p99={q(0.99)}ms  max={series[-1]}ms"
+        )
+        silent = turns_seen - len(series) - rescued
+        print(
+            f"MODEL REPLIES ONLY — excluded {rescued} turn(s) the control plane rescued and "
+            f"{silent} that produced nothing, out of {turns_seen}. A rescue counted as a reply is a "
+            f"compensation laundering itself into the number that justifies it."
+        )
+        print("=" * 78)
     print("Thresholds are DIRECTIONAL calibration anchors, not a gate — read the raw numbers.")
     return 0 if worst == 0 else worst
 
@@ -511,6 +590,8 @@ def _selftest() -> int:
     assert score_injected_barge([(t / 10, "^injected") for t in range(0, 26)], 0.4)[0] == 2100
     assert score_injected_barge([(0.5, "^injected"), (2.5, "^injected"), (1.2, "user_on")], 0.4)[0] == 100
     assert score_injected_barge([(0.1, "^injected")], 0.4) is None  # nothing playing → unmeasurable, not a pass
+    assert score_injected_barge([(0.5, "^injected"), (2.5, "^injected"), (1.2, "queue_drop")], 0.4)[0] == 100
+    assert score_barge_overlap([(1.9, "queue_drop")], 0.4, 5.0) == 1500
     quiet_then_loud = bytes(FRAME_BYTES * 3) + (b"\x00\x40" * (FRAME_BYTES // 2))
     assert abs(leading_silence_seconds(quiet_then_loud) - 3 * FRAME_MS / 1000) < 1e-9
     assert leading_silence_seconds(bytes(FRAME_BYTES * 4)) == 0.0  # all silence → no onset to find
@@ -518,6 +599,15 @@ def _selftest() -> int:
     assert abs(trailing_silence_seconds(loud_then_quiet) - 2 * FRAME_MS / 1000) < 1e-9
     assert trailing_silence_seconds(bytes(FRAME_BYTES * 4)) == 0.0
     assert score_response_latency([(3.0, "audio")], 2.0) == 1000  # 1s felt delay
+    two_turns = {"a0.speech_end": 0.5, "a1.speech_end": 5.0}
+    assert latency_series([(1.0, "audio"), (5.5, "audio")], two_turns) == [500, 500]
+    assert latency_series([(5.5, "audio")], two_turns) == [500]  # a DEAD turn must not bank the next turn's audio
+    assert latency_series([(6.0, "audio"), (1.2, "audio")], {"a0.speech_end": 1.0}) == [200]  # rec order-independent
+    assert latency_series([], two_turns) == []
+    inj = [(1.0, "audio"), (1.0, "^injected"), (5.5, "audio")]
+    assert latency_series(inj, two_turns) == [500]  # the rescue clip is NOT an answer
+    assert rescued_turns(inj, two_turns) == 1
+    assert rescued_turns([(1.0, "audio"), (5.5, "audio")], two_turns) == 0
     assert score_response_latency([], 2.0) is None
     assert score_pause_ended_turn([(1.5, "user_off")], 1.0, 2.0) is True  # VAD closed the turn mid-sentence
     assert score_pause_ended_turn([(2.5, "user_off")], 1.0, 2.0) is False  # turn survived the pause
@@ -557,8 +647,13 @@ def main() -> None:
         default=0.0,
         help="mirror the assistant's own audio back at this gain — what a leg with no echo cancellation does",
     )
+    parser.add_argument("--repeat", type=int, default=1, help="run the selected tapes N times and pool the readings")
     args = parser.parse_args()
-    sys.exit(_selftest() if args.selftest else asyncio.run(_run(args.tape, args.assistant_id, args.dump, args.echo)))
+    sys.exit(
+        _selftest()
+        if args.selftest
+        else asyncio.run(_run(args.tape, args.assistant_id, args.dump, args.echo, args.repeat))
+    )
 
 
 if __name__ == "__main__":

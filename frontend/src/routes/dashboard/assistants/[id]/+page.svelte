@@ -90,21 +90,17 @@
 	let analyticsCallsData: AnalyticsCallsResponse | null = $state(null);
 	let assistantCalls: Call[] = $state([]);
 	let assistantCallsTotal = $state(0);
-	let isLoadingAnalytics = $state(false);
 	let chartPeriod: DashboardPeriod = $state('week');
 	let chartGranularity = $derived(PERIOD_GRANULARITY[chartPeriod]);
 	const assistantCallsPageSize = 10;
 
-	async function loadAnalytics(showLoading = true) {
-		const id = page.params.id;
-		if (!id) return;
-
-		if (showLoading) {
-			isLoadingAnalytics = true;
-		}
-		try {
+	const analyticsFetch = createResource(
+		async () => {
+			const id = page.params.id;
+			if (!id) return;
+			const requested = chartPeriod;
 			const endDate = todayLocalISO();
-			const startDate = todayLocalISO(PERIOD_DAYS[chartPeriod]);
+			const startDate = todayLocalISO(PERIOD_DAYS[requested]);
 
 			const [summaryRes, callsRes, assistantCallsRes] = await Promise.all([
 				getAnalyticsSummary({
@@ -122,24 +118,23 @@
 				})
 			]);
 
+			if (requested !== chartPeriod) return;
 			analyticsSummary = summaryRes;
 			analyticsCallsData = callsRes;
 			assistantCalls = assistantCallsRes.items;
 			assistantCallsTotal = assistantCallsRes.total;
-		} catch (err) {
-			console.error('Failed to load analytics:', err);
-			toast.error(m.errors_loadingdata());
-		} finally {
-			if (showLoading) {
-				isLoadingAnalytics = false;
-			}
-		}
-	}
+		},
+		{ onError: () => m.errors_loadingdata() }
+	);
+
+	$effect(() => {
+		if (analyticsFetch.error) toast.error(analyticsFetch.error);
+	});
 
 	async function updateChartPeriod(period: DashboardPeriod) {
 		if (period === chartPeriod) return;
 		chartPeriod = period;
-		await loadAnalytics(false);
+		await analyticsFetch.run();
 	}
 
 	function getSentimentLabel(sentiment: {
@@ -411,7 +406,7 @@
 	function switchTab(tab: Tab) {
 		activeTab = tab;
 		if (tab === 'analytics' && !analyticsSummary) {
-			loadAnalytics();
+			void analyticsFetch.run();
 		}
 	}
 
@@ -582,7 +577,7 @@
 
 	<!-- Analytics Tab -->
 	{#if activeTab === 'analytics'}
-		{#if isLoadingAnalytics && !analyticsSummary}
+		{#if analyticsFetch.isLoading && !analyticsSummary}
 			<!-- Analytics Skeleton (only on initial load) -->
 			<div class="space-y-6">
 				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
@@ -618,6 +613,7 @@
 						]}
 						value={chartPeriod}
 						onchange={(id) => updateChartPeriod(id as DashboardPeriod)}
+						disabled={analyticsFetch.isPending}
 					/>
 				</div>
 

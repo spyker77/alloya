@@ -146,7 +146,7 @@ async def test_the_playground_never_offers_a_tool_it_will_always_refuse(assistan
     with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
         mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
-        offered = {tool.get("name") for tool in await dispatcher.build_tools("realtime")}
+        offered = {tool.get("name") for tool in await dispatcher.build_tools()}
 
     spec = integration_registry.get(IntegrationProviderEnum.YCLIENTS)
     destructive = {tool.name for tool in spec.tools if tool.destructive}

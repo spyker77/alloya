@@ -11,26 +11,23 @@ import orjson
 from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback, callback_extract_agent
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.control import ControlOutcome, decide_action
-from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL, get_chat_model
+from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL
+from src.ai.prompt_assembler import build_opening_directive
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.constants import (
-    EMPTY_TEXT_RECONNECT_THRESHOLD,
-    MAX_SESSION_RECONNECTS,
-    MAX_TRANSFERS_PER_CALL,
-    RECONNECT_SUMMARY_TURNS,
-    TIMEOUTS,
-)
-from src.handlers.call_helpers.knowledge_retrieval import retrieve_kb_answer
+from src.handlers.call_helpers.compensation import CompensationEnum, record_compensation
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.messages import MessageInput, is_self_echo
 from src.handlers.call_helpers.provider import (
     connect_realtime_ws,
     is_recoverable_provider_error,
     recoverable_error_should_reprompt,
+    trigger_response,
 )
-from src.handlers.call_helpers.response_output import dead_turn_recovery_command
+from src.handlers.call_helpers.response_output import dead_turn_recovery_command, kb_dead_turn_recovery_command
+from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.turn_engine import PCM16_BYTES_PER_SAMPLE, TurnEngine
 from src.infrastructure.db import db_context
 from src.infrastructure.speechkit import synthesize_speech
@@ -48,9 +45,9 @@ ROUTE_UNAVAILABLE_LINE = "Подключить специалиста не по�
 TRANSFER_NO_ANSWER_LINE = "Сотрудник сейчас не отвечает. Давайте продолжим, я постараюсь помочь."
 IDLE_REENGAGE_LINE = "Вы всё ещё на связи? Могу ли чем-то помочь?"  # single check-in a LEAD before the hangup
 IDLE_FAREWELL_LINE = "Не слышу вас — если что, перезвоните. Всего доброго!"  # spoken before the silence hangup; neutral on WHY it's quiet
-KB_FILLER_LINE = "Секунду, посмотрю."  # spoken WHILE off-band KB retrieval runs, so a KB turn isn't dead air
-KB_UNAVAILABLE_LINE = "Уточню это и вернусь к вам."  # spoken if off-band KB retrieval fails, so the turn isn't dead
 CALLBACK_FILLER_LINE = "Секунду, оформлю обратный звонок."  # spoken WHILE the datetime is extracted off-band
+TOOL_FILLER_LINE = "Секунду, уточняю."  # the caller waits on a tool that is still running; never promises a result
+PROVIDER_STALLED_LINE = "Извините, у меня технические неполадки. Пожалуйста, перезвоните чуть позже."
 CALLBACK_SCHEDULED_LINE = "Готово, перезвоним вам в назначенное время."  # spoken only after the callback is created
 CALLBACK_UNAVAILABLE_LINE = "Не получилось записать звонок, уточните, пожалуйста, дату и время."  # no valid time
 CALLBACK_EXTRACT_DEADLINE = 6.0  # hard cap on the off-band datetime extraction (matches the KB budget)
@@ -88,10 +85,12 @@ class ControlPlaneMixin(ABC):
     system_message: str
     turn: TurnEngine
     clock: ConversationClock
+    tool_runner: ToolCallRunner
     transfer_count: int = 0
     _cp_label: str
     _cp_cost_call_id: Any
     _cp_audio_rate: int
+    _cp_bytes_per_ms: float
     _cp_chunk_seconds: float
     _cp_playback_lead_seconds: float
     _dead_turn_recovered: bool = False
@@ -102,6 +101,7 @@ class ControlPlaneMixin(ABC):
     _routed_this_utterance: bool = False
     _idle_reengaged: bool = False
     _cp_self_speech: str | None = None
+    _cp_speech_in_flight: int = 0
     _cp_self_speech_aborted: bool = False
     _cp_caller_turns: int = 0
     _cp_playback_lock: asyncio.Lock | None = None
@@ -113,10 +113,13 @@ class ControlPlaneMixin(ABC):
     _empty_text_streak: int = 0
     _reconnect_count: int = 0
     _reconnect_requested: bool = False
+    _cp_owed_since: float = 0.0
+    _cp_session_acked: asyncio.Event | None = None
+    _cp_redriven: bool = False
 
     @property
-    @abstractmethod
-    def _cp_caller_speaking(self) -> bool: ...
+    def _cp_caller_speaking(self) -> bool:
+        return self.turn.caller_speaking
 
     @abstractmethod
     def _cp_tool_generation(self) -> int: ...
@@ -128,11 +131,29 @@ class ControlPlaneMixin(ABC):
     def _cp_swap_settling(self) -> bool:
         return self._cp_tool_generation() != self._cp_settled_tool_generation
 
+    def _cp_session_ack_gate(self) -> asyncio.Event:
+        if self._cp_session_acked is None:
+            self._cp_session_acked = asyncio.Event()
+        return self._cp_session_acked
+
+    async def _cp_on_session_updated(self) -> None:
+        self._cp_session_ack_gate().set()
+        await self._cp_fire_pending_post_swap_reply()
+
+    async def _cp_await_session_ack(self) -> None:
+        try:
+            await asyncio.wait_for(self._cp_session_ack_gate().wait(), TIMEOUTS.SESSION_UPDATED_ACK)
+        except TimeoutError:
+            record_compensation(self._cp_label, CompensationEnum.SESSION_ACK_FALLBACK)
+
     def _cp_mark_activity(self) -> None:
         self.clock.mark_activity()
 
     def _cp_elapsed_silence(self) -> float:
         return self.clock.elapsed_silence()
+
+    def _cp_hold_through_playback(self) -> None:
+        self.clock.hold_audible_until(self.turn.playback_end_monotonic(self._cp_bytes_per_ms))
 
     @abstractmethod
     async def _cp_swap(
@@ -143,10 +164,44 @@ class ControlPlaneMixin(ABC):
     ) -> None: ...
 
     @abstractmethod
-    async def _cp_drain_playback(self) -> None: ...
+    async def _cp_supersede_playback(self) -> None: ...
 
     @abstractmethod
     async def _cp_apply_end(self) -> None: ...
+
+    @property
+    @abstractmethod
+    def _cp_call_over(self) -> bool: ...
+
+    @abstractmethod
+    async def _cp_end_for_silence(self, silence_timeout: int) -> None: ...
+
+    @abstractmethod
+    async def _cp_push_session_update(self, ws: Any, turn_detection: dict | None, system_message: str) -> None: ...
+
+    @abstractmethod
+    def _cp_opening_line(self) -> str | None: ...
+
+    async def _cp_open_session(self, ws: Any) -> None:
+        opening_line = self._cp_opening_line()
+        prompt = self.system_message
+        if opening_line:
+            prompt = f"{prompt}\n\n{build_opening_directive(opening_line)}"
+        await self._cp_push_session_update(ws, None if opening_line else build_vad_config(), prompt)
+        await self._cp_inject_call_facts(ws)
+        if opening_line:
+            await self._cp_trigger_opening_line(ws, opening_line)
+
+    async def _cp_trigger_opening_line(self, ws: Any, message: str) -> None:
+        logger.info(f"{self._cp_label} - triggering opening line: {message[:100]}")
+        await self._cp_await_session_ack()
+        self.state.waiting_for_initial_greeting = True
+        self._cp_owe_the_caller()
+        await ws.send(orjson.dumps(trigger_response()).decode())
+
+    async def _cp_enable_caller_vad(self) -> None:
+        if self.provider_ws is not None:
+            await self._cp_push_session_update(self.provider_ws, build_vad_config(), self.system_message)
 
     @abstractmethod
     async def _cp_apply_escalate(self) -> None: ...
@@ -174,10 +229,6 @@ class ControlPlaneMixin(ABC):
     @property
     def _cp_ending(self) -> bool:
         return False  # telephony overrides with hangup_state.requested; the playground has no separate hangup phase
-
-    @property
-    def _cp_can_reconnect(self) -> bool:
-        return False  # web + telephony override True; a leg that can't reconnect ends after the empty-text cap
 
     @property
     def _cp_can_escalate(self) -> bool:
@@ -217,7 +268,7 @@ class ControlPlaneMixin(ABC):
         self._reconnect_count += 1
         self._empty_text_streak = 0
         logger.warning(
-            f"{self._cp_label} - reconnecting realtime session ({self._reconnect_count}/{MAX_SESSION_RECONNECTS})"
+            f"{self._cp_label} - reconnecting realtime session ({self._reconnect_count}/{LIMITS.MAX_SESSION_RECONNECTS})"
         )
 
         pending = self._cp_pending_caller_text()
@@ -236,6 +287,7 @@ class ControlPlaneMixin(ABC):
         self.state.waiting_for_initial_greeting = False
         self._dead_turn_recovered = False
         self._idle_reengaged = False
+        self._cp_owe_the_caller()
 
         try:
             ws_url, ws_headers = self.realtime.connection_params(DEFAULT_REALTIME_MODEL)
@@ -243,34 +295,32 @@ class ControlPlaneMixin(ABC):
             await self._cp_send_reconnect_config(ws, augmented)  # VAD on; NO greeting; summary folded in
             await self._cp_inject_call_facts(ws)  # provider_ws is still None here — inject into the fresh socket
             if pending:
-                await self._drive_caller_turn(ws, pending)  # re-drive the unanswered caller turn so the model resumes
+                await self._cp_redrive_answer(ws, {"type": "response.create"}, pending)
             self.provider_ws = ws  # publish LAST — audio only reaches a fully-configured, re-driven session
         except Exception:
             logger.exception(f"{self._cp_label} - reconnect could not resume a fresh session → ending")
             await self._cp_on_reopen_failure()
 
-    async def _drive_caller_turn(self, ws: Any, text: str) -> None:
-        item = {
-            "type": "conversation.item.create",
-            "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
-        }
-        await ws.send(orjson.dumps(item).decode())
-        await ws.send(orjson.dumps({"type": "response.create"}).decode())
-
     async def _cp_send_reconnect_config(self, ws: Any, system_message: str) -> None:
-        raise NotImplementedError  # reconnecting legs override; only reached when _cp_can_reconnect is True
+        await self._cp_push_session_update(ws, build_vad_config(), system_message)
 
     async def _cp_on_reopen_failure(self) -> None:
         self.state.finalized = True  # safe default end; telephony overrides to finalize_call_once()
 
+    def _cp_stop_self_speech(self) -> bool:
+        if self._cp_self_speech is None:
+            return False
+        self._cp_self_speech_aborted = True
+        return True
+
     def _cp_on_caller_turn(self) -> None:
         self._cp_caller_turns += 1
-        if self._cp_self_speech is not None:
-            self._cp_self_speech_aborted = True
+        if self._cp_stop_self_speech():
             self.clock.release_audible()
         self._cp_mark_activity()
         self._dead_turn_recovered = False
         self._idle_reengaged = False
+        self._cp_owe_the_caller()
 
     def _cp_on_caller_speech(self) -> None:
         self._cp_caller_turns += 1
@@ -298,13 +348,13 @@ class ControlPlaneMixin(ABC):
             return
         self._dead_turn_recovered = True
         if kb_query is not None:
-            logger.warning(f"{self._cp_label} - KB turn unanswered by the model → off-band retrieval for {kb_query!r}")
-            if await self._cp_retrieve_and_speak_kb(kb_query):
-                return
-        elif side_acted:
+            record_compensation(self._cp_label, CompensationEnum.KB_DEAD_TURN, f"query={kb_query!r}")
+            await self._cp_redrive_answer(self.provider_ws, kb_dead_turn_recovery_command(), kb_query)
+            return
+        if side_acted:
             return  # a side-action already spoke this turn → not a dead turn, no re-prompt
-        logger.warning(f"{self._cp_label} - dead turn (no spoken answer), re-prompting for a direct reply")
-        await self.provider_ws.send(orjson.dumps(dead_turn_recovery_command()).decode())
+        record_compensation(self._cp_label, CompensationEnum.DEAD_TURN_REPROMPT)
+        await self._cp_redrive_answer(self.provider_ws, dead_turn_recovery_command(), self._cp_pending_caller_text())
 
     async def _maybe_idle_reengage(self, elapsed_silence: float, silence_timeout: float) -> None:
         if self._idle_reengaged or not self._reflex_session_live or self._cp_caller_speaking:
@@ -313,8 +363,31 @@ class ControlPlaneMixin(ABC):
         if nudge_at < TIMEOUTS.IDLE_REENGAGE_MIN_SILENCE or elapsed_silence < nudge_at:
             return  # too short a timeout to leave room for a check-in, or not idle long enough yet
         self._idle_reengaged = True
+        record_compensation(self._cp_label, CompensationEnum.IDLE_REENGAGE)
         logger.info(f"{self._cp_label} - caller idle {elapsed_silence:.0f}s → re-engagement check-in")
         await self._cp_play_reengagement(IDLE_REENGAGE_LINE)
+
+    async def _cp_silence_monitor_loop(self) -> None:
+        silence_timeout = LIMITS.SILENCE_TIMEOUT
+        self._cp_mark_activity()
+        try:
+            while not self._cp_call_over:
+                await asyncio.sleep(TIMEOUTS.SILENCE_CHECK_INTERVAL)
+                if self._cp_call_over:
+                    break
+                if self._cp_caller_speaking:
+                    continue  # never cut a caller mid-speech; the duration cap backstops a stale flag
+                elapsed_silence = self._cp_elapsed_silence()
+                if elapsed_silence >= silence_timeout:
+                    await self._cp_speak_farewell()
+                    await self._cp_end_for_silence(silence_timeout)
+                    break
+                await self._cp_tick_response_debt()
+                await self._maybe_idle_reengage(elapsed_silence, silence_timeout)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.exception(f"{self._cp_label} - silence monitor failed")
 
     async def _cp_speak_farewell(self) -> None:
         if not self._reflex_session_live:
@@ -339,6 +412,7 @@ class ControlPlaneMixin(ABC):
                 return  # an even newer clip claimed the wire while we waited — this one is stale
             self._cp_self_speech = text
             clip_seconds = len(pcm) / (rate * PCM16_BYTES_PER_SAMPLE)
+            logger.info(f"{self._cp_label} - injected clip start: {clip_seconds:.1f}s, {text[:40]!r}")
             self.clock.hold_audible_for(clip_seconds + TIMEOUTS.IDLE_ECHO_TAIL)
             self._cp_self_speech_aborted = False
             chunk = int(rate * PCM16_BYTES_PER_SAMPLE * self._cp_chunk_seconds)
@@ -374,6 +448,12 @@ class ControlPlaneMixin(ABC):
         with contextlib.suppress(Exception):  # best-effort context, never worth failing a live call over
             await ws.send(orjson.dumps(item).decode())
 
+    async def _cp_redrive_answer(self, ws: Any, command: dict, pending: str | None) -> None:
+        if pending:
+            await self._cp_inject_context(ws, f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{pending}»")
+        with contextlib.suppress(Exception):
+            await ws.send(orjson.dumps(command).decode())
+
     async def _cp_inject_call_facts(self, ws: Any) -> None:
         try:
             number = self._cp_caller_number
@@ -385,57 +465,30 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_play_reengagement(self, text: str) -> bool:
         turns_before = self._cp_caller_turns
+        self._cp_speech_in_flight += 1
         try:
-            pcm = await synthesize_speech(
-                text,
-                self.assistant_config.voice.value,
-                self.assistant_config.amplua.value,
-                sample_rate=self._cp_audio_rate,
-            )
-        except Exception:
-            logger.exception(f"{self._cp_label} - injected-line synth failed")
-            return False  # nothing was spoken → don't leave a phantom transcript line the caller never heard
-        if self._cp_caller_turns != turns_before:
-            return False  # the caller took the turn while we were synthesizing — speaking now talks over them
-        await self._cp_persist_assistant_line(text)
-        await self._cp_play_pcm(pcm, self._cp_audio_rate, text)
-        return True
+            try:
+                pcm = await synthesize_speech(
+                    text,
+                    self.assistant_config.voice.value,
+                    self.assistant_config.amplua.value,
+                    sample_rate=self._cp_audio_rate,
+                )
+            except Exception:
+                logger.exception(f"{self._cp_label} - injected-line synth failed")
+                return False  # nothing was spoken → don't leave a phantom transcript line the caller never heard
+            if self._cp_caller_turns != turns_before:
+                return False  # the caller took the turn while we were synthesizing — speaking now talks over them
+            await self._cp_persist_assistant_line(text)
+            await self._cp_play_pcm(pcm, self._cp_audio_rate, text)
+            return True
+        finally:
+            self._cp_speech_in_flight -= 1
 
     def _cp_kb_recovery_query(self, attempted_file_search: bool) -> str | None:
         if not attempted_file_search or not self._cp_vector_store_id:
             return None
         return self._cp_pending_caller_text()
-
-    async def _cp_retrieve_and_speak_kb(self, query: str) -> bool:
-        vector_store_id = self._cp_vector_store_id
-        retrieval = (
-            asyncio.create_task(
-                retrieve_kb_answer(
-                    query,
-                    vector_store_id,
-                    DEFAULT_REALTIME_MODEL,
-                    self._build_transcript_tail(),
-                )
-            )
-            if vector_store_id
-            else None
-        )
-        await self._cp_play_reengagement(KB_FILLER_LINE)  # spoken while retrieval runs in parallel
-        result = await retrieval if retrieval is not None else None
-        if result is not None and (result.input_tokens or result.output_tokens or result.tool_tokens):
-            with contextlib.suppress(Exception):
-                await CostService.record_chat_completion(
-                    self.assistant_config.workspace_id,
-                    self._cp_cost_call_id,
-                    CostCategoryEnum.KB_RETRIEVAL,
-                    get_chat_model(DEFAULT_REALTIME_MODEL),
-                    result.input_tokens,
-                    result.output_tokens,
-                    tool_tokens=result.tool_tokens,
-                    file_search_requests=result.file_search_calls,
-                )
-        answer = result.answer if result is not None else None
-        return await self._cp_play_reengagement(answer or KB_UNAVAILABLE_LINE)
 
     async def _cp_schedule_callback(self) -> bool:
         transcript = self._build_transcript_tail()
@@ -493,10 +546,12 @@ class ControlPlaneMixin(ABC):
             if kb_query is None:
                 # Not a file_search crash → the sticky-empty-text ladder is intact: re-prompt now, reconnect at the cap.
                 self._empty_text_streak += 1
-                if self._empty_text_streak >= EMPTY_TEXT_RECONNECT_THRESHOLD:
+                if self._empty_text_streak >= LIMITS.EMPTY_TEXT_RECONNECT_THRESHOLD:
                     return await self._escalate_empty_text_loop(error)
-                logger.warning(
-                    f"{self._cp_label} - recoverable empty-text (streak {self._empty_text_streak}), re-prompting"
+                record_compensation(
+                    self._cp_label,
+                    CompensationEnum.EMPTY_TEXT_REPROMPT,
+                    f"streak={self._empty_text_streak}",
                 )
             await self._cp_apply_control_tail(
                 self.state.waiting_for_initial_greeting, produced=False, kb_query=kb_query
@@ -506,9 +561,11 @@ class ControlPlaneMixin(ABC):
         return True
 
     async def _escalate_empty_text_loop(self, error: Any) -> bool:
-        if self._cp_can_reconnect and self._reconnect_count < MAX_SESSION_RECONNECTS:
-            logger.warning(
-                f"{self._cp_label} - empty-text loop (streak {self._empty_text_streak}) → reconnect requested"
+        if self._reconnect_count < LIMITS.MAX_SESSION_RECONNECTS:
+            record_compensation(
+                self._cp_label,
+                CompensationEnum.EMPTY_TEXT_RECONNECT,
+                f"streak={self._empty_text_streak}",
             )
             await self._cp_drain_side_actions()
             self._reconnect_requested = True
@@ -526,10 +583,11 @@ class ControlPlaneMixin(ABC):
                 return None
         return None
 
-    def _build_transcript_tail(self, turns: int = RECONNECT_SUMMARY_TURNS) -> str:
+    def _build_transcript_tail(self) -> str:
         tail = [m for m in self.state.messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
         return "\n".join(
-            f"{'Клиент' if m.speaker == SpeakerEnum.CALLER else 'Ассистент'}: {m.content}" for m in tail[-turns:]
+            f"{'Клиент' if m.speaker == SpeakerEnum.CALLER else 'Ассистент'}: {m.content}"
+            for m in tail[-LIMITS.RECONNECT_SUMMARY_TURNS :]
         )
 
     def _build_reconnect_summary(self) -> str:
@@ -627,6 +685,71 @@ class ControlPlaneMixin(ABC):
             self._cp_tail_task.cancel()
         self._cp_tail_task = None
 
+    def _cp_owe_the_caller(self) -> None:
+        self._cp_owed_since = monotonic()
+        self._cp_redriven = False
+
+    def _cp_response_debt_open(self, armed_at: float) -> bool:
+        if self.turn.last_audio_out_monotonic > armed_at or self._cp_self_speech is not None:
+            return False
+        if self._cp_speech_in_flight:
+            return False
+        return not (self.state.finalized or self._cp_caller_speaking or self._cp_ending or self._cp_swap_settling)
+
+    async def _cp_tick_response_debt(self) -> None:
+        try:
+            await self._cp_settle_response_debt()
+        except Exception:
+            logger.exception(f"{self._cp_label} - response-debt tick failed")
+
+    async def _cp_settle_response_debt(self) -> None:
+        owed_since = self._cp_owed_since
+        if not owed_since:
+            return
+        ws = self.provider_ws
+        if self.turn.last_audio_out_monotonic >= owed_since or self._cp_self_speech is not None:
+            self._cp_owed_since = 0.0  # PAID: the caller heard us
+            return
+        if ws is None or self.state.finalized:
+            self._cp_owed_since = 0.0  # the leg is gone; there is no one left to owe
+            return
+        if self._cp_caller_speaking or self._cp_ending or self._cp_swap_settling or self._cp_speech_in_flight:
+            return  # SUPPRESSED, not paid — dropping the debt here loses the turn the caller is still owed
+        quiet_since = max(owed_since, self.turn.last_provider_event_monotonic)
+        if monotonic() - quiet_since < TIMEOUTS.PROVIDER_QUIET_DEADLINE:
+            return
+        if self.state.waiting_for_initial_greeting:
+            record_compensation(self._cp_label, CompensationEnum.GREETING_VAD_RESCUE)
+            self.state.waiting_for_initial_greeting = False
+            await self._cp_enable_caller_vad()
+            return
+        if self.tool_runner.has_in_flight:
+            record_compensation(self._cp_label, CompensationEnum.RESPONSE_OWED, "tool_in_flight")
+            self._cp_owed_since = 0.0
+            await self._cp_play_reengagement(TOOL_FILLER_LINE)
+            return
+        if not self._cp_redriven:
+            self._cp_redriven = True
+            record_compensation(self._cp_label, CompensationEnum.RESPONSE_OWED)
+            await self._cp_redrive_answer(ws, dead_turn_recovery_command(), self._cp_pending_caller_text())
+            return
+        self._cp_owed_since = 0.0
+        await self._cp_escalate_unresponsive_session()
+
+    async def _cp_escalate_unresponsive_session(self) -> None:
+        if self._reconnect_count < LIMITS.MAX_SESSION_RECONNECTS:
+            record_compensation(self._cp_label, CompensationEnum.RESPONSE_OWED_RECONNECT)
+            self._reconnect_requested = True
+            with contextlib.suppress(Exception):
+                await self.provider_ws.close()
+            return
+        logger.error(
+            f"{self._cp_label} - session owes audio and will not answer "
+            f"(reconnects={self._reconnect_count}) → apologise and end"
+        )
+        await self._cp_play_reengagement(PROVIDER_STALLED_LINE)
+        await self._cp_apply_end()
+
     async def _cp_apply_control_tail(self, is_greeting: bool, produced: bool, kb_query: str | None) -> None:
         if produced:
             self._empty_text_streak = 0  # the session answered → not stuck
@@ -696,8 +819,8 @@ class ControlPlaneMixin(ABC):
         if self._cp_caller_speaking:
             logger.info(f"{self._cp_label} - skipped route to {teammate.name} (caller mid-utterance)")
             return
-        if self.transfer_count >= MAX_TRANSFERS_PER_CALL:
-            logger.warning(f"{self._cp_label} - ROUTE refused: transfer cap ({MAX_TRANSFERS_PER_CALL}) reached")
+        if self.transfer_count >= LIMITS.MAX_TRANSFERS_PER_CALL:
+            logger.warning(f"{self._cp_label} - ROUTE refused: transfer cap ({LIMITS.MAX_TRANSFERS_PER_CALL}) reached")
             await self._cp_play_reengagement(ROUTE_UNAVAILABLE_LINE)
             return
         async with db_context() as db:
@@ -709,7 +832,8 @@ class ControlPlaneMixin(ABC):
             await self._cp_play_reengagement(ROUTE_UNAVAILABLE_LINE)
             return
         self._cp_on_caller_turn()
-        await asyncio.gather(self._cp_drain_playback(), self._cp_prewarm_tools(target_config))
+        await asyncio.gather(self._cp_supersede_playback(), self._cp_prewarm_tools(target_config))
+        self.clock.release_audible()  # the superseded tail was dropped at the carrier: it will never be heard
         await self._cp_swap(target_config, reason, confidence)
         self.transfer_count += 1
         self._routed_this_utterance = True
@@ -724,7 +848,9 @@ class ControlPlaneMixin(ABC):
 
     async def _post_swap_reply_fallback(self) -> None:
         with contextlib.suppress(asyncio.CancelledError):
-            await asyncio.sleep(TIMEOUTS.POST_SWAP_ACK_TIMEOUT)
+            await asyncio.sleep(TIMEOUTS.SESSION_UPDATED_ACK)
+            if self._pending_post_swap_reply:
+                record_compensation(self._cp_label, CompensationEnum.POST_SWAP_REPLY_FALLBACK)
             await self._cp_fire_pending_post_swap_reply()  # no-op if session.updated already drove the reply
 
     async def _cp_fire_pending_post_swap_reply(self) -> None:

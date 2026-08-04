@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import joinedload
 
+import src
 from src.ai.models import Unit, price_usage
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
@@ -593,7 +594,7 @@ async def test_two_calls_finalizing_together_cannot_both_spend_the_same_bundle(c
 
 
 def test_every_period_advance_also_resets_the_bundle_counter():
-    src_root = Path(__file__).resolve().parents[2] / "src"
+    src_root = Path(src.__file__).parent
     offenders = []
     for path in sorted(src_root.rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text())):

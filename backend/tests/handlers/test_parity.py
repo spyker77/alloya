@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -14,23 +15,21 @@ from src.ai.control import ControlOutcome
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, SpeakerEnum
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.constants import MAX_TRANSFERS_PER_CALL, TIMEOUTS
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import (
     CALLBACK_SCHEDULED_LINE,
     CALLBACK_UNAVAILABLE_LINE,
-    EMPTY_TEXT_RECONNECT_THRESHOLD,
     GOODBYE_LINE,
     IDLE_FAREWELL_LINE,
     IDLE_REENGAGE_LINE,
-    KB_FILLER_LINE,
 )
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
-from src.handlers.call_helpers.knowledge_retrieval import KbRetrieval
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
-from src.handlers.call_helpers.session import CallSessionManager
+from src.handlers.call_helpers.response_output import KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.tool_classification import ToolClassification
+from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallState
 from src.models.call import Call
@@ -74,10 +73,7 @@ class ParityLeg:
         return self.h._cp_caller_speaking
 
     def set_caller_speaking(self, v: bool) -> None:
-        if self.name == "telephony":
-            self.h.state.speech.user_speaking = v
-        else:
-            self.h.turn.caller_speaking = v
+        self.h.turn.caller_speaking = v
 
     @property
     def idle_seconds(self) -> float:
@@ -121,7 +117,15 @@ class ParityLeg:
         return self.h.telephony.send_audio.await_count > 0
 
     def recovery_fired(self) -> bool:
-        return self.h.provider_ws.send.await_count > 0  # _maybe_recover_dead_turn re-prompts via provider_ws.send
+        return any(
+            orjson.loads(c.args[0]).get("type") == "response.create" for c in self.h.provider_ws.send.await_args_list
+        )
+
+    def kb_recovery_fired(self) -> bool:
+        return any(
+            orjson.loads(c.args[0]).get("response", {}).get("instructions") == KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
+            for c in self.h.provider_ws.send.await_args_list
+        )
 
     def ended(self) -> bool:  # web hangs up via _end_browser_call (→ finalized); telephony via request_hangup
         return self.h.state.finalized if self.name == "web" else self.h.request_hangup.await_count > 0
@@ -131,6 +135,31 @@ class ParityLeg:
 
     async def farewell(self) -> None:
         await self.h._cp_speak_farewell()
+
+    async def stream_provider_audio(self, seconds: float) -> None:
+        frames = int(seconds / 0.020)
+        if self.name == "web":
+            delta = base64.b64encode(b"\x00" * 960).decode()  # 20 ms of PCM16 @ 24 kHz
+            for _ in range(frames):
+                await self.h._handle_openai_message(
+                    {"type": "response.output_audio.delta", "item_id": "A", "delta": delta}
+                )
+            return
+        delta = base64.b64encode(b"\x00" * 160).decode()  # 20 ms of mulaw @ 8 kHz
+        for _ in range(frames):
+            await self.h._handle_audio_delta_event({"item_id": "A", "delta": delta})
+
+    async def caller_starts_speaking(self) -> None:
+        if self.name == "web":
+            await self.h._handle_openai_message({"type": "input_audio_buffer.speech_started"})
+        else:
+            await self.h._handle_speech_started_event({})
+
+    async def caller_stops_speaking(self) -> None:
+        if self.name == "web":
+            await self.h._handle_openai_message({"type": "input_audio_buffer.speech_stopped"})
+        else:
+            await self.h._handle_speech_stopped_event({})
 
     async def echo_barrage(self, text: str) -> None:
         # The assistant's own injected audio echoing back through the caller leg (mic / carrier).
@@ -153,6 +182,13 @@ class ParityLeg:
             for c in self.h.send_to_browser.call_args_list
             if c.args and isinstance(c.args[0], dict) and c.args[0].get("type") == "user_speaking"
         ]
+
+    def offer_kb_tool(self) -> None:
+        kb = ToolClassification(frozenset({FILE_SEARCH_TOOL_NAME}), frozenset(), frozenset())
+        if self.name == "web":
+            self.h.tools = kb
+        else:
+            self.h.tools_executor.tools = kb
 
     async def response_done(self, output_items: list[dict], *, heard: bool) -> None:
         self.h.turn.audio_forwarded = heard
@@ -186,8 +222,7 @@ def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     if leg.name == "web":
         h.dispatcher = SimpleNamespace(build_tools=AsyncMock(return_value=[]), generation=0)
     else:
-        h.tools_executor = SimpleNamespace(build_tools_list=AsyncMock(return_value=[]), tool_generation=0)
-        h.session_manager = CallSessionManager(h)
+        h.tools_executor = SimpleNamespace(build_tools_list=AsyncMock(return_value=[]), generation=0)
     return leg
 
 
@@ -213,6 +248,7 @@ def _web_leg() -> ParityLeg:
         amplua=YandexAmpluaEnum.NEUTRAL,
     )
     h.provider_ws = AsyncMock()
+    h.provider_ws.state.name = "OPEN"
     h.send_to_browser = AsyncMock()
     h._handle_tool_call = AsyncMock()
     h._force_end = AsyncMock()
@@ -254,19 +290,24 @@ def _telephony_leg() -> ParityLeg:
     h._dead_turn_recovered = False
     h.websocket = AsyncMock()
     h.provider_ws = AsyncMock()
+    h.provider_ws.state.name = "OPEN"
     h.telephony = SimpleNamespace(
         stream_id="MZ_test",
         send_audio=AsyncMock(return_value=True),
         send_clear=AsyncMock(),
         send_mark=AsyncMock(return_value=True),
     )
-    h.update_call_messages = AsyncMock()
+
+    async def _append(msg):  # the real one appends to state.messages; a bare mock hides pending-question loss
+        h.state.messages.append(msg)
+
+    h.update_call_messages = AsyncMock(side_effect=_append)
     h.finalize_call_once = AsyncMock()
     h.request_hangup = AsyncMock()
     h.send_mark = AsyncMock()
     h.tools_executor = SimpleNamespace(
         tools=ToolClassification(frozenset({"end_call"}), frozenset(), frozenset()),
-        tool_generation=0,
+        generation=0,
     )
     h.update_token_usage = AsyncMock()
     h.openai_dispatcher = OpenAIEventDispatcher()
@@ -344,6 +385,59 @@ async def test_parity_unheard_turn_is_not_committed_and_recovers(make_leg):
 
     assert leg.assistant_lines() == []  # never show what wasn't spoken (the "Минутку…" shown-not-spoken bug)
     assert leg.recovery_fired() is True  # falls through to a silent dead-turn re-prompt, not dead air
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_redrive_carries_the_question_the_caller_is_still_owed(make_leg):
+    leg = make_leg()
+    leg.h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="хорошо расскажи"))
+
+    await leg.response_done(_TEXT_TURN, heard=False)
+
+    sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
+    items = [m for m in sent if m.get("type") == "conversation.item.create"]
+    drives = [i for i, m in enumerate(sent) if m.get("type") == "response.create"]
+    carried = [m for m in items if "хорошо расскажи" in str(m)]
+    assert carried, f"{leg.name}: re-drive carried instructions but no question — the model answers nothing useful"
+    assert drives and sent.index(carried[0]) < drives[0], f"{leg.name}: question must precede the response.create"
+
+
+_NARRATED_KB_TURN = [
+    {
+        "content": [
+            {
+                "type": "output_audio",
+                "transcript": 'Минутку, уточню.\n\n<file_search>{"query":"тарифы"}</file_search>',
+            }
+        ]
+    }
+]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_kb_redrive_carries_the_question_even_after_a_spoken_preamble(make_leg, monkeypatch):
+    leg = make_leg()
+    monkeypatch.setattr(type(leg.h), "_cp_vector_store_id", property(lambda _self: "vs-1"))
+    leg.offer_kb_tool()
+    leg.h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="какие у вас тарифы"))
+
+    await leg.response_done(_NARRATED_KB_TURN, heard=True)
+
+    sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
+    carried = [m for m in sent if m.get("type") == "conversation.item.create" and "какие у вас тарифы" in str(m)]
+    assert carried, f"{leg.name}: KB re-drive lost the question once the preamble was committed. sent: {sent}"
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_speaking_latch_clears_when_the_caller_stops(make_leg):
+    leg = make_leg()
+
+    await leg.caller_starts_speaking()
+    assert leg.caller_speaking is True, f"{leg.name}: the leg never told the engine the caller started"
+
+    await leg.caller_stops_speaking()
+
+    assert leg.caller_speaking is False, f"{leg.name}: stuck latch disables every control-plane guard"
 
 
 # 4. a clear goodbye ENDS the call: one clean spoken goodbye, then hangup — identical on both legs
@@ -448,6 +542,7 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
     leg.h.state.waiting_for_initial_greeting = True
     leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе")]
     fresh = AsyncMock()
+    fresh.state.name = "OPEN"
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=fresh))
 
     await leg.h._cp_reconnect_session()
@@ -461,16 +556,9 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
     assert cfg["instructions"].startswith("BASE PROMPT") and "НЕ здоровайся заново" in cfg["instructions"]
     assert cfg["audio"]["input"]["turn_detection"] is not None  # VAD on immediately
     assert "conversation.item.create" in types and "response.create" in types  # pending caller turn re-driven
-    driven = next(m for m in sent if m["type"] == "conversation.item.create")
-    assert driven["item"]["content"][0]["text"] == "расскажи о сервисе"  # the real caller turn, uniform on both legs
+    items = [m["item"]["content"][0]["text"] for m in sent if m["type"] == "conversation.item.create"]
+    assert any("расскажи о сервисе" in t for t in items), f"pending question not re-driven: {items}"
     assert not any("Первая реплика" in orjson.dumps(m).decode() for m in sent)
-
-
-def _stub_kb_retrieval(monkeypatch) -> None:
-    async def _retrieve(query, store_id, model, history):
-        return KbRetrieval(answer=f"grounded:{query}", input_tokens=8, output_tokens=4, tool_tokens=64)
-
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.retrieve_kb_answer", _retrieve)
 
 
 def _attach_kb(leg: ParityLeg) -> ParityLeg:
@@ -483,7 +571,7 @@ def _attach_kb(leg: ParityLeg) -> ParityLeg:
         leg.h.tools_executor = SimpleNamespace(
             tools=ToolClassification(frozenset({"file_search"}), frozenset(), frozenset()),
             dispatcher=store,
-            tool_generation=0,
+            generation=0,
         )
     leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько стоит минута")]
     return leg
@@ -508,21 +596,17 @@ def _committed_actions(leg: ParityLeg) -> set[SideActionEnum]:
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_kb_turn_retrieves_off_band(monkeypatch, make_leg):
-    _stub_kb_retrieval(monkeypatch)
+async def test_parity_kb_turn_redrives_the_model_to_search(monkeypatch, make_leg):
     leg = _attach_kb(make_leg())
 
     await leg.response_done([{"content": [{"type": "output_text", "text": '{"query":"тарифы"}'}]}], heard=False)
 
-    lines = leg.assistant_lines()
-    assert KB_FILLER_LINE in lines  # a filler is spoken while retrieval runs
-    assert any(ln.startswith("grounded:сколько стоит минута") for ln in lines)
-    assert leg.recovery_fired() is False  # the off-band answer REPLACES the dead-turn re-prompt (no provider_ws drive)
+    assert leg.kb_recovery_fired() is True
+    assert leg.assistant_lines() == []  # we never speak for the model: no filler, no injected answer, no double answer
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_control_route_takes_precedence_over_kb(monkeypatch, make_leg):
-    _stub_kb_retrieval(monkeypatch)
     leg = _attach_kb(make_leg())
     leg.h._apply_control_decision = AsyncMock()
 
@@ -542,26 +626,25 @@ async def test_parity_control_route_takes_precedence_over_kb(monkeypatch, make_l
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_empty_text_after_file_search_retrieves(monkeypatch, make_leg):
-    _stub_kb_retrieval(monkeypatch)
     leg = _attach_kb(make_leg())
 
     handled = await leg.recoverable_error(file_search_attempted=True)  # a silent file_search turn crashed
 
     assert handled is True
-    assert any(ln.startswith("grounded:сколько стоит минута") for ln in leg.assistant_lines())  # answered off-band
-    assert leg.recovery_fired() is False  # not a re-prompt
+    assert leg.kb_recovery_fired() is True  # the model is re-driven to search
+    assert leg.assistant_lines() == []  # nothing spoken on our side
     assert leg.h._empty_text_streak == 0  # a file_search crash is not a session wedge → reconnect ladder untouched
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_empty_text_flake_without_file_search_reprompts(monkeypatch, make_leg):
-    _stub_kb_retrieval(monkeypatch)
     leg = _attach_kb(make_leg())
 
     handled = await leg.recoverable_error(file_search_attempted=False)  # a generic Yandex "Empty text" flake
 
     assert handled is True
-    assert leg.assistant_lines() == []  # NO off-band answer on a non-file_search turn
+    assert leg.assistant_lines() == []  # nothing spoken on a non-file_search turn
+    assert leg.kb_recovery_fired() is False  # a generic flake gets the plain re-prompt, not the KB one
     assert leg.recovery_fired() is True  # the legacy dead-turn re-prompt
     assert leg.h._empty_text_streak == 1  # the sticky-loop reconnect ladder stays intact
 
@@ -570,7 +653,7 @@ async def test_parity_empty_text_flake_without_file_search_reprompts(monkeypatch
 async def test_parity_confirmed_callback_survives_the_empty_text_reconnect(monkeypatch, make_leg):
     _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
     leg = _attach_callback(make_leg())
-    leg.h._empty_text_streak = EMPTY_TEXT_RECONNECT_THRESHOLD - 1
+    leg.h._empty_text_streak = LIMITS.EMPTY_TEXT_RECONNECT_THRESHOLD - 1
 
     async def _decision():
         return ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK])
@@ -588,7 +671,7 @@ async def test_parity_confirmed_callback_survives_the_empty_text_reconnect(monke
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_empty_text_reconnect_drops_the_flow_decision(monkeypatch, make_leg):
     leg = _attach_callback(make_leg())
-    leg.h._empty_text_streak = EMPTY_TEXT_RECONNECT_THRESHOLD - 1
+    leg.h._empty_text_streak = LIMITS.EMPTY_TEXT_RECONNECT_THRESHOLD - 1
     leg.h._apply_route = AsyncMock()
 
     async def _decision():
@@ -714,7 +797,6 @@ async def test_parity_schedule_callback_is_baseline_not_a_per_assistant_capabili
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_side_action_does_not_starve_same_turn_kb(monkeypatch, make_leg):
-    _stub_kb_retrieval(monkeypatch)
     _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
     leg = _attach_kb(_attach_callback(make_leg()))
 
@@ -730,7 +812,7 @@ async def test_parity_side_action_does_not_starve_same_turn_kb(monkeypatch, make
     await leg.h._cp_apply_control_tail(is_greeting=False, produced=False, kb_query="тарифы")
 
     leg.h._cp_create_callback.assert_awaited_once()  # the side-action fired
-    assert any(ln.startswith("grounded:тарифы") for ln in leg.assistant_lines())  # ...AND the KB read was answered
+    assert leg.kb_recovery_fired() is True  # ...AND the KB read still got its search re-driven
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -751,7 +833,6 @@ async def test_parity_end_with_pending_action_commits_before_hangup(monkeypatch,
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_kb_action_route_interleaved_in_one_turn(monkeypatch, make_leg):
-    _stub_kb_retrieval(monkeypatch)
     _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
     leg = _attach_kb(_attach_callback(make_leg()))
     leg.h._apply_control_decision = AsyncMock()  # don't drive a real swap; just assert the flow action was reached
@@ -769,7 +850,7 @@ async def test_parity_kb_action_route_interleaved_in_one_turn(monkeypatch, make_
 
     leg.h._cp_create_callback.assert_awaited_once()
     leg.h._apply_control_decision.assert_awaited_once()
-    assert not any(ln.startswith("grounded:") for ln in leg.assistant_lines())
+    assert leg.kb_recovery_fired() is False  # a flow action outranks the KB read
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -791,12 +872,12 @@ async def test_parity_confirmed_action_fires_even_if_caller_barges_in(monkeypatc
 async def test_parity_routing_is_capped_no_runaway_handoffs(make_leg):
     leg = make_leg()
     leg.h._cp_swap = AsyncMock()
-    leg.h.transfer_count = MAX_TRANSFERS_PER_CALL  # already at the ceiling
+    leg.h.transfer_count = LIMITS.MAX_TRANSFERS_PER_CALL  # already at the ceiling
 
     await leg.h._apply_route(TeammateRef(assistant_id=uuid4(), name="Sales", description="d"))
 
     leg.h._cp_swap.assert_not_awaited()  # the cap blocks the next hop before any swap/DB work
-    assert leg.h.transfer_count == MAX_TRANSFERS_PER_CALL  # unchanged
+    assert leg.h.transfer_count == LIMITS.MAX_TRANSFERS_PER_CALL  # unchanged
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -805,6 +886,7 @@ async def test_parity_reconnect_injects_call_facts_into_the_fresh_socket(make_le
     leg.h.system_message = "BASE PROMPT"
     monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"), raising=False)
     fresh = AsyncMock()
+    fresh.state.name = "OPEN"
     fresh.state.name = "OPEN"  # a freshly connected socket is OPEN; the inject guard checks it
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=fresh))
 
@@ -859,3 +941,33 @@ async def test_parity_call_facts_supply_the_number_only_when_known(monkeypatch, 
     await leg2.h._cp_inject_call_facts(leg2.h.provider_ws)
     sent2 = [orjson.loads(c.args[0]) for c in leg2.h.provider_ws.send.await_args_list]
     assert not [e for e in sent2 if e.get("type") == "conversation.item.create"]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_clock_is_held_until_the_caller_has_HEARD_the_answer(make_leg, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    leg = make_leg()
+    leg.h.clock = ConversationClock()  # rebuilt under the patched source so t=0 is a real baseline
+
+    await leg.stream_provider_audio(30.0)  # a 30 s answer, all SENT at t=0
+
+    clock[0] = 5.0
+    assert leg.idle_seconds == pytest.approx(-25.0), f"{leg.name}: sent is not heard — clock ran during playback"
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_barge_in_releases_audio_the_caller_will_never_hear(make_leg, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    leg = make_leg()
+    leg.h.clock = ConversationClock()
+
+    await leg.stream_provider_audio(30.0)
+    clock[0] = 2.0
+    assert leg.idle_seconds == pytest.approx(-28.0)  # still audible out to t=30
+
+    await leg.caller_starts_speaking()  # the rest of that answer is dropped, never played
+
+    clock[0] = 25.0
+    assert leg.idle_seconds == pytest.approx(23.0), f"{leg.name}: barge-in must reset the clock, not the old edge"

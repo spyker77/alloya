@@ -20,9 +20,6 @@ TERMINAL_MIN_CONFIDENCE = 0.75
 # A scheduled callback spends real minutes dialling a real person who may never have asked. Reversibility,
 # not action type, sets the tier — so it sits with the terminal actions, not with STAY.
 SIDE_ACTION_MIN_CONFIDENCE = 0.75
-# Enough of a system prompt to tell two specialists apart, bounded because the roster shares the control
-# prompt with a 12-turn transcript and every teammate contributes a line.
-SPECIALTY_CHARS = 300
 
 
 @dataclass(frozen=True)
@@ -39,16 +36,8 @@ class ControlOutcome:
         return self.action != ControlAction.STAY
 
 
-def summarize_specialty(system_prompt: str | None) -> str | None:
-    if not system_prompt:
-        return None
-    flat = " ".join(system_prompt.split())
-    return flat[:SPECIALTY_CHARS] if flat else None
-
-
-def _roster_line(index: int, name: str, description: str | None, specialty: str | None) -> str:
-    about = " ".join(part for part in (description, specialty) if part) or "—"
-    return f"{index}. {name}: {about}"
+def _roster_line(index: int, name: str, specialty: str | None) -> str:
+    return f"{index}. {name}: {specialty or '—'}"
 
 
 def _format_transcript(messages: list[MessageInput]) -> str:
@@ -86,7 +75,7 @@ async def decide_action(
 
     roster = "\n".join(
         [f"0. {current_name} (сейчас ведёт разговор): {current_description or '—'}"]
-        + [_roster_line(i, t.name, t.description, t.specialty) for i, t in enumerate(teammates, 1)]
+        + [_roster_line(i, t.name, t.specialty) for i, t in enumerate(teammates, 1)]
     )
     prompt = (
         f"Кто должен вести ПОСЛЕДНИЙ запрос собеседника? Выбери НОМЕРОМ из списка:\n{roster}\n\n"

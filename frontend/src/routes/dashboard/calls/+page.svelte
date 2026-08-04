@@ -529,12 +529,12 @@
 		</EmptyState>
 	{:else}
 		<div class="relative">
-			{#if list.isLoading}
+			{#if list.isPending}
 				<div class="bg-background/40 absolute inset-0 z-10 flex items-start justify-center rounded-lg pt-12">
 					<Spinner />
 				</div>
 			{/if}
-			<div class={list.isLoading ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
+			<div class={list.isPending ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
 				{#if sortedCalls.length === 0}
 					<NoResults
 						message={searchQuery ? m.calls_search_noresults({ query: searchQuery }) : undefined}

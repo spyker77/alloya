@@ -172,18 +172,20 @@
 
 	const periodFetch = createResource(
 		async () => {
+			const requested = period;
 			const endDate = todayLocalISO();
-			const startDate = todayLocalISO(PERIOD_DAYS[period]);
+			const startDate = todayLocalISO(PERIOD_DAYS[requested]);
 			const [summaryRes, callsRes] = await Promise.all([
 				getAnalyticsSummary({
 					query: { start_date: startDate, end_date: endDate },
 					throwOnError: true
 				}),
 				getCallsAnalytics({
-					query: { start_date: startDate, end_date: endDate, granularity: PERIOD_GRANULARITY[period] },
+					query: { start_date: startDate, end_date: endDate, granularity: PERIOD_GRANULARITY[requested] },
 					throwOnError: true
 				})
 			]);
+			if (requested !== period) return;
 			summary = summaryRes;
 			callsData = callsRes;
 		},
@@ -195,7 +197,7 @@
 	});
 
 	async function changePeriod(next: DashboardPeriod) {
-		if (next === period || periodFetch.isLoading) return;
+		if (next === period) return;
 		period = next;
 		await periodFetch.run();
 	}
@@ -253,7 +255,7 @@
 				segments={periodSegments}
 				value={period}
 				onchange={(id) => changePeriod(id as DashboardPeriod)}
-				disabled={periodFetch.isLoading}
+				disabled={periodFetch.isPending}
 				class="w-full sm:w-auto"
 			/>
 		{/snippet}
@@ -330,7 +332,7 @@
 
 	<!-- Chart + Sentiment for the same period -->
 	<div
-		class={periodFetch.isLoading
+		class={periodFetch.isPending
 			? 'pointer-events-none grid gap-4 opacity-50 transition-opacity @4xl:grid-cols-3'
 			: 'grid gap-4 transition-opacity @4xl:grid-cols-3'}
 	>

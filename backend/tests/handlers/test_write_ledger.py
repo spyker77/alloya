@@ -631,7 +631,7 @@ async def test_a_declared_write_survives_build_tools_as_a_declared_write(assista
         patch.object(ToolDispatcher, "_mcp_tool_definitions", AsyncMock(return_value=[])),
         patch.object(ToolDispatcher, "check_knowledge", AsyncMock(return_value=False)),
     ):
-        built = await dispatcher.build_tools("realtime")
+        built = await dispatcher.build_tools()
 
     assert {t["name"] for t in built} == {declared_write.name, declared_read.name}
     assert declared_write.name in dispatcher.write_tools
@@ -653,3 +653,16 @@ async def test_a_duplicate_joining_an_unconfirmed_write_is_not_told_it_succeeded
     assert outcome is not None
     assert outcome.action_blocked is True
     assert outcome.wrote is False
+
+
+async def test_unknown_cap_message_is_per_call_not_per_tool():
+    ledger = WriteLedger(max_unknown=2)
+    ledger.reserve("a", declared_write=False)
+    ledger.reserve("a2", declared_write=False)
+
+    assert ledger.at_cap(False) is True
+    message = ledger.cap_message(False)
+    assert "инструменты" in message, "unknown_calls is ONE per-call counter shared by every unannotated tool"
+    assert "Этот инструмент" not in message, (
+        "a per-tool wording tells the model tool B is capped when tool A exhausted the shared budget"
+    )

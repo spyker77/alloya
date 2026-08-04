@@ -13,7 +13,7 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 
 .PHONY: help all lint fix test build \
         backend-lint backend-fix backend-test backend-purge-test manual \
-        e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain \
+        e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
         frontend-install frontend-ci frontend-generate frontend-relock \
         frontend-dev frontend-build frontend-check frontend-lint \
         frontend-format frontend-test frontend-tech-debt \
@@ -93,13 +93,26 @@ e2e-escalate:  ## Real inbound call escalated to a human: nothing hangs up, the 
 e2e-reroute:  ## Two-turn caller tape: routes once, then a waiting caller must NOT be routed again. Needs Docker.
 	FAKE_YANDEX_SCRIPT=waiting FAKE_CLASSIFIER_TARGET_SEQUENCE=1,0 E2E_SELECT="e2e and reroute" $(e2e-run)
 
-# The tape is read from the file the test also reads, so the scripted writes and the expected effects cannot drift.
 e2e-write:  ## Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome.
 	FAKE_YANDEX_SCRIPT=orders FAKE_CLASSIFIER_ACTION=stay \
 	FAKE_YANDEX_TOOL_CALLS="$$(cat backend/tests/e2e/stack/write_tape.json)" \
 	E2E_SELECT="e2e and write" $(e2e-run)
 
-# The chained entry fires only if WE drive response.create after the tool result — the shape no other e2e reaches.
+e2e-stall:  ## Stalled-provider e2e: caller speaks, model answers nothing → watchdog re-drives, reconnects, then ends.
+	FAKE_YANDEX_SCRIPT=1 FAKE_YANDEX_FAULT=silent E2E_SELECT="e2e and stall" $(e2e-run)
+
+e2e-barge:  ## Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT.
+	FAKE_YANDEX_SCRIPT=1 FAKE_YANDEX_BARGE=1 E2E_SELECT="e2e and barge" $(e2e-run)
+
+e2e-webstall:  ## Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing.
+	FAKE_YANDEX_FAULT=silent E2E_SELECT="e2e and webstall" $(e2e-run)
+
+e2e-acksilent:  ## Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried.
+	FAKE_YANDEX_SCRIPT=1 FAKE_YANDEX_FAULT=ack_then_silent E2E_SELECT="e2e and acksilent" $(e2e-run)
+
+e2e-playback:  ## Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it.
+	FAKE_YANDEX_AUDIO_MS=30000 E2E_SELECT="e2e and playback" $(e2e-run)
+
 e2e-chain:  ## Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor.
 	FAKE_YANDEX_SCRIPT=orders FAKE_CLASSIFIER_ACTION=stay \
 	FAKE_YANDEX_TOOL_CALLS="$$(cat backend/tests/e2e/stack/chain_tape.json)" \

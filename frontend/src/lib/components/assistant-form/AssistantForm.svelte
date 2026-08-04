@@ -278,7 +278,7 @@
 				/>
 			{/snippet}
 		</Field>
-		<Field label={m.assistants_form_description()} hint={m.assistants_form_descriptionhint()}>
+		<Field label={m.assistants_form_description()}>
 			{#snippet control(props)}
 				<Input
 					{...props}

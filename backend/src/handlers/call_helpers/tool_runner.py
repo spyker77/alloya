@@ -30,6 +30,10 @@ class ToolCallRunner:
         self._in_flight.add(task)
         task.add_done_callback(self._in_flight.discard)
 
+    @property
+    def has_in_flight(self) -> bool:
+        return any(not task.done() for task in self._in_flight)
+
     async def _run(self, call: dict, generation: int) -> None:
         try:
             if generation != self._current_generation():

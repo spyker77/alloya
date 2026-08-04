@@ -231,6 +231,10 @@
 				}
 				break;
 
+			case 'stop_playback':
+				player?.stop();
+				break;
+
 			case 'user_speaking':
 				isUserSpeaking = data.speaking === true;
 				if (data.speaking) {

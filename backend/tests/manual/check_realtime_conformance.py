@@ -1,7 +1,10 @@
 import asyncio
 import base64
 import contextlib
+import os
 import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -9,7 +12,11 @@ import orjson
 import websockets
 
 from src.ai.models import DEFAULT_REALTIME_MODEL, DEFAULT_TRANSCRIPTION_MODEL
+from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.config import CONFIG
+from src.handlers.call_helpers.control_plane import CONTEXT_PREFIX
+from src.handlers.call_helpers.response_output import kb_dead_turn_recovery_command
+from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME, file_search_realtime
 
 from .eval_voice import _synth, _to_pcm24
 
@@ -493,13 +500,275 @@ async def check_response_collision_error_grammar() -> None:
     print(f"    OBSERVED: session survived (original response finished) = {session_alive_after}")
 
 
+async def check_driven_response_ack(rounds: int = 8) -> None:
+    acks: list[float] = []
+    missing = 0
+    first_content_after_ack: list[float] = []
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(orjson.dumps(_session("Ты — ассистент. Отвечай развёрнуто и долго.", [])).decode())
+        await asyncio.sleep(0.4)
+        for _ in range(rounds):
+            await ws.send(
+                orjson.dumps(
+                    {
+                        "type": "conversation.item.create",
+                        "item": {
+                            "type": "message",
+                            "role": "user",
+                            "content": [{"type": "input_text", "text": "Расскажи очень подробно про ваши услуги."}],
+                        },
+                    }
+                ).decode()
+            )
+            drove_at = time.monotonic()
+            await ws.send(orjson.dumps({"type": "response.create"}).decode())
+            created_at = None
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(25):
+                    async for raw in ws:
+                        m = orjson.loads(raw)
+                        t = m.get("type", "")
+                        if t == "response.created" and created_at is None:
+                            created_at = time.monotonic()
+                            acks.append((created_at - drove_at) * 1000)
+                        elif created_at is not None and t in (
+                            "response.output_audio.delta",
+                            "response.audio.delta",
+                            "response.output_text.delta",
+                        ):
+                            first_content_after_ack.append((time.monotonic() - created_at) * 1000)
+                            break
+            if created_at is None:
+                missing += 1
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(20):
+                    async for raw in ws:
+                        if orjson.loads(raw).get("type") == "response.done":
+                            break
+    print("\n▶ driven response.create → response.created (the ack the deadlines could be replaced by)")
+    print(f"    OBSERVED: acked {len(acks)}/{rounds}, missing {missing}")
+    if acks:
+        acks.sort()
+        print(f"    OBSERVED ack ms: min={acks[0]:.0f} median={acks[len(acks) // 2]:.0f} max={acks[-1]:.0f}")
+    if first_content_after_ack:
+        c = sorted(first_content_after_ack)
+        print(f"    OBSERVED ack→first content ms: median={c[len(c) // 2]:.0f} max={c[-1]:.0f}")
+    print("    VERDICT: an ack-based wedge check is safe ONLY if missing == 0 and max ack << model latency")
+
+
+async def check_auto_response_ack(rounds: int = 6) -> None:
+    acks: list[float] = []
+    missing = 0
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(orjson.dumps(_session("Ты — ассистент. Отвечай кратко.", [])).decode())
+        await asyncio.sleep(0.4)
+        for _ in range(rounds):
+            await _stream(ws, _to_pcm24(_synth(LONG)))
+            stopped_at = None
+            created_at = None
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(25):
+                    async for raw in ws:
+                        t = orjson.loads(raw).get("type", "")
+                        if t == "input_audio_buffer.speech_stopped" and stopped_at is None:
+                            stopped_at = time.monotonic()
+                        elif t == "response.created" and stopped_at is not None and created_at is None:
+                            created_at = time.monotonic()
+                            acks.append((created_at - stopped_at) * 1000)
+                        elif t == "response.done" and created_at is not None:
+                            break
+            if created_at is None:
+                missing += 1
+    print("\n▶ server-VAD auto response: speech_stopped → response.created (the PRODUCTION path)")
+    print(f"    OBSERVED: acked {len(acks)}/{rounds}, missing {missing}")
+    if acks:
+        acks.sort()
+        print(f"    OBSERVED ack ms: min={acks[0]:.0f} median={acks[len(acks) // 2]:.0f} max={acks[-1]:.0f}")
+
+
+async def check_session_update_ack(rounds: int = 8) -> None:
+    acks: list[float] = []
+    missing = 0
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(orjson.dumps(_session("Ты — ассистент.", [])).decode())
+        await asyncio.sleep(0.4)
+        for i in range(rounds):
+            await ws.send(orjson.dumps(_session(f"Ты — ассистент номер {i}.", [])).decode())
+            sent_at = time.monotonic()
+            acked = False
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(20):
+                    async for raw in ws:
+                        if orjson.loads(raw).get("type") == "session.updated":
+                            acks.append((time.monotonic() - sent_at) * 1000)
+                            acked = True
+                            break
+            if not acked:
+                missing += 1
+    print("\n▶ session.update → session.updated (the SESSION_UPDATED_ACK window)")
+    print(f"    OBSERVED: acked {len(acks)}/{rounds}, missing {missing}")
+    if acks:
+        acks.sort()
+        print(f"    OBSERVED ack ms: min={acks[0]:.0f} median={acks[len(acks) // 2]:.0f} max={acks[-1]:.0f}")
+    print("    A swap driven before this ack lands answers with the OUTGOING assistant's config.")
+
+
+KB_QUESTION = "Хорошо, расскажи, что умеет ваш сервис."
+KB_RECOVERY_ROUNDS = 4
+
+
+def _real_prompt() -> str:
+    raw = Path(os.environ["KB_PROMPT_FILE"]).read_text().strip()
+    return assemble_system_prompt(
+        user_prompt=raw,
+        has_knowledge_base=True,
+        mode=PromptModeEnum.VOICE,
+        voice="lera",
+        team_members=None,
+        now=datetime.now(UTC),
+    )
+
+
+async def _collect_response(ws, seconds: float) -> tuple[int, int, str]:
+    audio = text = 0
+    err = ""
+    said: list[str] = []
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(seconds):
+            async for raw in ws:
+                m = orjson.loads(raw)
+                t = m.get("type", "")
+                if t in ("response.output_audio.delta", "response.audio.delta"):
+                    audio += 1
+                elif t == "response.output_text.delta":
+                    text += 1
+                    said.append(m.get("delta", ""))
+                elif t == "error":
+                    err = str(m.get("error", {}).get("message", ""))[:140]
+                elif t == "response.done":
+                    break
+    return audio, text, (err or "".join(said)[:400])
+
+
+async def _kb_turn(ws) -> tuple[int, int, str]:
+    await ws.send(
+        orjson.dumps(
+            {
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": KB_QUESTION}],
+                },
+            }
+        ).decode()
+    )
+    await ws.send(orjson.dumps({"type": "response.create"}).decode())
+    return await _collect_response(ws, 25)
+
+
+async def check_kb_dead_turn_recovery() -> None:
+    store_id = os.environ.get("KB_STORE_ID", "")
+    print("\n▶ KB dead-turn recovery: is the SHIPPED bare response.create honoured at all?")
+    if not store_id or not os.environ.get("KB_PROMPT_FILE"):
+        print("    SKIPPED: set KB_STORE_ID and KB_PROMPT_FILE to run")
+        return
+    marked = f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{KB_QUESTION}»"
+    shapes = {
+        "item + response.create + INSTRUCTIONS (shipped fix)": (marked, True),
+        "item + response.create, NO instructions (session rules apply)": (marked, False),
+    }
+    results: dict[str, list[tuple[int, int, str]]] = {name: [] for name in shapes}
+    for name, (restate, override) in shapes.items():
+        for _ in range(KB_RECOVERY_ROUNDS):
+            async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+                await ws.send(
+                    orjson.dumps(_session(_real_prompt(), [file_search_realtime(store_id)], vad=None)).decode()
+                )
+                await asyncio.sleep(0.4)
+                await _kb_turn(ws)
+                if restate is not None:
+                    await ws.send(
+                        orjson.dumps(
+                            {
+                                "type": "conversation.item.create",
+                                "item": {
+                                    "type": "message",
+                                    "role": "user",
+                                    "content": [{"type": "input_text", "text": restate}],
+                                },
+                            }
+                        ).decode()
+                    )
+                command = kb_dead_turn_recovery_command() if override else {"type": "response.create"}
+                await ws.send(orjson.dumps(command).decode())
+                results[name].append(await _collect_response(ws, 25))
+    for name, rows in results.items():
+        spoke = sum(1 for a, _t, _e in rows if a > 0)
+        print(f"    {name}: produced audio {spoke}/{len(rows)}  audio_deltas={[a for a, _t, _e in rows]}")
+        for _a, _t, e in rows:
+            md = [mark for mark in ("*", "- ", "#", "1.", "•") if mark in e]
+            print(f"        markdown={md or 'none'} said: {e[:150]!r}")
+    print(
+        f"    (tool declared as {FILE_SEARCH_TOOL_NAME}; recovery payload is the SHIPPED kb_dead_turn_recovery_command)"
+    )
+    print("    VERDICT: if the shipped shape is 0/N and item+create is N/N, the recovery is inert by SHAPE")
+
+
+async def check_provider_event_gaps() -> None:
+    store_id = os.environ.get("KB_STORE_ID", "")
+    print("\n▶ provider event gaps during a REAL KB turn (the window a silence-based ladder may use)")
+    if not store_id or not os.environ.get("KB_PROMPT_FILE"):
+        print("    SKIPPED: set KB_STORE_ID and KB_PROMPT_FILE to run")
+        return
+    worst: list[tuple[float, str, str]] = []
+    for _ in range(KB_RECOVERY_ROUNDS):
+        async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+            await ws.send(orjson.dumps(_session(_real_prompt(), [file_search_realtime(store_id)], vad=None)).decode())
+            await asyncio.sleep(0.4)
+            await ws.send(
+                orjson.dumps(
+                    {
+                        "type": "conversation.item.create",
+                        "item": {
+                            "type": "message",
+                            "role": "user",
+                            "content": [{"type": "input_text", "text": KB_QUESTION}],
+                        },
+                    }
+                ).decode()
+            )
+            await ws.send(orjson.dumps({"type": "response.create"}).decode())
+            prev, prev_type = time.monotonic(), "response.create(sent)"
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(40):
+                    async for raw in ws:
+                        now = time.monotonic()
+                        kind = orjson.loads(raw).get("type", "")
+                        worst.append(((now - prev) * 1000, prev_type, kind))
+                        prev, prev_type = now, kind
+                        if kind == "response.done":
+                            break
+    worst.sort(reverse=True)
+    print(f"    OBSERVED {len(worst)} inter-event gaps over {KB_RECOVERY_ROUNDS} real KB turns")
+    for ms, a, b in worst[:6]:
+        print(f"      {ms:8.0f} ms   {a} -> {b}")
+    if worst:
+        print(f"    MAX legitimate provider silence while a turn is owed: {worst[0][0]:.0f} ms")
+
+
 GAP_PROBES = {
+    "driven-ack": check_driven_response_ack,
+    "auto-ack": check_auto_response_ack,
+    "swap-ack": check_session_update_ack,
     "burst-white": lambda: check_noise_bargein_recovery("white"),
     "burst-speech": lambda: check_noise_bargein_recovery("speech"),
     "stale-buffer": lambda: check_vad_off_buffer_then_enable(send_clear=False),
     "buffer-clear": lambda: check_vad_off_buffer_then_enable(send_clear=True),
     "mid-swap": check_mid_utterance_session_update,
     "response-collision": check_response_collision_error_grammar,
+    "kb-recovery": check_kb_dead_turn_recovery,
+    "provider-gap": check_provider_event_gaps,
 }
 
 

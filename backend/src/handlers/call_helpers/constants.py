@@ -1,37 +1,35 @@
 from dataclasses import dataclass
 
-MAX_TRANSFERS_PER_CALL = 3
-MAX_SESSION_RECONNECTS = 1  # cap mid-call realtime reconnects; past this, end the call gracefully
-RECONNECT_SUMMARY_TURNS = 6  # recent caller/assistant turns folded into the resume prompt so the model doesn't restart
-EMPTY_TEXT_RECONNECT_THRESHOLD = 2
-
 
 @dataclass(frozen=True)
 class CallTimeouts:
-    HANGUP_GRACE_PERIOD: float = 5.0  # max wait for audio playback before hangup
-    AUDIO_DRAIN_GRACE: float = 0.2  # grace after last audio output
-    GREETING_PLAYBACK_MAX: float = 10.0  # max wait for greeting before enabling VAD
+    PROVIDER_QUIET_DEADLINE: float = 4.0
+    SESSION_UPDATED_ACK: float = 1.5  # cap on a session.update ack before we drive the response anyway
+    PLAYBACK_DRAIN_SLACK: float = 2.0  # slack on the MEASURED greeting length for carrier queue + transport
+    MARK_QUEUE_POLL_INTERVAL: float = 0.1  # polling when waiting for mark queue
     GREETING_FINAL_GRACE: float = 0.3  # final grace after greeting mark queue empties
     VAD_ENABLE_GRACE: float = 0.5  # grace period before enabling VAD after greeting
+
     END_CALL_MIN_GRACE: float = 3.0  # always wait this long after end_call (captures trailing speech)
     END_CALL_SPEECH_GRACE: float = 3.0  # additional wait after speech stops
     END_CALL_MAX_WAIT: float = 10.0  # cap total wait for end_call grace
     END_CALL_POLL_INTERVAL: float = 0.1  # polling interval during end_call grace
+    TELEPHONY_HANGUP_GRACE: float = 5.0  # max wait for audio playback before hangup
+    HANGUP_RETRY_DELAY: float = 2.0  # delay between hangup retries
+    WEB_HANGUP_GRACE_BUFFER: float = 0.3  # web: extra wait so the client finishes the goodbye before call_ended
+    WEB_HANGUP_GRACE: float = 15.0  # web: cap the drain wait (safety against a bad estimate)
+
     SILENCE_CHECK_INTERVAL: float = 2.0  # how often to check for silence
     IDLE_REENGAGE_LEAD: float = 10.0  # the single check-in lands this long before the silence hangup
     IDLE_REENGAGE_MIN_SILENCE: float = 8.0  # skip the check-in if the timeout is too short to leave room for it
+    IDLE_ECHO_TAIL: float = 0.6  # keep the self-speech echo guard up this long after an injected nudge/goodbye ends
+
     INJECTED_CHUNK_SECONDS: float = 0.5
     INJECTED_PLAYBACK_LEAD: float = 0.2  # stay this far ahead of the browser's playhead so it never underruns mid-clip
-    IDLE_ECHO_TAIL: float = 0.6  # keep the self-speech echo guard up this long after an injected nudge/goodbye ends
-    POST_SWAP_ACK_TIMEOUT: float = 1.5  # fire the specialist's first reply anyway if the swap's session.updated is slow
-    RUNNING_COST_BROADCAST_INTERVAL: float = 15.0  # throttle the per-turn live-cost recompute+broadcast
-    MASTER_FAILSAFE_BUFFER: int = 30  # extra seconds for emergency kill
-    HANGUP_RETRY_DELAY: float = 2.0  # delay between hangup retries
-    SESSION_INIT_WAIT: float = 0.2  # wait for session init before sending messages
-    MARK_QUEUE_POLL_INTERVAL: float = 0.1  # polling when waiting for mark queue
+    AUDIO_DRAIN_GRACE: float = 0.2  # grace after last audio output
     AUDIO_PLAYBACK_POLL_INTERVAL: float = 0.05  # polling for audio playback
-    WEB_PLAYBACK_DRAIN_BUFFER: float = 0.3  # web: extra wait so the client finishes the goodbye before call_ended
-    WEB_PLAYBACK_DRAIN_MAX: float = 15.0  # web: cap the drain wait (safety against a bad estimate)
+
+    RUNNING_COST_BROADCAST_INTERVAL: float = 15.0  # throttle the per-turn live-cost recompute+broadcast
 
 
 @dataclass(frozen=True)
@@ -65,21 +63,16 @@ class NoiseSuppressionConstants:
 
 
 @dataclass(frozen=True)
-class AnalysisTimeouts:
-    OUTCOME_TIMEOUT: float = 30.0  # max wait for outcome LLM call
-
-
-@dataclass(frozen=True)
 class CallLimits:
-    MAX_HANGUP_ATTEMPTS: int = 3
     MAX_CALL_LENGTH: int = 900
+    MASTER_FAILSAFE_BUFFER: int = 30
     SILENCE_TIMEOUT: int = 30
-
-
-@dataclass(frozen=True)
-class DTMFConstants:
-    TERMINATION_CHAR: str = "#"
-    VALID_CHARS: str = "0123456789*#"
+    MAX_HANGUP_ATTEMPTS: int = 3
+    MAX_TRANSFERS_PER_CALL: int = 3
+    MAX_SESSION_RECONNECTS: int = 1
+    EMPTY_TEXT_RECONNECT_THRESHOLD: int = 2
+    RECONNECT_SUMMARY_TURNS: int = 6
+    OUTCOME_TIMEOUT: float = 30.0
 
 
 @dataclass(frozen=True)
@@ -92,9 +85,7 @@ TIMEOUTS = CallTimeouts()
 REALTIME_WS = RealtimeWsConstants()
 AUDIO = AudioConstants()
 NOISE_SUPPRESSION = NoiseSuppressionConstants()
-ANALYSIS = AnalysisTimeouts()
 LIMITS = CallLimits()
-DTMF = DTMFConstants()
 SHUTDOWN = ShutdownConstants()
 
 

@@ -48,6 +48,21 @@ def dead_turn_recovery_command() -> dict:
     }
 
 
+KB_DEAD_TURN_RECOVERY_INSTRUCTIONS = (
+    "Ответь собеседнику на его последний вопрос вслух. Сначала МОЛЧА выполни поиск по базе знаний и отвечай "
+    "ТОЛЬКО найденными фактами, одним-тремя предложениями. Не проговаривай вызов инструмента, не пиши теги, "
+    "JSON или названия инструментов. Если в базе знаний ничего подходящего нет — честно скажи об этом и "
+    "предложи соединить с оператором."
+)
+
+
+def kb_dead_turn_recovery_command() -> dict:
+    return {
+        "type": "response.create",
+        "response": {"tool_choice": "auto", "instructions": KB_DEAD_TURN_RECOVERY_INSTRUCTIONS},
+    }
+
+
 def extract_file_citations(output_items: list[dict]) -> list[dict]:
     # Yandex bundles annotations in response.completed; dedupe by file_id.
     citations: list[dict] = []
