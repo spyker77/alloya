@@ -394,6 +394,7 @@ class AssistantService:
             workspace_id=workspace_id,
             name=clone_name,
             description=source.description,
+            specialty=source.specialty,
             system_prompt=source.system_prompt,
             voice=source.voice,
             amplua=source.amplua,

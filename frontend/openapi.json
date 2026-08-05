@@ -7387,6 +7387,17 @@
             ],
             "title": "Description"
           },
+          "specialty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Specialty"
+          },
           "system_prompt": {
             "type": "string",
             "title": "System Prompt"

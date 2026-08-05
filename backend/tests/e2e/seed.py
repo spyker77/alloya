@@ -25,6 +25,8 @@ from src.utils.time_utils import utcnow
 COORDINATOR_NAME = "Координатор"
 SPECIALIST_NAME = "Техподдержка"
 SPECIALIST_DESCRIPTION = "технические проблемы, ошибки, вход в приложение"
+COORDINATOR_SPECIALTY = "приём обращений, общие вопросы, маршрутизация к профильному специалисту"
+SPECIALIST_SPECIALTY = "технические проблемы, ошибки входа в приложение, диагностика сбоев"
 WEB_CALLER_PASSWORD = "E2eWebCall0+"
 
 
@@ -71,6 +73,7 @@ def _assistant(workspace_id: UUID, name: str, **overrides) -> Assistant:
         "workspace_id": workspace_id,
         "name": name,
         "system_prompt": "Ты — помощник.",
+        "specialty": "общие вопросы",
         "voice": YandexVoiceEnum.MARINA.value,
         "first_message_mode": FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         "first_message": "Здравствуйте!",
@@ -169,6 +172,7 @@ async def seed_inbound_team(number: str) -> SeededTeam:
             workspace.id,
             COORDINATOR_NAME,
             description="приём обращений и общие вопросы",
+            specialty=COORDINATOR_SPECIALTY,
             team_id=team.id,
             is_team_entry=True,
         )
@@ -176,6 +180,7 @@ async def seed_inbound_team(number: str) -> SeededTeam:
             workspace.id,
             SPECIALIST_NAME,
             description=SPECIALIST_DESCRIPTION,
+            specialty=SPECIALIST_SPECIALTY,
             team_id=team.id,
             is_team_entry=False,
         )

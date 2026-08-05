@@ -29,6 +29,7 @@ class AssistantConfig(BaseModel):
     team_id: UUID | None = None
     name: str
     description: str | None = None
+    specialty: str | None = None
     system_prompt: str
     raw_system_prompt: str
     voice: VoiceEnum

@@ -2,9 +2,11 @@ import ast
 from pathlib import Path
 
 import pytest
+import tests.e2e
 import tests.manual
 
 MANUAL_DIR = Path(tests.manual.__file__).parent
+E2E_SEED = Path(tests.e2e.__file__).parent / "seed.py"
 ASSEMBLER = "assemble_system_prompt"
 OPERATOR_PROMPT_NAMES = {"KB_SALON_PROMPT", "SALON_PROMPT", "PROHIBITION_HEAVY_PROMPT", "SHARED_BEHAVIOUR"}
 
@@ -61,3 +63,18 @@ def test_production_shaped_objects_are_not_hand_built(path):
             supplied = {kw.arg for kw in node.keywords}
             missing = set(required) - supplied
             assert not missing, f"{path.name} constructs {name} without {sorted(missing)} — {why}"
+
+
+def test_e2e_seed_gives_every_assistant_a_specialty():
+    tree = ast.parse(E2E_SEED.read_text(encoding="utf-8"))
+    factories = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_assistant"]
+    assert factories, "the e2e assistant factory was renamed; this guard needs repointing"
+    keys = {
+        key.value
+        for factory in factories
+        for node in ast.walk(factory)
+        if isinstance(node, ast.Dict)
+        for key in node.keys
+        if isinstance(key, ast.Constant)
+    }
+    assert "specialty" in keys

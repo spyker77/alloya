@@ -624,6 +624,7 @@ def _make_control_handler() -> CallWebSocketHandler:
         workspace_id=uuid4(),
         forward_phone_number="+79991112233",
         name="Координатор",
+        specialty=None,
         description="Принимаю входящие звонки",
     )
     handler.call = SimpleNamespace(workspace_id=uuid4(), id=uuid4(), call_variables=None)

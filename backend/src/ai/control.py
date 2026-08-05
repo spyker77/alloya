@@ -62,7 +62,7 @@ async def decide_action(
     messages: list[MessageInput],
     teammates: list[TeammateRef],
     current_name: str,
-    current_description: str | None = None,
+    current_specialty: str | None,
 ) -> ControlOutcome:
     """Unified control-plane decision for the latest caller turn: stay / route / end / escalate.
 
@@ -74,7 +74,7 @@ async def decide_action(
         return _stay(None)
 
     roster = "\n".join(
-        [f"0. {current_name} (сейчас ведёт разговор): {current_description or '—'}"]
+        [_roster_line(0, f"{current_name} (сейчас ведёт разговор)", current_specialty)]
         + [_roster_line(i, t.name, t.specialty) for i, t in enumerate(teammates, 1)]
     )
     prompt = (

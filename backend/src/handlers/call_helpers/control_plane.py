@@ -619,7 +619,7 @@ class ControlPlaneMixin(ABC):
             messages,
             self.assistant_config.teammates,
             self.assistant_config.name,
-            self.assistant_config.description,
+            self.assistant_config.specialty,
         )
         if outcome.usage is not None:
             with contextlib.suppress(Exception):
