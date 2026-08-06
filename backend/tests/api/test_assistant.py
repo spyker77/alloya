@@ -428,7 +428,7 @@ async def test_create_assistant_greeting_enabled_without_message(test_client, au
     response = await test_client.post("/assistants", json=data, headers=auth_headers)
 
     assert response.status_code == 422
-    assert "first_message is required" in str(response.json()).lower()
+    assert "укажите первую реплику" in str(response.json()).lower()
 
 
 async def test_create_assistant_greeting_enabled_with_message(test_client, auth_headers, assistant_payload):
@@ -463,7 +463,7 @@ async def test_update_assistant_greeting_enabled_without_message(test_client, au
     )
 
     assert response.status_code == 422
-    assert "first_message is required" in str(response.json()).lower()
+    assert "укажите первую реплику" in str(response.json()).lower()
 
 
 async def test_update_assistant_recording_enabled_without_consent(test_client, auth_headers, create_assistant):
@@ -476,7 +476,7 @@ async def test_update_assistant_recording_enabled_without_consent(test_client, a
     )
 
     assert response.status_code == 422
-    assert "recording_consent_message is required" in str(response.json()).lower()
+    assert "укажите текст предупреждения о записи" in str(response.json()).lower()
 
 
 async def test_update_assistant_recording_disabled_without_consent(test_client, auth_headers, create_assistant):

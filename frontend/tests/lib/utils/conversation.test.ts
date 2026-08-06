@@ -38,15 +38,39 @@ describe('resolveEndState', () => {
 	});
 
 	it('reports a genuine drop with its reason', () => {
-		expect(resolveEndState(null, 1006, true, false, 'lost')).toEqual({ kind: 'disconnected', reason: 'lost' });
+		expect(resolveEndState(null, 1006, true, false, 'lost')).toEqual({
+			kind: 'disconnected',
+			reason: 'lost',
+			retryable: true
+		});
+	});
+
+	it('marks an auth rejection as non-retryable', () => {
+		expect(resolveEndState(null, 4001, false, false, 'lost')).toEqual({
+			kind: 'disconnected',
+			reason: 'lost',
+			retryable: false
+		});
+	});
+
+	it('marks a blocked subscription as non-retryable', () => {
+		expect(resolveEndState(null, 4003, false, false, 'lost')).toEqual({
+			kind: 'disconnected',
+			reason: 'lost',
+			retryable: false
+		});
 	});
 
 	it('stays silent when the user hung up themselves', () => {
 		expect(resolveEndState(null, 1000, true, true, 'lost')).toBeNull();
 	});
 
-	it('stays silent when the session never connected', () => {
-		expect(resolveEndState(null, 1006, false, false, 'lost')).toBeNull();
+	it('stays silent when a clean close arrives before the session was established', () => {
+		expect(resolveEndState(null, 1000, false, false, 'lost')).toBeNull();
+	});
+
+	it('reports a rejection that arrives before the session was established', () => {
+		expect(resolveEndState(null, 4004, false, false, 'lost')).not.toBeNull();
 	});
 
 	it('cannot produce both banners: the state is one value, so the two branches are mutually exclusive', () => {

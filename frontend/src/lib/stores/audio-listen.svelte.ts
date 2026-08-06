@@ -1,6 +1,15 @@
 import { browser } from '$app/environment';
 import { getListenWebSocketUrl, getToken } from '$lib/api/client';
-import { APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, LIVE_CALL_SAMPLE_RATE } from '$lib/constants';
+import {
+	APP_SUBPROTOCOL,
+	TOKEN_SUBPROTOCOL_PREFIX,
+	LIVE_CALL_SAMPLE_RATE,
+	LIVE_STREAM_UNAVAILABLE_CODE,
+	WS_CLOSE_AUTH_FAILED,
+	WS_CLOSE_INTERNAL_ERROR
+} from '$lib/constants';
+import * as m from '$lib/i18n/messages-dashboard';
+import * as ms from '$lib/i18n/messages-shared';
 import { PCMPlayer } from '$lib/utils/pcm-player';
 
 type ListenStatus = 'disconnected' | 'connecting' | 'connected';
@@ -13,9 +22,14 @@ export class AudioListenStore {
 	#volume = $state(0.8);
 	#player: PCMPlayer | null = null;
 	#ws: WebSocket | null = null;
+	#error = $state<string | null>(null);
 
 	get status() {
 		return this.#status;
+	}
+
+	get error() {
+		return this.#error;
 	}
 
 	get isListening() {
@@ -38,21 +52,25 @@ export class AudioListenStore {
 
 		this.disconnect();
 		this.#status = 'connecting';
+		this.#error = null;
 
 		const wsUrl = getListenWebSocketUrl(callId);
 		const token = getToken();
 
 		this.#ws = new WebSocket(wsUrl, token ? [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL] : []);
 
-		this.#ws.onopen = () => {
-			this.#status = 'connected';
-			this.#player = new PCMPlayer({ sampleRate: LIVE_CALL_SAMPLE_RATE });
-			this.#player.volume = this.#volume;
-		};
+		this.#ws.onopen = () => {};
 
 		this.#ws.onmessage = (event) => {
 			try {
 				const data: ListenEvent = JSON.parse(event.data);
+
+				if (data.type === 'listening_started') {
+					this.#status = 'connected';
+					this.#player = new PCMPlayer({ sampleRate: LIVE_CALL_SAMPLE_RATE });
+					this.#player.volume = this.#volume;
+					return;
+				}
 
 				if (data.type === 'audio' && this.#player) {
 					this.#player.play(data.audio);
@@ -65,12 +83,20 @@ export class AudioListenStore {
 		};
 
 		this.#ws.onerror = () => {
-			this.disconnect();
+			this.#error = ms.errors_connectionerror();
 		};
 
-		this.#ws.onclose = () => {
-			this.#status = 'disconnected';
+		this.#ws.onclose = (event) => {
+			this.#player?.destroy();
+			this.#player = null;
 			this.#ws = null;
+			this.#status = 'disconnected';
+
+			if (event.code === LIVE_STREAM_UNAVAILABLE_CODE || event.code === WS_CLOSE_INTERNAL_ERROR) {
+				this.#error = m.live_listenunavailable();
+			} else if (event.code === WS_CLOSE_AUTH_FAILED) {
+				this.#error = ms.auth_sessionexpired();
+			}
 		};
 	}
 
@@ -79,8 +105,6 @@ export class AudioListenStore {
 		this.#player = null;
 
 		if (this.#ws) {
-			// Detach handlers before closing to prevent ghost callbacks
-			// (e.g., old onclose firing after a new connection is established).
 			this.#ws.onopen = null;
 			this.#ws.onmessage = null;
 			this.#ws.onerror = null;

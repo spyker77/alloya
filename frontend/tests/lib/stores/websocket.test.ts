@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 const { mockGetToken, mockTryRefresh } = vi.hoisted(() => ({
@@ -13,7 +13,9 @@ vi.mock('$lib/api/client', () => ({
 
 vi.mock('$lib/i18n/messages-shared', () => ({
 	errors_networkconnect: () => 'network-connect',
-	errors_networkreconnect: () => 'network-reconnect'
+	errors_networkreconnect: () => 'network-reconnect',
+	errors_connectionerror: () => 'connection-error',
+	auth_sessionexpired: () => 'session-expired'
 }));
 
 interface FakeSock {
@@ -72,6 +74,10 @@ async function loadStore() {
 	return mod.liveWebSocket;
 }
 
+beforeAll(async () => {
+	await import('$lib/stores/websocket.svelte');
+});
+
 describe('WebSocketStore', () => {
 	it('starts disconnected with no error', async () => {
 		const ws = await loadStore();
@@ -86,7 +92,7 @@ describe('WebSocketStore', () => {
 		ws.connect();
 
 		expect(ws.status).toBe('error');
-		expect(ws.error).toBe('Not authenticated');
+		expect(ws.error).toBe('session-expired');
 		expect(sockets).toHaveLength(0);
 	});
 
@@ -157,12 +163,14 @@ describe('WebSocketStore', () => {
 
 		ws.connect();
 		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'active_calls', calls: [] }) });
 		expect(handler).not.toHaveBeenCalled();
 
 		// Trigger a non-clean close → backoff schedules a reconnect.
 		sockets[0].onclose?.({ code: 1011 });
 		await vi.advanceTimersByTimeAsync(1000);
 		sockets[1].onopen?.();
+		sockets[1].onmessage?.({ data: JSON.stringify({ type: 'active_calls', calls: [] }) });
 		await vi.advanceTimersByTimeAsync(0);
 
 		expect(handler).toHaveBeenCalledOnce();
@@ -204,30 +212,73 @@ describe('WebSocketStore', () => {
 		expect(sockets.length).toBeGreaterThan(1);
 	});
 
-	it('on auth-expired close (4001) with failed refresh sets sessionExpired error', async () => {
+	it('on 4001 goes terminal only once the refresh token itself is gone', async () => {
+		mockTryRefresh.mockImplementation(async () => {
+			mockGetToken.mockReturnValue(null);
+			return false;
+		});
+		const ws = await loadStore();
+		ws.connect();
+		sockets[0].onopen?.();
+
+		sockets[0].onclose?.({ code: 4001 });
+		await vi.runAllTimersAsync();
+
+		expect(ws.status).toBe('error');
+		expect(ws.error).toBe('session-expired');
+	});
+
+	it('on 4001 with a transient refresh failure retries instead of going terminal', async () => {
 		mockTryRefresh.mockResolvedValue(false);
 		const ws = await loadStore();
 		ws.connect();
 		sockets[0].onopen?.();
 
 		sockets[0].onclose?.({ code: 4001 });
-		await vi.runAllTimersAsync();
+		await vi.advanceTimersByTimeAsync(5000);
 
-		expect(ws.status).toBe('error');
-		expect(ws.error).toBe('Authentication expired');
+		expect(ws.status).not.toBe('error');
+		expect(sockets.length).toBeGreaterThan(1);
 	});
 
-	it('on auth-expired close (4001) when refresh rejects sets sessionExpired error', async () => {
+	it('on 4001 when refresh rejects retries instead of going terminal', async () => {
 		mockTryRefresh.mockRejectedValue(new Error('net'));
 		const ws = await loadStore();
 		ws.connect();
 		sockets[0].onopen?.();
 
 		sockets[0].onclose?.({ code: 4001 });
+		await vi.advanceTimersByTimeAsync(5000);
+
+		expect(ws.status).not.toBe('error');
+		expect(sockets.length).toBeGreaterThan(1);
+	});
+
+	it('refreshes at most once across consecutive 4001 closes', async () => {
+		mockTryRefresh.mockResolvedValue(true);
+		const ws = await loadStore();
+		ws.connect();
+		sockets[0].onopen?.();
+
+		sockets[0].onclose?.({ code: 4001 });
+		await vi.runAllTimersAsync();
+		sockets[sockets.length - 1].onclose?.({ code: 4001 });
 		await vi.runAllTimersAsync();
 
+		expect(mockTryRefresh).toHaveBeenCalledOnce();
 		expect(ws.status).toBe('error');
-		expect(ws.error).toBe('Authentication expired');
+	});
+
+	it('does not burn a refresh on a 1006 network close', async () => {
+		const ws = await loadStore();
+		ws.connect();
+		sockets[0].onopen?.();
+
+		sockets[0].onclose?.({ code: 1006 });
+		await vi.advanceTimersByTimeAsync(5000);
+
+		expect(mockTryRefresh).not.toHaveBeenCalled();
+		expect(sockets.length).toBeGreaterThan(1);
 	});
 
 	it('surfaces a network-reconnect error past MAX_RECONNECT_ATTEMPTS but never stops retrying', async () => {
@@ -256,7 +307,7 @@ describe('WebSocketStore', () => {
 		sockets[0].onerror?.();
 
 		expect(ws.status).toBe('error');
-		expect(ws.error).toBe('Connection error');
+		expect(ws.error).toBe('connection-error');
 	});
 
 	it('disconnect on an open socket detaches handlers and closes with 1000', async () => {

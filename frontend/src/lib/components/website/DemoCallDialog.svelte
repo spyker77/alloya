@@ -12,6 +12,7 @@
 	export interface DemoCallState {
 		step: DemoCallStep;
 		errorMessage: string;
+		transcriptUnavailable: boolean;
 		messages: DemoTranscriptMessage[];
 		moodPoints: MoodPoint[];
 		summary: string | null;
@@ -170,7 +171,11 @@
 				{#if callState.messages.length === 0}
 					<div class="text-muted-foreground flex h-full flex-col items-center justify-center py-12 text-center">
 						<MessageSquare class="mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-						<p class="text-sm">{m.calls_details_callinprogressdescription()}</p>
+						<p class="text-sm">
+							{callState.transcriptUnavailable
+								? m.website_testcall_nolivetranscript()
+								: m.calls_details_callinprogressdescription()}
+						</p>
 					</div>
 				{:else}
 					<div class="space-y-2 px-4 py-3 text-left">

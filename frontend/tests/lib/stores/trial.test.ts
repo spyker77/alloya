@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockTrialSummary } from '../../setup';
 
 const { mockGetWorkspaceTrial } = vi.hoisted(() => ({
@@ -8,6 +8,10 @@ const { mockGetWorkspaceTrial } = vi.hoisted(() => ({
 vi.mock('$lib/api/generated', () => ({
 	getWorkspaceTrial: mockGetWorkspaceTrial
 }));
+
+beforeAll(async () => {
+	await import('$lib/stores/trial.svelte');
+});
 
 describe('trial store', () => {
 	let trial: Awaited<typeof import('$lib/stores/trial.svelte')>['trial'];

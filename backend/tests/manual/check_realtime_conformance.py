@@ -14,11 +14,15 @@ import websockets
 from src.ai.models import DEFAULT_REALTIME_MODEL, DEFAULT_TRANSCRIPTION_MODEL
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.config import CONFIG
+from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
+from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.control_plane import CONTEXT_PREFIX
-from src.handlers.call_helpers.response_output import kb_dead_turn_recovery_command
+from src.handlers.call_helpers.pcm_audio import lin2ulaw, pcm16_rms, resample_pcm16, ulaw2lin
+from src.handlers.call_helpers.response_output import dead_turn_recovery_command, kb_dead_turn_recovery_command
 from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME, file_search_realtime
 
 from .eval_voice import _synth, _to_pcm24
+from .provider_facts import flush_facts, record_fact
 
 URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
 HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
@@ -757,7 +761,299 @@ async def check_provider_event_gaps() -> None:
         print(f"    MAX legitimate provider silence while a turn is owed: {worst[0][0]:.0f} ms")
 
 
+KB_EMPTY_TEXT_ROUNDS = 8
+KB_PRICE_QUESTION = "А сколько стоит окрашивание в один тон?"
+KB_WARMUP_QUESTION = "Здравствуйте, я хочу записаться на женскую стрижку на завтра"
+
+
+async def check_kb_turn_empty_text(with_kb: bool) -> None:
+    store_id = os.environ.get("KB_STORE_ID", "")
+    label = "WITH file_search" if with_kb else "WITHOUT file_search"
+    print(f"\n▶ does a KB-backed caller turn draw an empty response? ({label})")
+    if with_kb and not store_id:
+        print("    SKIPPED: set KB_STORE_ID to run")
+        return
+    tools = [file_search_realtime(store_id)] if with_kb else []
+    empty = 0
+    errors: list[str] = []
+    for _ in range(KB_EMPTY_TEXT_ROUNDS):
+        async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+            await ws.send(orjson.dumps(_session(CAPTURE_SYSTEM, tools, vad=None)).decode())
+            await asyncio.sleep(0.4)
+            for text in (KB_WARMUP_QUESTION, KB_PRICE_QUESTION):
+                item = {
+                    "type": "conversation.item.create",
+                    "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
+                }
+                await ws.send(orjson.dumps(item).decode())
+                await ws.send(orjson.dumps({"type": "response.create"}).decode())
+                audio, _text, detail = await _collect_response(ws, 30)
+            if audio == 0:
+                empty += 1
+                errors.append(detail or "silence, no error")
+    record_fact(
+        "kb-empty-text" if with_kb else "nokb-empty-text",
+        f"Does a KB-backed turn {'with' if with_kb else 'without'} file_search draw an empty response?",
+        f"{empty}/{KB_EMPTY_TEXT_ROUNDS} produced no audio",
+    )
+    print(f"    OBSERVED: no-audio on the KB turn {empty}/{KB_EMPTY_TEXT_ROUNDS}")
+    for e in errors:
+        print(f"        {e!r}")
+
+
+async def check_dead_turn_recovery_shape() -> None:
+    question = "Скажите, а во сколько вы открываетесь в субботу?"
+    marked = f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{question}»"
+    shapes = {
+        "response.create WITH instructions (SHIPPED recovery)": dead_turn_recovery_command(),
+        "response.create BARE (what the greeting uses)": {"type": "response.create"},
+    }
+    rounds = 4
+    verdicts: list[str] = []
+    print("\n▶ does the dead-turn recovery payload actually produce a reply?")
+    for name, command in shapes.items():
+        produced = 0
+        errors: list[str] = []
+        for _ in range(rounds):
+            async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+                await ws.send(orjson.dumps(_session(CAPTURE_SYSTEM, [], vad=None)).decode())
+                await asyncio.sleep(0.4)
+                item = {
+                    "type": "conversation.item.create",
+                    "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": marked}]},
+                }
+                await ws.send(orjson.dumps(item).decode())
+                await ws.send(orjson.dumps(command).decode())
+                audio, _text, detail = await _collect_response(ws, 25)
+                produced += 1 if audio > 0 else 0
+                if audio == 0:
+                    errors.append(detail or "silence, no error")
+        print(f"    {name}: produced audio {produced}/{rounds}")
+        for e in errors:
+            print(f"        no-audio detail: {e!r}")
+        verdicts.append(f"{name.split(' (')[0]} {produced}/{rounds}")
+    record_fact(
+        "dead-turn-shape",
+        "Does the dead-turn recovery payload (response.create WITH instructions) actually produce a reply?",
+        "; ".join(verdicts),
+    )
+    print("    VERDICT: if the shipped shape is materially worse, the recovery is inert BY SHAPE")
+
+
+async def check_vad_live_through_opening() -> None:
+    opening = "Здравствуйте! Это компания Ромашка, меня зовут Марина. Я помогу вам записаться на приём."
+    interrupt = "Подождите, у меня короткий вопрос."
+    events: list[str] = []
+    transcripts: list[str] = []
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        instructions = f"{CAPTURE_SYSTEM}\n\nПоздоровайся дословно этой фразой: «{opening}»"
+        await ws.send(orjson.dumps(_session(instructions, [])).decode())
+        await asyncio.sleep(0.4)
+        await ws.send(orjson.dumps({"type": "response.create"}).decode())
+        first_audio = asyncio.Event()
+
+        async def reader() -> None:
+            async for raw in ws:
+                m = orjson.loads(raw)
+                kind = m.get("type", "")
+                events.append(kind)
+                if kind == "response.output_audio.delta":
+                    first_audio.set()
+                if kind == "conversation.item.input_audio_transcription.completed":
+                    transcripts.append(m.get("transcript", ""))
+
+        task = asyncio.create_task(reader())
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(15):
+                await first_audio.wait()
+        await asyncio.sleep(0.6)
+        await _stream(ws, _to_pcm24(_synth(interrupt)))
+        await asyncio.sleep(5.0)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    heard = "input_audio_buffer.speech_started" in events
+    print("\n▶ caller speaks OVER the opening line, VAD live from session open")
+    print(f"    OBSERVED: speech_started={heard} transcripts={transcripts!r} responses={events.count('response.done')}")
+    record_fact(
+        "vad-at-open",
+        "With VAD live, is the caller heard DURING a driven opening line?",
+        "YES — speech_started fires and the turn transcribes" if heard else "⚠ NO — no caller speech reported",
+    )
+    if heard:
+        print("    VAD stays live through a driven opening — today's deaf window is ours, not the provider's")
+    else:
+        print("    ⚠ Yandex reported NO caller speech during a driven response — arming VAD at open is not enough")
+
+
+async def check_vad_live_before_opening(create_response: bool) -> None:
+    opening = "Здравствуйте! Это компания Ромашка, меня зовут Марина. Я помогу вам записаться на приём."
+    allo = "Алло? Алло, я вас слушаю."
+    events: list[str] = []
+    transcripts: list[str] = []
+    vad = VAD if create_response else {**VAD, "create_response": False}
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        instructions = f"{CAPTURE_SYSTEM}\n\nПоздоровайся дословно этой фразой: «{opening}»"
+        await ws.send(orjson.dumps(_session(instructions, [], vad=vad)).decode())
+        await asyncio.sleep(0.4)
+
+        async def reader() -> None:
+            async for raw in ws:
+                m = orjson.loads(raw)
+                kind = m.get("type", "")
+                events.append(kind)
+                if kind == "conversation.item.input_audio_transcription.completed":
+                    transcripts.append(m.get("transcript", ""))
+
+        task = asyncio.create_task(reader())
+        await _stream(ws, _to_pcm24(_synth(allo)))
+        await asyncio.sleep(6.0)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    unprompted = events.count("response.done")
+    speech = "input_audio_buffer.speech_started" in events
+    print(f"\n▶ callee says «Алло?» at pickup BEFORE we drive the opening (create_response={create_response})")
+    print(f"    OBSERVED: speech_started={speech} transcripts={transcripts!r} unprompted_responses={unprompted}")
+    record_fact(
+        f"vad-at-pickup{'' if create_response else '-guarded'}",
+        "Does a pickup utterance BEFORE we drive the opening get auto-answered?"
+        if create_response
+        else "Does Yandex honour `create_response: false`?",
+        (
+            f"YES — {unprompted} unprompted response(s), the opening is preempted"
+            if create_response
+            else "⚠ NO — IGNORED, it answers anyway"
+        )
+        if unprompted
+        else ("no auto-response" if create_response else "HONOURED — caller heard, opening stays ours"),
+    )
+    if unprompted and create_response:
+        print("    ⚠ Yandex ANSWERS on its own — arming VAD at open needs create_response=false for the opening")
+    elif unprompted:
+        print("    ⚠ create_response=false IGNORED — Yandex answered anyway; the opening cannot be protected this way")
+    elif speech:
+        print("    create_response=false HONOURED — caller is heard, the opening stays ours to drive")
+    else:
+        print("    ⚠ no speech reported at all — VAD is not live under this config")
+
+
+async def check_vad_armed_mid_greeting() -> None:
+    opening = "Здравствуйте! Это компания Ромашка, меня зовут Марина. Я помогу вам записаться на приём."
+    interrupt = "Подождите, у меня короткий вопрос."
+    events: list[str] = []
+    transcripts: list[str] = []
+    instructions = f"{CAPTURE_SYSTEM}\n\nПоздоровайся дословно этой фразой: «{opening}»"
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(orjson.dumps(_session(instructions, [], vad=None)).decode())
+        await asyncio.sleep(0.4)
+        await ws.send(orjson.dumps({"type": "response.create"}).decode())
+        armed = asyncio.Event()
+
+        async def reader() -> None:
+            async for raw in ws:
+                m = orjson.loads(raw)
+                kind = m.get("type", "")
+                events.append(kind)
+                if kind == "response.output_audio.delta" and not armed.is_set():
+                    await ws.send(orjson.dumps(_session(instructions, [])).decode())
+                    armed.set()
+                if kind == "conversation.item.input_audio_transcription.completed":
+                    transcripts.append(m.get("transcript", ""))
+
+        task = asyncio.create_task(reader())
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(15):
+                await armed.wait()
+        await asyncio.sleep(0.6)
+        await _stream(ws, _to_pcm24(_synth(interrupt)))
+        await asyncio.sleep(5.0)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    heard = "input_audio_buffer.speech_started" in events
+    print("\n▶ VAD armed ON THE GREETING'S FIRST AUDIO BYTE, then the caller interrupts")
+    print(f"    OBSERVED: speech_started={heard} transcripts={transcripts!r} responses={events.count('response.done')}")
+    print(f"    errors={[e for e in events if e == 'error']}")
+    record_fact(
+        "vad-arm-midflight",
+        "Does arming turn_detection (null→server_vad) MID-RESPONSE wedge the session?",
+        "NO — session survives and the caller is heard" if heard else "⚠ YES / update ignored",
+    )
+    if heard:
+        print("    mid-response arming WORKS — the session is not wedged and the caller is heard")
+    else:
+        print("    ⚠ arming mid-response did NOT take — the session ignored the update or wedged")
+
+
+def _carrier_echo(pcm24: bytes, gain: float) -> bytes:
+    pcm8 = resample_pcm16(pcm24, RATE, AUDIO.SAMPLE_RATE)
+    faded = (np.frombuffer(pcm8, dtype=np.int16).astype(np.float32) * gain).astype(np.int16).tobytes()
+    carried = ulaw2lin(lin2ulaw(faded))
+    suppressor = build_noise_suppressor()
+    frame = int(AUDIO.SAMPLE_RATE * 2 * 0.02)
+    cleaned = b"".join(suppressor.process(carried[i : i + frame]) for i in range(0, len(carried) - frame + 1, frame))
+    return resample_pcm16(cleaned, AUDIO.SAMPLE_RATE, RATE)
+
+
+ECHO_GAINS = (1.0, 0.5, 0.25, 0.1, 0.05, 0.025, 0.01, 0.005)
+
+
+async def check_greeting_echo_sweep() -> None:
+    tripped_at = [f"{20 * np.log10(gain):.0f}dB" for gain in ECHO_GAINS if await _echo_trips_vad(gain)]
+    record_fact(
+        "echo",
+        "At what echo level does our own greeting trip Yandex VAD (real carrier path)?",
+        f"trips at ALL of {', '.join(tripped_at)}"
+        if len(tripped_at) == len(ECHO_GAINS)
+        else f"trips at {tripped_at or 'none'}",
+    )
+
+
+async def _echo_trips_vad(gain: float) -> bool:
+    line = "Здравствуйте! Это компания Ромашка, меня зовут Марина. Я помогу вам записаться на приём."
+    echo = _carrier_echo(_to_pcm24(_synth(line)), gain)
+    events: list[str] = []
+    transcripts: list[str] = []
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(orjson.dumps(_session(CAPTURE_SYSTEM, [])).decode())
+        await asyncio.sleep(0.4)
+
+        async def reader() -> None:
+            async for raw in ws:
+                m = orjson.loads(raw)
+                kind = m.get("type", "")
+                events.append(kind)
+                if kind == "conversation.item.input_audio_transcription.completed":
+                    transcripts.append(m.get("transcript", ""))
+
+        task = asyncio.create_task(reader())
+        await _stream(ws, echo)
+        await asyncio.sleep(4.0)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    tripped = "input_audio_buffer.speech_started" in events
+    erl = 20 * np.log10(gain)
+    print(f"\n▶ our own greeting echoed back at {erl:.0f} dB via the REAL carrier path (24k→8k→µ-law→APM→24k)")
+    print(f"    rms={pcm16_rms(echo):.0f} speech_started={tripped} responses={events.count('response.done')}")
+    print(f"    transcripts={transcripts!r}")
+    if tripped:
+        print("    ⚠ VAD TRIPS ON OUR OWN VOICE at this echo level — a live-VAD greeting would cut itself off")
+    else:
+        print("    echo at this level does not trip VAD")
+    return tripped
+
+
 GAP_PROBES = {
+    "dead-turn-shape": check_dead_turn_recovery_shape,
+    "kb-empty-text": lambda: check_kb_turn_empty_text(True),
+    "nokb-empty-text": lambda: check_kb_turn_empty_text(False),
+    "vad-at-open": check_vad_live_through_opening,
+    "vad-arm-midflight": check_vad_armed_mid_greeting,
+    "echo": check_greeting_echo_sweep,
+    "vad-at-pickup": lambda: check_vad_live_before_opening(True),
+    "vad-at-pickup-guarded": lambda: check_vad_live_before_opening(False),
     "driven-ack": check_driven_response_ack,
     "auto-ack": check_auto_response_ack,
     "swap-ack": check_session_update_ack,
@@ -779,6 +1075,9 @@ async def main_gaps(only: list[str]) -> None:
         if only and name not in only:
             continue
         await probe()
+    written = flush_facts()
+    if written is not None:
+        print(f"\nrecorded verdicts → {written}")
 
 
 if __name__ == "__main__":

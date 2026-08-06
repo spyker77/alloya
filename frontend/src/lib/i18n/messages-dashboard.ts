@@ -1437,3 +1437,4 @@ export const mcpservers_addheader = (): string => 'Добавить заголо
 
 export const playground_realwrites = (): string =>
 	'Существующие записи ассистент не изменит и не отменит — тестовый звонок безопасен. Новая запись или лид создастся по-настоящему, с пометкой «[ТЕСТ]»: так её легко найти и удалить после проверки.';
+export const live_listenunavailable = (): string => 'Прослушивание недоступно';

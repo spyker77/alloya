@@ -284,7 +284,7 @@ async def test_create_invoice_handles_transport_error(tbank_config):
     assert "timeout" in (result.error or "").lower() or "connect" in (result.error or "").lower()
 
 
-async def test_get_status_handles_transport_error(tbank_config):
+async def test_get_invoice_status_handles_transport_error(tbank_config):
     tbank_config()
 
     def handler(_request):
@@ -292,7 +292,7 @@ async def test_get_status_handles_transport_error(tbank_config):
 
     provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
-    event = await provider.get_status("any-id")
+    event = await provider.get_invoice_status("any-id")
     assert event is None
 
 
@@ -317,12 +317,12 @@ async def test_create_invoice_handles_missing_invoice_id_in_response(tbank_confi
     assert "invoiceId" in (result.error or "")
 
 
-async def test_get_status_paid_maps_to_payment_succeeded(tbank_config, mock_json_handler):
+async def test_get_invoice_status_paid_maps_to_payment_succeeded(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "PAID"})
     provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
-    event = await provider.get_status("tbk_uuid_abc")
+    event = await provider.get_invoice_status("tbk_uuid_abc")
 
     assert event is not None
     assert event.event_type == WebhookEventType.PAYMENT_SUCCEEDED
@@ -332,34 +332,34 @@ async def test_get_status_paid_maps_to_payment_succeeded(tbank_config, mock_json
     assert event.metadata["status"] == "PAID"
 
 
-async def test_get_status_submitted_maps_to_payment_authorized(tbank_config, mock_json_handler):
+async def test_get_invoice_status_submitted_maps_to_payment_authorized(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "SUBMITTED"})
     provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
-    event = await provider.get_status("tbk_uuid_def")
+    event = await provider.get_invoice_status("tbk_uuid_def")
 
     assert event is not None
     assert event.event_type == WebhookEventType.PAYMENT_AUTHORIZED
 
 
-async def test_get_status_unknown_status_returns_unknown_event(tbank_config, mock_json_handler):
+async def test_get_invoice_status_unknown_status_returns_unknown_event(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "EXPIRED"})
     provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
-    event = await provider.get_status("tbk_uuid_xxx")
+    event = await provider.get_invoice_status("tbk_uuid_xxx")
 
     assert event is not None
     assert event.event_type == "payment.expired"
 
 
-async def test_get_status_uses_double_openapi_path(tbank_config, mock_json_handler):
+async def test_get_invoice_status_uses_double_openapi_path(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "PAID"})
     provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
-    await provider.get_status("the-uuid")
+    await provider.get_invoice_status("the-uuid")
 
     assert "/v1/openapi/invoice/the-uuid/info" in handler.last["url"]
 
@@ -475,12 +475,12 @@ async def test_base_url_reads_from_config_at_request_time(monkeypatch, tbank_con
     assert handler.last["url"].startswith("https://sandbox.tbank.ru/openapi/api/v1/invoice/send")
 
 
-async def test_get_status_handles_lowercase_status_defensively(tbank_config, mock_json_handler):
+async def test_get_invoice_status_handles_lowercase_status_defensively(tbank_config, mock_json_handler):
     tbank_config()
     handler = mock_json_handler({"status": "paid"})  # lowercase
     provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
 
-    event = await provider.get_status("u")
+    event = await provider.get_invoice_status("u")
 
     assert event is not None
     assert event.event_type == WebhookEventType.PAYMENT_SUCCEEDED
@@ -589,3 +589,26 @@ async def test_webhook_rejects_when_neither_invoice_nor_qr_id_present(tbank_conf
     body = orjson.dumps({"status": "PAID", "amount": 1000})  # no id
 
     assert await provider.verify_webhook(body, basic_auth_header("wh_user", "wh_pass")) is None
+
+
+async def test_sbp_poll_uses_the_b2b_qr_info_endpoint_and_its_own_vocabulary(tbank_config, mock_json_handler):
+    tbank_config()
+    handler = mock_json_handler({"qrId": "qr-uuid", "status": "Paid"})
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
+
+    event = await provider.get_sbp_status("qr-uuid")
+
+    assert "/b2b/qr/qr-uuid/info" in handler.last["url"], handler.last["url"]
+    assert event is not None
+    assert event.event_type == WebhookEventType.PAYMENT_SUCCEEDED
+
+
+async def test_a_polled_invoice_reports_executed_not_the_webhook_word(tbank_config, mock_json_handler):
+    tbank_config()
+    handler = mock_json_handler({"status": "EXECUTED"})
+    provider = TBankBusinessProvider(transport=httpx2.MockTransport(handler))
+
+    event = await provider.get_invoice_status("inv-uuid")
+
+    assert event is not None
+    assert event.event_type == WebhookEventType.PAYMENT_SUCCEEDED

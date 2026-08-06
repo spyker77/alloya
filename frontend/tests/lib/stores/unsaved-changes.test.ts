@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+beforeAll(async () => {
+	await import('$lib/stores/unsaved-changes.svelte');
+});
 
 describe('unsavedChanges', () => {
 	let unsavedChanges: Awaited<typeof import('$lib/stores/unsaved-changes.svelte')>['unsavedChanges'];

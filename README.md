@@ -65,7 +65,7 @@ Users are organized into **workspaces** with role-based access:
 
 No ngrok or carrier webhooks needed for the day-to-day loop:
 
-- **Web-call playground** (the daily AI-tuning loop) — a browser mic ↔ backend WebSocket (STT→LLM→TTS), no telephony involved. See `backend/tests/manual/check_web_call.py`.
+- **Web-call playground** (the daily AI-tuning loop) — a browser mic ↔ backend WebSocket onto the same Yandex realtime speech-to-speech session telephony uses, no telephony leg involved. See `backend/tests/manual/check_web_call.py`.
 - **Real phone calls** — the LiveKit + Exolve media edge runs on a VM ([`deploy/livekit/`](./deploy/livekit/)), so a real-call go/no-go runs against that VM, not localhost (the browser path doesn't exercise SIP/RTP). See [`backend/README.md`](./backend/README.md) → "Telephony: LiveKit + Exolve".
 
 ## Production Deployment

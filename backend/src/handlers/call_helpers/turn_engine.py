@@ -51,6 +51,8 @@ class TurnEngine:
         self.audio_forwarded = False
         self.last_audio_out_monotonic = 0.0
         self.last_provider_event_monotonic = 0.0
+        self.last_provider_event_kind = ""
+        self.response_in_flight = False
         self.heard_ms: int | None = None
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
@@ -91,8 +93,11 @@ class TurnEngine:
         self.mark_audio_out()
         return started
 
-    def mark_provider_event(self) -> None:
+    def mark_provider_event(self, kind: str) -> None:
         self.last_provider_event_monotonic = self._now()
+        self.last_provider_event_kind = kind
+        if kind == "response.created":
+            self.response_in_flight = True
 
     def mark_audio_out(self) -> None:
         self.audio_forwarded = True
@@ -116,6 +121,8 @@ class TurnEngine:
         self.leak_guard.reset()
         self.audio_forwarded = False
         self.heard_ms = None
+        self.last_assistant_item = None
+        self.response_in_flight = False
 
     def was_interrupted(self) -> bool:
         return self.heard_ms is not None

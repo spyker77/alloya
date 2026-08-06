@@ -1134,6 +1134,8 @@ export const website_testcall_errortitle = (): string => 'Не удалось п
 export const website_testcall_livelabel = (): string => 'Живой';
 export const website_testcall_phonelabel = (): string => 'Номер телефона';
 export const website_testcall_submit = (): string => 'Позвонить';
+export const website_testcall_nolivetranscript = (): string =>
+	'Транскрипция в реальном времени сейчас недоступна — но звонок идёт, возьмите трубку.';
 export const website_testcall_success = (): string => 'Ваш телефон звонит!';
 export const website_testcall_successsubtext = (): string => 'Возьмите трубку — ваш будущий ИИ-сотрудник на проводе';
 export const website_testcall_tryagain = (): string => 'Попробовать снова';

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockUser } from '../../setup';
 import { SessionExpiredError } from '$lib/api/client';
 
@@ -28,6 +28,10 @@ const mockUser = createMockUser({
 	email: 'test@example.com',
 	name: 'Test User',
 	last_login_at: null
+});
+
+beforeAll(async () => {
+	await import('$lib/stores/auth.svelte');
 });
 
 describe('auth store', () => {

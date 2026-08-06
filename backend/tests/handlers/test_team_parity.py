@@ -122,6 +122,10 @@ class TeamLeg:
             for c in self.h.provider_ws.send.call_args_list
         )
 
+    def session_updates(self) -> list[dict]:
+        sent = [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.call_args_list if c.args]
+        return [p for p in sent if p.get("type") == "session.update"]
+
     def forced_steering(self) -> list[dict]:  # response.create carrying a tool_choice / instructions override
         sent = [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.call_args_list if c.args]
         return [p for p in sent if p.get("type") == "response.create" and p.get("response")]
@@ -206,7 +210,7 @@ def _telephony_leg() -> TeamLeg:
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
-    h._dead_turn_recovered = False
+    h._cp_remedy_attempted = False
     h.websocket = AsyncMock()
     h.provider_ws = AsyncMock()
     h.call = SimpleNamespace(
@@ -242,10 +246,10 @@ def _web_leg() -> TeamLeg:
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
-    h._dead_turn_recovered = False
+    h._cp_remedy_attempted = False
     h.provider_ws = AsyncMock()
+    h.provider_ws.state.name = "OPEN"
     h.send_to_browser = AsyncMock()
-    h._cp_enable_caller_vad = AsyncMock()
     h._cp_play_reengagement = AsyncMock()
     return TeamLeg("web", h)
 
@@ -372,13 +376,13 @@ async def test_parity_post_swap_reply_skipped_when_caller_speaks_during_supersed
 async def test_parity_handoff_rearms_idle_and_dead_turn_recovery(make_leg):
     leg = make_leg()
     leg.h._idle_reengaged = True  # coordinator had already fired its idle check-in
-    leg.h._dead_turn_recovered = True  # ...and already spent its one dead-turn recovery
+    leg.h._cp_remedy_attempted = True  # ...and already spent its one dead-turn recovery
 
     await leg.route(B_REF)
 
     assert leg.active_name == "Техподдержка"
     assert leg.h._idle_reengaged is False  # specialist gets a fresh idle window (no nudge colliding with the swap)
-    assert leg.h._dead_turn_recovered is False  # specialist's dropped first reply can be re-prompted
+    assert leg.h._cp_remedy_attempted is False  # specialist's dropped first reply can be re-prompted
 
 
 # 9. multi-hop chain A→B→C: a specialist can hand ONWARD to a third same-team teammate
@@ -491,7 +495,7 @@ async def test_parity_no_forced_steering_between_the_swap_and_its_ack(make_leg):
     await leg.dead_turn()
 
     assert leg.forced_steering() == [], "a forced tool_choice was sent into an unconfirmed session"
-    assert leg.h._dead_turn_recovered is False  # deferred, so the specialist still gets its one recovery
+    assert leg.h._cp_remedy_attempted is False  # deferred, so the specialist still gets its one recovery
 
     await leg.session_updated()
     await leg.dead_turn()
@@ -534,14 +538,8 @@ async def test_parity_swap_supersedes_audio_and_never_waits_for_the_grace_drain(
 
     await leg.route(B_REF)
 
-    assert "supersede" in calls, (
-        "a swap must DROP the audio in flight: the caller's new request already replaced the answer being "
-        "spoken, and waiting it out lost the handoff entirely (measured on both a KB and an MCP scenario)"
-    )
-    assert "drain" not in calls, (
-        "the grace drain belongs to END/hangup (WEB_HANGUP_GRACE=15s, TELEPHONY_HANGUP_GRACE) — reusing a "
-        "hangup primitive for a swap is what dropped the route"
-    )
+    assert "supersede" in calls
+    assert "drain" not in calls
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -550,10 +548,7 @@ async def test_parity_a_caller_turn_arms_the_response_debt(make_leg):
 
     leg.h._cp_on_caller_turn()
 
-    assert leg.h._cp_owed_since > 0.0, (
-        "both legs must owe the caller a reply the moment they stop speaking — a recovery spawned from a "
-        "provider event cannot fire when the provider sends nothing at all"
-    )
+    assert leg.h._cp_owed_since > 0.0
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -562,10 +557,7 @@ async def test_parity_the_greeting_owes_the_caller_on_both_legs(make_leg):
 
     leg.h._cp_owe_the_caller()
 
-    assert leg.h._cp_owed_since > 0.0, (
-        "the greeting is an obligation like any other; while arming was a call site somebody had to "
-        "remember, the greeting path was the one nobody did"
-    )
+    assert leg.h._cp_owed_since > 0.0
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -584,16 +576,13 @@ async def test_parity_a_wedged_session_is_reconnected_on_both_legs(make_leg):
 
     await leg.h._cp_escalate_unresponsive_session()
 
-    assert leg.h._reconnect_requested is True, (
-        "before this, _reconnect_requested was set in exactly ONE place — the empty-text ladder — so any "
-        "other way a session can wedge had no route to a reconnect on either leg"
-    )
+    assert leg.h._reconnect_requested is True
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_spent_leg_ends_rather_than_holding_a_silent_caller(make_leg):
     leg = make_leg()
-    leg.h._reconnect_count = LIMITS.MAX_SESSION_RECONNECTS
+    leg.h._reconnect_count = LIMITS.MAX_CONSECUTIVE_RECONNECTS
     leg.h._cp_play_reengagement = AsyncMock(return_value=True)
     leg.h._cp_apply_end = AsyncMock()
 
@@ -610,13 +599,7 @@ async def test_parity_real_provider_audio_settles_the_debt_on_both_legs(make_leg
 
     await leg.provider_audio_reaches_caller()
 
-    assert leg.h._cp_response_debt_open(armed_at) is False, (
-        "the caller HEARD the answer, so the response-owed ladder must stand down. Telephony set only "
-        "turn.audio_forwarded and never turn.last_audio_out_monotonic, so its debt was never discharged: "
-        "every healthy phone turn would be re-driven at RESPONSE_OWED_DEADLINE and reconnected at 2x it, "
-        "speaking the reconnect bridge over a working conversation. The old parity test missed it by "
-        "ASSIGNING last_audio_out_monotonic instead of driving audio."
-    )
+    assert leg.h._cp_response_debt_open(armed_at) is False
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -640,11 +623,7 @@ async def test_parity_the_real_silence_loop_drives_the_debt_on_both_legs(make_le
     with contextlib.suppress(asyncio.CancelledError):
         await loop
 
-    assert leg.h._cp_redriven is True, (
-        "the loop must actually reach the tick on this leg — a tick that raises inside it is swallowed by "
-        "nothing and kills the loop, taking the re-drive, the reconnect, the idle nudge and the silence "
-        "hangup down with it"
-    )
+    assert leg.h._cp_remedy_attempted is True
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -670,14 +649,7 @@ async def test_parity_the_real_loop_reaches_the_greeting_rung_on_both_legs(make_
     with contextlib.suppress(asyncio.CancelledError):
         await loop
 
-    (
-        vad.assert_awaited(),
-        (
-            "the greeting rung did not actually unmute the caller on this leg. The tick swallows exceptions so "
-            "the loop survives, which means a per-leg wiring error here is invisible unless the EFFECT is "
-            "asserted — the caller is left muted on a line that produced no audio at all"
-        ),
-    )
+    vad.assert_awaited()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -686,11 +658,7 @@ async def test_parity_a_barged_in_turn_is_marked_cut_on_both_legs(make_leg):
 
     await leg.caller_barges_in()
 
-    assert leg.h.turn.was_interrupted() is True, (
-        "telephony truncates at the carrier media clock but never stored that position as heard_ms, so "
-        "was_interrupted() was permanently False: every barged-in turn was persisted — and fed to sentiment, "
-        "outcome and reflection — as if the caller had heard the whole sentence"
-    )
+    assert leg.h.turn.was_interrupted() is True
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -701,7 +669,15 @@ async def test_parity_a_swap_drops_the_outgoing_assistants_tail_on_both_legs(mak
 
     await leg.h._cp_supersede_playback()
 
-    assert leg.h.turn.is_audio_dropped("outgoing-item") is True, (
-        "on web only stop_playback was sent, which clears what is QUEUED — deltas of the superseded "
-        "response kept arriving and playing, so the outgoing assistant talked over its own handoff"
-    )
+    assert leg.h.turn.is_audio_dropped("outgoing-item") is True
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_handoff_reconfigures_the_session_for_the_specialist(make_leg):
+    leg = make_leg()
+
+    await leg.route(B_REF)
+
+    pushed = orjson.dumps(leg.session_updates()).decode()
+    assert leg.session_updates()
+    assert SPECIALIST.name in pushed

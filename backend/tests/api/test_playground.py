@@ -4,6 +4,7 @@ from uuid import uuid4
 from fastapi import WebSocketDisconnect
 
 from src.api.playground import web_call_websocket
+from src.enums.websocket import WebSocketCloseEnum
 
 
 async def test_web_call_websocket_invalid_token(monkeypatch, mock_websocket):
@@ -13,8 +14,8 @@ async def test_web_call_websocket_invalid_token(monkeypatch, mock_websocket):
 
     mock_websocket.close.assert_awaited_once()
     close_args = mock_websocket.close.call_args.kwargs
-    assert close_args["code"] == 4001
-    assert "Недействительный токен" in close_args["reason"]
+    assert close_args["code"] == WebSocketCloseEnum.AUTH_FAILED
+    assert close_args["reason"] == WebSocketCloseEnum.AUTH_FAILED.reason
 
 
 async def test_web_call_websocket_assistant_not_found(monkeypatch, mock_websocket, test_user):

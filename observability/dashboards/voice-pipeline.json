@@ -13,7 +13,7 @@
         {
           "id": "p_turn_latency",
           "type": "line",
-          "title": "Turn latency — pipeline (p50/p95/p99)",
+          "title": "Turn latency — felt (p50/p95/p99)",
           "description": "",
           "config": {
             "show_legends": true,
@@ -31,11 +31,11 @@
           "queryType": "promql",
           "queries": [
             {
-              "query": "histogram_quantile(0.50, sum(rate(voice_turn_pipeline_bucket[5m])) by (le))",
+              "query": "histogram_quantile(0.50, sum(rate(voice_turn_felt_bucket[5m])) by (le))",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
-                "stream": "voice_turn_pipeline_bucket",
+                "stream": "voice_turn_felt_bucket",
                 "stream_type": "metrics",
                 "x": [],
                 "y": [],
@@ -53,11 +53,11 @@
               }
             },
             {
-              "query": "histogram_quantile(0.95, sum(rate(voice_turn_pipeline_bucket[5m])) by (le))",
+              "query": "histogram_quantile(0.95, sum(rate(voice_turn_felt_bucket[5m])) by (le))",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
-                "stream": "voice_turn_pipeline_bucket",
+                "stream": "voice_turn_felt_bucket",
                 "stream_type": "metrics",
                 "x": [],
                 "y": [],
@@ -75,11 +75,11 @@
               }
             },
             {
-              "query": "histogram_quantile(0.99, sum(rate(voice_turn_pipeline_bucket[5m])) by (le))",
+              "query": "histogram_quantile(0.99, sum(rate(voice_turn_felt_bucket[5m])) by (le))",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
-                "stream": "voice_turn_pipeline_bucket",
+                "stream": "voice_turn_felt_bucket",
                 "stream_type": "metrics",
                 "x": [],
                 "y": [],
@@ -199,11 +199,11 @@
           "queryType": "promql",
           "queries": [
             {
-              "query": "histogram_quantile(0.95, sum(rate(voice_turn_vad_bucket[5m])) by (le))",
+              "query": "histogram_quantile(0.95, sum(rate(voice_turn_eou_delay_bucket[5m])) by (le))",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
-                "stream": "voice_turn_vad_bucket",
+                "stream": "voice_turn_eou_delay_bucket",
                 "stream_type": "metrics",
                 "x": [],
                 "y": [],
@@ -249,11 +249,11 @@
           "queryType": "promql",
           "queries": [
             {
-              "query": "sum(rate(voice_turn_pipeline_count[5m])) * 60",
+              "query": "sum(rate(voice_turn_inference_count[5m])) * 60",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
-                "stream": "voice_turn_pipeline_count",
+                "stream": "voice_turn_inference_count",
                 "stream_type": "metrics",
                 "x": [],
                 "y": [],
@@ -300,11 +300,11 @@
           "queryType": "promql",
           "queries": [
             {
-              "query": "sum(rate(voice_turn_pipeline_sum[5m])) / sum(rate(voice_turn_pipeline_count[5m]))",
+              "query": "sum(rate(voice_turn_felt_sum[5m])) / sum(rate(voice_turn_felt_count[5m]))",
               "vrlFunctionQuery": "",
               "customQuery": true,
               "fields": {
-                "stream": "voice_turn_pipeline_sum",
+                "stream": "voice_turn_felt_sum",
                 "stream_type": "metrics",
                 "x": [],
                 "y": [],

@@ -6,7 +6,7 @@ from sqlalchemy import delete
 
 from src.enums.billing import InvoiceStatusEnum, PaymentStatusEnum
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
-from src.infrastructure.payments.base import CheckoutResult
+from src.infrastructure.payments.base import CardProvider, CheckoutResult
 from src.models.billing import Invoice, Subscription
 from src.utils.time_utils import utcnow
 
@@ -172,11 +172,11 @@ async def test_subscribe_success(test_client, auth_headers, create_billing_plan)
         redirect_url="https://pay.example.com/tok_subscribe_test",
         provider_payment_id="prov_sub_1",
     )
-    mock_provider = AsyncMock()
+    mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
     with (
-        patch("src.services.payment.create_payment_provider", return_value=mock_provider),
+        patch("src.services.payment.create_card_provider", return_value=mock_provider),
         patch("src.services.payment.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
@@ -260,7 +260,7 @@ async def test_subscribe_rejects_javascript_url(test_client, auth_headers, creat
 
 async def test_topup_success(test_client, auth_headers, create_subscription):
     await create_subscription()  # topping up needs a paid plan — a trial has no overage to buy
-    mock_provider = AsyncMock()
+    mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(
         return_value=CheckoutResult(
             success=True,
@@ -270,7 +270,7 @@ async def test_topup_success(test_client, auth_headers, create_subscription):
         )
     )
     with (
-        patch("src.services.payment.create_payment_provider", return_value=mock_provider),
+        patch("src.services.payment.create_card_provider", return_value=mock_provider),
         patch("src.services.payment.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"

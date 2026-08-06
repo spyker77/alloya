@@ -9,13 +9,13 @@ OpenObserve → **Streams** (type `metrics`). From the code the instruments are
 (meter `alloya.voice`, histograms, unit `ms`):
 
 | Instrument | Meaning |
-|---|---|
-| `voice.turn.pipeline` | last media → first audio (end-to-end turn) |
+| --- | --- |
+| `voice.turn.felt` | last media → first audio (end-to-end turn) |
 | `voice.turn.inference` | speech stopped → first audio (model) |
-| `voice.turn.vad` | last media → speech stopped (VAD) |
+| `voice.turn.eou_delay` | last media → speech stopped (VAD) |
 
 Histograms ingested via OTLP become three streams each — `_bucket`, `_sum`, `_count` —
-with `.` → `_`. So expect `voice_turn_pipeline_bucket` etc. **OpenObserve may append the
+with `.` → `_`. So expect `voice_turn_felt_bucket` etc. **OpenObserve may append the
 unit** (`_milliseconds`) — check Streams and adjust the names below if so. The FastAPI
 auto-instrumentation also emits an HTTP server-duration histogram (name is
 `http_server_duration` or `http_server_request_duration` depending on semconv — confirm).
@@ -27,9 +27,9 @@ auto-instrumentation also emits an HTTP server-duration histogram (name is
 **Turn latency — pipeline (the SLO panel)** — p50/p95/p99, one query each:
 
 ```promql
-histogram_quantile(0.50, sum(rate(voice_turn_pipeline_bucket[5m])) by (le))
-histogram_quantile(0.95, sum(rate(voice_turn_pipeline_bucket[5m])) by (le))
-histogram_quantile(0.99, sum(rate(voice_turn_pipeline_bucket[5m])) by (le))
+histogram_quantile(0.50, sum(rate(voice_turn_felt_bucket[5m])) by (le))
+histogram_quantile(0.95, sum(rate(voice_turn_felt_bucket[5m])) by (le))
+histogram_quantile(0.99, sum(rate(voice_turn_felt_bucket[5m])) by (le))
 ```
 
 **Inference latency** (model) — p50/p95:
@@ -42,19 +42,19 @@ histogram_quantile(0.95, sum(rate(voice_turn_inference_bucket[5m])) by (le))
 **VAD latency** — p95:
 
 ```promql
-histogram_quantile(0.95, sum(rate(voice_turn_vad_bucket[5m])) by (le))
+histogram_quantile(0.95, sum(rate(voice_turn_eou_delay_bucket[5m])) by (le))
 ```
 
 **Turn volume** (turns/min):
 
 ```promql
-sum(rate(voice_turn_pipeline_count[5m])) * 60
+sum(rate(voice_turn_inference_count[5m])) * 60
 ```
 
 **Mean turn latency** (sanity vs percentiles):
 
 ```promql
-sum(rate(voice_turn_pipeline_sum[5m])) / sum(rate(voice_turn_pipeline_count[5m]))
+sum(rate(voice_turn_felt_sum[5m])) / sum(rate(voice_turn_felt_count[5m]))
 ```
 
 **HTTP request rate** + **5xx error ratio** (API health):
@@ -79,7 +79,7 @@ Create under OpenObserve → **Alerts** (scheduled, evaluate every 1m). Route to
 **A. Turn-latency SLO breach** — p95 end-to-end turn latency too high:
 
 ```promql
-histogram_quantile(0.95, sum(rate(voice_turn_pipeline_bucket[5m])) by (le))
+histogram_quantile(0.95, sum(rate(voice_turn_felt_bucket[5m])) by (le))
 ```
 
 Fire when `> 2000` ms `TUNE` for 10m. This is your core UX alert.

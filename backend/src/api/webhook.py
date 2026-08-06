@@ -6,17 +6,16 @@ from sqlalchemy import select
 
 from src.config import CONFIG
 from src.dependencies import CallSvc
+from src.enums.websocket import WebSocketCloseEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.telephony.base import TelephonyWebhookAdapter
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.handlers.call_helpers.telephony.livekit_provider import LiveKitProvider
-from src.handlers.call_helpers.telephony.livekit_webhook import (
-    LiveKitWebhookAdapter,
-    disconnect_reason_to_end_reason,
-)
+from src.handlers.call_helpers.telephony.livekit_webhook import LiveKitWebhookAdapter, disconnect_reason_to_end_reason
 from src.infrastructure.db import db_context
 from src.models.call import Call
 from src.schemas.call import AssistantConfig
+from src.security.auth import reject_handshake, reject_websocket
 from src.security.jwt import create_stream_token, decode_stream_token
 from src.services.call import CallService
 
@@ -114,13 +113,13 @@ async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
     token_call_id = decode_stream_token(token) if token else None
     if token_call_id != call_id:
         logger.warning(f"Media-stream rejected: invalid/missing token for call {call_id}")
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid stream token")
+        await reject_handshake(websocket)
         return
 
     shutdown_event = getattr(websocket.app.state, "shutdown_event", None)
     if shutdown_event is not None and shutdown_event.is_set():
         logger.info(f"Media-stream rejected: pod draining, call {call_id}")
-        await websocket.close(code=status.WS_1013_TRY_AGAIN_LATER, reason="Server draining")
+        await reject_handshake(websocket)
         return
 
     await websocket.accept()
@@ -133,12 +132,12 @@ async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
 
     if not call:
         logger.error(f"Call {call_id} not found for media stream")
-        await websocket.close(code=4004, reason="Звонок не найден")
+        await reject_websocket(websocket, WebSocketCloseEnum.NOT_FOUND)
         return
 
     if not call.assistant_config:
         logger.error(f"Call {call_id} has no assistant configuration")
-        await websocket.close(code=4005, reason="Call has no assistant configuration")
+        await reject_websocket(websocket, WebSocketCloseEnum.NO_ASSISTANT_CONFIG)
         return
 
     assistant_config = AssistantConfig(**call.assistant_config)

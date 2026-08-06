@@ -25,8 +25,7 @@ async def test_media_stream_rejects_missing_token():
     ws = _stream_ws(None)
     await handle_media_stream(uuid4(), ws)
     ws.accept.assert_not_called()
-    ws.close.assert_called_once()
-    assert ws.close.call_args.kwargs["code"] == 1008  # WS_1008_POLICY_VIOLATION
+    ws.close.assert_called_once_with()
 
 
 async def test_media_stream_rejects_invalid_token():
@@ -72,5 +71,4 @@ async def test_media_stream_rejects_while_draining():
     ws = _stream_ws(create_stream_token(call_id), draining=True)
     await handle_media_stream(call_id, ws)
     ws.accept.assert_not_called()
-    ws.close.assert_called_once()
-    assert ws.close.call_args.kwargs["code"] == 1013  # WS_1013_TRY_AGAIN_LATER
+    ws.close.assert_called_once_with()

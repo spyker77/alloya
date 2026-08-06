@@ -16,7 +16,7 @@ from src.enums.billing import (
 from src.enums.common import CurrencyEnum
 from src.enums.conversion import ConversionGoalEnum
 from src.enums.notification import NotificationEventEnum
-from src.infrastructure.payments.base import CheckoutResult, WebhookEvent
+from src.infrastructure.payments.base import CardProvider, CheckoutResult, WebhookEvent
 from src.models.billing import Invoice, Payment, Subscription
 from src.models.conversion_event import ConversionEvent
 from src.models.workspace import Workspace
@@ -112,11 +112,11 @@ async def test_checkout_stores_plan_context_on_payment(
     mock_result.checkout_token = "tok_ctx"
     mock_result.redirect_url = "https://pay.example.com/tok_ctx"
     mock_result.provider_payment_id = "prov_1"
-    mock_provider = AsyncMock()
+    mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
     with (
-        patch("src.services.payment.create_payment_provider", return_value=mock_provider),
+        patch("src.services.payment.create_card_provider", return_value=mock_provider),
         patch("src.services.payment.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
@@ -497,11 +497,11 @@ async def test_create_checkout_locks_workspace_before_duplicate_check(
         redirect_url="https://pay.example.com/tok_test",
         provider_payment_id="prov_test",
     )
-    mock_provider = AsyncMock()
+    mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
     with (
-        patch("src.services.payment.create_payment_provider", return_value=mock_provider),
+        patch("src.services.payment.create_card_provider", return_value=mock_provider),
         patch("src.services.payment.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"

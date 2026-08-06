@@ -7,7 +7,7 @@ import orjson
 import pytest
 
 from src.enums.billing import PaymentProviderEnum
-from src.infrastructure.payments.base import WebhookEvent, parse_int_or_none
+from src.infrastructure.payments.base import WebhookEvent, WebhookEventType, parse_int_or_none
 from src.infrastructure.payments.bepaid import BePaidProvider
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.infrastructure.payments.factory import create_payment_provider
@@ -65,10 +65,9 @@ async def test_cp_webhook_verify_valid(monkeypatch):
             "InvoiceId": "order-123",
             "CardLastFour": "4242",
             "CardType": "Visa",
-            "CardExpMonth": "12",
-            "CardExpYear": "2027",
+            "CardExpDate": "12/27",
             "Token": "ct_recurring_abc",
-            "JsonData": '{"workspace_id":"ws-1","plan_id":"plan-1","payment_id":"pay-1"}',
+            "Data": '{"workspace_id":"ws-1","plan_id":"plan-1","payment_id":"pay-1"}',
         }
     )
     headers = _make_signed_headers(body, "test-secret")
@@ -146,7 +145,7 @@ async def test_cp_webhook_parse_authorized_status(monkeypatch):
     assert event.amount == 9999
 
 
-async def test_cp_webhook_parse_json_data_as_dict(monkeypatch):
+async def test_cp_webhook_parses_the_pass_through_field_the_vendor_actually_sends(monkeypatch):
     monkeypatch.setattr("src.infrastructure.payments.cloudpayments.CONFIG.CLOUDPAYMENTS_API_SECRET", "test-secret")
 
     provider = CloudPaymentsProvider()
@@ -156,7 +155,7 @@ async def test_cp_webhook_parse_json_data_as_dict(monkeypatch):
             "Amount": 10,
             "Currency": "RUB",
             "Status": "Completed",
-            "JsonData": {"key": "value"},
+            "Data": {"key": "value"},
         }
     )
     headers = _make_signed_headers(body, "test-secret")
@@ -719,3 +718,61 @@ async def test_cp_cancel_already_cancelled_subscription_is_false_not_error(monke
     provider = CloudPaymentsProvider(transport=httpx2.MockTransport(handler))
 
     assert await provider.cancel_subscription("gone") is False
+
+
+def test_a_notification_carries_our_payment_id_even_without_pass_through_data():
+    event = CloudPaymentsProvider._parse_notification(
+        {
+            "TransactionId": 987,
+            "Amount": 100.0,
+            "Currency": "RUB",
+            "Status": "Completed",
+            "InvoiceId": "pay-uuid-7",
+        }
+    )
+
+    assert event.metadata["payment_id"] == "pay-uuid-7"
+
+
+def test_a_failed_notification_is_recognised_without_a_status_field():
+    event = CloudPaymentsProvider._parse_notification(
+        {
+            "TransactionId": 5,
+            "Amount": 100.0,
+            "Currency": "RUB",
+            "InvoiceId": "pay-9",
+            "ReasonCode": 5051,
+            "Reason": "Insufficient funds",
+        }
+    )
+
+    assert event.event_type == WebhookEventType.PAYMENT_FAILED
+    assert event.metadata["error"] == "Insufficient funds"
+
+
+def test_the_find_endpoint_keeps_its_own_pass_through_field():
+    event = CloudPaymentsProvider._parse_transaction_model(
+        {
+            "TransactionId": 3,
+            "Amount": 10.0,
+            "Currency": "RUB",
+            "Status": "Completed",
+            "JsonData": {"payment_id": "pay-3"},
+        }
+    )
+
+    assert event.metadata["payment_id"] == "pay-3", "/payments/find echoes JsonData, notifications echo Data"
+
+
+def test_card_expiry_is_read_from_the_field_the_vendor_actually_sends():
+    event = CloudPaymentsProvider._parse_notification(
+        {
+            "TransactionId": 1,
+            "Amount": 10.0,
+            "Currency": "RUB",
+            "Status": "Completed",
+            "CardExpDate": "11/23",
+        }
+    )
+
+    assert (event.card_expiry_month, event.card_expiry_year) == (11, 2023)

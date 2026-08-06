@@ -1,8 +1,9 @@
 import asyncio
 import base64
+import time
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import orjson
@@ -52,6 +53,26 @@ def _fast_echo_tail(monkeypatch):
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.TIMEOUTS", fast)
 
 
+class CallerEar:
+    def __init__(self, bytes_per_ms: float) -> None:
+        self._bytes_per_ms = bytes_per_ms
+        self.audible_until = 0.0
+        self.first_audio_at: float | None = None
+
+    def hears(self, payload: str) -> None:
+        now = time.monotonic()
+        if self.first_audio_at is None:
+            self.first_audio_at = now
+        played_ms = len(base64.b64decode(payload)) / self._bytes_per_ms
+        self.audible_until = max(now, self.audible_until) + played_ms / 1000
+
+    def silent_for(self) -> float:
+        return max(0.0, time.monotonic() - self.audible_until)
+
+    def still_playing(self) -> bool:
+        return self.audible_until > time.monotonic()
+
+
 class ParityLeg:
     """A real call handler + a uniform probe over its caller-facing sinks, so one spec reads identically on both."""
 
@@ -59,6 +80,24 @@ class ParityLeg:
         self.name = name
         self.h = handler
         handler._launch_control_decision = lambda _msgs: None
+        self.ear = CallerEar(handler._cp_bytes_per_ms)
+        if name == "web":
+            browser = handler.send_to_browser
+
+            async def _to_browser(msg, *args, **kwargs):
+                if isinstance(msg, dict) and msg.get("type") == "audio":
+                    self.ear.hears(msg["audio"])
+                return await browser(msg, *args, **kwargs)
+
+            handler.send_to_browser = AsyncMock(side_effect=_to_browser)
+        else:
+            carrier = handler.telephony.send_audio
+
+            async def _to_carrier(ws, delta, *args, **kwargs):
+                self.ear.hears(delta)
+                return await carrier(ws, delta, *args, **kwargs)
+
+            handler.telephony.send_audio = AsyncMock(side_effect=_to_carrier)
 
     @property
     def idle_reengaged(self) -> bool:
@@ -127,8 +166,8 @@ class ParityLeg:
             for c in self.h.provider_ws.send.await_args_list
         )
 
-    def ended(self) -> bool:  # web hangs up via _end_browser_call (→ finalized); telephony via request_hangup
-        return self.h.state.finalized if self.name == "web" else self.h.request_hangup.await_count > 0
+    def ended(self) -> bool:  # REAL state on both legs, never a mock counter
+        return self.h.state.finalized if self.name == "web" else self.h.hangup_state.requested
 
     async def nudge(self, elapsed: float, timeout: float) -> None:
         await self.h._maybe_idle_reengage(elapsed, timeout)
@@ -148,6 +187,64 @@ class ParityLeg:
         delta = base64.b64encode(b"\x00" * 160).decode()  # 20 ms of mulaw @ 8 kHz
         for _ in range(frames):
             await self.h._handle_audio_delta_event({"item_id": "A", "delta": delta})
+
+    def queued_playback(self) -> int:
+        return self.h.state.marks_pending if self.name == "telephony" else 0
+
+    def vad_armed(self) -> bool:
+        return self.h._cp_enable_caller_vad.await_count > 0
+
+    def arm_vad_watcher(self) -> None:
+        self.h._cp_enable_caller_vad = AsyncMock()
+
+    def fail_mid_response(self) -> None:
+        self.h._cp_record_response_usage = AsyncMock(side_effect=RuntimeError("pricing sink down"))
+
+    def carrier_still_playing(self, frames: int) -> None:
+        if self.name == "telephony":  # web has no mark queue — its drain reads the playback clock
+            self.h.state.marks_pending = frames
+
+    async def drain_playback(self) -> None:
+        if self.name == "web":
+            await self.h._drain_assistant_audio()
+        else:
+            await self.h.lifecycle_manager.drain_playback()
+
+    def discarded_playback(self) -> bool:  # web tells the browser to drop its queue; telephony clears the carrier
+        if self.name == "web":
+            return any(
+                c.args and isinstance(c.args[0], dict) and c.args[0].get("type") == "stop_playback"
+                for c in self.h.send_to_browser.call_args_list
+            )
+        return self.h.telephony.send_clear.await_count > 0
+
+    def playback_cut(self) -> bool:
+        if self.name == "web":
+            return any(
+                c.args
+                and isinstance(c.args[0], dict)
+                and (
+                    c.args[0].get("type") == "stop_playback"
+                    or (c.args[0].get("type") == "user_speaking" and c.args[0].get("speaking") is True)
+                )
+                for c in self.h.send_to_browser.call_args_list
+            )
+        return self.h.telephony.send_clear.await_count > 0
+
+    def truncate_sent(self) -> bool:
+        return any(
+            orjson.loads(c.args[0]).get("type") == "conversation.item.truncate"
+            for c in self.h.provider_ws.send.await_args_list
+            if c.args
+        )
+
+    async def caller_says(self, text: str) -> None:
+        if self.name == "web":
+            await self.h._handle_openai_message(
+                {"type": "conversation.item.input_audio_transcription.completed", "transcript": text}
+            )
+        else:
+            await self.h._handle_transcription({"transcript": text})
 
     async def caller_starts_speaking(self) -> None:
         if self.name == "web":
@@ -202,6 +299,13 @@ class ParityLeg:
         self.h.turn.leak_guard.file_search_narrated = file_search_attempted
         return await self.h._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
 
+    async def provider_error(self) -> None:
+        payload = {"type": "error", "error": {"code": "INTERNAL", "message": "boom"}}
+        if self.name == "web":
+            await self.h._handle_openai_message(payload)
+        else:
+            await self.h._handle_provider_error_event(payload)
+
     async def apply_end(self) -> None:  # the control plane classified the caller's goodbye as END
         await self.h._apply_end_decision()
 
@@ -238,7 +342,7 @@ def _web_leg() -> ParityLeg:
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
-    h._dead_turn_recovered = False
+    h._cp_remedy_attempted = False
     h.assistant_config = SimpleNamespace(
         teammates=[],
         workspace_id=None,
@@ -287,7 +391,7 @@ def _telephony_leg() -> ParityLeg:
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
-    h._dead_turn_recovered = False
+    h._cp_remedy_attempted = False
     h.websocket = AsyncMock()
     h.provider_ws = AsyncMock()
     h.provider_ws.state.name = "OPEN"
@@ -302,9 +406,7 @@ def _telephony_leg() -> ParityLeg:
         h.state.messages.append(msg)
 
     h.update_call_messages = AsyncMock(side_effect=_append)
-    h.finalize_call_once = AsyncMock()
-    h.request_hangup = AsyncMock()
-    h.send_mark = AsyncMock()
+    h.finalize_call_once = AsyncMock()  # real body does DB + billing + recording; the only true seam here
     h.tools_executor = SimpleNamespace(
         tools=ToolClassification(frozenset({"end_call"}), frozenset(), frozenset()),
         generation=0,
@@ -953,7 +1055,7 @@ async def test_parity_the_clock_is_held_until_the_caller_has_HEARD_the_answer(ma
     await leg.stream_provider_audio(30.0)  # a 30 s answer, all SENT at t=0
 
     clock[0] = 5.0
-    assert leg.idle_seconds == pytest.approx(-25.0), f"{leg.name}: sent is not heard — clock ran during playback"
+    assert leg.idle_seconds == pytest.approx(-25.0)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -970,4 +1072,201 @@ async def test_parity_a_barge_in_releases_audio_the_caller_will_never_hear(make_
     await leg.caller_starts_speaking()  # the rest of that answer is dropped, never played
 
     clock[0] = 25.0
-    assert leg.idle_seconds == pytest.approx(23.0), f"{leg.name}: barge-in must reset the clock, not the old edge"
+    assert leg.idle_seconds == pytest.approx(23.0)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_provider_error_after_the_call_is_over_is_ignored(make_leg):
+    leg = make_leg()
+    leg.set_ending()
+    leg.h.state.finalized = True
+
+    await leg.provider_error()
+
+    assert leg.assistant_lines() == [], f"{leg.name}: spoke into a call that was already over"
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_raising_response_done_still_settles_the_turn(make_leg, monkeypatch):
+    leg = make_leg()
+    monkeypatch.setattr(  # ONE target now — both legs run the same spine
+        "src.handlers.call_helpers.control_plane.process_response_output",
+        AsyncMock(side_effect=RuntimeError("boom")),
+    )
+    leg.h.turn.audio_forwarded = True
+    leg.h.turn.heard_ms = 42
+
+    await leg.response_done(_TEXT_TURN, heard=True)
+
+    assert leg.h.turn.heard_ms is None
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_kb_citations_survive_to_the_caller_facing_line(make_leg):
+    leg = make_leg()
+    cited = [{"content": [{"type": "output_audio", "transcript": "Мы работаем с девяти до девяти."}]}]
+    leg.h.turn.audio_forwarded = True
+
+    with patch(
+        "src.handlers.call_helpers.control_plane.process_response_output",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                narrated_search=False,
+                citations=[{"file_id": "f1", "quote": "с 9 до 21"}],
+                produced_real_turn=lambda _heard: True,
+                committable_text=lambda _heard, _cut: "Мы работаем с девяти до девяти.",
+            )
+        ),
+    ):
+        await leg.response_done(cited, heard=True)
+
+    stored = [m for m in leg.h.state.messages if getattr(m, "citations", None)]
+    assert stored
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_duplicate_transcript_does_not_re_run_the_control_decision(make_leg):
+    leg = make_leg()
+    leg.h._launch_control_decision = MagicMock()
+
+    await leg.caller_says("переведите меня на техподдержку")
+    await leg.caller_says("переведите меня на техподдержку")
+
+    assert leg.h._launch_control_decision.call_count == 1
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_talking_over_an_injected_line_discards_queued_playback(make_leg):
+    leg = make_leg()
+    leg.h._cp_self_speech = IDLE_REENGAGE_LINE  # a nudge is mid-flight
+
+    await leg.caller_says("да я тут, слушаю")
+
+    assert leg.discarded_playback()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_hangup_drain_waits_for_a_long_goodbye(make_leg, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    leg = make_leg()
+
+    await leg.stream_provider_audio(9.0)  # a 9 s closing answer, all SENT at once
+    leg.carrier_still_playing(450)
+
+    async def advance(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr("asyncio.sleep", advance)
+    start = clock[0]
+    await leg.drain_playback()
+    slept = clock[0] - start
+
+    assert slept >= 9.0
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_discarding_playback_clears_the_playback_ledger(make_leg):
+    leg = make_leg()
+    leg.carrier_still_playing(30)
+    await leg.h._cp_discard_queued_playback()
+    assert leg.discarded_playback()
+    assert leg.queued_playback() == 0
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_caller_is_still_hearing_us_after_the_last_byte_is_sent(make_leg):
+    leg = make_leg()
+
+    await leg.stream_provider_audio(2.0)
+
+    assert leg.ear.still_playing()
+    assert leg.ear.silent_for() == 0.0
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_caller_who_was_sent_nothing_hears_nothing(make_leg):
+    leg = make_leg()
+
+    assert leg.ear.first_audio_at is None
+    assert not leg.ear.still_playing()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_normal_barge_in_cuts_playback_and_tells_the_model(make_leg):
+    leg = make_leg()
+    await leg.stream_provider_audio(1.0)
+
+    await leg.caller_starts_speaking()
+
+    assert leg.playback_cut()
+    assert leg.truncate_sent()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_barge_in_after_response_done_still_cuts_playback(make_leg):
+    leg = make_leg()
+    await leg.stream_provider_audio(1.0)
+    await leg.response_done([{"type": "message", "content": [{"type": "audio", "transcript": "Готово."}]}], heard=True)
+
+    await leg.caller_starts_speaking()
+
+    assert leg.playback_cut()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_superseded_turn_tells_the_model_what_the_caller_heard(make_leg):
+    leg = make_leg()
+    await leg.stream_provider_audio(1.0)
+
+    await leg.h._cp_supersede_playback()
+
+    sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
+    assert any(m.get("type") == "conversation.item.truncate" for m in sent)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_failed_greeting_response_still_arms_caller_vad(make_leg):
+    leg = make_leg()
+    leg.arm_vad_watcher()
+    leg.h.state.waiting_for_initial_greeting = True
+    leg.fail_mid_response()
+
+    await leg.response_done(
+        [{"type": "message", "content": [{"type": "audio", "transcript": "Здравствуйте!"}]}], heard=True
+    )
+
+    assert not leg.h.state.waiting_for_initial_greeting
+    assert leg.vad_armed()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_vad_arms_on_the_greetings_first_audio_byte(make_leg):
+    leg = make_leg()
+    leg.arm_vad_watcher()
+    leg.h.state.waiting_for_initial_greeting = True
+
+    assert not leg.vad_armed()
+
+    await leg.stream_provider_audio(0.02)
+
+    assert leg.vad_armed()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_vad_stays_off_until_the_greeting_starts_speaking(make_leg):
+    leg = make_leg()
+    leg.arm_vad_watcher()
+    leg.h.state.waiting_for_initial_greeting = True
+
+    await leg.stream_provider_audio(0.0)
+
+    assert not leg.vad_armed()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_provider_audio_is_refused_once_the_call_is_ending(make_leg):
+    leg = make_leg()
+    leg.set_ending()
+    await leg.stream_provider_audio(0.4)
+    assert not leg.audio_emitted()

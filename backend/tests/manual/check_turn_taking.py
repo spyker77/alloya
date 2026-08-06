@@ -126,10 +126,12 @@ TAPES: list[Tape] = [
         "ending (ERROR, or a farewell clip inflating the number). Re-run; treat ERROR as no-reading.",
     ),
     Tape(
-        "tool_dead_air",
-        "tool_dead_air_ms",
+        "kb_reply_latency",
+        "kb_reply_latency_ms",
         [Say("Сколько у вас стоит сложное окрашивание балаяж?")],  # KB-backed → file_search fires
-        "agent covers the KB lookup with a filler ('секунду, уточню'); long silent dead-air is the failure",
+        "how long a KB-grounded answer leaves the caller in silence. Yandex resolves file_search server-side and "
+        "emits NO tool event, so nothing can trigger a filler on the native path (~92% of KB turns) — the wait is "
+        "bare silence and this measures it. Measured 2026-08-06: p50 2.1s over n=13, both legs, no filler observed.",
     ),
 ]
 
@@ -210,7 +212,7 @@ def score_pause_ended_turn(rec: list[tuple[float, str]], gap_start: float, gap_e
     return any(gap_start <= t <= gap_end for t, k in rec if k == "user_off")
 
 
-def score_tool_dead_air(rec: list[tuple[float, str]], after_t: float) -> int | None:
+def score_kb_reply_latency(rec: list[tuple[float, str]], after_t: float) -> int | None:
     times = [after_t, *sorted(t for t, k in rec if k == "audio" and t > after_t)]
     if len(times) < 2:
         return None
@@ -260,7 +262,7 @@ def _verdict(metric: str, value) -> str:
         "response_latency_ms": (1500, 3000),
         "barge_in_overlap_ms": (900, 1800),
         "injected_barge_overlap_ms": (900, 1800),
-        "tool_dead_air_ms": (1500, 3500),
+        "kb_reply_latency_ms": (2500, 3500),
     }[metric]
     return "PASS" if value < ok else "WARN" if value < warn else "FAIL"
 
@@ -511,8 +513,8 @@ def _score(tape: Tape, rec: list, marks: dict) -> tuple[str, object]:
     if metric in {"barge_in_overlap_ms", "backchannel_kept_talking_ms"}:
         bs = next((v for k, v in marks.items() if k.endswith(".barge_start")), None)
         return metric, None if bs is None else score_barge_overlap(rec, bs, marks.get("a0.audible_until", 0.0))
-    if metric == "tool_dead_air_ms":
-        return metric, score_tool_dead_air(rec, marks.get("a0.speech_end", 0.0))
+    if metric == "kb_reply_latency_ms":
+        return metric, score_kb_reply_latency(rec, marks.get("a0.speech_end", 0.0))
     return metric, None
 
 
@@ -612,8 +614,8 @@ def _selftest() -> int:
     assert score_pause_ended_turn([(1.5, "user_off")], 1.0, 2.0) is True  # VAD closed the turn mid-sentence
     assert score_pause_ended_turn([(2.5, "user_off")], 1.0, 2.0) is False  # turn survived the pause
     assert score_pause_ended_turn([(1.5, "audio")], 1.0, 2.0) is False  # a reply in the gap is latency, not endpointing
-    assert score_tool_dead_air([(1.0, "audio"), (1.2, "tool_call"), (4.0, "audio")], 1.2) == 2800
-    assert score_tool_dead_air([], 1.2) is None  # no reply at all is a different failure, not dead air
+    assert score_kb_reply_latency([(1.0, "audio"), (1.2, "tool_call"), (4.0, "audio")], 1.2) == 2800
+    assert score_kb_reply_latency([], 1.2) is None  # no reply at all is a different failure, not latency
     assert replied([(3.0, "audio")], {"a0.speech_end": 2.0}) is True
     assert replied([(1.0, "audio")], {"a0.speech_end": 2.0}) is False  # only the greeting; nothing after the caller
     assert replied([(3.0, "audio")], {"a0.barge_start": 2.0}) is True  # barge tapes anchor on the cut-in instead

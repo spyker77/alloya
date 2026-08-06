@@ -201,16 +201,20 @@ class YclientsClient:
         params = {"client_id": client_id, "start_date": start_date, "count": 50}
         return _ensure_list(await self._request("GET", f"/api/v1/records/{cid}", params))
 
-    async def update_record(
+    async def reschedule_record(
         self,
         record_id: int,
-        fields: dict[str, Any],
+        when: str,
+        comment: str | None = None,
         company_id: int | None = None,
     ) -> dict[str, Any]:
         cid = company_id or self._company_id
         if cid is None:
-            raise IntegrationConfigError("company_id is required to update a record")
-        data = await self._request("PUT", f"/api/v1/record/{cid}/{record_id}", json=fields)
+            raise IntegrationConfigError("company_id is required to reschedule a record")
+        body: dict[str, Any] = {"datetime": when}
+        if comment:
+            body["comment"] = comment
+        data = await self._request("PUT", f"/api/v1/book_record/{cid}/{record_id}", json=body)
         return dict(data) if isinstance(data, dict) else {}
 
     async def delete_record(self, record_id: int, company_id: int | None = None) -> None:

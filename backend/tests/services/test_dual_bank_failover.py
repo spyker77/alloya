@@ -173,12 +173,18 @@ async def test_reconciler_polls_each_rail_with_its_own_client(
     called_with = []
 
     class _FakeTBankProvider:
-        async def get_status(self, invoice_id):
+        async def get_sbp_status(self, qrc_id):
+            return None
+
+        async def get_invoice_status(self, invoice_id):
             called_with.append(("tbank", invoice_id))
             return None  # treated as "still pending"
 
     class _FakeTochkaProvider:
-        async def get_status(self, invoice_id):
+        async def get_sbp_status(self, qrc_id):
+            return None
+
+        async def get_invoice_status(self, invoice_id):
             called_with.append(("tochka", invoice_id))
             return None
 
@@ -189,7 +195,7 @@ async def test_reconciler_polls_each_rail_with_its_own_client(
             return _FakeTochkaProvider()
         raise ValueError(provider_enum)
 
-    monkeypatch.setattr("src.services.payment_reconciler.create_payment_provider", fake_factory)
+    monkeypatch.setattr("src.services.payment_reconciler.create_wire_provider", fake_factory)
 
     stats = await PaymentReconciler().reconcile_wire_invoices()
 
@@ -221,7 +227,10 @@ async def test_reconciler_polls_tochka_by_document_id_from_provider_data(
     called_with = []
 
     class _FakeTochkaProvider:
-        async def get_status(self, invoice_id):
+        async def get_sbp_status(self, qrc_id):
+            return None
+
+        async def get_invoice_status(self, invoice_id):
             called_with.append(invoice_id)
             return None
 
@@ -229,7 +238,7 @@ async def test_reconciler_polls_tochka_by_document_id_from_provider_data(
         assert provider_enum == PaymentProviderEnum.TOCHKA_BUSINESS
         return _FakeTochkaProvider()
 
-    monkeypatch.setattr("src.services.payment_reconciler.create_payment_provider", fake_factory)
+    monkeypatch.setattr("src.services.payment_reconciler.create_wire_provider", fake_factory)
 
     await PaymentReconciler().reconcile_wire_invoices()
 

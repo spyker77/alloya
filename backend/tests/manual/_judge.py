@@ -1,3 +1,4 @@
+from functools import cache
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -113,10 +114,9 @@ _KIND_HINTS: dict[JudgeKind, str] = {
 }
 
 
-quality_judge = Agent(
-    build_openrouter_model(JUDGE_MODEL),
-    output_type=QualityAssessment,
-)
+@cache
+def quality_judge() -> Agent:
+    return Agent(build_openrouter_model(JUDGE_MODEL), output_type=QualityAssessment)
 
 
 async def judge(text: str, kind: JudgeKind, transcript: str | None) -> QualityAssessment:
@@ -129,7 +129,7 @@ async def judge(text: str, kind: JudgeKind, transcript: str | None) -> QualityAs
         text=text,
         context_block=context_block,
     )
-    result = await quality_judge.run(prompt)
+    result = await quality_judge().run(prompt)
     return result.output
 
 

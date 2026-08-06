@@ -100,3 +100,32 @@ def test_response_done_resets_leak_guard():
     assert eng.leak_guard.suppress_audio is True
     eng.on_response_done()
     assert eng.leak_guard.suppress_audio is False
+
+
+def test_speaking_after_a_finished_response_does_not_truncate_it():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    _advance(eng, 3.0)
+    eng.on_response_done()
+
+    _advance(eng, 9.0)
+
+    assert eng.on_speech_started() == []
+
+
+def test_the_playback_clock_survives_response_done():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    eng.on_response_done()
+
+    assert eng.remaining_playback_ms(BROWSER_BYTES_PER_MS) > 0
+
+
+def test_a_finished_response_is_not_reported_as_interrupted():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    eng.on_response_done()
+
+    eng.on_speech_started()
+
+    assert eng.was_interrupted() is False

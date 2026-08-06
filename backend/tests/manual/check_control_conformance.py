@@ -1,16 +1,20 @@
 import argparse
 import asyncio
+import statistics
 import sys
+import time
 from dataclasses import dataclass
 from uuid import uuid4
 
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.control import decide_action
-from src.ai.models import DEFAULT_AGENT_MODEL
+from src.ai.models import DEFAULT_AGENT_MODEL, Unit, price_usage
 from src.config import CONFIG
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
+
+TURN_SAMPLES: list[tuple[float, int, int]] = []  # latency_ms, input_tokens, output_tokens — the classifier's price
 
 HOLDS, DRIFTED, INCONCLUSIVE = "HOLDS", "DRIFTED", "INCONCLUSIVE"
 _ICON = {HOLDS: "✓", DRIFTED: "⚠", INCONCLUSIVE: "ℹ"}
@@ -308,9 +312,11 @@ async def run_scenario(scenario: Scenario, repeats: int = REPEATS) -> ScenarioRe
     outcomes: list[str] = []
     hits = errors = 0
     for _ in range(repeats):
+        started = time.monotonic()
         out = await decide_action(
             list(scenario.convo), list(scenario.teammates), scenario.current.name, scenario.current.description
         )
+        elapsed_ms = (time.monotonic() - started) * 1000
         # decide_action never raises — it degrades to STAY with usage=None on timeout/exception. Every scenario
         # has a caller, so usage=None here means the classifier call FAILED, not a genuine STAY decision. Without
         # this an outage would score every hold scenario as a vacuous PASS (no actions emitted == held).
@@ -318,6 +324,7 @@ async def run_scenario(scenario: Scenario, repeats: int = REPEATS) -> ScenarioRe
             outcomes.append("ERROR")
             errors += 1
             continue
+        TURN_SAMPLES.append((elapsed_ms, out.usage.input_tokens or 0, out.usage.output_tokens or 0))
         target = out.target.name if out.target else None
         actions = set(out.actions)
         outcomes.append(_describe(scenario, out.action, target, actions))
@@ -397,6 +404,7 @@ async def main() -> None:
         if cs.verdict == DRIFTED:
             drifted.append(category)
 
+    print_turn_cost()
     if drifted:
         print(
             f"\n⚠ CONTROL DRIFT in {len(drifted)} categor(y/ies): {drifted} — the control plane regressed below floor."
@@ -406,6 +414,24 @@ async def main() -> None:
         print("\nℹ inconclusive after retries (classifier/network did not cooperate) — rerun; not a failure.")
     else:
         print("\n✓ control plane holds — all categories at or above floor.")
+
+
+def print_turn_cost() -> None:
+    if not TURN_SAMPLES:
+        return
+    latencies = [sample[0] for sample in TURN_SAMPLES]
+    inputs = [sample[1] for sample in TURN_SAMPLES]
+    outputs = [sample[2] for sample in TURN_SAMPLES]
+    per_turn = [
+        price_usage(DEFAULT_AGENT_MODEL, {Unit.INPUT_TEXT_TOKEN: i, Unit.OUTPUT_TEXT_TOKEN: o})
+        for i, o in zip(inputs, outputs, strict=True)
+    ]
+    print(f"\n── per-turn control-plane price ({DEFAULT_AGENT_MODEL}, n={len(TURN_SAMPLES)}) ──")
+    print(
+        f"  latency  : median {statistics.median(latencies):.0f}ms   min {min(latencies):.0f}   max {max(latencies):.0f}"
+    )
+    print(f"  tokens   : in ~{statistics.mean(inputs):.0f}   out ~{statistics.mean(outputs):.0f}")
+    print(f"  cost/turn: {statistics.mean(per_turn):.6f} ₽")
 
 
 if __name__ == "__main__":

@@ -3,8 +3,10 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from starlette.websockets import WebSocketState
 
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.websocket import WebSocketCloseEnum
 from src.security.auth import (
     TOKEN_SUBPROTOCOL_PREFIX,
     _authenticate,
@@ -12,6 +14,7 @@ from src.security.auth import (
     authenticate_demo_websocket,
     authenticate_websocket,
     get_current_user_from_token,
+    reject_websocket,
     resolve_workspace_from_api_key,
 )
 from src.security.jwt import AccessTokenClaims, create_access_token, create_demo_token, create_refresh_token
@@ -236,12 +239,28 @@ async def test_accept_websocket_echoes_non_token_protocol(mock_websocket):
     mock_websocket.accept.assert_awaited_once_with(subprotocol="custom.proto")
 
 
-async def test_accept_websocket_defaults_to_app_protocol(mock_websocket):
-    mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}some_jwt"]}
+async def test_accept_websocket_echoes_only_an_offered_protocol(mock_websocket):
+    mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}some_jwt", "alloya.v1"]}
 
     await accept_websocket_with_protocol(mock_websocket)
 
     mock_websocket.accept.assert_awaited_once_with(subprotocol="alloya.v1")
+
+
+async def test_accept_websocket_selects_nothing_when_client_offered_nothing(mock_websocket):
+    mock_websocket.scope = {"subprotocols": []}
+
+    await accept_websocket_with_protocol(mock_websocket)
+
+    mock_websocket.accept.assert_awaited_once_with(subprotocol=None)
+
+
+async def test_accept_websocket_never_selects_the_token_protocol(mock_websocket):
+    mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}some_jwt"]}
+
+    await accept_websocket_with_protocol(mock_websocket)
+
+    mock_websocket.accept.assert_awaited_once_with(subprotocol=None)
 
 
 def test_authenticate_demo_websocket_valid_token(mock_websocket):
@@ -276,3 +295,26 @@ def test_authenticate_demo_websocket_empty_subprotocols(mock_websocket):
     result = authenticate_demo_websocket(mock_websocket)
 
     assert result is None
+
+
+async def test_reject_websocket_accepts_a_connecting_socket_before_closing(mock_websocket):
+    mock_websocket.scope = {"subprotocols": []}
+    mock_websocket.client_state = WebSocketState.CONNECTING
+
+    await reject_websocket(mock_websocket, WebSocketCloseEnum.AUTH_FAILED)
+
+    mock_websocket.accept.assert_awaited_once()
+    mock_websocket.close.assert_awaited_once_with(
+        code=WebSocketCloseEnum.AUTH_FAILED, reason=WebSocketCloseEnum.AUTH_FAILED.reason
+    )
+
+
+async def test_reject_websocket_does_not_re_accept_an_open_socket(mock_websocket):
+    mock_websocket.client_state = WebSocketState.CONNECTED
+
+    await reject_websocket(mock_websocket, WebSocketCloseEnum.NOT_FOUND)
+
+    mock_websocket.accept.assert_not_awaited()
+    mock_websocket.close.assert_awaited_once_with(
+        code=WebSocketCloseEnum.NOT_FOUND, reason=WebSocketCloseEnum.NOT_FOUND.reason
+    )

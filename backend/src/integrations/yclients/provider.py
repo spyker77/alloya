@@ -290,8 +290,14 @@ async def _run_reschedule_appointment(client: YclientsClient, args: dict[str, An
     if record_id is None or not when:
         raise IntegrationConfigError("record_id and datetime are required to reschedule")
 
-    updated = await client.update_record(int(record_id), {"datetime": when})
-    moved_to = str(updated.get("datetime") or when)[:16].replace("T", " ")
+    updated = await client.reschedule_record(int(record_id), when)
+    confirmed = updated.get("datetime")
+    if not confirmed:
+        return IntegrationOutcome.written(
+            f"Запрос на перенос записи №{record_id} отправлен. Салон подтвердит новое время отдельно.",
+            str(record_id),
+        )
+    moved_to = str(confirmed)[:16].replace("T", " ")
     return IntegrationOutcome.written(f"Запись №{record_id} перенесена на {moved_to}.", str(record_id))
 
 

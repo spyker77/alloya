@@ -87,12 +87,26 @@ async def test_audio_reaching_the_caller_always_settles_the_debt(aged):
 )
 async def test_the_ladder_never_skips_the_re_drive_rung(aged, acked, audio_out, suppressed):
     handler = _handler(acked=acked, audio_out=audio_out, suppressed=suppressed, aged=aged)
-    handler._cp_redriven = False
+    handler._cp_remedy_attempted = False
 
     await handler._cp_tick_response_debt()
 
     if handler._reconnect_requested:
         pytest.fail(f"reconnected without ever re-driving (aged={aged}, acked={acked}, suppressed={suppressed})")
+
+
+@given(
+    aged=st.floats(min_value=TIMEOUTS.PROVIDER_QUIET_DEADLINE + 0.5, max_value=60.0, allow_nan=False),
+    acked=st.booleans(),
+)
+async def test_a_turn_that_already_had_its_one_remedy_escalates_instead_of_re_driving(aged, acked):
+    handler = _handler(acked=acked, audio_out=False, suppressed=(), aged=aged)
+    handler._cp_remedy_attempted = True
+
+    await handler._cp_tick_response_debt()
+
+    assert not _drove(handler)
+    assert handler._reconnect_requested is True
 
 
 @given(

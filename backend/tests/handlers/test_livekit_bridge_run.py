@@ -86,6 +86,17 @@ def _fake_source() -> MagicMock:
     return s
 
 
+def _gated_source() -> MagicMock:
+    s = _fake_source()
+    s.gate = asyncio.Event()
+
+    async def capture(*args, **kwargs) -> None:
+        await s.gate.wait()
+
+    s.capture_frame = AsyncMock(side_effect=capture)
+    return s
+
+
 def _sip_participant() -> MagicMock:
     p = MagicMock()
     p.identity = "sip_caller"  # a transfer adds a SECOND sip peer, so the bridge tracks the caller by identity
@@ -253,6 +264,25 @@ async def test_ws_clear_flushes_playout_on_bargein(monkeypatch):
     await _hangup(room, task)
 
     source.clear_queue.assert_called()  # barge-in dropped the queued TTS audio
+
+
+async def test_ws_clear_overtakes_audio_already_queued_for_playout(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _gated_source()
+    payload = lb.encode_media_for_ws(b"\x10\x00" * 160, lb.TRACK_CALLER)["media"]["payload"]
+    media = orjson.dumps({"event": "media", "media": {"payload": payload}}).decode()
+    ws = _FakeWS(incoming=[media] * 8 + [orjson.dumps({"event": "clear"}).decode()])
+    _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
+
+    task = await _start(room)
+    await asyncio.sleep(0.05)
+
+    source.clear_queue.assert_called()
+
+    source.gate.set()
+    await _hangup(room, task)
+
+    assert source.capture_frame.await_count == 1
 
 
 async def test_ws_mark_is_echoed_after_playout(monkeypatch):

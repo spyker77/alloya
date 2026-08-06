@@ -589,3 +589,28 @@ async def test_a_connection_without_reserve_setup_says_so(patch_integration_clie
             "iiko_find_free_tables",
             {"datetime": "2026-05-01T19:00:00", "guests": 2},
         )
+
+
+async def test_an_unconfirmed_reserve_is_not_announced_as_booked(patch_integration_client):
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/access_token"):
+            return _token_response()
+        if request.url.path.endswith("/reserve/create"):
+            return httpx2.Response(200, json={"reserveInfo": {"id": "res-10", "creationStatus": "InProgress"}})
+        return _error_response(400)
+
+    patch_integration_client(IikoCloudClient, handler)
+    output = await iiko_provider.execute_tool(
+        _make_context(RESERVE_CONTEXT),
+        "iiko_book_table",
+        {
+            "table_id": "t-4",
+            "datetime": "2026-05-01T19:00:00",
+            "guests": 4,
+            "name": "Дмитрий",
+            "phone": "+79991234567",
+        },
+    )
+
+    assert "забронирован" not in output.text
+    assert output.wrote is True

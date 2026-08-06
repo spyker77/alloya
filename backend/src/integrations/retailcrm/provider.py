@@ -26,7 +26,7 @@ from src.integrations.retailcrm.tools import (
 
 logger = logging.getLogger(__name__)
 
-REQUIRED_SCOPES = ("customer_read", "order_write", "task_write")
+REQUIRED_SCOPES = ("customer_read", "order_read", "order_write", "task_write")
 SITES_SCOPE = "reference_read"
 USERS_SCOPE = "user_read"
 TASK_TEXT_MAX = 255

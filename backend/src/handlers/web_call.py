@@ -22,18 +22,11 @@ from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.latency import CallLatencyObserver
-from src.handlers.call_helpers.messages import (
-    MessageBuilder,
-    MessageInput,
-    duplicates_last_caller,
-    is_meaningful_transcript,
-    supersedes_last_caller,
-)
+from src.handlers.call_helpers.messages import MessageBuilder, supersedes_last_caller
 from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
-from src.handlers.call_helpers.response_output import process_response_output
 from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, BROWSER_BYTES_PER_MS
-from src.handlers.call_helpers.state import TokenUsage, TurnLatencyTracker
+from src.handlers.call_helpers.state import ConversationState, TokenUsage, TurnLatencyTracker
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
@@ -50,20 +43,17 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 
-@dataclass
-class WebCallState:
+@dataclass(slots=True)
+class WebCallState(ConversationState):
     session_id: str
     start_time: datetime | None = None
     end_time: datetime | None = None
-    messages: list[MessageInput] = field(default_factory=list)
-    waiting_for_initial_greeting: bool = False
     ending: bool = False
-    finalized: bool = False
     tokens: TokenUsage = field(default_factory=TokenUsage)
-    last_response_heard: bool = False
 
 
 class WebCallHandler(ControlPlaneMixin):
+    state: WebCallState
     _cp_audio_rate = 24000  # browser leg is 24 kHz PCM16
     _cp_bytes_per_ms = BROWSER_BYTES_PER_MS
     _cp_chunk_seconds = TIMEOUTS.INJECTED_CHUNK_SECONDS
@@ -85,7 +75,6 @@ class WebCallHandler(ControlPlaneMixin):
         self.state = WebCallState(session_id=self.session_id)
         self.provider_ws: Any | None = None
         self.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
-        self.vad_enable_task: asyncio.Task | None = None
         self.silence_monitor_task: asyncio.Task | None = None
         self.max_duration_task: asyncio.Task | None = None
         self.turn = TurnEngine()
@@ -217,7 +206,7 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
         response = orjson.loads(raw_message)
-        self.turn.mark_provider_event()
+        self.turn.mark_provider_event(response.get("type", ""))
         await self._handle_openai_message(response)
 
     async def _handle_openai_message(self, response: dict) -> None:
@@ -244,26 +233,9 @@ class WebCallHandler(ControlPlaneMixin):
                         if not self._idle_nudge_in_flight:
                             self.clock.mark_activity()
                         await self.send_to_browser({"type": "audio", "audio": intent.delta})
+                        await self._cp_arm_greeting_vad()
             case "conversation.item.input_audio_transcription.completed":
-                transcript = response.get("transcript", "")
-                if self._cp_is_self_echo(transcript):
-                    return  # our own injected line echoing back through the mic — matched by CONTENT, not a timer
-                if transcript and not is_meaningful_transcript(transcript):
-                    logger.info(f"Web call {self.session_id} - Skipped junk transcript {transcript!r}")
-                elif transcript:
-                    msgs = self.state.messages
-                    if msgs and duplicates_last_caller(msgs[-1], transcript):
-                        return  # Yandex re-emitted the finished utterance verbatim — already recorded + sent
-                    spoke_over_injected_line = self._idle_nudge_in_flight
-                    self._cp_on_caller_turn()  # mid-monologue prefix = activity; re-arm ladder + dead-turn re-prompt
-                    if spoke_over_injected_line:
-                        await self.send_to_browser({"type": "stop_playback"})
-                    if supersedes_last_caller(msgs[-1] if msgs else None, transcript):
-                        msgs[-1] = MessageBuilder.caller_message(transcript)  # collapse the growing-prefix partial
-                    else:
-                        msgs.append(MessageBuilder.caller_message(transcript))
-                    await self.send_to_browser({"type": "transcript", "speaker": "user", "text": transcript})
-                    self._launch_control_decision(list(self.state.messages))
+                await self._cp_ingest_caller_transcript(response.get("transcript", ""))
             case "response.done":
                 await self._handle_response_done(response)
             case "input_audio_buffer.speech_started":
@@ -318,39 +290,37 @@ class WebCallHandler(ControlPlaneMixin):
             pass
 
     async def _handle_response_done(self, response: dict) -> None:
+        await self._cp_finish_response(response)
+
+    @property
+    def _cp_tools(self):
+        return self.tools
+
+    def _cp_spawn_tool_call(self, call: dict, generation: int):
+        return self._dispatch_and_mark_terminal(call, generation)
+
+    async def _cp_commit_injected_line(self, text: str) -> None:
+        await self._cp_commit_assistant_turn(text, None)
+
+    async def _cp_commit_assistant_turn(self, text: str, citations: list | None) -> None:
+        self.state.messages.append(MessageBuilder.assistant_message(text, citations=citations))
+        await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": text})
+
+    async def _cp_record_response_usage(self, response: dict) -> None:
         usage = response.get("response", {}).get("usage", {})
         if usage:
             self.state.tokens.update_from_openai(usage, cached_inclusive=self.realtime.cached_tokens_inclusive)
 
-        is_greeting = self.state.waiting_for_initial_greeting
+    async def _cp_commit_caller_turn(self, text: str) -> None:
+        messages = self.state.messages
+        if supersedes_last_caller(messages[-1] if messages else None, text):
+            messages[-1] = MessageBuilder.caller_message(text)
+        else:
+            messages.append(MessageBuilder.caller_message(text))
+        await self.send_to_browser({"type": "transcript", "speaker": "user", "text": text})
 
-        output_items = response.get("response", {}).get("output", [])
-        generation = self._cp_tool_generation()  # the tool set this turn was authored against
-        out = await process_response_output(
-            output_items,
-            self.tools,
-            lambda call: self._dispatch_and_mark_terminal(call, generation),
-            log_id=f"Web call {self.session_id}",
-        )
-
-        # Resolve the KB-recovery query BEFORE we append the model's turn below (so the caller's question is "pending").
-        kb_query = self._cp_kb_recovery_query(out.narrated_search)
-        heard = self.turn.audio_forwarded
-        committable = out.committable_text(heard, self.turn.was_interrupted())
-        if committable:
-            self.state.messages.append(MessageBuilder.assistant_message(committable))
-            await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": committable})
-
-        self.state.last_response_heard = heard
-        self.turn.on_response_done()
-
-        # Enable VAD in background after greeting to avoid blocking the event loop. Runs before the control tail;
-        # greeting and dead-turn recovery are mutually exclusive (greeting-only vs non-greeting), so order is moot.
-        if self.state.waiting_for_initial_greeting:
-            self.state.waiting_for_initial_greeting = False
-            self.vad_enable_task = asyncio.create_task(self._delayed_enable_turn_detection())
-
-        self._cp_spawn_control_tail(is_greeting, out.produced_real_turn(heard), kb_query)
+    async def _cp_discard_queued_playback(self) -> None:
+        await self.send_to_browser({"type": "stop_playback"})
 
     def _dispatch_and_mark_terminal(self, call: dict, generation: int):
         if (call.get("name") or "") == END_CALL.name:
@@ -459,10 +429,6 @@ class WebCallHandler(ControlPlaneMixin):
         )
         return True
 
-    async def _cp_persist_assistant_line(self, text: str) -> None:
-        self.state.messages.append(MessageBuilder.assistant_message(text))
-        await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": text})
-
     async def _cp_send_audio_chunk(self, pcm: bytes, rate: int) -> None:
         await self.send_to_browser({"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True})
 
@@ -480,8 +446,12 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _cp_supersede_playback(self) -> None:
         self._cp_stop_self_speech()
-        self.turn.discard_active()  # stop_playback only clears what is QUEUED; without this the superseded
-        await self.send_to_browser({"type": "stop_playback"})  # response keeps streaming over the handoff
+        item = self.turn.discard_active()
+        if item is not None and self.provider_ws is not None:
+            self.turn.heard_ms = self.turn.played_ms()
+            cut = TruncateResponse(item, self.turn.heard_ms)
+            await self.provider_ws.send(orjson.dumps(truncate_command(cut)).decode())
+        await self.send_to_browser({"type": "stop_playback"})
 
     def _cp_tool_generation(self) -> int:
         return self.dispatcher.generation
@@ -512,14 +482,6 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _cp_on_reopen_failure(self) -> None:
         await self._force_end("reconnect_failed")  # emit call_ended — don't leave the browser on a silent close
-
-    async def _delayed_enable_turn_detection(self) -> None:
-        try:
-            await asyncio.sleep(TIMEOUTS.VAD_ENABLE_GRACE)
-            if self.provider_ws and not self.state.finalized:
-                await self._cp_enable_caller_vad()
-        except Exception as e:
-            logger.warning(f"Failed to enable turn detection for session {self.session_id}: {e}")
 
     async def _record_session_cost(self) -> None:
         await CostService.record_cost(

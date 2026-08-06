@@ -55,4 +55,4 @@ what the **vendor** received and what the caller was told — never on internal 
 
 Local e2e proves *our wiring*, not that Exolve routes the DID. `check_telephony_qa.py` codes the AI-to-AI form —
 point `CALLER_ID`/`DEST_NUMBER` at **two** owned DIDs (sidesteps the Exolve 400 on a single-DID self-call), run
-`--scenarios happy_path` on a schedule against prod, alert on failure.
+`--scenarios happy_path` on demand against prod after a telephony change, alert on failure — never on a schedule (it dials a real DID and drives a real model).

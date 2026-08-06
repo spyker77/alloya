@@ -250,45 +250,43 @@ async def test_sbp_qr_rejects_missing_merchant_id(tochka_config):
     assert "MERCHANT_ID" in result.error
 
 
-async def test_get_status_maps_paid(tochka_config, mock_json_handler):
+async def test_get_invoice_status_maps_paid(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Data": {"paymentStatus": "payment_paid"}, "Links": {}, "Meta": {}})
     provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
-    event = await provider.get_status("doc-uuid-123")
+    event = await provider.get_invoice_status("doc-uuid-123")
     assert event is not None
     assert event.event_type == WebhookEventType.PAYMENT_SUCCEEDED
-    # Status-polling result still keys by documentId; reconciler patches it to
-    # invoice_number before passing to _find_payment_by_event.
     assert event.provider_transaction_id == "doc-uuid-123"
 
 
-async def test_get_status_maps_expired_to_failed(tochka_config, mock_json_handler):
+async def test_get_invoice_status_maps_expired_to_failed(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Data": {"paymentStatus": "payment_expired"}, "Links": {}, "Meta": {}})
     provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
-    event = await provider.get_status("doc-x")
+    event = await provider.get_invoice_status("doc-x")
     assert event.event_type == WebhookEventType.PAYMENT_FAILED
 
 
-async def test_get_status_maps_waiting_to_authorized(tochka_config, mock_json_handler):
+async def test_get_invoice_status_maps_waiting_to_authorized(tochka_config, mock_json_handler):
     tochka_config()
     handler = mock_json_handler({"Data": {"paymentStatus": "payment_waiting"}, "Links": {}, "Meta": {}})
     provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
 
-    event = await provider.get_status("doc-x")
+    event = await provider.get_invoice_status("doc-x")
     assert event.event_type == WebhookEventType.PAYMENT_AUTHORIZED
 
 
-async def test_get_status_returns_none_on_transport_error(tochka_config):
+async def test_get_invoice_status_returns_none_on_transport_error(tochka_config):
     tochka_config()
 
     def boom(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ConnectError("network down")
 
     provider = TochkaBusinessProvider(transport=httpx2.MockTransport(boom))
-    event = await provider.get_status("doc-x")
+    event = await provider.get_invoice_status("doc-x")
     assert event is None
 
 
@@ -465,3 +463,14 @@ async def test_public_key_parser_handles_real_tochka_jwk_format(monkeypatch):
     assert key is not None
     assert not isinstance(key, str)
     assert isinstance(key, rsa.RSAPublicKey)
+
+
+async def test_a_b2b_qr_is_never_polled_against_an_endpoint_tochka_does_not_publish(tochka_config, mock_json_handler):
+    tochka_config()
+    handler = mock_json_handler({"Data": {}, "Links": {}, "Meta": {}})
+    provider = TochkaBusinessProvider(transport=httpx2.MockTransport(handler))
+
+    event = await provider.get_sbp_status("qrc-abc-123")
+
+    assert event is None
+    assert not handler.last

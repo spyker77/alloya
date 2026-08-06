@@ -17,6 +17,30 @@ from src.schemas.knowledge import KnowledgeDocumentResponse
 from src.security.phone import E164_PATTERN
 
 
+def validate_recording_consent(recording_enabled: bool, recording_consent_message: str | None) -> None:
+    if recording_enabled and not recording_consent_message:
+        raise ValueError(
+            "Укажите текст предупреждения о записи — без него нельзя включить запись разговора. "
+            "Собеседника обязательно предупреждают, что разговор записывается."
+        )
+
+
+def validate_first_message(first_message_mode: FirstMessageModeEnum, first_message: str | None) -> None:
+    if first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST and not first_message:
+        raise ValueError(
+            "Укажите первую реплику — без неё ассистент не сможет заговорить первым. "
+            "Выберите другой режим начала разговора или задайте приветствие."
+        )
+
+
+def validate_forward_number(enabled_builtin_tools: list[BuiltinToolEnum], forward_phone_number: str | None) -> None:
+    if BuiltinToolEnum.TRANSFER in enabled_builtin_tools and not forward_phone_number:
+        raise ValueError(
+            "Укажите номер для перевода — без него нельзя включить перевод на человека. "
+            "Иначе ассистент объявит перевод, который не сможет выполнить."
+        )
+
+
 def validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str) -> None:
     try:
         voice_enum = YandexVoiceEnum(voice)
@@ -99,30 +123,10 @@ class AssistantCreate(BaseModel):
     )
 
     @model_validator(mode="after")
-    def require_consent_message_when_recording(self) -> Self:
-        if self.recording_enabled and not self.recording_consent_message:
-            raise ValueError(
-                "recording_consent_message is required when recording is enabled. "
-                "Callers must be informed that the call is being recorded."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def require_first_message_when_assistant_speaks_first(self) -> Self:
-        if self.first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST and not self.first_message:
-            raise ValueError(
-                "first_message is required when first_message_mode is 'assistant-speaks-first'. "
-                "The assistant needs a greeting to start the conversation."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def require_forward_number_when_transfer_enabled(self) -> Self:
-        if BuiltinToolEnum.TRANSFER in self.enabled_builtin_tools and not self.forward_phone_number:
-            raise ValueError(
-                "forward_phone_number is required when the transfer tool is enabled. "
-                "Without it the assistant would announce a transfer it cannot perform."
-            )
+    def require_cross_field_invariants(self) -> Self:
+        validate_recording_consent(self.recording_enabled, self.recording_consent_message)
+        validate_first_message(self.first_message_mode, self.first_message)
+        validate_forward_number(self.enabled_builtin_tools, self.forward_phone_number)
         return self
 
     @model_validator(mode="after")
@@ -149,41 +153,6 @@ class AssistantUpdate(BaseModel):
     self_improve_enabled: bool = None
     enabled_integration_connection_ids: list[UUID] | None = None
     enabled_mcp_connection_ids: list[UUID] | None = None
-
-    @model_validator(mode="after")
-    def require_consent_message_when_recording(self) -> Self:
-        if self.recording_enabled is True and not self.recording_consent_message:
-            raise ValueError(
-                "recording_consent_message is required when recording is enabled. "
-                "Callers must be informed that the call is being recorded."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def require_first_message_when_assistant_speaks_first(self) -> Self:
-        if self.first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST and not self.first_message:
-            raise ValueError(
-                "first_message is required when first_message_mode is 'assistant-speaks-first'. "
-                "The assistant needs a greeting to start the conversation."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def require_forward_number_when_transfer_enabled(self) -> Self:
-        if self.enabled_builtin_tools is None:
-            return self
-        if BuiltinToolEnum.TRANSFER in self.enabled_builtin_tools and not self.forward_phone_number:
-            raise ValueError(
-                "forward_phone_number is required when the transfer tool is enabled. "
-                "Without it the assistant would announce a transfer it cannot perform."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def require_voice_amplua_compatible(self) -> Self:
-        if self.voice is not None and self.amplua is not None:
-            validate_voice_amplua(self.voice, self.amplua)
-        return self
 
 
 class AssistantResponse(BaseModel):

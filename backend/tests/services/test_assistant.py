@@ -1,7 +1,9 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-from src.enums.assistant import FirstMessageModeEnum, OpenAIVoiceEnum
+import pytest
+
+from src.enums.assistant import FirstMessageModeEnum, OpenAIVoiceEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.schemas.assistant import AssistantCreate, AssistantUpdate
 from src.services.assistant import AssistantService
@@ -803,3 +805,122 @@ async def test_clone_assistant_does_not_inherit_source_vector_store_id(db_sessio
     assert clone.id != source.id
     # Without linked docs, the clone gets no store (lazy creation only on first attach).
     assert clone.vector_store_id is None
+
+
+async def test_update_assistant_returns_none_when_the_row_vanishes_mid_update(db_session, create_assistant, test_user):
+    service = AssistantService(db_session)
+    assistant = await create_assistant(name="Doomed")
+
+    original = service.get_assistant_by_id
+    calls = {"n": 0}
+
+    async def vanishing(assistant_id, workspace_id):
+        calls["n"] += 1
+        return None if calls["n"] > 1 else await original(assistant_id, workspace_id)
+
+    service.get_assistant_by_id = vanishing
+
+    update = AssistantUpdate(name="Renamed", knowledge_document_ids=[])
+
+    assert await service.update_assistant(assistant.id, update, test_user.workspace_id) is None
+
+
+async def test_a_partial_patch_cannot_strip_the_recording_consent_line(db_session, create_assistant, test_user):
+    service = AssistantService(db_session)
+    assistant = await create_assistant(recording_enabled=True, recording_consent_message="Звонок записывается")
+
+    with pytest.raises(ValueError):
+        await service.update_assistant(
+            assistant.id,
+            AssistantUpdate(recording_consent_message=None),
+            test_user.workspace_id,
+        )
+
+    await db_session.refresh(assistant)
+    assert assistant.recording_consent_message == "Звонок записывается"
+
+
+async def test_a_partial_patch_cannot_silence_an_assistant_that_speaks_first(db_session, create_assistant, test_user):
+    service = AssistantService(db_session)
+    assistant = await create_assistant(
+        first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
+        first_message="Здравствуйте!",
+    )
+
+    with pytest.raises(ValueError):
+        await service.update_assistant(assistant.id, AssistantUpdate(first_message=None), test_user.workspace_id)
+
+
+async def test_changing_one_half_of_a_pair_is_a_legal_patch(db_session, create_assistant, test_user):
+    service = AssistantService(db_session)
+    assistant = await create_assistant(
+        first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
+        first_message="Здравствуйте!",
+    )
+
+    updated = await service.update_assistant(
+        assistant.id,
+        AssistantUpdate(first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST),
+        test_user.workspace_id,
+    )
+
+    assert updated is not None
+    assert updated.first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST
+
+
+async def test_enabling_transfer_without_any_number_is_rejected(db_session, create_assistant, test_user):
+    service = AssistantService(db_session)
+    assistant = await create_assistant(forward_phone_number=None)
+
+    with pytest.raises(ValueError):
+        await service.update_assistant(
+            assistant.id,
+            AssistantUpdate(enabled_builtin_tools=["transfer"]),
+            test_user.workspace_id,
+        )
+
+
+async def test_enabling_transfer_against_a_stored_number_is_allowed(db_session, create_assistant, test_user):
+    service = AssistantService(db_session)
+    assistant = await create_assistant(forward_phone_number="+79991234567")
+
+    updated = await service.update_assistant(
+        assistant.id,
+        AssistantUpdate(enabled_builtin_tools=["transfer"]),
+        test_user.workspace_id,
+    )
+
+    assert updated is not None
+    assert "transfer" in updated.enabled_builtin_tools
+
+
+async def test_an_incompatible_voice_amplua_pair_is_rejected(db_session, create_assistant, test_user):
+    service = AssistantService(db_session)
+    assistant = await create_assistant()
+
+    with pytest.raises(ValueError):
+        await service.update_assistant(
+            assistant.id,
+            AssistantUpdate(voice=YandexVoiceEnum.JULIA, amplua=YandexAmpluaEnum.EVIL),
+            test_user.workspace_id,
+        )
+
+
+async def test_changing_only_the_voice_is_judged_against_the_stored_amplua(db_session, create_assistant, test_user):
+    service = AssistantService(db_session)
+    assistant = await create_assistant(voice=YandexVoiceEnum.JANE, amplua=YandexAmpluaEnum.EVIL)
+
+    with pytest.raises(ValueError):
+        await service.update_assistant(
+            assistant.id,
+            AssistantUpdate(voice=YandexVoiceEnum.JULIA),
+            test_user.workspace_id,
+        )
+
+    updated = await service.update_assistant(
+        assistant.id,
+        AssistantUpdate(voice=YandexVoiceEnum.OMAZH),
+        test_user.workspace_id,
+    )
+    assert updated is not None
+    assert updated.voice == YandexVoiceEnum.OMAZH

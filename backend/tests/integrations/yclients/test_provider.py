@@ -584,7 +584,7 @@ async def test_find_my_appointment_does_not_claim_someone_elses_booking(monkeypa
     assert "нет" in output.text.lower()
 
 
-async def test_reschedule_sends_a_put_to_the_record(monkeypatch, patch_integration_client):
+async def test_reschedule_sends_a_put_to_the_documented_transfer_endpoint(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
     seen: dict = {}
 
@@ -602,7 +602,7 @@ async def test_reschedule_sends_a_put_to_the_record(monkeypatch, patch_integrati
     )
 
     assert seen["method"] == "PUT"
-    assert seen["path"] == "/api/v1/record/42/9999"
+    assert seen["path"] == "/api/v1/book_record/42/9999"
     assert seen["body"] == {"datetime": "2026-05-02T11:00:00"}
     assert output.wrote is True
     assert output.external_ref == "9999"
@@ -624,3 +624,20 @@ async def test_cancel_sends_a_delete_and_reports_the_write(monkeypatch, patch_in
     assert seen["path"] == "/api/v1/record/42/9999"
     assert output.wrote is True
     assert "отменена" in output.text
+
+
+async def test_reschedule_does_not_confirm_a_time_the_salon_never_echoed(monkeypatch, patch_integration_client):
+    _set_yclients_env(monkeypatch)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return _ok({"id": 9999})
+
+    patch_integration_client(YclientsClient, handler)
+    output = await yclients_provider.execute_tool(
+        _make_context(),
+        "yclients_reschedule_appointment",
+        {"record_id": 9999, "datetime": "2026-05-02T11:00:00"},
+    )
+
+    assert "перенесена на" not in output.text
+    assert output.wrote is True

@@ -87,6 +87,11 @@ WIRE_PROVIDERS: tuple[PaymentProviderEnum, ...] = (
     PaymentProviderEnum.TOCHKA_BUSINESS,
 )
 
+CARD_PROVIDERS: tuple[PaymentProviderEnum, ...] = (
+    PaymentProviderEnum.CLOUDPAYMENTS,
+    PaymentProviderEnum.BEPAID,
+)
+
 
 def wire_provider_configured(provider: PaymentProviderEnum) -> bool:
     match provider:
@@ -154,12 +159,25 @@ class WireProvider(Protocol):
         vat: str | None = None,
     ) -> SbpQrResult: ...
 
-    async def get_status(self, transaction_id: str) -> WebhookEvent | None: ...
+    async def get_invoice_status(self, document_id: str) -> WebhookEvent | None: ...
+
+    async def get_sbp_status(self, qrc_id: str) -> WebhookEvent | None: ...
 
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None: ...
 
 
 PaymentProvider = CardProvider | WireProvider
+
+
+async def poll_wire_payment(
+    provider: WireProvider,
+    provider_transaction_id: str,
+    provider_data: dict[str, Any] | None,
+) -> WebhookEvent | None:
+    data = provider_data or {}
+    if data.get("channel") == PaymentChannelEnum.SBP_B2B:
+        return await provider.get_sbp_status(str(data.get("qr_id") or provider_transaction_id))
+    return await provider.get_invoice_status(str(data.get("document_id") or provider_transaction_id))
 
 
 def status_to_event(

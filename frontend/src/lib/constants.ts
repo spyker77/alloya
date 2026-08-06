@@ -130,6 +130,13 @@ export const STATUS_PRIORITY: Record<string, number> = {
 };
 
 export const TOKEN_SUBPROTOCOL_PREFIX = 'access_token.';
+export const WS_CLOSE_AUTH_FAILED = 4001;
+export const WS_CLOSE_BILLING_BLOCKED = 4003;
+export const WS_CLOSE_NOT_FOUND = 4004;
+export const WS_CLOSE_CALL_NOT_ACTIVE = 4010;
+export const WS_CLOSE_INTERNAL_ERROR = 4500;
+export const LIVE_STREAM_UNAVAILABLE_CODE = 4503;
+
 export const APP_SUBPROTOCOL = 'alloya.v1';
 
 export function validateCron(expression: string): boolean {

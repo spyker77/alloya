@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 
 from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, PaymentProviderEnum, SubscriptionStatusEnum
 from src.enums.common import WorkspaceRoleEnum
-from src.infrastructure.payments.base import WebhookEvent
+from src.infrastructure.payments.base import CardProvider, WebhookEvent
 from src.models.billing import BillingPlan, Subscription
 from src.models.workspace import WorkspaceInvite
 from src.services.billing import calculate_call_billing, can_workspace_make_calls
@@ -174,10 +174,10 @@ async def test_checkout_succeeds_while_on_trial(db_session, test_user, test_bill
     mock_result.redirect_url = "https://pay.example.com/tok"
     mock_result.provider_payment_id = "prov_1"
 
-    mock_provider = AsyncMock()
+    mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
-    with patch("src.services.payment.create_payment_provider", return_value=mock_provider):
+    with patch("src.services.payment.create_card_provider", return_value=mock_provider):
         resp = await service.create_checkout(
             workspace_id=test_user.workspace_id,
             plan_id=test_billing_plan.id,

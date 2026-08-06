@@ -666,6 +666,7 @@ class CallService:
             teammates=teammates,
             name=assistant.name,
             description=assistant.description,
+            specialty=assistant.specialty,
             system_prompt=final_prompt,
             raw_system_prompt=user_prompt,
             voice=assistant.voice,

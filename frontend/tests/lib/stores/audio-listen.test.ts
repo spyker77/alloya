@@ -36,7 +36,7 @@ interface FakeSocket {
 	onopen: ((ev?: unknown) => void) | null;
 	onmessage: ((ev: { data: string }) => void) | null;
 	onerror: (() => void) | null;
-	onclose: ((ev?: { code: number }) => void) | null;
+	onclose: ((ev: { code: number }) => void) | null;
 	close: Mock;
 }
 
@@ -92,6 +92,7 @@ describe('AudioListenStore', () => {
 		expect(store.status).toBe('connecting');
 
 		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 		expect(store.status).toBe('connected');
 		expect(store.isListening).toBe(true);
 	});
@@ -108,6 +109,7 @@ describe('AudioListenStore', () => {
 		const store = new AudioListenStore();
 		store.connect('call-1');
 		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'audio', audio: 'b64' }) });
 		expect(playMock).toHaveBeenCalledWith('b64');
@@ -120,6 +122,7 @@ describe('AudioListenStore', () => {
 		const store = new AudioListenStore();
 		store.connect('call-1');
 		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'call_ended' }) });
 
@@ -132,6 +135,7 @@ describe('AudioListenStore', () => {
 		const store = new AudioListenStore();
 		store.connect('call-1');
 		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 
 		sockets[0].onmessage?.({ data: 'not-json' });
 
@@ -139,18 +143,39 @@ describe('AudioListenStore', () => {
 		expect(store.status).toBe('connected'); // still alive
 	});
 
-	it('disconnects on socket error', () => {
+	it('reports a socket error and lets the following close carry the code', () => {
 		const store = new AudioListenStore();
 		store.connect('call-1');
 		sockets[0].onerror?.();
 
+		expect(store.error).not.toBeNull();
+
+		sockets[0].onclose?.({ code: 1006 });
+
 		expect(store.status).toBe('disconnected');
+	});
+
+	it('surfaces an unavailable live stream by its close code', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onclose?.({ code: 4503 });
+
+		expect(store.error).toBe('Прослушивание недоступно');
+	});
+
+	it('stays silent when the call simply ended', () => {
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onclose?.({ code: 4010 });
+
+		expect(store.error).toBeNull();
 	});
 
 	it('detaches all handlers and closes with code 1000 on disconnect', () => {
 		const store = new AudioListenStore();
 		store.connect('call-1');
 		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 		const sock = sockets[0];
 
 		store.disconnect();
@@ -167,6 +192,7 @@ describe('AudioListenStore', () => {
 		const store = new AudioListenStore();
 		store.connect('call-1');
 		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 		store.connect('call-2');
 
 		expect(sockets).toHaveLength(2);
@@ -177,6 +203,7 @@ describe('AudioListenStore', () => {
 		const store = new AudioListenStore();
 		store.connect('call-1');
 		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 
 		store.volume = 0.4;
 		expect(store.volume).toBe(0.4);
@@ -200,7 +227,8 @@ describe('AudioListenStore', () => {
 		const store = new AudioListenStore();
 		store.connect('call-1');
 		sockets[0].onopen?.();
-		sockets[0].onclose?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
+		sockets[0].onclose?.({ code: 1000 });
 
 		expect(store.status).toBe('disconnected');
 	});

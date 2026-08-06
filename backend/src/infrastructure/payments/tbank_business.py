@@ -26,12 +26,22 @@ logger = logging.getLogger(__name__)
 INVOICE_SEND_PATH = "/v1/invoice/send"
 INVOICE_INFO_PATH_TEMPLATE = "/v1/openapi/invoice/{invoice_id}/info"
 SBP_QR_ONETIME_PATH = "/v1/b2b/qr/onetime"
+SBP_QR_INFO_PATH_TEMPLATE = "/v1/b2b/qr/{qr_id}/info"
 HTTP_TIMEOUT = 15.0
 
 
 class _InvoiceStatus(StrEnum):
     SUBMITTED = "SUBMITTED"
+    EXECUTED = "EXECUTED"
     PAID = "PAID"
+
+
+class _SbpQrPollStatus(StrEnum):
+    READY = "Ready"
+    PAID = "Paid"
+    CANCELLED = "Cancelled"
+    EXPIRED = "Expired"
+    FAILED = "Failed"
 
 
 class _SbpQrStatus(StrEnum):
@@ -194,15 +204,30 @@ class TBankBusinessProvider:
         logger.info(f"T-API SBP QR issued: qr_id={qr_id}")
         return SbpQrResult(success=True, qr_id=str(qr_id), deeplink=str(deeplink))
 
-    async def get_status(self, transaction_id: str) -> WebhookEvent | None:
+    async def get_invoice_status(self, document_id: str) -> WebhookEvent | None:
         try:
-            result = await self._get(INVOICE_INFO_PATH_TEMPLATE.format(invoice_id=transaction_id))
+            result = await self._get(INVOICE_INFO_PATH_TEMPLATE.format(invoice_id=document_id))
         except httpx2.HTTPError as e:
-            logger.warning(f"T-API get_status failed for transaction_id={transaction_id}: {e}")
+            logger.warning(f"T-API get_invoice_status failed for invoice_id={document_id}: {e}")
             return None
 
         status = (result.get("status") or "").upper()
-        return invoice_status_to_event(status=status, invoice_id=transaction_id)
+        return invoice_status_to_event(status=status, invoice_id=document_id)
+
+    async def get_sbp_status(self, qrc_id: str) -> WebhookEvent | None:
+        try:
+            result = await self._get(SBP_QR_INFO_PATH_TEMPLATE.format(qr_id=qrc_id))
+        except httpx2.HTTPError as e:
+            logger.warning(f"T-API get_sbp_status failed for qr_id={qrc_id}: {e}")
+            return None
+
+        return status_to_event(
+            status=str(result.get("status") or ""),
+            provider_transaction_id=qrc_id,
+            channel=PaymentChannelEnum.SBP_B2B,
+            id_key="qr_id",
+            event_map=SBP_POLL_STATUS_EVENT_MAP,
+        )
 
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         if not self._verify_basic_auth(headers):
@@ -248,8 +273,17 @@ class TBankBusinessProvider:
 
 
 INVOICE_STATUS_EVENT_MAP: dict[str, WebhookEventType] = {
+    _InvoiceStatus.EXECUTED: WebhookEventType.PAYMENT_SUCCEEDED,
     _InvoiceStatus.PAID: WebhookEventType.PAYMENT_SUCCEEDED,
     _InvoiceStatus.SUBMITTED: WebhookEventType.PAYMENT_AUTHORIZED,  # non-terminal
+}
+
+SBP_POLL_STATUS_EVENT_MAP: dict[str, WebhookEventType] = {
+    _SbpQrPollStatus.PAID: WebhookEventType.PAYMENT_SUCCEEDED,
+    _SbpQrPollStatus.CANCELLED: WebhookEventType.PAYMENT_FAILED,
+    _SbpQrPollStatus.EXPIRED: WebhookEventType.PAYMENT_FAILED,
+    _SbpQrPollStatus.FAILED: WebhookEventType.PAYMENT_FAILED,
+    _SbpQrPollStatus.READY: WebhookEventType.PAYMENT_AUTHORIZED,
 }
 
 SBP_STATUS_EVENT_MAP: dict[str, WebhookEventType] = {

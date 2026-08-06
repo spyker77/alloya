@@ -14,7 +14,7 @@ from src.enums.billing import (
 )
 from src.enums.common import TaskSkipReasonEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
-from src.infrastructure.payments.base import CheckoutResult, WebhookEvent, WebhookEventType
+from src.infrastructure.payments.base import CardProvider, CheckoutResult, WebhookEvent, WebhookEventType
 from src.infrastructure.payments.bepaid import BePaidProvider
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.models.billing import Subscription
@@ -227,15 +227,18 @@ async def test_webhook_wire_succeeded_but_bank_reports_failed_is_not_credited(
     )
 
     class _BankReportsFailed:
-        async def get_status(self, provider_transaction_id):
+        async def get_sbp_status(self, qrc_id):
+            return None
+
+        async def get_invoice_status(self, document_id):
             return WebhookEvent(
                 event_type="payment.failed",
-                provider_transaction_id=provider_transaction_id,
+                provider_transaction_id=document_id,
                 amount=500_000,
                 currency="RUB",
             )
 
-    monkeypatch.setattr("src.services.payment.create_payment_provider", lambda provider: _BankReportsFailed())
+    monkeypatch.setattr("src.services.payment.create_wire_provider", lambda provider: _BankReportsFailed())
 
     service = PaymentService(db_session)
     event = WebhookEvent(
@@ -448,7 +451,7 @@ def test_bepaid_refund_webhook_maps_to_parent_payment():
 
 
 def test_cloudpayments_refund_webhook_maps_to_original_payment():
-    event = CloudPaymentsProvider._parse_webhook_data(
+    event = CloudPaymentsProvider._parse_notification(
         {
             "PaymentTransactionId": 111,
             "TransactionId": 222,
@@ -514,11 +517,11 @@ async def test_checkout_success(db_session, test_user, test_billing_plan):
         redirect_url="https://pay.example.com/tok_test_123",
         provider_payment_id="prov_pay_1",
     )
-    mock_provider = AsyncMock()
+    mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
     with (
-        patch("src.services.payment.create_payment_provider", return_value=mock_provider),
+        patch("src.services.payment.create_card_provider", return_value=mock_provider),
         patch("src.services.payment.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
@@ -594,11 +597,11 @@ async def test_checkout_free_plan(db_session, test_user, create_billing_plan):
 async def test_checkout_provider_failure(db_session, test_user, test_billing_plan):
     service = PaymentService(db_session)
     mock_result = CheckoutResult(success=False, error="Provider unavailable")
-    mock_provider = AsyncMock()
+    mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
     with (
-        patch("src.services.payment.create_payment_provider", return_value=mock_provider),
+        patch("src.services.payment.create_card_provider", return_value=mock_provider),
         patch("src.services.payment.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
@@ -622,7 +625,7 @@ async def test_checkout_debounce_returns_existing_widget_on_double_click(db_sess
         redirect_url="https://pay.example.com/tok_debounce",
         provider_payment_id="prov_debounce",
     )
-    mock_provider = AsyncMock()
+    mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
     kwargs = {
@@ -636,7 +639,7 @@ async def test_checkout_debounce_returns_existing_widget_on_double_click(db_sess
     }
 
     with (
-        patch("src.services.payment.create_payment_provider", return_value=mock_provider),
+        patch("src.services.payment.create_card_provider", return_value=mock_provider),
         patch("src.services.payment.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
@@ -924,3 +927,63 @@ async def test_failed_webhook_for_already_failed_payment(db_session, create_paym
 def test_only_the_intervals_cloudpayments_actually_accepts_are_mapped():
     assert SUBSCRIPTION_BEHAVIOR == {BillingIntervalEnum.MONTHLY: "CreateMonthly"}
     assert BillingIntervalEnum.YEARLY not in SUBSCRIPTION_BEHAVIOR
+
+
+async def test_a_real_notification_credits_the_payment_though_its_transaction_id_differs(
+    db_session,
+    create_payment,
+    test_user,
+    test_billing_plan,
+):
+    service = PaymentService(db_session)
+    payment = await create_payment(
+        provider_transaction_id="gASGZVgUN21hcpPF",
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+    )
+
+    event = CloudPaymentsProvider._parse_notification(
+        {
+            "TransactionId": 55512345,
+            "Amount": 9900.0,
+            "Currency": "RUB",
+            "Status": "Completed",
+            "InvoiceId": str(payment.id),
+            "Data": {"workspace_id": str(test_user.workspace_id), "payment_id": str(payment.id)},
+        }
+    )
+
+    await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    await db_session.refresh(payment)
+    assert payment.status == PaymentStatusEnum.SUCCEEDED
+
+
+async def test_a_refund_finds_its_payment_though_the_transaction_ids_never_matched(
+    db_session,
+    create_payment,
+    test_user,
+    test_billing_plan,
+):
+    service = PaymentService(db_session)
+    payment = await create_payment(
+        provider_transaction_id="gASGZVgUN21hcpPF",
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        status=PaymentStatusEnum.SUCCEEDED,
+    )
+
+    event = CloudPaymentsProvider._parse_notification(
+        {
+            "TransactionId": 777,
+            "PaymentTransactionId": 55512345,
+            "Amount": 9900.0,
+            "Currency": "RUB",
+            "InvoiceId": str(payment.id),
+        }
+    )
+
+    await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    await db_session.refresh(payment)
+    assert payment.refunded_amount == 990_000

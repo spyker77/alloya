@@ -139,6 +139,7 @@ export const errors_initiatedemocall = (): string => 'Не удалось нач
 export const errors_invalidphone = (): string => 'Некорректный номер телефона';
 export const errors_invalidrequest = (): string => 'Некорректный запрос';
 export const errors_loadingdata = (): string => 'Не удалось загрузить данные';
+export const errors_connectionerror = (): string => 'Ошибка соединения';
 export const errors_networkconnect = (): string => 'Не удалось подключиться';
 export const errors_networkreconnect = (): string => 'Не удалось подключиться после нескольких попыток';
 export const errors_pagenotfound = (): string => 'Страница не найдена';

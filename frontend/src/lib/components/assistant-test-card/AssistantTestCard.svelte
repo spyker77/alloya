@@ -8,7 +8,12 @@
 	import { queueTestCall } from '$lib/api/generated';
 	import type { PlaygroundMessage } from '$lib/api/ws-types';
 	import { toast } from 'svelte-sonner';
-	import { APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX, AUDIO_OUTPUT_SAMPLE_RATE } from '$lib/constants';
+	import {
+		APP_SUBPROTOCOL,
+		TOKEN_SUBPROTOCOL_PREFIX,
+		AUDIO_OUTPUT_SAMPLE_RATE,
+		WS_CLOSE_AUTH_FAILED
+	} from '$lib/constants';
 	import { PCMPlayer } from '$lib/utils/pcm-player';
 	import {
 		getErrorMessage,
@@ -48,6 +53,7 @@
 	let isConnected = $state(false);
 	let isConnecting = $state(false);
 	let endState = $state<CallEndState>(null);
+	let authRefreshAttempted = false;
 	let errorHint = $state<string | null>(null);
 	let micError = $state<string | null>(null);
 	let userInitiatedDisconnect = false;
@@ -120,14 +126,16 @@
 
 		ws = new WebSocket(wsUrl, token ? [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL] : []);
 
-		ws.onopen = () => {
-			isConnecting = false;
-			isConnected = true;
-			startAudioCapture();
-		};
+		ws.onopen = () => {};
 
 		ws.onmessage = (event) => {
 			const data: PlaygroundMessage = JSON.parse(event.data);
+			if (!isConnected) {
+				isConnecting = false;
+				isConnected = true;
+				authRefreshAttempted = false;
+				startAudioCapture();
+			}
 			handleMessage(data);
 		};
 
@@ -143,17 +151,18 @@
 			stopAudioCapture();
 			ws = null;
 
-			if (!wasConnected && !userInitiatedDisconnect && (event.code === 4001 || event.code === 1006)) {
+			if (!userInitiatedDisconnect && event.code === WS_CLOSE_AUTH_FAILED && !authRefreshAttempted) {
+				authRefreshAttempted = true;
 				tryRefresh()
 					.then((refreshed: boolean) => {
 						if (refreshed) {
 							connect();
 						} else {
-							endState = { kind: 'disconnected', reason: m.playground_authexpired() };
+							endState = { kind: 'disconnected', reason: m.playground_authexpired(), retryable: false };
 						}
 					})
 					.catch(() => {
-						endState = { kind: 'disconnected', reason: m.playground_authexpired() };
+						endState = { kind: 'disconnected', reason: m.playground_authexpired(), retryable: false };
 					});
 				return;
 			}

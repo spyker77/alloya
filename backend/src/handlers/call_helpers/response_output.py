@@ -122,8 +122,8 @@ async def process_response_output(
         if leaked is not None:
             full_text = visible
             if (leaked.name or "") == FILE_SEARCH_TOOL_NAME:
-                narrated_server_tool = True  # narrated, not executed by Yandex — off-band retrieval answers it
-                logger.info(f"{log_id} - Narrated file_search (not executed) → off-band retrieval")
+                narrated_server_tool = True
+                logger.info(f"{log_id} - Narrated file_search (not executed) → re-driving the model to search")
             elif (leaked.name or "") in tools.writes:
                 refused_write = True
                 if (leaked.name or "") in tools.unknown:

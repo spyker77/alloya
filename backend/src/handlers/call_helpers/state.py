@@ -22,6 +22,10 @@ class TurnLatency:
     inference_ms: float  # speech_stopped → first audio_delta (model + TTS)
     eou_delay_ms: float | None = None
 
+    @property
+    def felt_ms(self) -> float | None:
+        return None if self.eou_delay_ms is None else self.inference_ms + self.eou_delay_ms
+
 
 @dataclass
 class TurnLatencyTracker:
@@ -101,21 +105,25 @@ def _idle_response_event() -> asyncio.Event:
     return event
 
 
-@dataclass
-class CallState:
+@dataclass(slots=True, kw_only=True)
+class ConversationState:
+    messages: list[MessageInput] = field(default_factory=list)
+    waiting_for_initial_greeting: bool = False
+    finalized: bool = False
+    last_response_heard: bool = False
+
+
+@dataclass(slots=True)
+class CallState(ConversationState):
     latest_media_timestamp: int = 0  # most recent telephony media timestamp
     marks_pending: int = 0  # outstanding carrier playback marks, echoed back one-per-frame via _handle_mark_event
     response_start_timestamp: int | None = None  # when assistant response started (media ts, for truncation)
     response_start_offset_ms: int | None = None  # recording offset when assistant started speaking
     call_start_time: datetime | None = None
     call_end_time: datetime | None = None
-    finalized: bool = False
-    messages: list[MessageInput] = field(default_factory=list)
-    waiting_for_initial_greeting: bool = False
     speech: SpeechState = field(default_factory=SpeechState)
     turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
     pending_response_event: asyncio.Event = field(default_factory=_idle_response_event)
-    last_response_heard: bool = False
     last_running_cost_monotonic: float = 0.0  # throttles the live-cost broadcast (recomputed at most every N s)
     monitoring: bool = False  # transferred to a human: the AI is silent, the bridge stays for the recording
     monitor_started_monotonic: float | None = None  # when the operator leg opened, for its telephony cost
@@ -137,7 +145,6 @@ class HangupState:
 class TaskState:
     master_failsafe: asyncio.Task | None = None
     call_timeout: asyncio.Task | None = None
-    greeting_playback: asyncio.Task | None = None
     hangup_playback: asyncio.Task | None = None
     session_heartbeat: asyncio.Task | None = None
     silence_monitor: asyncio.Task | None = None
@@ -151,7 +158,6 @@ class TaskState:
         for task in [
             self.master_failsafe,
             self.call_timeout,
-            self.greeting_playback,
             self.hangup_playback,
             self.session_heartbeat,
             self.silence_monitor,

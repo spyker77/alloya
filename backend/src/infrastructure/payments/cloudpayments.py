@@ -29,6 +29,17 @@ class _CloudPaymentsStatus(StrEnum):
     AUTHORIZED = "Authorized"
 
 
+def _decode_pass_through(raw: Any) -> dict:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw:
+        try:
+            return orjson.loads(raw)
+        except orjson.JSONDecodeError:
+            logger.warning(f"CloudPayments: unparseable pass-through payload {raw[:200]}")
+    return {}
+
+
 class CloudPaymentsProvider:
     def __init__(self, transport: httpx2.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
@@ -178,7 +189,7 @@ class CloudPaymentsProvider:
         if status not in (_CloudPaymentsStatus.COMPLETED, _CloudPaymentsStatus.DECLINED):
             return None
 
-        return self._parse_webhook_data(model)
+        return self._parse_transaction_model(model)
 
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         # CloudPayments signs the raw POST body with HMAC-SHA256 using
@@ -200,53 +211,104 @@ class CloudPaymentsProvider:
             logger.warning("CloudPayments webhook: invalid JSON body")
             return None
 
-        return self._parse_webhook_data(data)
+        return self._parse_notification(data)
 
     @staticmethod
-    def _parse_webhook_data(data: dict[str, Any]) -> WebhookEvent:
+    def _card_expiry(raw: Any) -> tuple[int | None, int | None]:
+        if not isinstance(raw, str) or "/" not in raw:
+            return None, None
+        month, _, year = raw.partition("/")
+        parsed_month = parse_int_or_none(month.strip())
+        parsed_year = parse_int_or_none(year.strip())
+        if parsed_year is not None and parsed_year < 100:
+            parsed_year += 2000
+        return parsed_month, parsed_year
+
+    @staticmethod
+    def _money_and_card(data: dict[str, Any]) -> dict[str, Any]:
+        expiry_month, expiry_year = CloudPaymentsProvider._card_expiry(data.get("CardExpDate"))
+        return {
+            "amount": round(float(data.get("Amount", 0)) * 100),
+            "currency": data.get("Currency", ""),
+            "card_last_four": data.get("CardLastFour"),
+            "card_brand": data.get("CardType"),
+            "card_expiry_month": expiry_month,
+            "card_expiry_year": expiry_year,
+            "token": data.get("Token"),
+        }
+
+    @staticmethod
+    def _refund_event(data: dict[str, Any], original_transaction_id: Any) -> WebhookEvent:
+        metadata = _decode_pass_through(data.get("Data") or data.get("JsonData"))
+        metadata["refund_id"] = str(data.get("TransactionId", ""))
+        invoice_id = data.get("InvoiceId")
+        if invoice_id:
+            metadata.setdefault("payment_id", str(invoice_id))
+        return WebhookEvent(
+            event_type=WebhookEventType.REFUND,
+            provider_transaction_id=str(original_transaction_id),
+            amount=round(float(data.get("Amount", 0)) * 100),
+            currency=data.get("Currency", ""),
+            metadata=metadata,
+        )
+
+    @staticmethod
+    def _event_type_from_status(status: str) -> WebhookEventType | str:
+        if status == _CloudPaymentsStatus.COMPLETED:
+            return WebhookEventType.PAYMENT_SUCCEEDED
+        if status == _CloudPaymentsStatus.DECLINED:
+            return WebhookEventType.PAYMENT_FAILED
+        if status == _CloudPaymentsStatus.AUTHORIZED:
+            return WebhookEventType.PAYMENT_AUTHORIZED
+        return ""
+
+    @staticmethod
+    def _parse_notification(data: dict[str, Any]) -> WebhookEvent:
         refund_original = data.get("PaymentTransactionId")
         if refund_original:
-            return WebhookEvent(
-                event_type=WebhookEventType.REFUND,
-                provider_transaction_id=str(refund_original),
-                amount=round(float(data.get("Amount", 0)) * 100),
-                currency=data.get("Currency", ""),
-                metadata={"refund_id": str(data.get("TransactionId", ""))},
+            return CloudPaymentsProvider._refund_event(data, refund_original)
+
+        event_type = CloudPaymentsProvider._event_type_from_status(data.get("Status") or "")
+        if not event_type:
+            event_type = (
+                WebhookEventType.PAYMENT_FAILED if data.get("ReasonCode") else WebhookEventType.PAYMENT_SUCCEEDED
             )
-        status = data.get("Status", "")
-        event_type: WebhookEventType | str
-        if status == _CloudPaymentsStatus.COMPLETED:
-            event_type = WebhookEventType.PAYMENT_SUCCEEDED
-        elif status == _CloudPaymentsStatus.DECLINED:
-            event_type = WebhookEventType.PAYMENT_FAILED
-        elif status == _CloudPaymentsStatus.AUTHORIZED:
-            event_type = WebhookEventType.PAYMENT_AUTHORIZED
-        else:
-            logger.warning(f"CloudPayments webhook: unrecognized Status={status!r}")
-            event_type = f"payment.{status.lower()}" if status else "payment.unknown"
 
-        raw_amount = data.get("Amount", 0)
-        amount = round(float(raw_amount) * 100)
-
-        metadata: dict = {}
-        json_data = data.get("JsonData")
-        if json_data and isinstance(json_data, str):
-            try:
-                metadata = orjson.loads(json_data)
-            except orjson.JSONDecodeError:
-                logger.warning(f"CloudPayments webhook: failed to parse JsonData: {json_data[:200]}")
-        elif isinstance(json_data, dict):
-            metadata = json_data
+        metadata = _decode_pass_through(data.get("Data"))
+        invoice_id = data.get("InvoiceId")
+        if invoice_id:
+            metadata.setdefault("payment_id", str(invoice_id))
+        reason = data.get("Reason")
+        if reason:
+            metadata.setdefault("error", str(reason))
 
         return WebhookEvent(
             event_type=event_type,
             provider_transaction_id=str(data.get("TransactionId", "")),
-            amount=amount,
-            currency=data.get("Currency", ""),
             metadata=metadata,
-            card_last_four=data.get("CardLastFour"),
-            card_brand=data.get("CardType"),
-            card_expiry_month=parse_int_or_none(data.get("CardExpMonth")),
-            card_expiry_year=parse_int_or_none(data.get("CardExpYear")),
-            token=data.get("Token"),
+            **CloudPaymentsProvider._money_and_card(data),
+        )
+
+    @staticmethod
+    def _parse_transaction_model(model: dict[str, Any]) -> WebhookEvent:
+        refund_original = model.get("PaymentTransactionId")
+        if refund_original:
+            return CloudPaymentsProvider._refund_event(model, refund_original)
+
+        status = model.get("Status") or ""
+        event_type = CloudPaymentsProvider._event_type_from_status(status)
+        if not event_type:
+            logger.warning(f"CloudPayments /payments/find: unrecognized Status={status!r}")
+            event_type = f"payment.{status.lower()}" if status else "payment.unknown"
+
+        metadata = _decode_pass_through(model.get("JsonData"))
+        invoice_id = model.get("InvoiceId")
+        if invoice_id:
+            metadata.setdefault("payment_id", str(invoice_id))
+
+        return WebhookEvent(
+            event_type=event_type,
+            provider_transaction_id=str(model.get("TransactionId", "")),
+            metadata=metadata,
+            **CloudPaymentsProvider._money_and_card(model),
         )

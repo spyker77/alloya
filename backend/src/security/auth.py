@@ -9,9 +9,11 @@ from fastapi.security import APIKeyHeader
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from starlette.websockets import WebSocketState
 
 from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.websocket import WebSocketCloseEnum
 from src.infrastructure.db import db_context, get_db
 from src.infrastructure.redis import redis_context
 from src.models.api_key import APIKey
@@ -51,6 +53,10 @@ def _resolve_role(user: User, workspace_id: UUID) -> WorkspaceRoleEnum:
     )
 
 
+def _principal_loaders() -> tuple:
+    return (selectinload(User.memberships).selectinload(WorkspaceMembership.workspace),)
+
+
 async def _api_key_principal(db: AsyncSession, api_key_obj: APIKey) -> tuple[User, WorkspaceRoleEnum] | None:
     # Validated key → active principal. Shared by REST auth and the MCP resolver so user-active and
     # orphan-key checks can't drift between them.
@@ -58,6 +64,7 @@ async def _api_key_principal(db: AsyncSession, api_key_obj: APIKey) -> tuple[Use
         return None
     row = await db.execute(
         select(User, WorkspaceMembership.role)
+        .options(*_principal_loaders())
         .join(WorkspaceMembership, WorkspaceMembership.user_id == User.id)
         .where(
             User.id == api_key_obj.created_by_user_id,
@@ -65,7 +72,7 @@ async def _api_key_principal(db: AsyncSession, api_key_obj: APIKey) -> tuple[Use
             User.is_active,
         )
     )
-    return row.one_or_none()
+    return row.t.one_or_none()
 
 
 async def _authenticate(
@@ -78,7 +85,7 @@ async def _authenticate(
     if api_key:
         api_key_obj = await api_key_service.validate_api_key(api_key)
         principal = await _api_key_principal(db, api_key_obj) if api_key_obj else None
-        if principal is None:
+        if api_key_obj is None or principal is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный API-ключ")
         user, role = principal
         return AuthContext(user=user, workspace=ActiveWorkspace(api_key_obj.workspace_id, role))
@@ -124,11 +131,7 @@ async def get_current_user_from_token(token: str) -> AuthContext | None:
         return None
 
     async with db_context() as db:
-        result = await db.execute(
-            select(User)
-            .options(selectinload(User.memberships).selectinload(WorkspaceMembership.workspace))
-            .where(User.id == claims.user_id)
-        )
+        result = await db.execute(select(User).options(*_principal_loaders()).where(User.id == claims.user_id))
         user = result.scalar_one_or_none()
         if not user or not user.is_active:
             return None
@@ -169,13 +172,23 @@ async def authenticate_websocket(websocket: WebSocket) -> AuthContext | None:
 
 async def accept_websocket_with_protocol(websocket: WebSocket) -> None:
     # Echo back only the non-token subprotocol.
-    selected = APP_SUBPROTOCOL
+    selected = None
     for protocol in websocket.scope["subprotocols"]:
         if not protocol.startswith(TOKEN_SUBPROTOCOL_PREFIX):
             selected = protocol
             break
 
     await websocket.accept(subprotocol=selected)
+
+
+async def reject_websocket(websocket: WebSocket, code: WebSocketCloseEnum) -> None:
+    if websocket.client_state == WebSocketState.CONNECTING:
+        await accept_websocket_with_protocol(websocket)
+    await websocket.close(code=code, reason=code.reason)
+
+
+async def reject_handshake(websocket: WebSocket) -> None:
+    await websocket.close()
 
 
 def require_workspace_role(*allowed_roles: WorkspaceRoleEnum) -> Callable[..., Awaitable[ActiveWorkspace]]:

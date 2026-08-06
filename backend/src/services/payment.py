@@ -22,8 +22,15 @@ from src.enums.billing import (
 )
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import get_db
-from src.infrastructure.payments.base import WIRE_PROVIDERS, WebhookEvent, WebhookEventType, payment_webhook_url
-from src.infrastructure.payments.factory import create_payment_provider
+from src.infrastructure.payments.base import (
+    CARD_PROVIDERS,
+    WIRE_PROVIDERS,
+    WebhookEvent,
+    WebhookEventType,
+    payment_webhook_url,
+    poll_wire_payment,
+)
+from src.infrastructure.payments.factory import create_card_provider, create_wire_provider
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
 from src.models.cost_event import CostEvent
@@ -120,6 +127,9 @@ class PaymentService:
         ).scalar_one_or_none()
         if payment is None:
             return None
+        return await self._apply_refund(payment, refunded_amount, refund_id)
+
+    async def _apply_refund(self, payment: Payment, refunded_amount: int, refund_id: str | None) -> Payment:
         if refund_id is not None:
             processed = list((payment.provider_data or {}).get("processed_refund_ids", []))
             if refund_id in processed:
@@ -146,7 +156,10 @@ class PaymentService:
                         amount_minor=clawed,
                         currency=CONFIG.DEFAULT_CURRENCY,
                         source="refund",
-                        detail={"payment_id": str(payment.id), "provider_transaction_id": provider_transaction_id},
+                        detail={
+                            "payment_id": str(payment.id),
+                            "provider_transaction_id": payment.provider_transaction_id,
+                        },
                     )
                 )
         elif newly_refunded > 0 and payment.plan_id is not None and new_total >= payment.amount:
@@ -202,6 +215,9 @@ class PaymentService:
         billing_interval: BillingIntervalEnum,
     ) -> CheckoutResponse:
         # TRIALING → ACTIVE converts in place.
+        if payment_provider not in CARD_PROVIDERS:
+            raise ValueError("Этот способ оплаты не поддерживает оплату картой")
+
         plan = await self.get_plan_by_id(plan_id)
         if not plan:
             raise ValueError("План не найден")
@@ -259,7 +275,7 @@ class PaymentService:
         payment_id = payment.id
         await self.db.commit()
 
-        provider = create_payment_provider(payment_provider)
+        provider = create_card_provider(payment_provider)
         notification_url = payment_webhook_url(payment_provider)
         result = await provider.create_checkout(
             amount=price,
@@ -412,7 +428,7 @@ class PaymentService:
         payment_id = payment.id
         await self.db.commit()
 
-        provider = create_payment_provider(wire_provider)
+        provider = create_wire_provider(wire_provider)
         invoice_result = await provider.create_invoice(
             invoice_number=invoice_number,
             amount=price,
@@ -532,7 +548,7 @@ class PaymentService:
         payment_id = payment.id
         await self.db.commit()
 
-        provider = create_payment_provider(wire_provider)
+        provider = create_wire_provider(wire_provider)
         result = await provider.create_sbp_qr_link(amount=price, purpose=purpose, ttl_days=1)
 
         payment = (
@@ -589,6 +605,9 @@ class PaymentService:
         if payment_provider == PaymentProviderEnum.BANK_TRANSFER:
             return await self._create_wire_topup(workspace_id, amount, customer_email)
 
+        if payment_provider not in CARD_PROVIDERS:
+            raise ValueError("Этот способ оплаты не поддерживает пополнение картой")
+
         return await self._create_card_topup(
             workspace_id,
             amount,
@@ -620,7 +639,7 @@ class PaymentService:
         self.db.add(payment)
         await self.db.flush()
 
-        provider = create_payment_provider(payment_provider)
+        provider = create_card_provider(payment_provider)
         notification_url = payment_webhook_url(payment_provider)
 
         result = await provider.create_checkout(
@@ -977,12 +996,12 @@ class PaymentService:
         if event.amount <= 0:
             logger.warning(f"Refund webhook with non-positive amount, txn={event.provider_transaction_id}; ignoring")
             return
-        refund_id = event.metadata.get("refund_id")
-        payment = await self.record_refund(event.provider_transaction_id, event.amount, refund_id=refund_id)
+        payment = await self._find_payment_by_event(event)
         if payment is None:
             logger.warning(f"Refund webhook for unknown original txn={event.provider_transaction_id}; nothing to do")
-        else:
-            logger.info(f"Refund processed for payment {payment.id}: refunded_total={payment.refunded_amount}")
+            return
+        await self._apply_refund(payment, event.amount, event.metadata.get("refund_id"))
+        logger.info(f"Refund processed for payment {payment.id}: refunded_total={payment.refunded_amount}")
 
     async def _handle_payment_succeeded(
         self,
@@ -1000,9 +1019,13 @@ class PaymentService:
             return
 
         if payment_provider in WIRE_PROVIDERS and not skip_cross_check:
-            cross_check_provider = create_payment_provider(payment_provider)
+            cross_check_provider = create_wire_provider(payment_provider)
             try:
-                confirmation = await cross_check_provider.get_status(payment.provider_transaction_id or "")
+                confirmation = await poll_wire_payment(
+                    cross_check_provider,
+                    payment.provider_transaction_id or "",
+                    payment.provider_data,
+                )
             except Exception:
                 logger.warning(
                     f"Wire confirmation: get_status raised for payment {payment.id}; leaving PENDING for reconciler"

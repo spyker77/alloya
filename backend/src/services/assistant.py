@@ -19,6 +19,9 @@ from src.schemas.assistant import (
     AssistantLeaderboardEntry,
     AssistantLeaderboardResponse,
     AssistantUpdate,
+    validate_first_message,
+    validate_forward_number,
+    validate_recording_consent,
     validate_voice_amplua,
 )
 from src.services.knowledge import KnowledgeService
@@ -222,14 +225,32 @@ class AssistantService:
         knowledge_document_ids = update_data.pop("knowledge_document_ids", None)
         knowledge_docs_was_set = "knowledge_document_ids" in data.model_dump(exclude_unset=True)
 
-        if update_data.get("system_prompt") not in (None, assistant.system_prompt):
-            assistant.specialty = await derive_specialty(update_data["system_prompt"])
-
         # voice/amplua cross-validation: when only one of them is changing, validate against the existing other.
         if "voice" in update_data or "amplua" in update_data:
             effective_voice = update_data.get("voice", assistant.voice)
             effective_amplua = update_data.get("amplua", assistant.amplua)
             validate_voice_amplua(effective_voice, effective_amplua)
+
+        if "recording_enabled" in update_data or "recording_consent_message" in update_data:
+            validate_recording_consent(
+                update_data.get("recording_enabled", assistant.recording_enabled),
+                update_data.get("recording_consent_message", assistant.recording_consent_message),
+            )
+
+        if "first_message_mode" in update_data or "first_message" in update_data:
+            validate_first_message(
+                update_data.get("first_message_mode", assistant.first_message_mode),
+                update_data.get("first_message", assistant.first_message),
+            )
+
+        if "enabled_builtin_tools" in update_data or "forward_phone_number" in update_data:
+            validate_forward_number(
+                update_data.get("enabled_builtin_tools", assistant.enabled_builtin_tools),
+                update_data.get("forward_phone_number", assistant.forward_phone_number),
+            )
+
+        if update_data.get("system_prompt") not in (None, assistant.system_prompt):
+            assistant.specialty = await derive_specialty(update_data["system_prompt"])
 
         for field_name in ("enabled_integration_connection_ids", "enabled_mcp_connection_ids"):
             if update_data.get(field_name) is not None:
@@ -248,6 +269,8 @@ class AssistantService:
                     .values(**update_data)
                 )
                 assistant = await self.get_assistant_by_id(assistant_id, workspace_id)
+                if not assistant:
+                    return None
 
             if knowledge_docs_was_set:
                 await self._sync_knowledge_documents(assistant, knowledge_document_ids or [], workspace_id)

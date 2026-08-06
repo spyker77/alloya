@@ -4,9 +4,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
+from src.enums.websocket import WebSocketCloseEnum
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure.db import db_context
-from src.security.auth import accept_websocket_with_protocol, authenticate_websocket
+from src.security.auth import (
+    accept_websocket_with_protocol,
+    authenticate_websocket,
+    reject_websocket,
+)
 from src.services.billing import can_workspace_make_calls
 from src.services.call import CallService
 
@@ -24,12 +29,18 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
     приходят аудио, расшифровка реплик ({"type": "transcript"}) и
     {"type": "call_ended"}.
     """
-    auth = await authenticate_websocket(websocket)
-    if not auth:
-        await websocket.close(code=4001, reason="Недействительный токен")
+    await accept_websocket_with_protocol(websocket)
+
+    try:
+        auth = await authenticate_websocket(websocket)
+    except Exception:
+        logger.exception("Playground WebSocket auth error")
+        await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)
         return
 
-    await accept_websocket_with_protocol(websocket)
+    if not auth:
+        await reject_websocket(websocket, WebSocketCloseEnum.AUTH_FAILED)
+        return
 
     try:
         async with db_context() as db:
@@ -38,7 +49,7 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
 
             if not config:
                 await websocket.send_json({"type": "error", "message": "Ассистент не найден"})
-                await websocket.close(code=4004, reason="Ассистент не найден")
+                await reject_websocket(websocket, WebSocketCloseEnum.NOT_FOUND)
                 return
 
             allowed, billing_reason = await can_workspace_make_calls(auth.workspace.workspace_id)
@@ -50,7 +61,7 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
                         "message": "Тестирование недоступно: проверьте подписку и баланс.",
                     }
                 )
-                await websocket.close(code=4003, reason="Тестирование недоступно")
+                await reject_websocket(websocket, WebSocketCloseEnum.BILLING_BLOCKED)
                 return
 
             handler = WebCallHandler(

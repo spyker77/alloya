@@ -1,4 +1,8 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+beforeAll(async () => {
+	await import('$lib/api/client');
+});
 
 describe('session token refresh', () => {
 	afterEach(() => {

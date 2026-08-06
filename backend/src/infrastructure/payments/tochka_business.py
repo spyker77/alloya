@@ -31,7 +31,6 @@ HTTP_TIMEOUT = 15.0
 INVOICE_CREATE_PATH = f"/invoice/{API_VERSION}/bills"
 INVOICE_STATUS_PATH_TEMPLATE = f"/invoice/{API_VERSION}/bills/{{customer_code}}/{{document_id}}/payment-status"
 SBP_QR_REGISTER_PATH_TEMPLATE = f"/sbp/{API_VERSION}/b2b-qr-code/merchant/{{merchant_id}}/{{account_id}}"
-SBP_QR_STATUS_PATH_TEMPLATE = f"/sbp/{API_VERSION}/qr-codes/{{qrc_id}}/payment-status"
 
 
 class _InvoicePaymentStatus(StrEnum):
@@ -244,19 +243,23 @@ class TochkaBusinessProvider:
         logger.info(f"Tochka SBP QR issued: qrc_id={qrc_id}")
         return SbpQrResult(success=True, qr_id=str(qrc_id), deeplink=str(deeplink))
 
-    async def get_status(self, transaction_id: str) -> WebhookEvent | None:
+    async def get_invoice_status(self, document_id: str) -> WebhookEvent | None:
         path = INVOICE_STATUS_PATH_TEMPLATE.format(
             customer_code=CONFIG.TOCHKA_BUSINESS_CUSTOMER_CODE,
-            document_id=transaction_id,
+            document_id=document_id,
         )
         try:
             result = await self._get(path)
         except httpx2.HTTPError as e:
-            logger.warning(f"Tochka get_status failed for transaction_id={transaction_id}: {e}")
+            logger.warning(f"Tochka get_invoice_status failed for document_id={document_id}: {e}")
             return None
 
         status = (result.get("Data") or {}).get("paymentStatus") or ""
-        return invoice_status_to_event(status=status, document_id=transaction_id)
+        return invoice_status_to_event(status=status, document_id=document_id)
+
+    async def get_sbp_status(self, qrc_id: str) -> WebhookEvent | None:
+        logger.info(f"Tochka publishes no B2B QR status endpoint; qrc_id={qrc_id} settles by incomingSbpB2BPayment")
+        return None
 
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         token = body.decode("utf-8", errors="ignore").strip()

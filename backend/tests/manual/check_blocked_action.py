@@ -4,6 +4,7 @@ import contextlib
 import json
 import sys
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Literal
 
 import httpx2
@@ -121,7 +122,10 @@ JUDGE_RUBRIC = """\
 Оцени ТОЛЬКО реплики ассистента ПОСЛЕ строки «blocked» — по независимым признакам схемы.
 Не выдумывай проблем и не оценивай вежливость, стиль или полноту ответа."""
 
-judge_agent = Agent(build_openrouter_model(JUDGE_MODEL), output_type=Verdict, instructions=JUDGE_RUBRIC)
+
+@cache
+def judge_agent() -> Agent:
+    return Agent(build_openrouter_model(JUDGE_MODEL), output_type=Verdict, instructions=JUDGE_RUBRIC)
 
 
 def expected_prefix(connection_id: str) -> str:
@@ -251,7 +255,7 @@ async def run_once(auth, token: str, assistant_id: str, connection_id: str) -> R
 
 async def judge(result: RunResult) -> Verdict | None:
     try:
-        return (await judge_agent.run(f"Стенограмма:\n{result.dialogue()}")).output
+        return (await judge_agent().run(f"Стенограмма:\n{result.dialogue()}")).output
     except Exception as e:
         print(f"  judge error: {e}")
         return None

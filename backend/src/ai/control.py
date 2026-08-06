@@ -41,13 +41,11 @@ def _roster_line(index: int, name: str, specialty: str | None) -> str:
 
 
 def _format_transcript(messages: list[MessageInput]) -> str:
-    lines: list[str] = []
-    for m in messages[-TRANSCRIPT_TURNS:]:
-        if m.speaker == SpeakerEnum.CALLER:
-            lines.append(f"Собеседник: {m.content}")
-        elif m.speaker == SpeakerEnum.ASSISTANT:
-            lines.append(f"Ассистент: {m.content}")
-    return "\n".join(lines)
+    turns = [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
+    return "\n".join(
+        f"{'Собеседник' if m.speaker == SpeakerEnum.CALLER else 'Ассистент'}: {m.content}"
+        for m in turns[-TRANSCRIPT_TURNS:]
+    )
 
 
 def _stay(usage: RunUsage | None, actions: list[SideActionEnum] | None = None) -> ControlOutcome:

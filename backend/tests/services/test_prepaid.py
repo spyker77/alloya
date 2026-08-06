@@ -6,13 +6,14 @@ import pytest
 from sqlalchemy import select
 
 from src.enums.billing import (
+    BillingIntervalEnum,
     CostCategoryEnum,
     LegalEntityProfileStatusEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
-from src.infrastructure.payments.base import CheckoutResult, WebhookEvent
+from src.infrastructure.payments.base import CardProvider, CheckoutResult, WebhookEvent
 from src.models.billing import Payment, Subscription
 from src.services.billing import calculate_call_billing, can_workspace_make_calls, debit_balance
 from src.services.payment import PaymentService
@@ -28,10 +29,10 @@ async def test_create_card_topup_opens_checkout(db_session, test_user, create_su
         redirect_url="https://pay/tok",
         provider_payment_id="prov_topup_1",
     )
-    mock_provider = AsyncMock()
+    mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
-    with patch("src.services.payment.create_payment_provider", return_value=mock_provider):
+    with patch("src.services.payment.create_card_provider", return_value=mock_provider):
         resp = await service.create_topup(
             workspace_id=test_user.workspace_id,
             amount=500_000,
@@ -348,3 +349,45 @@ async def test_debit_that_stays_above_threshold_does_not_alert(db_session, creat
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     ).scalar_one()
     assert sub.low_balance_notified_at is None
+
+
+@pytest.mark.parametrize("provider", [PaymentProviderEnum.TBANK_BUSINESS, PaymentProviderEnum.TOCHKA_BUSINESS])
+async def test_a_wire_provider_cannot_open_a_card_topup(db_session, test_user, create_subscription, provider):
+    await create_subscription()
+    service = PaymentService(db_session)
+
+    with pytest.raises(ValueError):
+        await service.create_topup(
+            workspace_id=test_user.workspace_id,
+            amount=500_000,
+            payment_provider=provider,
+            customer_email="me@example.com",
+            success_url="https://example.com/ok",
+            fail_url="https://example.com/fail",
+        )
+
+    rows = await db_session.execute(select(Payment).where(Payment.workspace_id == test_user.workspace_id))
+    assert rows.scalars().all() == []
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [PaymentProviderEnum.TBANK_BUSINESS, PaymentProviderEnum.TOCHKA_BUSINESS, PaymentProviderEnum.BANK_TRANSFER],
+)
+async def test_a_wire_provider_cannot_open_a_card_subscription(db_session, test_user, create_billing_plan, provider):
+    plan = await create_billing_plan()
+    service = PaymentService(db_session)
+
+    with pytest.raises(ValueError):
+        await service.create_checkout(
+            workspace_id=test_user.workspace_id,
+            plan_id=plan.id,
+            payment_provider=provider,
+            customer_email="me@example.com",
+            success_url="https://example.com/ok",
+            fail_url="https://example.com/fail",
+            billing_interval=BillingIntervalEnum.MONTHLY,
+        )
+
+    rows = await db_session.execute(select(Payment).where(Payment.workspace_id == test_user.workspace_id))
+    assert rows.scalars().all() == []

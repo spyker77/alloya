@@ -7,7 +7,8 @@ import {
 	MAX_RECONNECT_ATTEMPTS,
 	BASE_RECONNECT_DELAY_MS,
 	MAX_RECONNECT_DELAY_MS,
-	WS_HEARTBEAT_INTERVAL_MS
+	WS_HEARTBEAT_INTERVAL_MS,
+	WS_CLOSE_AUTH_FAILED
 } from '$lib/constants';
 import type { SpeakerType } from '$lib/constants';
 
@@ -112,6 +113,8 @@ class WebSocketStore {
 	#status = $state<ConnectionStatus>('disconnected');
 	#error = $state<string | null>(null);
 	#reconnectAttempts = $state(0);
+	#authRefreshAttempted = false;
+	#sessionEstablished = false;
 
 	#ws: WebSocket | null = null;
 	#reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -177,7 +180,7 @@ class WebSocketStore {
 		const token = getToken();
 		if (!token) {
 			this.#status = 'error';
-			this.#error = 'Not authenticated';
+			this.#error = m.auth_sessionexpired();
 			return;
 		}
 
@@ -188,27 +191,15 @@ class WebSocketStore {
 			this.#ws = new WebSocket(this.#getWebSocketUrl(), [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL]);
 
 			this.#ws.onopen = () => {
-				const isReconnect = this.#hasConnectedBefore;
 				this.#status = 'connected';
-				this.#reconnectAttempts = 0;
 				this.#error = null;
-				this.#hasConnectedBefore = true;
 				this.#startHeartbeat();
-
-				// After a reconnect, notify subscribers so pages can re-fetch stale data.
-				if (isReconnect) {
-					const handlers = this.#eventHandlers.get('reconnected') || [];
-					const event: WebSocketEvent = { type: 'reconnected', timestamp: new Date().toISOString() };
-					// Stagger reconnect handlers to avoid thundering herd on the backend.
-					handlers.forEach((handler, i) => {
-						setTimeout(() => handler(event), i * 100);
-					});
-				}
 			};
 
 			this.#ws.onmessage = (event) => {
 				try {
 					const data: WebSocketEvent = JSON.parse(event.data);
+					this.#onSessionEstablished();
 					const handlers = this.#eventHandlers.get(data.type) || [];
 					handlers.forEach((handler) => handler(data));
 				} catch (e) {
@@ -218,40 +209,37 @@ class WebSocketStore {
 
 			this.#ws.onerror = () => {
 				this.#status = 'error';
-				this.#error = 'Connection error';
+				this.#error = m.errors_connectionerror();
 			};
 
 			this.#ws.onclose = (event) => {
 				this.#stopHeartbeat();
 				this.#status = 'disconnected';
 				this.#ws = null;
+				this.#sessionEstablished = false;
 
-				if (event.code === 4001 || (event.code === 1006 && this.#reconnectAttempts === 0)) {
+				if (event.code === WS_CLOSE_AUTH_FAILED) {
+					if (this.#authRefreshAttempted) {
+						this.#status = 'error';
+						this.#error = m.auth_sessionexpired();
+						return;
+					}
+					this.#authRefreshAttempted = true;
 					tryRefresh()
 						.then((refreshed: boolean) => {
 							if (refreshed) {
-								this.#reconnectAttempts = 0;
 								this.#attemptConnect();
-							} else if (event.code === 4001) {
+							} else if (getToken() === null) {
 								this.#status = 'error';
-								this.#error = 'Authentication expired';
+								this.#error = m.auth_sessionexpired();
 							} else {
-								// Refresh didn't help — fall through to backoff
 								this.#scheduleReconnect();
 							}
 						})
-						.catch(() => {
-							if (event.code === 4001) {
-								this.#status = 'error';
-								this.#error = 'Authentication expired';
-							} else {
-								this.#scheduleReconnect();
-							}
-						});
+						.catch(() => this.#scheduleReconnect());
 					return;
 				}
 
-				// Auto-reconnect if not a normal close
 				if (event.code !== 1000) {
 					this.#scheduleReconnect();
 				}
@@ -261,6 +249,24 @@ class WebSocketStore {
 			this.#status = 'error';
 			this.#error = m.errors_networkconnect();
 		}
+	}
+
+	#onSessionEstablished() {
+		if (this.#sessionEstablished) return;
+		this.#sessionEstablished = true;
+		this.#authRefreshAttempted = false;
+		this.#reconnectAttempts = 0;
+
+		const isReconnect = this.#hasConnectedBefore;
+		this.#hasConnectedBefore = true;
+		if (!isReconnect) return;
+
+		const handlers = this.#eventHandlers.get('reconnected') || [];
+		const event: WebSocketEvent = { type: 'reconnected', timestamp: new Date().toISOString() };
+		// Stagger reconnect handlers to avoid thundering herd on the backend.
+		handlers.forEach((handler, i) => {
+			setTimeout(() => handler(event), i * 100);
+		});
 	}
 
 	#scheduleReconnect() {

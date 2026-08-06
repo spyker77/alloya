@@ -10,6 +10,7 @@ from src.api.live import _handle_subscribe_call, _send_processing_calls_from_db,
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.live import LiveMessageTypeEnum
 from src.enums.telephony import CallStatusEnum, SpeakerEnum
+from src.enums.websocket import WebSocketCloseEnum
 from src.models.message import Message
 from src.services.live import LiveConnectionManager
 
@@ -55,8 +56,8 @@ async def test_listen_endpoint_rejects_unauthenticated(monkeypatch, mock_websock
 
     mock_websocket.close.assert_awaited_once()
     close_args = mock_websocket.close.call_args.kwargs
-    assert close_args["code"] == 4001
-    assert "Authentication failed" in close_args["reason"]
+    assert close_args["code"] == WebSocketCloseEnum.AUTH_FAILED
+    assert close_args["reason"] == WebSocketCloseEnum.AUTH_FAILED.reason
 
 
 async def test_listen_endpoint_rejects_user_without_workspace(monkeypatch, mock_websocket):
@@ -67,7 +68,7 @@ async def test_listen_endpoint_rejects_user_without_workspace(monkeypatch, mock_
 
     mock_websocket.close.assert_awaited_once()
     close_args = mock_websocket.close.call_args.kwargs
-    assert close_args["code"] == 4001
+    assert close_args["code"] == WebSocketCloseEnum.AUTH_FAILED
 
 
 async def test_listen_endpoint_rejects_wrong_workspace(
@@ -90,8 +91,8 @@ async def test_listen_endpoint_rejects_wrong_workspace(
 
     mock_websocket.close.assert_awaited_once()
     close_args = mock_websocket.close.call_args.kwargs
-    assert close_args["code"] == 4004
-    assert "не найден" in close_args["reason"]
+    assert close_args["code"] == WebSocketCloseEnum.NOT_FOUND
+    assert close_args["reason"] == WebSocketCloseEnum.NOT_FOUND.reason
 
 
 async def test_listen_endpoint_rejects_nonexistent_call(monkeypatch, mock_websocket, test_user):
@@ -101,7 +102,7 @@ async def test_listen_endpoint_rejects_nonexistent_call(monkeypatch, mock_websoc
 
     mock_websocket.close.assert_awaited_once()
     close_args = mock_websocket.close.call_args.kwargs
-    assert close_args["code"] == 4004
+    assert close_args["code"] == WebSocketCloseEnum.NOT_FOUND
 
 
 async def test_listen_endpoint_rejects_non_processing_call(monkeypatch, mock_websocket, test_user, create_call):
@@ -112,8 +113,8 @@ async def test_listen_endpoint_rejects_non_processing_call(monkeypatch, mock_web
 
     mock_websocket.close.assert_awaited_once()
     close_args = mock_websocket.close.call_args.kwargs
-    assert close_args["code"] == 4010
-    assert "not active" in close_args["reason"]
+    assert close_args["code"] == WebSocketCloseEnum.CALL_NOT_ACTIVE
+    assert close_args["reason"] == WebSocketCloseEnum.CALL_NOT_ACTIVE.reason
 
 
 async def test_listen_endpoint_forwards_audio(monkeypatch, mock_websocket, test_user, create_call):
@@ -128,15 +129,19 @@ async def test_listen_endpoint_forwards_audio(monkeypatch, mock_websocket, test_
     call_ended_event = orjson.dumps({"type": LiveMessageTypeEnum.CALL_ENDED, "call_id": str(call.id)}).decode()
 
     async def mock_listen():
-        # Subscribe confirmation.
-        yield {"type": "subscribe", "channel": audio_channel, "data": None}
         # Audio message.
         yield {"type": "message", "channel": audio_channel, "data": "dGVzdC1hdWRpbw=="}
         # Call ended via live channel.
         yield {"type": "message", "channel": live_channel, "data": call_ended_event}
 
+    acks = [
+        {"type": "subscribe", "channel": audio_channel, "data": 1},
+        {"type": "subscribe", "channel": live_channel, "data": 2},
+    ]
+
     mock_pubsub = MagicMock()
     mock_pubsub.subscribe = AsyncMock()
+    mock_pubsub.get_message = AsyncMock(side_effect=acks)
     mock_pubsub.listen = mock_listen
     mock_pubsub.unsubscribe = AsyncMock()
     mock_pubsub.aclose = AsyncMock()
@@ -218,15 +223,15 @@ async def test_websocket_message_loop_breaks_on_non_disconnect_error(mock_websoc
     mock_websocket.send_json.assert_not_awaited()
 
 
-async def test_listen_endpoint_auth_exception_closes_4001(monkeypatch, mock_websocket):
+async def test_listen_endpoint_auth_exception_closes_internal_error(monkeypatch, mock_websocket):
     monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(side_effect=RuntimeError("DB down")))
 
     await listen_to_call(mock_websocket, call_id=uuid4())
 
     mock_websocket.close.assert_awaited_once()
     close_args = mock_websocket.close.call_args.kwargs
-    assert close_args["code"] == 4001
-    assert "Authentication failed" in close_args["reason"]
+    assert close_args["code"] == WebSocketCloseEnum.INTERNAL_ERROR
+    assert close_args["reason"] == WebSocketCloseEnum.INTERNAL_ERROR.reason
 
 
 async def test_whisper_rejects_unauthenticated(test_client):

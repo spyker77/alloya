@@ -19,8 +19,8 @@ class CompensationEnum(StrEnum):
     SESSION_ACK_FALLBACK = "session_ack_fallback"
 
 
-def record_compensation(label: str, kind: CompensationEnum, detail: str = "") -> None:
+def record_compensation(label: str, kind: CompensationEnum, why: str) -> None:
     """Every workaround for a provider shortcoming reports here, so its share is countable and its
-    retirement is observable. A compensation nobody can measure is a compensation nobody removes."""
-    suffix = f" {detail}" if detail else ""
-    logger.warning(f"{COMPENSATION_PREFIX} {kind.value} - {label}{suffix}")
+    retirement is observable. `why` is REQUIRED: a compensation that cannot say what provoked it
+    cannot be told apart from the other compensations racing it on the same turn."""
+    logger.warning(f"{COMPENSATION_PREFIX} {kind.value} - {label} {why}")

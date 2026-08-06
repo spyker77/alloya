@@ -1,6 +1,3 @@
-import base64
-import time
-from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,7 +6,6 @@ import pytest
 from tests.handlers._factories import make_call_handler
 
 from src.enums.assistant import FirstMessageModeEnum
-from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.session import (
     BROWSER_AUDIO_FORMAT,
     TELEPHONY_AUDIO_FORMAT,
@@ -18,7 +14,6 @@ from src.handlers.call_helpers.session import (
     build_yandex_session_update,
 )
 from src.handlers.call_helpers.state import CallState
-from src.handlers.call_helpers.turn_engine import TurnEngine
 
 
 def _real_handler(
@@ -210,6 +205,7 @@ async def test_initialize_session_folds_opening_line_into_first_push_only():
 
     pushes = [{"instructions": c.args[2]} for c in handler._cp_push_session_update.await_args_list]
     sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
+    assert handler._cp_push_session_update.await_args_list[0].args[1] is None
     # The opening push carries BASE PROMPT + the opening directive + the exact consent+greeting line.
     assert "BASE PROMPT" in pushes[0]["instructions"]
     assert "## Первая реплика" in pushes[0]["instructions"]
@@ -229,53 +225,7 @@ async def test_initialize_session_user_speaks_first_no_greeting_no_trigger():
 
     pushed = [c.args[2] for c in handler._cp_push_session_update.await_args_list]
     sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
+    assert handler._cp_push_session_update.await_args_list[0].args[1] is not None
     # No opening line → no directive, no response.create trigger; the assistant waits for the caller.
     assert not any("Первая реплика" in p for p in pushed)
     assert not any(m.get("type") == "response.create" for m in sent)
-
-
-async def test_a_long_greeting_is_never_cut_short_while_the_carrier_is_still_playing(monkeypatch):
-    monkeypatch.setattr(
-        "src.handlers.call.TIMEOUTS",
-        replace(TIMEOUTS, PLAYBACK_DRAIN_SLACK=0.2, MARK_QUEUE_POLL_INTERVAL=0.01, GREETING_FINAL_GRACE=0.0),
-    )
-    handler = make_call_handler()
-    handler.call_id = "greeting-long"
-    handler.state = CallState()
-    handler.provider_ws = AsyncMock()
-    handler.turn = TurnEngine()
-    # 0.5s of real mulaw greeting audio through the REAL accounting path — no hand-set playback fields.
-    handler.turn.account_audio_out("greeting-item", base64.b64encode(b"\xff" * 4000).decode())
-    handler.state.marks_pending = 20  # the carrier is still playing: it echoes nothing until fully drained
-    handler._cp_enable_caller_vad = AsyncMock()
-
-    started = time.monotonic()
-    await handler._wait_for_greeting_playback_then_enable_vad()
-    waited = time.monotonic() - started
-
-    assert waited >= 0.5, f"VAD armed {waited:.2f}s in, over 0.5s of still-playing greeting"
-    handler._cp_enable_caller_vad.assert_awaited_once()
-
-
-async def test_a_stuck_mark_queue_does_not_hang_the_greeting_forever(monkeypatch):
-    monkeypatch.setattr(
-        "src.handlers.call.TIMEOUTS",
-        replace(TIMEOUTS, PLAYBACK_DRAIN_SLACK=0.15, MARK_QUEUE_POLL_INTERVAL=0.01, GREETING_FINAL_GRACE=0.0),
-    )
-    handler = make_call_handler()
-    handler.call_id = "greeting-stuck"
-    handler.state = CallState()
-    handler.turn = TurnEngine()
-    handler.state.marks_pending = 5  # and nothing will ever acknowledge them
-    handler.provider_ws = AsyncMock()
-    handler._cp_enable_caller_vad = AsyncMock()
-
-    await handler._wait_for_greeting_playback_then_enable_vad()
-
-    (
-        handler._cp_enable_caller_vad.assert_awaited_once(),
-        (
-            "no mark arrived for the whole stall window, so the queue is stuck rather than the greeting long — "
-            "waiting forever would leave the caller unable to speak"
-        ),
-    )

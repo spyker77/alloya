@@ -8,6 +8,7 @@ x-backend: &backend
   user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
   volumes:
     - ./backend:/app
+    - ./observability:/observability:ro
 
 services:
   backend-test:

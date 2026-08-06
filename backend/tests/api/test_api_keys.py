@@ -199,6 +199,7 @@ async def test_auth_with_api_key(test_client, db_session, redis_client, test_use
     )
 
     # Use API key to access a protected endpoint.
+    db_session.expire_all()
     headers = {"X-API-Key": plain_key}
     response = await test_client.get("/users/me", headers=headers)
 
@@ -238,3 +239,27 @@ async def test_create_api_key_empty_name(test_client, auth_headers):
     response = await test_client.post("/api-keys", json=data, headers=auth_headers)
 
     assert response.status_code == 422
+
+
+async def test_the_profile_endpoint_is_identical_under_both_auth_schemes(
+    test_client,
+    db_session,
+    redis_client,
+    test_user,
+    auth_headers,
+):
+    api_key_service = APIKeyService(db_session, redis_client)
+    _, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Parity Key",
+        created_by_user_id=test_user.user.id,
+    )
+
+    db_session.expire_all()
+    via_jwt = await test_client.get("/users/me", headers=auth_headers)
+    db_session.expire_all()
+    via_api_key = await test_client.get("/users/me", headers={"X-API-Key": plain_key})
+
+    assert via_jwt.status_code == 200, via_jwt.text
+    assert via_api_key.status_code == 200, via_api_key.text
+    assert via_jwt.json() == via_api_key.json()

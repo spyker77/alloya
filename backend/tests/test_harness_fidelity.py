@@ -1,12 +1,33 @@
 import ast
+import importlib
+import re
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
 import tests.e2e
 import tests.manual
 
+from src.enums.billing import PaymentProviderEnum
+from src.handlers.call_helpers.realtime_provider import (
+    OpenAIRealtimeProvider,
+    RealtimeProvider,
+    YandexRealtimeProvider,
+)
+from src.handlers.call_helpers.state import CallState, ConversationState
+from src.handlers.web_call import WebCallState
+from src.infrastructure.payments.base import CARD_PROVIDERS, WIRE_PROVIDERS, CardProvider, WireProvider
+from src.infrastructure.payments.bepaid import BePaidProvider
+from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
+from src.infrastructure.payments.tbank_business import TBankBusinessProvider
+from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
+from src.models.assistant import Assistant
+from src.schemas.call import AssistantConfig
+from src.services.knowledge_backends import FakeKnowledgeBackend, KnowledgeBackend, VectorStoreBackend
+
 MANUAL_DIR = Path(tests.manual.__file__).parent
 E2E_SEED = Path(tests.e2e.__file__).parent / "seed.py"
+SRC = Path(tests.manual.__file__).parents[2] / "src"
 ASSEMBLER = "assemble_system_prompt"
 OPERATOR_PROMPT_NAMES = {"KB_SALON_PROMPT", "SALON_PROMPT", "PROHIBITION_HEAVY_PROMPT", "SHARED_BEHAVIOUR"}
 
@@ -33,6 +54,11 @@ def called_name(node: ast.Call) -> str:
 
 
 @pytest.mark.parametrize("path", manual_sources(), ids=lambda p: p.name)
+def test_every_manual_harness_still_imports(path):
+    importlib.import_module(f"tests.manual.{path.stem}")
+
+
+@pytest.mark.parametrize("path", manual_sources(), ids=lambda p: p.name)
 def test_realtime_probes_send_the_assembled_prompt(path):
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -43,10 +69,7 @@ def test_realtime_probes_send_the_assembled_prompt(path):
             if not (isinstance(key, ast.Constant) and key.value == "instructions"):
                 continue
             if isinstance(value, ast.Name) and value.id in OPERATOR_PROMPT_NAMES:
-                assert ASSEMBLER in source, (
-                    f"{path.name} sends the raw operator prompt as realtime `instructions`. Production sends "
-                    f"{ASSEMBLER}(...), which carries KNOWLEDGE_BASE_HINT — measured 0/3 vs 3/3 on the same KB fact."
-                )
+                assert ASSEMBLER in source
 
 
 @pytest.mark.parametrize("path", manual_sources(), ids=lambda p: p.name)
@@ -78,3 +101,132 @@ def test_e2e_seed_gives_every_assistant_a_specialty():
         if isinstance(key, ast.Constant)
     }
     assert "specialty" in keys
+
+
+def _mixin_class() -> ast.ClassDef:
+    tree = ast.parse((SRC / "handlers/call_helpers/control_plane.py").read_text(encoding="utf-8"))
+    return next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "ControlPlaneMixin")
+
+
+def _mixin_requirements() -> set[str]:
+    cls = _mixin_class()
+    defined = {n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    defined |= {n.target.id for n in cls.body if isinstance(n, ast.AnnAssign) and n.value is not None}
+    reads = {
+        n.attr
+        for n in ast.walk(cls)
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"
+    }
+    return reads - defined
+
+
+def _leg_provides(path: str, class_name: str) -> set[str]:
+    tree = ast.parse((SRC / path).read_text(encoding="utf-8"))
+    cls = next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == class_name)
+    provided = {n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    provided |= {n.target.id for n in cls.body if isinstance(n, ast.AnnAssign)}
+    provided |= {t.id for n in cls.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+    for node in ast.walk(cls):
+        is_self_write = (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "self"
+            and isinstance(getattr(node, "ctx", None), ast.Store)
+        )
+        if is_self_write:
+            provided.add(node.attr)
+    return provided
+
+
+@pytest.mark.parametrize(
+    ("path", "class_name"),
+    [("handlers/call.py", "CallWebSocketHandler"), ("handlers/web_call.py", "WebCallHandler")],
+    ids=["telephony", "web"],
+)
+def test_every_leg_satisfies_the_control_plane_contract(path, class_name):
+    missing = _mixin_requirements() - _leg_provides(path, class_name)
+    assert not missing
+
+
+def test_the_control_plane_touches_no_state_field_one_leg_lacks():
+    cls = _mixin_class()
+    aliased = [
+        ast.unparse(n) for n in ast.walk(cls) if isinstance(n, ast.Assign) and ast.unparse(n.value) == "self.state"
+    ]
+    assert not aliased
+    touched = {
+        n.attr
+        for n in ast.walk(cls)
+        if isinstance(n, ast.Attribute)
+        and isinstance(n.value, ast.Attribute)
+        and n.value.attr == "state"
+        and isinstance(n.value.value, ast.Name)
+        and n.value.value.id == "self"
+    }
+    drifted = touched - {f.name for f in fields(ConversationState)}
+    assert not drifted
+
+
+@pytest.mark.parametrize(("leg", "state"), [("telephony", CallState), ("web", WebCallState)], ids=["telephony", "web"])
+def test_every_leg_state_is_a_slotted_conversation_state(leg, state):
+    assert issubclass(state, ConversationState)
+    assert "__dict__" not in vars(state)
+
+
+DASHBOARDS = Path(tests.manual.__file__).parents[3] / "observability"
+
+
+def _declared_instruments() -> set[str]:
+    tree = ast.parse((SRC / "handlers/call_helpers/metrics.py").read_text(encoding="utf-8"))
+    return {
+        node.args[0].value.replace(".", "_")
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "attr", "") == "create_histogram"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+    }
+
+
+@pytest.mark.parametrize("name", ["dashboards.md", "dashboards/voice-pipeline.json"])
+def test_dashboards_only_chart_metrics_the_code_emits(name):
+    referenced = set(re.findall(r"voice_turn_[a-z_]+", (DASHBOARDS / name).read_text(encoding="utf-8")))
+    declared = _declared_instruments()
+    dangling = {m for m in referenced if not any(m.startswith(d) for d in declared)}
+    assert not dangling
+
+
+def test_the_call_config_loader_drops_no_stored_assistant_field():
+    tree = ast.parse((SRC / "services/call.py").read_text(encoding="utf-8"))
+    passed = {
+        kw.arg
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "AssistantConfig"
+        for kw in node.keywords
+        if kw.arg
+    }
+    stored = {c.name for c in Assistant.__table__.columns} & set(AssistantConfig.model_fields)
+    dropped = stored - passed
+    assert not dropped
+
+
+SEAMS = [
+    ("card-provider", CardProvider, (CloudPaymentsProvider, BePaidProvider)),
+    ("wire-provider", WireProvider, (TBankBusinessProvider, TochkaBusinessProvider)),
+    ("realtime-provider", RealtimeProvider, (OpenAIRealtimeProvider, YandexRealtimeProvider)),
+    ("knowledge-backend", KnowledgeBackend, (FakeKnowledgeBackend, VectorStoreBackend)),
+]
+
+
+@pytest.mark.parametrize(("seam", "protocol", "impls"), SEAMS, ids=[row[0] for row in SEAMS])
+def test_every_implementation_satisfies_the_seam_it_is_handed_to(seam, protocol, impls):
+    for impl in impls:
+        missing = sorted(m for m in protocol.__protocol_attrs__ if not hasattr(impl, m))
+        assert not missing
+
+
+def test_every_payment_provider_is_classified_into_exactly_one_role():
+    card, wire = set(CARD_PROVIDERS), set(WIRE_PROVIDERS)
+    assert not card & wire, f"{sorted(m.value for m in card & wire)} is in both role tuples"
+    unclassified = set(PaymentProviderEnum) - card - wire - {PaymentProviderEnum.BANK_TRANSFER}
+    assert not unclassified

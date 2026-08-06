@@ -225,6 +225,7 @@ async def run_bridge(
         )
         await ws.send(orjson.dumps(start_event(room_name)).decode())
         marks: asyncio.Queue[str] = asyncio.Queue()
+        playout: asyncio.Queue[bytes | str] = asyncio.Queue()
         stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
         await stack.enter_async_context(contextlib.aclosing(stream))
         suppressor = build_noise_suppressor()
@@ -248,13 +249,23 @@ async def run_bridge(
                     case "media":
                         pcm = decode_media_from_ws(msg)
                         if pcm is not None:
-                            await source.capture_frame(rtc.AudioFrame(pcm, SAMPLE_RATE, 1, len(pcm) // 2))
+                            playout.put_nowait(pcm)
                     case "clear":  # barge-in: drop queued audio and its not-yet-echoed marks
+                        while not playout.empty():
+                            playout.get_nowait()
                         source.clear_queue()
                         while not marks.empty():
                             marks.get_nowait()
                     case "mark":
-                        await marks.put(mark_name(msg))
+                        playout.put_nowait(mark_name(msg))
+
+        async def room_playout() -> None:
+            while True:
+                item = await playout.get()
+                if isinstance(item, str):
+                    await marks.put(item)
+                    continue
+                await source.capture_frame(rtc.AudioFrame(item, SAMPLE_RATE, 1, len(item) // 2))
 
         async def echo_marks() -> None:  # echo each mark once its audio has played out
             while True:
@@ -273,6 +284,7 @@ async def run_bridge(
                 room_to_ws(),
                 operator_to_ws(),
                 ws_to_room(),
+                room_playout(),
                 echo_marks(),
                 forward_dtmf(),
             )

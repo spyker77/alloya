@@ -6,7 +6,7 @@ import pytest
 
 from src.ai import control
 from src.ai.agents.control_agent import ControlAction, ControlDecision, SideActionEnum
-from src.ai.control import ControlOutcome, _roster_line, decide_action
+from src.ai.control import TRANSCRIPT_TURNS, ControlOutcome, _format_transcript, _roster_line, decide_action
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
@@ -259,12 +259,20 @@ async def test_choosing_zero_is_a_stay_not_a_swap(monkeypatch):
 def test_roster_line_ignores_the_display_description():
     line = _roster_line(1, "Мария", "запись на приём")
     assert "запись на приём" in line
-    assert _roster_line.__code__.co_argcount == 3, (
-        "description is a human-facing label an operator may leave stale; routing must read system_prompt "
-        "only — a stale label misrouted a booking request to the complaints specialist (9/12 vs 12/12)"
-    )
+    assert _roster_line.__code__.co_argcount == 3
 
 
 def test_roster_line_reads_the_stored_specialty():
     assert "запись на приём" in _roster_line(1, "Мария", "запись на приём и перенос визитов")
     assert _roster_line(2, "Пётр", None).endswith("—"), "no specialty yet renders as an explicit blank, not a crash"
+
+
+def test_system_lines_do_not_eat_the_classifier_history():
+    turns = [
+        MessageInput(speaker=SpeakerEnum.CALLER if i % 2 == 0 else SpeakerEnum.ASSISTANT, content=f"turn {i}")
+        for i in range(TRANSCRIPT_TURNS)
+    ]
+    handoff = [MessageInput(speaker=SpeakerEnum.SYSTEM, content="Передано специалисту: X")] * 4
+    with_system = turns[:6] + handoff + turns[6:]  # mid-call, where the slice would keep them
+
+    assert _format_transcript(with_system) == _format_transcript(turns)

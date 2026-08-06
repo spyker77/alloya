@@ -13,8 +13,8 @@ from src.integrations.retailcrm import provider as retailcrm_provider
 from src.integrations.retailcrm.client import RetailcrmClient
 from src.integrations.retailcrm.tools import CREATE_ORDER
 
-ALL_SCOPES = ["customer_read", "order_write", "task_write", "reference_read", "user_read"]
-TOOL_SCOPES = ["customer_read", "order_write", "task_write"]
+ALL_SCOPES = ["customer_read", "order_read", "order_write", "task_write", "reference_read", "user_read"]
+TOOL_SCOPES = ["customer_read", "order_read", "order_write", "task_write"]
 CALLER_PHONE = "+79991234567"
 
 
@@ -106,7 +106,7 @@ async def test_validator_returns_connect_result_with_site_and_performer(patch_in
     assert seen["params"]["limit"] == "20"
 
 
-@pytest.mark.parametrize("missing", ["customer_read", "order_write", "task_write"])
+@pytest.mark.parametrize("missing", ["customer_read", "order_read", "order_write", "task_write"])
 async def test_validator_rejects_a_key_missing_a_scope_our_tools_need(patch_integration_client, missing):
     granted = [s for s in ALL_SCOPES if s != missing]
     patch_integration_client(

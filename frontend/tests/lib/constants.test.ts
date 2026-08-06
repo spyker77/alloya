@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	LIVE_STREAM_UNAVAILABLE_CODE,
 	getStatusBadgeVariant,
 	CallStatus,
 	StatusBadgeVariant,
@@ -33,8 +34,6 @@ describe('getStatusBadgeVariant', () => {
 
 describe('StatusBadgeVariant mapping', () => {
 	it('covers every CallStatus value with a valid variant', () => {
-		// `destructive` is reserved for action affordances (delete buttons), not status indicators —
-		// status badges use the muted-pill family (`success`/`warning`/`error`).
 		const validVariants = ['success', 'warning', 'error', 'secondary', 'outline'];
 		for (const status of Object.values(CallStatus)) {
 			expect(StatusBadgeVariant[status]).toBeDefined();
@@ -85,4 +84,12 @@ describe('coerceVoice', () => {
 			expect(coerceVoice(input)).toBe(DEFAULT_VOICE);
 		}
 	);
+});
+
+describe('LIVE_STREAM_UNAVAILABLE_CODE', () => {
+	it('is a private-use websocket close code the backend and client agree on', () => {
+		expect(LIVE_STREAM_UNAVAILABLE_CODE).toBe(4503);
+		expect(LIVE_STREAM_UNAVAILABLE_CODE).toBeGreaterThanOrEqual(4000);
+		expect(LIVE_STREAM_UNAVAILABLE_CODE).toBeLessThanOrEqual(4999);
+	});
 });

@@ -11,7 +11,13 @@
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
 	import { Phone } from 'lucide-svelte';
-	import { PUBLIC_API_TIMEOUT_MS, TOKEN_SUBPROTOCOL_PREFIX, APP_SUBPROTOCOL, type SpeakerType } from '$lib/constants';
+	import {
+		PUBLIC_API_TIMEOUT_MS,
+		TOKEN_SUBPROTOCOL_PREFIX,
+		APP_SUBPROTOCOL,
+		LIVE_STREAM_UNAVAILABLE_CODE,
+		type SpeakerType
+	} from '$lib/constants';
 	import { type DemoCallState } from './DemoCallDialog.svelte';
 	import type { Component } from 'svelte';
 
@@ -43,6 +49,7 @@
 	const callState: DemoCallState = $state({
 		step: 'idle',
 		errorMessage: '',
+		transcriptUnavailable: false,
 		messages: [],
 		moodPoints: [],
 		summary: null,
@@ -124,7 +131,10 @@
 			// Silently ignore — the ringing state still works without the transcript.
 		};
 
-		ws.onclose = () => {
+		ws.onclose = (event) => {
+			if (event.code === LIVE_STREAM_UNAVAILABLE_CODE) {
+				callState.transcriptUnavailable = true;
+			}
 			ws = null;
 		};
 	}
@@ -134,6 +144,7 @@
 
 		callState.step = 'ringing';
 		callState.errorMessage = '';
+		callState.transcriptUnavailable = false;
 		callState.messages = [];
 		callState.moodPoints = [];
 		callState.summary = null;

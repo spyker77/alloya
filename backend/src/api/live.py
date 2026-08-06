@@ -10,8 +10,9 @@ from sqlalchemy.orm import selectinload
 
 from src.enums.live import LiveMessageTypeEnum
 from src.enums.telephony import CallStatusEnum
+from src.enums.websocket import WebSocketCloseEnum
 from src.infrastructure.db import db_context
-from src.infrastructure.redis import redis_context
+from src.infrastructure.redis import redis_context, subscribe_confirmed
 from src.models.call import Call
 from src.schemas.call import CallResponse
 from src.schemas.live_events import LiveCallStartedData, LiveCallStartedEvent, LiveTranscriptMessage
@@ -20,11 +21,13 @@ from src.security.auth import (
     accept_websocket_with_protocol,
     authenticate_demo_websocket,
     authenticate_websocket,
+    reject_websocket,
 )
 from src.services.live import LiveConnectionManager, hangup_demo_call
 from src.utils.time_utils import utcnow_iso
 
 logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/live", tags=["live"])
 
 
@@ -73,21 +76,21 @@ async def live_monitoring_websocket(websocket: WebSocket) -> None:
     """Поток активных звонков рабочего пространства в реальном времени: их статусы и расшифровка по мере поступления."""
     live_manager: LiveConnectionManager = websocket.app.state.live_manager
 
-    # Authenticate the user.
+    await accept_websocket_with_protocol(websocket)
+
     try:
         auth = await authenticate_websocket(websocket)
-        if not auth:
-            await websocket.close(code=4001, reason="Недействительный токен")
-            return
-
-        workspace_id = auth.workspace.workspace_id
-
     except Exception:
-        logger.warning("WebSocket auth failed")
-        await websocket.close(code=4001, reason="Authentication failed")
+        logger.exception("Live WebSocket auth error")
+        await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)
         return
 
-    await accept_websocket_with_protocol(websocket)
+    if not auth:
+        logger.warning("Live WebSocket auth failed")
+        await reject_websocket(websocket, WebSocketCloseEnum.AUTH_FAILED)
+        return
+
+    workspace_id = auth.workspace.workspace_id
     await live_manager.connect(websocket, workspace_id)
 
     try:
@@ -239,14 +242,18 @@ async def _forward_listen_events(pubsub, call_id: str, audio_channel: str, live_
 @router.websocket("/ws/listen/{call_id}")
 async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
     """Транслирует звук активного звонка в браузер для прослушивания в реальном времени."""
+    await accept_websocket_with_protocol(websocket)
+
     try:
         auth = await authenticate_websocket(websocket)
-        if not auth:
-            await websocket.close(code=4001, reason="Authentication failed")
-            return
     except Exception:
+        logger.exception("Listen WebSocket auth error")
+        await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)
+        return
+
+    if not auth:
         logger.warning("Listen WebSocket auth failed")
-        await websocket.close(code=4001, reason="Authentication failed")
+        await reject_websocket(websocket, WebSocketCloseEnum.AUTH_FAILED)
         return
 
     workspace_id = auth.workspace.workspace_id
@@ -256,14 +263,12 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
         call = result.scalar_one_or_none()
 
     if not call:
-        await websocket.close(code=4004, reason="Звонок не найден")
+        await reject_websocket(websocket, WebSocketCloseEnum.NOT_FOUND)
         return
 
     if call.status != CallStatusEnum.PROCESSING:
-        await websocket.close(code=4010, reason="Call is not active")
+        await reject_websocket(websocket, WebSocketCloseEnum.CALL_NOT_ACTIVE)
         return
-
-    await accept_websocket_with_protocol(websocket)
 
     # Subscribe to audio + live channel (live channel needed for call_ended detection).
     audio_channel = f"{LiveConnectionManager.AUDIO_CHANNEL_PREFIX}{call_id}"
@@ -273,7 +278,9 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
         pubsub = redis.pubsub()
 
         try:
-            await pubsub.subscribe(audio_channel, live_channel)
+            if not await subscribe_confirmed(pubsub, audio_channel, live_channel):
+                await reject_websocket(websocket, WebSocketCloseEnum.STREAM_UNAVAILABLE)
+                return
             await websocket.send_json({"type": "listening_started", "call_id": str(call_id)})
             logger.info(f"User {auth.user.id} started listening to call {call_id}")
 
@@ -319,9 +326,11 @@ async def _forward_demo_events(pubsub, call_id: str, websocket: WebSocket) -> No
 async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
     """Транслирует расшифровку демо-звонка в реальном времени. Закрытие до завершения звонка завершает звонок."""
     # Disconnect before call_ended = hang up; demo WS is the only viewer.
+    await accept_websocket_with_protocol(websocket)
+
     token_call_id = authenticate_demo_websocket(websocket)
     if not token_call_id or token_call_id != call_id:
-        await websocket.close(code=4001, reason="Invalid demo token")
+        await reject_websocket(websocket, WebSocketCloseEnum.AUTH_FAILED)
         return
 
     # 2. Load the call to get workspace_id for Valkey channel subscription.
@@ -330,13 +339,10 @@ async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
         call = result.scalar_one_or_none()
 
     if not call:
-        await websocket.close(code=4004, reason="Звонок не найден")
+        await reject_websocket(websocket, WebSocketCloseEnum.NOT_FOUND)
         return
 
     workspace_id = call.workspace_id
-
-    # 3. Accept connection.
-    await accept_websocket_with_protocol(websocket)
 
     # 4. Subscribe to workspace live channel and filter for this call's events.
     live_channel = f"{LiveConnectionManager.CHANNEL_PREFIX}ws:{workspace_id}"
@@ -346,7 +352,9 @@ async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
         pubsub = redis.pubsub()
 
         try:
-            await pubsub.subscribe(live_channel)
+            if not await subscribe_confirmed(pubsub, live_channel):
+                await reject_websocket(websocket, WebSocketCloseEnum.STREAM_UNAVAILABLE)
+                return
             await websocket.send_json({"type": "demo_connected", "call_id": str(call_id)})
             logger.info(f"Demo transcript started for call {call_id}")
 
@@ -359,6 +367,8 @@ async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
             logger.info(f"Demo transcript WebSocket disconnected for call {call_id}")
         except Exception:
             logger.exception(f"Error in demo transcript WebSocket for call {call_id}")
+            with contextlib.suppress(Exception):
+                await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)
         finally:
             await pubsub.unsubscribe()
             await pubsub.aclose()

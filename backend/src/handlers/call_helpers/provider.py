@@ -12,9 +12,7 @@ from src.handlers.call_helpers.constants import REALTIME_WS
 
 logger = logging.getLogger(__name__)
 
-# Yandex realtime transiently rejects an empty model turn with "INVALID_ARGUMENT: Empty text" — a benign
-# server-side hiccup, not a protocol failure; dropping the turn and continuing beats hard-killing the session.
-EMPTY_TEXT_MARKER = "Empty text"  # an empty model turn produced nothing → re-prompt for a real answer
+EMPTY_TEXT_MARKER = "Empty text"
 # Yandex's own server-VAD tries to close the caller's turn while the agent is still generating and then
 # complains about its own command. We never send it (grep: no input_audio_buffer.commit anywhere), nothing
 # is lost, and the agent still produces its turn — so killing a live call over it is our bug, not theirs.

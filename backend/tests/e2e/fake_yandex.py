@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import orjson
 import websockets
 
+from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
+
 GREETING_CHUNKS = ("Здравствуйте! ", "Чем могу ", "помочь?")
 GREETING = "".join(GREETING_CHUNKS)
 VALID_FAULTS = frozenset({"empty_text", "ws_drop", "silent", "ack_then_silent"})
@@ -147,7 +149,10 @@ class FakeYandexRealtime:
         # The caller's voice stopped one silence window before we say so — that gap is what eou_delay measures.
         await _send(
             ws,
-            {"type": "input_audio_buffer.speech_stopped", "audio_end_ms": max(0.0, self._buffer_ms - 900)},
+            {
+                "type": "input_audio_buffer.speech_stopped",
+                "audio_end_ms": max(0.0, self._buffer_ms - CALL_VAD_SILENCE_MS),
+            },
         )
         self._buffer_ms = 0.0  # the provider commits here and its counter restarts
         await _send(ws, {"type": "conversation.item.input_audio_transcription.completed", "transcript": utterance})

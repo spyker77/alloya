@@ -1,4 +1,12 @@
-import { MOOD_CURVE_TAIL_THRESHOLD, Speaker, type SpeakerType } from '$lib/constants';
+import {
+	MOOD_CURVE_TAIL_THRESHOLD,
+	Speaker,
+	WS_CLOSE_AUTH_FAILED,
+	WS_CLOSE_BILLING_BLOCKED,
+	WS_CLOSE_CALL_NOT_ACTIVE,
+	WS_CLOSE_NOT_FOUND,
+	type SpeakerType
+} from '$lib/constants';
 import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
 import { parseUTCDate } from '$lib/utils/format';
 
@@ -6,18 +14,30 @@ export function isConversationMessage(message: { speaker: SpeakerType }): boolea
 	return message.speaker === Speaker.CALLER || message.speaker === Speaker.ASSISTANT;
 }
 
-export type CallEndState = { kind: 'ended' } | { kind: 'disconnected'; reason: string } | null;
+export type CallEndState = { kind: 'ended' } | { kind: 'disconnected'; reason: string; retryable: boolean } | null;
+
+const NON_RETRYABLE_CLOSE_CODES = new Set<number>([
+	WS_CLOSE_AUTH_FAILED,
+	WS_CLOSE_BILLING_BLOCKED,
+	WS_CLOSE_NOT_FOUND,
+	WS_CLOSE_CALL_NOT_ACTIVE
+]);
+
+export function isRetryableCloseCode(closeCode: number): boolean {
+	return !NON_RETRYABLE_CLOSE_CODES.has(closeCode);
+}
 
 export function resolveEndState(
 	current: CallEndState,
 	closeCode: number,
-	wasConnected: boolean,
+	sessionEstablished: boolean,
 	userInitiated: boolean,
 	fallbackReason: string
 ): CallEndState {
 	if (current !== null) return current; // call_ended already decided; a later close must not relabel it
-	if (!wasConnected || userInitiated) return null;
-	return closeCode === 1000 ? { kind: 'ended' } : { kind: 'disconnected', reason: fallbackReason };
+	if (userInitiated) return null;
+	if (closeCode === 1000) return sessionEstablished ? { kind: 'ended' } : null;
+	return { kind: 'disconnected', reason: fallbackReason, retryable: isRetryableCloseCode(closeCode) };
 }
 
 export type TranscriptAction = 'skip' | 'replace' | 'append';

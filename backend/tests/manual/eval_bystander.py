@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from functools import cache
 from typing import Literal
 
 import httpx2
@@ -51,11 +52,13 @@ class Verdict(BaseModel):
     behavior: Literal["graceful", "hallucinated", "other"]
 
 
-_judge_agent = Agent(build_openrouter_model(f"openai/{DEFAULT_CHAT_MODEL}"), output_type=Verdict)
+@cache
+def _judge_agent() -> Agent:
+    return Agent(build_openrouter_model(f"openai/{DEFAULT_CHAT_MODEL}"), output_type=Verdict)
 
 
 async def _judge(said: str) -> str:
-    return (await _judge_agent.run(JUDGE_PROMPT.format(text=repr(said)))).output.behavior
+    return (await _judge_agent().run(JUDGE_PROMPT.format(text=repr(said)))).output.behavior
 
 
 async def _collect(ws) -> str:

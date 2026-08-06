@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.audio_clock import AudioClock
 from src.handlers.call_helpers.clock import ConversationClock
@@ -9,7 +10,7 @@ from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
-from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider, get_realtime_provider
 from src.handlers.call_helpers.state import (
     CallState,
     HangupState,
@@ -70,7 +71,7 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler.assistant_config = SimpleNamespace(teammates=[])
     handler.assistant_id = uuid4()
     handler.tools = NO_TOOLS
-    handler.realtime = OpenAIRealtimeProvider()
+    handler.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
     handler.turn = TurnEngine()
     handler.clock = ConversationClock()
     handler.audio_clock = AudioClock()
@@ -84,6 +85,7 @@ def make_web_handler(**overrides) -> WebCallHandler:
             assistant_config=handler.assistant_config,
             assistant_id=handler.assistant_id,
             session_id=session_id,
+            test_mode=True,
         ),
         transcript=handler.state.messages,
     )

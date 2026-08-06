@@ -304,6 +304,11 @@ async def _run_book_table(
 
     reserve_id = str(info.get("id") or body["id"])
     spoken = when[:16].replace("T", " ")
+    if status.lower() != "success":
+        return IntegrationOutcome.written(
+            f"Заявка на бронь на {spoken}, на имя {name}, отправлена в ресторан. Подтверждение придёт отдельно.",
+            reserve_id,
+        )
     return IntegrationOutcome.written(f"Столик забронирован на {spoken}, на имя {name}.", reserve_id)
 
 

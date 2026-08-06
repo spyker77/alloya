@@ -56,9 +56,9 @@ from .check_turn_taking import (
     _verdict,
     score_barge_overlap,
     score_early_response,
+    score_kb_reply_latency,
     score_pause_ended_turn,
     score_response_latency,
-    score_tool_dead_air,
 )
 from .probe_action_ux import MARKERS, POSITIVE
 from .probe_action_ux import SCENARIOS as ACTION_SCENARIOS
@@ -173,7 +173,7 @@ BEAT_SCENARIOS = [
             )
         ],
     ),
-    BeatScenario("tool_dead_air", "tool_dead_air_ms", [Ask("спроси, сколько стоит сложное окрашивание балаяж")]),
+    BeatScenario("kb_reply_latency", "kb_reply_latency_ms", [Ask("спроси, сколько стоит сложное окрашивание балаяж")]),
 ]
 
 
@@ -556,8 +556,8 @@ def _score_beat(stresses: str, rec: list, marks: dict):
     if stresses == "barge_in_kept_talking_ms":
         bs = next((v for k, v in marks.items() if k.endswith(".barge_start")), None)
         return None if bs is None else score_barge_overlap(rec, bs, _clip_end_after(rec, bs))
-    if stresses == "tool_dead_air_ms":
-        return score_tool_dead_air(rec, marks.get("a0.speech_end", 0.0))
+    if stresses == "kb_reply_latency_ms":
+        return score_kb_reply_latency(rec, marks.get("a0.speech_end", 0.0))
     return None
 
 

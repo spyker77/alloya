@@ -1,9 +1,11 @@
 import asyncio
+import contextlib
 import logging
 import time
 
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.messages import MessageBuilder
+from src.handlers.call_helpers.session import TELEPHONY_BYTES_PER_MS
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +33,8 @@ class CallLifecycleManager:
 
     async def drain_playback(self) -> None:
         try:
-            deadline = time.monotonic() + TIMEOUTS.TELEPHONY_HANGUP_GRACE
+            remaining_s = self.handler.turn.remaining_playback_ms(TELEPHONY_BYTES_PER_MS) / 1000
+            deadline = time.monotonic() + max(TIMEOUTS.TELEPHONY_HANGUP_GRACE, remaining_s + TIMEOUTS.AUDIO_DRAIN_GRACE)
 
             # Polling marks_pending (mutated by external websocket handler) against a deadline —
             # asyncio.Event would need refactor of the producer; polling is the right shape here.
@@ -66,19 +69,16 @@ class CallLifecycleManager:
         await self.close_connections()
 
     async def close_connections(self) -> None:
-        try:
-            if self.handler.provider_ws:
-                logger.info(f"Closing provider WebSocket for call {self.handler.call_id}")
-                await self.handler.provider_ws.close()
-        except Exception:
-            logger.exception("Error closing provider WebSocket")
-
-        try:
-            if self.handler.websocket:
-                logger.info(f"Closing telephony WebSocket for call {self.handler.call_id}")
-                await self.handler.websocket.close()
-        except Exception:
-            logger.exception("Error closing telephony WebSocket")
+        provider, caller = self.handler.provider_ws, self.handler.websocket
+        self.handler.provider_ws = None
+        if provider is not None:
+            logger.info(f"Closing provider WebSocket for call {self.handler.call_id}")
+            with contextlib.suppress(Exception):
+                await provider.close()
+        if caller is not None:
+            logger.info(f"Closing telephony WebSocket for call {self.handler.call_id}")
+            with contextlib.suppress(Exception):
+                await caller.close()
 
     async def terminate_call(self) -> bool:
         call_sid = self.handler.call.call_sid

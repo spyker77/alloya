@@ -3,12 +3,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class CallTimeouts:
-    PROVIDER_QUIET_DEADLINE: float = 4.0
+    PROVIDER_QUIET_DEADLINE: float = 2.0
     SESSION_UPDATED_ACK: float = 1.5  # cap on a session.update ack before we drive the response anyway
-    PLAYBACK_DRAIN_SLACK: float = 2.0  # slack on the MEASURED greeting length for carrier queue + transport
-    MARK_QUEUE_POLL_INTERVAL: float = 0.1  # polling when waiting for mark queue
-    GREETING_FINAL_GRACE: float = 0.3  # final grace after greeting mark queue empties
-    VAD_ENABLE_GRACE: float = 0.5  # grace period before enabling VAD after greeting
 
     END_CALL_MIN_GRACE: float = 3.0  # always wait this long after end_call (captures trailing speech)
     END_CALL_SPEECH_GRACE: float = 3.0  # additional wait after speech stops
@@ -69,7 +65,7 @@ class CallLimits:
     SILENCE_TIMEOUT: int = 30
     MAX_HANGUP_ATTEMPTS: int = 3
     MAX_TRANSFERS_PER_CALL: int = 3
-    MAX_SESSION_RECONNECTS: int = 1
+    MAX_CONSECUTIVE_RECONNECTS: int = 1
     EMPTY_TEXT_RECONNECT_THRESHOLD: int = 2
     RECONNECT_SUMMARY_TURNS: int = 6
     OUTCOME_TIMEOUT: float = 30.0
@@ -95,7 +91,9 @@ SHUTDOWN = ShutdownConstants()
 # path): 700→~800ms felt / 1.30 cutoffs per min of speech; 900→~931ms / 0.57; 1100→~1241ms / 0.21. 900 is the knee —
 # 700→900 buys an interruption back for 180ms, 900→1100 costs 861ms for the same because the pause distribution is
 # asymptotic past p99=630ms while latency keeps climbing. 931ms also stays under the 1s mark; 1100 does not.
-# There is NO adaptive alternative: any mid-call turn_detection update permanently wedges the session (`make manual M=probe_yandex_endpointing ARGS="--b4 ..."`).
+# There is NO adaptive alternative: changing silence_duration_ms INSIDE the trailing silence wedges the VAD permanently
+# (`make manual M=probe_yandex_endpointing ARGS="--b4 ..."`). Arming null→server_vad mid-response is a DIFFERENT update and is
+# safe, measured 3/3 (`make manual M=check_realtime_conformance ARGS="gaps vad-arm-midflight"`) — the greeting relies on it.
 # Re-priced 2026-07-28 (`make manual M=probe_yandex_endpointing ARGS="--sweep ..."`, first-audio median): 900→1088ms, 1100→1282ms, 1400→1560ms. Tolerating a
 # 1.3s hesitation needs ~1400 and costs every caller ~470ms — see the think_pause_long tape.
 CALL_VAD_SILENCE_MS = 900

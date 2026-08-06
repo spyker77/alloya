@@ -16,16 +16,39 @@ make manual M=<harness> [ARGS="..."]
 | `check_realtime_conformance` | Do the Yandex realtime protocol assumptions the handlers depend on still hold (barge-in truncate, no audio after `end_call`, tool-result ordering)? | real model — `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` |
 | `check_control_conformance` | Does the control-plane classifier still route / END / ESCALATE accurately, per category floor? | real model — same keys |
 | `check_write_chain` | Does the real in-call model finish a lookup→write chain, and refuse to write a slot it was just told is taken? | real model + **`ffmpeg`** |
-| `check_turn_taking` | Full-duplex turn-taking tapes: barge-in, latency, pauses, dead air. | dev stack up |
+| `check_turn_taking` | Full-duplex turn-taking tapes: barge-in, latency, mid-sentence pauses, KB reply latency. Drives `/api/playground/web-call` only — never crosses the LiveKit bridge. | real model + **`ffmpeg`**, dev stack up |
 | `eval_voice` | Full behavioural voice eval over a real `/web-call`, scored by an LLM judge. | real model + judge, dev stack up |
 | `check_rag_ab` | KB-retrieval A/B decision harness. | real model, dev stack up |
 | `check_kb_depth` | Grounded KB accuracy by conversation depth and by failure family (`--family depth\|qualifier\|contradiction\|temporal\|neardup`, `--kb-file` for a real customer document). | real model, dev stack up |
 | `check_web_call` | Web-call liveness: greeting, STT, real assistant audio bytes. | dev stack up |
-| `bench_cascade_latency` | Is a cascaded STT→LLM→TTS pipeline affordable versus the realtime socket? | real Yandex |
 | `probe_yandex_endpointing` | Can we commit an in-flight turn early? Prices the VAD window. | real model |
 | `check_telephony_qa` | Real-PSTN self-call QA. | **dials a real DID — costs money** |
 | `check_initial_message` | Real-PSTN consent/greeting matrix — the only check that 152-ФЗ consent is actually *spoken*. | **dials a real DID — costs money** |
 | `check_blocked_action` | What the assistant says when a tool it holds is refused at execute time. | real model, dev stack up |
+| `check_prompt_injection` | Injection across BOTH untrusted channels — what the caller says and what a tool result says (`--channel caller\|tool\|all`); includes the fenced/unfenced control that earns `fence_tool_result`. | real model, dev stack up |
+| `check_team_collaboration` | Mid-call handoff: does the router reach the right specialist and hand over context? | real model, dev stack up |
+| `check_team_robustness` | Handoff under stress — peer teams, transfer depth cap, noisy/adversarial callers. | real model, dev stack up |
+| `check_hard_calls` | Awkward real-world calls: digit/surname read-back, corrections, refusals. | real model, dev stack up |
+| `check_fraud_detection` | Sole coverage of `classify_fraud`, including the false-positive side. | real model |
+| `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
+| `check_email` | Does UniOne actually deliver a transcript email? | UniOne creds |
+| `check_judge_calibration` | **Cold storage** — calibrates a rubric no shipped judge uses. Do not run until re-pointed at `_judge.py`'s rubric. | very expensive: 4 frontier models |
+| `eval_agents` | Sole coverage of outcome / sentiment / reflection / dedup agents. | real model + judge |
+| `eval_bystander` | Does the assistant stay silent when a bystander (not the caller) speaks? | real model + judge |
+| `eval_faq_coverage` | FAQ coverage over the about-alloya KB. | real model + judge, dev stack up |
+| `eval_latency` | Prompt length vs time-to-first-audio. | real model |
+| `sweep_transcript_fidelity` | **Sole guard** that what the caller HEARS equals what the transcript SHOWS, through the real `TurnEngine`. | real model |
+| `probe_greeting_fidelity` | Verbatim consent/greeting delivery as a RATE at n≥10. | real model, cents |
+| `probe_action_ux` | How a side action reads to the caller (filler → confirmation shape). | real model, dev stack up |
+| `probe_realtime_caller` | gpt-realtime CALLER driving our `/web-call` — the in-the-loop turn-taking validator. | **blocked**: needs an OpenAI key + ZDR |
+| `probe_mcp_team` | MCP tools reaching a team assistant end to end. | **blocked**: same |
+| `bench_frame_processing` | The 20 ms audio-frame CPU budget. | free |
+| `bench_voice_amplua` | `VOICE_AMPLUA_COMPATIBILITY` vs the live provider — catches voice-enum rot. | real SpeechKit |
+| `sim_unit_economics` | RUB unit economics + the import-time no-FX invariant. | free |
+
+`provider_facts` is not a harness — it is the writer behind [`PROVIDER_FACTS.md`](PROVIDER_FACTS.md), where the
+`check_realtime_conformance gaps` probes record what Yandex actually did and when. Read that file before asserting
+provider behaviour anywhere.
 
 ## Presets worth keeping
 

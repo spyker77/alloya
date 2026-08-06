@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 const { storageGet, storageSet } = vi.hoisted(() => ({
@@ -49,6 +49,10 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	vi.resetModules();
+});
+
+beforeAll(async () => {
+	await import('$lib/stores/theme.svelte');
 });
 
 async function loadTheme(initialDarkClass = false) {

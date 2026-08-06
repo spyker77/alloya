@@ -6,12 +6,13 @@ from sqlalchemy import select
 from src.enums.billing import (
     BillingIntervalEnum,
     CostCategoryEnum,
+    PaymentChannelEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
 from src.enums.telephony import CallStatusEnum
-from src.infrastructure.payments.base import WebhookEvent
+from src.infrastructure.payments.base import WebhookEvent, poll_wire_payment
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.services.billing import debit_balance
@@ -254,3 +255,33 @@ async def test_customer_debit_reconciler_is_idempotent_against_a_landed_charge(
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     ).scalar_one()
     assert sub.credit_balance == 95_000  # debited exactly once
+
+
+async def test_the_card_sweep_never_selects_a_manual_wire_row(create_payment, db_session):
+    await _make_stale_payment(create_payment, payment_provider=PaymentProviderEnum.BANK_TRANSFER)
+    await db_session.commit()
+
+    with patch("src.services.payment_reconciler.create_payment_provider") as mock_factory:
+        stats = await PaymentReconciler().reconcile()
+
+    mock_factory.assert_not_called()
+    assert stats["checked"] == 0
+    assert stats["errors"] == 0
+
+
+async def test_the_wire_poller_picks_the_resource_and_key_from_the_payment():
+    calls: list[tuple[str, str]] = []
+
+    class _Recorder:
+        async def get_invoice_status(self, document_id):
+            calls.append(("invoice", document_id))
+            return None
+
+        async def get_sbp_status(self, qrc_id):
+            calls.append(("sbp", qrc_id))
+            return None
+
+    await poll_wire_payment(_Recorder(), "1762800000123", {"document_id": "doc-uuid"})
+    await poll_wire_payment(_Recorder(), "qrc-9", {"channel": PaymentChannelEnum.SBP_B2B, "qr_id": "qrc-9"})
+
+    assert calls == [("invoice", "doc-uuid"), ("sbp", "qrc-9")]

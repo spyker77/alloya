@@ -10,8 +10,14 @@ from sqlalchemy import select
 from src.enums.billing import CostCategoryEnum, PaymentProviderEnum, PaymentStatusEnum
 from src.enums.telephony import CallStatusEnum
 from src.infrastructure.db import db_context
-from src.infrastructure.payments.base import WIRE_PROVIDERS, WebhookEvent, WebhookEventType
-from src.infrastructure.payments.factory import create_payment_provider
+from src.infrastructure.payments.base import (
+    CARD_PROVIDERS,
+    WIRE_PROVIDERS,
+    WebhookEvent,
+    WebhookEventType,
+    poll_wire_payment,
+)
+from src.infrastructure.payments.factory import create_payment_provider, create_wire_provider
 from src.models.billing import Payment
 from src.models.call import Call
 from src.models.cost_event import CostEvent
@@ -32,12 +38,6 @@ WIRE_RECONCILE_AGE = timedelta(days=3)
 WIRE_MAX_AGE = timedelta(days=21)  # 14d T-API dueDate + 7d grace
 WIRE_BATCH_SIZE = 200
 WIRE_RECONCILE_CONCURRENCY = 10
-
-
-def _poll_key(provider_txn_id: str, provider: PaymentProviderEnum, provider_data: dict[str, Any] | None) -> str:
-    if provider == PaymentProviderEnum.TOCHKA_BUSINESS and provider_data:
-        return provider_data.get("document_id") or provider_txn_id
-    return provider_txn_id
 
 
 class PaymentReconciler:
@@ -63,7 +63,7 @@ class PaymentReconciler:
                     Payment.status == PaymentStatusEnum.PENDING,
                     Payment.created_at <= stale_cutoff,
                     Payment.created_at >= lookback_cutoff,
-                    Payment.payment_provider.notin_(WIRE_PROVIDERS),
+                    Payment.payment_provider.in_(CARD_PROVIDERS),
                 )
                 .order_by(Payment.created_at.asc())
                 .limit(BATCH_SIZE)
@@ -182,16 +182,20 @@ class PaymentReconciler:
         if not work:
             return stats
 
-        providers = {prov: create_payment_provider(prov) for _, _, _, prov, _ in work}
+        providers = {prov: create_wire_provider(prov) for _, _, _, prov, _ in work}
 
         sem = asyncio.Semaphore(WIRE_RECONCILE_CONCURRENCY)
 
-        async def fetch_status(poll_key: str, provider_enum: PaymentProviderEnum) -> WebhookEvent | None:
+        async def fetch_status(
+            provider_txn_id: str,
+            provider_enum: PaymentProviderEnum,
+            pdata: dict[str, Any] | None,
+        ) -> WebhookEvent | None:
             async with sem:
-                return await providers[provider_enum].get_status(poll_key)
+                return await poll_wire_payment(providers[provider_enum], provider_txn_id, pdata)
 
         events = await asyncio.gather(
-            *(fetch_status(_poll_key(txn, prov, pdata), prov) for _, txn, _, prov, pdata in work),
+            *(fetch_status(txn, prov, pdata) for _, txn, _, prov, pdata in work),
             return_exceptions=True,
         )
 

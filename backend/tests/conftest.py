@@ -54,7 +54,7 @@ from src.handlers.call_helpers.events import EventDispatcher, OpenAIEventDispatc
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.infrastructure.db import async_session_maker, engine, get_db
-from src.infrastructure.payments.factory import create_payment_provider
+from src.infrastructure.payments.factory import create_card_provider, create_payment_provider, create_wire_provider
 from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
 from src.infrastructure.rate_limiter import RateLimitConfig
@@ -1064,13 +1064,18 @@ def patch_wire_provider(monkeypatch):
             )
             return httpx2.Response(status, json=response_body)
 
-        def patched_factory(enum):
-            if enum == provider_enum:
-                return provider_cls(transport=httpx2.MockTransport(handler))
-            return create_payment_provider(enum)
+        def stub_or(real):
+            def patched_factory(enum):
+                if enum == provider_enum:
+                    return provider_cls(transport=httpx2.MockTransport(handler))
+                return real(enum)
 
-        monkeypatch.setattr("src.services.payment.create_payment_provider", patched_factory)
-        monkeypatch.setattr("src.services.payment_reconciler.create_payment_provider", patched_factory)
+            return patched_factory
+
+        monkeypatch.setattr("src.services.payment.create_card_provider", stub_or(create_card_provider))
+        monkeypatch.setattr("src.services.payment.create_wire_provider", stub_or(create_wire_provider))
+        monkeypatch.setattr("src.services.payment_reconciler.create_payment_provider", stub_or(create_payment_provider))
+        monkeypatch.setattr("src.services.payment_reconciler.create_wire_provider", stub_or(create_wire_provider))
         return captured
 
     return _patch

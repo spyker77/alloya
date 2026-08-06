@@ -1,11 +1,17 @@
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from redis.asyncio import ConnectionPool, Redis
+from redis.asyncio.client import PubSub
+from redis.exceptions import RedisError
 
 from src.config import CONFIG
 
+logger = logging.getLogger(__name__)
+
 REDIS_POOL_MAX_CONNECTIONS = 50
+PUBSUB_SUBSCRIBE_ACK_TIMEOUT = 5.0
 
 _redis_pool: ConnectionPool | None = None
 
@@ -40,3 +46,17 @@ async def close_redis_pool() -> None:
 
 
 redis_context = asynccontextmanager(get_redis)
+
+
+async def subscribe_confirmed(pubsub: PubSub, *channels: str) -> bool:
+    try:
+        await pubsub.subscribe(*channels)
+        for _ in channels:
+            ack = await pubsub.get_message(timeout=PUBSUB_SUBSCRIBE_ACK_TIMEOUT)
+            if ack is None or ack.get("type") != "subscribe":
+                logger.error(f"Redis subscribe unconfirmed for {channels}: {ack}")
+                return False
+    except RedisError:
+        logger.exception(f"Redis subscribe failed for {channels}")
+        return False
+    return True
