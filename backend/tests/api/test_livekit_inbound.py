@@ -89,7 +89,8 @@ async def test_livekit_inbound_success_returns_call_id_and_ws_url(
     UUID(data["call_id"])
     assert data["ws_url"].startswith("wss://")
     assert f"/api/webhook/call/{data['call_id']}/media-stream" in data["ws_url"]
-    assert "?token=" in data["ws_url"]
+    assert "?token=" not in data["ws_url"]
+    assert data["stream_token"]
 
 
 async def test_livekit_inbound_normalizes_called_without_plus(
@@ -140,7 +141,8 @@ async def test_livekit_inbound_attaches_to_existing_outbound_call(test_client, m
     data = response.json()
     assert data["call_id"] == str(call.id)  # attached to the existing call, did not create a new one
     assert f"/api/webhook/call/{call.id}/media-stream" in data["ws_url"]
-    assert "?token=" in data["ws_url"]
+    assert "?token=" not in data["ws_url"]
+    assert data["stream_token"]
 
 
 async def test_livekit_inbound_attaches_outbound_with_empty_sip_attrs(test_client, monkeypatch, create_call):

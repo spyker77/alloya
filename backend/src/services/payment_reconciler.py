@@ -5,9 +5,9 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from src.enums.billing import CostCategoryEnum, PaymentProviderEnum, PaymentStatusEnum
+from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum
 from src.enums.telephony import CallStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.payments.base import (
@@ -20,8 +20,7 @@ from src.infrastructure.payments.base import (
 from src.infrastructure.payments.factory import create_payment_provider, create_wire_provider
 from src.models.billing import Payment
 from src.models.call import Call
-from src.models.cost_event import CostEvent
-from src.services.billing import debit_balance
+from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, settle_call_usage
 from src.services.payment import PaymentService
 from src.utils.time_utils import utcnow
 
@@ -106,43 +105,50 @@ class PaymentReconciler:
 
         return stats
 
-    async def reconcile_customer_debits(self) -> dict[str, int]:
-        stats = {"debited": 0, "errors": 0}
-        cutoff = utcnow() - timedelta(hours=24)
+    async def reconcile_failed_settlements(self) -> dict[str, int]:
+        stats = {"settlements_recovered": 0, "settlement_errors": 0}
+        cutoff = utcnow() - LOOKBACK
 
         async with db_context() as db:
             result = await db.execute(
-                select(Call.id, Call.workspace_id, Call.billed_cost)
+                select(Call.id, Call.workspace_id, Call.duration)
                 .where(
                     Call.status == CallStatusEnum.COMPLETED,
-                    Call.billed_cost > 0,
+                    Call.cost_details[SETTLEMENT_FAILED_KEY].as_boolean().is_(True),
                     Call.ended_at >= cutoff,
-                    ~select(CostEvent.id)
-                    .where(
-                        CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
-                        CostEvent.call_id == Call.id,
-                    )
-                    .exists(),
                 )
                 .limit(BATCH_SIZE)
             )
             work = list(result.all())
 
-        for call_id, workspace_id, billed_cost in work:
+        for call_id, workspace_id, duration in work:
             try:
-                await debit_balance(
-                    workspace_id,
-                    billed_cost,
-                    cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
-                    call_id=call_id,
+                billed = await settle_call_usage(
+                    CallUsage(
+                        workspace_id=workspace_id,
+                        call_id=call_id,
+                        seconds=duration,
+                    )
                 )
-                stats["debited"] += 1
             except Exception:
-                stats["errors"] += 1
-                logger.exception(f"Customer-debit reconciliation failed for call {call_id}")
+                stats["settlement_errors"] += 1
+                logger.exception(f"Settlement retry failed for call {call_id}")
+                continue
 
-        if stats["debited"] or stats["errors"]:
-            logger.info(f"Customer-debit reconciliation: {stats}")
+            async with db_context() as db:
+                await db.execute(
+                    update(Call)
+                    .where(Call.id == call_id)
+                    .values(
+                        billed_cost=billed,
+                        cost_details=Call.cost_details.op("-")(SETTLEMENT_FAILED_KEY),
+                    )
+                )
+                await db.commit()
+            stats["settlements_recovered"] += 1
+
+        if stats["settlements_recovered"] or stats["settlement_errors"]:
+            logger.info(f"Failed-settlement recovery: {stats}")
         return stats
 
     async def reconcile_wire_invoices(self) -> dict[str, int]:

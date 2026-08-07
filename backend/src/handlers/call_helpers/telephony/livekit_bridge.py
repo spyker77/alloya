@@ -3,8 +3,7 @@ import base64
 import contextlib
 import logging
 import time
-from collections.abc import Callable
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from dataclasses import dataclass
 
 import httpx2
 import orjson
@@ -30,6 +29,12 @@ ATTR_CALL_ID = "sip.callID"
 
 TRACK_CALLER = "caller"
 TRACK_OPERATOR = "operator"
+
+
+@dataclass(frozen=True)
+class MediaStream:
+    url: str
+    token: str
 
 
 def _is_sip_participant(p: rtc.RemoteParticipant) -> bool:
@@ -69,15 +74,7 @@ def build_inbound_request(caller: str, called: str, session_id: str) -> tuple[by
     return body, headers
 
 
-def split_stream_token(ws_url: str) -> tuple[str, str]:
-    # Move the media-stream token out of the URL so it's sent as a header (kept out of access logs).
-    parts = urlsplit(ws_url)
-    query = dict(parse_qsl(parts.query))
-    token = query.pop("token", "")
-    return urlunsplit(parts._replace(query=urlencode(query))), token
-
-
-async def fetch_media_stream_url(caller: str, called: str, session_id: str) -> tuple[str, str]:
+async def fetch_media_stream(caller: str, called: str, session_id: str) -> tuple[str, MediaStream]:
     body, headers = build_inbound_request(caller, called, session_id)
     async with httpx2.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
@@ -87,7 +84,7 @@ async def fetch_media_stream_url(caller: str, called: str, session_id: str) -> t
         )
         resp.raise_for_status()
         data = resp.json()
-    return data["call_id"], data["ws_url"]
+    return data["call_id"], MediaStream(url=data["ws_url"], token=data["stream_token"])
 
 
 async def report_disposition(call_id: str, disconnect_reason: int) -> None:
@@ -115,12 +112,8 @@ async def run_bridge(
     livekit_url: str,
     api_key: str,
     api_secret: str,
-    ws_url: str | None = None,
-    match_caller: Callable[[rtc.RemoteParticipant], bool] | None = None,
+    media_stream: MediaStream | None = None,
 ) -> None:
-    if match_caller is None:
-        match_caller = _is_sip_participant
-
     token = (
         api.AccessToken(api_key, api_secret)
         .with_identity("alloya-bridge")
@@ -150,16 +143,16 @@ async def run_bridge(
 
     @room.on("participant_connected")
     def _on_participant(participant):
-        if match_caller(participant) and not sip_joined.done():
+        if _is_sip_participant(participant) and not sip_joined.done():
             sip_joined.set_result(participant)
 
     @room.on("participant_disconnected")
     def _on_disconnect(participant):
         if sip_identity and participant.identity != sip_identity:
-            if not any(match_caller(p) for p in room.remote_participants.values()):
+            if not any(_is_sip_participant(p) for p in room.remote_participants.values()):
                 caller_gone.set()  # last human out
             return
-        if match_caller(participant):
+        if _is_sip_participant(participant):
             caller_gone.set()
 
     @room.on("sip_dtmf_received")
@@ -178,7 +171,7 @@ async def run_bridge(
         logger.info(f"bridge joined room '{room_name}' - waiting for the SIP caller")
 
         # The SIP participant may already be present on connect; otherwise wait (bounded).
-        sip = next((p for p in room.remote_participants.values() if match_caller(p)), None)
+        sip = next((p for p in room.remote_participants.values() if _is_sip_participant(p)), None)
         if sip is None:
             try:
                 sip = await asyncio.wait_for(sip_joined, timeout=SIP_WAIT_TIMEOUT)
@@ -190,9 +183,13 @@ async def run_bridge(
         called = sip.attributes.get(ATTR_CALLED, "")
         logger.info(f"SIP call {sip.attributes.get(ATTR_CALL_ID, '')} caller={caller} called={called} - creating call")
 
-        if ws_url is None:
+        if media_stream is None:
             try:
-                call_id, ws_url = await fetch_media_stream_url(caller=caller, called=called, session_id=room_name)
+                call_id, media_stream = await fetch_media_stream(
+                    caller=caller,
+                    called=called,
+                    session_id=room_name,
+                )
             except httpx2.HTTPStatusError as e:
                 # 503 (no capacity) / 422 (rejected) — release the caller cleanly, don't crash.
                 logger.warning(f"inbound webhook rejected '{room_name}' ({e.response.status_code}); tearing down")
@@ -213,11 +210,10 @@ async def run_bridge(
             return
         track = caller_track.result()
 
-        clean_url, stream_token = split_stream_token(ws_url)
-        headers = {"Authorization": f"Bearer {stream_token}"} if stream_token else {}
+        headers = {"Authorization": f"Bearer {media_stream.token}"}
         ws = await stack.enter_async_context(
             websockets.connect(
-                clean_url,
+                media_stream.url,
                 additional_headers=headers,
                 max_size=None,
                 open_timeout=WS_OPEN_TIMEOUT,

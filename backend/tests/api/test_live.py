@@ -13,6 +13,7 @@ from src.enums.telephony import CallStatusEnum, SpeakerEnum
 from src.enums.websocket import WebSocketCloseEnum
 from src.models.message import Message
 from src.services.live import LiveConnectionManager
+from src.services.user import UserService
 
 
 async def test_send_processing_calls_from_db_sends_sorted_messages(db_session, create_call, mock_websocket, test_user):
@@ -36,6 +37,17 @@ async def test_send_processing_calls_from_db_sends_sorted_messages(db_session, c
         {"speaker": SpeakerEnum.CALLER.value, "message": "first", "audio_offset_ms": None},
         {"speaker": SpeakerEnum.ASSISTANT.value, "message": "second", "audio_offset_ms": None},
     ]
+
+
+async def test_websocket_message_loop_closes_a_revoked_session_on_the_next_ping(mock_websocket, test_user, db_session):
+    auth = test_user.as_auth_context()
+    mock_websocket.receive_json.side_effect = [{"type": "ping"}, WebSocketDisconnect()]
+    await UserService(db_session).deactivate_user(test_user.user.id)
+
+    await _websocket_message_loop(mock_websocket, auth)
+
+    mock_websocket.send_json.assert_not_called()
+    assert mock_websocket.close.call_args.kwargs["code"] == WebSocketCloseEnum.AUTH_FAILED
 
 
 async def test_websocket_message_loop_pong_on_ping(mock_websocket, test_user):

@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
-const { mockGetToken, mockGetListenWebSocketUrl, playMock, destroyMock, volumeSetter } = vi.hoisted(() => ({
-	mockGetToken: vi.fn(),
-	mockGetListenWebSocketUrl: vi.fn(),
-	playMock: vi.fn(),
-	destroyMock: vi.fn(),
-	volumeSetter: vi.fn()
-}));
+const { mockGetToken, mockGetListenWebSocketUrl, playMock, destroyMock, volumeSetter, remainingSeconds } = vi.hoisted(
+	() => ({
+		mockGetToken: vi.fn(),
+		mockGetListenWebSocketUrl: vi.fn(),
+		playMock: vi.fn(),
+		destroyMock: vi.fn(),
+		volumeSetter: vi.fn(),
+		remainingSeconds: vi.fn(() => 0)
+	})
+);
 
 vi.mock('$lib/api/client', () => ({
 	getToken: mockGetToken,
@@ -18,6 +21,7 @@ vi.mock('$lib/utils/pcm-player', () => {
 	class FakePCMPlayer {
 		play = playMock;
 		destroy = destroyMock;
+		remainingPlaybackSeconds = remainingSeconds();
 		get volume() {
 			return 1;
 		}
@@ -116,6 +120,25 @@ describe('AudioListenStore', () => {
 
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 		expect(playMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('waits for buffered audio to finish before disconnecting on call_ended', () => {
+		vi.useFakeTimers();
+		remainingSeconds.mockReturnValue(2);
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
+
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'call_ended' }) });
+
+		expect(destroyMock).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(2200);
+
+		expect(destroyMock).toHaveBeenCalled();
+		remainingSeconds.mockReturnValue(0);
+		vi.useRealTimers();
 	});
 
 	it('disconnects when receiving call_ended', () => {

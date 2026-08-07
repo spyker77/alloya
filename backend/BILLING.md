@@ -91,6 +91,25 @@ nothing to `credit_balance`. To fund the wallet you top up *after* converting (t
 3. Settle: `_bill_and_settle` (`handlers/call.py:965`) → `debit_balance` subtracts the overage from `credit_balance`
    and adds it to `period_debit_minor` (`billing.py:242-243`).
 
+4. Recovery: settlement is **atomic** — `settle_call_usage` prices and debits together, and is idempotent
+   (an existing `CUSTOMER_CALL_CHARGE` `CostEvent` for the call short-circuits it), so a retry can never
+   double-charge. If it raises, the call is left `billed_cost = None` with `cost_details[SETTLEMENT_FAILED_KEY]`
+   and `PaymentReconciler.reconcile_failed_settlements` retries it for `LOOKBACK` (7 days), clearing the flag
+   on success.
+
+**The rule that decides whether an unbilled call is recovered: retry when WE failed to charge; never bill when
+WE failed to serve.** A `settlement_failed` call completed normally — the assistant did its job and only the
+debit broke — so the revenue is recoverable and is recovered. A call terminalized by the wedged-call reaper
+(`call_session.py:_terminalize_wedged_calls`) was cut off because our pod died; its recorded duration is not
+trustworthy and the customer did not get the call they asked for, so it stays unbilled and we absorb the
+Yandex/telephony/маркировка cost. That asymmetry is deliberate: it puts the cost of our own unreliability on us.
+
+*Why this is written down:* a two-phase settle (price, then debit) existed until `90f05a2` (2026-08-01) and left
+a `billed_cost > 0` + no-`CostEvent` window that `reconcile_customer_debits` was built to sweep (`5c877d3`,
+2026-07-18). Collapsing the settle into one atomic call made that state unreachable, and the sweep sat dead for
+weeks — green in CI, because its tests manufactured a row production could no longer produce. Deleted; this
+paragraph is what should have replaced it.
+
 ### Phone numbers
 
 Rented from `credit_balance`: setup + first month at attach, then a 30-day recurring charge (`phone_number.py`,

@@ -190,6 +190,9 @@ async def price_running_total(workspace_id: UUID, seconds: int) -> int:
     return await calculate_call_billing(workspace_id, seconds)
 
 
+SETTLEMENT_FAILED_KEY = "settlement_failed"
+
+
 async def settle_call_usage(usage: CallUsage) -> int:
     if usage.seconds <= 0:
         return 0

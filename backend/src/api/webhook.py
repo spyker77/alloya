@@ -15,7 +15,7 @@ from src.handlers.call_helpers.telephony.livekit_webhook import LiveKitWebhookAd
 from src.infrastructure.db import db_context
 from src.models.call import Call
 from src.schemas.call import AssistantConfig
-from src.security.auth import reject_handshake, reject_websocket
+from src.security.auth import bearer_token, reject_handshake, reject_websocket
 from src.security.jwt import create_stream_token, decode_stream_token
 from src.services.call import CallService
 
@@ -24,9 +24,7 @@ router = APIRouter(prefix="/webhook", tags=["webhook"])
 
 
 def _media_stream_url(call_id: UUID, host: str) -> str:
-    # HMAC token guards against UUID-knower attacks; providers don't sign media streams.
-    token = create_stream_token(call_id)
-    return f"{CONFIG.MEDIA_STREAM_SCHEME}://{host}/api/webhook/call/{call_id}/media-stream?token={token}"
+    return f"{CONFIG.MEDIA_STREAM_SCHEME}://{host}/api/webhook/call/{call_id}/media-stream"
 
 
 async def _handle_inbound_via_adapter(
@@ -51,6 +49,7 @@ async def _handle_inbound_via_adapter(
         return adapter.build_success_response(
             call_id=str(outbound.id),
             ws_url=_media_stream_url(outbound.id, host),
+            stream_token=create_stream_token(outbound.id),
             host=host,
         )
 
@@ -73,6 +72,7 @@ async def _handle_inbound_via_adapter(
     return adapter.build_success_response(
         call_id=str(call.id),
         ws_url=_media_stream_url(call.id, host),
+        stream_token=create_stream_token(call.id),
         host=host,
     )
 
@@ -108,8 +108,7 @@ async def handle_outbound_disposition(request: Request, call_service: CallSvc) -
 @router.websocket("/call/{call_id}/media-stream")
 async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
     """Служебный WebSocket-канал аудиопотока звонка: ведёт голосовой диалог ассистента в реальном времени. Требует токен потока."""
-    auth = websocket.headers.get("authorization", "")
-    token = auth[7:].strip() if auth[:7].lower() == "bearer " else websocket.query_params.get("token", "")
+    token = bearer_token(websocket.headers)
     token_call_id = decode_stream_token(token) if token else None
     if token_call_id != call_id:
         logger.warning(f"Media-stream rejected: invalid/missing token for call {call_id}")

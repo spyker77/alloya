@@ -55,15 +55,3 @@ def test_build_inbound_request_unsigned_when_secret_unset(monkeypatch):
     _, headers = lb.build_inbound_request("+7999", "+7495", "r")
     assert SIGNATURE_HEADER not in headers
     assert TIMESTAMP_HEADER not in headers
-
-
-def test_split_stream_token_moves_token_out_of_url():
-    clean, token = lb.split_stream_token("wss://host/api/webhook/call/abc/media-stream?token=xyz")
-    assert token == "xyz"
-    assert clean == "wss://host/api/webhook/call/abc/media-stream"  # token gone -> not logged in the URL
-
-
-def test_split_stream_token_handles_no_token():
-    clean, token = lb.split_stream_token("ws://localhost:8765")
-    assert token == ""
-    assert clean == "ws://localhost:8765"

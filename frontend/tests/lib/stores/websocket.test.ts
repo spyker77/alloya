@@ -156,6 +156,29 @@ describe('WebSocketStore', () => {
 		expect(ws.status).toBe('connected');
 	});
 
+	it('a frame that is not the ready frame does not establish the session', async () => {
+		const ws = await loadStore();
+		const handler = vi.fn();
+		ws.on('reconnected', handler);
+
+		ws.connect();
+		sockets[0].onopen?.();
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'active_calls', calls: [] }) });
+
+		sockets[0].onclose?.({ code: 1011 });
+		await vi.advanceTimersByTimeAsync(1000);
+		sockets[1].onopen?.();
+		sockets[1].onmessage?.({ data: JSON.stringify({ type: 'error', message: 'nope' }) });
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(handler).not.toHaveBeenCalled();
+
+		sockets[1].onmessage?.({ data: JSON.stringify({ type: 'active_calls', calls: [] }) });
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(handler).toHaveBeenCalledOnce();
+	});
+
 	it('emits a "reconnected" event on second-and-later opens', async () => {
 		const ws = await loadStore();
 		const handler = vi.fn();

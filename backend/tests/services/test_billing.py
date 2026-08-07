@@ -245,6 +245,14 @@ async def test_call_billing_paid_plan_partial_overage(create_subscription, test_
     assert cost == 10_000
 
 
+async def test_call_billing_past_the_bundle_charges_only_the_call(create_subscription, test_user):
+    await create_subscription(period_bundle_seconds_used=60_100, credit_balance=100_000)
+
+    cost = await calculate_call_billing(test_user.workspace_id, 600)
+
+    assert cost == 600 * 1200 // 60
+
+
 async def test_call_billing_zero_duration(test_user):
     cost = await calculate_call_billing(test_user.workspace_id, 0)
     assert cost == 0

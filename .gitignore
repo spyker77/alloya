@@ -21,6 +21,7 @@ htmlcov/
 
 # IDEs
 .idea/
+.vscode/
 .claude/
 *.swp
 *.swo

@@ -1,7 +1,7 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.enums.billing import (
     BillingIntervalEnum,
@@ -14,9 +14,10 @@ from src.enums.billing import (
 from src.enums.telephony import CallStatusEnum
 from src.infrastructure.payments.base import WebhookEvent, poll_wire_payment
 from src.models.billing import Subscription
+from src.models.call import Call
 from src.models.cost_event import CostEvent
-from src.services.billing import debit_balance
-from src.services.payment_reconciler import CARD_MAX_AGE, STALE_AFTER, PaymentReconciler
+from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, settle_call_usage
+from src.services.payment_reconciler import CARD_MAX_AGE, LOOKBACK, STALE_AFTER, PaymentReconciler
 from src.utils.time_utils import utcnow
 
 
@@ -205,56 +206,149 @@ async def test_reconcile_keeps_recent_orphan_card_payment_pending(db_session, cr
     assert payment.status == PaymentStatusEnum.PENDING
 
 
-async def test_customer_debit_reconciler_recovers_a_lost_charge(
+async def test_a_failed_settlement_is_recovered_on_the_next_sweep(
     db_session,
     create_subscription,
     create_call,
     test_user,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
-    await create_call(status=CallStatusEnum.COMPLETED, billed_cost=5_000, ended_at=utcnow())
+    call = await create_call(status=CallStatusEnum.COMPLETED, ended_at=utcnow())
+    await db_session.execute(
+        update(Call)
+        .where(Call.id == call.id)
+        .values(
+            billed_cost=None,
+            cost_details={SETTLEMENT_FAILED_KEY: True},
+        )
+    )
+    await db_session.commit()
 
-    stats = await PaymentReconciler().reconcile_customer_debits()
+    stats = await PaymentReconciler().reconcile_failed_settlements()
 
-    assert stats["debited"] == 1
-    events = (
+    assert stats["settlements_recovered"] == 1
+    row = (await db_session.execute(select(Call).where(Call.id == call.id))).scalar_one()
+    await db_session.refresh(row)
+    assert row.billed_cost is not None
+    assert SETTLEMENT_FAILED_KEY not in (row.cost_details or {})
+
+
+async def test_recovery_ignores_calls_that_settled_normally(db_session, create_subscription, create_call, test_user):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    healthy = await create_call(status=CallStatusEnum.COMPLETED, ended_at=utcnow())
+    failed = await create_call(status=CallStatusEnum.COMPLETED, ended_at=utcnow())
+    await db_session.execute(
+        update(Call)
+        .where(Call.id == failed.id)
+        .values(
+            billed_cost=None,
+            cost_details={SETTLEMENT_FAILED_KEY: True},
+        )
+    )
+    await db_session.commit()
+
+    stats = await PaymentReconciler().reconcile_failed_settlements()
+
+    assert stats["settlements_recovered"] == 1
+    untouched = (await db_session.execute(select(Call).where(Call.id == healthy.id))).scalar_one()
+    await db_session.refresh(untouched)
+    charges = (
         (
             await db_session.execute(
-                select(CostEvent).where(CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value)
+                select(CostEvent).where(
+                    CostEvent.call_id == healthy.id,
+                    CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
+                )
             )
         )
         .scalars()
         .all()
     )
-    assert len(events) == 1 and events[0].amount_minor == 5_000
-    sub = (
-        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
-    ).scalar_one()
-    assert sub.credit_balance == 95_000  # 100_000 - 5_000
+    assert charges == []
 
 
-async def test_customer_debit_reconciler_is_idempotent_against_a_landed_charge(
+async def test_recovery_leaves_the_flag_when_settling_fails_again(
+    db_session,
+    create_subscription,
+    create_call,
+    test_user,
+    monkeypatch,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    call = await create_call(status=CallStatusEnum.COMPLETED, ended_at=utcnow())
+    await db_session.execute(
+        update(Call)
+        .where(Call.id == call.id)
+        .values(
+            billed_cost=None,
+            cost_details={SETTLEMENT_FAILED_KEY: True},
+        )
+    )
+    await db_session.commit()
+
+    async def _explode(usage):
+        raise RuntimeError("debit still unavailable")
+
+    monkeypatch.setattr("src.services.payment_reconciler.settle_call_usage", _explode)
+
+    stats = await PaymentReconciler().reconcile_failed_settlements()
+
+    assert stats["settlements_recovered"] == 0
+    assert stats["settlement_errors"] == 1
+    row = (await db_session.execute(select(Call).where(Call.id == call.id))).scalar_one()
+    await db_session.refresh(row)
+    assert row.cost_details[SETTLEMENT_FAILED_KEY] is True  # still marked, so the next sweep retries
+
+
+async def test_recovery_does_not_reach_back_beyond_the_lookback_window(
     db_session,
     create_subscription,
     create_call,
     test_user,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
-    call = await create_call(status=CallStatusEnum.COMPLETED, billed_cost=5_000, ended_at=utcnow())
-    await debit_balance(
-        test_user.workspace_id,
-        5_000,
-        cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
-        call_id=call.id,
+    call = await create_call(status=CallStatusEnum.COMPLETED, ended_at=utcnow() - LOOKBACK - timedelta(hours=1))
+    await db_session.execute(
+        update(Call)
+        .where(Call.id == call.id)
+        .values(
+            billed_cost=None,
+            cost_details={SETTLEMENT_FAILED_KEY: True},
+        )
     )
+    await db_session.commit()
 
-    stats = await PaymentReconciler().reconcile_customer_debits()
+    stats = await PaymentReconciler().reconcile_failed_settlements()
 
-    assert stats["debited"] == 0  # nothing left to recover
+    assert stats["settlements_recovered"] == 0
+
+
+async def test_recovery_never_double_charges_an_already_settled_call(
+    db_session,
+    create_subscription,
+    create_call,
+    test_user,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    call = await create_call(status=CallStatusEnum.COMPLETED, ended_at=utcnow())
+    first = await settle_call_usage(
+        CallUsage(
+            workspace_id=test_user.workspace_id,
+            call_id=call.id,
+            seconds=call.duration,
+        )
+    )
+    await db_session.execute(update(Call).where(Call.id == call.id).values(cost_details={SETTLEMENT_FAILED_KEY: True}))
+    await db_session.commit()
+
+    stats = await PaymentReconciler().reconcile_failed_settlements()
+
+    assert stats["settlements_recovered"] == 1
     sub = (
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     ).scalar_one()
-    assert sub.credit_balance == 95_000  # debited exactly once
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 100_000 - first
 
 
 async def test_the_card_sweep_never_selects_a_manual_wire_row(create_payment, db_session):

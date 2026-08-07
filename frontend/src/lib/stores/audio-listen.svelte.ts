@@ -75,7 +75,12 @@ export class AudioListenStore {
 				if (data.type === 'audio' && this.#player) {
 					this.#player.play(data.audio);
 				} else if (data.type === 'call_ended') {
-					this.disconnect();
+					const drainMs = (this.#player?.remainingPlaybackSeconds ?? 0) * 1000;
+					if (drainMs > 50) {
+						setTimeout(() => this.disconnect(), drainMs + 150);
+					} else {
+						this.disconnect();
+					}
 				}
 			} catch (e) {
 				console.error('[AudioListen] Failed to parse message:', e);

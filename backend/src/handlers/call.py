@@ -69,7 +69,7 @@ from src.schemas.live_events import (
     LiveTranscriptUpdateEvent,
     LiveWhisperSentEvent,
 )
-from src.services.billing import CallUsage, price_running_total, settle_call_usage
+from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, price_running_total, settle_call_usage
 from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, CallSessionService
 from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
@@ -927,7 +927,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         except Exception:
             logger.exception(f"Failed to settle call {self.call_id} — left unbilled for review")
             self.call.billed_cost = None
-            self.call.cost_details["settlement_failed"] = True
+            self.call.cost_details[SETTLEMENT_FAILED_KEY] = True
         await self._record_realtime_cost()
         await self._persist_call_safe()
 

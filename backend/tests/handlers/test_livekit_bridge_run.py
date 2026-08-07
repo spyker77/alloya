@@ -4,10 +4,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx2
 import orjson
+import pytest
 
 from src.handlers.call_helpers.telephony import livekit_bridge as lb
 
-_WS_URL = "ws://media.host/api/webhook/call/abc/media-stream?token=tok"
+_WS_URL = "ws://media.host/api/webhook/call/abc/media-stream"
+_STREAM_TOKEN = "tok"
 
 
 class _Frame:
@@ -124,6 +126,11 @@ def _patch_sdk(monkeypatch, room: _FakeRoom, source: MagicMock, stream, ws: _Fak
     monkeypatch.setattr(lb.api, "VideoGrants", lambda *a, **k: MagicMock())
 
 
+@pytest.fixture(autouse=True)
+def _every_fake_participant_is_the_caller(monkeypatch):
+    monkeypatch.setattr(lb, "_is_sip_participant", lambda p: True)
+
+
 async def _run(room: _FakeRoom, *, fire_track: bool, **kwargs):
     task = asyncio.create_task(
         lb.run_bridge(
@@ -131,7 +138,6 @@ async def _run(room: _FakeRoom, *, fire_track: bool, **kwargs):
             "ws://lk",
             "key",
             "secret",
-            match_caller=lambda p: True,
             **kwargs,
         )
     )
@@ -149,7 +155,7 @@ async def test_forwards_media_then_releases_every_resource(monkeypatch):
     ws = _FakeWS()
     _patch_sdk(monkeypatch, room, source, stream, ws)
 
-    await _run(room, fire_track=True, ws_url=_WS_URL)
+    await _run(room, fire_track=True, media_stream=lb.MediaStream(url=_WS_URL, token=_STREAM_TOKEN))
 
     assert orjson.loads(ws.sent[0]) == {"event": "start", "stream_id": "room-1"}
     assert sum("media" in orjson.loads(s) for s in ws.sent) == 2
@@ -165,7 +171,7 @@ async def test_releases_resources_on_sip_wait_timeout(monkeypatch):
     _patch_sdk(monkeypatch, room, source, MagicMock(), ws)
     monkeypatch.setattr(lb, "SIP_WAIT_TIMEOUT", 0.05)
 
-    await _run(room, fire_track=False, ws_url=_WS_URL)
+    await _run(room, fire_track=False, media_stream=lb.MediaStream(url=_WS_URL, token=_STREAM_TOKEN))
 
     source.aclose.assert_awaited()  # early return must still clean up
     room.disconnect.assert_awaited()
@@ -178,7 +184,7 @@ async def test_releases_resources_when_no_audio_track(monkeypatch):
     _patch_sdk(monkeypatch, room, source, MagicMock(), ws)
     monkeypatch.setattr(lb, "SIP_WAIT_TIMEOUT", 0.05)
 
-    await _run(room, fire_track=False, ws_url=_WS_URL)
+    await _run(room, fire_track=False, media_stream=lb.MediaStream(url=_WS_URL, token=_STREAM_TOKEN))
 
     source.aclose.assert_awaited()
     room.disconnect.assert_awaited()
@@ -194,9 +200,9 @@ async def test_releases_resources_on_webhook_rejection(monkeypatch):
     async def _reject(*a, **k):
         raise httpx2.HTTPStatusError("rejected", request=MagicMock(), response=resp)
 
-    monkeypatch.setattr(lb, "fetch_media_stream_url", _reject)
+    monkeypatch.setattr(lb, "fetch_media_stream", _reject)
 
-    await _run(room, fire_track=False, ws_url=None)  # ws_url=None -> webhook fetch runs -> rejects
+    await _run(room, fire_track=False, media_stream=None)  # media_stream=None -> webhook fetch runs -> rejects
 
     source.aclose.assert_awaited()
     room.disconnect.assert_awaited()
@@ -210,7 +216,7 @@ async def test_worker_crash_is_logged_not_swallowed(monkeypatch, caplog):
     _patch_sdk(monkeypatch, room, source, stream, ws)
 
     with caplog.at_level("WARNING"):
-        await _run(room, fire_track=True, ws_url=_WS_URL)  # must not raise — crash is handled
+        await _run(room, fire_track=True, media_stream=lb.MediaStream(url=_WS_URL, token=_STREAM_TOKEN))
 
     assert any("worker crashed" in r.getMessage() for r in caplog.records)
     stream.aclose.assert_awaited()  # crash still unwinds cleanly
@@ -224,8 +230,7 @@ async def _start(room: _FakeRoom) -> asyncio.Task:
             "ws://lk",
             "key",
             "secret",
-            match_caller=lambda p: True,
-            ws_url=_WS_URL,
+            media_stream=lb.MediaStream(url=_WS_URL, token=_STREAM_TOKEN),
         )
     )
     await asyncio.sleep(0)

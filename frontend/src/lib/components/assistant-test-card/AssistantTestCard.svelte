@@ -130,7 +130,7 @@
 
 		ws.onmessage = (event) => {
 			const data: PlaygroundMessage = JSON.parse(event.data);
-			if (!isConnected) {
+			if (!isConnected && data.type === 'session.started') {
 				isConnecting = false;
 				isConnected = true;
 				authRefreshAttempted = false;
@@ -273,6 +273,7 @@
 
 			case 'error':
 				console.error('Server error:', data.message);
+				if (data.message) errorHint = String(data.message);
 				break;
 		}
 	}
@@ -429,9 +430,11 @@
 							</span>
 						</div>
 						<div class="flex gap-2">
-							<Button size="sm" variant="outline" onclick={restartSession}>
-								{m.playground_reconnect()}
-							</Button>
+							{#if endState.retryable}
+								<Button size="sm" variant="outline" onclick={restartSession}>
+									{m.playground_reconnect()}
+								</Button>
+							{/if}
 							<Button size="sm" variant="ghost" onclick={clearAndRestart}>
 								{m.playground_newsession()}
 							</Button>

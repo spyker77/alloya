@@ -199,7 +199,7 @@ class WebSocketStore {
 			this.#ws.onmessage = (event) => {
 				try {
 					const data: WebSocketEvent = JSON.parse(event.data);
-					this.#onSessionEstablished();
+					if (data.type === 'active_calls') this.#onSessionEstablished();
 					const handlers = this.#eventHandlers.get(data.type) || [];
 					handlers.forEach((handler) => handler(data));
 				} catch (e) {

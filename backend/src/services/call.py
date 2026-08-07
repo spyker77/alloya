@@ -347,6 +347,13 @@ class CallService:
                 error_message="Сервис временно недоступен.",
             )
 
+        if not phone_record.workspace_id:
+            return InboundCallResult(
+                success=False,
+                error_code=InboundCallErrorEnum.UNKNOWN_NUMBER,
+                error_message="К сожалению, этот номер не настроен. Пожалуйста, обратитесь в поддержку.",
+            )
+
         if not phone_record.assistant_id:
             return InboundCallResult(
                 success=False,

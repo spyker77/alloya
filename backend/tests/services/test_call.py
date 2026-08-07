@@ -390,6 +390,21 @@ async def test_process_inbound_call_unknown_number(db_session):
     assert result.error_code == InboundCallErrorEnum.UNKNOWN_NUMBER
 
 
+async def test_process_inbound_call_on_an_unclaimed_pool_number(create_phone_number, db_session):
+    phone = await create_phone_number(phone_number="+19995550001", status=PhoneNumberStatusEnum.ACTIVE)
+    phone.workspace_id = None
+    await db_session.commit()
+
+    result = await CallService(db_session).process_inbound_call(
+        called_number="+19995550001",
+        calling_number="+19998887777",
+        call_sid="CA_UNCLAIMED",
+    )
+
+    assert result.success is False
+    assert result.error_code == InboundCallErrorEnum.UNKNOWN_NUMBER
+
+
 async def test_process_inbound_call_inactive_number(create_assistant, create_phone_number, test_user, db_session):
     call_service = CallService(db_session)
     assistant = await create_assistant()

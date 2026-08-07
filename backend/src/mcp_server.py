@@ -22,7 +22,7 @@ from src.schemas.mcp_telephony import (
     CallSummary,
     TranscriptTurn,
 )
-from src.security.auth import resolve_workspace_from_api_key
+from src.security.auth import bearer_token, resolve_workspace_from_api_key
 from src.security.destination_filter import allowed_country_codes_list
 from src.services.assistant import AssistantService
 from src.services.call import CallService
@@ -108,9 +108,7 @@ def _transcript_turns(call) -> list[TranscriptTurn]:
 
 
 def _bearer_token(headers: dict[str, str]) -> str | None:
-    scheme, _, token = headers.get("authorization", "").partition(" ")
-    token = token.strip()
-    return token if scheme.lower() == "bearer" and token else None
+    return bearer_token(headers) or None
 
 
 async def _send_unauthorized(send) -> None:

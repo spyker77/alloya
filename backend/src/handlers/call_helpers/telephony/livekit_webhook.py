@@ -55,6 +55,7 @@ class LiveKitInboundRequest(BaseModel):
 class LiveKitInboundResponse(BaseModel):
     call_id: str = Field(description="Our internal Call UUID; embedded in the ws_url media-stream path for correlation")
     ws_url: str = Field(description="``wss://`` media-stream URL the bridge connects for bidirectional audio")
+    stream_token: str = Field(description="HMAC token the bridge sends as Authorization: Bearer on that URL")
 
 
 def _problem_detail(status_code: int, title: str, detail: str, error_code: str | None = None) -> JSONResponse:
@@ -107,8 +108,8 @@ class LiveKitWebhookAdapter:
 
         return InboundCallWebhook(called=parsed.called, caller=parsed.caller, session_id=parsed.session_id)
 
-    def build_success_response(self, call_id: str, ws_url: str, host: str) -> Response:
-        body = LiveKitInboundResponse(call_id=call_id, ws_url=ws_url)
+    def build_success_response(self, call_id: str, ws_url: str, stream_token: str, host: str) -> Response:
+        body = LiveKitInboundResponse(call_id=call_id, ws_url=ws_url, stream_token=stream_token)
         return JSONResponse(content=body.model_dump(), status_code=status.HTTP_200_OK)
 
     def build_rejection_response(self, error_code: str, message: str) -> Response:

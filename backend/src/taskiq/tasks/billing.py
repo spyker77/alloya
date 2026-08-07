@@ -40,7 +40,7 @@ async def process_subscription_renewal_task(subscription_id: str) -> dict[str, A
     return await process_subscription_renewal(subscription_id)
 
 
-@broker.task(schedule=[{"cron": "30 1 * * *"}], retry_on_error=True, max_retries=3)
+@broker.task(schedule=[{"cron": "30 */6 * * *"}], retry_on_error=True, max_retries=3)
 async def refresh_usd_rate_task() -> dict[str, Any]:
     rate = await refresh_usd_rate()
     return {"status": "ok", "usd_to_rub": rate}
@@ -107,8 +107,8 @@ async def reconcile_pending_payments_task() -> dict[str, Any]:
 
         reconciler = PaymentReconciler()
         stats = await reconciler.reconcile()
-        debit_stats = await reconciler.reconcile_customer_debits()
-        return {"status": "success", **stats, **debit_stats}
+        settle_stats = await reconciler.reconcile_failed_settlements()
+        return {"status": "success", **stats, **settle_stats}
     except Exception as e:
         logger.exception("Error in reconcile_pending_payments_task")
         return {"status": "error", "message": str(e)}

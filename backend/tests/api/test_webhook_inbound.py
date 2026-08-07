@@ -6,7 +6,7 @@ from src.api.webhook import handle_media_stream
 from src.security.jwt import create_stream_token
 
 
-def _stream_ws(token: str | None, via: str = "query", draining: bool = False) -> AsyncMock:
+def _stream_ws(token: str | None, via: str = "header", draining: bool = False) -> AsyncMock:
     ws = AsyncMock()
     if via == "header":
         ws.headers = {"authorization": f"Bearer {token}"} if token is not None else {}

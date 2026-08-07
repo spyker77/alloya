@@ -17,11 +17,13 @@ from src.models.call import Call
 from src.schemas.call import CallResponse
 from src.schemas.live_events import LiveCallStartedData, LiveCallStartedEvent, LiveTranscriptMessage
 from src.security.auth import (
+    WORKSPACE_MEMBER_ROLES,
     AuthContext,
     accept_websocket_with_protocol,
     authenticate_demo_websocket,
     authenticate_websocket,
     reject_websocket,
+    still_authorized,
 )
 from src.services.live import LiveConnectionManager, hangup_demo_call
 from src.utils.time_utils import utcnow_iso
@@ -79,7 +81,7 @@ async def live_monitoring_websocket(websocket: WebSocket) -> None:
     await accept_websocket_with_protocol(websocket)
 
     try:
-        auth = await authenticate_websocket(websocket)
+        auth = await authenticate_websocket(websocket, WORKSPACE_MEMBER_ROLES)
     except Exception:
         logger.exception("Live WebSocket auth error")
         await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)
@@ -196,6 +198,10 @@ async def _websocket_message_loop(websocket: WebSocket, auth: AuthContext) -> No
 
             msg_type = data.get("type")
             if msg_type == "ping":
+                if not await still_authorized(auth, WORKSPACE_MEMBER_ROLES):
+                    logger.warning(f"Live WebSocket authorization revoked for user {auth.user.id}")
+                    await reject_websocket(websocket, WebSocketCloseEnum.AUTH_FAILED)
+                    return
                 await websocket.send_json({"type": "pong", "timestamp": utcnow_iso()})
             elif msg_type == "subscribe_call":
                 try:
@@ -245,7 +251,7 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
     await accept_websocket_with_protocol(websocket)
 
     try:
-        auth = await authenticate_websocket(websocket)
+        auth = await authenticate_websocket(websocket, WORKSPACE_MEMBER_ROLES)
     except Exception:
         logger.exception("Listen WebSocket auth error")
         await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)

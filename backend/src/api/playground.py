@@ -8,6 +8,7 @@ from src.enums.websocket import WebSocketCloseEnum
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure.db import db_context
 from src.security.auth import (
+    WORKSPACE_MEMBER_ROLES,
     accept_websocket_with_protocol,
     authenticate_websocket,
     reject_websocket,
@@ -32,7 +33,7 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
     await accept_websocket_with_protocol(websocket)
 
     try:
-        auth = await authenticate_websocket(websocket)
+        auth = await authenticate_websocket(websocket, WORKSPACE_MEMBER_ROLES)
     except Exception:
         logger.exception("Playground WebSocket auth error")
         await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)
@@ -44,33 +45,32 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
 
     try:
         async with db_context() as db:
-            call_service = CallService(db)
-            config = await call_service.load_assistant_config(assistant_id, auth.workspace.workspace_id)
+            config = await CallService(db).load_assistant_config(assistant_id, auth.workspace.workspace_id)
 
-            if not config:
-                await websocket.send_json({"type": "error", "message": "Ассистент не найден"})
-                await reject_websocket(websocket, WebSocketCloseEnum.NOT_FOUND)
-                return
+        if not config:
+            await websocket.send_json({"type": "error", "message": "Ассистент не найден"})
+            await reject_websocket(websocket, WebSocketCloseEnum.NOT_FOUND)
+            return
 
-            allowed, billing_reason = await can_workspace_make_calls(auth.workspace.workspace_id)
-            if not allowed:
-                logger.info(f"Playground blocked for workspace {auth.workspace.workspace_id}: {billing_reason}")
-                await websocket.send_json(
-                    {
-                        "type": "error",
-                        "message": "Тестирование недоступно: проверьте подписку и баланс.",
-                    }
-                )
-                await reject_websocket(websocket, WebSocketCloseEnum.BILLING_BLOCKED)
-                return
-
-            handler = WebCallHandler(
-                websocket=websocket,
-                assistant_config=config,
-                user_id=auth.user.id,
-                assistant_id=assistant_id,
+        allowed, billing_reason = await can_workspace_make_calls(auth.workspace.workspace_id)
+        if not allowed:
+            logger.info(f"Playground blocked for workspace {auth.workspace.workspace_id}: {billing_reason}")
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "message": "Тестирование недоступно: проверьте подписку и баланс.",
+                }
             )
-            await handler.handle_session()
+            await reject_websocket(websocket, WebSocketCloseEnum.BILLING_BLOCKED)
+            return
+
+        handler = WebCallHandler(
+            websocket=websocket,
+            assistant_config=config,
+            user_id=auth.user.id,
+            assistant_id=assistant_id,
+        )
+        await handler.handle_session()
 
     except WebSocketDisconnect:
         logger.info("Web call WebSocket disconnected")

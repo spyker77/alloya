@@ -3,12 +3,15 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import select
 from starlette.websockets import WebSocketState
 
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.websocket import WebSocketCloseEnum
+from src.models.workspace_membership import WorkspaceMembership
 from src.security.auth import (
     TOKEN_SUBPROTOCOL_PREFIX,
+    WORKSPACE_MEMBER_ROLES,
     _authenticate,
     accept_websocket_with_protocol,
     authenticate_demo_websocket,
@@ -16,6 +19,7 @@ from src.security.auth import (
     get_current_user_from_token,
     reject_websocket,
     resolve_workspace_from_api_key,
+    still_authorized,
 )
 from src.security.jwt import AccessTokenClaims, create_access_token, create_demo_token, create_refresh_token
 from src.services.api_key import APIKeyService
@@ -201,7 +205,7 @@ async def test_authenticate_websocket_valid_token(test_user, mock_websocket):
     token = create_access_token(test_user.user.id, test_user.workspace_id)
     mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", "alloya.v1"]}
 
-    auth = await authenticate_websocket(mock_websocket)
+    auth = await authenticate_websocket(mock_websocket, WORKSPACE_MEMBER_ROLES)
 
     assert auth is not None
     assert auth.user.id == test_user.user.id
@@ -210,7 +214,7 @@ async def test_authenticate_websocket_valid_token(test_user, mock_websocket):
 async def test_authenticate_websocket_no_token_subprotocol(mock_websocket):
     mock_websocket.scope = {"subprotocols": ["alloya.v1"]}
 
-    user = await authenticate_websocket(mock_websocket)
+    user = await authenticate_websocket(mock_websocket, WORKSPACE_MEMBER_ROLES)
 
     assert user is None
 
@@ -218,7 +222,7 @@ async def test_authenticate_websocket_no_token_subprotocol(mock_websocket):
 async def test_authenticate_websocket_invalid_token(mock_websocket):
     mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}invalid_jwt", "alloya.v1"]}
 
-    user = await authenticate_websocket(mock_websocket)
+    user = await authenticate_websocket(mock_websocket, WORKSPACE_MEMBER_ROLES)
 
     assert user is None
 
@@ -226,7 +230,7 @@ async def test_authenticate_websocket_invalid_token(mock_websocket):
 async def test_authenticate_websocket_empty_subprotocols(mock_websocket):
     mock_websocket.scope = {"subprotocols": []}
 
-    user = await authenticate_websocket(mock_websocket)
+    user = await authenticate_websocket(mock_websocket, WORKSPACE_MEMBER_ROLES)
 
     assert user is None
 
@@ -318,3 +322,62 @@ async def test_reject_websocket_does_not_re_accept_an_open_socket(mock_websocket
     mock_websocket.close.assert_awaited_once_with(
         code=WebSocketCloseEnum.NOT_FOUND, reason=WebSocketCloseEnum.NOT_FOUND.reason
     )
+
+
+async def test_authenticate_websocket_rejects_a_role_outside_the_allowlist(test_user, mock_websocket, db_session):
+    membership = (
+        await db_session.execute(select(WorkspaceMembership).where(WorkspaceMembership.user_id == test_user.user.id))
+    ).scalar_one()
+    membership.role = WorkspaceRoleEnum.VIEWER
+    await db_session.commit()
+    token = create_access_token(test_user.user.id, test_user.workspace_id)
+    mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", "alloya.v1"]}
+
+    assert await authenticate_websocket(mock_websocket, WORKSPACE_MEMBER_ROLES) is None
+
+
+async def test_authenticate_websocket_admits_a_role_inside_the_allowlist(test_user, mock_websocket):
+    token = create_access_token(test_user.user.id, test_user.workspace_id)
+    mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", "alloya.v1"]}
+
+    auth = await authenticate_websocket(mock_websocket, WORKSPACE_MEMBER_ROLES)
+
+    assert auth is not None
+    assert auth.user.id == test_user.user.id
+
+
+async def test_still_authorized_true_for_a_live_member(test_user):
+    auth = test_user.as_auth_context()
+
+    assert await still_authorized(auth, WORKSPACE_MEMBER_ROLES) is True
+
+
+async def test_still_authorized_false_once_the_user_is_deactivated(test_user, db_session):
+    auth = test_user.as_auth_context()
+    await UserService(db_session).deactivate_user(test_user.user.id)
+
+    assert await still_authorized(auth, WORKSPACE_MEMBER_ROLES) is False
+
+
+async def test_still_authorized_false_once_the_role_is_demoted(test_user, db_session):
+    auth = test_user.as_auth_context()
+    membership = (
+        await db_session.execute(select(WorkspaceMembership).where(WorkspaceMembership.user_id == test_user.user.id))
+    ).scalar_one()
+    membership.role = WorkspaceRoleEnum.VIEWER
+    await db_session.commit()
+
+    assert await still_authorized(auth, WORKSPACE_MEMBER_ROLES) is False
+
+
+async def test_still_authorized_holds_the_session_when_the_database_is_unreachable(test_user, monkeypatch):
+    auth = test_user.as_auth_context()
+
+    @asynccontextmanager
+    async def unreachable():
+        raise RuntimeError("Database connection failed")
+        yield
+
+    monkeypatch.setattr("src.security.auth.db_context", unreachable)
+
+    assert await still_authorized(auth, WORKSPACE_MEMBER_ROLES) is True

@@ -1,6 +1,6 @@
 import hmac
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -124,6 +124,11 @@ async def get_active_workspace(auth: AuthContext = Depends(_get_auth_context)) -
     return auth.workspace
 
 
+def bearer_token(headers: Mapping[str, str]) -> str:
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else ""
+
+
 async def get_current_user_from_token(token: str) -> AuthContext | None:
     # WebSocket entry point — same validation as the HTTP path but using a token string directly.
     claims = decode_token(token)
@@ -159,12 +164,21 @@ async def resolve_workspace_from_api_key(api_key: str | None) -> tuple[UUID, Wor
     return workspace_id, role
 
 
-async def authenticate_websocket(websocket: WebSocket) -> AuthContext | None:
+async def authenticate_websocket(
+    websocket: WebSocket,
+    allowed_roles: tuple[WorkspaceRoleEnum, ...],
+) -> AuthContext | None:
     # Frontend sends ["access_token.<jwt>", "alloya.v1"] as subprotocols.
     for protocol in websocket.scope["subprotocols"]:
         if protocol.startswith(TOKEN_SUBPROTOCOL_PREFIX):
             token = protocol.removeprefix(TOKEN_SUBPROTOCOL_PREFIX)
-            return await get_current_user_from_token(token)
+            auth = await get_current_user_from_token(token)
+            if auth is None:
+                return None
+            if auth.workspace.role not in allowed_roles:
+                logger.warning(f"WebSocket auth failed: role {auth.workspace.role} not in {allowed_roles}")
+                return None
+            return auth
 
     logger.warning("WebSocket auth failed: no token in subprotocols")
     return None
@@ -179,6 +193,23 @@ async def accept_websocket_with_protocol(websocket: WebSocket) -> None:
             break
 
     await websocket.accept(subprotocol=selected)
+
+
+async def still_authorized(auth: AuthContext, allowed_roles: tuple[WorkspaceRoleEnum, ...]) -> bool:
+    try:
+        async with db_context() as db:
+            result = await db.execute(select(User).options(*_principal_loaders()).where(User.id == auth.user.id))
+            user = result.scalar_one_or_none()
+    except Exception:
+        logger.exception(f"Re-authorization unavailable for user {auth.user.id}, holding the session open")
+        return True
+    if not user or not user.is_active:
+        return False
+    try:
+        role = _resolve_role(user, auth.workspace.workspace_id)
+    except HTTPException:
+        return False
+    return role in allowed_roles
 
 
 async def reject_websocket(websocket: WebSocket, code: WebSocketCloseEnum) -> None:
@@ -203,13 +234,13 @@ def require_workspace_role(*allowed_roles: WorkspaceRoleEnum) -> Callable[..., A
     return checker
 
 
-require_workspace_owner = require_workspace_role(WorkspaceRoleEnum.OWNER)
-require_workspace_admin = require_workspace_role(WorkspaceRoleEnum.OWNER, WorkspaceRoleEnum.ADMIN)
-require_workspace_member = require_workspace_role(
-    WorkspaceRoleEnum.OWNER,
-    WorkspaceRoleEnum.ADMIN,
-    WorkspaceRoleEnum.MEMBER,
-)
+WORKSPACE_OWNER_ROLES = (WorkspaceRoleEnum.OWNER,)
+WORKSPACE_ADMIN_ROLES = (WorkspaceRoleEnum.OWNER, WorkspaceRoleEnum.ADMIN)
+WORKSPACE_MEMBER_ROLES = (WorkspaceRoleEnum.OWNER, WorkspaceRoleEnum.ADMIN, WorkspaceRoleEnum.MEMBER)
+
+require_workspace_owner = require_workspace_role(*WORKSPACE_OWNER_ROLES)
+require_workspace_admin = require_workspace_role(*WORKSPACE_ADMIN_ROLES)
+require_workspace_member = require_workspace_role(*WORKSPACE_MEMBER_ROLES)
 
 
 async def require_jwt_workspace_member(
