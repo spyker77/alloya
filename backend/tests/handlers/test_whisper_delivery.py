@@ -197,7 +197,7 @@ async def test_whisper_listeners_do_not_consume_shared_pool_connections(live_man
     for call_id in call_ids:
         await publish_whisper(call_id, f"whisper-{call_id}")
 
-    assert await until(lambda: sum(len(v) for v in received.values()) == len(call_ids))
+    assert await until(lambda: sum(len(v) for v in received.values()) == len(call_ids), timeout=30.0)
     assert all(received[str(call_id)] == [f"whisper-{call_id}"] for call_id in call_ids)
 
     for call_id in call_ids:

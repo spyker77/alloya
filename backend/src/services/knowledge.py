@@ -208,7 +208,7 @@ class KnowledgeService:
         processed = failed = 0
         for doc, outcome in zip(pending, outcomes, strict=True):
             if isinstance(outcome, Exception):
-                logger.exception(
+                logger.error(
                     f"Failed to attach doc {doc.id} to assistant {assistant_id} store",
                     exc_info=outcome,
                 )
