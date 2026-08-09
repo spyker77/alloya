@@ -1,8 +1,9 @@
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from src.config import CONFIG
@@ -12,7 +13,11 @@ from src.models.call import Call
 from src.models.call_session import CallSession
 from src.services import call as call_service
 from src.services.api_key import APIKeyService
-from src.services.demo import DemoAssistantInfo
+from src.services.demo import (
+    DEMO_CALLS_PER_NUMBER_PER_DAY,
+    DemoAssistantInfo,
+    demo_quota_exceeded,
+)
 
 
 async def test_get_live_calls(test_client, auth_headers):
@@ -233,6 +238,83 @@ async def test_get_call_with_latency(test_client, auth_headers, create_call, db_
     assert latency["min_ms"] == 280.0
     assert latency["max_ms"] == 800.0
     assert latency["turn_count"] == 4
+
+
+async def test_get_call_exposes_the_transfer_handover_offset(test_client, auth_headers, create_call, db_session):
+    call = await create_call(
+        recording_duration=60.0,
+        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 42, "at_ms": 29500}},
+    )
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["transfer"] == {"at_ms": 29500, "operator_seconds": 42}
+
+
+async def test_transfer_offset_is_dropped_when_the_recording_never_landed(
+    test_client,
+    auth_headers,
+    create_call,
+    db_session,
+):
+    call = await create_call(
+        recording_duration=None,
+        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 42, "at_ms": 29500}},
+    )
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["transfer"] == {"at_ms": None, "operator_seconds": 42}
+
+
+async def test_transfer_offset_is_dropped_when_it_falls_outside_the_recording(
+    test_client,
+    auth_headers,
+    create_call,
+    db_session,
+):
+    call = await create_call(
+        recording_duration=10.0,
+        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 42, "at_ms": 29500}},
+    )
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["transfer"] == {"at_ms": None, "operator_seconds": 42}
+
+
+async def test_get_call_transfer_offset_is_null_for_a_leg_recorded_before_offsets_existed(
+    test_client,
+    auth_headers,
+    create_call,
+    db_session,
+):
+    call = await create_call(
+        recording_duration=60.0,
+        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 42}},
+    )
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["transfer"] == {"at_ms": None, "operator_seconds": 42}
+
+
+async def test_get_call_without_a_transfer_reports_none(test_client, auth_headers, create_call, db_session):
+    call = await create_call()
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["transfer"] is None
 
 
 async def test_get_call_without_latency(test_client, auth_headers, create_call, db_session):
@@ -1191,3 +1273,171 @@ async def test_a_cancel_that_is_not_our_deadline_is_not_blamed_on_the_search(
 
     with pytest.raises(DBAPIError):
         await test_client.get("/calls?search=возврат", headers=auth_headers)
+
+
+async def test_the_cursor_returns_only_what_changed_since(test_client, auth_headers, create_call, db_session):
+    older = await create_call()
+    newer = await create_call()
+    await db_session.commit()
+    await db_session.execute(
+        text("UPDATE calls SET updated_at = :t WHERE id = :i"),
+        {"t": datetime(2026, 1, 1, tzinfo=UTC), "i": older.id},
+    )
+    await db_session.execute(
+        text("UPDATE calls SET updated_at = :t WHERE id = :i"),
+        {"t": datetime(2026, 6, 1, tzinfo=UTC), "i": newer.id},
+    )
+    await db_session.commit()
+    db_session.expire_all()
+
+    r = await test_client.get("/calls", params={"updated_after": "2026-03-01T00:00:00Z"}, headers=auth_headers)
+
+    assert r.status_code == 200
+    assert [i["id"] for i in r.json()["items"]] == [str(newer.id)]
+
+
+async def test_a_tie_group_pages_without_skipping_or_repeating(test_client, auth_headers, create_call, db_session):
+    calls = [await create_call() for _ in range(5)]
+    await db_session.commit()
+    await db_session.execute(
+        text("UPDATE calls SET updated_at = :t WHERE id = ANY(:ids)"),
+        {"t": datetime(2026, 5, 1, tzinfo=UTC), "ids": [c.id for c in calls]},
+    )
+    await db_session.commit()
+    db_session.expire_all()  # the app shares this session; a raw UPDATE leaves the identity map stale
+
+    seen: list[str] = []
+    cursor = {"updated_after": "2026-01-01T00:00:00Z"}
+    for _ in range(6):
+        r = await test_client.get("/calls", params={**cursor, "page_size": 2}, headers=auth_headers)
+        items = r.json()["items"]
+        if not items:
+            break
+        seen.extend(i["id"] for i in items)
+        cursor = {"updated_after": items[-1]["updated_at"], "updated_after_id": items[-1]["id"]}
+
+    assert len(seen) == len(set(seen))  # nothing repeated
+    assert set(seen) == {str(c.id) for c in calls}  # nothing skipped
+
+
+async def test_the_cursor_advances_past_a_row_it_already_returned(test_client, auth_headers, create_call, db_session):
+    call = await create_call()
+    await db_session.commit()
+    await db_session.execute(
+        text("UPDATE calls SET updated_at = :t WHERE id = :i"),
+        {"t": datetime(2026, 5, 1, tzinfo=UTC), "i": call.id},
+    )
+    await db_session.commit()
+    db_session.expire_all()
+
+    first = (
+        await test_client.get(
+            "/calls",
+            params={"updated_after": "2026-01-01T00:00:00Z"},
+            headers=auth_headers,
+        )
+    ).json()
+    item = first["items"][0]
+    again = await test_client.get(
+        "/calls",
+        params={"updated_after": item["updated_at"], "updated_after_id": item["id"]},
+        headers=auth_headers,
+    )
+
+    assert again.json()["items"] == []
+
+
+async def test_search_and_the_cursor_are_refused_together(test_client, auth_headers):
+    r = await test_client.get(
+        "/calls",
+        params={"updated_after": "2026-01-01T00:00:00Z", "search": "привет"},
+        headers=auth_headers,
+    )
+
+    assert r.status_code == 400
+
+
+async def test_the_list_carries_the_outcome_a_integrator_needs(test_client, auth_headers, create_call):
+    await create_call()
+
+    item = (await test_client.get("/calls", headers=auth_headers)).json()["items"][0]
+
+    for field in ("updated_at", "end_call_reason", "outcome", "outcome_summary", "client_reference", "campaign_id"):
+        assert field in item
+
+
+async def test_every_orm_write_moves_updated_at(db_session, create_call):
+    call = await create_call()
+    await db_session.commit()
+    call_id = call.id
+    before = (await db_session.execute(select(Call.updated_at).where(Call.id == call_id))).scalar_one()
+
+    await db_session.execute(update(Call).where(Call.id == call_id).values(status=CallStatusEnum.COMPLETED))
+    await db_session.commit()
+    db_session.expire_all()
+    after_bulk = (await db_session.execute(select(Call.updated_at).where(Call.id == call_id))).scalar_one()
+
+    assert after_bulk > before
+
+    refreshed = (await db_session.execute(select(Call).where(Call.id == call_id))).scalar_one()
+    refreshed.error = "touched"
+    await db_session.commit()
+    db_session.expire_all()
+    after_flush = (await db_session.execute(select(Call.updated_at).where(Call.id == call_id))).scalar_one()
+
+    assert after_flush > after_bulk
+
+
+async def test_an_explicit_updated_at_is_not_overwritten(db_session, create_call):
+    call = await create_call()
+    await db_session.commit()
+    call_id = call.id
+    aged = datetime(2020, 1, 1, tzinfo=UTC)
+
+    await db_session.execute(update(Call).where(Call.id == call_id).values(updated_at=aged))
+    await db_session.commit()
+    db_session.expire_all()
+
+    stored = (await db_session.execute(select(Call.updated_at).where(Call.id == call_id))).scalar_one()
+    assert stored == aged
+
+
+async def test_the_demo_stops_ringing_the_same_number_all_day(
+    test_client,
+    test_assistant,
+    create_call,
+    db_session,
+    monkeypatch,
+):
+    monkeypatch.setattr(CONFIG, "PLATFORM_CALLER_ID", "+79995550000")
+    app.state.demo_assistant = DemoAssistantInfo(
+        assistant_id=test_assistant.id,
+        workspace_id=test_assistant.workspace_id,
+    )
+    victim = "+79161112233"
+    for _ in range(DEMO_CALLS_PER_NUMBER_PER_DAY):
+        await create_call(called_number=victim)
+    await db_session.commit()
+
+    r = await test_client.post(
+        "/calls/demo",
+        json={"phone_number": victim, "context": None},
+        headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
+    )
+
+    assert r.status_code == 429
+
+
+async def test_a_campaign_by_another_workspace_never_locks_a_prospect_out_of_the_demo(
+    db_session,
+    create_call,
+    test_user,
+):
+    prospect = "+79161112233"
+    for _ in range(DEMO_CALLS_PER_NUMBER_PER_DAY):
+        await create_call(called_number=prospect)
+    await db_session.commit()
+
+    assert await demo_quota_exceeded(db_session, test_user.workspace_id, prospect) == "number_daily"
+    assert await demo_quota_exceeded(db_session, uuid4(), prospect) is None
+    assert await demo_quota_exceeded(db_session, test_user.workspace_id, "+79169998877") is None

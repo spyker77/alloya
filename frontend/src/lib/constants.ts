@@ -204,3 +204,5 @@ export const LIVE_TIMER_INTERVAL_MS = 1000;
 export const PUBLIC_API_TIMEOUT_MS = 15_000;
 
 export const MAX_CAMPAIGN_CONTACTS = 10_000;
+
+export { MessageKindEnum as MessageKind } from '$lib/api/generated';

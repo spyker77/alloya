@@ -310,7 +310,7 @@
           "api-keys"
         ],
         "summary": "Create Api Key",
-        "description": "Создаёт новый API-ключ рабочего пространства. Полный секрет возвращается\nв ответе только один раз — сохраните его сразу. Ключ передаётся в заголовке\n`X-API-Key` и наследует права создавшего пользователя.",
+        "description": "Создаёт новый API-ключ рабочего пространства. Полный секрет возвращается\nв ответе только один раз — сохраните его сразу. Ключ передаётся в заголовке\n`X-API-Key`. Права ключа задаются полем `role` и не зависят от того, кто его\nсоздал: ключ продолжает работать после ухода сотрудника и не наследует его права.",
         "operationId": "create_api_key",
         "security": [
           {
@@ -3351,7 +3351,7 @@
           "calls"
         ],
         "summary": "List Calls",
-        "description": "Возвращает постраничный список звонков рабочего пространства. Поиск (search) —\nпо номеру, имени ассистента, резюме и тексту разговора; фильтры по статусу,\nнаправлению, ассистенту, настроению. При поиске результаты ранжируются по\nрелевантности, иначе — от новых к старым.",
+        "description": "Возвращает постраничный список звонков: поиск по номеру, ассистенту и тексту разговора,\nфильтры по статусу, направлению, ассистенту и настроению.",
         "operationId": "list_calls",
         "security": [
           {
@@ -3466,6 +3466,40 @@
               ],
               "title": "Sentiment"
             }
+          },
+          {
+            "name": "updated_after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Updated After"
+            }
+          },
+          {
+            "name": "updated_after_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Updated After Id"
+            }
           }
         ],
         "responses": {
@@ -3498,7 +3532,7 @@
           "calls"
         ],
         "summary": "Get Live Calls",
-        "description": "Возвращает текущие активные звонки рабочего пространства. Для потокового\nприёма событий — подпишитесь на live-WebSocket.",
+        "description": "Возвращает текущие активные звонки. Для клиентов с API-ключом это замена live-WebSocket, который доступен только сессии дашборда.",
         "operationId": "get_live_calls",
         "responses": {
           "200": {
@@ -3562,7 +3596,7 @@
           "calls"
         ],
         "summary": "Queue Dial Request",
-        "description": "Ставит исходящий звонок в очередь. Требует активного биллинга и свободного\nномера в рабочем пространстве. Возвращает `call_id`; финальный статус\nприходит асинхронно — опрашивайте статус звонка или подпишитесь на\nlive-поток.",
+        "description": "Ставит исходящий звонок в очередь. Возвращает `call_id`; финальный статус приходит\nасинхронно — опрашивайте `GET /calls/{call_id}`. `phone_number_id` выбирает номер\nдля звонка, `client_reference` делает повторный запрос идемпотентным.",
         "operationId": "queue_dial_request",
         "requestBody": {
           "content": {
@@ -4094,7 +4128,7 @@
           "knowledge"
         ],
         "summary": "Sync Knowledge",
-        "description": "Асинхронно переиндексирует базы знаний всех ассистентов рабочего пространства.\nВозвращает управление сразу; о завершении узнавайте через live-поток или\nповторный опрос.",
+        "description": "Асинхронно переиндексирует базы знаний всех ассистентов. Возвращает управление сразу; о завершении узнавайте опросом статуса документа.",
         "operationId": "sync_knowledge",
         "requestBody": {
           "content": {
@@ -6781,6 +6815,11 @@
             ],
             "title": "Expires In Days",
             "description": "Number of days until expiration (optional)"
+          },
+          "role": {
+            "$ref": "#/components/schemas/WorkspaceRoleEnum",
+            "description": "What the key may do. Never exceeds the creator's own role",
+            "default": "member"
           }
         },
         "type": "object",
@@ -6803,6 +6842,9 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/WorkspaceRoleEnum"
           },
           "is_active": {
             "type": "boolean",
@@ -6853,6 +6895,7 @@
           "id",
           "key_prefix",
           "name",
+          "role",
           "is_active",
           "expires_at",
           "last_used_at",
@@ -6908,6 +6951,9 @@
             "type": "string",
             "title": "Name"
           },
+          "role": {
+            "$ref": "#/components/schemas/WorkspaceRoleEnum"
+          },
           "is_active": {
             "type": "boolean",
             "title": "Is Active"
@@ -6952,6 +6998,7 @@
           "id",
           "key_prefix",
           "name",
+          "role",
           "is_active",
           "expires_at",
           "last_used_at",
@@ -8986,6 +9033,17 @@
             "format": "date-time",
             "title": "Updated At"
           },
+          "transfer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransferResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true
+          },
           "latency": {
             "anyOf": [
               {
@@ -9030,6 +9088,7 @@
           "assistant_config_history",
           "created_at",
           "updated_at",
+          "transfer",
           "latency"
         ],
         "title": "CallResponse"
@@ -9328,6 +9387,79 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "end_call_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EndCallReasonEnum"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Summary"
+          },
+          "outcome_extracted_data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Extracted Data"
+          },
+          "client_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Reference"
+          },
+          "campaign_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign Id"
+          },
+          "parent_call_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Call Id"
+          },
           "match": {
             "anyOf": [
               {
@@ -9371,6 +9503,13 @@
           "assistant_id",
           "team_id",
           "created_at",
+          "updated_at",
+          "end_call_reason",
+          "outcome_summary",
+          "outcome_extracted_data",
+          "client_reference",
+          "campaign_id",
+          "parent_call_id",
           "assistant_name"
         ],
         "title": "CallSummaryResponse"
@@ -10186,6 +10325,30 @@
             "type": "string",
             "format": "uuid",
             "title": "Assistant Id"
+          },
+          "phone_number_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Number Id"
+          },
+          "client_reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Reference"
           }
         },
         "type": "object",
@@ -11823,6 +11986,10 @@
           "speaker": {
             "$ref": "#/components/schemas/SpeakerEnum"
           },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKindEnum",
+            "default": "speech"
+          },
           "message": {
             "type": "string",
             "title": "Message"
@@ -12067,10 +12234,25 @@
         ],
         "title": "MembershipResponse"
       },
+      "MessageKindEnum": {
+        "type": "string",
+        "enum": [
+          "speech",
+          "whisper",
+          "handover",
+          "handoff",
+          "handover_failed",
+          "internal"
+        ],
+        "title": "MessageKindEnum"
+      },
       "MessageResponse": {
         "properties": {
           "speaker": {
             "$ref": "#/components/schemas/SpeakerEnum"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKindEnum"
           },
           "content": {
             "type": "string",
@@ -12100,6 +12282,7 @@
         "type": "object",
         "required": [
           "speaker",
+          "kind",
           "content",
           "sequence",
           "created_at",
@@ -13219,6 +13402,30 @@
       },
       "RegisterRequest": {
         "properties": {
+          "fax_number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fax Number"
+          },
+          "rendered_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rendered At Ms"
+          },
           "email": {
             "type": "string",
             "format": "email",
@@ -14414,6 +14621,31 @@
           "user_id"
         ],
         "title": "TransferOwnershipRequest"
+      },
+      "TransferResponse": {
+        "properties": {
+          "at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Ms"
+          },
+          "operator_seconds": {
+            "type": "integer",
+            "title": "Operator Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at_ms",
+          "operator_seconds"
+        ],
+        "title": "TransferResponse"
       },
       "TrialSummaryResponse": {
         "properties": {

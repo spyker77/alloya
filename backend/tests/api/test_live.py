@@ -9,7 +9,7 @@ from fastapi import WebSocketDisconnect
 from src.api.live import _handle_subscribe_call, _send_processing_calls_from_db, _websocket_message_loop, listen_to_call
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.live import LiveMessageTypeEnum
-from src.enums.telephony import CallStatusEnum, SpeakerEnum
+from src.enums.telephony import CallStatusEnum, MessageKindEnum, SpeakerEnum
 from src.enums.websocket import WebSocketCloseEnum
 from src.models.message import Message
 from src.services.live import LiveConnectionManager
@@ -34,8 +34,18 @@ async def test_send_processing_calls_from_db_sends_sorted_messages(db_session, c
     assert payload["call_id"] == str(call.id)
     assert payload["data"]["status"] == CallStatusEnum.PROCESSING.value
     assert payload["data"]["messages"] == [
-        {"speaker": SpeakerEnum.CALLER.value, "message": "first", "audio_offset_ms": None},
-        {"speaker": SpeakerEnum.ASSISTANT.value, "message": "second", "audio_offset_ms": None},
+        {
+            "speaker": SpeakerEnum.CALLER.value,
+            "kind": MessageKindEnum.SPEECH.value,
+            "message": "first",
+            "audio_offset_ms": None,
+        },
+        {
+            "speaker": SpeakerEnum.ASSISTANT.value,
+            "kind": MessageKindEnum.SPEECH.value,
+            "message": "second",
+            "audio_offset_ms": None,
+        },
     ]
 
 

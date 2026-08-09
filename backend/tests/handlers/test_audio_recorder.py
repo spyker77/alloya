@@ -2,9 +2,11 @@ import struct
 import threading
 import time
 from dataclasses import dataclass
+from functools import partial
 
 import pytest
 
+from src.enums.telephony import AudioSourceEnum
 from src.handlers.call_helpers.audio import FRAME_SECONDS, CallRecorder
 from src.handlers.call_helpers.constants import AUDIO
 
@@ -23,7 +25,8 @@ class Leg:
 
 
 def _feed(recorder: CallRecorder, leg: Leg, direction: str, stop: threading.Event) -> None:
-    enqueue = recorder.enqueue_in if direction == "in" else recorder.enqueue_out
+    source = AudioSourceEnum.CALLER if direction == "in" else AudioSourceEnum.OPERATOR
+    enqueue = partial(recorder.enqueue, source)
     frame = _tone(FRAME_SECONDS)
     for _ in range(leg.cycles):
         deadline = time.monotonic()
@@ -94,7 +97,7 @@ def test_recorder_records_the_silence_it_lived_through():
 def test_no_received_audio_is_ever_dropped():
     recorder = CallRecorder()
     recorder.start()
-    recorder.enqueue_in(_tone(1.0))  # 1s dumped instantly, before the clock has advanced
+    recorder.enqueue(AudioSourceEnum.CALLER, _tone(1.0))  # 1s dumped instantly, before the clock has advanced
     time.sleep(0.2)
 
     _, _, duration = recorder.stop_and_get_mp3()
@@ -105,8 +108,8 @@ def test_no_received_audio_is_ever_dropped():
 def test_recorder_mixes_both_legs_onto_one_timeline_without_doubling_it():
     recorder = CallRecorder()
     recorder.start()
-    recorder.enqueue_in(_tone(1.0))
-    recorder.enqueue_out(_tone(1.0))
+    recorder.enqueue(AudioSourceEnum.CALLER, _tone(1.0))
+    recorder.enqueue(AudioSourceEnum.OPERATOR, _tone(1.0))
 
     _, _, duration = recorder.stop_and_get_mp3()
 
@@ -116,7 +119,7 @@ def test_recorder_mixes_both_legs_onto_one_timeline_without_doubling_it():
 def test_recording_is_a_real_mp3_with_a_waveform():
     recorder = CallRecorder()
     recorder.start()
-    recorder.enqueue_in(_tone(1.0))
+    recorder.enqueue(AudioSourceEnum.CALLER, _tone(1.0))
 
     mp3, peaks, duration = recorder.stop_and_get_mp3()
 
@@ -128,7 +131,7 @@ def test_recording_is_a_real_mp3_with_a_waveform():
 def test_offset_tracks_the_call_timeline():
     recorder = CallRecorder()
     recorder.start()
-    recorder.enqueue_in(_tone(1.0))
+    recorder.enqueue(AudioSourceEnum.CALLER, _tone(1.0))
 
     deadline = time.monotonic() + 5.0
     while recorder.get_offset_ms() < 1000 and time.monotonic() < deadline:

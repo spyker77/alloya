@@ -382,14 +382,17 @@ class PhoneNumberService:
     async def get_available_phone_for_workspace(
         self,
         workspace_id: UUID,
+        phone_number_id: UUID | None = None,
     ) -> tuple[PhoneNumber | None, PhoneUnavailableReasonEnum | None]:
-        result = await self.db.execute(
-            select(PhoneNumber).where(
-                PhoneNumber.workspace_id == workspace_id,
-                PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
-                PhoneNumber.source != PhoneNumberSourceEnum.BYOC_FORWARDING,
-            )
+        # Ordered: without it Postgres picks any row and a clinic's second branch dials out as the first.
+        query = select(PhoneNumber).where(
+            PhoneNumber.workspace_id == workspace_id,
+            PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
+            PhoneNumber.source != PhoneNumberSourceEnum.BYOC_FORWARDING,
         )
+        if phone_number_id is not None:
+            query = query.where(PhoneNumber.id == phone_number_id)
+        result = await self.db.execute(query.order_by(PhoneNumber.created_at, PhoneNumber.id))
         phone = result.scalars().first()
         if phone is None:
             return None, PhoneUnavailableReasonEnum.NO_PHONES_CONFIGURED

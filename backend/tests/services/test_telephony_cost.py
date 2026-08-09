@@ -119,6 +119,58 @@ async def test_reconcile_livekit_uses_exolve_pricing(create_call, create_phone_n
     assert events[0].detail["called_number"] == "+79991234567"
 
 
+async def test_byoc_sip_call_still_pays_for_the_operator_leg(create_call, create_phone_number):
+    phone = await create_phone_number(
+        provider=TelephonyProviderEnum.LIVEKIT,
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+    )
+    await create_call(
+        call_sid="LK_byoc_with_transfer",
+        ended_at=utcnow(),
+        phone_number_id=phone.id,
+        called_number="+79991234567",
+        duration=120,
+        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 60}},
+    )
+
+    stats = await TelephonyCostReconciler().reconcile()
+
+    assert stats["voice_recorded"] == 0
+    assert stats["transfer_recorded"] == 1
+
+    async with db_context() as db:
+        result = await db.execute(
+            select(func.count()).select_from(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_TRANSFER)
+        )
+        assert result.scalar_one() == 1
+
+
+async def test_byoc_operator_leg_is_not_double_charged_across_sweeps(create_call, create_phone_number):
+    phone = await create_phone_number(
+        provider=TelephonyProviderEnum.LIVEKIT,
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+    )
+    await create_call(
+        call_sid="LK_byoc_repeat_sweep",
+        ended_at=utcnow(),
+        phone_number_id=phone.id,
+        called_number="+79991234567",
+        duration=120,
+        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 60}},
+    )
+
+    first = await TelephonyCostReconciler().reconcile()
+    second = await TelephonyCostReconciler().reconcile()
+
+    assert first["transfer_recorded"] == 1
+    assert second["transfer_recorded"] == 0, "a deduped sweep still claimed it recorded the leg"
+    async with db_context() as db:
+        result = await db.execute(
+            select(func.count()).select_from(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_TRANSFER)
+        )
+        assert result.scalar_one() == 1
+
+
 async def test_reconcile_byoc_sip_call_has_zero_carrier_cost(create_call, create_phone_number):
     phone = await create_phone_number(
         provider=TelephonyProviderEnum.LIVEKIT,

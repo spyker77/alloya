@@ -11,6 +11,7 @@ from src.enums.telephony import (
     CallSearchFieldEnum,
     CallStatusEnum,
     EndCallReasonEnum,
+    MessageKindEnum,
     SentimentEnum,
     SpeakerEnum,
 )
@@ -56,6 +57,7 @@ class CallMessage(BaseModel):
 
 class LiveCallMessage(BaseModel):
     speaker: SpeakerEnum
+    kind: MessageKindEnum = MessageKindEnum.SPEECH
     message: str
 
 
@@ -80,6 +82,7 @@ class MessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     speaker: SpeakerEnum
+    kind: MessageKindEnum
     content: str
     sequence: int
     created_at: datetime
@@ -112,6 +115,11 @@ class QueueStatus(BaseModel):
     completed: int
     error: int
     active_calls: list[UUID]
+
+
+class TransferResponse(BaseModel):
+    at_ms: int | None
+    operator_seconds: int
 
 
 class LatencyResponse(BaseModel):
@@ -169,6 +177,17 @@ class CallResponse(BaseModel):
 
     @computed_field
     @property
+    def transfer(self) -> TransferResponse | None:
+        leg = (self.cost_details or {}).get("transfer_leg")
+        if not isinstance(leg, dict):
+            return None
+        at_ms = leg.get("at_ms")
+        if not isinstance(at_ms, int) or not 0 <= at_ms <= (self.recording_duration or 0) * 1000:
+            at_ms = None
+        return TransferResponse(at_ms=at_ms, operator_seconds=leg.get("seconds") or 0)
+
+    @computed_field
+    @property
     def latency(self) -> LatencyResponse | None:
         if not self.cost_details:
             return None
@@ -214,6 +233,13 @@ class CallSummaryResponse(BaseModel):
     assistant_id: UUID | None
     team_id: UUID | None
     created_at: datetime
+    updated_at: datetime
+    end_call_reason: EndCallReasonEnum | None
+    outcome_summary: str | None
+    outcome_extracted_data: dict | None
+    client_reference: str | None
+    campaign_id: UUID | None
+    parent_call_id: UUID | None
     assistant_config: dict | None = Field(default=None, exclude=True)
     match: CallMatch | None = None  # present only on search results
 

@@ -2,6 +2,7 @@ import logging
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.call import Call
@@ -9,6 +10,7 @@ from src.security.destination_filter import looks_like_bad_destination
 from src.services.billing import can_workspace_make_calls
 from src.services.call import CallService
 from src.taskiq.tasks.call import process_call_task
+from src.utils.phone import normalize_to_e164
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -42,13 +44,32 @@ class ScheduledInPast(DialError):
     pass
 
 
+class ClientReferenceConflict(DialError):
+    def __init__(self, existing_call_id: UUID):
+        self.existing_call_id = existing_call_id
+
+
+def _matching_replay(existing: Call, called_number: str, assistant_id: UUID) -> Call:
+    if existing.called_number != normalize_to_e164(called_number) or existing.assistant_id != assistant_id:
+        raise ClientReferenceConflict(existing.id)
+    return existing
+
+
 async def place_outbound_call(
     db: AsyncSession,
     workspace_id: UUID,
     called_number: str,
     assistant_id: UUID,
     scheduled_at: datetime | None = None,
+    phone_number_id: UUID | None = None,
+    client_reference: str | None = None,
 ) -> Call:
+    if client_reference is not None:
+        existing = await CallService(db).find_by_client_reference(workspace_id, client_reference)
+        if existing is not None:
+            logger.info(f"Replaying call {existing.id} for client_reference {client_reference!r}")
+            return _matching_replay(existing, called_number, assistant_id)
+
     if reason := looks_like_bad_destination(called_number):
         raise DestinationBlocked(reason)
 
@@ -64,18 +85,31 @@ async def place_outbound_call(
     if not allowed:
         raise BillingNotAllowed(billing_reason)
 
-    phone, _ = await call_service.phone_service.get_available_phone_for_workspace(workspace_id)
+    phone, _ = await call_service.phone_service.get_available_phone_for_workspace(workspace_id, phone_number_id)
     if not phone:
         raise NoPhoneNumber()
 
-    call = await call_service.create_outbound_call(
-        called_number=called_number,
-        outgoing_number=phone.phone_number,
-        assistant_id=assistant_id,
-        assistant_config=assistant_config,
-        phone_number_id=phone.id,
-        scheduled_at=scheduled_at,
-    )
+    try:
+        call = await call_service.create_outbound_call(
+            called_number=called_number,
+            outgoing_number=phone.phone_number,
+            assistant_id=assistant_id,
+            assistant_config=assistant_config,
+            phone_number_id=phone.id,
+            scheduled_at=scheduled_at,
+            client_reference=client_reference,
+        )
+    except IntegrityError:
+        await db.rollback()
+        existing = (
+            await call_service.find_by_client_reference(workspace_id, client_reference)
+            if client_reference is not None
+            else None
+        )
+        if existing is None:
+            raise
+        logger.info(f"Dial race for client_reference {client_reference!r}; replaying call {existing.id}")
+        return _matching_replay(existing, called_number, assistant_id)
     if scheduled_at is None:
         await process_call_task.kiq(str(call.id))
         logger.info(f"Queued outbound call {call.id} for workspace {workspace_id}")

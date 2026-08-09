@@ -88,6 +88,7 @@ class ComplianceService:
             messages = [
                 {
                     "speaker": message.speaker.value,
+                    "kind": message.kind.value,
                     "content": message.content,
                     "sequence": message.sequence,
                     "created_at": message.created_at.isoformat() if message.created_at else None,

@@ -4,7 +4,7 @@ from sqlalchemy import Computed, Enum, ForeignKey, Integer, Text
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import MessageKindEnum, SpeakerEnum
 from src.models._base import AbstractBase
 
 
@@ -14,6 +14,11 @@ class Message(AbstractBase):
     speaker: Mapped[SpeakerEnum] = mapped_column(
         Enum(SpeakerEnum, native_enum=False, length=64),
         nullable=False,
+    )
+    kind: Mapped[MessageKindEnum] = mapped_column(
+        Enum(MessageKindEnum, native_enum=False, length=32),
+        nullable=False,
+        server_default=MessageKindEnum.SPEECH.name,
     )
     content: Mapped[str] = mapped_column(Text, nullable=False)
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)

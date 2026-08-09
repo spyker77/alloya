@@ -33,8 +33,9 @@ export {
 
 export {
 	isConversationMessage,
+	isDisplayableMessage,
+	parseHandover,
 	isWhisperMessage,
-	getWhisperText,
 	transcriptAction,
 	groupPositions,
 	buildTranscriptRows,

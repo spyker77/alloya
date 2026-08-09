@@ -5,7 +5,7 @@ from tests.e2e.seed import SPECIALIST_NAME
 
 pytestmark = [pytest.mark.e2e, pytest.mark.reroute]
 
-HANDOFF_LINE = f"Передано специалисту: {SPECIALIST_NAME}"
+HANDOFF_LINE = SPECIALIST_NAME
 
 
 def _handoff_count(messages: list[str]) -> int:
@@ -25,8 +25,4 @@ async def test_a_waiting_caller_does_not_get_routed_again(seeded_team, dial_loop
     await asyncio.sleep(6)  # let a SECOND swap land if the guard is broken, instead of racing the assertion
     added = _handoff_count(await workspace_messages(seeded_team.workspace_id)) - before
 
-    assert added == 1, (
-        f"this call added {added} handoffs (want exactly 1). 0 means it never handed off at all — the tape or "
-        f"the dial is broken, not the guard. >1 means target index 0 swapped, so a caller who only says «жду "
-        f"специалиста» gets bounced between members."
-    )
+    assert added == 1

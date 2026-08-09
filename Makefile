@@ -147,6 +147,9 @@ frontend-lint:  ## eslint + prettier --check
 frontend-format:  ## prettier --write
 	cd frontend && npm run format
 
+verify-sync:  ## Prove transcript↔audio sync against a real recording (needs the dev stack up)
+	cd frontend && npm run verify-sync
+
 frontend-test:  ## vitest with coverage
 	cd frontend && npm run test:coverage
 

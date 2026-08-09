@@ -131,10 +131,15 @@ async def test_web_replay_resumes_after_dropped_speech_stopped():
     assert h.turn.caller_speaking is False  # recovered despite the missing speech_stopped
 
 
+COMMITTED_CAPTURES = ["yandex_capture_bargein.json"]
+
+
 def _load_capture(name: str) -> list[dict]:
     path = Path(__file__).parent / "fixtures" / name
     if not path.exists():
-        pytest.skip(f"capture fixture missing: {name} — run `check_realtime_conformance.py capture` to record one")
+        if name in COMMITTED_CAPTURES:
+            pytest.fail(f"committed capture fixture missing: {name}")
+        pytest.skip(f"capture fixture not recorded yet: {name} — run `check_realtime_conformance.py capture`")
     return orjson.loads(path.read_bytes())["events"]
 
 

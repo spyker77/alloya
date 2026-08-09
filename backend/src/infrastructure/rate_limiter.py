@@ -11,8 +11,8 @@ from src.infrastructure.redis import redis_context
 
 logger = logging.getLogger(__name__)
 
-# Redis expiry for idle token-bucket state — only needs to outlive any plausible refill gap.
 BUCKET_TTL_SECONDS = 300
+RATE_LIMITER_ERROR_RETRY_SECONDS = 1.0
 
 # Atomic token-bucket in a single Redis round trip — no race conditions.
 TOKEN_BUCKET_SCRIPT = """
@@ -75,8 +75,8 @@ class RateLimiter:
                 )
                 return (bool(result[0]), float(result[1]))
         except RedisError:
-            logger.warning(f"Rate limiter Redis error on '{key}' — failing open (allowing)")
-            return (True, 0.0)
+            logger.warning(f"Rate limiter Redis error on '{key}' — failing closed (denying)")
+            return (False, RATE_LIMITER_ERROR_RETRY_SECONDS)
 
     @staticmethod
     async def wait_for_token(key: str, rate: float, capacity: int, timeout: float) -> None:

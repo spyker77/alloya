@@ -1,6 +1,6 @@
 import pytest
 
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.messages import (
     MessageBuilder,
@@ -69,12 +69,13 @@ def test_supersedes_last_caller_handles_empty():
         ("dtmf_input_message", ("1234",), SpeakerEnum.CALLER, ["DTMF", "1234"]),
         # Call lifecycle.
         ("hangup_request_message", (1,), SpeakerEnum.SYSTEM, ["завершение звонка", "попытка 1"]),
-        ("transfer_message", ("+1234567890",), SpeakerEnum.SYSTEM, ["Перевод звонка", "+1234567890"]),
-        ("transfer_failed_message", ("Недопустимо",), SpeakerEnum.SYSTEM, ["Ошибка перевода", "Недопустимо"]),
+        ("transfer_message", ("+1234567890",), SpeakerEnum.SYSTEM, ["+1234567890"]),
+        ("transfer_failed_message", ("Недопустимо",), SpeakerEnum.SYSTEM, ["Недопустимо"]),
         ("call_terminated_message", ("CA123",), SpeakerEnum.SYSTEM, ["завершён", "CA123"]),
         ("termination_error_message", ("Таймаут",), SpeakerEnum.SYSTEM, ["Ошибка завершения", "Таймаут"]),
         # Whisper.
-        ("whisper_message", ("Offer discount",), SpeakerEnum.SYSTEM, ["[WHISPER]", "Offer discount"]),
+        ("whisper_message", ("Offer discount",), SpeakerEnum.SYSTEM, ["Offer discount"]),
+        ("handoff_message", ("Техподдержка",), SpeakerEnum.SYSTEM, ["Техподдержка"]),
         # Static messages.
         ("max_length_reached_message", (), SpeakerEnum.SYSTEM, ["максимальная длительность"]),
         ("emergency_failsafe_message", (), SpeakerEnum.SYSTEM, ["АВАРИЯ", "страховка"]),
@@ -154,3 +155,49 @@ def test_tool_result_message_201_chars_truncated():
     result = "a" * 201
     message = MessageBuilder.tool_result_message("tool", result)
     assert "..." in message.content
+
+
+@pytest.mark.parametrize(
+    "method,args,expected_kind",
+    [
+        ("caller_message", ("Hello",), MessageKindEnum.SPEECH),
+        ("assistant_message", ("Hi",), MessageKindEnum.SPEECH),
+        ("transfer_message", ("+1234567890",), MessageKindEnum.HANDOVER),
+        ("transfer_failed_message", ("Недопустимо",), MessageKindEnum.HANDOVER_FAILED),
+        ("handoff_message", ("Техподдержка",), MessageKindEnum.HANDOFF),
+        ("whisper_message", ("Offer discount",), MessageKindEnum.WHISPER),
+        ("call_terminated_message", ("CA123",), MessageKindEnum.INTERNAL),
+        ("emergency_failsafe_message", (), MessageKindEnum.INTERNAL),
+        ("tool_result_message", ("search", "ok"), MessageKindEnum.INTERNAL),
+        ("tool_call_message", ("yclients_book",), MessageKindEnum.INTERNAL),
+        ("hangup_request_message", (1,), MessageKindEnum.INTERNAL),
+        ("max_length_reached_message", (), MessageKindEnum.INTERNAL),
+        ("termination_error_message", ("Таймаут",), MessageKindEnum.INTERNAL),
+    ],
+)
+def test_message_kind_is_structural_not_a_prefix(method, args, expected_kind):
+    message = getattr(MessageBuilder, method)(*args)
+
+    assert message.kind == expected_kind
+    assert "[" not in message.content[:1]
+
+
+def test_no_builder_leaves_a_non_conversational_line_as_speech():
+    conversational = {SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT}
+    factories = [
+        ("tool_call_message", ("book",)),
+        ("tool_result_message", ("book", "ok")),
+        ("hangup_request_message", (1,)),
+        ("transfer_message", ("+79995556677",)),
+        ("transfer_failed_message", ("boom",)),
+        ("call_terminated_message", ("CA1",)),
+        ("termination_error_message", ("boom",)),
+        ("handoff_message", ("Техподдержка",)),
+        ("whisper_message", ("тише",)),
+        ("max_length_reached_message", ()),
+        ("emergency_failsafe_message", ()),
+    ]
+    for name, args in factories:
+        message = getattr(MessageBuilder, name)(*args)
+        if message.speaker not in conversational:
+            assert message.kind is not MessageKindEnum.SPEECH

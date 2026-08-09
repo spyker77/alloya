@@ -11,11 +11,15 @@ logger = logging.getLogger(__name__)
 
 async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
     seeded_recording_workspace,
-    dial_loopback,
+    dial_and_await_room,
     finalized_call,
 ):
-    await dial_loopback(room="e2e-recording")
-    call = await finalized_call(seeded_recording_workspace, lambda row: row.recording_key is not None)
+    room = await dial_and_await_room(room="e2e-recording")
+    assert room, "the inbound call never opened a new dispatch room — rig problem, not a verdict"
+    call = await finalized_call(
+        seeded_recording_workspace,
+        lambda row: row.call_sid == room and row.recording_key is not None,
+    )
 
     assert call.recording_key == f"{call.id}.mp3"
     assert call.recording_peaks

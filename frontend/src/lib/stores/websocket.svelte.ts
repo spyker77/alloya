@@ -23,14 +23,14 @@ export type WebSocketEvent =
 				status?: string;
 				assistant_id?: string;
 				started_at?: string;
-				messages?: Array<{ speaker: SpeakerType; time: string; message: string }>;
+				messages?: Array<{ speaker: SpeakerType; kind: string; time: string; message: string }>;
 			};
 			timestamp: string;
 	  }
 	| {
 			type: 'transcript_update';
 			call_id: string;
-			message: { speaker: SpeakerType; time: string; message: string; audio_offset_ms?: number | null };
+			message: { speaker: SpeakerType; kind: string; time: string; message: string; audio_offset_ms?: number | null };
 			timestamp: string;
 	  }
 	| {

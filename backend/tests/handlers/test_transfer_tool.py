@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from src.enums.assistant import BuiltinToolEnum
+from src.enums.telephony import MessageKindEnum
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import TRANSFER_NO_ANSWER_LINE
 from src.handlers.call_helpers.telephony.livekit_control import TRANSFER_RING_TIMEOUT, LiveKitControlClient
@@ -87,7 +88,28 @@ async def test_a_transfer_nobody_answers_keeps_the_caller_with_the_assistant():
 
     handler.enter_monitor_mode.assert_not_awaited()
     spoken = [c.args[0] for c in handler._cp_play_reengagement.await_args_list]
-    assert spoken == [TRANSFER_NO_ANSWER_LINE], "the plane already announced; a second line stutters"
+    assert spoken == [TRANSFER_NO_ANSWER_LINE]
+
+    kinds = [c.args[0].kind for c in handler.update_call_messages.await_args_list]
+    assert MessageKindEnum.HANDOVER not in kinds
+
+
+async def test_a_connected_transfer_marks_the_handover_for_the_dashboard():
+    handler = SimpleNamespace(
+        call_id=uuid4(),
+        call=SimpleNamespace(call_sid="room-1"),
+        assistant_config=SimpleNamespace(forward_phone_number="+79991234567"),
+        telephony_control=SimpleNamespace(transfer_call=AsyncMock(return_value=True)),
+        update_call_messages=AsyncMock(),
+        enter_monitor_mode=AsyncMock(),
+        _cp_play_reengagement=AsyncMock(),
+    )
+
+    await CallToolsExecutor(handler).execute_transfer("+79991234567")
+
+    handler.enter_monitor_mode.assert_awaited_once()
+    written = [(c.args[0].kind, c.args[0].content) for c in handler.update_call_messages.await_args_list]
+    assert (MessageKindEnum.HANDOVER, "+79991234567") in written
 
 
 async def test_no_operator_is_dialled_into_a_room_the_caller_already_left():
@@ -109,4 +131,4 @@ async def test_no_operator_is_dialled_into_a_room_the_caller_already_left():
     client._resolve_outbound_trunk_id = AsyncMock(return_value="trunk-1")
 
     assert await client.transfer_call("room-gone", "+79991234567") is False
-    assert dialled == [], "an operator was dialled into an empty room"
+    assert dialled == []

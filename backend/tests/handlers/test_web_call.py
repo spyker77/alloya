@@ -9,7 +9,7 @@ from uuid import uuid4
 import orjson
 import pytest
 from sqlalchemy import select
-from tests.handlers._factories import make_web_handler
+from tests.handlers._factories import DrivenClock, make_web_handler
 
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
@@ -39,7 +39,6 @@ from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
-from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.cost_event import CostEvent
 
@@ -61,8 +60,8 @@ def _open_ws():
     return ws
 
 
-def _make_handler() -> WebCallHandler:
-    handler = make_web_handler()
+def _make_handler(**overrides) -> WebCallHandler:
+    handler = make_web_handler(**overrides)
     handler.session_id = "leak-web"
     handler.state = WebCallState(session_id="leak-web")
     handler.tools = ToolClassification(frozenset({"transfer_to_assistant", "end_call"}), frozenset(), frozenset())
@@ -71,8 +70,6 @@ def _make_handler() -> WebCallHandler:
     handler._last_control_caller_msg = None
     handler._routed_this_utterance = False
     handler._cp_remedy_attempted = False
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.assistant_config = SimpleNamespace(teammates=[])  # not a supervisor team
     handler.dispatcher = ToolDispatcher(
         ctx=ToolContext(
@@ -229,19 +226,16 @@ async def test_two_clips_never_share_the_wire_or_the_echo_guard():
     assert handler._cp_self_speech is None  # both clips done; the slot is released exactly once
 
 
-async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard(monkeypatch):
-    handler = _make_handler()
+async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard():
+    clock = DrivenClock()
+    handler = _make_handler(clock=clock)
     handler.send_to_browser = AsyncMock()
     flags: list[tuple[float, bool]] = []
-    fake_now = 0.0
 
-    async def rec_sleep(seconds):
-        nonlocal fake_now
+    async def record(seconds):
         flags.append((seconds, handler._idle_nudge_in_flight))
-        fake_now += seconds
 
-    monkeypatch.setattr("asyncio.sleep", rec_sleep)
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.monotonic", lambda: fake_now)
+    clock.on_wait = record
     rate, seconds = 24000, 2.0
     pcm = bytes(range(256)) * (int(rate * 2 * seconds) // 256)
 

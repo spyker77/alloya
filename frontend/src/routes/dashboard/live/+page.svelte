@@ -20,13 +20,14 @@
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
 	import { Input } from '$lib/components/ui/input';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
+	import { HandoverDivider } from '$lib/components/ui/handover-divider';
 	import {
 		getErrorMessage,
 		formatDuration,
 		formatCostMinor,
 		parseUTCDate,
 		isConversationMessage,
-		isWhisperMessage,
+		isDisplayableMessage,
 		buildTranscriptRows,
 		transcriptAction
 	} from '$lib/utils';
@@ -36,6 +37,7 @@
 		CallStatus,
 		CallDirection,
 		COMPLETED_CALL_REMOVAL_DELAY_MS,
+		MessageKind,
 		type SpeakerType
 	} from '$lib/constants';
 	import { Alert } from '$lib/components/ui/alert';
@@ -47,7 +49,7 @@
 		direction: string;
 		status: string;
 		startTime: Date;
-		messages: { speaker: SpeakerType; content: string; sequence: number; created_at: string }[];
+		messages: { speaker: SpeakerType; kind: string; content: string; sequence: number; created_at: string }[];
 		duration?: number;
 		billed_cost?: number;
 		currency?: string;
@@ -102,7 +104,7 @@
 
 	let displayMessages = $derived.by(() => {
 		if (!selectedCall?.messages) return [];
-		return selectedCall.messages.filter((msg) => isConversationMessage(msg) || isWhisperMessage(msg));
+		return selectedCall.messages.filter(isDisplayableMessage);
 	});
 
 	const messageRows = $derived(buildTranscriptRows(displayMessages));
@@ -115,6 +117,16 @@
 			}
 		}
 	});
+
+	function toLiveMessage(m: { speaker: string; kind?: string; message: string }, index: number) {
+		return {
+			speaker: m.speaker as SpeakerType,
+			kind: m.kind ?? MessageKind.SPEECH,
+			content: m.message,
+			sequence: index,
+			created_at: new Date().toISOString()
+		};
+	}
 
 	let unsubscribers: Array<() => void> = [];
 	let removalTimeouts: ReturnType<typeof setTimeout>[] = [];
@@ -129,12 +141,7 @@
 					direction: event.data.direction || CallDirection.OUTGOING,
 					status: event.data.status || CallStatus.PROCESSING,
 					startTime: event.data.started_at ? parseUTCDate(event.data.started_at) : new Date(event.timestamp),
-					messages: rawMessages.map((m, i) => ({
-						speaker: m.speaker as SpeakerType,
-						content: m.message,
-						sequence: i,
-						created_at: new Date().toISOString()
-					}))
+					messages: rawMessages.map(toLiveMessage)
 				};
 				liveCalls.set(event.call_id, newCall);
 
@@ -155,6 +162,7 @@
 
 					const newMessage = {
 						speaker: event.message.speaker as SpeakerType,
+						kind: event.message.kind ?? MessageKind.SPEECH,
 						content,
 						sequence: action === 'replace' && lastMessage ? lastMessage.sequence : call.messages.length,
 						created_at: new Date().toISOString()
@@ -209,19 +217,14 @@
 			liveWebSocket.on('active_calls', (event) => {
 				event.calls.forEach((callData) => {
 					if (!liveCalls.has(callData.call_id)) {
-						const rawMessages = (callData.messages as Array<{ speaker: string; message: string }>) || [];
+						const rawMessages = (callData.messages as Array<{ speaker: string; kind: string; message: string }>) || [];
 						liveCalls.set(callData.call_id, {
 							id: callData.call_id,
 							calledNumber: (callData.called_number as string) || m.common_unknown(),
 							direction: (callData.direction as string) || CallDirection.OUTGOING,
 							status: (callData.status as string) || CallStatus.PROCESSING,
 							startTime: callData.started_at ? parseUTCDate(callData.started_at as string) : new Date(event.timestamp),
-							messages: rawMessages.map((m, i) => ({
-								speaker: m.speaker as SpeakerType,
-								content: m.message,
-								sequence: i,
-								created_at: new Date().toISOString()
-							}))
+							messages: rawMessages.map(toLiveMessage)
 						});
 					}
 				});
@@ -298,12 +301,7 @@
 					direction: callData.direction || CallDirection.OUTGOING,
 					status: CallStatus.PROCESSING,
 					startTime: callData.started_at ? parseUTCDate(callData.started_at) : new Date(),
-					messages: rawMessages.map((m, i) => ({
-						speaker: m.speaker as SpeakerType,
-						content: m.message,
-						sequence: i,
-						created_at: new Date().toISOString()
-					}))
+					messages: rawMessages.map(toLiveMessage)
 				});
 			}
 
@@ -513,20 +511,23 @@
 					<MessageList messages={displayMessages} class="max-h-[500px]">
 						<div class="space-y-2 px-2">
 							{#each messageRows as row (row.key)}
-								{#if row.kind === 'event'}
-									<div
-										class="border-muted/50 text-muted-foreground/80 flex items-start justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
-									>
-										<span class="shrink-0 font-semibold tracking-wide uppercase">{m.calls_event_label()}</span>
-										<span class="truncate">{row.eventText}</span>
-									</div>
-								{:else if row.kind === 'whisper'}
+								{#if row.kind === 'whisper'}
 									<div
 										class="border-muted/50 text-muted-foreground flex items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
 									>
 										<span class="font-semibold tracking-wide uppercase">{m.whisper_label()}</span>
 										<span>{row.whisperText}</span>
 									</div>
+								{:else if row.kind === 'handover'}
+									<HandoverDivider
+										variant={row.variant}
+										target={row.target}
+										note={row.variant === 'failed'
+											? m.calls_handover_failed_note()
+											: row.variant === 'teammate'
+												? m.calls_handover_teammate_note()
+												: m.calls_handover_live()}
+									/>
 								{:else}
 									<ChatBubble
 										content={row.content}

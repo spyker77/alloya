@@ -99,7 +99,7 @@ def test_verify_token_wrong_secret():
     user_id = uuid4()
     token = jwt.encode(
         {"sub": str(user_id), "exp": 9999999999, "iat": 1234567890},
-        "wrong_secret",
+        "wrong_secret".ljust(32, "x"),  # ≥32 bytes: PyJWT lints shorter HMAC keys per RFC 7518
         algorithm="HS256",
     )
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)

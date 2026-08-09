@@ -83,6 +83,21 @@ class EndCallReasonEnum(StrEnum):
     UNKNOWN = "unknown"  # fallback for unexpected cases
 
 
+class AudioSourceEnum(StrEnum):
+    CALLER = "caller"  # the near side of the tape
+    ASSISTANT = "assistant"  # far side; replaced by the operator once a handover completes
+    OPERATOR = "operator"  # far side, after a handover
+
+
+class MessageKindEnum(StrEnum):
+    SPEECH = "speech"  # a real conversational turn from the caller or the assistant
+    WHISPER = "whisper"  # supervisor instruction injected mid-call
+    HANDOVER = "handover"  # the caller was passed to a human; content is the number dialled
+    HANDOFF = "handoff"  # the caller was passed to another assistant; content is its name
+    HANDOVER_FAILED = "handover_failed"  # a transfer was attempted and did not connect
+    INTERNAL = "internal"  # tool output, lifecycle and failsafe lines — never shown to a customer
+
+
 class SpeakerEnum(StrEnum):
     CALLER = "caller"
     ASSISTANT = "assistant"

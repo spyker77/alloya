@@ -184,7 +184,7 @@ class UserService:
                 kind=NotificationChannelKindEnum.EMAIL,
                 status=NotificationChannelStatusEnum.ACTIVE,
                 destination=email,
-                verified_at=utcnow(),
+                verified_at=None,  # nothing has been verified yet; the 152-ФЗ export must not claim otherwise
             )
         )
 
@@ -403,7 +403,7 @@ class UserService:
         token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
 
         async with redis_context() as redis:
-            await redis.setex(f"{RESET_TOKEN_PREFIX}{token_hash}", RESET_TOKEN_TTL, str(user.id))
+            await redis.set(f"{RESET_TOKEN_PREFIX}{token_hash}", str(user.id), ex=RESET_TOKEN_TTL)
 
         logger.info(f"Password reset token created for user {user.id}")
         return raw_token

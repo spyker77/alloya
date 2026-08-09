@@ -26,7 +26,7 @@ async def test_user_creation_auto_binds_email_channel(db_session, test_user):
     assert binding is not None
     assert binding.status == NotificationChannelStatusEnum.ACTIVE
     assert binding.destination == test_user.user.email
-    assert binding.verified_at is not None
+    assert binding.verified_at is None
 
 
 async def test_list_for_user_returns_all_bindings(db_session, test_user):

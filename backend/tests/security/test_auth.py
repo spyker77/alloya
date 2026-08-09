@@ -86,22 +86,23 @@ async def test_get_current_user_with_api_key(db_session, test_user, redis_client
     assert auth.user.email == test_user.user.email
 
 
-async def test_api_key_resolves_creators_live_role(db_session, test_user, member_in_workspace, redis_client):
+async def test_api_key_grants_the_keys_role_over_its_creators(db_session, test_user, member_in_workspace, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
     member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
-        "Member Key",
+        "Deploy Key",
         created_by_user_id=member.user.id,
+        role=WorkspaceRoleEnum.OWNER,
     )
 
     auth = await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
 
     assert auth.user.id == member.user.id
-    assert auth.workspace.role == WorkspaceRoleEnum.MEMBER
+    assert auth.workspace.role == WorkspaceRoleEnum.OWNER
 
 
-async def test_api_key_with_null_creator_rejected(db_session, test_user, redis_client):
+async def test_api_key_outlives_the_person_who_created_it(db_session, test_user, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
@@ -111,11 +112,40 @@ async def test_api_key_with_null_creator_rejected(db_session, test_user, redis_c
     api_key.created_by_user_id = None
     await db_session.commit()
 
-    with pytest.raises(HTTPException) as exc_info:
-        await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
+    auth = await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
 
-    assert exc_info.value.status_code == 401
-    assert "Недействительный API-ключ" in exc_info.value.detail
+    assert auth.workspace.workspace_id == test_user.workspace_id
+
+
+async def test_an_orphaned_key_does_not_inherit_the_owner_it_falls_back_to(db_session, test_user, redis_client):
+    api_key_service = APIKeyService(db_session, redis_client)
+    api_key, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Legacy Key",
+        created_by_user_id=test_user.user.id,
+    )
+    api_key.created_by_user_id = None
+    await db_session.commit()
+    assert test_user.role == WorkspaceRoleEnum.OWNER
+
+    auth = await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
+
+    assert auth.workspace.role == WorkspaceRoleEnum.MEMBER
+
+
+async def test_a_key_carries_its_own_role_not_its_creators(db_session, test_user, redis_client):
+    api_key_service = APIKeyService(db_session, redis_client)
+    _, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Read-only integration",
+        created_by_user_id=test_user.user.id,
+    )
+
+    auth = await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
+
+    assert test_user.role == WorkspaceRoleEnum.OWNER
+    assert auth.user.id == test_user.user.id
+    assert auth.workspace.role == WorkspaceRoleEnum.MEMBER
 
 
 async def test_get_current_user_invalid_api_key(db_session, redis_client):
@@ -130,7 +160,7 @@ async def test_get_current_user_invalid_api_key(db_session, redis_client):
 async def test_resolve_workspace_from_api_key(db_session, test_user, redis_client):
     api_key_service = APIKeyService(db_session, redis_client)
     _, plain = await api_key_service.create_api_key(test_user.workspace_id, "mcp", test_user.user.id)
-    assert await resolve_workspace_from_api_key(plain) == (test_user.workspace_id, WorkspaceRoleEnum.OWNER)
+    assert await resolve_workspace_from_api_key(plain) == (test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
     assert await resolve_workspace_from_api_key("not-a-real-key") is None
     assert await resolve_workspace_from_api_key(None) is None
 
@@ -381,3 +411,42 @@ async def test_still_authorized_holds_the_session_when_the_database_is_unreachab
     monkeypatch.setattr("src.security.auth.db_context", unreachable)
 
     assert await still_authorized(auth, WORKSPACE_MEMBER_ROLES) is True
+
+
+async def test_removing_the_creator_from_the_workspace_does_not_kill_the_key(
+    db_session,
+    test_user,
+    member_in_workspace,
+    redis_client,
+):
+    api_key_service = APIKeyService(db_session, redis_client)
+    member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
+    _, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "CRM Key",
+        created_by_user_id=member.user.id,
+    )
+    await db_session.execute(
+        WorkspaceMembership.__table__.delete().where(WorkspaceMembership.user_id == member.user.id)
+    )
+    await db_session.commit()
+
+    auth = await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
+
+    assert auth.user.id == test_user.user.id  # the active owner stands in as the audit principal
+    assert auth.workspace.role == WorkspaceRoleEnum.MEMBER  # the role still comes from the key
+
+
+async def test_the_key_dies_only_with_the_last_active_owner(db_session, test_user, redis_client):
+    api_key_service = APIKeyService(db_session, redis_client)
+    _, plain_key = await api_key_service.create_api_key(
+        test_user.workspace_id,
+        "Orphan Key",
+        created_by_user_id=test_user.user.id,
+    )
+    await UserService(db_session).deactivate_user(test_user.user.id)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
+
+    assert exc_info.value.status_code == 401

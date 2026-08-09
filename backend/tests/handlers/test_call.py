@@ -18,7 +18,7 @@ from src.ai.control import ControlOutcome
 from src.ai.models import Unit, price_usage
 from src.enums.assistant import ModelProviderEnum, OpenAIVoiceEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import CallStatusEnum, EndCallReasonEnum, SpeakerEnum
+from src.enums.telephony import AudioSourceEnum, CallStatusEnum, EndCallReasonEnum, SpeakerEnum
 from src.handlers import call as call_module
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import clock as clock_module
@@ -33,6 +33,7 @@ from src.handlers.call_helpers.persistence import persist_call_record
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.state import (
     CallState,
+    Handover,
     HangupMode,
     HangupState,
     TaskState,
@@ -1254,7 +1255,7 @@ async def test_telephony_injected_audio_stays_out_of_turn_tracker():
     handler.telephony.send_audio = AsyncMock(return_value=True)
     handler.recorder = None
     handler.live_manager = None
-    handler._pcm_mirror_warned = set()
+    handler.pcm_mirror_warned = set()
     handler.send_mark = AsyncMock()
 
     await handler._cp_play_pcm(b"\x00\x00" * 240, 8000, IDLE_REENGAGE_LINE)  # a real injected nudge playback
@@ -1263,26 +1264,23 @@ async def test_telephony_injected_audio_stays_out_of_turn_tracker():
     assert handler.state.pending_response_event.is_set()  # injected audio is not a response in flight
 
 
-async def test_mirror_pcm_warns_once_per_direction():
+async def test_mirror_pcm_warns_once_per_source():
     handler = make_call_handler()
     handler.call_id = "test-mirror"
     handler.call = SimpleNamespace(id="call-mirror")
     handler.live_manager = None
-    handler.recorder = SimpleNamespace(
-        enqueue_in=MagicMock(side_effect=RuntimeError("disk full")),
-        enqueue_out=MagicMock(side_effect=RuntimeError("disk full")),
-    )
-    handler._pcm_mirror_warned = set()
+    handler.recorder = SimpleNamespace(enqueue=MagicMock(side_effect=RuntimeError("disk full")))
+    handler.pcm_mirror_warned = set()
     frame = base64.b64encode(b"\xff" * 160).decode()
 
     with patch("src.handlers.call.logger") as log:
-        await handler._mirror_pcm(frame, "in")
-        await handler._mirror_pcm(frame, "in")  # second inbound failure stays silent
-        await handler._mirror_pcm(frame, "out")  # the other direction latches independently
+        await handler._mirror_pcm(frame, AudioSourceEnum.CALLER)
+        await handler._mirror_pcm(frame, AudioSourceEnum.CALLER)  # second caller failure stays silent
+        await handler._mirror_pcm(frame, AudioSourceEnum.OPERATOR)  # another source latches independently
 
-    assert handler.recorder.enqueue_in.call_count == 2  # tap keeps being attempted after the warning
-    assert handler._pcm_mirror_warned == {"in", "out"}
-    assert log.warning.call_count == 2  # once per direction, never per frame
+    assert handler.recorder.enqueue.call_count == 3  # tap keeps being attempted after the warning
+    assert handler.pcm_mirror_warned == {AudioSourceEnum.CALLER, AudioSourceEnum.OPERATOR}
+    assert log.warning.call_count == 2  # once per source, never per frame
 
 
 async def test_stop_finalizes_immediately_when_no_response_in_flight():
@@ -1321,7 +1319,7 @@ async def test_nudge_audio_does_not_reset_the_silence_clock():
     handler.send_mark = AsyncMock()
     handler.recorder = None
     handler.live_manager = None
-    handler._pcm_mirror_warned = set()
+    handler.pcm_mirror_warned = set()
     handler.turn.discarded_item_id = None
     handler.state.latest_media_timestamp = 42
     delta = base64.b64encode(b"\x00" * 160).decode()
@@ -1605,6 +1603,26 @@ async def test_close_connections_closes_both_sockets():
 
     provider.close.assert_awaited_once()
     caller.close.assert_awaited_once()
+
+
+async def test_monitor_mode_keeps_the_session_heartbeat_alive():
+    handler = _make_lifecycle_handler()
+    handler.unregister_whisper_listener = AsyncMock()
+
+    async def _forever():
+        await asyncio.sleep(3600)
+
+    handler.tasks.silence_monitor = asyncio.create_task(_forever())
+    handler.tasks.session_heartbeat = asyncio.create_task(_forever())
+    await asyncio.sleep(0)
+
+    await handler.enter_monitor_mode("+79995556677")
+    await asyncio.sleep(0)
+
+    assert handler.tasks.silence_monitor.cancelled() or handler.tasks.silence_monitor.cancelling()
+    assert not handler.tasks.session_heartbeat.done()
+
+    handler.tasks.session_heartbeat.cancel()
 
 
 async def test_closing_twice_closes_the_provider_once():
@@ -1993,11 +2011,20 @@ async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypa
     assert handler.provider_ws is None  # never published
 
 
-def _monitoring_handler(monitor_seconds: float | None, forward: str | None = "+79995556677") -> CallWebSocketHandler:
+def _monitoring_handler(
+    monitor_seconds: float | None,
+    forward: str | None = "+79995556677",
+    recording_offset_ms: int | None = None,
+) -> CallWebSocketHandler:
     handler = make_call_handler()
     handler.call_id = "test-monitor"
     handler.state = CallState()
-    handler.state.monitor_started_monotonic = None if monitor_seconds is None else time.monotonic() - monitor_seconds
+    if monitor_seconds is not None and forward:
+        handler.state.handover = Handover(
+            to=forward,
+            started_monotonic=time.monotonic() - monitor_seconds,
+            recording_offset_ms=recording_offset_ms,
+        )
     handler.tokens = TokenUsage()
     handler.assistant_config = SimpleNamespace(forward_phone_number=forward)
     handler.call = SimpleNamespace(cost_details=None, status=None, started_at=None, ended_at=None, duration=0)
@@ -2016,6 +2043,34 @@ def test_transferred_call_records_the_operator_leg_for_metering():
     assert 41 <= leg.seconds <= 44  # the window we actually held the operator on the line
 
 
+def test_transfer_leg_carries_the_recording_offset_the_ui_marks_the_handover_at():
+    handler = _monitoring_handler(monitor_seconds=42, recording_offset_ms=29500)
+
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+
+    leg = TransferLeg.from_summary(handler.call.cost_details["transfer_leg"])
+    assert leg is not None and leg.at_ms == 29500
+
+
+def test_transfer_leg_offset_is_absent_when_the_call_was_not_recorded():
+    handler = _monitoring_handler(monitor_seconds=42, recording_offset_ms=None)
+
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+
+    leg = TransferLeg.from_summary(handler.call.cost_details["transfer_leg"])
+    assert leg is not None and leg.at_ms is None
+
+
+def test_operator_leg_bills_the_number_dialled_even_if_the_active_assistant_changes_after():
+    handler = _monitoring_handler(monitor_seconds=42, forward="+79995556677")
+    handler.assistant_config = SimpleNamespace(forward_phone_number="+70000000000")
+
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+
+    leg = TransferLeg.from_summary(handler.call.cost_details["transfer_leg"])
+    assert leg is not None and leg.to == "+79995556677"
+
+
 def test_untransferred_call_records_no_operator_leg():
     handler = _monitoring_handler(monitor_seconds=None)
 
@@ -2032,6 +2087,21 @@ def test_transfer_leg_is_omitted_when_the_destination_is_gone():
     assert "transfer_leg" not in handler.call.cost_details
 
 
+async def test_control_plane_stays_out_of_a_conversation_a_human_took_over():
+    handler = make_call_handler()
+    handler.state = CallState()
+    handler.state.monitoring = True
+    handler.provider_ws = AsyncMock()
+    handler.provider_ws.state.name = "OPEN"
+    handler._resolve_pending_control = AsyncMock()
+    handler._maybe_recover_dead_turn = AsyncMock()
+
+    await handler._cp_apply_control_tail(is_greeting=False, produced=False, kb_query=None)
+
+    handler._resolve_pending_control.assert_not_awaited()
+    handler._maybe_recover_dead_turn.assert_not_awaited()
+
+
 async def test_operator_audio_is_recorded_and_never_reaches_the_model():
     handler = make_call_handler()
     handler.state = CallState()
@@ -2041,7 +2111,7 @@ async def test_operator_audio_is_recorded_and_never_reaches_the_model():
 
     await handler._handle_media_event(TelephonyMediaReceived(audio_payload="b64", timestamp=1, track="operator"))
 
-    handler._mirror_pcm.assert_awaited_once_with("b64", "out")
+    handler._mirror_pcm.assert_awaited_once_with("b64", AudioSourceEnum.OPERATOR)
     handler.provider_ws.send.assert_not_awaited()
 
 
@@ -2053,7 +2123,7 @@ async def test_caller_audio_is_recorded_even_with_no_provider_session():
 
     await handler._handle_media_event(TelephonyMediaReceived(audio_payload="b64", timestamp=1))
 
-    handler._mirror_pcm.assert_awaited_once_with("b64", "in")  # the tape keeps rolling
+    handler._mirror_pcm.assert_awaited_once_with("b64", AudioSourceEnum.CALLER)  # the tape keeps rolling
 
 
 async def test_silence_clock_does_not_advance_through_our_own_injected_speech_telephony(monkeypatch):

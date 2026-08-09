@@ -93,6 +93,13 @@ class TurnLatencyTracker:
         return base
 
 
+@dataclass(frozen=True)
+class Handover:
+    to: str
+    started_monotonic: float
+    recording_offset_ms: int | None
+
+
 @dataclass
 class SpeechState:
     last_speech_start_offset_ms: int | None = None
@@ -111,6 +118,7 @@ class ConversationState:
     waiting_for_initial_greeting: bool = False
     finalized: bool = False
     last_response_heard: bool = False
+    monitoring: bool = False  # a human took the caller over; the shared control plane must not act
 
 
 @dataclass(slots=True)
@@ -125,8 +133,7 @@ class CallState(ConversationState):
     turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
     pending_response_event: asyncio.Event = field(default_factory=_idle_response_event)
     last_running_cost_monotonic: float = 0.0  # throttles the live-cost broadcast (recomputed at most every N s)
-    monitoring: bool = False  # transferred to a human: the AI is silent, the bridge stays for the recording
-    monitor_started_monotonic: float | None = None  # when the operator leg opened, for its telephony cost
+    handover: Handover | None = None  # set once when the operator leg opened; priced and marked from it
 
 
 @dataclass

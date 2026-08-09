@@ -15,6 +15,7 @@ from src.schemas.auth import (
     ResetPasswordResponse,
     SwitchWorkspaceRequest,
 )
+from src.security.bot_traps import looks_like_bot
 from src.security.disposable_email import is_disposable_email
 from src.security.jwt import (
     REFRESH_COOKIE_NAME,
@@ -43,6 +44,11 @@ async def register(
     `invite_code` пользователь сразу присоединяется к приглашающему рабочему
     пространству, иначе создаётся новое.
     """
+    if reason := looks_like_bot(data):
+        # Same generic message as every other rejection here — no learning signal for a script.
+        logger.warning(f"Registration blocked: bot trap {reason}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Регистрацию не удалось завершить")
+
     if is_disposable_email(data.email):
         # Same generic message as the duplicate-email path — don't teach abusers the blocklist.
         logger.warning(f"Registration blocked: disposable email domain {data.email.rsplit('@', 1)[-1]}")

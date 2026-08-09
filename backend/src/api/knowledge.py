@@ -60,11 +60,7 @@ async def sync_knowledge(
     ws: WorkspaceAdmin,
     assistant_service: AssistantSvc,
 ) -> KnowledgeSyncResponse:
-    """
-    Асинхронно переиндексирует базы знаний всех ассистентов рабочего пространства.
-    Возвращает управление сразу; о завершении узнавайте через live-поток или
-    повторный опрос.
-    """
+    """Асинхронно переиндексирует базы знаний всех ассистентов. Возвращает управление сразу; о завершении узнавайте опросом статуса документа."""
     assistant_ids = await assistant_service.list_assistant_ids_for_workspace(ws.workspace_id)
     for assistant_id in assistant_ids:
         await sync_knowledge_assistant_task.kiq(str(assistant_id), payload.reason.value)

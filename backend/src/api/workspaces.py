@@ -4,7 +4,14 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, status
 
 from src.config import CONFIG
-from src.dependencies import CurrentUser, PaymentSvc, WorkspaceAdmin, WorkspaceMember, WorkspaceOwner, WorkspaceSvc
+from src.dependencies import (
+    CurrentUser,
+    PaymentSvc,
+    WorkspaceAdmin,
+    WorkspaceMember,
+    WorkspaceOwner,
+    WorkspaceSvc,
+)
 from src.enums.common import CountryCodeEnum
 from src.infrastructure.dadata import lookup_by_inn
 from src.infrastructure.payments.base import wire_provider_configured

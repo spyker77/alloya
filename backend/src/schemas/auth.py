@@ -5,9 +5,10 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from src.schemas.attribution import WorkspaceAttribution
 from src.schemas.user import UserResponse
+from src.security.bot_traps import BotTrapFields
 
 
-class RegisterRequest(BaseModel):
+class RegisterRequest(BotTrapFields):
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=100)
     name: str | None = None

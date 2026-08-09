@@ -4,10 +4,13 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 
 from src.dependencies import ApiKeySvc, CurrentUser, WorkspaceAdmin
+from src.enums.common import WorkspaceRoleEnum
 from src.schemas.api_key import APIKeyCreate, APIKeyCreatedResponse, APIKeyListResponse, APIKeyResponse
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
+
+API_KEY_GRANTABLE_ROLES = (WorkspaceRoleEnum.MEMBER, WorkspaceRoleEnum.ADMIN)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -20,13 +23,20 @@ async def create_api_key(
     """
     Создаёт новый API-ключ рабочего пространства. Полный секрет возвращается
     в ответе только один раз — сохраните его сразу. Ключ передаётся в заголовке
-    `X-API-Key` и наследует права создавшего пользователя.
+    `X-API-Key`. Права ключа задаются полем `role` и не зависят от того, кто его
+    создал: ключ продолжает работать после ухода сотрудника и не наследует его права.
     """
+    if data.role not in API_KEY_GRANTABLE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ключу можно выдать только права «Звонки и данные» или «Полный доступ»",
+        )
     api_key, plain_key = await api_key_service.create_api_key(
         workspace_id=ws.workspace_id,
         name=data.name,
         created_by_user_id=user.id,
         expires_in_days=data.expires_in_days,
+        role=data.role,
     )
 
     return APIKeyCreatedResponse(
@@ -34,6 +44,7 @@ async def create_api_key(
         key=plain_key,
         key_prefix=api_key.key_prefix,
         name=api_key.name,
+        role=api_key.role,
         is_active=api_key.is_active,
         expires_at=api_key.expires_at,
         last_used_at=api_key.last_used_at,
@@ -85,6 +96,7 @@ async def rotate_api_key(key_id: UUID, ws: WorkspaceAdmin, api_key_service: ApiK
         key=plain_key,
         key_prefix=api_key.key_prefix,
         name=api_key.name,
+        role=api_key.role,
         is_active=api_key.is_active,
         expires_at=api_key.expires_at,
         last_used_at=api_key.last_used_at,

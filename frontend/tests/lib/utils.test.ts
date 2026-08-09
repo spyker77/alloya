@@ -28,12 +28,11 @@ import {
 	isMac,
 	isConversationMessage,
 	isWhisperMessage,
-	getWhisperText,
 	computeMessageOffset,
 	computeAllOffsets,
 	findActiveMessageIndex
 } from '$lib/utils';
-import { Speaker } from '$lib/constants';
+import { MessageKind, Speaker } from '$lib/constants';
 
 describe('cn', () => {
 	it('merges class names', () => {
@@ -424,46 +423,15 @@ describe('isConversationMessage', () => {
 });
 
 describe('isWhisperMessage', () => {
-	it('returns true for system message with [WHISPER] prefix', () => {
-		expect(isWhisperMessage({ speaker: Speaker.SYSTEM, content: '[WHISPER] Offer discount' })).toBe(true);
+	it('reads the kind column rather than a prefix in the text', () => {
+		expect(isWhisperMessage({ kind: MessageKind.WHISPER })).toBe(true);
+		expect(isWhisperMessage({ kind: MessageKind.SPEECH })).toBe(false);
+		expect(isWhisperMessage({ kind: MessageKind.INTERNAL })).toBe(false);
+		expect(isWhisperMessage({ kind: MessageKind.HANDOVER })).toBe(false);
 	});
 
-	it('returns false for regular system message', () => {
-		expect(isWhisperMessage({ speaker: Speaker.SYSTEM, content: 'Transferring call to +123' })).toBe(false);
-	});
-
-	it('returns false for caller message with whisper-like content', () => {
-		expect(isWhisperMessage({ speaker: Speaker.CALLER, content: '[WHISPER] text' })).toBe(false);
-	});
-
-	it('returns false for assistant message', () => {
-		expect(isWhisperMessage({ speaker: Speaker.ASSISTANT, content: '[WHISPER] text' })).toBe(false);
-	});
-
-	it('returns false when content is just the prefix without space', () => {
-		expect(isWhisperMessage({ speaker: Speaker.SYSTEM, content: '[WHISPER]no space' })).toBe(false);
-	});
-
-	it('returns true for empty whisper text after prefix', () => {
-		expect(isWhisperMessage({ speaker: Speaker.SYSTEM, content: '[WHISPER] ' })).toBe(true);
-	});
-});
-
-describe('getWhisperText', () => {
-	it('strips [WHISPER] prefix', () => {
-		expect(getWhisperText({ content: '[WHISPER] Offer discount' })).toBe('Offer discount');
-	});
-
-	it('returns original content if no prefix', () => {
-		expect(getWhisperText({ content: 'Regular message' })).toBe('Regular message');
-	});
-
-	it('handles empty text after prefix', () => {
-		expect(getWhisperText({ content: '[WHISPER] ' })).toBe('');
-	});
-
-	it('handles content that starts with [WHISPER] without space (no strip)', () => {
-		expect(getWhisperText({ content: '[WHISPER]no space' })).toBe('[WHISPER]no space');
+	it('cannot be spoofed by a caller typing the old tag', () => {
+		expect(isWhisperMessage({ kind: MessageKind.SPEECH })).toBe(false);
 	});
 });
 
@@ -551,7 +519,7 @@ describe('computeAllOffsets', () => {
 
 describe('findActiveMessageIndex', () => {
 	it('returns -1 for empty offsets', () => {
-		expect(findActiveMessageIndex([], 5)).toBe(-1);
+		expect(findActiveMessageIndex([], 5, null)).toBe(-1);
 	});
 
 	it('returns -1 when currentTime is before first offset', () => {
@@ -559,7 +527,7 @@ describe('findActiveMessageIndex', () => {
 			{ index: 0, offsetSeconds: 3 },
 			{ index: 1, offsetSeconds: 10 }
 		];
-		expect(findActiveMessageIndex(offsets, 1)).toBe(-1);
+		expect(findActiveMessageIndex(offsets, 1, null)).toBe(-1);
 	});
 
 	it('returns last index whose offset <= currentTime', () => {
@@ -569,8 +537,8 @@ describe('findActiveMessageIndex', () => {
 			{ index: 2, offsetSeconds: 10 },
 			{ index: 3, offsetSeconds: 15 }
 		];
-		expect(findActiveMessageIndex(offsets, 7)).toBe(1);
-		expect(findActiveMessageIndex(offsets, 12)).toBe(2);
+		expect(findActiveMessageIndex(offsets, 7, null)).toBe(1);
+		expect(findActiveMessageIndex(offsets, 12, null)).toBe(2);
 	});
 
 	it('returns that index on exact boundary', () => {
@@ -579,8 +547,8 @@ describe('findActiveMessageIndex', () => {
 			{ index: 1, offsetSeconds: 5 },
 			{ index: 2, offsetSeconds: 10 }
 		];
-		expect(findActiveMessageIndex(offsets, 5)).toBe(1);
-		expect(findActiveMessageIndex(offsets, 10)).toBe(2);
+		expect(findActiveMessageIndex(offsets, 5, null)).toBe(1);
+		expect(findActiveMessageIndex(offsets, 10, null)).toBe(2);
 	});
 
 	it('returns last index when all offsets <= currentTime', () => {
@@ -589,7 +557,7 @@ describe('findActiveMessageIndex', () => {
 			{ index: 1, offsetSeconds: 5 },
 			{ index: 2, offsetSeconds: 10 }
 		];
-		expect(findActiveMessageIndex(offsets, 100)).toBe(2);
+		expect(findActiveMessageIndex(offsets, 100, null)).toBe(2);
 	});
 });
 

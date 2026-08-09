@@ -27,6 +27,14 @@ class Call(AbstractBase):
         Index("ix_calls_status_ended", "status", "ended_at"),
         Index("ix_calls_campaign_status", "campaign_id", "status"),
         Index("ix_calls_created_at", "created_at"),
+        Index("ix_calls_workspace_updated", "workspace_id", "updated_at", "id"),
+        Index(
+            "uq_calls_client_reference",
+            "workspace_id",
+            "client_reference",
+            unique=True,
+            postgresql_where="client_reference IS NOT NULL",
+        ),
     )
 
     direction: Mapped[CallDirectionEnum] = mapped_column(
@@ -101,6 +109,7 @@ class Call(AbstractBase):
         default=CallStatusEnum.QUEUED,
     )
     call_sid: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    client_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),

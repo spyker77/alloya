@@ -135,14 +135,13 @@ class CallToolsExecutor:
             if not phone_number.startswith("+"):
                 logger.warning(f"Call {self.handler.call_id} - Transfer number should be E.164 format")
 
-            await self.handler.update_call_messages(MessageBuilder.transfer_message(phone_number))
-
             if self.handler.call.call_sid:
                 success = await self.handler.telephony_control.transfer_call(self.handler.call.call_sid, phone_number)
 
                 if success:
                     logger.info(f"Call {self.handler.call_id} - Transfer answered")
-                    await self.handler.enter_monitor_mode()
+                    await self.handler.update_call_messages(MessageBuilder.transfer_message(phone_number))
+                    await self.handler.enter_monitor_mode(phone_number)
                 else:
                     logger.error(f"Call {self.handler.call_id} - Transfer not answered, keeping the caller")
                     await self.handler.update_call_messages(

@@ -1,24 +1,23 @@
 import asyncio
 import logging
 import re
-from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 import httpx2
 import orjson
-from mcp import ClientSession
+from mcp import Client
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 from src.enums.mcp import McpTransportEnum
-from src.services.mcp_session_pool import mcp_session_pool
 from src.utils.ssrf import UnsafeUrlError, assert_safe_url
 
 logger = logging.getLogger(__name__)
 
-MCP_CONNECT_TIMEOUT = 15.0  # transport + initialize + list_tools
+MCP_CONNECT_TIMEOUT = 15.0  # transport + version negotiation + list_tools
 MCP_CALL_TIMEOUT = 12.0
 MCP_MAX_TOOLS = 50
 MCP_MAX_DESC_LEN = 1024
@@ -137,33 +136,76 @@ def _result_to_text(result: Any) -> McpToolResult:
     return McpToolResult(text[:MCP_MAX_RESULT_LEN], False)
 
 
+MCP_HTTP_CLIENT_LIMIT = 32
+
+_http_clients: dict[tuple, httpx2.AsyncClient] = {}
+_http_clients_lock = asyncio.Lock()
+
+
+def _client_key(server_url: str, headers: dict[str, str]) -> tuple:
+    return (server_url, tuple(sorted(headers.items())))
+
+
+async def shared_http_client(server_url: str, headers: dict[str, str], timeout: float) -> httpx2.AsyncClient:
+    key = _client_key(server_url, headers)
+    client = _http_clients.get(key)
+    if client is not None and not client.is_closed:
+        return client
+
+    async with _http_clients_lock:
+        existing = _http_clients.get(key)
+        if existing is not None and not existing.is_closed:
+            return existing
+        if len(_http_clients) >= MCP_HTTP_CLIENT_LIMIT:
+            # Oldest first. dict.popitem() would evict the entry just inserted and thrash.
+            evicted = _http_clients.pop(next(iter(_http_clients)))
+            if not evicted.is_closed:
+                await evicted.aclose()
+        fresh = _no_redirect_http_client(headers=headers, timeout=httpx2.Timeout(timeout))
+        _http_clients[key] = fresh
+        return fresh
+
+
+async def close_mcp_http_clients() -> None:
+    async with _http_clients_lock:
+        clients = list(_http_clients.values())
+        _http_clients.clear()
+    for client in clients:
+        if not client.is_closed:
+            await client.aclose()
+
+
+def default_mode(transport: McpTransportEnum) -> str:
+    return "legacy" if transport == McpTransportEnum.SSE else "auto"
+
+
 class McpClientService:
     @staticmethod
-    def _session_factory(
+    @asynccontextmanager
+    async def _connect(
         server_url: str,
         transport: McpTransportEnum,
         headers: dict[str, str],
         timeout: float,
-    ) -> Callable[[], AbstractAsyncContextManager[ClientSession]]:
-        @asynccontextmanager
-        async def open_session() -> AsyncIterator[ClientSession]:
+        mode: str,
+    ) -> AsyncIterator[Client]:
+        async with AsyncExitStack() as stack:
             if transport == McpTransportEnum.SSE:
-                async with (
-                    sse_client(
-                        server_url, headers=headers, timeout=timeout, httpx_client_factory=_no_redirect_http_client
-                    ) as (read, write),
-                    ClientSession(read, write) as session,
-                ):
-                    yield session
+                transport_cm = sse_client(
+                    server_url,
+                    headers=headers,
+                    timeout=timeout,
+                    httpx_client_factory=_no_redirect_http_client,
+                )
             else:
-                async with (
-                    _no_redirect_http_client(headers=headers, timeout=httpx2.Timeout(timeout)) as http_client,
-                    streamable_http_client(server_url, http_client=http_client) as (read, write),
-                    ClientSession(read, write) as session,
-                ):
-                    yield session
-
-        return open_session
+                transport_cm = streamable_http_client(
+                    server_url,
+                    http_client=await shared_http_client(server_url, headers, timeout),
+                )
+            client = await stack.enter_async_context(
+                Client(transport_cm, mode=mode, cache=None, input_required_max_rounds=0)
+            )
+            yield client
 
     async def _run(
         self,
@@ -172,11 +214,22 @@ class McpClientService:
         headers: dict[str, str],
         op,
         timeout: float,
+        mode: str,
     ):
-        factory = self._session_factory(server_url, transport, headers, MCP_CONNECT_TIMEOUT)
         async with asyncio.timeout(timeout):
             await _assert_url_allowed(server_url)
-            return await mcp_session_pool.run(server_url, transport, headers, factory, op, timeout)
+            async with self._connect(server_url, transport, headers, MCP_CONNECT_TIMEOUT, mode) as client:
+                return await op(client)
+
+    async def _discover(
+        self,
+        server_url: str,
+        transport: McpTransportEnum,
+        headers: dict[str, str],
+        timeout: float,
+        mode: str,
+    ):
+        return await self._run(server_url, transport, headers, lambda c: c.list_tools(), timeout, mode)
 
     async def discover_tools(
         self,
@@ -185,9 +238,18 @@ class McpClientService:
         headers: dict[str, str],
         timeout: float = MCP_CONNECT_TIMEOUT,
     ) -> list[dict]:
+        mode = default_mode(transport)
         try:
-            result = await self._run(server_url, transport, headers, lambda s: s.list_tools(), timeout)
-        except McpClientError:
+            async with asyncio.timeout(timeout):
+                try:
+                    result = await self._discover(server_url, transport, headers, timeout, mode)
+                except McpUrlNotAllowedError:
+                    raise
+                except Exception:
+                    if mode != "auto":
+                        raise
+                    result = await self._discover(server_url, transport, headers, timeout, "legacy")
+        except McpUrlNotAllowedError:
             raise
         except Exception as e:
             raise McpClientError(f"failed to list tools: {type(e).__name__}: {e}") from e
@@ -211,11 +273,11 @@ class McpClientService:
         name: str,
         arguments: dict,
     ) -> McpToolResult:
-        def op(session: ClientSession):
-            return session.call_tool(name, arguments, read_timeout_seconds=float(MCP_CALL_TIMEOUT))
+        def op(client: Client):
+            return client.call_tool(name, arguments, read_timeout_seconds=float(MCP_CALL_TIMEOUT))
 
         try:
-            result = await self._run(server_url, transport, headers, op, MCP_CALL_TIMEOUT)
+            result = await self._run(server_url, transport, headers, op, MCP_CALL_TIMEOUT, default_mode(transport))
         except McpClientError:
             raise
         except Exception as e:

@@ -46,7 +46,7 @@ from src.mcp_server import build_mcp_app, telephony_mcp
 from src.middleware import setup_exception_handlers
 from src.services.demo import ensure_demo_assistant
 from src.services.live import LiveConnectionManager
-from src.services.mcp_session_pool import pooled_sessions
+from src.services.mcp_client import close_mcp_http_clients
 from src.services.plan_catalog import reconcile_plan_catalog
 from src.taskiq import broker
 
@@ -87,9 +87,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with AsyncExitStack() as stack:
         if not broker.is_worker_process:
             await stack.enter_async_context(telephony_mcp.session_manager.run())
-        await stack.enter_async_context(pooled_sessions())
         yield
 
+    await close_mcp_http_clients()
     await shutdown_manager.graceful_shutdown()
     await live_manager.stop()
 

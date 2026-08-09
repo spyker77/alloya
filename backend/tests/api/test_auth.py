@@ -31,7 +31,11 @@ async def test_register_success(test_client):
 
 
 async def test_register_existing_user(test_client, test_user):
-    user_data = {"email": test_user.user.email, "password": "newpassword123", "pd_consent": True}
+    user_data = {
+        "email": test_user.user.email,
+        "password": "newpassword123",
+        "pd_consent": True,
+    }
 
     response = await test_client.post("/auth/register", json=user_data)
 
@@ -41,7 +45,11 @@ async def test_register_existing_user(test_client, test_user):
 
 
 async def test_register_blocks_disposable_email(test_client):
-    user_data = {"email": "abuse@mailinator.com", "password": "newpassword123", "pd_consent": True}
+    user_data = {
+        "email": "abuse@mailinator.com",
+        "password": "newpassword123",
+        "pd_consent": True,
+    }
 
     response = await test_client.post("/auth/register", json=user_data)
 
@@ -166,7 +174,11 @@ async def test_register_requires_pd_consent(test_client, payload):
 
 
 async def test_register_records_consents(test_client):
-    user_data = {"email": "consent-rec@example.com", "password": "newpassword123", "pd_consent": True}
+    user_data = {
+        "email": "consent-rec@example.com",
+        "password": "newpassword123",
+        "pd_consent": True,
+    }
 
     response = await test_client.post("/auth/register", json=user_data)
 

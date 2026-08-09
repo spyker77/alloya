@@ -159,7 +159,15 @@ describe('auth store', () => {
 
 	describe('register', () => {
 		it('sets authenticated state on successful registration', async () => {
-			await auth.register('test@example.com', 'password123', 'Test User', undefined, undefined, true, false);
+			await auth.register({
+				email: 'test@example.com',
+				password: 'password123',
+				name: 'Test User',
+				pdConsent: true,
+				marketingConsent: false,
+				faxNumber: '',
+				renderedAtMs: undefined
+			});
 
 			expect(auth.state.user).toEqual(mockUser);
 			expect(auth.state.isAuthenticated).toBe(true);
@@ -173,7 +181,9 @@ describe('auth store', () => {
 					invite_code: undefined,
 					referral_code: undefined,
 					pd_consent: true,
-					marketing_consent: false
+					marketing_consent: false,
+					fax_number: '',
+					rendered_at_ms: undefined
 				},
 				throwOnError: true
 			});
@@ -181,7 +191,16 @@ describe('auth store', () => {
 		});
 
 		it('passes invite code when provided', async () => {
-			await auth.register('test@example.com', 'password123', 'Test User', 'INVITE123', undefined, true, true);
+			await auth.register({
+				email: 'test@example.com',
+				password: 'password123',
+				name: 'Test User',
+				inviteCode: 'INVITE123',
+				pdConsent: true,
+				marketingConsent: true,
+				faxNumber: '',
+				renderedAtMs: undefined
+			});
 
 			expect(mockRegister).toHaveBeenCalledWith({
 				body: {
@@ -191,14 +210,25 @@ describe('auth store', () => {
 					invite_code: 'INVITE123',
 					referral_code: undefined,
 					pd_consent: true,
-					marketing_consent: true
+					marketing_consent: true,
+					fax_number: '',
+					rendered_at_ms: undefined
 				},
 				throwOnError: true
 			});
 		});
 
 		it('passes referral code (ref) when provided', async () => {
-			await auth.register('test@example.com', 'password123', 'Test User', undefined, 'PARTNER42', true, false);
+			await auth.register({
+				email: 'test@example.com',
+				password: 'password123',
+				name: 'Test User',
+				referralCode: 'PARTNER42',
+				pdConsent: true,
+				marketingConsent: false,
+				faxNumber: '',
+				renderedAtMs: undefined
+			});
 
 			expect(mockRegister).toHaveBeenCalledWith({
 				body: {
@@ -208,7 +238,9 @@ describe('auth store', () => {
 					invite_code: undefined,
 					referral_code: 'PARTNER42',
 					pd_consent: true,
-					marketing_consent: false
+					marketing_consent: false,
+					fax_number: '',
+					rendered_at_ms: undefined
 				},
 				throwOnError: true
 			});
@@ -218,7 +250,14 @@ describe('auth store', () => {
 			mockRegister.mockRejectedValue(new Error('Email already exists'));
 
 			await expect(
-				auth.register('test@example.com', 'password123', undefined, undefined, undefined, true, false)
+				auth.register({
+					email: 'test@example.com',
+					password: 'password123',
+					pdConsent: true,
+					marketingConsent: false,
+					faxNumber: '',
+					renderedAtMs: undefined
+				})
 			).rejects.toThrow('Email already exists');
 		});
 	});

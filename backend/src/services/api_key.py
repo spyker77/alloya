@@ -11,6 +11,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.db import get_db
 from src.infrastructure.redis import get_redis
 from src.models.api_key import APIKey
@@ -48,6 +49,7 @@ class APIKeyService:
         name: str,
         created_by_user_id: UUID,
         expires_in_days: int | None = None,
+        role: WorkspaceRoleEnum = WorkspaceRoleEnum.MEMBER,
     ) -> tuple[APIKey, str]:
         plain_key = self.generate_api_key()
         key_hash = self.hash_key(plain_key)
@@ -58,6 +60,7 @@ class APIKeyService:
             key_hash=key_hash,
             key_prefix=key_prefix,
             name=name,
+            role=role,  # least privilege by default: an integration rarely needs to manage billing or members
             workspace_id=workspace_id,
             created_by_user_id=created_by_user_id,
             expires_at=expires_at,
@@ -115,10 +118,10 @@ class APIKeyService:
             return None
 
         try:
-            await self.redis.setex(
+            await self.redis.set(
                 cache_key,
-                API_KEY_CACHE_TTL,
                 orjson.dumps({"id": str(api_key.id), "workspace_id": str(api_key.workspace_id)}),
+                ex=API_KEY_CACHE_TTL,
             )
         except RedisError:
             logger.warning("API-key cache write failed — best-effort, skipping")

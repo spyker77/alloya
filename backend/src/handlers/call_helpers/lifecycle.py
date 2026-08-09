@@ -1,7 +1,6 @@
 import asyncio
 import contextlib
 import logging
-import time
 
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.messages import MessageBuilder
@@ -19,7 +18,7 @@ class CallLifecycleManager:
             return
 
         self.handler.hangup_state.requested = True
-        self.handler.hangup_state.request_time_monotonic = time.monotonic()
+        self.handler.hangup_state.request_time_monotonic = self.handler.clock.now()
         self.handler.hangup_state.attempts += 1
         logger.info(
             f"Hangup requested for call {self.handler.call_id} "
@@ -34,17 +33,19 @@ class CallLifecycleManager:
     async def drain_playback(self) -> None:
         try:
             remaining_s = self.handler.turn.remaining_playback_ms(TELEPHONY_BYTES_PER_MS) / 1000
-            deadline = time.monotonic() + max(TIMEOUTS.TELEPHONY_HANGUP_GRACE, remaining_s + TIMEOUTS.AUDIO_DRAIN_GRACE)
+            deadline = self.handler.clock.now() + max(
+                TIMEOUTS.TELEPHONY_HANGUP_GRACE, remaining_s + TIMEOUTS.AUDIO_DRAIN_GRACE
+            )
 
             # Polling marks_pending (mutated by external websocket handler) against a deadline —
             # asyncio.Event would need refactor of the producer; polling is the right shape here.
-            while self.handler.state.marks_pending and time.monotonic() < deadline:
-                await asyncio.sleep(TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL)
+            while self.handler.state.marks_pending and self.handler.clock.now() < deadline:
+                await self.handler.clock.wait(TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL)
 
             while (
-                time.monotonic() - self.handler.hangup_state.last_audio_out_monotonic
-            ) < TIMEOUTS.AUDIO_DRAIN_GRACE and time.monotonic() < deadline:
-                await asyncio.sleep(TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL)
+                self.handler.clock.now() - self.handler.hangup_state.last_audio_out_monotonic
+            ) < TIMEOUTS.AUDIO_DRAIN_GRACE and self.handler.clock.now() < deadline:
+                await self.handler.clock.wait(TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL)
         except Exception as e:
             logger.warning(f"Playback drain poll failed for call {self.handler.call_id}: {e}")
 
@@ -61,7 +62,7 @@ class CallLifecycleManager:
             and not self.handler.state.finalized
         ):
             logger.warning(f"Hangup failed for call {self.handler.call_id}, retrying in {TIMEOUTS.HANGUP_RETRY_DELAY}s")
-            await asyncio.sleep(TIMEOUTS.HANGUP_RETRY_DELAY)
+            await self.handler.clock.wait(TIMEOUTS.HANGUP_RETRY_DELAY)
             self.handler.hangup_state.requested = False
             await self.request_hangup()
             return
@@ -99,7 +100,7 @@ class CallLifecycleManager:
 
     async def enforce_max_call_length(self, max_seconds: int):
         try:
-            await asyncio.sleep(max_seconds)
+            await self.handler.clock.wait(max_seconds)
 
             if not self.handler.state.finalized:
                 logger.info(f"Maximum call length reached for call {self.handler.call_id}")
@@ -111,7 +112,7 @@ class CallLifecycleManager:
 
     async def master_failsafe_termination(self, delay_seconds: int):
         try:
-            await asyncio.sleep(delay_seconds)
+            await self.handler.clock.wait(delay_seconds)
 
             if not self.handler.state.finalized:
                 logger.warning(f"Master failsafe triggered for call {self.handler.call_id} - force terminating")

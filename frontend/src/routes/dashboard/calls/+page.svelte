@@ -66,6 +66,7 @@
 		formatNumber,
 		getErrorMessage,
 		isValidE164,
+		minorToMajor,
 		parseUTCDate,
 		toggleSort,
 		type SortDirection
@@ -254,7 +255,7 @@
 				callStatusLabel(call.status),
 				call.sentiment ? callSentimentLabel(call.sentiment) : '',
 				formatDuration(call.duration ?? 0, 'short'),
-				formatNumber(call.billed_cost ?? 0, 2),
+				typeof call.billed_cost === 'number' ? minorToMajor(call.billed_cost).toFixed(2) : '',
 				parseUTCDate(call.created_at).toISOString()
 			]);
 

@@ -3,11 +3,15 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum
+from src.models.call import Call
+from src.services.call import CallService
 from src.services.dial import (
     AssistantNotFound,
     BillingNotAllowed,
+    ClientReferenceConflict,
     DestinationBlocked,
     NoPhoneNumber,
     ScheduledInPast,
@@ -82,3 +86,221 @@ async def test_place_outbound_call_rejects_past_schedule(db_session, test_user, 
             test_assistant.id,
             scheduled_at=utcnow() - timedelta(minutes=1),
         )
+
+
+async def test_outbound_caller_id_is_deterministic_when_a_workspace_has_several_numbers(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_assistant,
+):
+    first = await create_phone_number(phone_number="+79001110001")
+    await create_phone_number(phone_number="+79001110002")
+    await create_phone_number(phone_number="+79001110003")
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    picks = set()
+    for _ in range(3):
+        call = await place_outbound_call(db_session, test_user.workspace_id, "+79995556677", assistant.id)
+        picks.add(call.outgoing_number)
+
+    assert picks == {first.phone_number}
+
+
+async def test_the_caller_chooses_which_number_to_call_from(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_assistant,
+):
+    await create_phone_number(phone_number="+79001110001")
+    second = await create_phone_number(phone_number="+79001110002")
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    call = await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "+79995556677",
+        assistant.id,
+        phone_number_id=second.id,
+    )
+
+    assert call.outgoing_number == second.phone_number
+
+
+async def test_a_repeated_client_reference_replays_instead_of_dialling_twice(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_assistant,
+):
+    await create_phone_number(phone_number="+79001110001")
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    first = await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "+79995556677",
+        assistant.id,
+        client_reference="crm-42",
+    )
+    second = await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "+79995556677",
+        assistant.id,
+        client_reference="crm-42",
+    )
+
+    assert second.id == first.id
+
+
+async def test_a_different_reference_still_places_a_new_call(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_assistant,
+):
+    await create_phone_number(phone_number="+79001110001")
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    first = await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "+79995556677",
+        assistant.id,
+        client_reference="crm-1",
+    )
+    second = await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "+79995556677",
+        assistant.id,
+        client_reference="crm-2",
+    )
+
+    assert second.id != first.id
+
+
+async def test_two_simultaneous_dials_with_one_reference_place_one_call(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_assistant,
+    monkeypatch,
+):
+    await create_phone_number(phone_number="+79001110001")
+    assistant = await create_assistant()
+    await db_session.commit()
+
+    winner = await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "+79995556677",
+        assistant.id,
+        client_reference="crm-race",
+    )
+
+    real_find = CallService.find_by_client_reference
+    reads = {"n": 0}
+
+    async def racing_find(self, workspace_id, client_reference):
+        reads["n"] += 1
+        if reads["n"] == 1:
+            return None
+        return await real_find(self, workspace_id, client_reference)
+
+    monkeypatch.setattr(CallService, "find_by_client_reference", racing_find)
+
+    loser = await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "+79995556677",
+        assistant.id,
+        client_reference="crm-race",
+    )
+
+    assert loser.id == winner.id
+    rows = await db_session.execute(select(Call).where(Call.client_reference == "crm-race"))
+    assert len(rows.scalars().all()) == 1
+
+
+async def test_reusing_a_reference_for_a_different_number_is_a_conflict_not_a_silent_replay(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_assistant,
+):
+    await create_phone_number(phone_number="+79001110001")
+    assistant = await create_assistant()
+    await db_session.commit()
+    await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "+79995556677",
+        assistant.id,
+        client_reference="crm-9",
+    )
+
+    with pytest.raises(ClientReferenceConflict):
+        await place_outbound_call(
+            db_session,
+            test_user.workspace_id,
+            "+79995550000",
+            assistant.id,
+            client_reference="crm-9",
+        )
+
+
+async def test_reusing_a_reference_with_a_different_assistant_is_a_conflict(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_assistant,
+):
+    await create_phone_number(phone_number="+79001110001")
+    first = await create_assistant()
+    second = await create_assistant(name="Другой ассистент")
+    await db_session.commit()
+    await place_outbound_call(db_session, test_user.workspace_id, "+79995556677", first.id, client_reference="crm-10")
+
+    with pytest.raises(ClientReferenceConflict):
+        await place_outbound_call(
+            db_session,
+            test_user.workspace_id,
+            "+79995556677",
+            second.id,
+            client_reference="crm-10",
+        )
+
+
+async def test_the_same_request_with_a_differently_formatted_number_still_replays(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_assistant,
+):
+    await create_phone_number(phone_number="+79001110001")
+    assistant = await create_assistant()
+    await db_session.commit()
+    winner = await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "+79995556677",
+        assistant.id,
+        client_reference="crm-11",
+    )
+
+    replay = await place_outbound_call(
+        db_session,
+        test_user.workspace_id,
+        "89995556677",
+        assistant.id,
+        client_reference="crm-11",
+    )
+
+    assert replay.id == winner.id

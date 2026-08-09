@@ -11,9 +11,11 @@
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Alert } from '$lib/components/ui/alert';
+	import HoneypotField from '$lib/components/HoneypotField.svelte';
 	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Logo } from '$lib/components/ui/logo';
 	import { UserPlus, Check, X } from 'lucide-svelte';
+	import { onMount } from 'svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { getErrorMessage } from '$lib/utils';
 
@@ -23,6 +25,12 @@
 	let confirmPassword = $state('');
 	let pdConsent = $state(false);
 	let marketingConsent = $state(false);
+	let faxNumber = $state(''); // honeypot — bound by HoneypotField
+	let renderedAtMs: number | undefined;
+
+	onMount(() => {
+		renderedAtMs = Date.now();
+	});
 
 	const inviteCode = $derived(page.url.searchParams.get('invite'));
 	const referralCode = $derived(page.url.searchParams.get('ref'));
@@ -34,15 +42,17 @@
 	const register = createResource(
 		async () => {
 			// Register with invite code if present - backend handles workspace join atomically.
-			await auth.register(
+			await auth.register({
 				email,
 				password,
-				name || undefined,
-				inviteCode || undefined,
-				referralCode || undefined,
+				name: name || undefined,
+				inviteCode: inviteCode || undefined,
+				referralCode: referralCode || undefined,
 				pdConsent,
-				marketingConsent
-			);
+				marketingConsent,
+				faxNumber,
+				renderedAtMs
+			});
 			goto('/dashboard');
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
@@ -213,4 +223,5 @@
 			>
 		</p>
 	</CardFooter>
+	<HoneypotField id="register-fax" bind:value={faxNumber} />
 </form>

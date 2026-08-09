@@ -57,7 +57,7 @@ spec:
         - name: worker
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
-          command: ["opentelemetry-instrument", "taskiq", "worker", "src.taskiq:broker", "--workers", "1"]
+          command: ["opentelemetry-instrument", "taskiq", "worker", "src.taskiq:broker", "--workers", "1", "--max-fails", "3"]
           envFrom:
             - configMapRef:
                 name: {{ .Release.Name }}-backend-config

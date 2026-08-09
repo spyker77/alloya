@@ -198,7 +198,14 @@ class CallSessionService:
                     "assistant_id": str(call.assistant_id) if call.assistant_id else None,
                     "started_at": (call.started_at or session.started_at).isoformat(),
                     "status": session.status.value,
-                    "messages": [{"speaker": m.speaker.value, "message": m.content} for m in db_messages],
+                    "messages": [
+                        {
+                            "speaker": m.speaker.value,
+                            "kind": m.kind,
+                            "message": m.content,
+                        }
+                        for m in db_messages
+                    ],
                 }
             )
         return sessions

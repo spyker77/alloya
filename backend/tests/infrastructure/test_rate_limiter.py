@@ -1,7 +1,9 @@
 import asyncio
 import time
+from contextlib import asynccontextmanager
 
 import pytest
+from redis.exceptions import RedisError
 
 from src.enums.telephony import TelephonyProviderEnum
 from src.infrastructure.rate_limiter import BUCKET_TTL_SECONDS, RateLimitConfig, RateLimiter
@@ -251,3 +253,17 @@ async def test_concurrent_wait_for_token_serializes_properly(clean_rate_limit_ke
 
     # Should take some time for token refills.
     assert elapsed >= 0.5, f"Should have waited for refills, took {elapsed:.2f}s"
+
+
+async def test_a_redis_blip_denies_instead_of_unleashing_the_dialer(monkeypatch):
+    @asynccontextmanager
+    async def broken_redis():
+        raise RedisError("connection reset")
+        yield
+
+    monkeypatch.setattr("src.infrastructure.rate_limiter.redis_context", broken_redis)
+
+    allowed, retry_after = await RateLimiter.acquire("rate_limit:test:blip", rate=3.0, capacity=5)
+
+    assert allowed is False
+    assert retry_after > 0

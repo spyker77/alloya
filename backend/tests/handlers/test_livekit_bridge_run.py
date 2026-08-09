@@ -318,18 +318,36 @@ async def test_sip_dtmf_is_forwarded_to_ws(monkeypatch):
     assert any(orjson.loads(s) == {"event": "dtmf", "digit": "7"} for s in ws.sent)
 
 
-async def test_operator_leaving_does_not_end_the_call_while_the_caller_stays(monkeypatch):
+def _answer(room, identity: str) -> MagicMock:
+    operator = MagicMock()
+    operator.identity = identity
+    room.fire("track_subscribed", MagicMock(kind=lb.rtc.TrackKind.KIND_AUDIO), MagicMock(), operator)
+    return operator
+
+
+async def test_operator_leaving_ends_the_call_rather_than_stranding_the_caller(monkeypatch):
     room = _FakeRoom({"sip": _sip_participant()})
     _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([]), _FakeWS())
     task = await _start(room)
 
-    operator = MagicMock()
-    operator.identity = "transfer-+74951234567"
+    operator = _answer(room, "transfer-+74951234567")  # _start already published the caller track
     room.fire("participant_disconnected", operator)  # caller still present in remote_participants
-    await asyncio.sleep(0)
 
-    assert not task.done()  # bridge alive
-    await _hangup(room, task)  # the caller leaving is what ends it
+    await asyncio.wait_for(task, timeout=2)
+
+
+async def test_a_transfer_nobody_answered_leaves_the_caller_with_the_assistant(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([], block=True), _FakeWS())
+    task = await _start(room)
+
+    never_answered = MagicMock()
+    never_answered.identity = "transfer-+74951234567"
+    room.fire("participant_disconnected", never_answered)
+    await asyncio.sleep(0.05)
+
+    assert not task.done(), "the bridge tore down on a ring-out — the caller was hung up on mid-apology"
+    await _hangup(room, task)
 
 
 async def test_bridge_leaves_once_the_last_human_is_gone(monkeypatch):

@@ -180,6 +180,26 @@ def dial_loopback(loopback_trunk):
     return _dial
 
 
+async def caller_rooms() -> set[str]:
+    return {name for name in await room_names() if name.startswith(CALLER_ROOM_PREFIX)}
+
+
+@pytest.fixture
+def dial_and_await_room(dial_loopback):
+    async def _dial(room: str = "e2e-caller", to: str = CALLED, timeout: float = 25.0) -> str:
+        before = await caller_rooms()
+        await dial_loopback(room=room, to=to)
+        deadline = asyncio.get_running_loop().time() + timeout
+        while asyncio.get_running_loop().time() < deadline:
+            opened = await caller_rooms() - before
+            if opened:
+                return sorted(opened)[0]
+            await asyncio.sleep(0.5)
+        return ""
+
+    return _dial
+
+
 @pytest.fixture
 def list_rooms():
     async def _list() -> list[str]:

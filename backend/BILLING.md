@@ -97,6 +97,22 @@ nothing to `credit_balance`. To fund the wallet you top up *after* converting (t
    and `PaymentReconciler.reconcile_failed_settlements` retries it for `LOOKBACK` (7 days), clearing the flag
    on success.
 
+**A transferred call bills the whole conversation — but only the conversation.** Escalate keeps the bridge in
+the room, so `duration` (and therefore the customer's minutes) covers the human↔human portion: the bridge and
+the recording are the service. What it must NOT cover is dead air. Until 2026-08-08 the bridge only ended when
+the *caller* left, so an operator hanging up first left the caller on a silent line to `MAX_CALL_LENGTH` — a
+37s call could bill 900s, and `transfer_leg.seconds` booked all of it as operator carrier cost. The bridge now
+ends when the last peer that actually connected leaves. Two consequences to expect in the numbers: revenue per
+such call falls to the real conversation length, and our own Exolve cost falls with it.
+
+**The operator leg is ours even when the caller leg was not.** `livekit_control.transfer_call` pins
+`trunk_id=None`, so the transfer always rides the shared platform trunk — a BYOC-SIP call, where the customer's
+own trunk carried the caller and we owe Exolve nothing for it, still owes for the operator leg. `_record_transfer_leg`
+therefore runs outside the caller-leg happy path. That makes a BYOC call reachable by every sweep (it never gets
+a `telephony_voice` event to exclude it), so the partial unique index `uq_cost_events_telephony_transfer` is what
+stops the leg being charged again on each run — and `transfer_recorded` counts real inserts only, or the stat
+would hide the dedupe it exists to observe.
+
 **The rule that decides whether an unbilled call is recovered: retry when WE failed to charge; never bill when
 WE failed to serve.** A `settlement_failed` call completed normally — the assistant did its job and only the
 debit broke — so the revenue is recoverable and is recovered. A call terminalized by the wedged-call reaper

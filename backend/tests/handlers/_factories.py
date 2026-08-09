@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -26,6 +27,32 @@ from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
 
 
+class DrivenClock(ConversationClock):
+    """A conversation clock tests drive by hand: now() is a dial, wait() advances it and yields once.
+
+    Replaces the global asyncio.sleep/time.monotonic monkeypatch, which did not fake one wait — it
+    disabled every timeout, backoff and playout clock in the code under test at once, including the
+    pacing that two real production incidents lived in.
+    """
+
+    def __init__(self) -> None:
+        self.time = 0.0
+        self.on_wait = None
+        super().__init__()
+
+    def now(self) -> float:
+        return self.time
+
+    def advance(self, seconds: float) -> None:
+        self.time += seconds
+
+    async def wait(self, seconds: float) -> None:
+        self.time += seconds
+        if self.on_wait is not None:
+            await self.on_wait(seconds)
+        await asyncio.sleep(0)
+
+
 def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler = object.__new__(CallWebSocketHandler)
     handler.call_id = "test-call"
@@ -42,8 +69,8 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.tokens = TokenUsage()
     handler.realtime = YandexRealtimeProvider()
     handler.active_assistant_id = handler.call.assistant_id
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
+    handler.clock = overrides.pop("clock", ConversationClock())
+    handler.turn = TurnEngine(handler.clock.now)
     handler.audio_clock = AudioClock()
     handler.tools_executor = CallToolsExecutor(handler)
     handler.tool_runner = ToolCallRunner(
@@ -52,7 +79,7 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.lifecycle_manager = CallLifecycleManager(handler)
     handler.dtmf_handler = CallDTMFHandler(handler)
     handler.call_session = None
-    handler._pcm_mirror_warned = set()
+    handler.pcm_mirror_warned = set()
     handler.openai_dispatcher = OpenAIEventDispatcher()
     handler._setup_event_handlers()
     handler.recorder = None
@@ -72,8 +99,8 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler.assistant_id = uuid4()
     handler.tools = NO_TOOLS
     handler.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
+    handler.clock = overrides.pop("clock", ConversationClock())
+    handler.turn = TurnEngine(handler.clock.now)
     handler.audio_clock = AudioClock()
     handler.turn_latency = TurnLatencyTracker()
     handler._latency_observer = CallLatencyObserver(handler.turn_latency, handler.audio_clock, call_id=session_id)

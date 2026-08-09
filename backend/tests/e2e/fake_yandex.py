@@ -188,6 +188,7 @@ class FakeYandexRealtime:
             )
             await ws.close()  # drop mid-response
             return
+        await _send(ws, {"type": "response.created", "response": {"id": rid, "status": "in_progress", "output": []}})
         scripted = self._next_tool_call(answering_caller)
         if scripted is not None:
             self._awaiting_tool_result = True

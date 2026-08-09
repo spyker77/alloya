@@ -1,7 +1,9 @@
 import logging
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import status as status_codes
 
 from src.config import CONFIG
 from src.dependencies import (
@@ -33,11 +35,13 @@ from src.services.billing import can_workspace_make_calls
 from src.services.demo import (
     DEMO_ASSISTANT_NAME,
     DemoAssistantInfo,
+    demo_quota_exceeded,
     get_demo_context_addendum,
 )
 from src.services.dial import (
     AssistantNotFound,
     BillingNotAllowed,
+    ClientReferenceConflict,
     DestinationBlocked,
     NoPhoneNumber,
     place_outbound_call,
@@ -72,13 +76,18 @@ async def list_calls(
     direction: CallDirectionEnum | None = Query(None),
     assistant_id: UUID | None = Query(None),
     sentiment: SentimentEnum | None = Query(None),
+    updated_after: datetime | None = Query(None),
+    updated_after_id: UUID | None = Query(None),
 ) -> CallListResponse:
     """
-    Возвращает постраничный список звонков рабочего пространства. Поиск (search) —
-    по номеру, имени ассистента, резюме и тексту разговора; фильтры по статусу,
-    направлению, ассистенту, настроению. При поиске результаты ранжируются по
-    релевантности, иначе — от новых к старым.
+    Возвращает постраничный список звонков: поиск по номеру, ассистенту и тексту разговора,
+    фильтры по статусу, направлению, ассистенту и настроению.
     """
+    if updated_after is not None and search and search.strip():
+        raise HTTPException(
+            status_code=status_codes.HTTP_400_BAD_REQUEST,
+            detail="search и updated_after несовместимы: поиск ранжирует по релевантности, курсор — по времени",
+        )
     calls, total = await call_service.list_calls_for_workspace(
         ws.workspace_id,
         page,
@@ -88,6 +97,8 @@ async def list_calls(
         direction=direction,
         assistant_id=assistant_id,
         sentiment=sentiment,
+        updated_after=updated_after,
+        updated_after_id=updated_after_id,
     )
 
     return CallListResponse(items=calls, total=total, page=page, page_size=page_size)
@@ -95,10 +106,7 @@ async def list_calls(
 
 @router.get("/live")
 async def get_live_calls(ws: WorkspaceMember, session_service: CallSessionSvc) -> list[LiveCallData]:
-    """
-    Возвращает текущие активные звонки рабочего пространства. Для потокового
-    приёма событий — подпишитесь на live-WebSocket.
-    """
+    """Возвращает текущие активные звонки. Для клиентов с API-ключом это замена live-WebSocket, который доступен только сессии дашборда."""
     return await session_service.get_all_active_sessions_with_call_data(ws.workspace_id)
 
 
@@ -111,13 +119,19 @@ async def get_queue_status(ws: WorkspaceMember, call_service: CallSvc) -> QueueS
 @router.post("/dial")
 async def queue_dial_request(dial_request: DialRequest, ws: WorkspaceMember, db: Db) -> DialResponse:
     """
-    Ставит исходящий звонок в очередь. Требует активного биллинга и свободного
-    номера в рабочем пространстве. Возвращает `call_id`; финальный статус
-    приходит асинхронно — опрашивайте статус звонка или подпишитесь на
-    live-поток.
+    Ставит исходящий звонок в очередь. Возвращает `call_id`; финальный статус приходит
+    асинхронно — опрашивайте `GET /calls/{call_id}`. `phone_number_id` выбирает номер
+    для звонка, `client_reference` делает повторный запрос идемпотентным.
     """
     try:
-        call = await place_outbound_call(db, ws.workspace_id, dial_request.called_number, dial_request.assistant_id)
+        call = await place_outbound_call(
+            db,
+            ws.workspace_id,
+            dial_request.called_number,
+            dial_request.assistant_id,
+            phone_number_id=dial_request.phone_number_id,
+            client_reference=dial_request.client_reference,
+        )
     except DestinationBlocked as e:
         logger.warning(f"dial_destination_blocked reason={e.reason}")
         detail = (
@@ -129,6 +143,11 @@ async def queue_dial_request(dial_request: DialRequest, ws: WorkspaceMember, db:
     except AssistantNotFound as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Ассистент {dial_request.assistant_id} не найден"
+        ) from e
+    except ClientReferenceConflict as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"client_reference уже использован звонком {e.existing_call_id} с другими параметрами",
         ) from e
     except BillingNotAllowed as e:
         raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=e.reason) from e
@@ -232,6 +251,13 @@ async def queue_demo_call(
     demo_info: DemoAssistantInfo | None = getattr(request.app.state, "demo_assistant", None)
     if not demo_info:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-ассистент не настроен")
+
+    if quota := await demo_quota_exceeded(call_service.db, demo_info.workspace_id, request_body.phone_number):
+        logger.warning(f"Demo call refused: {quota} for this number")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="На сегодня лимит демо-звонков на этот номер исчерпан. Зарегистрируйтесь — или попробуйте завтра.",
+        )
 
     assistant_config = await call_service.load_assistant_config(demo_info.assistant_id, demo_info.workspace_id)
     if not assistant_config:

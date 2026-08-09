@@ -11,7 +11,7 @@ import pytest
 from tests.handlers._factories import make_call_handler, make_web_handler
 
 from src.enums.assistant import OpenAIVoiceEnum
-from src.enums.telephony import CallDirectionEnum
+from src.enums.telephony import CallDirectionEnum, MessageKindEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS
@@ -111,8 +111,8 @@ class TeamLeg:
                 c.args and isinstance(c.args[0], dict) and c.args[0].get("type") == "handoff"
                 for c in self.h.send_to_browser.call_args_list
             )
-        return any(  # telephony records a "Передано специалисту: …" system line in the transcript
-            c.args and "Передано специалисту" in getattr(c.args[0], "content", "")
+        return any(  # telephony records a tagged handoff line in the transcript
+            c.args and getattr(c.args[0], "kind", None) == MessageKindEnum.HANDOFF
             for c in self.h.update_call_messages.call_args_list
         )
 

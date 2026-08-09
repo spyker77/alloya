@@ -23,6 +23,7 @@
 		"detect-missing-translations": "node scripts/detect-missing-translations.mjs",
 		"detect-cyrillic-literals": "node scripts/detect-cyrillic-literals.mjs",
 		"capture-marketing": "node scripts/capture-marketing.mjs",
+		"verify-sync": "node scripts/verify-transcript-sync.mjs",
 		"detect-duplicates": "jscpd src --min-lines 10 --min-tokens 50 --reporters console"
 	},
 	"devDependencies": {

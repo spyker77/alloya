@@ -66,7 +66,15 @@ export const assistants_form_consentmessagerequired = (): string =>
 export const assistants_form_description = (): string => 'Зона ответственности';
 export const assistants_form_descriptionplaceholder = (): string =>
 	'Например: запись на приём, перенос и отмена визитов';
-export const calls_event_label = (): string => 'Событие';
+export const calls_handover_failed_label = (): string => 'Перевод не удался';
+export const calls_handover_failed_note = (): string => 'Никто не ответил — разговор продолжил ассистент';
+export const calls_handover_failed_reason = (): string => 'нет ответа';
+export const calls_handover_label = (): string => 'Перевод';
+export const calls_handover_live = (): string => 'Сейчас говорит человек';
+export const calls_handover_seek = (): string => 'Перемотать к моменту перевода';
+export const calls_handover_teammate_label = (): string => 'Передано';
+export const calls_handover_teammate_note = (): string => 'Дальше отвечает другой ассистент';
+export const calls_handover_untranscribed = (): string => 'Дальше — разговор с человеком, без расшифровки';
 export const calls_detail_calderror = (p: { error: string }): string => `Звонок завершился с ошибкой: ${p.error}`;
 export const assistants_form_promptplaceholderwarning = (): string =>
 	'В инструкции остались незаполненные поля («ЗАПОЛНИТЕ перед запуском»). Ассистент не станет спрашивать их у звонящего — он просто не сможет ответить на такие вопросы.';
@@ -79,7 +87,7 @@ export const assistants_form_firstmessagerequired = (): string =>
 export const assistants_form_forwardnumber = (): string => 'Номер для переадресации';
 export const assistants_form_forwardnumberrequired = (): string => 'Укажите корректный номер для переадресации.';
 export const assistants_form_forwardnumberhelp = (): string =>
-	'Номер телефона, на который будут переводиться звонки, когда ассистенту нужно соединить звонящего с оператором.';
+	'Номер телефона, на который будут переводиться звонки, когда ассистенту нужно соединить звонящего с человеком.';
 export const assistants_form_integrationsdesc = (): string =>
 	'Выберите интеграции, к которым ассистент может обращаться во время звонка.';
 export const assistants_form_integrationsmanage = (): string => 'Управлять интеграциями';
@@ -119,8 +127,7 @@ export const assistants_form_transcriptemailsdesc = (): string =>
 	'Отправлять транскрипции и резюме звонков этим получателям по почте после каждого звонка.';
 export const assistants_form_transferenable = (): string => 'Разрешить перевод звонка';
 export const assistants_form_transfertool = (): string => 'Перевод звонка';
-export const assistants_form_transfertooldesc = (): string =>
-	'Разрешить ассистенту переводить звонок на живого оператора.';
+export const assistants_form_transfertooldesc = (): string => 'Разрешить ассистенту переводить звонок на человека.';
 export const assistants_form_voice = (): string => 'Голос';
 export const assistants_form_voicedesc = (): string => 'Как ваш ассистент звучит.';
 export const assistants_voicestudio_caption = (): string => 'Ассистент произнесёт:';
@@ -814,6 +821,13 @@ export const settings_apikeyexpires = (): string => 'Истекает';
 export const settings_apikeyexpiry = (): string => 'Срок действия';
 export const settings_apikeylastused = (): string => 'Последнее использование';
 export const settings_apikeyname = (): string => 'Название';
+export const settings_apikeyaccess = (): string => 'Доступ';
+export const settings_apikeyaccesshint = (): string =>
+	'Права ключа не зависят от того, кто его создал, и сохраняются после ухода сотрудника.';
+export const settings_apikeyaccessmember = (): string => 'Совершать звонки и настраивать ассистентов.';
+export const settings_apikeyaccessadmin = (): string => 'Дополнительно: номера и участники рабочего пространства.';
+export const settings_apikeyaccessmembershort = (): string => 'Звонки и данные';
+export const settings_apikeyaccessadminshort = (): string => 'Полный доступ';
 export const settings_apikeynameplaceholder = (): string => 'напр., Рабочий ключ';
 export const settings_apikeyprefix = (): string => 'Префикс ключа';
 export const settings_apikeyrotated = (): string => 'API-ключ успешно обновлён';

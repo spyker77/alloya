@@ -128,7 +128,7 @@ async def run_bridge(
     caller_track: asyncio.Future[rtc.RemoteAudioTrack] = loop.create_future()
     operator_track: asyncio.Future[rtc.RemoteAudioTrack] = loop.create_future()
     sip_joined: asyncio.Future = loop.create_future()
-    caller_gone = asyncio.Event()
+    conversation_over = asyncio.Event()
     sip_identity: str | None = None
     dtmf: asyncio.Queue[str] = asyncio.Queue()
 
@@ -149,11 +149,16 @@ async def run_bridge(
     @room.on("participant_disconnected")
     def _on_disconnect(participant):
         if sip_identity and participant.identity != sip_identity:
-            if not any(_is_sip_participant(p) for p in room.remote_participants.values()):
-                caller_gone.set()  # last human out
+            if not operator_track.done():
+                return
+            still_here = [
+                p for p in room.remote_participants.values() if p.identity not in (sip_identity, participant.identity)
+            ]
+            if not still_here:
+                conversation_over.set()  # the last operator hung up; the AI is gone, so nobody is left to talk to
             return
         if _is_sip_participant(participant):
-            caller_gone.set()
+            conversation_over.set()
 
     @room.on("sip_dtmf_received")
     def _on_dtmf(d):
@@ -196,7 +201,7 @@ async def run_bridge(
                 return
             logger.info(f"call {call_id} created; connecting media stream")
 
-        gone = asyncio.ensure_future(caller_gone.wait())
+        gone = asyncio.ensure_future(conversation_over.wait())
         try:
             done, _ = await asyncio.wait(
                 {caller_track, gone},
@@ -285,7 +290,7 @@ async def run_bridge(
                 forward_dtmf(),
             )
         ]
-        hangup = asyncio.create_task(caller_gone.wait())
+        hangup = asyncio.create_task(conversation_over.wait())
         try:
             done, _ = await asyncio.wait({*workers, hangup}, return_when=asyncio.FIRST_COMPLETED)
             for t in done:  # a worker finishing first because it CRASHED must surface, not look like a hangup

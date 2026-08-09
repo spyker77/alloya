@@ -7,7 +7,7 @@ from sqlalchemy import select
 from tests.handlers._factories import make_call_handler
 
 from src.enums.campaign import ScheduleTypeEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.state import HangupMode
 from src.integrations.base import IntegrationOutcome
 from src.models.call import Call as CallModel
@@ -147,8 +147,8 @@ async def test_transfer_telephony_error_sends_failure_message(call_tools_executo
     await executor.execute_transfer("+7930123456")
 
     msgs = [c[0][0] for c in handler.update_call_messages.call_args_list]
-    fail_msgs = [m for m in msgs if "ошибка перевода" in m.content.lower()]
-    assert len(fail_msgs) >= 1
+    assert [m for m in msgs if m.kind == MessageKindEnum.HANDOVER_FAILED]
+    assert not [m for m in msgs if m.kind == MessageKindEnum.HANDOVER]
 
 
 async def test_send_tool_response_no_websocket_is_noop(call_tools_executor):

@@ -7,7 +7,7 @@ from src.handlers.call_helpers.control_plane import IDLE_REENGAGE_LINE
 
 pytestmark = [pytest.mark.e2e, pytest.mark.handoff]
 
-HANDOFF_LINE = f"Передано специалисту: {SPECIALIST_NAME}"
+HANDOFF_LINE = SPECIALIST_NAME
 NUDGE_LINE = IDLE_REENGAGE_LINE
 
 
@@ -30,10 +30,7 @@ async def test_inbound_call_hands_off_to_the_specialist(seeded_team, dial_loopba
         lambda ms: any(HANDOFF_LINE in m for m in ms),
     )
 
-    assert any(HANDOFF_LINE in m for m in messages), (
-        f"inbound call never handed off to the specialist — the caller-intent -> classifier -> ROUTE -> swap "
-        f"chain is broken over the real stack. expected a {HANDOFF_LINE!r} line; messages seen: {messages}"
-    )
+    assert any(HANDOFF_LINE in m for m in messages)
 
 
 async def test_specialist_reengages_after_handoff(seeded_team, dial_loopback, workspace_messages):
@@ -45,8 +42,5 @@ async def test_specialist_reengages_after_handoff(seeded_team, dial_loopback, wo
         lambda ms: any(HANDOFF_LINE in m for m in ms) and any(NUDGE_LINE in m for m in ms),
     )
 
-    assert any(HANDOFF_LINE in m for m in messages), f"no handoff before the idle nudge; messages: {messages}"
-    assert any(NUDGE_LINE in m for m in messages), (
-        f"the specialist never re-engaged after the handoff — the idle ladder did not re-arm across the swap "
-        f"over the real stack. expected a {NUDGE_LINE!r} line after the handoff; messages seen: {messages}"
-    )
+    assert any(HANDOFF_LINE in m for m in messages)
+    assert any(NUDGE_LINE in m for m in messages)

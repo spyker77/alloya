@@ -2,6 +2,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.enums.common import WorkspaceRoleEnum
 from src.services.api_key import APIKeyService
 
 
@@ -263,3 +264,50 @@ async def test_the_profile_endpoint_is_identical_under_both_auth_schemes(
     assert via_jwt.status_code == 200, via_jwt.text
     assert via_api_key.status_code == 200, via_api_key.text
     assert via_jwt.json() == via_api_key.json()
+
+
+async def test_a_key_is_created_read_only_by_default(test_client, auth_headers):
+    r = await test_client.post("/api-keys", json={"name": "integration"}, headers=auth_headers)
+
+    assert r.status_code == 201
+    assert r.json()["role"] == WorkspaceRoleEnum.MEMBER
+
+
+async def test_an_owner_can_grant_a_key_admin_rights(test_client, auth_headers):
+    r = await test_client.post("/api-keys", json={"name": "deploy", "role": "admin"}, headers=auth_headers)
+
+    assert r.status_code == 201
+    assert r.json()["role"] == WorkspaceRoleEnum.ADMIN
+
+
+async def test_nobody_can_mint_an_owner_key(test_client, auth_headers):
+    r = await test_client.post("/api-keys", json={"name": "godmode", "role": "owner"}, headers=auth_headers)
+
+    assert r.status_code == 400
+
+
+async def test_an_admin_cannot_grant_a_key_more_than_they_hold(
+    test_client,
+    auth_headers_for,
+    member_in_workspace,
+    test_user,
+):
+    admin = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.ADMIN)
+
+    r = await test_client.post("/api-keys", json={"name": "escalate", "role": "owner"}, headers=auth_headers_for(admin))
+
+    assert r.status_code == 400
+
+
+async def test_the_role_is_visible_on_the_listing(test_client, auth_headers):
+    await test_client.post("/api-keys", json={"name": "listed", "role": "admin"}, headers=auth_headers)
+
+    items = (await test_client.get("/api-keys", headers=auth_headers)).json()["items"]
+
+    assert {i["role"] for i in items} == {WorkspaceRoleEnum.ADMIN}
+
+
+async def test_a_role_no_endpoint_would_honour_cannot_be_granted(test_client, auth_headers):
+    r = await test_client.post("/api-keys", json={"name": "useless", "role": "viewer"}, headers=auth_headers)
+
+    assert r.status_code == 400

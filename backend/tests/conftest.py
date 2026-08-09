@@ -15,6 +15,8 @@ import pytest
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 from httpx2 import ASGITransport, AsyncClient
+from pydantic_ai.messages import ModelResponse, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
 from redis.asyncio import Redis
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,8 +24,7 @@ from tenacity import wait_exponential, wait_random_exponential
 
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
-from src.ai.agents.control_agent import ControlAction
-from src.ai.control import ControlOutcome
+from src.ai.agents.control_agent import control_agent
 from src.ai.tool_definitions import ToolDefinition
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum, OpenAIVoiceEnum
@@ -93,7 +94,7 @@ from src.services.fx import FX_REDIS_KEY
 from src.services.health import HealthService
 from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.services.live import LiveConnectionManager
-from src.services.mcp_session_pool import mcp_session_pool
+from src.services.mcp_client import close_mcp_http_clients
 from src.services.numbers import (
     AttachedRental,
     AvailableNumber,
@@ -158,12 +159,6 @@ async def _clear_integration_token_cache():
 
 
 @pytest.fixture(autouse=True)
-async def _close_mcp_session_pool():
-    yield
-    await mcp_session_pool.aclose()
-
-
-@pytest.fixture(autouse=True)
 def _reset_fake_knowledge_backend():
     FakeKnowledgeBackend.reset()
     yield
@@ -175,12 +170,26 @@ def _zero_tenacity_backoff(monkeypatch):
     monkeypatch.setattr(wait_random_exponential, "__call__", lambda *_: 0.0)
 
 
-@pytest.fixture(autouse=True)
-def _neutralize_control_plane(monkeypatch):
-    monkeypatch.setattr(
-        "src.handlers.call_helpers.control_plane.decide_action",
-        AsyncMock(return_value=ControlOutcome(action=ControlAction.STAY, target=None, usage=None)),
+def _stay_wire(messages, info):
+    return ModelResponse(
+        parts=[
+            ToolCallPart(
+                tool_name=info.output_tools[0].name,
+                args={"action": "stay", "target_index": 0, "confidence": 0.95, "reason": "test-wire"},
+            )
+        ]
     )
+
+
+@pytest.fixture(autouse=True)
+def _control_plane_stay_wire(monkeypatch):
+    monkeypatch.setattr(control_agent, "model", FunctionModel(_stay_wire))
+
+
+@pytest.fixture(autouse=True)
+async def _close_mcp_http_clients():
+    yield
+    await close_mcp_http_clients()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -1329,13 +1338,10 @@ def fake_crypto(monkeypatch):
     return crypto
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def fake_sip_trunks(monkeypatch):
     manager = FakeSipTrunkManager()
-    monkeypatch.setattr(
-        "src.services.phone_number.LiveKitSipTrunkManager",
-        lambda: manager,
-    )
+    monkeypatch.setattr("src.services.phone_number.LiveKitSipTrunkManager", lambda: manager)
     return manager
 
 

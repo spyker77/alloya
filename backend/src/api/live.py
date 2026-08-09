@@ -128,7 +128,7 @@ async def _send_processing_calls_from_db(websocket: WebSocket, workspace_id) -> 
         for call in processing_calls:
             db_messages = sorted(call.messages, key=lambda m: m.sequence)
             messages = [
-                LiveTranscriptMessage(speaker=m.speaker.value, message=m.content).model_dump(mode="json")
+                LiveTranscriptMessage(speaker=m.speaker.value, kind=m.kind, message=m.content).model_dump(mode="json")
                 for m in db_messages
             ]
 

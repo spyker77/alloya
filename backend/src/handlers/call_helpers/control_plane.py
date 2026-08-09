@@ -3,7 +3,6 @@ import contextlib
 import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
-from time import monotonic
 from typing import Any
 
 import orjson
@@ -470,7 +469,7 @@ class ControlPlaneMixin(ABC):
         self._cp_mark_activity()
         try:
             while not self._cp_call_over:
-                await asyncio.sleep(TIMEOUTS.SILENCE_CHECK_INTERVAL)
+                await self.clock.wait(TIMEOUTS.SILENCE_CHECK_INTERVAL)
                 if self._cp_call_over:
                     break
                 if self._cp_caller_speaking:
@@ -515,7 +514,7 @@ class ControlPlaneMixin(ABC):
             self._cp_self_speech_aborted = False
             chunk = int(rate * PCM16_BYTES_PER_SAMPLE * self._cp_chunk_seconds)
             try:
-                started = monotonic()
+                started = self.clock.now()
                 sent_seconds = 0.0
                 for start in range(0, len(pcm), chunk):
                     if self._cp_playback_stopped or generation != self._cp_playback_generation:
@@ -523,11 +522,11 @@ class ControlPlaneMixin(ABC):
                     piece = pcm[start : start + chunk]
                     await self._cp_send_audio_chunk(piece, rate)
                     sent_seconds += len(piece) / (rate * PCM16_BYTES_PER_SAMPLE)
-                    delay = started + sent_seconds - self._cp_playback_lead_seconds - monotonic()
+                    delay = started + sent_seconds - self._cp_playback_lead_seconds - self.clock.now()
                     if delay > 0:
-                        await asyncio.sleep(delay)
+                        await self.clock.wait(delay)
                 if generation == self._cp_playback_generation:
-                    await asyncio.sleep(TIMEOUTS.IDLE_ECHO_TAIL)  # hold the echo guard through the round-trip
+                    await self.clock.wait(TIMEOUTS.IDLE_ECHO_TAIL)  # hold the echo guard through the round-trip
             finally:
                 if generation == self._cp_playback_generation:
                     self._cp_self_speech = None  # never clear a slot a newer clip already owns
@@ -788,7 +787,7 @@ class ControlPlaneMixin(ABC):
         self._cp_tail_task = None
 
     def _cp_owe_the_caller(self) -> None:
-        self._cp_owed_since = monotonic()
+        self._cp_owed_since = self.clock.now()
         self._cp_remedy_attempted = False
 
     def _cp_response_debt_open(self, armed_at: float) -> bool:
@@ -831,7 +830,7 @@ class ControlPlaneMixin(ABC):
             return
         if self._cp_caller_speaking or self._cp_ending or self._cp_swap_settling or self._cp_speech_in_flight:
             return  # SUPPRESSED, not paid — dropping the debt here loses the turn the caller is still owed
-        now = monotonic()
+        now = self.clock.now()
         quiet_since = max(owed_since, self.turn.last_provider_event_monotonic)
         if now - quiet_since < TIMEOUTS.PROVIDER_QUIET_DEADLINE:
             return
@@ -869,6 +868,8 @@ class ControlPlaneMixin(ABC):
         await self._cp_apply_end()
 
     async def _cp_apply_control_tail(self, is_greeting: bool, produced: bool, kb_query: str | None) -> None:
+        if self.state.monitoring:
+            return  # a human has the caller; the AI does not get to speak, route or escalate over them
         if produced:
             self._empty_text_streak = 0  # the session answered → not stuck
             self._reconnect_count = 0
@@ -967,7 +968,7 @@ class ControlPlaneMixin(ABC):
 
     async def _post_swap_reply_fallback(self) -> None:
         with contextlib.suppress(asyncio.CancelledError):
-            await asyncio.sleep(TIMEOUTS.SESSION_UPDATED_ACK)
+            await self.clock.wait(TIMEOUTS.SESSION_UPDATED_ACK)
             if self._pending_post_swap_reply:
                 record_compensation(
                     self._cp_label,

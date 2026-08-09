@@ -5,6 +5,7 @@ import threading
 import time
 
 from src.config import CONFIG
+from src.enums.telephony import AudioSourceEnum
 from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.pcm_audio import compute_peaks, pcm16_mix
 
@@ -118,16 +119,15 @@ class CallRecorder:
     def get_offset_ms(self) -> int:
         return len(self._record_buf) // 16  # 8kHz * 2 bytes / 1000
 
-    def enqueue_in(self, pcm16_bytes: bytes) -> None:
-        if pcm16_bytes:
+    def enqueue(self, source: AudioSourceEnum, pcm16_bytes: bytes) -> None:
+        if not pcm16_bytes:
+            return
+        if source is AudioSourceEnum.CALLER:
             self.in_queue.put(pcm16_bytes)
-
-    def enqueue_out(self, pcm16_bytes: bytes) -> None:
-        if pcm16_bytes:
-            self.out_queue.put(pcm16_bytes)
+            return
+        self.out_queue.put(pcm16_bytes)
 
     def stop_and_get_mp3(self) -> tuple[bytes | None, list[float], float]:
-
         self._stop_event.set()
 
         if self._thread:

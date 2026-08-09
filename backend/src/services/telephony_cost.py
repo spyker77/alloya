@@ -78,9 +78,10 @@ async def _voice_cost(
 class TransferLeg(NamedTuple):
     to: str
     seconds: int
+    at_ms: int | None = None
 
     def to_summary(self) -> dict:
-        return {"to": self.to, "seconds": self.seconds}
+        return {"to": self.to, "seconds": self.seconds, "at_ms": self.at_ms}
 
     @staticmethod
     def from_summary(raw: object) -> "TransferLeg | None":
@@ -91,7 +92,8 @@ class TransferLeg(NamedTuple):
             return None
         if not isinstance(seconds, int) or seconds <= 0:  # a zero-length leg costs nothing to price
             return None
-        return TransferLeg(to=to, seconds=seconds)
+        at_ms = raw.get("at_ms")
+        return TransferLeg(to=to, seconds=seconds, at_ms=at_ms if isinstance(at_ms, int) else None)
 
 
 class TelephonyCostReconciler:
@@ -103,7 +105,7 @@ class TelephonyCostReconciler:
 
         await self._reconcile_voice(stats)
 
-        if stats["voice_recorded"]:
+        if stats["voice_recorded"] or stats["transfer_recorded"]:
             logger.info(f"Telephony cost reconciliation: {stats}")
 
         return stats
@@ -156,6 +158,12 @@ class TelephonyCostReconciler:
 
         for call_id, workspace_id, call_sid, called_number, duration, route, transfer_leg in call_data:
             try:
+                await self._record_transfer_leg(workspace_id, call_id, route, transfer_leg, stats)
+            except Exception as e:
+                logger.warning(f"Failed to price the operator leg for call {call_id} (sid={call_sid}): {e}")
+                stats["transfer_skipped"] += 1
+
+            try:
                 if route.source == PhoneNumberSourceEnum.BYOC_SIP:
                     # The customer's own trunk carried the call — we owe Exolve nothing.
                     stats["voice_skipped"] += 1
@@ -177,8 +185,6 @@ class TelephonyCostReconciler:
                 )
                 stats["voice_recorded"] += 1
 
-                await self._record_transfer_leg(workspace_id, call_id, route, transfer_leg, stats)
-
             except Exception as e:
                 logger.warning(f"Failed to fetch voice price for call {call_id} (sid={call_sid}): {e}")
                 stats["voice_skipped"] += 1
@@ -197,12 +203,12 @@ class TelephonyCostReconciler:
         if amount_usd is None:
             stats["transfer_skipped"] += 1
             return
-        await CostService.record_external_usd(
+        if await CostService.record_external_usd(
             workspace_id=workspace_id,
             call_id=call_id,
             category=CostCategoryEnum.TELEPHONY_TRANSFER,
             source=source,
             amount_usd=amount_usd,
             detail={**detail, "leg": "operator", "to": transfer_leg.to},
-        )
-        stats["transfer_recorded"] += 1
+        ):
+            stats["transfer_recorded"] += 1

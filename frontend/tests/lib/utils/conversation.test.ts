@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildTranscriptRows, groupPositions, resolveEndState, transcriptAction } from '$lib/utils/conversation';
+import { MessageKind } from '$lib/constants';
+
+import {
+	buildTranscriptRows,
+	findActiveMessageIndex,
+	groupPositions,
+	isDisplayableMessage,
+	parseHandover,
+	resolveEndState,
+	transcriptAction,
+	stripLegacyWhisperTag
+} from '$lib/utils/conversation';
 
 describe('transcriptAction', () => {
 	it('appends the first message (no previous line)', () => {
@@ -122,8 +133,9 @@ describe('groupPositions', () => {
 });
 
 describe('buildTranscriptRows', () => {
-	const msg = (speaker: string, content: string, sequence: number) => ({
+	const msg = (speaker: string, content: string, sequence: number, kind: string = MessageKind.SPEECH) => ({
 		speaker,
+		kind,
 		content,
 		sequence,
 		created_at: '2026-07-27T10:00:00Z'
@@ -132,7 +144,7 @@ describe('buildTranscriptRows', () => {
 	it('splits whispers out as their own row kind', () => {
 		const rows = buildTranscriptRows([
 			msg('assistant', 'Здравствуйте', 0),
-			msg('system', '[WHISPER] короче', 1),
+			msg('system', 'короче', 1, MessageKind.WHISPER),
 			msg('assistant', 'Записать вас?', 2)
 		]);
 		expect(rows.map((r) => r.kind)).toEqual(['message', 'whisper', 'message']);
@@ -142,7 +154,7 @@ describe('buildTranscriptRows', () => {
 	it('a whisper does not split a run — one tail, on the closing turn', () => {
 		const rows = buildTranscriptRows([
 			msg('assistant', 'Здравствуйте', 0),
-			msg('system', '[WHISPER] короче', 1),
+			msg('system', 'короче', 1, MessageKind.WHISPER),
 			msg('assistant', 'Записать вас?', 2)
 		]);
 		const turns = rows.filter((r) => r.kind === 'message');
@@ -155,7 +167,7 @@ describe('buildTranscriptRows', () => {
 	it('convIndex counts turns only, so it indexes the whisper-free offset arrays', () => {
 		const rows = buildTranscriptRows([
 			msg('caller', 'Алло', 0),
-			msg('system', '[WHISPER] мягче', 1),
+			msg('system', 'мягче', 1, MessageKind.WHISPER),
 			msg('assistant', 'Слушаю', 2),
 			msg('caller', 'Записаться', 3)
 		]);
@@ -167,29 +179,45 @@ describe('buildTranscriptRows', () => {
 	});
 });
 
-describe('buildTranscriptRows — internal events', () => {
-	const row = (speaker: string, content: string, sequence: number) => ({
+describe('buildTranscriptRows — internal lines stay out of the transcript', () => {
+	const row = (speaker: string, content: string, sequence: number, kind: string = MessageKind.SPEECH) => ({
 		speaker,
+		kind,
 		content,
 		sequence,
 		created_at: '2026-07-31T10:00:00Z'
 	});
 
-	it('surfaces tool calls and system lines as events instead of dropping them', () => {
+	it('drops tool calls and untagged system lines instead of rendering them to the customer', () => {
 		const rows = buildTranscriptRows([
 			row('caller', 'запишите меня на пятницу', 1),
-			row('tool_call', 'yclients_book_appointment {"datetime":"2026-08-01T15:00"}', 2),
-			row('system', 'Результат инструмента yclients_book_appointment: Запись подтверждена.', 3),
-			row('assistant', 'Записала вас на пятницу в 15:00.', 4)
+			row('tool_call', 'yclients_book_appointment', 2, MessageKind.INTERNAL),
+			row('system', 'Результат инструмента', 3, MessageKind.INTERNAL),
+			row('system', 'Звонок CA123 завершён', 4, MessageKind.INTERNAL),
+			row('assistant', 'Записала вас на пятницу в 15:00.', 5)
 		]);
 
-		expect(rows.map((r) => r.kind)).toEqual(['message', 'event', 'event', 'message']);
+		expect(rows.map((r) => r.kind)).toEqual(['message', 'message']);
 	});
 
-	it('keeps events out of the conversation index so audio sync stays aligned', () => {
+	it('never renders a tool call as a chat bubble even if its kind was defaulted', () => {
+		const rows = buildTranscriptRows([
+			row('tool_call', 'yclients_book {"phone":"+79991234567"}', 1, MessageKind.SPEECH)
+		]);
+
+		expect(rows).toEqual([]);
+	});
+
+	it('never renders an internal line as a chat bubble, even from an unfiltered caller', () => {
+		const rows = buildTranscriptRows([row('system', 'АВАРИЯ: сработала главная страховка', 1, MessageKind.INTERNAL)]);
+
+		expect(rows).toEqual([]);
+	});
+
+	it('keeps dropped lines out of the conversation index so audio sync stays aligned', () => {
 		const rows = buildTranscriptRows([
 			row('caller', 'привет', 1),
-			row('tool_call', 'file_search {"query":"цены"}', 2),
+			row('tool_call', 'file_search', 2, MessageKind.INTERNAL),
 			row('assistant', 'здравствуйте', 3)
 		]);
 
@@ -197,13 +225,101 @@ describe('buildTranscriptRows — internal events', () => {
 		expect(conv.map((r) => (r as { convIndex: number }).convIndex)).toEqual([0, 1]);
 	});
 
-	it('still routes whispers to their own rail, not the event rail', () => {
-		const rows = buildTranscriptRows([row('system', '[WHISPER] предложи скидку', 1)]);
+	it('still routes whispers to their own rail', () => {
+		const rows = buildTranscriptRows([row('system', 'предложи скидку', 1, MessageKind.WHISPER)]);
 		expect(rows[0].kind).toBe('whisper');
 	});
 
-	it('treats a handoff marker as an event', () => {
-		const rows = buildTranscriptRows([row('system', 'Передано специалисту: Техподдержка', 1)]);
-		expect(rows[0]).toMatchObject({ kind: 'event', eventText: 'Передано специалисту: Техподдержка' });
+	it('routes a tagged teammate handoff to the handover rail', () => {
+		const rows = buildTranscriptRows([row('system', 'Техподдержка', 1, MessageKind.HANDOFF)]);
+		expect(rows[0]).toEqual({ kind: 'handover', key: 1, variant: 'teammate', target: 'Техподдержка' });
+	});
+});
+
+describe('findActiveMessageIndex past a transfer', () => {
+	const offsets = [
+		{ index: 0, offsetSeconds: 5 },
+		{ index: 1, offsetSeconds: 20 }
+	];
+
+	it('highlights the message being spoken while the transcript still covers the tape', () => {
+		expect(findActiveMessageIndex(offsets, 21, 60)).toBe(1);
+	});
+
+	it('claims no active message once the recording runs past the handoff', () => {
+		expect(findActiveMessageIndex(offsets, 75, 60)).toBe(-1);
+	});
+
+	it('is unchanged for calls that were never transferred', () => {
+		expect(findActiveMessageIndex(offsets, 75, null)).toBe(1);
+	});
+
+	it('still highlights on the handoff tick itself, and stops on the one after', () => {
+		expect(findActiveMessageIndex(offsets, 60, 60)).toBe(1);
+		expect(findActiveMessageIndex(offsets, 60.001, 60)).toBe(-1);
+	});
+
+	it('treats a handoff at offset zero as a transfer, not as "no transfer"', () => {
+		expect(findActiveMessageIndex(offsets, 30, 0)).toBe(-1);
+	});
+});
+
+describe('handover messages', () => {
+	const handover = { kind: MessageKind.HANDOVER, content: '+79995556677' };
+	const whisper = { kind: MessageKind.WHISPER, content: 'говори короче' };
+	const internal = { kind: MessageKind.INTERNAL, content: 'Результат инструмента search' };
+	const teammate = { kind: MessageKind.HANDOFF, content: 'Техподдержка' };
+	const failed = { kind: MessageKind.HANDOVER_FAILED, content: 'Перевод не выполнен' };
+	const alarm = { kind: MessageKind.INTERNAL, content: 'АВАРИЯ: сработала главная страховка' };
+
+	it('reads each variant with its target', () => {
+		expect(parseHandover(handover)).toEqual({ variant: 'human', target: '+79995556677' });
+		expect(parseHandover(teammate)).toEqual({ variant: 'teammate', target: 'Техподдержка' });
+		expect(parseHandover(failed)).toEqual({ variant: 'failed', target: 'Перевод не выполнен' });
+	});
+
+	it('does not mistake a whisper, an untagged system line or a caller line for a handover', () => {
+		expect(parseHandover(whisper)).toBeNull();
+		expect(parseHandover(internal)).toBeNull();
+		expect(parseHandover({ kind: MessageKind.SPEECH, content: '+79995556677' })).toBeNull();
+	});
+
+	it('shows the handover but keeps internal system chatter out of the transcript', () => {
+		expect(isDisplayableMessage({ speaker: 'system', ...handover })).toBe(true);
+		expect(isDisplayableMessage({ speaker: 'system', ...teammate })).toBe(true);
+		expect(isDisplayableMessage({ speaker: 'system', ...failed })).toBe(true);
+		expect(isDisplayableMessage({ speaker: 'system', ...whisper })).toBe(true);
+		expect(isDisplayableMessage({ speaker: 'caller', kind: MessageKind.SPEECH })).toBe(true);
+		expect(isDisplayableMessage({ speaker: 'system', ...internal })).toBe(false);
+		expect(isDisplayableMessage({ speaker: 'system', ...alarm })).toBe(false);
+	});
+
+	it('builds a handover row that carries the number, not the raw tag', () => {
+		const rows = buildTranscriptRows([
+			{
+				speaker: 'caller',
+				kind: MessageKind.SPEECH,
+				content: 'соедините с человеком',
+				sequence: 0,
+				created_at: '2026-08-08T10:00:00Z'
+			},
+			{ ...handover, speaker: 'system', sequence: 1, created_at: '2026-08-08T10:00:05Z' }
+		]);
+
+		expect(rows[1]).toEqual({ kind: 'handover', key: 1, variant: 'human', target: '+79995556677' });
+	});
+});
+
+describe('stripLegacyWhisperTag', () => {
+	it('removes the tag rows written before kind existed still carry', () => {
+		expect(stripLegacyWhisperTag('[WHISPER] говори короче')).toBe('говори короче');
+	});
+
+	it('leaves a modern whisper untouched', () => {
+		expect(stripLegacyWhisperTag('говори короче')).toBe('говори короче');
+	});
+
+	it('only strips a leading tag, never one the supervisor typed mid-sentence', () => {
+		expect(stripLegacyWhisperTag('скажи [WHISPER] вслух')).toBe('скажи [WHISPER] вслух');
 	});
 });

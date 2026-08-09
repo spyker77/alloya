@@ -100,10 +100,10 @@ class CostService:
         amount_usd: float,
         call_id: UUID | None = None,
         detail: dict | None = None,
-    ) -> None:
+    ) -> bool:
         try:
             if amount_usd <= 0:
-                return
+                return False
 
             usd_to_rub = await get_usd_to_rub()
             merged_detail = {"provider_cost_usd": round(amount_usd, COST_PRECISION), "usd_to_rub": usd_to_rub}
@@ -130,11 +130,13 @@ class CostService:
                     await db.rollback()
                     sid = (detail or {}).get("message_sid") or (detail or {}).get("call_sid")
                     logger.info(f"Skipping duplicate {category.value} cost for call {call_id} ({source}, sid={sid})")
-                    return
+                    return False
                 await db.commit()
+                return True
         except Exception as e:
             scope = f"call {call_id}" if call_id else f"workspace {workspace_id}"
             logger.warning(f"Failed to record {category.value} cost for {scope}: {e}")
+            return False
 
     @staticmethod
     async def aggregate_workspace_costs(

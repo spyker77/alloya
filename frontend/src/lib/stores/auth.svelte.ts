@@ -85,26 +85,32 @@ async function login(email: string, password: string) {
 	setAuthenticated(response.user);
 }
 
-async function register(
-	email: string,
-	password: string,
-	name: string | undefined,
-	inviteCode: string | undefined,
-	referralCode: string | undefined,
-	pdConsent: boolean,
-	marketingConsent: boolean
-) {
+type RegisterInput = {
+	email: string;
+	password: string;
+	name?: string;
+	inviteCode?: string;
+	referralCode?: string;
+	pdConsent: boolean;
+	marketingConsent: boolean;
+	faxNumber: string;
+	renderedAtMs: number | undefined;
+};
+
+async function register(input: RegisterInput) {
 	const response = await apiRegister({
 		body: {
-			email,
-			password,
-			name,
-			invite_code: inviteCode,
-			referral_code: referralCode,
+			email: input.email,
+			password: input.password,
+			name: input.name,
+			invite_code: input.inviteCode,
+			referral_code: input.referralCode,
 			// First-touch ad attribution (yclid/UTM/ClientID) — read here so callers never thread it through.
 			attribution: getRegistrationAttribution() ?? undefined,
-			pd_consent: pdConsent,
-			marketing_consent: marketingConsent
+			pd_consent: input.pdConsent,
+			marketing_consent: input.marketingConsent,
+			fax_number: input.faxNumber,
+			rendered_at_ms: input.renderedAtMs
 		},
 		throwOnError: true
 	});

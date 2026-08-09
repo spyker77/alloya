@@ -2,7 +2,6 @@ import asyncio
 import base64
 import contextlib
 import logging
-import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -77,8 +76,8 @@ class WebCallHandler(ControlPlaneMixin):
         self.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
         self.silence_monitor_task: asyncio.Task | None = None
         self.max_duration_task: asyncio.Task | None = None
-        self.turn = TurnEngine()
         self.clock = ConversationClock()
+        self.turn = TurnEngine(self.clock.now)
         self.audio_clock = AudioClock()
         self.turn_latency = TurnLatencyTracker()
         self._latency_observer = CallLatencyObserver(self.turn_latency, self.audio_clock, call_id=self.session_id)
@@ -181,7 +180,7 @@ class WebCallHandler(ControlPlaneMixin):
                 if event_type == "audio":
                     ws = self.provider_ws  # re-read each frame; None/closing during a reconnect drops that audio
                     if ws is not None and ws.state.name == "OPEN":
-                        self.audio_clock.on_append(time.monotonic())
+                        self.audio_clock.on_append(self.clock.now())
                         audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
                         await ws.send(orjson.dumps(audio_append).decode())
                         if self.realtime.meters_audio_seconds:  # per-second billing
@@ -211,7 +210,7 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _handle_openai_message(self, response: dict) -> None:
         event_type = response.get("type")
-        await self._latency_observer.on_openai_event(event_type or "", response, time.monotonic())
+        await self._latency_observer.on_openai_event(event_type or "", response, self.clock.now())
         match event_type:
             case "error":
                 err = response.get("error", response)
@@ -284,7 +283,7 @@ class WebCallHandler(ControlPlaneMixin):
         if max_duration <= 0:
             return
         try:
-            await asyncio.sleep(max_duration)
+            await self.clock.wait(max_duration)
             await self._force_end("max_duration")
         except asyncio.CancelledError:
             pass
@@ -442,7 +441,7 @@ class WebCallHandler(ControlPlaneMixin):
         remaining_s = self.turn.remaining_playback_ms(BROWSER_BYTES_PER_MS) / 1000
         if remaining_s <= 0:
             return  # provider streamed at ~playback speed; the client has already finished
-        await asyncio.sleep(min(remaining_s + TIMEOUTS.WEB_HANGUP_GRACE_BUFFER, TIMEOUTS.WEB_HANGUP_GRACE))
+        await self.clock.wait(min(remaining_s + TIMEOUTS.WEB_HANGUP_GRACE_BUFFER, TIMEOUTS.WEB_HANGUP_GRACE))
 
     async def _cp_supersede_playback(self) -> None:
         self._cp_stop_self_speech()

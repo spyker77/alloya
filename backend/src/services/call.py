@@ -6,7 +6,7 @@ from time import monotonic
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import Float, and_, case, func, literal, null, or_, select, text, true, union_all, update
+from sqlalchemy import Float, and_, case, func, literal, null, or_, select, text, true, tuple_, union_all, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -166,6 +166,7 @@ class CallService:
         call_variables: dict | None = None,
         parent_call_id: UUID | None = None,
         retry_count: int = 0,
+        client_reference: str | None = None,
     ) -> Call:
         """Single layout for an outbound Call row, shared by the dial flow, campaigns, and auto-retry.
         A future ``scheduled_at`` makes it SCHEDULED (process_scheduled_calls_task fires it later); otherwise
@@ -184,6 +185,7 @@ class CallService:
             workspace_id=workspace_id,
             currency=currency,
             phone_number_id=phone_number_id,
+            client_reference=client_reference,
             campaign_id=campaign_id,
             call_variables=call_variables,
             parent_call_id=parent_call_id,
@@ -209,6 +211,15 @@ class CallService:
         await db.commit()
         return result.rowcount == 1
 
+    async def find_by_client_reference(self, workspace_id: UUID, client_reference: str) -> Call | None:
+        result = await self.db.execute(
+            select(Call).where(
+                Call.workspace_id == workspace_id,
+                Call.client_reference == client_reference,
+            )
+        )
+        return result.scalars().first()
+
     async def create_outbound_call(
         self,
         called_number: str,
@@ -217,6 +228,7 @@ class CallService:
         assistant_config: AssistantConfig,
         phone_number_id: UUID | None,
         scheduled_at: datetime | None = None,
+        client_reference: str | None = None,
     ) -> Call:
         billing_currency = (await self.db.get_one(Workspace, assistant_config.workspace_id)).billing_currency
 
@@ -230,6 +242,7 @@ class CallService:
             currency=billing_currency,
             scheduled_at=scheduled_at,
             phone_number_id=phone_number_id,
+            client_reference=client_reference,
         )
         self.db.add(call)
         await self.db.commit()
@@ -437,6 +450,8 @@ class CallService:
         direction: CallDirectionEnum | None = None,
         assistant_id: UUID | None = None,
         sentiment: SentimentEnum | None = None,
+        updated_after: datetime | None = None,
+        updated_after_id: UUID | None = None,
     ) -> tuple[list[Call], int]:
         filters = [Call.workspace_id == workspace_id]
         if status:
@@ -447,6 +462,17 @@ class CallService:
             filters.append(Call.assistant_id == assistant_id)
         if sentiment:
             filters.append(Call.sentiment == sentiment)
+
+        if updated_after is not None:
+            if updated_after_id is not None:
+                filters.append(tuple_(Call.updated_at, Call.id) > tuple_(updated_after, updated_after_id))
+            else:
+                filters.append(Call.updated_at > updated_after)
+            query = select(Call).where(*filters).order_by(Call.updated_at.asc(), Call.id.asc())
+            calls, total = await paginate(self.db, query, page=page, page_size=page_size)
+            for c in calls:
+                c.match = None
+            return calls, total
 
         if not search or not search.strip():
             query = select(Call).where(*filters).order_by(Call.created_at.desc())

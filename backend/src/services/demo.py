@@ -1,14 +1,17 @@
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.db import db_context
 from src.models.assistant import Assistant
+from src.models.call import Call
 from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
@@ -40,6 +43,27 @@ DEMO_ASSISTANT_SYSTEM_PROMPT = (
 )
 DEMO_ASSISTANT_VOICE = YandexVoiceEnum.LERA
 DEMO_ASSISTANT_AMPLUA = YandexAmpluaEnum.FRIENDLY
+
+
+DEMO_CALLS_PER_NUMBER_PER_DAY = 3
+
+
+async def demo_quota_exceeded(db: AsyncSession, demo_workspace_id: UUID, called_number: str) -> str | None:
+    day_ago = utcnow() - timedelta(hours=24)
+
+    today = await db.scalar(
+        select(func.count())
+        .select_from(Call)
+        .where(
+            Call.workspace_id == demo_workspace_id,
+            Call.called_number == called_number,
+            Call.created_at >= day_ago,
+        )
+    )
+    if today >= DEMO_CALLS_PER_NUMBER_PER_DAY:
+        return "number_daily"
+
+    return None
 
 
 @dataclass(frozen=True)

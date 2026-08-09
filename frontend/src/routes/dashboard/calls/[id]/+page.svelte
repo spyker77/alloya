@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { SvelteSet } from 'svelte/reactivity';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -32,6 +31,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Avatar } from '$lib/components/ui/avatar';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
+	import { HandoverDivider } from '$lib/components/ui/handover-divider';
 	import {
 		downloadBlob,
 		getErrorMessage,
@@ -41,7 +41,7 @@
 		formatRelativeTime,
 		parseUTCDate,
 		isConversationMessage,
-		isWhisperMessage,
+		isDisplayableMessage,
 		buildTranscriptRows,
 		copyText,
 		transcriptAction,
@@ -58,7 +58,8 @@
 		CallDirection,
 		COPY_FEEDBACK_DURATION_MS,
 		LIVE_TIMER_INTERVAL_MS,
-		type CallStatusType
+		type CallStatusType,
+		MessageKind
 	} from '$lib/constants';
 	import {
 		ChevronRight,
@@ -132,12 +133,7 @@
 	let audioListen: AudioListenStore | null = $state(null);
 
 	let whisperText = $state('');
-	let expandedEvents = new SvelteSet<number>();
 
-	function toggleEvent(key: number) {
-		if (expandedEvents.has(key)) expandedEvents.delete(key);
-		else expandedEvents.add(key);
-	}
 	let pendingWhisperText = $state('');
 
 	const WHISPER_PRESETS = [
@@ -291,7 +287,12 @@
 			})
 		);
 
-		function appendTranscript(msg: { speaker: string; message: string; audio_offset_ms?: number | null }) {
+		function appendTranscript(msg: {
+			speaker: string;
+			kind: string;
+			message: string;
+			audio_offset_ms?: number | null;
+		}) {
 			if (!call || !msg.speaker) return;
 			const messages = call.messages || [];
 			const last = messages[messages.length - 1];
@@ -301,6 +302,7 @@
 			const replace = action === 'replace';
 			const newMessage: CallMessage = {
 				speaker: msg.speaker as CallMessage['speaker'],
+				kind: (msg.kind ?? MessageKind.SPEECH) as CallMessage['kind'],
 				content,
 				sequence: replace && last ? last.sequence : messages.length,
 				created_at: new Date().toISOString(),
@@ -544,7 +546,7 @@
 
 	const displayMessages = $derived.by(() => {
 		if (!call?.messages) return [];
-		return call.messages.filter((msg) => isConversationMessage(msg) || isWhisperMessage(msg));
+		return call.messages.filter(isDisplayableMessage);
 	});
 
 	const messageRows = $derived(buildTranscriptRows(displayMessages));
@@ -564,6 +566,12 @@
 
 	const isSyncEnabled = $derived(isAudioSyncEnabled || isMoodSyncEnabled);
 
+	const transcriptEndsAtSeconds = $derived.by((): number | null => {
+		const c = call;
+		const atMs = c?.transfer?.at_ms;
+		return typeof atMs === 'number' ? atMs / 1000 : null;
+	});
+
 	const messageOffsets = $derived.by((): MessageOffset[] => {
 		const c = call;
 		if (!c?.started_at || !c.recording_duration || !c.messages) return [];
@@ -576,7 +584,7 @@
 			if (!isMoodSyncEnabled && activeMessageIndex !== -1) activeMessageIndex = -1;
 			return;
 		}
-		const newIndex = findActiveMessageIndex(messageOffsets, audioCurrentTime);
+		const newIndex = findActiveMessageIndex(messageOffsets, audioCurrentTime, transcriptEndsAtSeconds);
 		if (newIndex !== activeMessageIndex) activeMessageIndex = newIndex;
 	});
 
@@ -1151,23 +1159,30 @@
 							<MessageList bind:this={messageListRef} messages={displayMessages} class="flex-1">
 								<div class="space-y-2 px-2 py-1">
 									{#each messageRows as row (row.key)}
-										{#if row.kind === 'event'}
-											<button
-												type="button"
-												class="border-muted/50 text-muted-foreground/80 hover:text-muted-foreground flex w-full items-start justify-center gap-1.5 border-b border-dashed py-1.5 text-left text-xs transition-colors"
-												aria-expanded={expandedEvents.has(row.key)}
-												onclick={() => toggleEvent(row.key)}
-											>
-												<span class="shrink-0 font-semibold tracking-wide uppercase">{m.calls_event_label()}</span>
-												<span class={expandedEvents.has(row.key) ? 'break-all' : 'truncate'}>{row.eventText}</span>
-											</button>
-										{:else if row.kind === 'whisper'}
+										{#if row.kind === 'whisper'}
 											<div
 												class="border-muted/50 text-muted-foreground flex items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
 											>
 												<span class="font-semibold tracking-wide uppercase">{m.whisper_label()}</span>
 												<span>{row.whisperText}</span>
 											</div>
+										{:else if row.kind === 'handover'}
+											{@const handoverAt =
+												isAudioSyncEnabled && typeof transcriptEndsAtSeconds === 'number'
+													? transcriptEndsAtSeconds
+													: null}
+											<HandoverDivider
+												variant={row.variant}
+												target={row.target}
+												note={row.variant === 'failed'
+													? m.calls_handover_failed_note()
+													: row.variant === 'teammate'
+														? m.calls_handover_teammate_note()
+														: m.calls_handover_untranscribed()}
+												onseek={handoverAt !== null && row.variant === 'human'
+													? () => audioPlayerRef?.seekTo(handoverAt)
+													: undefined}
+											/>
 										{:else}
 											<div data-message-index={row.convIndex}>
 												<ChatBubble

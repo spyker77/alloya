@@ -69,7 +69,7 @@ async def test_whisper_reaches_only_the_addressed_call(live_manager, create_call
 
     assert await until(lambda: bool(handler_a.state.messages))
 
-    assert await stored_messages(call_a.id) == ["[WHISPER] Предложи скидку"]
+    assert await stored_messages(call_a.id) == ["Предложи скидку"]
     assert await injected_texts(handler_a) == [f"{WHISPER_PREFIX} Предложи скидку"]
 
     assert await stored_messages(call_b.id) == []
@@ -101,7 +101,7 @@ async def test_whisper_stops_when_the_call_enters_monitor_mode(live_manager, cre
     handler.live_manager = live_manager
     await handler.register_whisper_listener()
 
-    await handler.enter_monitor_mode()
+    await handler.enter_monitor_mode("+79995556677")
 
     assert str(call.id) not in live_manager.whisper_listeners
 
@@ -137,7 +137,7 @@ async def test_whisper_delivery_resumes_after_valkey_drops_the_subscriber(live_m
             break
     assert resumed
 
-    assert await stored_messages(call.id) == ["[WHISPER] До обрыва", "[WHISPER] После обрыва"]
+    assert await stored_messages(call.id) == ["До обрыва", "После обрыва"]
 
 
 async def test_a_stuck_listener_does_not_deafen_the_other_calls(live_manager):

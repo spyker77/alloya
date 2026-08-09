@@ -372,7 +372,7 @@ def _telephony_leg() -> ParityLeg:
     h.realtime = YandexRealtimeProvider()
     h.recorder = None
     h.live_manager = None
-    h._pcm_mirror_warned = set()
+    h.pcm_mirror_warned = set()
     h.call = Call(
         id="call-1",
         workspace_id=None,
@@ -986,7 +986,7 @@ async def test_parity_routing_is_capped_no_runaway_handoffs(make_leg):
 async def test_parity_reconnect_injects_call_facts_into_the_fresh_socket(make_leg, monkeypatch):
     leg = _wire_reconnect(make_leg())
     leg.h.system_message = "BASE PROMPT"
-    monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"), raising=False)
+    monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"))
     fresh = AsyncMock()
     fresh.state.name = "OPEN"
     fresh.state.name = "OPEN"  # a freshly connected socket is OPEN; the inject guard checks it
@@ -1019,7 +1019,7 @@ async def test_parity_context_injection_never_breaks_a_call(monkeypatch, make_le
     leg = make_leg()
     leg.h.provider_ws.state.name = "OPEN"
     boom = property(lambda _self: (_ for _ in ()).throw(RuntimeError("no call row")))
-    monkeypatch.setattr(type(leg.h), "_cp_caller_number", boom, raising=False)
+    monkeypatch.setattr(type(leg.h), "_cp_caller_number", boom)
 
     await leg.h._cp_inject_call_facts(leg.h.provider_ws)  # must not raise
 
@@ -1031,7 +1031,7 @@ async def test_parity_context_injection_never_breaks_a_call(monkeypatch, make_le
 async def test_parity_call_facts_supply_the_number_only_when_known(monkeypatch, make_leg):
     leg = make_leg()
     leg.h.provider_ws.state.name = "OPEN"
-    monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"), raising=False)
+    monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"))
     await leg.h._cp_inject_call_facts(leg.h.provider_ws)
     sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
     texts = [e["item"]["content"][0]["text"] for e in sent if e.get("type") == "conversation.item.create"]
@@ -1039,7 +1039,7 @@ async def test_parity_call_facts_supply_the_number_only_when_known(monkeypatch, 
 
     leg2 = make_leg()
     leg2.h.provider_ws.state.name = "OPEN"
-    monkeypatch.setattr(type(leg2.h), "_cp_caller_number", property(lambda _s: None), raising=False)
+    monkeypatch.setattr(type(leg2.h), "_cp_caller_number", property(lambda _s: None))
     await leg2.h._cp_inject_call_facts(leg2.h.provider_ws)
     sent2 = [orjson.loads(c.args[0]) for c in leg2.h.provider_ws.send.await_args_list]
     assert not [e for e in sent2 if e.get("type") == "conversation.item.create"]

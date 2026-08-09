@@ -19,7 +19,7 @@ def _byoc_payload(**overrides) -> dict[str, Any]:
     return payload
 
 
-async def test_attach_201_on_success(test_client, auth_headers, fake_crypto):
+async def test_attach_201_on_success(test_client, auth_headers, fake_crypto, fake_sip_trunks):
     payload = _byoc_payload()
     response = await test_client.post("/phone-numbers/byoc/sip", json=payload, headers=auth_headers)
 
@@ -111,7 +111,13 @@ async def test_endpoints_404_for_missing(test_client, auth_headers, endpoint, fa
     assert response.status_code == 404
 
 
-async def test_retry_returns_active_after_recovery(test_client, auth_headers, create_phone_number, fake_crypto):
+async def test_retry_returns_active_after_recovery(
+    test_client,
+    auth_headers,
+    create_phone_number,
+    fake_crypto,
+    fake_sip_trunks,
+):
     phone = await create_phone_number(
         phone_number="+74951230050",
         source=PhoneNumberSourceEnum.BYOC_SIP,
@@ -126,7 +132,13 @@ async def test_retry_returns_active_after_recovery(test_client, auth_headers, cr
     assert response.json()["status"] == "active"
 
 
-async def test_rotate_password_returns_active(test_client, auth_headers, create_phone_number, fake_crypto):
+async def test_rotate_password_returns_active(
+    test_client,
+    auth_headers,
+    create_phone_number,
+    fake_crypto,
+    fake_sip_trunks,
+):
     phone = await create_phone_number(
         phone_number="+74951230060",
         source=PhoneNumberSourceEnum.BYOC_SIP,

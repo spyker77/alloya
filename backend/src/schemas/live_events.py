@@ -2,7 +2,7 @@ from pydantic import BaseModel, Field
 
 from src.enums.common import CurrencyEnum
 from src.enums.live import LiveMessageTypeEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum, SpeakerEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
 from src.utils.time_utils import utcnow_iso
 
 
@@ -62,6 +62,7 @@ class LiveCallStatusUpdateEvent(BaseLiveEvent):
 
 class LiveTranscriptMessage(BaseModel):
     speaker: SpeakerEnum
+    kind: MessageKindEnum = MessageKindEnum.SPEECH
     message: str
     audio_offset_ms: int | None = None
 

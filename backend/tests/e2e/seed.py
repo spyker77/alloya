@@ -119,7 +119,12 @@ async def seed_recording_assistant(number: str) -> UUID:
 async def seed_escalating_assistant(number: str, forward_to: str) -> UUID:
     async with AsyncSession(engine, expire_on_commit=False) as db:
         workspace = await _seed_workspace_with_billing(db)
-        assistant = _assistant(workspace.id, "e2e escalating assistant", forward_phone_number=forward_to)
+        assistant = _assistant(
+            workspace.id,
+            "e2e escalating assistant",
+            forward_phone_number=forward_to,
+            recording_enabled=True,
+        )
         db.add(assistant)
         await db.flush()
         db.add(_active_phone(workspace.id, assistant.id, number))

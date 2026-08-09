@@ -39,6 +39,7 @@ make manual M=<harness> [ARGS="..."]
 | `eval_latency` | Prompt length vs time-to-first-audio. | real model |
 | `sweep_transcript_fidelity` | **Sole guard** that what the caller HEARS equals what the transcript SHOWS, through the real `TurnEngine`. | real model |
 | `probe_greeting_fidelity` | Verbatim consent/greeting delivery as a RATE at n≥10. | real model, cents |
+| `probe_recorder_concurrency` | How many simultaneous recorded calls one worker carries before the tape drifts off wallclock. | CPU only, in-container |
 | `probe_action_ux` | How a side action reads to the caller (filler → confirmation shape). | real model, dev stack up |
 | `probe_realtime_caller` | gpt-realtime CALLER driving our `/web-call` — the in-the-loop turn-taking validator. | **blocked**: needs an OpenAI key + ZDR |
 | `probe_mcp_team` | MCP tools reaching a team assistant end to end. | **blocked**: same |

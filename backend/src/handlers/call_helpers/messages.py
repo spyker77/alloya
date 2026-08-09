@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.constants import AUDIO
 
 
@@ -10,6 +10,7 @@ class MessageInput:
     content: str
     audio_offset_ms: int | None = None
     citations: list[dict] | None = None
+    kind: MessageKindEnum = MessageKindEnum.SPEECH
 
 
 def is_meaningful_transcript(text: str) -> bool:
@@ -51,8 +52,8 @@ def _rewind_offset(offset_ms: int | None) -> int | None:
 
 class MessageBuilder:
     @staticmethod
-    def system_message(content: str) -> MessageInput:
-        return MessageInput(speaker=SpeakerEnum.SYSTEM, content=content)
+    def system_message(content: str, kind: MessageKindEnum = MessageKindEnum.INTERNAL) -> MessageInput:
+        return MessageInput(speaker=SpeakerEnum.SYSTEM, content=content, kind=kind)
 
     @staticmethod
     def caller_message(content: str, audio_offset_ms: int | None = None) -> MessageInput:
@@ -78,7 +79,7 @@ class MessageBuilder:
     @staticmethod
     def tool_call_message(tool_name: str, args: str | None = None) -> MessageInput:
         content = f"{tool_name} {args}" if args else tool_name
-        return MessageInput(speaker=SpeakerEnum.TOOL_CALL, content=content)
+        return MessageInput(speaker=SpeakerEnum.TOOL_CALL, content=content, kind=MessageKindEnum.INTERNAL)
 
     @staticmethod
     def tool_result_message(tool_name: str, result: str) -> MessageInput:
@@ -95,11 +96,11 @@ class MessageBuilder:
 
     @staticmethod
     def transfer_message(phone_number: str) -> MessageInput:
-        return MessageBuilder.system_message(f"Перевод звонка на номер {phone_number}")
+        return MessageBuilder.system_message(phone_number, MessageKindEnum.HANDOVER)
 
     @staticmethod
     def transfer_failed_message(error: str) -> MessageInput:
-        return MessageBuilder.system_message(f"Ошибка перевода: {error}")
+        return MessageBuilder.system_message(error, MessageKindEnum.HANDOVER_FAILED)
 
     @staticmethod
     def call_terminated_message(call_sid: str) -> MessageInput:
@@ -118,5 +119,9 @@ class MessageBuilder:
         return MessageBuilder.system_message("АВАРИЯ: сработала главная страховка — принудительное завершение звонка")
 
     @staticmethod
+    def handoff_message(assistant_name: str) -> MessageInput:
+        return MessageBuilder.system_message(assistant_name, MessageKindEnum.HANDOFF)
+
+    @staticmethod
     def whisper_message(text: str) -> MessageInput:
-        return MessageBuilder.system_message(f"[WHISPER] {text}")  # TODO: Establish consistent prefix pattern
+        return MessageBuilder.system_message(text, MessageKindEnum.WHISPER)

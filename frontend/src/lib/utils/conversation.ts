@@ -1,4 +1,5 @@
 import {
+	MessageKind,
 	MOOD_CURVE_TAIL_THRESHOLD,
 	Speaker,
 	WS_CLOSE_AUTH_FAILED,
@@ -78,19 +79,41 @@ export function groupPositions<T>(rows: T[], speakerOf: (row: T) => string | nul
 	return positions;
 }
 
-const WHISPER_PREFIX = '[WHISPER] ';
+const HANDOVER_VARIANT_BY_KIND = {
+	[MessageKind.HANDOVER]: 'human',
+	[MessageKind.HANDOFF]: 'teammate',
+	[MessageKind.HANDOVER_FAILED]: 'failed'
+} as const;
 
-export function isWhisperMessage(message: { speaker: SpeakerType; content: string }): boolean {
-	return message.speaker === Speaker.SYSTEM && message.content.startsWith(WHISPER_PREFIX);
+export type HandoverVariant = (typeof HANDOVER_VARIANT_BY_KIND)[keyof typeof HANDOVER_VARIANT_BY_KIND];
+
+const LEGACY_WHISPER_TAG = '[WHISPER] ';
+
+export function stripLegacyWhisperTag(content: string): string {
+	return content.startsWith(LEGACY_WHISPER_TAG) ? content.slice(LEGACY_WHISPER_TAG.length) : content;
 }
 
-export function getWhisperText(message: { content: string }): string {
-	return message.content.startsWith(WHISPER_PREFIX) ? message.content.slice(WHISPER_PREFIX.length) : message.content;
+export function isWhisperMessage(message: { kind: string }): boolean {
+	return message.kind === MessageKind.WHISPER;
+}
+
+export function parseHandover(message: {
+	kind: string;
+	content: string;
+}): { variant: HandoverVariant; target: string } | null {
+	const variant = HANDOVER_VARIANT_BY_KIND[message.kind as keyof typeof HANDOVER_VARIANT_BY_KIND];
+	return variant ? { variant, target: message.content } : null;
+}
+
+export function isDisplayableMessage(message: { speaker: SpeakerType; kind: string }): boolean {
+	if (message.kind === MessageKind.INTERNAL) return false;
+	if (message.kind === MessageKind.SPEECH) return isConversationMessage(message);
+	return true;
 }
 
 export type TranscriptRow =
 	| { kind: 'whisper'; key: number; whisperText: string }
-	| { kind: 'event'; key: number; eventText: string }
+	| { kind: 'handover'; key: number; variant: HandoverVariant; target: string }
 	| {
 			kind: 'message';
 			key: number;
@@ -104,27 +127,30 @@ export type TranscriptRow =
 	  };
 
 export function buildTranscriptRows(
-	messages: Array<{ speaker: string; content: string; sequence: number; created_at: string }>
+	messages: Array<{ speaker: string; kind: string; content: string; sequence: number; created_at: string }>
 ): TranscriptRow[] {
-	const rows: TranscriptRow[] = messages.map((msg, index) => {
-		if (isWhisperMessage({ speaker: msg.speaker as SpeakerType, content: msg.content })) {
-			return { kind: 'whisper', key: msg.sequence, whisperText: getWhisperText(msg) };
-		}
-		if (!isConversationMessage({ speaker: msg.speaker as SpeakerType })) {
-			return { kind: 'event', key: msg.sequence, eventText: msg.content };
-		}
-		return {
-			kind: 'message',
-			key: msg.sequence,
-			index,
-			content: msg.content,
-			speaker: msg.speaker as SpeakerType,
-			createdAt: msg.created_at,
-			convIndex: -1,
-			isFirstInGroup: false,
-			isLastInGroup: false
-		};
-	});
+	const rows: TranscriptRow[] = messages
+		.filter((msg) => isDisplayableMessage({ speaker: msg.speaker as SpeakerType, kind: msg.kind }))
+		.map((msg, index) => {
+			if (isWhisperMessage(msg)) {
+				return { kind: 'whisper', key: msg.sequence, whisperText: stripLegacyWhisperTag(msg.content) };
+			}
+			const handover = parseHandover(msg);
+			if (handover) {
+				return { kind: 'handover', key: msg.sequence, variant: handover.variant, target: handover.target };
+			}
+			return {
+				kind: 'message',
+				key: msg.sequence,
+				index,
+				content: msg.content,
+				speaker: msg.speaker as SpeakerType,
+				createdAt: msg.created_at,
+				convIndex: -1,
+				isFirstInGroup: false,
+				isLastInGroup: false
+			};
+		});
 	const positions = groupPositions(rows, (row) => (row.kind === 'message' ? row.speaker : null));
 	let convIndex = -1;
 	for (const [i, row] of rows.entries()) {
@@ -172,7 +198,12 @@ export function computeAllOffsets(
 	}));
 }
 
-export function findActiveMessageIndex(offsets: MessageOffset[], currentTime: number): number {
+export function findActiveMessageIndex(
+	offsets: MessageOffset[],
+	currentTime: number,
+	transcriptEndsAtSeconds: number | null
+): number {
+	if (typeof transcriptEndsAtSeconds === 'number' && currentTime > transcriptEndsAtSeconds) return -1;
 	let active = -1;
 	for (let i = 0; i < offsets.length; i++) {
 		if (offsets[i].offsetSeconds <= currentTime) active = i;

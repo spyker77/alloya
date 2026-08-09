@@ -10,6 +10,8 @@ from src.security.phone import E164_PATTERN
 class DialRequest(BaseModel):
     called_number: str = Field(..., min_length=8, max_length=16, pattern=E164_PATTERN)
     assistant_id: UUID
+    phone_number_id: UUID | None = None
+    client_reference: str | None = Field(default=None, max_length=255)
 
 
 class DialResponse(BaseModel):

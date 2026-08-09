@@ -35,6 +35,25 @@
 	let showDeleteDialog = $state(false);
 	let pendingKeyId = $state<string | null>(null);
 
+	let newApiKeyRole = $state<'member' | 'admin'>('member');
+
+	const apiKeyRoleOptions = $derived([
+		{ value: 'member', label: m.settings_apikeyaccessmembershort() },
+		{ value: 'admin', label: m.settings_apikeyaccessadminshort() }
+	]);
+
+	const roleLabels: Record<string, () => string> = {
+		member: m.settings_apikeyaccessmembershort,
+		admin: m.settings_apikeyaccessadminshort
+	};
+
+	const roleDescriptions: Record<string, () => string> = {
+		member: m.settings_apikeyaccessmember,
+		admin: m.settings_apikeyaccessadmin
+	};
+
+	const selectedRoleDescription = $derived((roleDescriptions[newApiKeyRole] ?? roleDescriptions.member)());
+
 	const apiKeyExpiryOptions = $derived([
 		{ value: 'none', label: m.settings_noexpiry() },
 		{ value: '30', label: `30 ${m.time_days()}` },
@@ -60,7 +79,7 @@
 
 		try {
 			const key = await createApiKey({
-				body: { name: newApiKeyName, expires_in_days: newApiKeyExpiry },
+				body: { name: newApiKeyName, expires_in_days: newApiKeyExpiry, role: newApiKeyRole },
 				throwOnError: true
 			});
 			createdApiKey = key;
@@ -68,6 +87,7 @@
 			showCreateApiKey = false;
 			newApiKeyName = '';
 			newApiKeyExpiry = null;
+			newApiKeyRole = 'member';
 			toast.success(m.settings_apikeycreated());
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_generic()));
@@ -147,11 +167,16 @@
 					<div class="min-w-0 flex-1">
 						<h4 class="text-success-700 font-medium">{m.settings_apikeycreatedtitle()}</h4>
 						<p class="text-muted-foreground mt-1 text-sm">{m.settings_apikeycreateddesc()}</p>
-						<div class="mt-3 flex min-w-0 items-center gap-2">
+						<div class="mt-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
 							<code class="bg-background/60 min-w-0 flex-1 rounded-md px-3 py-2 font-mono text-sm break-all"
 								>{createdApiKey.key}</code
 							>
-							<Button size="sm" variant="outline" onclick={() => copyApiKey(createdApiKey!.key)}>
+							<Button
+								size="sm"
+								variant="outline"
+								class="shrink-0 self-stretch sm:self-auto"
+								onclick={() => copyApiKey(createdApiKey!.key)}
+							>
 								{m.common_copy()}
 							</Button>
 						</div>
@@ -180,6 +205,7 @@
 						<TableRow>
 							<TableHead>{m.settings_apikeyname()}</TableHead>
 							<TableHead>{m.settings_apikeyprefix()}</TableHead>
+							<TableHead>{m.settings_apikeyaccess()}</TableHead>
 							<TableHead>{m.settings_apikeylastused()}</TableHead>
 							<TableHead>{m.settings_apikeyexpires()}</TableHead>
 							<TableHead class="text-right">{m.common_actions()}</TableHead>
@@ -191,6 +217,9 @@
 								<TableCell class="font-medium">{key.name}</TableCell>
 								<TableCell>
 									<code class="bg-muted rounded-sm px-2 py-1 font-mono text-sm">{key.key_prefix}...</code>
+								</TableCell>
+								<TableCell>
+									<Badge variant="secondary">{(roleLabels[key.role] ?? roleLabels.member)()}</Badge>
 								</TableCell>
 								<TableCell>
 									{key.last_used_at ? formatDate(key.last_used_at) : m.settings_never()}
@@ -259,6 +288,21 @@
 				disabled={isCreatingApiKey}
 				onchange={(v) => (newApiKeyExpiry = v === 'none' ? null : Number(v))}
 			/>
+		</div>
+		<div class="space-y-2">
+			<Label for="apiKeyRole">{m.settings_apikeyaccess()}</Label>
+			<Select
+				id="apiKeyRole"
+				value={newApiKeyRole}
+				options={apiKeyRoleOptions}
+				disabled={isCreatingApiKey}
+				onchange={(v) => (newApiKeyRole = v as 'member' | 'admin')}
+			/>
+			<p class="text-muted-foreground text-xs">
+				{selectedRoleDescription}
+				<br />
+				{m.settings_apikeyaccesshint()}
+			</p>
 		</div>
 		<div class="flex justify-end gap-2 pt-4">
 			<Button variant="outline" type="button" onclick={() => (showCreateApiKey = false)} disabled={isCreatingApiKey}>

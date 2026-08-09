@@ -57,22 +57,31 @@ def _principal_loaders() -> tuple:
     return (selectinload(User.memberships).selectinload(WorkspaceMembership.workspace),)
 
 
-async def _api_key_principal(db: AsyncSession, api_key_obj: APIKey) -> tuple[User, WorkspaceRoleEnum] | None:
-    # Validated key → active principal. Shared by REST auth and the MCP resolver so user-active and
-    # orphan-key checks can't drift between them.
-    if api_key_obj.created_by_user_id is None:
-        return None
+async def _active_workspace_user(db: AsyncSession, workspace_id, predicate) -> User | None:
     row = await db.execute(
-        select(User, WorkspaceMembership.role)
+        select(User)
         .options(*_principal_loaders())
         .join(WorkspaceMembership, WorkspaceMembership.user_id == User.id)
-        .where(
-            User.id == api_key_obj.created_by_user_id,
-            WorkspaceMembership.workspace_id == api_key_obj.workspace_id,
-            User.is_active,
-        )
+        .where(WorkspaceMembership.workspace_id == workspace_id, User.is_active, predicate)
+        .order_by(User.id)
+        .limit(1)
     )
-    return row.t.one_or_none()
+    return row.scalars().first()
+
+
+async def _api_key_principal(db: AsyncSession, api_key_obj: APIKey) -> tuple[User, WorkspaceRoleEnum] | None:
+    if api_key_obj.created_by_user_id is not None:
+        creator = await _active_workspace_user(db, api_key_obj.workspace_id, User.id == api_key_obj.created_by_user_id)
+        if creator is not None:
+            return creator, api_key_obj.role
+    owner = await _active_workspace_user(
+        db,
+        api_key_obj.workspace_id,
+        WorkspaceMembership.role == WorkspaceRoleEnum.OWNER,
+    )
+    if owner is None:
+        return None
+    return owner, api_key_obj.role
 
 
 async def _authenticate(
