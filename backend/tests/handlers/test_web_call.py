@@ -361,7 +361,7 @@ async def test_a_caller_who_speaks_during_synthesis_is_not_talked_over(monkeypat
         handler._cp_on_caller_turn()  # the caller starts talking while SpeechKit is still working
         return b"\x00\x00" * 24000
 
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_speech", slow_synth)
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_injected_line", slow_synth)
     handler.assistant_config = SimpleNamespace(
         teammates=[],
         voice=YandexVoiceEnum.MARINA,
@@ -1223,7 +1223,7 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     handler._cp_push_session_update = AsyncMock()
     handler._cp_play_pcm = AsyncMock()  # swallow audio egress; keep the REAL persist so the bridge line lands
     monkeypatch.setattr(
-        "src.handlers.call_helpers.control_plane.synthesize_speech",
+        "src.handlers.call_helpers.control_plane.synthesize_injected_line",
         AsyncMock(return_value=b"\x00\x00"),
     )
     new_ws = AsyncMock()

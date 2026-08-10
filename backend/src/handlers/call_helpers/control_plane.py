@@ -40,7 +40,7 @@ from src.handlers.call_helpers.state import ConversationState
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.turn_engine import PCM16_BYTES_PER_SAMPLE, TurnEngine
 from src.infrastructure.db import db_context
-from src.infrastructure.speechkit import synthesize_speech
+from src.infrastructure.speechkit import synthesize_injected_line
 from src.schemas.call import AssistantConfig, TeammateRef
 from src.services.call import CallService
 from src.services.cost_tracking import CostService
@@ -50,7 +50,9 @@ logger = logging.getLogger(__name__)
 
 GOODBYE_LINE = "Спасибо за обращение, всего доброго!"  # injected (SpeechKit) when the caller ends the call
 ESCALATE_LINE = "Секунду, соединяю вас с оператором, оставайтесь на линии."  # announced before an escalate transfer
-ESCALATE_UNAVAILABLE_LINE = "Сейчас не могу соединить с оператором, но постараюсь помочь."  # no gendered form
+ESCALATE_UNAVAILABLE_LINE = (
+    "К сожалению, сейчас не могу соединить с оператором, но постараюсь помочь."  # no gendered form
+)
 ROUTE_UNAVAILABLE_LINE = "Подключить специалиста не получилось, но постараюсь помочь."  # no gendered form
 TRANSFER_NO_ANSWER_LINE = "Сотрудник сейчас не отвечает. Давайте продолжим, я постараюсь помочь."
 IDLE_REENGAGE_LINE = "Вы всё ещё на связи? Могу ли чем-то помочь?"  # single check-in a LEAD before the hangup
@@ -565,7 +567,7 @@ class ControlPlaneMixin(ABC):
         self._cp_speech_in_flight += 1
         try:
             try:
-                pcm = await synthesize_speech(
+                pcm = await synthesize_injected_line(
                     text,
                     self.assistant_config.voice.value,
                     self.assistant_config.amplua.value,

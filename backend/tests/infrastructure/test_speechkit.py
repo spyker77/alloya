@@ -1,82 +1,179 @@
-import base64
+import asyncio
+import time
 
-import orjson
+import grpc
 import pytest
+from tests.e2e.fake_speechkit import EXPECTED_AUDIO, FakeSynthesizer, build_server
+from yandex.cloud.ai.tts.v3 import tts_pb2, tts_service_pb2_grpc
+from yandex.cloud.ai.tts.v3.tts_service_pb2_grpc import SynthesizerStub
+from yandex_ai_studio_sdk._utils.proto import service_for_ctor
 
+from src.config import CONFIG
 from src.infrastructure import speechkit
+from src.infrastructure.speechkit import (
+    TTS_INJECTED_TIMEOUT_SECONDS,
+    TTS_PREVIEW_TIMEOUT_SECONDS,
+    TTS_SERVICE_NAME,
+    get_ai_studio,
+    synthesize_injected_line,
+    synthesize_preview_clip,
+)
 
 
-class _FakeResp:
-    def __init__(self, text: str, status_code: int = 200) -> None:
-        self.text = text
-        self.status_code = status_code
-
-    @property
-    def is_error(self) -> bool:
-        return self.status_code >= 400
+def point_config_at(monkeypatch, port: int) -> None:
+    monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_ENDPOINT", f"127.0.0.1:{port}")
+    monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_TLS", False)
+    monkeypatch.setattr(CONFIG, "YANDEX_API_KEY", CONFIG.YANDEX_API_KEY or "test-key")
+    get_ai_studio.cache_clear()
 
 
-class _FakeClient:
-    def __init__(self, resp: _FakeResp, sent: list[dict]) -> None:
-        self._resp = resp
-        self._sent = sent
-
-    async def __aenter__(self) -> "_FakeClient":
-        return self
-
-    async def __aexit__(self, *_: object) -> bool:
-        return False
-
-    async def post(self, *_: object, content: bytes = b"", **__: object) -> _FakeResp:
-        self._sent.append(orjson.loads(content))
-        return self._resp
+async def serve_synthesizer(monkeypatch, servicer) -> grpc.aio.Server:
+    server = grpc.aio.server()
+    tts_service_pb2_grpc.add_SynthesizerServicer_to_server(servicer, server)
+    port = server.add_insecure_port("127.0.0.1:0")
+    await server.start()
+    point_config_at(monkeypatch, port)
+    return server
 
 
-def _ndjson(*objs: dict) -> str:
-    return "\n".join(orjson.dumps(o).decode() for o in objs)
+@pytest.fixture
+async def synthesizer(monkeypatch):
+    server, port, spy = build_server(0, "127.0.0.1")
+    await server.start()
+    point_config_at(monkeypatch, port)
+    yield spy
+    await server.stop(None)
+    get_ai_studio.cache_clear()
 
 
-def _audio_line(data: bytes) -> dict:
-    return {"result": {"audioChunk": {"data": base64.b64encode(data).decode()}}}
+def hints_of(request) -> dict:
+    return {hint.WhichOneof("Hint"): getattr(hint, hint.WhichOneof("Hint")) for hint in request.hints}
 
 
-def _patch_client(monkeypatch, body: str, status_code: int = 200) -> list[dict]:
-    sent: list[dict] = []
-    monkeypatch.setattr(speechkit.httpx2, "AsyncClient", lambda **_: _FakeClient(_FakeResp(body, status_code), sent))
-    return sent
+async def test_a_preview_asks_for_an_mp3_container(synthesizer):
+    audio = await synthesize_preview_clip("привет", "alena", "neutral")
+
+    assert audio == EXPECTED_AUDIO
+    assert synthesizer.requests[0].output_audio_spec.WhichOneof("AudioFormat") == "container_audio"
 
 
-async def test_synthesize_concatenates_audio_chunks(monkeypatch):
-    _patch_client(monkeypatch, _ndjson(_audio_line(b"AAA"), _audio_line(b"BBB")))
+@pytest.mark.parametrize("sample_rate", [8000, 24000])
+async def test_an_injected_line_asks_for_raw_pcm_at_exactly_that_rate(synthesizer, sample_rate):
+    await synthesize_injected_line("привет", "alena", "neutral", sample_rate)
 
-    assert await speechkit.synthesize_speech("привет", "kirill", "strict") == b"AAABBB"
-
-
-async def test_synthesize_raises_on_inband_error_frame(monkeypatch):
-    _patch_client(monkeypatch, _ndjson(_audio_line(b"AAA"), {"error": {"message": "internal", "grpc_code": 13}}))
-
-    with pytest.raises(RuntimeError, match="SpeechKit synthesis error"):
-        await speechkit.synthesize_speech("привет", "kirill", "strict")
+    raw = synthesizer.requests[0].output_audio_spec.raw_audio
+    assert raw.sample_rate_hertz == sample_rate
+    assert raw.audio_encoding == tts_pb2.RawAudio.LINEAR16_PCM
 
 
-async def test_synthesize_raises_on_empty_stream(monkeypatch):
-    _patch_client(monkeypatch, "")
+async def test_voice_and_role_reach_the_service(synthesizer):
+    await synthesize_preview_clip("привет", "ermil", "good")
 
-    with pytest.raises(RuntimeError, match="no audio"):
-        await speechkit.synthesize_speech("привет", "kirill", "strict")
-
-
-async def test_synthesize_surfaces_error_body_not_just_status(monkeypatch):
-    _patch_client(monkeypatch, '{"error":{"message":"Too long text"}}', status_code=400)
-
-    with pytest.raises(RuntimeError, match="Too long text"):
-        await speechkit.synthesize_speech("привет", "kirill", "strict")
+    hints = hints_of(synthesizer.requests[0])
+    assert hints["voice"] == "ermil"
+    assert hints["role"] == "good"
 
 
-async def test_always_opts_into_unsafe_mode(monkeypatch):
-    sent = _patch_client(monkeypatch, _ndjson(_audio_line(b"AAA")))
+async def test_the_text_reaches_the_service_intact(synthesizer):
+    await synthesize_injected_line("Вы на связи?", "alena", "neutral", 8000)
 
-    await speechkit.synthesize_speech("привет", "kirill", "strict")
+    assert synthesizer.requests[0].text == "Вы на связи?"
 
-    # Below tts/v3's 250-char limit the audio is byte-identical either way, so there is nothing to gate on.
-    assert sent[0]["unsafeMode"] is True
+
+async def test_loudness_is_normalised_so_injected_lines_match_the_call(synthesizer):
+    await synthesize_injected_line("привет", "alena", "neutral", 8000)
+
+    assert synthesizer.requests[0].loudness_normalization_type == tts_pb2.UtteranceSynthesisRequest.LUFS
+
+
+async def test_every_streamed_chunk_is_concatenated(synthesizer):
+    audio = await synthesize_injected_line("привет", "alena", "neutral", 8000)
+
+    assert audio == EXPECTED_AUDIO
+
+
+class SilentSynthesizer(FakeSynthesizer):
+    async def UtteranceSynthesis(self, request, context):
+        yield tts_pb2.UtteranceSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=b""))
+
+
+class HungSynthesizer(FakeSynthesizer):
+    async def UtteranceSynthesis(self, request, context):
+        await asyncio.sleep(30)
+        yield tts_pb2.UtteranceSynthesisResponse()
+
+
+async def test_empty_audio_raises_instead_of_returning_silence(monkeypatch):
+    server = await serve_synthesizer(monkeypatch, SilentSynthesizer())
+    try:
+        with pytest.raises(RuntimeError):
+            await synthesize_preview_clip("привет", "alena", "neutral")
+    finally:
+        await server.stop(None)
+        get_ai_studio.cache_clear()
+
+
+async def test_the_deadline_actually_fires_on_a_hung_service(monkeypatch):
+    server = await serve_synthesizer(monkeypatch, HungSynthesizer())
+    try:
+        started = time.monotonic()
+        with pytest.raises(grpc.RpcError):
+            await speechkit.synthesize("привет", "alena", "neutral", "mp3", 0.4)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"deadline did not bound the call: {elapsed:.1f}s for a 0.4s timeout"
+    finally:
+        await server.stop(None)
+        get_ai_studio.cache_clear()
+
+
+async def test_a_live_call_gets_a_far_tighter_deadline_than_a_dashboard_preview(monkeypatch):
+    seen: list[float] = []
+
+    async def record(text: str, timeout: float):
+        seen.append(timeout)
+        raise RuntimeError("recorded the deadline; nothing further to synthesize")
+
+    class Recorder:
+        AudioFormat = get_ai_studio().speechkit.AudioFormat
+
+        def text_to_speech(self, **kwargs):
+            return type("Tts", (), {"run": staticmethod(record)})()
+
+    monkeypatch.setattr(speechkit, "get_ai_studio", lambda: type("Studio", (), {"speechkit": Recorder()})())
+    for call in (
+        synthesize_injected_line("привет", "alena", "neutral", 8000),
+        synthesize_preview_clip("привет", "alena", "neutral"),
+    ):
+        with pytest.raises(RuntimeError):
+            await call
+
+    assert seen == [TTS_INJECTED_TIMEOUT_SECONDS, TTS_PREVIEW_TIMEOUT_SECONDS]
+    assert TTS_INJECTED_TIMEOUT_SECONDS < TTS_PREVIEW_TIMEOUT_SECONDS
+
+
+def test_the_service_key_is_the_one_the_sdk_actually_looks_up():
+    assert service_for_ctor(SynthesizerStub) == TTS_SERVICE_NAME
+
+
+def test_the_configured_endpoint_and_tls_reach_the_sdk_client(monkeypatch):
+    monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_ENDPOINT", "fake-speechkit:9103")
+    monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_TLS", False)
+    get_ai_studio.cache_clear()
+
+    client = get_ai_studio()._client
+
+    assert client._service_map_override == {TTS_SERVICE_NAME: "fake-speechkit:9103"}
+    assert client._verify is False
+
+
+def test_retries_are_sized_for_a_caller_waiting_in_silence():
+    get_ai_studio.cache_clear()
+    interceptors = get_ai_studio()._client._interceptors
+    policies = [interceptor._policy for interceptor in interceptors if hasattr(interceptor, "_policy")]
+
+    assert policies, "no retry interceptors installed — the SDK default would apply"
+    for policy in policies:
+        assert policy.max_attempts == 2
+        assert policy.max_backoff <= 0.5
+        assert [code.name for code in policy.retriable_codes] == ["UNAVAILABLE"]

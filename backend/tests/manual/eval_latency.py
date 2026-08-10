@@ -10,7 +10,7 @@ import websockets
 from src.ai.prompt_assembler import CONVERSATIONAL_RULES
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
 
-from ._voice_eval import FRAME_BYTES, HEADERS, RATE, RT_RATE, URL, _mulaw_channel, _synth8k, session_update
+from ._voice_eval import FRAME_BYTES, HEADERS, RATE, RT_RATE, URL, _mulaw_channel, session_update, synth8k
 
 PERSONA = "Ты — Марина, администратор стоматологической клиники «Улыбка». Помогаешь записаться на приём и отвечаешь на вопросы."
 ARMS = {"full-prompt": f"{PERSONA}\n\n{CONVERSATIONAL_RULES}", "minimal": PERSONA}
@@ -75,7 +75,7 @@ def _pct(xs: list[float], p: float) -> float:
 
 async def main_async(n: int) -> None:
     with httpx2.Client() as c:
-        caller = _mulaw_channel(_synth8k(QUERY, "filipp", c))
+        caller = _mulaw_channel(await synth8k(QUERY, "filipp", c))
     print(
         f"First-token latency | {n} trials/arm | VAD silence={VAD['silence_duration_ms']}ms | model=speech-realtime-260528"
     )

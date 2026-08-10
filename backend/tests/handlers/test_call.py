@@ -1967,7 +1967,7 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
 
     handler._cp_commit_injected_line = _persist
     monkeypatch.setattr(
-        "src.handlers.call_helpers.control_plane.synthesize_speech",
+        "src.handlers.call_helpers.control_plane.synthesize_injected_line",
         AsyncMock(return_value=b"\x00\x00"),
     )
     new_ws = AsyncMock()
@@ -2245,7 +2245,7 @@ async def test_an_injected_line_is_stamped_where_it_was_actually_spoken(monkeypa
         amplua=YandexAmpluaEnum.NEUTRAL,
     )
     monkeypatch.setattr(
-        "src.handlers.call_helpers.control_plane.synthesize_speech",
+        "src.handlers.call_helpers.control_plane.synthesize_injected_line",
         AsyncMock(return_value=b"\x00\x00"),
     )
     committed: list = []

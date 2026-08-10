@@ -40,7 +40,7 @@ from src.config import CONFIG
 from src.handlers.call_helpers.provider import connect_realtime_ws
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.session import build_yandex_session_update
-from src.infrastructure.speechkit import synthesize_speech
+from src.infrastructure.speechkit import synthesize_injected_line
 
 UTTERANCE = "Здравствуйте, подскажите, пожалуйста, во сколько вы сегодня работаете?"
 RATE = 24000
@@ -110,7 +110,6 @@ async def _open(silence_ms: int):
 
 
 async def _endpoint_gap(pcm: bytes, silence_ms: int) -> tuple[float | None, bool, bool]:
-    """One fresh session: stream once, return (last-audio -> speech_stopped gap, closed, errored)."""
     events: list[Event] = []
     ws = await _open(silence_ms)
     t0 = time.monotonic()
@@ -129,7 +128,6 @@ async def _endpoint_gap(pcm: bytes, silence_ms: int) -> tuple[float | None, bool
 
 
 async def _pump_silence(ws, seconds: float) -> None:
-    # A live line never stops sending; a probe that just stops streaming would fake a "no endpoint" result.
     frame = base64.b64encode(b"\x00" * int(RATE * 2 * CHUNK_MS / 1000)).decode()
     for _ in range(int(seconds * 1000 / CHUNK_MS)):
         with contextlib.suppress(Exception):
@@ -138,7 +136,6 @@ async def _pump_silence(ws, seconds: float) -> None:
 
 
 async def _adaptive_gap(pcm: bytes, base_ms: int, drop_ms: int, drop_after: float) -> tuple[float | None, float | None]:
-    """Drop the window `drop_after` into a live trailing silence; return (this turn's gap, the NEXT turn's gap)."""
     events: list[Event] = []
     ws = await _open(base_ms)
     t0 = time.monotonic()
@@ -172,7 +169,6 @@ async def _adaptive_gap(pcm: bytes, base_ms: int, drop_ms: int, drop_after: floa
 
 
 async def _felt_latency(pcm: bytes, window_ms: int) -> tuple[float | None, float | None]:
-    """Caller's last word -> (endpoint, first assistant AUDIO). The window is the retune knob; this prices it."""
     events: list[Event] = []
     ws = await _open(window_ms)
     t0 = time.monotonic()
@@ -198,7 +194,6 @@ async def _felt_latency(pcm: bytes, window_ms: int) -> tuple[float | None, float
 
 
 async def _stream_with_update(ws, pcm: bytes, drop_ms: int, lead_ms: int) -> float:
-    """Stream pcm, firing the window update when `lead_ms` of audio still remain. lead_ms<=0 → caller fires it after."""
     step = int(RATE * 2 * CHUNK_MS / 1000)
     fire_at = len(pcm) - int(RATE * 2 * lead_ms / 1000) if lead_ms is not None and lead_ms > 0 else None
     fired = False
@@ -214,14 +209,11 @@ async def _stream_with_update(ws, pcm: bytes, drop_ms: int, lead_ms: int) -> flo
 
 
 async def _presilence_gap(
-    pcm: bytes, base_ms: int, drop_ms: int, lead_ms: int | None
+    pcm: bytes,
+    base_ms: int,
+    drop_ms: int,
+    lead_ms: int | None,
 ) -> tuple[float | None, float | None]:
-    """B4: change the window `lead_ms` BEFORE speech ends (negative = after it ends, i.e. B3's regime).
-
-    lead_ms=None → CONTROL: identical two-utterance session, no update at all. Without it a broken second-turn
-    measurement would read as "wedged" on every row and the whole sweep would be unfalsifiable.
-    Returns (this turn's last-audio->speech_stopped gap, the NEXT turn's gap). None,None = the VAD wedged.
-    """
     events: list[Event] = []
     ws = await _open(base_ms)
     t0 = time.monotonic()
@@ -256,12 +248,6 @@ async def _presilence_gap(
 
 
 async def _between_turns_gap(pcm: bytes, base_ms: int, drop_ms: int) -> tuple[float | None, float | None]:
-    """B5/tier-2: re-arm the window BETWEEN turns — after turn 1's endpoint has fired and the line is idle.
-
-    This is the ONLY moment a context-armed controller would touch the knob, and nothing had ever tested it: B1
-    only checked that session.updated comes back (never streaming a turn after), B2 used separate sessions, and
-    B3/B4 both fire at or around speech. Returns (turn 1 gap, turn 2 gap); turn 2 None = even this wedges.
-    """
     events: list[Event] = []
     ws = await _open(base_ms)
     t0 = time.monotonic()
@@ -296,7 +282,7 @@ async def _between_turns_gap(pcm: bytes, base_ms: int, drop_ms: int) -> tuple[fl
 
 
 async def run_b4(leads: list[int], repeats: int) -> None:
-    raw = await synthesize_speech(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
+    raw = await synthesize_injected_line(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
     pcm = _trim_trailing_silence(raw)
     print(f"model={DEFAULT_REALTIME_MODEL}  leads={leads}ms  repeats={repeats}")
     print("\nB4: HOW CLOSE to the end of speech can we re-arm the window before the VAD wedges?")
@@ -364,7 +350,7 @@ async def run_b4(leads: list[int], repeats: int) -> None:
 
 
 async def sweep_windows(windows: list[int], repeats: int) -> None:
-    raw = await synthesize_speech(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
+    raw = await synthesize_injected_line(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
     pcm = _trim_trailing_silence(raw)
     print(f"model={DEFAULT_REALTIME_MODEL}  windows={windows}  repeats={repeats}")
     print("\nFelt latency vs VAD window — the price of the CALL_VAD_SILENCE_MS constant (constants.py).")
@@ -379,7 +365,7 @@ async def sweep_windows(windows: list[int], repeats: int) -> None:
 
 async def main() -> None:
     print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
-    raw = await synthesize_speech(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
+    raw = await synthesize_injected_line(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
     pcm = _trim_trailing_silence(raw)
     print(f"synth ~{len(raw) / (RATE * 2):.1f}s -> trimmed ~{len(pcm) / (RATE * 2):.1f}s of RU speech PCM")
 
@@ -463,16 +449,10 @@ async def main() -> None:
 
 
 async def _withhold_gap(
-    pcm: bytes, silence_ms: int, withhold_s: float
+    pcm: bytes,
+    silence_ms: int,
+    withhold_s: float,
 ) -> tuple[float | None, float | None, bool, bool]:
-    """B5: after speech, append NOTHING for `withhold_s`, then resume silence.
-
-    `_pump_silence` calls a non-streaming probe unrealistic because "a live line never stops sending" — true of a
-    line, false of a PROXY. web_call.py forwards every caller frame itself, so withholding the caller's pause is
-    ours to do. If the VAD advances on appended samples it cannot fire while nothing arrives, which would let an
-    EOU model hold an in-flight turn OPEN — the direction B3 never tested, and the one think_pause needs.
-    Returns (endpoint DURING the withhold — must be None for the lever to exist, endpoint AFTER resuming, ...).
-    """
     events: list[Event] = []
     ws = await _open(silence_ms)
     t0 = time.monotonic()
@@ -497,12 +477,6 @@ async def _withhold_gap(
 
 
 async def _burst_gap(pcm: bytes, silence_ms: int, burst_ms: int) -> tuple[float | None, bool, bool]:
-    """B6: after speech, append `burst_ms` of silence UNPACED — as fast as the socket accepts it.
-
-    B3 shortened the window under a live silence and wedged the VAD permanently. This never touches the window:
-    if the VAD counts appended samples rather than wall clock, feeding the silence faster than real time reaches
-    the same threshold sooner — an early commit built entirely from audio we control.
-    """
     events: list[Event] = []
     ws = await _open(silence_ms)
     t0 = time.monotonic()
@@ -525,7 +499,7 @@ async def _burst_gap(pcm: bytes, silence_ms: int, burst_ms: int) -> tuple[float 
 
 async def run_b56(repeats: int, window_ms: int = 900) -> None:
     print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
-    raw = await synthesize_speech(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
+    raw = await synthesize_injected_line(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
     pcm = _trim_trailing_silence(raw)
     print(f"synth ~{len(raw) / (RATE * 2):.1f}s -> trimmed ~{len(pcm) / (RATE * 2):.1f}s;  window={window_ms}ms")
     print("\nA and B manipulate YANDEX CONFIG (commit event, silence_duration_ms). B5/B6 manipulate the APPEND")
@@ -560,12 +534,6 @@ async def run_b56(repeats: int, window_ms: int = 900) -> None:
 
 
 async def _inject_probe(pcm: bytes, code_word: str) -> tuple[bool, str, bool]:
-    """Inject a fact as a SILENT user-role text item (the shipped whisper shape), then ask for it back.
-
-    call.py:467 already sends conversation.item.create to the live Yandex socket for supervisor whisper, but
-    nothing ever verified the model CONSUMES it — no test asserts the payload or its effect. If an injected item
-    is silently dropped, whisper is a placebo and off-band context injection is not an option.
-    """
     events: list[str] = []
     ws = await _open(700)
     stop = asyncio.Event()
@@ -622,7 +590,7 @@ async def _inject_probe(pcm: bytes, code_word: str) -> tuple[bool, str, bool]:
 
 async def run_inject(repeats: int) -> None:
     print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
-    raw = await synthesize_speech(
+    raw = await synthesize_injected_line(
         "Повтори, пожалуйста, кодовое слово, которое тебе передали.", voice="marina", role="neutral", sample_rate=RATE
     )
     pcm = _trim_trailing_silence(raw)

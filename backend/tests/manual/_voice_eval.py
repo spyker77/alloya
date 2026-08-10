@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import os
 import re
 import time
 
@@ -11,6 +12,11 @@ import websockets
 from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
+from src.infrastructure.speechkit import TTS_PREVIEW_TIMEOUT_SECONDS, get_ai_studio
+
+SYNTH_V1 = "v1"
+SYNTH_V3 = "v3"
+SYNTH_BACKEND = os.environ.get("VOICE_EVAL_SYNTH", SYNTH_V1)
 
 TTS_URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
 STT_URL = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
@@ -110,6 +116,15 @@ def _wer(ref: str, hyp: str) -> float:
 
 def _rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(x.astype(np.float64) ** 2) + 1e-9))
+
+
+async def synth8k(text: str, voice: str, client: httpx2.Client) -> np.ndarray:
+    if SYNTH_BACKEND == SYNTH_V3:
+        sk = get_ai_studio().speechkit
+        tts = sk.text_to_speech(voice=voice, audio_format=sk.AudioFormat.PCM16(RATE), loudness_normalization="lufs")
+        result = await tts.run(text, timeout=TTS_PREVIEW_TIMEOUT_SECONDS)
+        return np.frombuffer(result.data, dtype=np.int16)
+    return _synth8k(text, voice, client)
 
 
 def _synth8k(text: str, voice: str, client: httpx2.Client) -> np.ndarray:

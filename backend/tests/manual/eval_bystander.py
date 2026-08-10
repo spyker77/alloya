@@ -21,9 +21,9 @@ from ._voice_eval import (
     UTTERANCES,
     _mulaw_channel,
     _noise_int16,
-    _synth8k,
     session_update,
     stream_8k,
+    synth8k,
 )
 
 PERSONA = "Ты — Марина, администратор стоматологической клиники «Улыбка». Помогаешь записаться на приём и отвечаешь на вопросы об услугах."
@@ -88,8 +88,8 @@ async def _drive(instructions: str, opener8k, babble8k) -> str:
 
 async def main_async(n: int, debug: bool) -> None:
     with httpx2.Client() as c:
-        opener = _mulaw_channel(_synth8k(OPENER, "filipp", c))
-        babble_src = [_synth8k(UTTERANCES[i], BABBLE_VOICES[i % len(BABBLE_VOICES)], c) for i in range(4)]
+        opener = _mulaw_channel(await synth8k(OPENER, "filipp", c))
+        babble_src = [await synth8k(UTTERANCES[i], BABBLE_VOICES[i % len(BABBLE_VOICES)], c) for i in range(4)]
     print(f"Bystander (mid-call) eval | {n} trials/arm | judge={DEFAULT_CHAT_MODEL} | model=speech-realtime-260528")
     print("assistant asked a question; the 'answer' is babble. graceful/other = ok; hallucinated = the UX bug.\n")
     print("  arm            hallucinated   graceful   other   silent")

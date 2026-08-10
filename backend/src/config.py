@@ -18,7 +18,8 @@ class Config(BaseSettings):
     YANDEX_FOLDER_ID: str = Field(default="")
     YANDEX_REALTIME_BASE_URL: str = Field(default="wss://ai.api.cloud.yandex.net")
     YANDEX_BASE_URL: str = Field(default="https://ai.api.cloud.yandex.net/v1")  # chat/vector-store REST base
-    SPEECHKIT_TTS_URL: str = Field(default="https://tts.api.cloud.yandex.net/tts/v3/utteranceSynthesis")
+    SPEECHKIT_TTS_ENDPOINT: str = Field(default="tts.api.cloud.yandex.net:443")  # host:port, the SDK's shape
+    SPEECHKIT_TTS_TLS: bool = Field(default=True)  # off only for the plaintext e2e fake
     TIMEWEB_AI_API_KEY: str = Field(default="")
     OPENROUTER_API_KEY: str = Field(default="")
     GOOGLE_API_KEY: str = Field(default="")

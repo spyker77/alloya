@@ -42,7 +42,7 @@ def _fake_synth(monkeypatch):
     async def _synth(text, voice, role, sample_rate=None):
         return b"\x00\x00" * 240  # deterministic PCM — the play path runs for real, only the network TTS is faked
 
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_speech", _synth)
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_injected_line", _synth)
 
 
 @pytest.fixture(autouse=True)
@@ -74,8 +74,6 @@ class CallerEar:
 
 
 class ParityLeg:
-    """A real call handler + a uniform probe over its caller-facing sinks, so one spec reads identically on both."""
-
     def __init__(self, name: str, handler) -> None:
         self.name = name
         self.h = handler
@@ -241,7 +239,10 @@ class ParityLeg:
     async def caller_says(self, text: str) -> None:
         if self.name == "web":
             await self.h._handle_openai_message(
-                {"type": "conversation.item.input_audio_transcription.completed", "transcript": text}
+                {
+                    "type": "conversation.item.input_audio_transcription.completed",
+                    "transcript": text,
+                }
             )
         else:
             await self.h._handle_transcription({"transcript": text})
@@ -264,7 +265,10 @@ class ParityLeg:
             await self.h._handle_openai_message({"type": "input_audio_buffer.speech_started"})
             await self.h._handle_openai_message({"type": "input_audio_buffer.speech_stopped"})
             await self.h._handle_openai_message(
-                {"type": "conversation.item.input_audio_transcription.completed", "transcript": text}
+                {
+                    "type": "conversation.item.input_audio_transcription.completed",
+                    "transcript": text,
+                }
             )
         else:
             await self.h._handle_speech_started_event({})
@@ -598,7 +602,7 @@ async def test_parity_no_phantom_line_when_synth_fails(make_leg, monkeypatch):
     async def _boom(text, voice, role, sample_rate=None):
         raise RuntimeError("speechkit unavailable")
 
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_speech", _boom)  # overrides _fake_synth
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_injected_line", _boom)
     leg = make_leg()
 
     await leg.nudge(20, 30)  # the check-in wants to fire, but synth raises
@@ -626,7 +630,9 @@ async def test_parity_control_acted_suppresses_dead_turn_recovery(make_leg):
 
     async def _decided():
         return ControlOutcome(
-            ControlAction.ROUTE, TeammateRef(assistant_id=uuid4(), name="Tech", description="d"), None
+            ControlAction.ROUTE,
+            TeammateRef(assistant_id=uuid4(), name="Tech", description="d"),
+            None,
         )
 
     leg.h._control_task = asyncio.ensure_future(_decided())
@@ -1233,7 +1239,8 @@ async def test_parity_a_failed_greeting_response_still_arms_caller_vad(make_leg)
     leg.fail_mid_response()
 
     await leg.response_done(
-        [{"type": "message", "content": [{"type": "audio", "transcript": "Здравствуйте!"}]}], heard=True
+        [{"type": "message", "content": [{"type": "audio", "transcript": "Здравствуйте!"}]}],
+        heard=True,
     )
 
     assert not leg.h.state.waiting_for_initial_greeting

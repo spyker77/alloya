@@ -1,27 +1,40 @@
-import base64
+import asyncio
+import sys
+from collections.abc import AsyncIterator
 
-import orjson
-from starlette.applications import Starlette
-from starlette.requests import Request
-from starlette.responses import PlainTextResponse
-from starlette.routing import Route
+import grpc
+from yandex.cloud.ai.tts.v3 import tts_pb2, tts_service_pb2_grpc
 
-SILENT_CHUNK = base64.b64encode(b"\x00" * 640).decode()
-
-
-async def _synthesize(request: Request) -> PlainTextResponse:
-    return PlainTextResponse(orjson.dumps({"result": {"audioChunk": {"data": SILENT_CHUNK}}}).decode() + "\n")
+SILENT_FRAME = b"\x00" * 640
+CHUNK_COUNT = 3
+EXPECTED_AUDIO = SILENT_FRAME * CHUNK_COUNT
 
 
-def build_app() -> Starlette:
-    return Starlette(routes=[Route("/tts/v3/utteranceSynthesis", _synthesize, methods=["POST"])])
+class FakeSynthesizer(tts_service_pb2_grpc.SynthesizerServicer):
+    def __init__(self) -> None:
+        self.requests: list[tts_pb2.UtteranceSynthesisRequest] = []
+
+    async def UtteranceSynthesis(self, request, context) -> AsyncIterator[tts_pb2.UtteranceSynthesisResponse]:
+        self.requests.append(request)
+        for _ in range(CHUNK_COUNT):
+            yield tts_pb2.UtteranceSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=SILENT_FRAME))
+
+
+def build_server(port: int, host: str) -> tuple[grpc.aio.Server, int, FakeSynthesizer]:
+    server = grpc.aio.server()
+    synthesizer = FakeSynthesizer()
+    tts_service_pb2_grpc.add_SynthesizerServicer_to_server(synthesizer, server)
+    bound_port = server.add_insecure_port(f"{host}:{port}")
+    return server, bound_port, synthesizer
+
+
+async def serve(port: int, host: str) -> None:
+    server, port, _ = build_server(port, host)
+    await server.start()
+    await server.wait_for_termination()
 
 
 if __name__ == "__main__":
-    import sys
-
-    import uvicorn
-
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 9103
     host = sys.argv[2] if len(sys.argv) > 2 else "0.0.0.0"
-    uvicorn.run(build_app(), host=host, port=port, log_level="warning")
+    asyncio.run(serve(port, host))

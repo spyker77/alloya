@@ -40,6 +40,8 @@ make manual M=<harness> [ARGS="..."]
 | `sweep_transcript_fidelity` | **Sole guard** that what the caller HEARS equals what the transcript SHOWS, through the real `TurnEngine`. | real model |
 | `probe_greeting_fidelity` | Verbatim consent/greeting delivery as a RATE at n≥10. | real model, cents |
 | `probe_recorder_concurrency` | How many simultaneous recorded calls one worker carries before the tape drifts off wallclock. | CPU only, in-container |
+| `probe_stt_post_transfer` | Can SpeechKit transcribe the caller↔operator legs from BYTES (no bucket), with per-channel attribution and word timings? | real SpeechKit — kopecks |
+| `probe_speechkit_matrix` | Races every SpeechKit approach head to head on the real service (`--lane tts\|stt`): does synthesis actually stream, and does the 4× cheaper `deferred-general` recognition tier cost us accuracy? | real SpeechKit — a few ₽ |
 | `probe_action_ux` | How a side action reads to the caller (filler → confirmation shape). | real model, dev stack up |
 | `probe_realtime_caller` | gpt-realtime CALLER driving our `/web-call` — the in-the-loop turn-taking validator. | **blocked**: needs an OpenAI key + ZDR |
 | `probe_mcp_team` | MCP tools reaching a team assistant end to end. | **blocked**: same |

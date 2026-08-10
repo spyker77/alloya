@@ -60,6 +60,7 @@ from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
 from src.infrastructure.rate_limiter import RateLimitConfig
 from src.infrastructure.redis import get_redis, redis_context
+from src.infrastructure.speechkit import get_ai_studio
 from src.infrastructure.storage import close_storage, init_storage, save_file
 from src.integrations import registry as integration_registry
 from src.integrations.base import (
@@ -156,6 +157,13 @@ async def _clear_integration_token_cache():
         async for key in redis.scan_iter(match="integration:*:token:*"):
             await redis.delete(key)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _clear_ai_studio_cache():
+    get_ai_studio.cache_clear()
+    yield
+    get_ai_studio.cache_clear()
 
 
 @pytest.fixture(autouse=True)

@@ -1,44 +1,54 @@
-import base64
+from functools import cache
 
-import httpx2
-import orjson
+import grpc
+from yandex_ai_studio_sdk import AsyncAIStudio
+from yandex_ai_studio_sdk.retry import RetryPolicy
 
 from src.config import CONFIG
 
-TTS_TIMEOUT_SECONDS = 8.0
+TTS_SERVICE_NAME = "ai-tts-v3"
+MP3_FORMAT = "mp3"
+LOUDNESS_NORMALIZATION = "lufs"
+
+TTS_INJECTED_TIMEOUT_SECONDS = 2.0
+TTS_PREVIEW_TIMEOUT_SECONDS = 8.0
+TTS_RETRY_POLICY = RetryPolicy(
+    max_attempts=2,
+    initial_backoff=0.15,
+    max_backoff=0.3,
+    jitter=0.0,
+    retriable_codes=(grpc.StatusCode.UNAVAILABLE,),
+)
 
 
-async def synthesize_speech(text: str, voice: str, role: str, sample_rate: int | None = None) -> bytes:
-    # sample_rate set → raw LINEAR16 PCM at that rate (for injecting straight into a live call); else an MP3 container.
-    headers = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}", "x-folder-id": CONFIG.YANDEX_FOLDER_ID}
-    output_spec = (
-        {"rawAudio": {"audioEncoding": "LINEAR16_PCM", "sampleRateHertz": sample_rate}}
-        if sample_rate is not None
-        else {"containerAudio": {"containerAudioType": "MP3"}}
+@cache
+def get_ai_studio() -> AsyncAIStudio:
+    return AsyncAIStudio(
+        folder_id=CONFIG.YANDEX_FOLDER_ID,
+        auth=CONFIG.YANDEX_API_KEY,
+        service_map={TTS_SERVICE_NAME: CONFIG.SPEECHKIT_TTS_ENDPOINT},
+        verify=CONFIG.SPEECHKIT_TTS_TLS,
+        retry_policy=TTS_RETRY_POLICY,
     )
-    body = {
-        "text": text,
-        "outputAudioSpec": output_spec,
-        "hints": [{"voice": voice}, {"role": role}],
-        "loudnessNormalizationType": "LUFS",
-        "unsafeMode": True,
-    }
-    audio = bytearray()
-    async with httpx2.AsyncClient(timeout=TTS_TIMEOUT_SECONDS) as client:
-        resp = await client.post(CONFIG.SPEECHKIT_TTS_URL, headers=headers, content=orjson.dumps(body))
-        if resp.is_error:
-            raise RuntimeError(f"SpeechKit HTTP {resp.status_code}: {resp.text[:300]}")
-        for line in resp.text.splitlines():
-            if not line.strip():
-                continue
-            event = orjson.loads(line)
-            # tts/v3 streams NDJSON; a mid-stream failure arrives as an in-band error frame under an
-            # already-sent HTTP 200 — raise so callers see a failure, not a silently-truncated clip.
-            if "error" in event:
-                raise RuntimeError(f"SpeechKit synthesis error: {event['error']}")
-            chunk = event.get("result", {}).get("audioChunk", {}).get("data")
-            if chunk:
-                audio.extend(base64.b64decode(chunk))
-    if not audio:
+
+
+async def synthesize(text: str, voice: str, role: str, audio_format, timeout: float) -> bytes:
+    tts = get_ai_studio().speechkit.text_to_speech(
+        voice=voice,
+        role=role,
+        audio_format=audio_format,
+        loudness_normalization=LOUDNESS_NORMALIZATION,
+    )
+    result = await tts.run(text, timeout=timeout)
+    if not result.data:
         raise RuntimeError("SpeechKit returned no audio")
-    return bytes(audio)
+    return result.data
+
+
+async def synthesize_injected_line(text: str, voice: str, role: str, sample_rate: int) -> bytes:
+    audio_format = get_ai_studio().speechkit.AudioFormat.PCM16(sample_rate)
+    return await synthesize(text, voice, role, audio_format, TTS_INJECTED_TIMEOUT_SECONDS)
+
+
+async def synthesize_preview_clip(text: str, voice: str, role: str) -> bytes:
+    return await synthesize(text, voice, role, MP3_FORMAT, TTS_PREVIEW_TIMEOUT_SECONDS)

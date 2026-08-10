@@ -168,7 +168,8 @@ services:
       MEDIA_STREAM_SCHEME: ws
       YANDEX_REALTIME_BASE_URL: ws://fake-yandex:9101
       YANDEX_BASE_URL: http://fake-classifier:9102/v1 # control-plane classifier → deterministic fake
-      SPEECHKIT_TTS_URL: http://fake-speechkit:9103/tts/v3/utteranceSynthesis # injected-audio synth → fake
+      SPEECHKIT_TTS_ENDPOINT: fake-speechkit:9103 # injected-audio synth → fake
+      SPEECHKIT_TTS_TLS: "false"
       LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: e2e-loopback
       LIVEKIT_API_URL: http://livekit-server:7880
       LIVEKIT_API_KEY: devkey

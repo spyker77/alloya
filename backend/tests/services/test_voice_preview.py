@@ -6,7 +6,7 @@ from src.services import voice_preview
 
 async def test_synthesizes_given_text_with_voice_and_role(monkeypatch):
     synth = AsyncMock(return_value=b"ID3_MP3")
-    monkeypatch.setattr(voice_preview, "synthesize_speech", synth)
+    monkeypatch.setattr(voice_preview, "synthesize_preview_clip", synth)
 
     audio = await voice_preview.synthesize_preview(YandexVoiceEnum.KIRILL, YandexAmpluaEnum.STRICT, "Привет, доктор")
 
@@ -15,7 +15,7 @@ async def test_synthesizes_given_text_with_voice_and_role(monkeypatch):
 
 
 async def test_synthesis_failure_returns_none(monkeypatch):
-    monkeypatch.setattr(voice_preview, "synthesize_speech", AsyncMock(side_effect=RuntimeError("boom")))
+    monkeypatch.setattr(voice_preview, "synthesize_preview_clip", AsyncMock(side_effect=RuntimeError("boom")))
 
     audio = await voice_preview.synthesize_preview(YandexVoiceEnum.MARINA, YandexAmpluaEnum.NEUTRAL, "текст")
 
