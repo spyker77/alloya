@@ -1,21 +1,25 @@
 import ast
 import importlib
+import inspect
 import re
+import textwrap
 from dataclasses import fields
 from pathlib import Path
 
 import pytest
 import tests.e2e
 import tests.manual
+from tests.handlers._factories import make_call_handler, make_web_handler
 
-from src.enums.billing import PaymentProviderEnum
+from src.enums.billing import CostCategoryEnum, PaymentProviderEnum
+from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.realtime_provider import (
     OpenAIRealtimeProvider,
     RealtimeProvider,
     YandexRealtimeProvider,
 )
 from src.handlers.call_helpers.state import CallState, ConversationState
-from src.handlers.web_call import WebCallState
+from src.handlers.web_call import WebCallHandler, WebCallState
 from src.infrastructure.payments.base import CARD_PROVIDERS, WIRE_PROVIDERS, CardProvider, WireProvider
 from src.infrastructure.payments.bepaid import BePaidProvider
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
@@ -31,13 +35,7 @@ SRC = Path(tests.manual.__file__).parents[2] / "src"
 ASSEMBLER = "assemble_system_prompt"
 OPERATOR_PROMPT_NAMES = {"KB_SALON_PROMPT", "SALON_PROMPT", "PROHIBITION_HEAVY_PROMPT", "SHARED_BEHAVIOUR"}
 
-REQUIRED_KWARGS = {
-    "TeammateRef": (
-        ("specialty",),
-        "services/call.py always sets specialty=row.specialty, derived once at save time; a roster without it "
-        "is a state the production loader cannot emit, and measuring it produced a false 8%-routing defect",
-    ),
-}
+REQUIRED_KWARGS = {"TeammateRef": ("specialty",)}
 
 PRODUCTION_LOADERS = {
     "AssistantConfig": "CallService.load_assistant_config() — hand-built config drifts from what a real call carries",
@@ -82,16 +80,16 @@ def test_production_shaped_objects_are_not_hand_built(path):
         if name in PRODUCTION_LOADERS:
             pytest.fail(f"{path.name} hand-builds {name}; production builds it via {PRODUCTION_LOADERS[name]}")
         if name in REQUIRED_KWARGS:
-            required, why = REQUIRED_KWARGS[name]
+            required = REQUIRED_KWARGS[name]
             supplied = {kw.arg for kw in node.keywords}
             missing = set(required) - supplied
-            assert not missing, f"{path.name} constructs {name} without {sorted(missing)} — {why}"
+            assert not missing
 
 
 def test_e2e_seed_gives_every_assistant_a_specialty():
     tree = ast.parse(E2E_SEED.read_text(encoding="utf-8"))
     factories = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_assistant"]
-    assert factories, "the e2e assistant factory was renamed; this guard needs repointing"
+    assert factories
     keys = {
         key.value
         for factory in factories
@@ -227,6 +225,45 @@ def test_every_implementation_satisfies_the_seam_it_is_handed_to(seam, protocol,
 
 def test_every_payment_provider_is_classified_into_exactly_one_role():
     card, wire = set(CARD_PROVIDERS), set(WIRE_PROVIDERS)
-    assert not card & wire, f"{sorted(m.value for m in card & wire)} is in both role tuples"
+    assert not card & wire
     unclassified = set(PaymentProviderEnum) - card - wire - {PaymentProviderEnum.BANK_TRANSFER}
     assert not unclassified
+
+
+@pytest.mark.parametrize(
+    ("handler_class", "factory"),
+    [(CallWebSocketHandler, make_call_handler), (WebCallHandler, make_web_handler)],
+    ids=lambda value: getattr(value, "__name__", str(value)),
+)
+def test_the_handler_factory_sets_every_attribute_production_does(handler_class, factory):
+    source = textwrap.dedent(inspect.getsource(handler_class.__init__))
+    produced = {
+        target.attr
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self"
+    }
+
+    built = factory()
+    missing = {name for name in produced if not hasattr(built, name)}
+
+    assert not missing
+
+
+def test_every_cost_category_is_wired_somewhere_in_src():
+    src_root = Path(inspect.getfile(CostCategoryEnum)).parent.parent
+    referenced: set[str] = set()
+    for path in src_root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "CostCategoryEnum"
+            ):
+                referenced.add(node.attr)
+
+    planned = {"TELEPHONY_SMS", "CALL_LABELING"}
+    missing = {member.name for member in CostCategoryEnum} - referenced - planned
+    assert not missing

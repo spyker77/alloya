@@ -20,11 +20,18 @@ class Unit(StrEnum):
     OUTPUT_AUDIO_SECOND = "output_audio_second"
 
 
+class ModelKind(StrEnum):
+    CHAT = "chat"
+    REALTIME = "realtime"
+    TRANSCRIPTION = "transcription"
+
+
 @dataclass(frozen=True)
 class ModelSpec:
     id: str
     display_name: str
     provider: ModelProviderEnum
+    kind: ModelKind
     rpm: int
     currency: CurrencyEnum = CurrencyEnum.USD
     rates: dict[Unit, float] = field(default_factory=dict)
@@ -36,6 +43,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         id="gpt-realtime-2.1",
         display_name="GPT Realtime 2.1",
         provider=ModelProviderEnum.OPENAI,
+        kind=ModelKind.REALTIME,
         rpm=200,
         rates={
             Unit.INPUT_TEXT_TOKEN: 4.0 / PER_M,
@@ -51,6 +59,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         id="speech-realtime-260528",
         display_name="Yandex Realtime",
         provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.REALTIME,
         rpm=100,
         currency=CurrencyEnum.RUB,
         rates={
@@ -64,10 +73,20 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         },
         voices=tuple(YandexVoiceEnum),
     ),
+    "speechkit-stt-streaming": ModelSpec(
+        id="speechkit-stt-streaming",
+        display_name="SpeechKit Streaming STT",
+        provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.TRANSCRIPTION,
+        rpm=100,
+        currency=CurrencyEnum.RUB,
+        rates={Unit.INPUT_AUDIO_SECOND: 0.1626 / 15},
+    ),
     "speech-realtime-deepseek-v4-flash": ModelSpec(
         id="speech-realtime-deepseek-v4-flash",
         display_name="Yandex Realtime (DeepSeek v4 Flash) — eval only",
         provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.REALTIME,
         rpm=100,
         currency=CurrencyEnum.RUB,
         rates={
@@ -85,6 +104,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         id="gpt-5.6-sol",
         display_name="GPT-5.6 Sol",
         provider=ModelProviderEnum.OPENAI,
+        kind=ModelKind.CHAT,
         rpm=500,
         rates={Unit.INPUT_TEXT_TOKEN: 5.0 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 30.0 / PER_M},
     ),
@@ -92,6 +112,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         id="yandexgpt-5.1",
         display_name="YandexGPT Pro 5.1",
         provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.CHAT,
         rpm=200,
         currency=CurrencyEnum.RUB,
         rates={
@@ -106,6 +127,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         id="aliceai-llm-flash",
         display_name="Alice AI LLM Flash",
         provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.CHAT,
         rpm=200,
         currency=CurrencyEnum.RUB,
         rates={
@@ -120,6 +142,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
 
 DEFAULT_CHAT_MODEL = "gpt-5.6-sol"
 DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
+STREAMING_STT_MODEL = "speechkit-stt-streaming"
 DEFAULT_REALTIME_MODEL = "speech-realtime-260528"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 

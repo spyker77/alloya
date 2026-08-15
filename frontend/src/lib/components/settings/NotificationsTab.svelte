@@ -17,6 +17,7 @@
 	import { isChannelComingSoon } from '$lib/data/notification-channel-status';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
+	import { SkeletonRows } from '$lib/components/ui/skeleton';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Badge, type BadgeVariant } from '$lib/components/ui/badge';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -168,9 +169,7 @@
 	</CardHeader>
 	<CardContent>
 		{#if initialLoad.isLoading}
-			<div class="flex items-center justify-center py-8">
-				<Spinner size="md" />
-			</div>
+			<SkeletonRows flat />
 		{:else if initialLoad.error}
 			<LoadError onRetry={() => initialLoad.run()} />
 		{:else if catalog.length === 0}

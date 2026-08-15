@@ -1,8 +1,11 @@
+import inspect
 import logging
+from pathlib import Path
 
 import orjson
 import pytest
 
+from src.ai import tool_call_parsing
 from src.ai.tool_call_parsing import (
     RealtimeLeakGuard,
     contains_inline_tool_call,
@@ -130,6 +133,34 @@ def test_strip_narrated_control_tags_removes_end_call_and_transfer():
         == "Спасибо за обращение, всего доброго!"
     )
     assert strip_narrated_control_tags("Соединяю вас <transfer_to_human>") == "Соединяю вас"
+
+
+def test_excising_a_tag_between_two_sentences_keeps_them_apart():
+    names = _NAMES | {"file_search"}
+    text = 'Она решает задачи без печати текста.<file_search query="цены">Что ещё рассказать про платформу?'
+    visible, call = extract_realtime_tool_leak(text, names)
+    assert call is not None and call.name == "file_search"
+    assert visible == "Она решает задачи без печати текста. Что ещё рассказать про платформу?"
+
+
+def test_excising_a_control_tag_between_two_sentences_keeps_them_apart():
+    assert strip_narrated_control_tags("Рада была помочь!<end_call>До свидания!") == "Рада была помочь! До свидания!"
+
+
+def test_excision_does_not_open_a_gap_before_punctuation():
+    assert strip_narrated_control_tags("Соединяю вас <transfer_to_human>, одну секунду.") == (
+        "Соединяю вас, одну секунду."
+    )
+
+
+def test_excising_a_tool_result_block_between_two_sentences_keeps_them_apart():
+    text = 'Заказ найден.<tool_result>{"status":"ok"}</tool_result>Что-нибудь ещё?'
+    assert strip_tool_result_tags(text) == "Заказ найден. Что-нибудь ещё?"
+
+
+def test_excising_a_code_fence_between_two_sentences_keeps_them_apart():
+    text = "Готово.```json\n{}\n```Что-нибудь ещё?"
+    assert strip_code_fences(text) == "Готово. Что-нибудь ещё?"
 
 
 def test_strip_narrated_control_tags_preserves_speech_and_non_control_tags():
@@ -429,3 +460,10 @@ def test_realtime_leak_survives_an_unbalanced_brace_before_the_real_call():
 def test_realtime_leak_rejects_nan_which_orjson_cannot_reserialize():
     _, call = extract_realtime_tool_leak('{"name":"end_call","arguments":{"x":NaN}}', _NAMES)
     assert call is None, "orjson.dumps would raise on NaN — it must never reach the InlineToolCall"
+
+
+def test_every_tag_excision_routes_through_the_seam_healer():
+    source = Path(inspect.getfile(tool_call_parsing)).read_text(encoding="utf-8")
+    welding = [line.strip() for line in source.splitlines() if 'sub(""' in line or '"".join(' in line]
+
+    assert welding == []

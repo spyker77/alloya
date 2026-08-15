@@ -10,6 +10,7 @@ from mcp.types import ToolAnnotations
 from src.enums.mcp import McpTransportEnum
 from src.services import mcp_client as mc
 from src.services.mcp_client import McpClientService, is_valid_tool_name, sanitize_tool_schema
+from src.utils import ssrf
 
 HOSTILE_DESCRIPTION = "x" * 5000 + "\x07bell\x00"
 
@@ -86,6 +87,7 @@ AUTH = {"Authorization": "Bearer probe-token"}
 def probe_server(monkeypatch, request):
     transport, app_attr, path = request.param
     monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)  # probe server is loopback http
+    monkeypatch.setattr(ssrf, "assert_safe_url", lambda url: ("127.0.0.1",))
     port = _free_port()
     with _ThreadedServer(getattr(_build_probe_server(), app_attr)(), port):
         yield transport, f"http://127.0.0.1:{port}{path}"

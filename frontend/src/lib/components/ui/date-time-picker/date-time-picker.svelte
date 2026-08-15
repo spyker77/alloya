@@ -161,7 +161,7 @@
 											<DatePicker.Cell {date} month={month.value} class="relative p-0 text-center text-sm">
 												<DatePicker.Day
 													class={cn(
-														'relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-sm font-normal transition-all',
+														'duration-fast relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-sm font-normal transition-colors',
 														'hover:bg-muted',
 														'data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:font-medium',
 														'data-[disabled]:text-muted-foreground/30 data-[disabled]:pointer-events-none',

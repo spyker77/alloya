@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import { motionMs, prefersReducedMotion } from '$lib/motion';
 	import type { SpeakerType } from '$lib/constants';
 	import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
 
@@ -199,13 +200,25 @@
 			</MessageList>
 
 			{#if callState.step === 'ended' && callState.summary}
-				<div transition:slide={{ duration: 250, easing: cubicOut }} class="shrink-0">
+				<div
+					transition:slide={{
+						duration: prefersReducedMotion.current ? 0 : motionMs('--motion-slow', 300),
+						easing: cubicOut
+					}}
+					class="shrink-0"
+				>
 					<SummarySection summary={callState.summary} class="border-border border-t px-5 pt-4 pb-3" />
 				</div>
 			{/if}
 
 			{#if callState.moodPoints.length > 0}
-				<div transition:slide={{ duration: 250, easing: cubicOut }} class="shrink-0">
+				<div
+					transition:slide={{
+						duration: prefersReducedMotion.current ? 0 : motionMs('--motion-slow', 300),
+						easing: cubicOut
+					}}
+					class="shrink-0"
+				>
 					<MoodSection
 						points={isSyncEnabled && moodSyncData ? moodSyncData.points : callState.moodPoints}
 						sentiment={callState.sentiment}
@@ -228,7 +241,7 @@
 				<span class="sr-only">{m.common_close()}</span>
 			</button>
 			<div class="bg-error/10 flex h-16 w-16 items-center justify-center rounded-full">
-				<CircleAlert class="text-error h-8 w-8" aria-hidden="true" />
+				<CircleAlert class="text-error-700 h-8 w-8" aria-hidden="true" />
 			</div>
 			<div>
 				<p class="text-foreground text-lg font-semibold">{m.website_testcall_errortitle()}</p>

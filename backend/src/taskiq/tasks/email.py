@@ -13,6 +13,7 @@ from src.infrastructure.db import db_context
 from src.infrastructure.storage import get_file_url
 from src.models.call import Call
 from src.models.workspace import Workspace
+from src.security.jwt import VERIFY_TOKEN_TTL
 from src.services.email import (
     RU_MONTHS_GENITIVE,
     send_contact_form_notification,
@@ -22,6 +23,7 @@ from src.services.email import (
     send_invoice_request_notification,
     send_password_reset_email,
     send_transcript_email,
+    send_verification_email,
 )
 from src.taskiq import broker
 from src.utils.phone import counterparty_number
@@ -105,8 +107,7 @@ async def send_invitation_email_task(
 ) -> dict[str, Any]:
     # Onboarding-critical: raise on failure so a transient outage retries (idempotent resend).
     logger.info(f"Sending invitation email for workspace {workspace_name}")
-    base_url = CONFIG.PUBLIC_BASE_URL
-    invite_url = f"{base_url}/join?invite={invite_code}"
+    invite_url = CONFIG.invite_url(invite_code)
     expires_at = from_iso(expires_at_iso) if expires_at_iso else None
 
     success = await send_invitation_email(
@@ -204,13 +205,25 @@ async def send_erasure_confirmation_email_task(
 async def send_password_reset_email_task(to_email: str, reset_token: str) -> dict[str, Any]:
     # Security-critical: raise on failure so a transient outage retries (the token TTL still bounds it).
     logger.info("Sending password reset email")
-    base_url = CONFIG.PUBLIC_BASE_URL
-    reset_url = f"{base_url}/password/reset?token={reset_token}"
+    reset_url = CONFIG.password_reset_url(reset_token)
 
     success = await send_password_reset_email(to_email=to_email, reset_url=reset_url, expires_in_minutes=30)
     if not success:
         raise RuntimeError("Password reset email failed — retrying")
     logger.info("Password reset email sent")
+    return {"status": "sent"}
+
+
+@broker.task(retry_on_error=True, max_retries=3)
+async def send_verification_email_task(to_email: str, verify_token: str) -> dict[str, Any]:
+    logger.info("Sending verification email")
+    verify_url = CONFIG.verify_email_url(verify_token)
+
+    expires_in_hours = int(VERIFY_TOKEN_TTL.total_seconds() // 3600)
+    success = await send_verification_email(to_email=to_email, verify_url=verify_url, expires_in_hours=expires_in_hours)
+    if not success:
+        raise RuntimeError("Verification email failed — retrying")
+    logger.info("Verification email sent")
     return {"status": "sent"}
 
 
@@ -268,8 +281,7 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
         ]
 
     try:
-        base_url = CONFIG.PUBLIC_BASE_URL
-        dashboard_url = f"{base_url}/dashboard/calls"
+        dashboard_url = CONFIG.CALLS_URL
 
         success = await send_daily_digest_email(
             to_emails=to_emails,

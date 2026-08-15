@@ -111,8 +111,27 @@ async def place_outbound_call(
         logger.info(f"Dial race for client_reference {client_reference!r}; replaying call {existing.id}")
         return _matching_replay(existing, called_number, assistant_id)
     if scheduled_at is None:
-        await process_call_task.kiq(str(call.id))
+        await enqueue_call_or_discard(db, call)
         logger.info(f"Queued outbound call {call.id} for workspace {workspace_id}")
     else:
         logger.info(f"Scheduled outbound call {call.id} for {scheduled_at} (workspace {workspace_id})")
     return call
+
+
+async def enqueue_call_or_discard(db: AsyncSession, call: Call) -> None:
+    try:
+        await process_call_task.kiq(str(call.id))
+    except Exception:
+        await db.delete(call)
+        await db.commit()
+        logger.exception(f"Enqueue failed for call {call.id}; discarded so a retry can dial")
+        raise
+
+
+async def enqueue_paced_call(call_id: UUID) -> bool:
+    try:
+        await process_call_task.kiq(str(call_id))
+        return True
+    except Exception:
+        logger.exception(f"Failed to queue paced call {call_id}; left for the reaper")
+        return False

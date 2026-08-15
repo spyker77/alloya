@@ -1,0 +1,88 @@
+import asyncio
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from tests.handlers._factories import make_call_handler, make_web_handler
+
+from src.handlers.call_helpers import control_plane
+from src.handlers.call_helpers.turn_engine import ForwardAudio
+
+FRAGMENT = "мне нужно записаться на"
+REPLY = "Конечно, на какой день вас записать?"
+
+LEGS = pytest.mark.parametrize("factory", [make_call_handler, make_web_handler], ids=["telephony", "web"])
+
+
+def quiet(handler):
+    handler.update_call_messages = AsyncMock(return_value=True)
+    handler._launch_control_decision = Mock()
+    handler._cp_commit_assistant_turn = AsyncMock()
+    handler._cp_record_response_usage = AsyncMock()
+    handler._cp_spawn_control_tail = Mock()
+    return handler
+
+
+def response_done(text: str) -> dict:
+    return {
+        "response": {
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_audio", "transcript": text}],
+                }
+            ]
+        }
+    }
+
+
+@LEGS
+async def test_a_reply_finishing_inside_the_hold_is_still_the_callers_turn(factory, monkeypatch):
+    monkeypatch.setattr(control_plane, "PATIENCE_HOLD_MS", 10)
+    monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
+    handler = quiet(factory())
+    handler._deliver_released_audio = AsyncMock()
+
+    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    assert handler.turn.gate_audio("item-1", "AAAA") == []
+    handler.turn.patience_deadline = handler.turn._now() + 0.01
+    await handler._cp_finish_response(response_done(REPLY))
+
+    handler._cp_commit_assistant_turn.assert_awaited_once()
+    assert handler._cp_commit_assistant_turn.await_args.args[0] == REPLY
+
+    produced = handler._cp_spawn_control_tail.call_args.args[1]
+    assert produced is True
+    assert handler.state.last_response_heard is True
+
+    await asyncio.sleep(0.1)
+    handler._deliver_released_audio.assert_awaited_once()
+
+
+@LEGS
+async def test_a_reply_the_caller_talked_over_is_never_committed(factory, monkeypatch):
+    monkeypatch.setattr(control_plane, "PATIENCE_HOLD_MS", 10)
+    monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
+    handler = quiet(factory())
+    handler._deliver_released_audio = AsyncMock()
+
+    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    handler.turn.gate_audio("item-1", "AAAA")
+    handler.turn.on_speech_started()
+    await handler._cp_finish_response(response_done(REPLY))
+
+    handler._cp_commit_assistant_turn.assert_not_awaited()
+    await asyncio.sleep(0.1)
+    handler._deliver_released_audio.assert_not_awaited()
+
+
+@LEGS
+async def test_released_audio_holds_the_silence_clock_through_playback(factory):
+    handler = quiet(factory())
+    handler._cp_hold_through_playback = Mock()
+    handler._emit_audio_frame = AsyncMock(return_value=True)
+    handler.send_to_browser = AsyncMock()
+
+    await handler._deliver_released_audio([ForwardAudio("AAAA")])
+
+    handler._cp_hold_through_playback.assert_called()

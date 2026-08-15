@@ -1,10 +1,12 @@
 from .api_key import APIKey
 from .assistant import Assistant
 from .assistant_guideline import AssistantGuideline
+from .balance_entry import BalanceEntry
 from .billing import BillingPlan, Invoice, LegalEntityProfile, Payment, Subscription
 from .call import Call
 from .call_session import CallSession
 from .campaign import Campaign
+from .campaign_attestation import CampaignAttestation
 from .consent import Consent
 from .conversion_event import ConversionEvent
 from .cost_event import CostEvent
@@ -24,10 +26,12 @@ __all__ = [
     "APIKey",
     "Assistant",
     "AssistantGuideline",
+    "BalanceEntry",
     "BillingPlan",
     "Call",
     "CallSession",
     "Campaign",
+    "CampaignAttestation",
     "Consent",
     "ConversionEvent",
     "CostEvent",

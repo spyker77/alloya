@@ -7,12 +7,13 @@ from yandex_ai_studio_sdk.retry import RetryPolicy
 from src.config import CONFIG
 
 TTS_SERVICE_NAME = "ai-tts-v3"
+STT_SERVICE_NAME = "ai-stt-v3"
 MP3_FORMAT = "mp3"
 LOUDNESS_NORMALIZATION = "lufs"
 
 TTS_INJECTED_TIMEOUT_SECONDS = 2.0
 TTS_PREVIEW_TIMEOUT_SECONDS = 8.0
-TTS_RETRY_POLICY = RetryPolicy(
+SPEECHKIT_RETRY_POLICY = RetryPolicy(
     max_attempts=2,
     initial_backoff=0.15,
     max_backoff=0.3,
@@ -26,9 +27,12 @@ def get_ai_studio() -> AsyncAIStudio:
     return AsyncAIStudio(
         folder_id=CONFIG.YANDEX_FOLDER_ID,
         auth=CONFIG.YANDEX_API_KEY,
-        service_map={TTS_SERVICE_NAME: CONFIG.SPEECHKIT_TTS_ENDPOINT},
-        verify=CONFIG.SPEECHKIT_TTS_TLS,
-        retry_policy=TTS_RETRY_POLICY,
+        service_map={
+            TTS_SERVICE_NAME: CONFIG.SPEECHKIT_TTS_ENDPOINT,
+            STT_SERVICE_NAME: CONFIG.SPEECHKIT_STT_ENDPOINT,
+        },
+        verify=CONFIG.SPEECHKIT_TLS,
+        retry_policy=SPEECHKIT_RETRY_POLICY,
     )
 
 

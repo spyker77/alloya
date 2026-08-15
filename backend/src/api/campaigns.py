@@ -1,12 +1,22 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 
-from src.dependencies import AssistantSvc, CallSvc, CampaignSvc, CurrentUser, WorkspaceAdmin, WorkspaceMember
-from src.enums.campaign import CampaignStatusEnum
+from src.dependencies import (
+    AssistantSvc,
+    CallSvc,
+    CampaignSvc,
+    CurrentUser,
+    JwtUser,
+    VerifiedMember,
+    WorkspaceAdmin,
+    WorkspaceMember,
+)
+from src.enums.campaign import SELF_SERVE_CALL_PURPOSES, CallPurposeEnum, CampaignStatusEnum
 from src.schemas.call import CallListResponse
 from src.schemas.campaign import (
+    CampaignAttestationResponse,
     CampaignContact,
     CampaignCreate,
     CampaignListResponse,
@@ -140,8 +150,55 @@ async def delete_campaign(campaign_id: UUID, ws: WorkspaceAdmin, campaign_servic
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Кампания не найдена")
 
 
+async def require_attestation(campaign, campaign_service) -> None:
+    """Единственная точка, где обзвон допускается к запуску.
+
+    Заказчик — оператор персональных данных своей базы, мы — обработчик по поручению. Без
+    действующего подтверждения кампания не стартует: ни через start, ни через rerun.
+    """
+    if not await campaign_service.attestation_covers(campaign):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Подтвердите, что обзвон идёт по вашей базе клиентов и согласие на обработку получено",
+        )
+
+
+@router.post("/{campaign_id}/attest", status_code=status.HTTP_201_CREATED)
+async def attest_campaign(
+    campaign_id: UUID,
+    call_purpose: CallPurposeEnum,
+    request: Request,
+    user: JwtUser,
+    ws: WorkspaceMember,
+    campaign_service: CampaignSvc,
+) -> CampaignAttestationResponse:
+    """
+    Фиксирует подтверждение заказчика: обзвон идёт по его базе клиентов и согласие на обработку
+    получено. Без действующего подтверждения кампания не запускается. Запись хранит, кто и когда
+    подтвердил, с какого адреса и на какой объём базы — это журнал, которого ждёт ФАС от того,
+    кто ссылается на согласие.
+    """
+    campaign = await campaign_service.get_campaign_by_id(campaign_id, ws.workspace_id)
+    if not campaign:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Кампания не найдена")
+
+    if call_purpose not in SELF_SERVE_CALL_PURPOSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Рекламный обзвон недоступен: нужно предварительное явное согласие абонента на рекламу",
+        )
+
+    attestation = await campaign_service.record_attestation(
+        campaign=campaign,
+        user_id=user.id,
+        call_purpose=call_purpose,
+        client_ip=request.client.host if request.client else None,
+    )
+    return CampaignAttestationResponse.model_validate(attestation)
+
+
 @router.post("/{campaign_id}/start")
-async def start_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_service: CampaignSvc) -> CampaignResponse:
+async def start_campaign(campaign_id: UUID, ws: VerifiedMember, campaign_service: CampaignSvc) -> CampaignResponse:
     """
     Запускает кампанию: планировщик начинает ставить звонки в очередь по её
     расписанию и лимитам. Работает для черновиков и приостановленных кампаний;
@@ -159,6 +216,8 @@ async def start_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_servic
 
     if not campaign.call_list or len(campaign.call_list) == 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="В кампании нет контактов для обзвона")
+
+    await require_attestation(campaign, campaign_service)
 
     started = await campaign_service.start_campaign(campaign_id, ws.workspace_id)
     if not started:
@@ -210,7 +269,7 @@ async def stop_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_service
 
 
 @router.post("/{campaign_id}/rerun")
-async def rerun_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_service: CampaignSvc) -> CampaignResponse:
+async def rerun_campaign(campaign_id: UUID, ws: VerifiedMember, campaign_service: CampaignSvc) -> CampaignResponse:
     """
     Перезапускает завершённую или остановленную кампанию и дозванивается до
     ещё не набранных контактов. Уже сделанные звонки сохраняются и не повторяются.
@@ -224,6 +283,8 @@ async def rerun_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_servic
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Нельзя перезапустить кампанию в статусе {campaign.status}",
         )
+
+    await require_attestation(campaign, campaign_service)
 
     rerun = await campaign_service.rerun_campaign(campaign_id, ws.workspace_id)
     if not rerun:

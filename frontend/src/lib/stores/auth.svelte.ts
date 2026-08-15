@@ -69,6 +69,11 @@ async function init() {
 	}
 }
 
+async function refreshUser() {
+	if (!browser || !state.user) return;
+	state.user = await getMyProfile({ throwOnError: true });
+}
+
 async function retryInit() {
 	state.status = 'loading';
 	await init();
@@ -160,5 +165,6 @@ export const auth = {
 	register,
 	logout,
 	setUser,
-	getUser
+	getUser,
+	refreshUser
 };

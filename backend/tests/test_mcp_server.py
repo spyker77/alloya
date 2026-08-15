@@ -24,6 +24,7 @@ from src.mcp_server import (
     telephony_mcp,
     workspace_tool,
 )
+from src.security.auth import resolve_workspace_from_api_key
 from src.services.api_key import APIKeyService
 from src.services.dial import NoPhoneNumber
 from src.utils.time_utils import utcnow
@@ -54,7 +55,13 @@ async def test_unauthenticated_request_is_rejected_401():
 
 
 async def test_list_calls_is_workspace_scoped(create_call, create_test_user, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     mine = await create_call(called_number="+79990000001")
     foreign = await create_call(owner=await create_test_user(), called_number="+79990000002")
 
@@ -65,7 +72,13 @@ async def test_list_calls_is_workspace_scoped(create_call, create_test_user, tes
 
 
 async def test_list_assistants_is_workspace_scoped(create_assistant, create_test_user, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     mine = await create_assistant()
     foreign = await create_assistant(owner=await create_test_user())
 
@@ -79,7 +92,13 @@ async def test_list_assistants_is_workspace_scoped(create_assistant, create_test
 
 
 async def test_get_call_returns_detail_for_own_call(create_call, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     call = await create_call()
     detail = await get_call(str(call.id))
     assert detail is not None
@@ -88,19 +107,37 @@ async def test_get_call_returns_detail_for_own_call(create_call, test_user):
 
 
 async def test_get_call_returns_none_for_foreign_call(create_call, create_test_user, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     foreign = await create_call(owner=await create_test_user())
     assert await get_call(str(foreign.id)) is None
 
 
 async def test_get_call_foreign_with_transcript_is_none(create_call, create_test_user, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     foreign = await create_call(owner=await create_test_user())
     assert await get_call(str(foreign.id), include_transcript=True) is None  # tenancy holds with the flag too
 
 
 async def test_get_call_includes_ordered_transcript_on_request(create_call, create_message, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     call = await create_call()
     await create_message(call.id, speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!", sequence=0)
     await create_message(call.id, speaker=SpeakerEnum.SYSTEM, content="служебное сообщение", sequence=1)
@@ -120,7 +157,13 @@ async def test_tool_requires_workspace_context():
 
 
 async def test_get_call_includes_recording_when_requested(create_call, test_call, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     with_rec = await get_call(str(test_call.id), include_recording=True)  # test_call has a recording
     assert with_rec.recording_url is not None
     assert (await get_call(str(test_call.id))).recording_url is None  # omitted unless requested
@@ -129,7 +172,13 @@ async def test_get_call_includes_recording_when_requested(create_call, test_call
 
 
 async def test_make_call_queues_and_persists(test_assistant, create_phone_number, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     await create_phone_number()
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
@@ -144,7 +193,13 @@ async def test_make_call_queues_and_persists(test_assistant, create_phone_number
 
 
 async def test_make_call_blocks_foreign_destination(test_assistant, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
         with pytest.raises(ValueError, match="only allowed"):
@@ -153,13 +208,25 @@ async def test_make_call_blocks_foreign_destination(test_assistant, test_user):
 
 
 async def test_make_call_blocks_premium_destination(test_assistant, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     with pytest.raises(ValueError, match="not supported"):
         await make_call(called_number="+78031234567", assistant_id=str(test_assistant.id))
 
 
 async def test_make_call_rejects_foreign_assistant(create_assistant, create_test_user, create_phone_number, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     await create_phone_number()
     foreign = await create_assistant(owner=await create_test_user())
     with patch("src.services.dial.process_call_task") as mock_task:
@@ -170,7 +237,13 @@ async def test_make_call_rejects_foreign_assistant(create_assistant, create_test
 
 
 async def test_make_call_requires_a_phone_number(test_assistant, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
         with pytest.raises(ValueError, match="No connected phone"):
@@ -179,7 +252,13 @@ async def test_make_call_requires_a_phone_number(test_assistant, test_user):
 
 
 async def test_make_call_blocked_when_billing_disallows(test_assistant, create_phone_number, test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     await create_phone_number()
     with (
         patch("src.services.dial.can_workspace_make_calls", AsyncMock(return_value=(False, "no balance"))),
@@ -193,7 +272,13 @@ async def test_make_call_blocked_when_billing_disallows(test_assistant, create_p
 
 
 async def test_make_call_schedules_for_future(test_user, test_assistant, create_phone_number):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     await create_phone_number()
     with patch("src.services.dial.process_call_task") as task:
         task.kiq = AsyncMock()
@@ -207,7 +292,13 @@ async def test_make_call_schedules_for_future(test_user, test_assistant, create_
 
 
 async def test_make_call_rejects_past_schedule(test_user, test_assistant, create_phone_number):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.OWNER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
     await create_phone_number()
     with pytest.raises(ValueError, match="future"):
         await make_call(
@@ -233,16 +324,14 @@ def _http_client(app, key: str | None = None) -> httpx2.AsyncClient:
 async def _api_key(db_session, test_user) -> str:
     async with redis_context() as redis:
         _, plain = await APIKeyService(db_session, redis).create_api_key(
-            test_user.workspace_id, "e2e", test_user.user.id
+            test_user.workspace_id,
+            "e2e",
+            test_user.user.id,
         )
     return plain
 
 
 async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, create_phone_number):
-    """Full protocol coverage in ONE server lifecycle (session_manager.run() is once-per-instance):
-    real client handshake → tool discovery → a read tool → make_call (dispatch mocked) → a guard
-    rejection as a tool error → and an unauthenticated client rejected. Mirrors main.py's mount exactly.
-    """
     app = FastAPI()
     app.mount("/mcp", build_mcp_app())
     key = await _api_key(db_session, test_user)
@@ -296,7 +385,13 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
 
 
 async def test_a_demoted_key_can_no_longer_place_calls(test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.VIEWER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.VIEWER,
+            email_verified=True,
+        )
+    )
 
     with pytest.raises(PermissionError) as exc_info:
         await make_call(called_number="+79991234567", assistant_id=uuid4())
@@ -305,13 +400,19 @@ async def test_a_demoted_key_can_no_longer_place_calls(test_user):
 
 
 async def test_a_viewer_can_still_read(test_user):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.VIEWER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.VIEWER,
+            email_verified=True,
+        )
+    )
     assert await list_calls(limit=1) == []
 
 
 @pytest.mark.parametrize("role", [WorkspaceRoleEnum.MEMBER, WorkspaceRoleEnum.ADMIN, WorkspaceRoleEnum.OWNER])
 async def test_member_and_above_may_still_call(test_user, role):
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=role))
+    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=role, email_verified=True))
 
     with (
         patch("src.mcp_server.place_outbound_call", new=AsyncMock(side_effect=NoPhoneNumber())),
@@ -334,7 +435,13 @@ async def test_the_annotation_is_what_arms_the_guard(test_user):
     async def probe_reader() -> None:
         ran.append("reader")
 
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.VIEWER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.VIEWER,
+            email_verified=True,
+        )
+    )
 
     await probe_reader()
     with pytest.raises(PermissionError):
@@ -348,6 +455,119 @@ async def test_an_unannotated_tool_counts_as_a_write(test_user):
     async def probe_unannotated() -> None:
         return None
 
-    _principal_ctx.set(McpPrincipal(workspace_id=test_user.workspace_id, role=WorkspaceRoleEnum.VIEWER))
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.VIEWER,
+            email_verified=True,
+        )
+    )
     with pytest.raises(PermissionError):
         await probe_unannotated()
+
+
+async def test_mcp_refuses_to_dial_for_an_unconfirmed_account(test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=False,
+        )
+    )
+
+    with pytest.raises(PermissionError, match="email"):
+        await make_call(called_number="+79001234567", assistant_id=str(uuid4()))
+
+
+async def test_mcp_reads_stay_open_for_an_unconfirmed_account(test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=False,
+        )
+    )
+
+    assert await list_assistants() is not None
+    assert await list_calls() is not None
+
+
+async def test_the_api_key_principal_carries_the_verification_fact(db_session, test_user):
+    async with redis_context() as redis:
+        _key, raw_key = await APIKeyService(db_session, redis).create_api_key(
+            test_user.workspace_id,
+            "probe",
+            test_user.user.id,
+        )
+
+    resolved = await resolve_workspace_from_api_key(raw_key)
+
+    assert resolved is not None
+    assert resolved.email_verified is True
+
+
+async def test_the_api_key_principal_reports_an_unconfirmed_owner(db_session, create_test_user):
+    user = await create_test_user(email_verified=False)
+    async with redis_context() as redis:
+        _key, raw_key = await APIKeyService(db_session, redis).create_api_key(user.workspace_id, "probe", user.user.id)
+
+    resolved = await resolve_workspace_from_api_key(raw_key)
+
+    assert resolved is not None
+    assert resolved.email_verified is False
+
+
+async def test_a_retried_make_call_does_not_place_a_second_real_call(test_assistant, create_phone_number, test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    await create_phone_number()
+    with patch("src.services.dial.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+        first = await make_call(called_number="+79991234567", assistant_id=test_assistant.id)
+        second = await make_call(called_number="+79991234567", assistant_id=test_assistant.id)
+
+    assert first.call_id == second.call_id
+    mock_task.kiq.assert_awaited_once()
+
+
+async def test_a_different_number_is_never_folded_into_the_replay(test_assistant, create_phone_number, test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    await create_phone_number()
+    with patch("src.services.dial.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+        first = await make_call(called_number="+79991234567", assistant_id=test_assistant.id)
+        other = await make_call(called_number="+79991234599", assistant_id=test_assistant.id)
+
+    assert first.call_id != other.call_id
+    assert mock_task.kiq.await_count == 2
+
+
+async def test_an_unexpected_failure_never_reaches_the_model_verbatim(test_user, test_assistant):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    secret = "INSERT INTO calls (system_prompt) VALUES ('workspace secret')"
+
+    with (
+        patch("src.mcp_server.place_outbound_call", AsyncMock(side_effect=RuntimeError(secret))),
+        pytest.raises(ValueError) as raised,
+    ):
+        await make_call(called_number="+79991234567", assistant_id=str(test_assistant.id))
+
+    assert secret not in str(raised.value)
+    assert "workspace secret" not in str(raised.value)

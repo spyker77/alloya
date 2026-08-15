@@ -9,6 +9,7 @@ x-backend: &backend
   volumes:
     - ./backend:/app
     - ./observability:/observability:ro
+    - ./frontend/src/routes:/frontend/src/routes:ro
 
 services:
   backend-test:
@@ -169,7 +170,8 @@ services:
       YANDEX_REALTIME_BASE_URL: ws://fake-yandex:9101
       YANDEX_BASE_URL: http://fake-classifier:9102/v1 # control-plane classifier → deterministic fake
       SPEECHKIT_TTS_ENDPOINT: fake-speechkit:9103 # injected-audio synth → fake
-      SPEECHKIT_TTS_TLS: "false"
+      SPEECHKIT_STT_ENDPOINT: fake-speechkit:9103 # post-transfer transcription → same fake server
+      SPEECHKIT_TLS: "false"
       LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: e2e-loopback
       LIVEKIT_API_URL: http://livekit-server:7880
       LIVEKIT_API_KEY: devkey
@@ -225,4 +227,5 @@ services:
       LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0
       LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: e2e-loopback
       E2E_SELECT: ${E2E_SELECT:-e2e and telephony}
+      RECORD_LIVE_TAPE: ${RECORD_LIVE_TAPE:-}
     command: ["./scripts/start_e2e_tests.sh"]

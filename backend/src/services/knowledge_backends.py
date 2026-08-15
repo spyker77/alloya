@@ -1,9 +1,8 @@
 import asyncio
-import contextlib
 import logging
 from typing import ClassVar, Protocol
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from openai import BadRequestError
 
 from src.config import CONFIG
 from src.enums.knowledge import KnowledgeBackendEnum
@@ -13,6 +12,8 @@ logger = logging.getLogger(__name__)
 
 # 3 min generously caps real ingests (~90s); guards against a stuck file holding the worker.
 VS_INDEX_TIMEOUT_SECONDS = 180
+PAGE_SIZE = 100
+ALREADY_INDEXED_MESSAGE = "already indexed or being indexed"
 
 
 class KnowledgeBackend(Protocol):
@@ -32,8 +33,7 @@ class KnowledgeBackend(Protocol):
 
 
 class VectorStoreBackend:
-    def __init__(self, db: AsyncSession) -> None:
-        self.db = db
+    def __init__(self) -> None:
         self.client = get_yandex_vector_store_client()
 
     async def upload_file(self, filename: str, file_data: bytes, content_type: str) -> str:
@@ -41,16 +41,20 @@ class VectorStoreBackend:
         return file.id
 
     async def delete_file(self, file_id: str) -> None:
-        with contextlib.suppress(Exception):
+        try:
             await self.client.files.delete(file_id)
+        except Exception as e:
+            logger.warning(f"files.delete failed for {file_id}: {e}")
 
     async def create_store(self, label: str) -> str:
         store = await self.client.vector_stores.create(name=label)
         return store.id
 
     async def delete_store(self, vector_store_id: str) -> None:
-        with contextlib.suppress(Exception):
+        try:
             await self.client.vector_stores.delete(vector_store_id)
+        except Exception as e:
+            logger.warning(f"vector_stores.delete failed for {vector_store_id}: {e}")
 
     async def attach(self, vector_store_id: str, file_id: str) -> None:
         try:
@@ -61,22 +65,22 @@ class VectorStoreBackend:
                 )
         except TimeoutError:
             raise ValueError(f"Vector Store attach timed out after {VS_INDEX_TIMEOUT_SECONDS}s") from None
+        except BadRequestError as e:
+            if ALREADY_INDEXED_MESSAGE in str(e):
+                return
+            raise
         if getattr(vsf, "status", None) != "completed":
             raise ValueError(f"Vector Store attach did not complete: status={getattr(vsf, 'status', None)}")
 
     async def detach(self, vector_store_id: str, file_id: str) -> None:
-        with contextlib.suppress(Exception):
-            await self.client.vector_stores.files.delete(vector_store_id=vector_store_id, file_id=file_id)
+        await self.client.vector_stores.files.delete(vector_store_id=vector_store_id, file_id=file_id)
 
     async def attached_file_ids(self, vector_store_id: str) -> set[str]:
         ids: set[str] = set()
-        try:
-            page = await self.client.vector_stores.files.list(vector_store_id=vector_store_id, limit=100)
-            async for file in page:
-                if file.id:
-                    ids.add(file.id)
-        except Exception as e:
-            logger.warning(f"vector_stores.files.list failed for {vector_store_id}: {e}")
+        page = await self.client.vector_stores.files.list(vector_store_id=vector_store_id, limit=PAGE_SIZE)
+        async for file in page:
+            if file.id:
+                ids.add(file.id)
         return ids
 
 
@@ -85,9 +89,6 @@ class FakeKnowledgeBackend:
     _files: ClassVar[dict[str, tuple[str, bytes]]] = {}
     _attachments: ClassVar[dict[str, set[str]]] = {}
     _counter: ClassVar[int] = 0
-
-    def __init__(self, db: AsyncSession) -> None:
-        self.db = db
 
     @classmethod
     def reset(cls) -> None:
@@ -107,8 +108,6 @@ class FakeKnowledgeBackend:
 
     async def delete_file(self, file_id: str) -> None:
         FakeKnowledgeBackend._files.pop(file_id, None)
-        for attached in FakeKnowledgeBackend._attachments.values():
-            attached.discard(file_id)
 
     async def create_store(self, label: str) -> str:
         store_id = self._next_id("vs")
@@ -128,7 +127,7 @@ class FakeKnowledgeBackend:
         return set(FakeKnowledgeBackend._attachments.get(vector_store_id, set()))
 
 
-def get_knowledge_backend(db: AsyncSession) -> KnowledgeBackend:
+def get_knowledge_backend() -> KnowledgeBackend:
     if CONFIG.KNOWLEDGE_BACKEND == KnowledgeBackendEnum.FAKE:
-        return FakeKnowledgeBackend(db)
-    return VectorStoreBackend(db)
+        return FakeKnowledgeBackend()
+    return VectorStoreBackend()

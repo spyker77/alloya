@@ -86,7 +86,7 @@
 			/>
 		</div>
 
-		<p class="text-muted-foreground text-xs">{m.billing_topup_save_card_hint()}</p>
+		<p class="text-muted-foreground text-xs">{m.billing_topup_one_off_hint()}</p>
 
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (open = false)}>

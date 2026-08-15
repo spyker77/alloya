@@ -4,7 +4,6 @@
 	const m = { ...mShared, ...mDashboard };
 	import { onMount } from 'svelte';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { campaignStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { goto, replaceState } from '$app/navigation';
 	import { activateOnKey } from '$lib/utils';
 	import { page } from '$app/state';
@@ -15,11 +14,11 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Badge } from '$lib/components/ui/badge';
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { Pagination } from '$lib/components/ui/pagination';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { formatDate, parseUTCDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
-	import { getStatusBadgeVariant, CampaignStatus } from '$lib/constants';
+	import { CampaignStatus } from '$lib/constants';
 	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FilterBar } from '$lib/components/ui/filter-bar';
@@ -39,7 +38,7 @@
 	const hasActiveFilters = $derived(searchQuery !== '' || statusFilter !== 'all');
 
 	// Sorting state (client-side sort on current server page)
-	type SortColumn = 'name' | 'assistant' | 'contacts' | 'progress' | 'status' | 'created';
+	type SortColumn = 'name' | 'assistant' | 'contacts' | 'status' | 'created';
 	let sortColumn = $state<SortColumn>('created');
 	let sortDirection = $state<SortDirection>('desc');
 
@@ -109,7 +108,6 @@
 					comparison = getAssistantName(a.assistant_id).localeCompare(getAssistantName(b.assistant_id));
 					break;
 				case 'contacts':
-				case 'progress':
 					comparison = a.total_contacts - b.total_contacts;
 					break;
 				case 'status':
@@ -241,9 +239,7 @@
 										</p>
 									</div>
 									<div class="flex flex-col items-end gap-2">
-										<Badge variant={getStatusBadgeVariant(campaign.status)}>
-											{campaignStatusLabel(campaign.status)}
-										</Badge>
+										<StatusBadge kind="campaign" status={campaign.status} />
 										<ChevronRight class="text-muted-foreground h-5 w-5" />
 									</div>
 								</div>
@@ -275,8 +271,8 @@
 								ontoggle={handleSort}
 							/>
 							<SortableTableHead
-								column="progress"
-								label={m.campaigns_table_progress()}
+								column="contacts"
+								label={m.campaigns_table_contacts()}
 								{sortColumn}
 								{sortDirection}
 								ontoggle={handleSort}
@@ -321,9 +317,7 @@
 									</span>
 								</TableCell>
 								<TableCell>
-									<Badge variant={getStatusBadgeVariant(campaign.status)}>
-										{campaignStatusLabel(campaign.status)}
-									</Badge>
+									<StatusBadge kind="campaign" status={campaign.status} />
 								</TableCell>
 								<TableCell>
 									<span class="text-muted-foreground text-sm">{formatDate(campaign.created_at)}</span>

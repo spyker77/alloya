@@ -1,89 +1,23 @@
-<!DOCTYPE html>
-<html>
+{% extends "_base.html" %}
 
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Приглашение в аллоя</title>
-    <!--[if mso]>
-    <noscript>
-        <xml>
-            <o:OfficeDocumentSettings>
-                <o:PixelsPerInch>96</o:PixelsPerInch>
-            </o:OfficeDocumentSettings>
-        </xml>
-    </noscript>
-    <![endif]-->
-    <style>
-        /* Base - system font stack (no external requests for privacy compliance) */
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            line-height: 1.6;
-            color: #1B131B;
-            max-width: 600px;
-            margin: 0 auto;
-            padding: 20px;
-            background-color: #FEFDFF;
-        }
+{% block title %}Приглашение в аллоя{% endblock %}
 
-        .container {
-            background-color: #ffffff;
-            border-radius: 12px;
-            padding: 0;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-            overflow: hidden;
-        }
-
-        /* Header with brand gradient */
-        .header {
-            background-color: #D83CE3;
-            background: linear-gradient(135deg, #D83CE3 0%, #4158FA 100%);
-            padding: 32px 24px;
-            text-align: center;
-        }
-
-        .logo {
-            font-size: 24px;
-            font-weight: 700;
-            color: #ffffff;
-            letter-spacing: -0.5px;
-        }
-
-        .content {
-            padding: 32px 24px;
-            text-align: center;
-        }
-
-        h1 {
-            font-size: 20px;
-            font-weight: 700;
-            margin: 0 0 8px 0;
-            color: #1B131B;
-        }
-
-        p {
-            color: #615B61;
-            margin: 0 0 20px 0;
-            font-size: 14px;
-        }
-
-        /* Workspace name highlight */
+{% block styles %}
         .workspace-name {
             font-size: 18px;
             font-weight: 600;
-            color: #1B131B;
-            background-color: #FEFDFF;
-            border: 1px solid #E3E0E3;
+            color: {{ palette.fg }};
+            background-color: {{ palette.bg }};
+            border: 1px solid {{ palette.border }};
             padding: 16px;
             border-radius: 8px;
             text-align: center;
             margin-bottom: 24px;
         }
 
-        /* Info box */
         .info-box {
-            background-color: #FEFDFF;
-            border: 1px solid #E3E0E3;
+            background-color: {{ palette.bg }};
+            border: 1px solid {{ palette.border }};
             border-radius: 8px;
             padding: 16px;
             margin-bottom: 24px;
@@ -95,7 +29,7 @@
             justify-content: space-between;
             align-items: center;
             padding: 8px 0;
-            border-bottom: 1px solid #E3E0E3;
+            border-bottom: 1px solid {{ palette.border }};
         }
 
         .info-row:last-child {
@@ -108,17 +42,16 @@
         }
 
         .info-label {
-            color: #615B61;
+            color: {{ palette.muted }};
             font-size: 14px;
         }
 
         .info-value {
             font-weight: 600;
-            color: #1B131B;
+            color: {{ palette.fg }};
             font-size: 14px;
         }
 
-        /* Role badge - matches frontend badge */
         .role-badge {
             display: inline-block;
             padding: 4px 12px;
@@ -126,28 +59,13 @@
             font-size: 12px;
             font-weight: 600;
             text-transform: capitalize;
-            background-color: #D83CE3;
-            color: #ffffff;
+            background-color: {{ palette.primary }};
+            color: {{ palette.card }};
         }
 
-        /* CTA Button - matches frontend primary button */
-        .cta-button {
-            display: block;
-            background-color: #D83CE3;
-            color: #ffffff !important;
-            text-decoration: none;
-            padding: 14px 24px;
-            border-radius: 8px;
-            font-weight: 600;
-            font-size: 14px;
-            text-align: center;
-            margin: 24px 0;
-        }
-
-        /* Invite code box */
         .invite-code {
-            background-color: #FEFDFF;
-            border: 1px dashed #E3E0E3;
+            background-color: {{ palette.bg }};
+            border: 1px dashed {{ palette.border }};
             border-radius: 8px;
             padding: 16px;
             text-align: center;
@@ -156,7 +74,7 @@
 
         .invite-code-label {
             font-size: 11px;
-            color: #615B61;
+            color: {{ palette.muted }};
             margin-bottom: 8px;
             text-transform: uppercase;
             letter-spacing: 0.5px;
@@ -166,47 +84,12 @@
             font-family: 'JetBrains Mono', 'SF Mono', Monaco, monospace;
             font-size: 18px;
             font-weight: 600;
-            color: #D83CE3;
+            color: {{ palette.primary }};
             letter-spacing: 2px;
         }
+{% endblock %}
 
-        /* Note box */
-        .note {
-            font-size: 13px;
-            color: #615B61;
-            background-color: #FEFDFF;
-            border: 1px solid #E3E0E3;
-            padding: 12px 16px;
-            border-radius: 8px;
-        }
-
-        /* Footer */
-        .footer {
-            padding: 20px 24px;
-            background-color: #FEFDFF;
-            text-align: center;
-            border-top: 1px solid #E3E0E3;
-        }
-
-        .footer p {
-            margin: 0;
-            color: #615B61;
-            font-size: 12px;
-        }
-
-        .footer p + p {
-            margin-top: 4px;
-        }
-    </style>
-</head>
-
-<body>
-    <div class="container">
-        <div class="header">
-            <div class="logo">аллоя</div>
-        </div>
-
-        <div class="content">
+{% block content %}
             <h1>Приглашение в команду</h1>
             <p>Вас пригласили присоединиться к рабочему пространству:</p>
 
@@ -229,7 +112,7 @@
                 {% endif %}
             </div>
 
-            <a href="{{ invite_url }}" class="cta-button">Принять приглашение</a>
+            <a href="{{ invite_url }}" class="cta-button block">Принять приглашение</a>
 
             <div class="invite-code">
                 <div class="invite-code-label">Или используйте код приглашения</div>
@@ -241,13 +124,4 @@
                 Эту ссылку можно использовать {{ max_uses }} раз(а).
             </div>
             {% endif %}
-        </div>
-
-        <div class="footer">
-            <p>{{ entity_name }}</p>
-            <p><a href="{{ privacy_url }}" style="color: #615B61;">Политика конфиденциальности</a></p>
-        </div>
-    </div>
-</body>
-
-</html>
+{% endblock %}

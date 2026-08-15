@@ -47,7 +47,7 @@
 							>
 								{entry.q()}
 								<ChevronDown
-									class="text-muted-foreground h-5 w-5 shrink-0 transition-transform duration-300 group-data-[state=open]:rotate-180"
+									class="text-muted-foreground duration-slow h-5 w-5 shrink-0 transition-transform group-data-[state=open]:rotate-180"
 									aria-hidden="true"
 								/>
 							</Accordion.Trigger>

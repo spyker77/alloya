@@ -103,6 +103,13 @@ TAPES: list[Tape] = [
         "measured at +470ms felt latency on every turn (make manual M=probe_yandex_endpointing --sweep) — tracked, not gated.",
     ),
     Tape(
+        "think_pause_audible",
+        "pause_audible_interruption",
+        [ThinkPause("Мне нужно записаться на", 1.3, "маникюр, где-то на выходных")],
+        "the VAD still commits at 900ms — that ceiling is Yandex's — but the caller must not HEAR a reply "
+        "to half a sentence: the patience gate holds it and a resume discards it unplayed, so this one gates",
+    ),
+    Tape(
         "barge_in",
         "barge_in_overlap_ms",
         [BargeIn("Расскажите подробно про все ваши услуги окрашивания", "Стоп, а сколько стоит маникюр?")],
@@ -212,6 +219,10 @@ def score_pause_ended_turn(rec: list[tuple[float, str]], gap_start: float, gap_e
     return any(gap_start <= t <= gap_end for t, k in rec if k == "user_off")
 
 
+def score_pause_audible(rec: list[tuple[float, str]], gap_start: float, speech_end: float) -> bool:
+    return any(gap_start <= t <= speech_end + 0.25 for t, k in rec if k == "audio")
+
+
 def score_kb_reply_latency(rec: list[tuple[float, str]], after_t: float) -> int | None:
     times = [after_t, *sorted(t for t, k in rec if k == "audio" and t > after_t)]
     if len(times) < 2:
@@ -251,6 +262,8 @@ def _verdict(metric: str, value) -> str:
         # and a mean would let one dead turn hide behind seven fast ones.
         return "n/a" if not value else _verdict("response_latency_ms", max(value))
     if metric == "think_pause_ended_turn":
+        return "FAIL" if value else "PASS"
+    if metric == "pause_audible_interruption":
         return "FAIL" if value else "PASS"
     if metric == "response_latency_ms" and value < 0:
         return "EARLY"  # eagerness/barge — assistant beat the caller to the end, not a latency verdict
@@ -501,6 +514,9 @@ def _score(tape: Tape, rec: list, marks: dict) -> tuple[str, object]:
     if metric == "think_pause_ended_turn":
         gs, ge = marks.get("a0.gap_start"), marks.get("a0.gap_end")
         return metric, None if gs is None else score_pause_ended_turn(rec, gs, ge)
+    if metric == "pause_audible_interruption":
+        gs, end = marks.get("a0.gap_start"), marks.get("a0.speech_end")
+        return metric, None if gs is None or end is None else score_pause_audible(rec, gs, end)
     if metric == "injected_barge_overlap_ms":
         bs = next((v for k, v in marks.items() if k.endswith(".barge_start")), None)
         if bs is None:
@@ -612,6 +628,9 @@ def _selftest() -> int:
     assert rescued_turns([(1.0, "audio"), (5.5, "audio")], two_turns) == 0
     assert score_response_latency([], 2.0) is None
     assert score_pause_ended_turn([(1.5, "user_off")], 1.0, 2.0) is True  # VAD closed the turn mid-sentence
+    assert score_pause_audible([(1.5, "audio")], 1.0, 3.0) is True
+    assert score_pause_audible([(5.0, "audio")], 1.0, 3.0) is False
+    assert score_pause_audible([(0.5, "audio")], 1.0, 3.0) is False
     assert score_pause_ended_turn([(2.5, "user_off")], 1.0, 2.0) is False  # turn survived the pause
     assert score_pause_ended_turn([(1.5, "audio")], 1.0, 2.0) is False  # a reply in the gap is latency, not endpointing
     assert score_kb_reply_latency([(1.0, "audio"), (1.2, "tool_call"), (4.0, "audio")], 1.2) == 2800

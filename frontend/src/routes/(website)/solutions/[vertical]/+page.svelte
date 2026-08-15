@@ -188,7 +188,7 @@
 							<ul class="space-y-3">
 								{#each useCase.features as featureFn (featureFn)}
 									<li class="flex items-start gap-3">
-										<CircleCheck class="text-success mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+										<CircleCheck class="text-success-700 mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
 										<span class="text-foreground text-sm">{featureFn()}</span>
 									</li>
 								{/each}
@@ -251,7 +251,7 @@
 				<a
 					href={localizeHref(`/solutions/${other.slug}`)}
 					data-pressable
-					class="glass group hover:shadow-soft-sm flex items-center gap-4 rounded-xl p-5 transition-all duration-300 hover:-translate-y-0.5"
+					class="glass group hover:shadow-soft-sm duration-slow flex items-center gap-4 rounded-xl p-5 transition-[transform,box-shadow] hover:-translate-y-0.5"
 				>
 					<div
 						class={cn('flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white', other.colorClass)}

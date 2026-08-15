@@ -1,14 +1,15 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from src.dependencies import ApiKeySvc, CurrentUser, WorkspaceAdmin
 from src.enums.common import WorkspaceRoleEnum
 from src.schemas.api_key import APIKeyCreate, APIKeyCreatedResponse, APIKeyListResponse, APIKeyResponse
+from src.security.auth import reject_api_key
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api-keys", tags=["api-keys"])
+router = APIRouter(prefix="/api-keys", tags=["api-keys"], dependencies=[Depends(reject_api_key)])
 
 API_KEY_GRANTABLE_ROLES = (WorkspaceRoleEnum.MEMBER, WorkspaceRoleEnum.ADMIN)
 

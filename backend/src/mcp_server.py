@@ -1,6 +1,7 @@
 import logging
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime
 from functools import wraps
 from typing import Annotated
 from uuid import UUID
@@ -9,12 +10,14 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import AwareDatetime, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.storage import get_file_url
+from src.models.call import Call
 from src.schemas.mcp_telephony import (
     AssistantInfo,
     CallDetail,
@@ -29,11 +32,13 @@ from src.services.call import CallService
 from src.services.dial import (
     AssistantNotFound,
     BillingNotAllowed,
+    ClientReferenceConflict,
     DestinationBlocked,
     NoPhoneNumber,
     ScheduledInPast,
     place_outbound_call,
 )
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +49,14 @@ MIN_WRITE_ROLE = WorkspaceRoleEnum.MEMBER
 class McpPrincipal:
     workspace_id: UUID
     role: WorkspaceRoleEnum
+    email_verified: bool
 
 
 _principal_ctx: ContextVar[McpPrincipal | None] = ContextVar("mcp_principal", default=None)
 _mcp_allowed_hosts = ["localhost", "127.0.0.1", "localhost:*", "127.0.0.1:*"]
+
+MCP_DEDUP_WINDOW_SECONDS = 60
+MCP_DEDUP_LOOKBACK_WINDOWS = 2
 
 
 if CONFIG.DOMAIN and CONFIG.DOMAIN not in _mcp_allowed_hosts:
@@ -79,18 +88,27 @@ def _assert_may_write() -> None:
             f"This API key has {principal.role.value} access, which is read-only. "
             f"Placing calls needs {MIN_WRITE_ROLE.value} or higher."
         )
+    if not principal.email_verified:
+        raise PermissionError(
+            "The account behind this API key has not confirmed its email address. "
+            "Confirm it in the alloya dashboard to place calls."
+        )
 
 
 def workspace_tool(annotations: ToolAnnotations):
 
     def decorate(fn):
-        if annotations.read_only_hint:
-            return telephony_mcp.tool(annotations=annotations)(fn)
-
         @wraps(fn)
         async def guarded(*args, **kwargs):
-            _assert_may_write()
-            return await fn(*args, **kwargs)
+            if not annotations.read_only_hint:
+                _assert_may_write()
+            try:
+                return await fn(*args, **kwargs)
+            except ValueError, PermissionError:
+                raise
+            except Exception:
+                logger.exception(f"mcp_tool_failed: {fn.__name__}")
+                raise ValueError("Internal error — please try again.") from None
 
         return telephony_mcp.tool(annotations=annotations)(guarded)
 
@@ -123,6 +141,22 @@ async def _send_unauthorized(send) -> None:
         }
     )
     await send({"type": "http.response.body", "body": b'{"error":"missing or invalid bearer token"}'})
+
+
+def _dedup_references(assistant_id: UUID, called_number: str, scheduled_at: datetime | None) -> list[str]:
+    if scheduled_at is not None:
+        return [f"mcp:{assistant_id}:{called_number}:{scheduled_at.isoformat()}"]
+    bucket = int(utcnow().timestamp() // MCP_DEDUP_WINDOW_SECONDS)
+    return [f"mcp:{assistant_id}:{called_number}:{bucket - back}" for back in range(MCP_DEDUP_LOOKBACK_WINDOWS)]
+
+
+async def _recent_duplicate(db: AsyncSession, workspace_id: UUID, references: list[str]) -> Call | None:
+    service = CallService(db)
+    for reference in references:
+        existing = await service.find_by_client_reference(workspace_id, reference)
+        if existing is not None:
+            return existing
+    return None
 
 
 @workspace_tool(
@@ -201,9 +235,25 @@ async def make_call(
     asynchronously — poll get_call for the outcome.
     """
     workspace_id = _workspace_id()
+    references = _dedup_references(assistant_id, called_number, scheduled_at)
     async with db_context() as db:
+        replay = await _recent_duplicate(db, workspace_id, references)
+        if replay is not None:
+            return CallPlaced(
+                call_id=str(replay.id),
+                status=replay.status.value,
+                message=f"Call to {called_number} was already placed moments ago — reusing it.",
+            )
+        client_reference = references[0]
         try:
-            call = await place_outbound_call(db, workspace_id, called_number, assistant_id, scheduled_at=scheduled_at)
+            call = await place_outbound_call(
+                db,
+                workspace_id,
+                called_number,
+                assistant_id,
+                scheduled_at=scheduled_at,
+                client_reference=client_reference,
+            )
         except DestinationBlocked as e:
             if e.reason == "country":
                 raise ValueError(
@@ -221,6 +271,10 @@ async def make_call(
             raise ValueError("No connected phone number in this workspace — add one first.") from e
         except ScheduledInPast as e:
             raise ValueError("scheduled_at must be a future time.") from e
+        except ClientReferenceConflict as e:
+            raise ValueError(
+                f"A different call is already registered under this request ({e.existing_call_id})."
+            ) from e
 
     if call.status == CallStatusEnum.SCHEDULED:
         return CallPlaced(
@@ -308,8 +362,13 @@ def build_mcp_app():
             await _send_unauthorized(send)
             return
 
-        workspace_id, role = resolved
-        token = _principal_ctx.set(McpPrincipal(workspace_id=workspace_id, role=role))
+        token = _principal_ctx.set(
+            McpPrincipal(
+                workspace_id=resolved.workspace_id,
+                role=resolved.role,
+                email_verified=resolved.email_verified,
+            )
+        )
         try:
             await inner(scope, receive, send)
         finally:

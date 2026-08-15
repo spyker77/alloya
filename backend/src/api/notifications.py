@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, status
 
-from src.dependencies import CurrentUser, NotificationSvc
+from src.dependencies import JwtUser, NotificationSvc
 from src.enums.notification import NotificationChannelKindEnum
 from src.notifications.registry import CHANNELS
 from src.schemas.notification import (
@@ -34,7 +34,7 @@ async def list_channel_catalog() -> NotificationChannelCatalogResponse:
 
 @router.get("/channels/bindings")
 async def list_my_bindings(
-    user: CurrentUser,
+    user: JwtUser,
     notification_service: NotificationSvc,
 ) -> NotificationBindingListResponse:
     """Возвращает активные привязки каналов уведомлений для текущего пользователя (куда уходят уведомления)."""
@@ -45,7 +45,7 @@ async def list_my_bindings(
 @router.delete("/channels/{kind}", status_code=status.HTTP_204_NO_CONTENT)
 async def disable_channel(
     kind: NotificationChannelKindEnum,
-    user: CurrentUser,
+    user: JwtUser,
     notification_service: NotificationSvc,
 ) -> None:
     """Отключает канал уведомлений текущего пользователя. Email отключить нельзя — он привязан к аккаунту автоматически."""
@@ -60,7 +60,7 @@ async def disable_channel(
 @router.post("/channels/{kind}/enroll", status_code=status.HTTP_201_CREATED)
 async def start_enrollment(
     kind: NotificationChannelKindEnum,
-    user: CurrentUser,
+    user: JwtUser,
     notification_service: NotificationSvc,
 ) -> EnrollmentStartResponse:
     """

@@ -16,7 +16,7 @@
 		<a
 			href={localizeHref(`/assistants/${role.slug}`)}
 			data-pressable
-			class="glass group hover:shadow-soft-sm flex flex-col items-center gap-3 rounded-xl p-5 text-center transition-all duration-300 hover:-translate-y-0.5"
+			class="glass group hover:shadow-soft-sm duration-slow flex flex-col items-center gap-3 rounded-xl p-5 text-center transition-[transform,box-shadow] hover:-translate-y-0.5"
 		>
 			<div class={cn('flex h-12 w-12 items-center justify-center rounded-xl text-white', role.colorClass)}>
 				<role.icon class="h-6 w-6" aria-hidden="true" />

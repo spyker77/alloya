@@ -37,6 +37,7 @@ class UserResponse(UserBase):
     id: UUID
     name: str | None
     is_active: bool
+    email_verified_at: datetime | None
     memberships: list[MembershipResponse]
     last_login_at: datetime | None
     created_at: datetime

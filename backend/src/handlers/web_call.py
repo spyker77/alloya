@@ -31,6 +31,7 @@ from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.turn_engine import (
     ForwardAudio,
+    Intent,
     TruncateResponse,
     TurnEngine,
     truncate_command,
@@ -233,6 +234,8 @@ class WebCallHandler(ControlPlaneMixin):
                             self.clock.mark_activity()
                         await self.send_to_browser({"type": "audio", "audio": intent.delta})
                         await self._cp_arm_greeting_vad()
+                    elif isinstance(intent, TruncateResponse) and self.provider_ws is not None:
+                        await self.provider_ws.send(orjson.dumps(truncate_command(intent)).decode())
             case "conversation.item.input_audio_transcription.completed":
                 await self._cp_ingest_caller_transcript(response.get("transcript", ""))
             case "response.done":
@@ -290,6 +293,17 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _handle_response_done(self, response: dict) -> None:
         await self._cp_finish_response(response)
+
+    async def _deliver_released_audio(self, released: list[Intent]) -> None:
+        if self.state.finalized or self._cp_ending:
+            return
+        for intent in released:
+            if isinstance(intent, ForwardAudio):
+                self._cp_hold_through_playback()
+                if not self._idle_nudge_in_flight:
+                    self.clock.mark_activity()
+                await self.send_to_browser({"type": "audio", "audio": intent.delta})
+        await self._cp_arm_greeting_vad()
 
     @property
     def _cp_tools(self):

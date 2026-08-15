@@ -90,12 +90,38 @@ class AuthHeaders(dict):
         print("  🔄 Token refreshed")
 
 
+def ensure_email_verified(email: str, base_url: str, db_url: str = DEFAULT_DB_URL) -> None:
+    if not any(host in base_url for host in ("localhost", "127.0.0.1")):
+        return
+
+    async def _verify() -> int:
+        engine = create_async_engine(db_url, echo=False)
+        try:
+            async with engine.begin() as conn:
+                result = await conn.execute(
+                    text(
+                        "UPDATE users SET email_verified_at = now() WHERE email = :email AND email_verified_at IS NULL"
+                    ),
+                    {"email": email},
+                )
+                return result.rowcount
+        finally:
+            await engine.dispose()
+
+    try:
+        if asyncio.run(_verify()):
+            print(f"✅ Marked {email} verified — the spend gate refuses an unverified account")
+    except Exception as e:
+        print(f"⚠️  Could not verify {email} locally ({e}); dialling harnesses will 403")
+
+
 def get_auth_headers(base_url: str, email: str = DEFAULT_EMAIL, password: str = DEFAULT_PASSWORD) -> AuthHeaders:
     login_response = httpx2.post(f"{base_url}/api/auth/login", json={"email": email, "password": password}, timeout=10)
 
     if login_response.status_code == 200:
         token = login_response.json()["access_token"]
         print(f"✅ Logged in as {email}")
+        ensure_email_verified(email, base_url)
         return AuthHeaders(token, base_url, email, password)
 
     # User doesn't exist, register first.
@@ -111,6 +137,7 @@ def get_auth_headers(base_url: str, email: str = DEFAULT_EMAIL, password: str = 
 
     token = register_response.json()["access_token"]
     print(f"✅ Registered and logged in as {email}")
+    ensure_email_verified(email, base_url)
     return AuthHeaders(token, base_url, email, password)
 
 

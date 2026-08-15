@@ -107,6 +107,31 @@
    └─────────────────┴──────────────────────────────────────────────────────────┘
 
    ═══════════════════════════════════════════════════════════════════════════
+   SEMANTIC COLOR ROLES — one job per token (enforced by palette-coherence.test.ts)
+   ═══════════════════════════════════════════════════════════════════════════
+
+   ┌──────────────────────────┬──────────────────────────────────────────────────┐
+   │ Job                      │ Token                                            │
+   ├──────────────────────────┼──────────────────────────────────────────────────┤
+   │ Text & inline icons      │ text-{success|warning|error|info}-700            │
+   │                          │ (theme-flipping text shades; plain family as     │
+   │                          │ text is BANNED — 78% L fails AA on light)        │
+   │ Solid fills: bars, dots, │ bg-{family}                                      │
+   │ progress, data marks     │                                                  │
+   │ Tinted surfaces          │ bg-{family}-muted or bg-{family}/5..15,          │
+   │                          │ always with -700 content on top                  │
+   │ Status pills             │ StatusBadge / Badge variant — never hand-built   │
+   │ Borders on tinted panels │ border-{family}/30                               │
+   │ List glyphs (checklists, │ bare text-{family}-700 icon — chips repeated     │
+   │ comparison rows)         │ down a list read as noise                        │
+   │ Standalone marks (empty  │ tinted chip: bg-{family}-muted circle            │
+   │ states, dialog results)  │ + text-{family}-700 icon inside                  │
+   │ Solid red commit         │ variant="destructive" — ConfirmDialog only;      │
+   │                          │ destructive is NEVER a content/glyph colour      │
+   │ Raw hex/oklch in markup  │ never (census 2026-08-13: zero)                  │
+   └──────────────────────────┴──────────────────────────────────────────────────┘
+
+   ═══════════════════════════════════════════════════════════════════════════
    SHADOW SYSTEM (2026 Soft UI)
    ═══════════════════════════════════════════════════════════════════════════
 
@@ -140,6 +165,10 @@
 	--color-border: oklch(91% 0.004 325);
 	--color-input: oklch(94% 0.005 325);
 	--color-ring: oklch(65% 0.26 325);
+	/* Граница ИНТЕРАКТИВНОГО контрола, где рамка и есть аффорданс (чекбокс, радио).
+	   Контракт: ≥3:1 к background и card в обеих темах — WCAG 1.4.11. `border`/`input`
+	   рассчитаны на крупные поверхности и этот порог НЕ проходят. */
+	--color-control: oklch(60% 0.008 325);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Brand — bright bold hot fuchsia (Stripe-pink territory)
@@ -176,9 +205,12 @@
 	--color-accent-foreground: oklch(100% 0 0);
 
 	/* Destructive — vivid red, white text (conventional UX for danger affordances) */
-	--color-destructive: oklch(58% 0.22 25);
+	/* Same red as --color-error, to the value. They are two ROLES (destructive = an action you take,
+	   error = a state you are in), not two colours: a danger button and an error badge sat side by
+	   side at h25 vs h12 and read as a mismatch. Change them together or not at all. */
+	--color-destructive: oklch(58% 0.23 12);
 	--color-destructive-foreground: oklch(100% 0 0);
-	--color-destructive-hover: oklch(52% 0.23 25);
+	--color-destructive-hover: oklch(52% 0.2 12);
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Semantic Colors. Default value is the BG; -foreground is the text on top
@@ -192,17 +224,17 @@
 	   text fails AA, and dark-on-bright-green/yellow is the natural read).
 	   Success keeps aloe-green hue (h145) — the plant-DNA brand thread.
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-success: oklch(68% 0.17 145); /* bright green */
-	--color-success-foreground: oklch(15% 0.04 145); /* dark on green (ratio unverified) */
-	--color-success-muted: oklch(68% 0.17 145 / 0.18);
-	--color-success-700: oklch(46% 0.18 145); /* body text on light surfaces (ratio unverified) */
+	--color-success: oklch(78% 0.17 162); /* electric jade — at the sRGB ceiling for this hue; 4.5:1+ vs its dark fg */
+	--color-success-foreground: oklch(15% 0.04 162); /* dark on green (ratio unverified) */
+	--color-success-muted: oklch(78% 0.17 162 / 0.18);
+	--color-success-700: oklch(46% 0.15 162); /* body text on light surfaces (ratio unverified) */
 
 	/* Warning amber — yellow can't pass AA with white text at any L; -foreground
 	   stays dark. */
-	--color-warning: oklch(75% 0.18 80);
-	--color-warning-foreground: oklch(20% 0.04 78); /* dark on yellow (ratio unverified) */
-	--color-warning-muted: oklch(75% 0.18 80 / 0.18);
-	--color-warning-700: oklch(46% 0.13 75); /* 7.21:1 as text on white card — AAA */
+	--color-warning: oklch(78% 0.17 68); /* at the sRGB ceiling for amber; 4.5:1+ vs its dark fg */
+	--color-warning-foreground: oklch(20% 0.04 68); /* dark on yellow (ratio unverified) */
+	--color-warning-muted: oklch(78% 0.17 68 / 0.18);
+	--color-warning-700: oklch(46% 0.12 68); /* 7.21:1 as text on white card — AAA */
 
 	/* text-error (L=58) measures 4.79:1 on a white card — clears AA body by
 	   0.29, so it is the one bright semantic usable as text on light canvas
@@ -210,15 +242,15 @@
 	   pale pink) it drops below that — ratio unverified — so the muted-pill
 	   badge/alert variant uses text-error-700. Note the dark theme is the
 	   weaker side here: error as text measures 4.06:1 there, below AA body. */
-	--color-error: oklch(58% 0.22 25);
+	--color-error: oklch(58% 0.23 12); /* deeper saturation, still 4.5:1 under white text */
 	--color-error-foreground: oklch(100% 0 0); /* white on red: 4.79:1 (same pair, symmetric) */
-	--color-error-muted: oklch(58% 0.22 25 / 0.18);
-	--color-error-700: oklch(46% 0.22 25); /* badge text on bg-error-muted (ratio unverified) */
+	--color-error-muted: oklch(58% 0.23 12 / 0.18);
+	--color-error-700: oklch(46% 0.19 12); /* badge text on bg-error-muted (ratio unverified) */
 
-	--color-info: oklch(58% 0.18 240); /* deep blue */
+	--color-info: oklch(56% 0.155 250); /* deep blue toward accent; white text was 4.29:1 here — now clears AA */
 	--color-info-foreground: oklch(100% 0 0); /* white on blue (ratio unverified) */
-	--color-info-muted: oklch(58% 0.18 240 / 0.18);
-	--color-info-700: oklch(46% 0.2 240); /* body text on light surfaces (ratio unverified) */
+	--color-info-muted: oklch(56% 0.155 250 / 0.18);
+	--color-info-700: oklch(46% 0.18 250); /* body text on light surfaces (ratio unverified) */
 
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Muted/Disabled States — clean neutral with whisper-thin brand tint
@@ -235,7 +267,7 @@
 	--color-popover-foreground: oklch(15% 0.005 325);
 
 	/* Card */
-	--color-card: oklch(100% 0 0);
+	--color-card: oklch(100% 0.002 325);
 	--color-card-foreground: oklch(15% 0.005 325);
 
 	/* ─────────────────────────────────────────────────────────────────────────
@@ -264,9 +296,9 @@
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Brand Arc — 4 bright waypoints fuchsia→coral→mint→indigo
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-arc-1: oklch(65% 0.26 325);
+	--color-arc-1: oklch(65% 0.3 325); /* decorative — no text sits on it, so it runs to the sRGB edge */
 	--color-arc-2: oklch(70% 0.24 15);
-	--color-arc-3: oklch(76% 0.2 145);
+	--color-arc-3: oklch(76% 0.17 162);
 	--color-arc-4: oklch(60% 0.23 270);
 
 	/* ─────────────────────────────────────────────────────────────────────────
@@ -283,12 +315,14 @@
 	   Keeps a green chart bar identical to a "Позитивное" success dot, etc.
 	   chart-1 = primary, chart-6 = the unique extra teal hue.
 	   ───────────────────────────────────────────────────────────────────────── */
-	--color-chart-1: oklch(65% 0.26 325); /* = --color-primary */
-	--color-chart-2: oklch(68% 0.17 145); /* = --color-success */
-	--color-chart-3: oklch(75% 0.18 80); /* = --color-warning */
-	--color-chart-4: oklch(58% 0.18 240); /* = --color-info */
-	--color-chart-5: oklch(55% 0.24 270); /* = --color-accent */
-	--color-chart-6: oklch(65% 0.15 195); /* unique teal — only chart color without a semantic peer */
+	/* Categorical ramp = the semantic tokens themselves. Copying their values is how a chart silently
+	   drifts out of the palette when a semantic is retuned. */
+	--color-chart-1: var(--color-primary);
+	--color-chart-2: var(--color-success);
+	--color-chart-3: var(--color-warning);
+	--color-chart-4: var(--color-info);
+	--color-chart-5: var(--color-accent);
+	--color-chart-6: oklch(65% 0.13 205); /* the one hue with no semantic peer — teal, between success and info */
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -330,6 +364,7 @@
 	--color-foreground: oklch(98% 0.001 325);
 	--color-border: oklch(25% 0.012 325);
 	--color-input: oklch(28% 0.014 325);
+	--color-control: oklch(75% 0.014 325);
 
 	/* Tonal scale — STILL theme-aware: body text on dark bg needs LIGHT brand
 	   tones; on light bg needs DARK ones. The text/contrast direction inverts
@@ -350,10 +385,10 @@
 	--color-secondary-foreground: oklch(98% 0.001 325);
 	--color-secondary-hover: oklch(25% 0.012 325);
 
-	--color-success-700: oklch(85% 0.16 145); /* light on dark bg (ratio unverified) */
-	--color-warning-700: oklch(82% 0.15 80); /* 11:1 as text on dark card — AAA */
-	--color-error-700: oklch(80% 0.15 25); /* use for error text on dark bg — plain --color-error is only 4.06:1 here */
-	--color-info-700: oklch(82% 0.16 240);
+	--color-success-700: oklch(85% 0.18 162); /* electric jade on dark — 12.6:1, and the sRGB ceiling at this L */
+	--color-warning-700: oklch(82% 0.13 68); /* 11:1 as text on dark card — AAA */
+	--color-error-700: oklch(80% 0.13 12); /* use for error text on dark bg — plain --color-error is only 4.06:1 here */
+	--color-info-700: oklch(82% 0.14 250);
 
 	/* Muted */
 	--color-muted: oklch(20% 0.008 325);
@@ -433,6 +468,7 @@
 	--color-foreground: var(--color-foreground);
 	--color-border: var(--color-border);
 	--color-input: var(--color-input);
+	--color-control: var(--color-control);
 	--color-ring: var(--color-ring);
 
 	/* Primary */
@@ -544,26 +580,28 @@
 
 	/* Easing curves */
 	--ease-spring: cubic-bezier(0.22, 0.61, 0.36, 1);
+	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 
 	/* Motion durations — fast: feedback & hovers; slow: reveals & larger movement */
 	--motion-fast: 0.15s;
 	--motion-slow: 0.3s;
+	--motion-entrance: 0.4s;
 
 	/* Brand-specific animations */
 	--animate-accordion-down: accordion-down var(--motion-slow) ease-out;
 	--animate-accordion-up: accordion-up var(--motion-slow) ease-out;
-	--animate-fade-in: fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+	--animate-fade-in: fade-in var(--motion-entrance) var(--ease-out-expo);
 	/* Modal backdrop, not content: fast both ways so the dialog never feels gated behind a fade. */
 	--animate-overlay-in: fade-in var(--motion-fast) ease-out;
 	--animate-overlay-out: overlay-fade-out var(--motion-fast) ease-in forwards;
-	--animate-slide-up: slide-up 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+	--animate-slide-up: slide-up var(--motion-entrance) var(--ease-out-expo);
 	--animate-pulse-glow: pulse-glow 2s ease-in-out infinite;
 	--animate-ringing-pulse: ringing-pulse 1.5s ease-out infinite;
-	--animate-lifecycle-pop: lifecycle-pop 0.4s var(--ease-spring) forwards;
-	--animate-grow-up: grow-up 0.4s ease-out backwards;
-	--animate-faq-slide-down: faq-slide-down var(--motion-slow) cubic-bezier(0.16, 1, 0.3, 1);
-	--animate-faq-slide-up: faq-slide-up var(--motion-slow) cubic-bezier(0.16, 1, 0.3, 1);
-	--animate-text-reveal-wipe: text-reveal-wipe 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+	--animate-lifecycle-pop: lifecycle-pop var(--motion-entrance) var(--ease-spring) forwards;
+	--animate-grow-up: grow-up var(--motion-entrance) ease-out backwards;
+	--animate-faq-slide-down: faq-slide-down var(--motion-slow) var(--ease-out-expo);
+	--animate-faq-slide-up: faq-slide-up var(--motion-slow) var(--ease-out-expo);
+	--animate-text-reveal-wipe: text-reveal-wipe 0.8s var(--ease-out-expo) forwards;
 	--animate-caret-blink: caret-blink 1s step-end infinite;
 }
 
@@ -820,6 +858,18 @@ html {
    The dashboard uses its own layout and is unaffected.
    ═══════════════════════════════════════════════════════════════════════════ */
 
+@utility duration-fast {
+	transition-duration: var(--motion-fast);
+}
+
+@utility duration-slow {
+	transition-duration: var(--motion-slow);
+}
+
+@utility duration-entrance {
+	transition-duration: var(--motion-entrance);
+}
+
 @utility scrollbar-hide {
 	-ms-overflow-style: none; /* IE/Edge */
 	scrollbar-width: none; /* Firefox */
@@ -925,8 +975,8 @@ html {
 /* Clickable row with subtle highlight */
 .row-interactive {
 	transition:
-		background-color 0.15s ease,
-		transform 0.15s ease;
+		background-color var(--motion-fast) ease,
+		transform var(--motion-fast) ease;
 }
 
 @media (hover: hover) {
@@ -946,7 +996,7 @@ html {
 /* Smooth progress bar transitions (GPU-accelerated via transform) */
 .progress-animated {
 	transform-origin: left;
-	transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+	transition: transform var(--motion-entrance) var(--ease-out-expo);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

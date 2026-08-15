@@ -13,7 +13,7 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Checkbox } from '$lib/components/ui/checkbox';
+	import { CheckboxRow } from '$lib/components/ui/checkbox-row';
 	import { ApiValidationError } from '$lib/api/client';
 	import { submitContactForm } from '$lib/api/generated';
 	import { CONTACTS } from '$lib/identity';
@@ -217,19 +217,12 @@
 							<p class="text-error-700 text-sm" role="alert">{errorMessage}</p>
 						{/if}
 
-						<div class="flex items-start gap-2.5">
-							<Checkbox id="contact-pd-consent" bind:checked={pdConsent} required disabled={sending} />
-							<label
-								id="contact-pd-consent-label"
-								for="contact-pd-consent"
-								class="text-muted-foreground text-xs leading-relaxed"
-							>
-								{m.website_contacts_form_consent_prefix()}
-								<a href={localizeHref('/privacy')} class="text-primary underline underline-offset-2"
-									>{m.website_contacts_form_consent_link()}</a
-								>.
-							</label>
-						</div>
+						<CheckboxRow bind:checked={pdConsent} required disabled={sending} variant="compact">
+							{m.website_contacts_form_consent_prefix()}
+							<a href={localizeHref('/privacy')} class="text-primary underline underline-offset-2"
+								>{m.website_contacts_form_consent_link()}</a
+							>.
+						</CheckboxRow>
 
 						<Button type="submit" variant="default" size="lg" class="w-full" disabled={sending} aria-busy={sending}>
 							{#if sending}

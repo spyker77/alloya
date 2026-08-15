@@ -30,7 +30,7 @@ export const MCP_INTEGRATIONS: McpIntegration[] = [
 	},
 	{
 		slug: 'hermes',
-		name: 'Hermes',
+		name: 'Hermes Agent',
 		i18nKey: 'hermes',
 		configHint: '~/.hermes/config.yaml',
 		configCode: `mcp_servers:
@@ -38,7 +38,7 @@ export const MCP_INTEGRATIONS: McpIntegration[] = [
     url: "https://alloya.ru/mcp"
     headers:
       Authorization: "Bearer <ваш ключ>"`,
-		docsLabel: 'Hermes MCP',
+		docsLabel: 'Hermes Agent MCP',
 		docsUrl: 'https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp'
 	}
 ];

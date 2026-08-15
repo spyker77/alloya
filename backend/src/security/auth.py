@@ -156,7 +156,14 @@ async def get_current_user_from_token(token: str) -> AuthContext | None:
         return AuthContext(user=user, workspace=ActiveWorkspace(claims.active_workspace_id, role))
 
 
-async def resolve_workspace_from_api_key(api_key: str | None) -> tuple[UUID, WorkspaceRoleEnum] | None:
+@dataclass(frozen=True)
+class ApiKeyPrincipal:
+    workspace_id: UUID
+    role: WorkspaceRoleEnum
+    email_verified: bool
+
+
+async def resolve_workspace_from_api_key(api_key: str | None) -> ApiKeyPrincipal | None:
     if not api_key:
         return None
 
@@ -169,8 +176,8 @@ async def resolve_workspace_from_api_key(api_key: str | None) -> tuple[UUID, Wor
 
     if principal is None:
         return None
-    _user, role = principal
-    return workspace_id, role
+    user, role = principal
+    return ApiKeyPrincipal(workspace_id, role, user.email_verified_at is not None)
 
 
 async def authenticate_websocket(
@@ -252,13 +259,65 @@ require_workspace_admin = require_workspace_role(*WORKSPACE_ADMIN_ROLES)
 require_workspace_member = require_workspace_role(*WORKSPACE_MEMBER_ROLES)
 
 
-async def require_jwt_workspace_member(
-    api_key: str | None = Depends(API_KEY_HEADER),
+EMAIL_NOT_VERIFIED = "email_not_verified"
+
+
+async def require_verified_email(auth: AuthContext = Depends(_get_auth_context)) -> ActiveWorkspace:
+    if auth.user.email_verified_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": EMAIL_NOT_VERIFIED,
+                "message": "Подтвердите адрес почты, чтобы пользоваться этой возможностью.",
+            },
+        )
+    return auth.workspace
+
+
+async def require_verified_member(
     ws: ActiveWorkspace = Depends(require_workspace_member),
+    _verified: ActiveWorkspace = Depends(require_verified_email),
 ) -> ActiveWorkspace:
-    # Rejects API-key auth (e.g. test calls using the platform phone number).
+    return ws
+
+
+async def require_verified_admin(
+    ws: ActiveWorkspace = Depends(require_workspace_admin),
+    _verified: ActiveWorkspace = Depends(require_verified_email),
+) -> ActiveWorkspace:
+    return ws
+
+
+async def require_verified_owner(
+    ws: ActiveWorkspace = Depends(require_workspace_owner),
+    _verified: ActiveWorkspace = Depends(require_verified_email),
+) -> ActiveWorkspace:
+    return ws
+
+
+async def reject_api_key(api_key: str | None = Depends(API_KEY_HEADER)) -> None:
     if api_key:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Этот эндпоинт недоступен через API-ключ")
+
+
+async def get_current_jwt_user(
+    user: User = Depends(get_current_user),
+    _human: None = Depends(reject_api_key),
+) -> User:
+    return user
+
+
+async def require_jwt_workspace_member(
+    ws: ActiveWorkspace = Depends(require_workspace_member),
+    _human: None = Depends(reject_api_key),
+) -> ActiveWorkspace:
+    return ws
+
+
+async def require_verified_jwt_member(
+    ws: ActiveWorkspace = Depends(require_jwt_workspace_member),
+    _verified: ActiveWorkspace = Depends(require_verified_email),
+) -> ActiveWorkspace:
     return ws
 
 

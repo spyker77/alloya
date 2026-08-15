@@ -112,7 +112,7 @@
 						{#if day.calls > 0}
 							<button
 								type="button"
-								class="focus-visible:ring-ring relative flex w-full origin-bottom cursor-pointer touch-manipulation flex-col items-center justify-end gap-0.5 rounded-sm transition-transform duration-200 ease-out hover:scale-110 focus-visible:ring-2 focus-visible:outline-none"
+								class="focus-visible:ring-ring duration-fast relative flex w-full origin-bottom cursor-pointer touch-manipulation flex-col items-center justify-end gap-0.5 rounded-sm transition-transform ease-out hover:scale-110 focus-visible:ring-2 focus-visible:outline-none"
 								onclick={(e) => {
 									e.stopPropagation();
 									toggleTooltip(day.date);
@@ -158,7 +158,7 @@
 						<div
 							id={tooltipId(day.date)}
 							role="tooltip"
-							class="glass border-border pointer-events-none absolute -top-16 left-1/2 z-20 -translate-x-1/2 rounded-lg border px-3 py-2 text-xs whitespace-nowrap shadow-xl transition-all duration-200"
+							class="glass border-border duration-fast shadow-soft-lg pointer-events-none absolute -top-16 left-1/2 z-20 -translate-x-1/2 rounded-lg border px-3 py-2 text-xs whitespace-nowrap transition-[opacity,transform]"
 							class:opacity-0={!isActive}
 							class:translate-y-1={!isActive}
 							class:opacity-100={isActive}
@@ -196,7 +196,7 @@
 				<span class="group relative min-w-0 flex-1 cursor-default text-center whitespace-nowrap">
 					{day.label}
 					<span
-						class="glass border-border pointer-events-none absolute -top-8 left-1/2 z-10 -translate-x-1/2 rounded-sm border px-2 py-1 text-xs whitespace-nowrap opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100"
+						class="glass border-border duration-fast shadow-soft pointer-events-none absolute -top-8 left-1/2 z-10 -translate-x-1/2 rounded-sm border px-2 py-1 text-xs whitespace-nowrap opacity-0 transition-opacity group-hover:opacity-100"
 					>
 						{day.fullDate}
 					</span>

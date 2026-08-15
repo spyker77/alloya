@@ -220,6 +220,132 @@
         ]
       }
     },
+    "/api/auth/verify-email/preview": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Preview Verification",
+        "description": "Проверяет ссылку подтверждения и возвращает адрес, которому она принадлежит, чтобы страница могла\nего показать. Ничего не меняет: почтовые сканеры, открывающие ссылки, не подтверждают адрес.\nТокен приходит телом, а не путём: путь оседает в журналах прокси и в истории браузера.",
+        "operationId": "preview_verification",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyEmailPreviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/verify-email": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Verify Email",
+        "description": "Подтверждает адрес по токену из письма. Повторное подтверждение безвредно: адрес уже\nподтверждён, ответ тот же.",
+        "operationId": "verify_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResendVerificationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/resend-verification": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Resend Verification",
+        "description": "Отправляет письмо подтверждения ещё раз. Ответ одинаковый для любого адреса —\nзащита от перебора пользователей.",
+        "operationId": "resend_verification",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendVerificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResendVerificationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/password/forgot": {
       "post": {
         "tags": [
@@ -1769,6 +1895,66 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/campaigns/{campaign_id}/attest": {
+      "post": {
+        "tags": [
+          "campaigns"
+        ],
+        "summary": "Attest Campaign",
+        "description": "Фиксирует подтверждение заказчика: обзвон идёт по его базе клиентов и согласие на обработку\nполучено. Без действующего подтверждения кампания не запускается. Запись хранит, кто и когда\nподтвердил, с какого адреса и на какой объём базы — это журнал, которого ждёт ФАС от того,\nкто ссылается на согласие.",
+        "operationId": "attest_campaign",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaign_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Campaign Id"
+            }
+          },
+          {
+            "name": "call_purpose",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CallPurposeEnum"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignAttestationResponse"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -3800,7 +3986,7 @@
           "calls"
         ],
         "summary": "Get Call",
-        "description": "Возвращает полную информацию о звонке: метаданные, транскрипция, результаты ИИ-анализа, ссылка на запись.",
+        "description": "Возвращает полную информацию о звонке: метаданные, расшифровка, результаты ИИ-анализа, ссылка на запись.",
         "operationId": "get_call",
         "security": [
           {
@@ -4709,6 +4895,66 @@
       }
     },
     "/api/mcp/connections/{connection_id}": {
+      "patch": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "Update Mcp Connection",
+        "description": "Изменяет подключение MCP-сервера. Пустой токен означает «оставить прежний»; смена адреса или токена проверяет доступность сервера.",
+        "operationId": "update_mcp_connection",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpConnectionUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpConnectionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "mcp"
@@ -6699,7 +6945,7 @@
           "compliance"
         ],
         "summary": "Export Data By Phone",
-        "description": "152-ФЗ ст. 14 (право на доступ). Возвращает все данные, связанные с\nуказанным номером в рамках рабочего пространства: метаданные звонков\nи транскрипции.",
+        "description": "152-ФЗ ст. 14 (право на доступ). Возвращает все данные, связанные с\nуказанным номером в рамках рабочего пространства: метаданные звонков\nи расшифровки.",
         "operationId": "export_data_by_phone",
         "security": [
           {
@@ -8757,6 +9003,15 @@
         ],
         "title": "CallOutcomeEnum"
       },
+      "CallPurposeEnum": {
+        "type": "string",
+        "enum": [
+          "informing",
+          "service",
+          "sales"
+        ],
+        "title": "CallPurposeEnum"
+      },
       "CallResponse": {
         "properties": {
           "id": {
@@ -9545,6 +9800,46 @@
         },
         "type": "object",
         "title": "CallingHours"
+      },
+      "CampaignAttestationResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Campaign Id"
+          },
+          "text_version": {
+            "type": "string",
+            "title": "Text Version"
+          },
+          "call_purpose": {
+            "$ref": "#/components/schemas/CallPurposeEnum"
+          },
+          "contact_count": {
+            "type": "integer",
+            "title": "Contact Count"
+          },
+          "attested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Attested At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "campaign_id",
+          "text_version",
+          "call_purpose",
+          "contact_count",
+          "attested_at"
+        ],
+        "title": "CampaignAttestationResponse"
       },
       "CampaignContact": {
         "properties": {
@@ -11461,7 +11756,8 @@
           "manual",
           "force",
           "sync_mismatch",
-          "no_ready_docs"
+          "no_ready_docs",
+          "store_unreadable"
         ],
         "title": "KnowledgeSyncReasonEnum"
       },
@@ -12203,6 +12499,84 @@
           "updated_at"
         ],
         "title": "McpConnectionResponse"
+      },
+      "McpConnectionUpdateRequest": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "server_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Url"
+          },
+          "transport": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/McpTransportEnum"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auth_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/McpAuthTypeEnum"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bearer_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bearer Token"
+          },
+          "headers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headers"
+          }
+        },
+        "type": "object",
+        "title": "McpConnectionUpdateRequest"
       },
       "McpTransportEnum": {
         "type": "string",
@@ -13603,6 +13977,33 @@
         "type": "object",
         "title": "RequestInvoiceRequest"
       },
+      "ResendVerificationRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "ResendVerificationRequest"
+      },
+      "ResendVerificationResponse": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "ResendVerificationResponse"
+      },
       "ResetPasswordRequest": {
         "properties": {
           "token": {
@@ -13879,6 +14280,7 @@
         "enum": [
           "caller",
           "assistant",
+          "operator",
           "tool_call",
           "system"
         ],
@@ -14719,6 +15121,18 @@
             "type": "boolean",
             "title": "Is Active"
           },
+          "email_verified_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Verified At"
+          },
           "memberships": {
             "items": {
               "$ref": "#/components/schemas/MembershipResponse"
@@ -14755,6 +15169,7 @@
           "id",
           "name",
           "is_active",
+          "email_verified_at",
           "memberships",
           "last_login_at",
           "created_at",
@@ -14836,6 +15251,33 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VerifyEmailPreviewResponse": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "VerifyEmailPreviewResponse"
+      },
+      "VerifyEmailRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "VerifyEmailRequest"
       },
       "WorkspaceAttribution": {
         "properties": {

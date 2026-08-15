@@ -11,6 +11,7 @@ from src.services.demo import (
     DEMO_ASSISTANT_FIRST_MESSAGE,
     DEMO_ASSISTANT_NAME,
     DEMO_WORKSPACE_SLUG,
+    VERTICAL_CONTEXT,
     DemoAssistantInfo,
     ensure_demo_assistant,
     get_demo_context_addendum,
@@ -78,7 +79,7 @@ async def test_ensure_demo_assistant_recovers_existing_workspace(db_session):
     workspaces = (
         (await db_session.execute(select(Workspace).where(Workspace.slug == DEMO_WORKSPACE_SLUG))).scalars().all()
     )
-    assert len(workspaces) == 1, "second ensure must not create a duplicate workspace"
+    assert len(workspaces) == 1
 
 
 def test_get_demo_context_addendum_returns_none_for_empty():
@@ -93,6 +94,7 @@ def test_get_demo_context_addendum_returns_none_for_unknown_slug():
 @pytest.mark.parametrize(
     "slug",
     [
+        "missed-calls",
         "beauty",
         "clinics",
         "auto-dealers",
@@ -108,6 +110,12 @@ def test_get_demo_context_addendum_returns_content_for_known_slugs(slug):
     result = get_demo_context_addendum(slug)
     assert result is not None
     assert "## Контекст:" in result
+
+
+def test_every_demo_addendum_steers_with_a_concrete_quip_not_adverbs():
+    for addendum in VERTICAL_CONTEXT.values():
+        assert "в духе:" in addendum or "«" in addendum
+        assert "Вы отвечаете" not in addendum
 
 
 async def test_demo_assistant_greets_with_the_branded_line(db_session):

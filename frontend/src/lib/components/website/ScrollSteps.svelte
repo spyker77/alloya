@@ -86,7 +86,7 @@
 					<div class={cn('absolute top-8 left-[calc(50%+2rem)] hidden h-0.5 w-[calc(100%-4rem)]', lineBreakpoint)}>
 						<div class="border-border absolute inset-0 border-t-2 border-dashed"></div>
 						<div
-							class="bg-primary absolute inset-y-0 left-0 h-0.5 w-full origin-left rounded-full transition-transform duration-300 ease-out"
+							class="bg-primary duration-slow absolute inset-y-0 left-0 h-0.5 w-full origin-left rounded-full transition-transform ease-out"
 							style:transform="scaleX({getLineProgress(i, steps.length - 1)})"
 						></div>
 					</div>
@@ -94,25 +94,25 @@
 
 				<div
 					class={cn(
-						'shadow-soft relative flex h-16 w-16 items-center justify-center rounded-2xl transition-colors duration-300',
+						'shadow-soft duration-slow relative flex h-16 w-16 items-center justify-center rounded-2xl transition-colors',
 						isActive ? step.color : 'bg-muted border-border border'
 					)}
 				>
 					<step.icon
-						class={cn('h-7 w-7 transition-colors duration-300', isActive ? 'text-white' : 'text-muted-foreground')}
+						class={cn('duration-slow h-7 w-7 transition-colors', isActive ? 'text-white' : 'text-muted-foreground')}
 						aria-hidden="true"
 					/>
 					{#if isActive}
 						<div
-							class="glow-primary-ring absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300"
+							class="glow-primary-ring duration-slow absolute inset-0 rounded-2xl opacity-0 transition-opacity"
 							class:opacity-40={isActive}
 						></div>
 					{/if}
 					<div
 						class={cn(
-							'absolute -right-2 -bottom-2 flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold shadow-sm transition-all duration-300',
+							'duration-slow shadow-soft-sm absolute -right-2 -bottom-2 flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold transition-[border-color,background-color,color,box-shadow]',
 							isActive
-								? 'border-primary/40 bg-background text-primary animate-lifecycle-pop shadow-md'
+								? 'border-primary/40 bg-background text-primary animate-lifecycle-pop shadow-soft'
 								: 'bg-background border-border text-muted-foreground'
 						)}
 					>
@@ -123,7 +123,7 @@
 
 			<h3
 				class={cn(
-					'mb-2 text-lg font-semibold transition-colors duration-300',
+					'duration-slow mb-2 text-lg font-semibold transition-colors',
 					isActive ? 'text-foreground' : 'text-muted-foreground'
 				)}
 			>

@@ -15,9 +15,9 @@ from src.models.workspace import Workspace
 from src.security.destination_filter import looks_like_bad_destination
 from src.services.call import CallService
 from src.services.campaign import CampaignService
+from src.services.dial import enqueue_paced_call
 from src.services.phone_number import PhoneNumberService
 from src.taskiq import broker
-from src.taskiq.tasks.call import process_call_task
 from src.utils.cron_utils import cron_matches_now
 from src.utils.time_utils import current_business_time, is_within_calling_hours, utcnow
 
@@ -91,11 +91,8 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
     # Enqueue outside the DB transaction.
     total_queued = 0
     for cid in call_ids_to_queue:
-        try:
-            await process_call_task.kiq(str(cid))
+        if await enqueue_paced_call(cid):
             total_queued += 1
-        except Exception:
-            logger.exception(f"Failed to queue campaign call {cid}")
 
     if total_queued > 0:
         logger.info(f"Queued {total_queued} pending campaign calls")
@@ -134,6 +131,10 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                     continue
 
                 if not campaign.call_list or not campaign.assistant:
+                    continue
+
+                if not await CampaignService(db).attestation_covers(campaign):
+                    logger.warning(f"Campaign {campaign.id}: base changed since attestation, skipping this tick")
                     continue
 
                 campaigns_triggered += 1

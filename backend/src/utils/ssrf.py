@@ -1,6 +1,9 @@
+import asyncio
 import ipaddress
 import socket
 from urllib.parse import urlparse
+
+import httpx2
 
 
 class UnsafeUrlError(Exception):
@@ -36,3 +39,16 @@ def assert_safe_url(url: str) -> tuple[str, ...]:
     if not resolved:
         raise UnsafeUrlError("cannot resolve host")
     return tuple(resolved)
+
+
+class SafeResolvingTransport(httpx2.AsyncHTTPTransport):
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        hostname = request.url.host
+        if not hostname:
+            raise UnsafeUrlError("URL has no host")
+
+        addresses = await asyncio.to_thread(assert_safe_url, str(request.url))
+
+        request.extensions["sni_hostname"] = hostname
+        request.url = request.url.copy_with(host=addresses[0])
+        return await super().handle_async_request(request)

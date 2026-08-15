@@ -4,15 +4,20 @@ import logging
 import pytest
 from livekit import api
 from sqlalchemy import select
-from tests.e2e.conftest import CALLED, await_participant, room_names
-from tests.e2e.seed import seed_escalating_assistant
+from tests.e2e.conftest import ESCALATE_OPERATOR, await_participant, room_names
+from tests.e2e.fake_speechkit import FINAL_TEXT, PARTIAL_TEXT
+from tests.e2e.speaking_participant import speaking_participant
 
-from src.enums.telephony import CallStatusEnum
+from src.config import CONFIG
+from src.enums.billing import CostCategoryEnum
+from src.enums.telephony import CallStatusEnum, SpeakerEnum
 from src.handlers.call_helpers.constants import LIMITS
 from src.infrastructure.db import db_context
 from src.infrastructure.livekit import livekit_api
 from src.models.call import Call
 from src.models.call_session import CallSession
+from src.models.cost_event import CostEvent
+from src.models.message import Message
 from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS
 
 logger = logging.getLogger(__name__)
@@ -20,14 +25,12 @@ logger = logging.getLogger(__name__)
 
 pytestmark = [pytest.mark.e2e, pytest.mark.escalate]
 
-OPERATOR = "+70000000001"  # the loopback trunk's only number, so the operator leg re-enters our own SIP edge
+OPERATOR = ESCALATE_OPERATOR
 OPERATOR_IDENTITY = f"transfer-{OPERATOR}"  # LiveKitControlClient.transfer_call names the leg it dials in
 OPERATOR_HANGUP_GRACE_SECONDS = 60.0
-
-
-@pytest.fixture(scope="session")
-async def escalating_workspace():
-    return await seed_escalating_assistant(CALLED, OPERATOR)
+SPEAKING_IDENTITY = "operator-voice"
+SPEECH_SECONDS = 6.0
+SPEECH_HZ = 1777
 
 
 async def test_escalated_call_survives_and_bills_the_whole_conversation(
@@ -37,49 +40,76 @@ async def test_escalated_call_survives_and_bills_the_whole_conversation(
     finalized_call,
 ):
     call_room = await dial_and_await_room()
-    assert call_room, "the inbound call never reached a dispatch room — the rig never got the call up"
-    assert await await_participant(call_room, OPERATOR_IDENTITY), (
-        f"operator leg never joined {call_room} — the escalate did not complete, so there is nothing to price"
-    )
+    assert call_room
+    assert await await_participant(call_room, OPERATOR_IDENTITY)
 
     rooms = await room_names()
     logger.warning("rooms mid-escalation: %s", rooms)
-    assert rooms, "every room was torn down — the escalate hung up on the caller"
+    assert rooms
 
     live = await _live_call(escalating_workspace, call_room)
-    assert live is not None, "no PROCESSING call while the operator is on the line"
+    assert live is not None
     before = await _session_heartbeat(live.id)
-    assert before is not None, "the escalated call has no session row to keep alive"
+    assert before is not None
+
+    async with speaking_participant(
+        CONFIG.LIVEKIT_API_URL.replace("http", "ws", 1),
+        CONFIG.LIVEKIT_API_KEY,
+        CONFIG.LIVEKIT_API_SECRET,
+        call_room,
+        SPEAKING_IDENTITY,
+    ) as say:
+        assert await await_participant(call_room, SPEAKING_IDENTITY)
+        await say(SPEECH_SECONDS, SPEECH_HZ)
 
     await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS + 5)
 
     after = await _session_heartbeat(live.id)
-    assert after > before, "the heartbeat stopped in monitor mode — the reaper will terminalize this live call"
+    assert after > before
     async with db_context() as db:
         still = (await db.execute(select(Call).where(Call.id == live.id))).scalar_one()
-    assert still.status == CallStatusEnum.PROCESSING, "the call was terminalized while it was still in progress"
+    assert still.status == CallStatusEnum.PROCESSING
 
     call = await _await_finalized(finalized_call, escalating_workspace, call_room)
 
-    assert call.duration > 0, "a transferred call must still record a duration"
+    assert call.duration > 0
     details = call.cost_details or {}
     leg = details.get("transfer_leg")
-    assert leg is not None, "no transfer_leg recorded — the operator leg would be unpriced carrier cost"
+    assert leg is not None
     assert leg["to"] == OPERATOR
     assert leg["seconds"] >= 0
 
-    assert leg["at_ms"] is not None, "no transfer offset recorded — the UI cannot place the handover marker"
-    assert 0 < leg["at_ms"] <= call.recording_duration * 1000, (
-        f"transfer marker at {leg['at_ms']}ms falls outside the {call.recording_duration:.1f}s recording"
-    )
-    assert call.duration < LIMITS.MAX_CALL_LENGTH, (
-        "the call ran to the max-duration failsafe — the operator hung up and nothing ended the call, so the "
-        "caller was left holding a dead line, billed"
-    )
-    assert leg["seconds"] < OPERATOR_HANGUP_GRACE_SECONDS, (
-        f"operator leg billed {leg['seconds']}s after a hangup that ended it — dead air booked as carrier cost"
-    )
+    assert leg["at_ms"] is not None
+    assert 0 < leg["at_ms"] <= call.recording_duration * 1000
+    assert call.duration < LIMITS.MAX_CALL_LENGTH
+    assert leg["seconds"] < OPERATOR_HANGUP_GRACE_SECONDS
     logger.warning("finalized transferred call: duration=%s transfer_leg=%s", call.duration, leg)
+
+    async with db_context() as db:
+        messages = list(
+            (await db.execute(select(Message).where(Message.call_id == call.id).order_by(Message.sequence))).scalars()
+        )
+        costs = list(
+            (
+                await db.execute(
+                    select(CostEvent).where(
+                        CostEvent.call_id == call.id,
+                        CostEvent.category == CostCategoryEnum.HANDOVER_TRANSCRIPTION,
+                    )
+                )
+            ).scalars()
+        )
+    logger.warning("HANDOVER TRANSCRIPT: %s", [(m.speaker.value, m.content) for m in messages])
+
+    transcribed = [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.OPERATOR)]
+    assert any(m.content for m in transcribed)
+    finals = [m for m in transcribed if m.content == FINAL_TEXT]
+    assert finals
+    for speaker in {m.speaker for m in finals}:
+        for_speaker = [m.content for m in transcribed if m.speaker is speaker]
+        assert PARTIAL_TEXT not in for_speaker
+    assert costs
+    assert costs[0].amount_minor > 0
 
 
 async def _await_finalized(finalized_call, workspace_id, call_room):

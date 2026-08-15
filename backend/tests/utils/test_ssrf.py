@@ -1,8 +1,9 @@
 import socket
 
+import httpx2
 import pytest
 
-from src.utils.ssrf import UnsafeUrlError, assert_safe_url
+from src.utils.ssrf import SafeResolvingTransport, UnsafeUrlError, assert_safe_url
 
 
 def _addrinfo(ip: str):
@@ -102,3 +103,62 @@ def test_every_resolved_address_must_pass(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: both)
     with pytest.raises(UnsafeUrlError):
         assert_safe_url("https://split.example.com/mcp")
+
+
+class _Captured(httpx2.AsyncHTTPTransport):
+    def __init__(self):
+        super().__init__()
+        self.seen: httpx2.Request | None = None
+
+    async def handle_async_request(self, request):
+        self.seen = request
+        return httpx2.Response(200, request=request)
+
+
+class _PinnedProbe(SafeResolvingTransport, _Captured):
+    pass
+
+
+async def _send(url: str) -> httpx2.Request:
+    transport = _PinnedProbe()
+    async with httpx2.AsyncClient(transport=transport) as client:
+        await client.get(url)
+    assert transport.seen is not None
+    return transport.seen
+
+
+async def test_connects_to_the_vetted_address_and_keeps_the_name(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _addrinfo("93.184.216.34"))
+
+    request = await _send("https://portal.example.com/rest/1/abc/x.json")
+
+    assert request.url.host == "93.184.216.34"
+    assert request.headers["Host"] == "portal.example.com"
+    assert request.extensions["sni_hostname"] == "portal.example.com"
+    assert request.url.path == "/rest/1/abc/x.json"
+
+
+async def test_a_second_lookup_cannot_move_the_connection_inward(monkeypatch):
+    answers = iter([_addrinfo("93.184.216.34"), _addrinfo("169.254.169.254")])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: next(answers))
+
+    request = await _send("https://rebind.example.com/x")
+
+    assert request.url.host == "93.184.216.34"
+
+
+async def test_refuses_a_host_that_resolves_inward(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _addrinfo("10.0.0.5"))
+
+    with pytest.raises(UnsafeUrlError):
+        await _send("https://internal.example.com/x")
+
+
+async def test_keeps_a_non_default_port_on_both_the_name_and_the_address(monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _addrinfo("93.184.216.34"))
+
+    request = await _send("https://portal.example.com:8443/x")
+
+    assert request.url.host == "93.184.216.34"
+    assert request.url.port == 8443
+    assert request.headers["Host"] == "portal.example.com:8443"

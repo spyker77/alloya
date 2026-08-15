@@ -1,13 +1,16 @@
+import asyncio
+import logging
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
 
-from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum
+from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum, KnowledgeSyncStatusEnum
 from src.infrastructure.storage import get_file, save_file
 from src.models.assistant import Assistant, assistant_knowledge_documents
-from src.services.knowledge import KnowledgeService
+from src.models.knowledge_document import KnowledgeDocument
+from src.services.knowledge import MAX_CONCURRENT_STORE_CALLS, KnowledgeService
 
 
 async def test_ensure_store_reuses_winner_when_instance_is_stale(db_session, create_assistant, monkeypatch):
@@ -49,7 +52,6 @@ async def test_ensure_store_deletes_store_if_commit_fails(db_session, create_ass
 
 
 async def test_upload_document_creates_record(db_session, test_user):
-    # Service is now task-agnostic: caller (API endpoint) dispatches process_knowledge_document_task.
     knowledge_service = KnowledgeService(db_session)
     doc = await knowledge_service.upload_document(
         workspace_id=test_user.workspace_id,
@@ -122,6 +124,12 @@ async def test_delete_document_detaches_from_assistant_store(
     await service.process_document(doc, b"content for assistant store")
 
     assistant = await create_assistant()
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
+    )
     await service.link_document_to_assistant(assistant, doc)
     await db_session.commit()
     store_id = assistant.vector_store_id
@@ -144,7 +152,10 @@ async def test_assistant_has_documents(db_session, test_user, create_knowledge_d
 
     doc = await create_knowledge_document()
     await db_session.execute(
-        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
     )
     await db_session.commit()
 
@@ -178,7 +189,6 @@ async def test_link_is_deferred_when_doc_has_no_file_id(db_session, create_knowl
 
 
 async def test_process_document_is_idempotent_on_retry(db_session, create_knowledge_document, monkeypatch):
-    # Retry path: if vector_store_file_id is already set, upload must not fire again.
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
 
@@ -205,13 +215,14 @@ async def test_process_document_returns_linked_assistant_ids(
     create_knowledge_document,
     create_assistant,
 ):
-    # Service is task-agnostic: it returns the M2M-linked assistant ids; the taskiq
-    # caller fans out attach jobs (see process_knowledge_document_task).
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
     assistant = await create_assistant()
     await db_session.execute(
-        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
     )
     await db_session.commit()
 
@@ -257,7 +268,10 @@ async def test_reindex_assistant_store_attaches_missing_docs(db_session, create_
     assistant = await create_assistant()
     # Wire M2M without triggering link → simulates out-of-sync state
     await db_session.execute(
-        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
     )
     await db_session.commit()
     assert assistant.vector_store_id is None  # no store yet
@@ -292,7 +306,10 @@ async def test_purge_assistant_index_wipes_store_and_recreates_on_reindex(
     assistant = await create_assistant()
     # Wire M2M so reindex_assistant_store finds the linked doc post-purge.
     await db_session.execute(
-        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
     )
     await service.link_document_to_assistant(assistant, doc)
     prior_store = assistant.vector_store_id
@@ -325,3 +342,118 @@ async def test_purge_assistant_index_idempotent_when_no_store(db_session, create
     assistant = await create_assistant()
     result = await service.purge_assistant_index(assistant.id, reindex=False)
     assert result is None
+
+
+async def test_reindex_skips_entirely_when_the_store_cannot_be_listed(
+    db_session,
+    create_knowledge_document,
+    create_assistant,
+    monkeypatch,
+):
+    service = KnowledgeService(db_session)
+    doc = await create_knowledge_document(filename="a.txt", content_type="text/plain")
+    await service.process_document(doc, b"body")
+    assistant = await create_assistant()
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
+    )
+    await service.link_document_to_assistant(assistant, doc)
+    await db_session.commit()
+
+    attached: list[tuple[str, str]] = []
+
+    async def boom(_store_id):
+        raise RuntimeError("503 UNAVAILABLE: Too many concurrent requests")
+
+    async def record(store_id, file_id):
+        attached.append((store_id, file_id))
+
+    monkeypatch.setattr(service.backend, "attached_file_ids", boom)
+    monkeypatch.setattr(service.backend, "attach", record)
+
+    outcome = await service.reindex_assistant_store(assistant.id, KnowledgeSyncReasonEnum.SYNC_MISMATCH)
+
+    assert attached == []
+    assert outcome.status == KnowledgeSyncStatusEnum.SKIPPED
+    assert outcome.reason == KnowledgeSyncReasonEnum.STORE_UNREADABLE
+
+
+async def test_reindex_bounds_how_many_attaches_run_at_once(
+    db_session,
+    create_knowledge_document,
+    create_assistant,
+    monkeypatch,
+):
+    documents = 12
+    service = KnowledgeService(db_session)
+    assistant = await create_assistant()
+    for i in range(documents):
+        doc = await create_knowledge_document(filename=f"doc{i}.txt", content_type="text/plain")
+        await service.process_document(doc, b"body")
+        await db_session.execute(
+            assistant_knowledge_documents.insert().values(
+                assistant_id=assistant.id,
+                knowledge_document_id=doc.id,
+            )
+        )
+    await db_session.commit()
+
+    live = concurrent_peak = 0
+
+    async def slow_attach(store_id, file_id):
+        nonlocal live, concurrent_peak
+        live += 1
+        concurrent_peak = max(concurrent_peak, live)
+        await asyncio.sleep(0.01)
+        live -= 1
+
+    monkeypatch.setattr(service.backend, "attached_file_ids", lambda _s: _empty_set())
+    monkeypatch.setattr(service.backend, "attach", slow_attach)
+
+    await service.reindex_assistant_store(assistant.id, KnowledgeSyncReasonEnum.SYNC_MISMATCH)
+
+    assert concurrent_peak <= MAX_CONCURRENT_STORE_CALLS
+    assert MAX_CONCURRENT_STORE_CALLS <= 8
+    assert concurrent_peak < documents
+
+
+async def _empty_set() -> set[str]:
+    return set()
+
+
+async def test_delete_document_survives_a_failed_detach_and_says_so(
+    db_session,
+    create_knowledge_document,
+    create_assistant,
+    test_user,
+    monkeypatch,
+    caplog,
+):
+    service = KnowledgeService(db_session)
+    doc = await create_knowledge_document(filename="d.txt", content_type="text/plain")
+    await service.process_document(doc, b"body")
+    assistant = await create_assistant()
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
+    )
+    await service.link_document_to_assistant(assistant, doc)
+    await db_session.commit()
+    doc_id = doc.id
+
+    async def refuse(_store, _file):
+        raise RuntimeError("yandex hiccup")
+
+    monkeypatch.setattr(service.backend, "detach", refuse)
+
+    with caplog.at_level(logging.ERROR):
+        assert await service.delete_document(doc_id, test_user.workspace_id) is True
+
+    remaining = await db_session.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
+    assert remaining.scalar_one_or_none() is None
+    assert any("Detach failed" in r.message for r in caplog.records)

@@ -10,8 +10,7 @@ from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
-from src.enums.billing import CostCategoryEnum
-from src.enums.common import CurrencyEnum
+from src.enums.billing import BalanceReasonEnum
 from src.enums.telephony import (
     BILLABLE_RENTED_SOURCES,
     PhoneNumberSourceEnum,
@@ -25,7 +24,6 @@ from src.infrastructure.numbers.factory import get_rental_manager, rental_cost_s
 from src.infrastructure.redis import redis_context
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.billing import Subscription
-from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.schemas.phone_number import (
     ByocForwardingCreate,
@@ -35,6 +33,8 @@ from src.schemas.phone_number import (
     PhoneNumberUpdate,
 )
 from src.services.billing import can_workspace_claim_pooled_phones, can_workspace_rent_phones
+from src.services.cost_tracking import record_rental_cost
+from src.services.ledger import apply_balance_delta
 from src.services.live import publish_phone_status_changed
 from src.services.numbers import (
     AttachedRental,
@@ -241,13 +241,29 @@ class PhoneNumberService:
             await self._mark_failed(phone, "Не удалось создать SIP-транк в LiveKit")
             return
 
-        phone.sip_provider_resource_id = outbound_id
-        phone.sip_inbound_trunk_id = inbound_id
-        phone.sip_dispatch_rule_id = dispatch_id
-        phone.status = PhoneNumberStatusEnum.ACTIVE
-        phone.last_test_result = None
+        locked = (
+            await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone.id).with_for_update())
+        ).scalar_one_or_none()
+        if locked is None or locked.status != PhoneNumberStatusEnum.PROVISIONING:
+            observed = locked.status.value if locked else "deleted"
+            phone_id = phone.id
+            await self.db.rollback()
+            for trunk_id in (dispatch_id, inbound_id, outbound_id):
+                if trunk_id:
+                    await self._sip_trunk_manager.delete_trunk(trunk_id)
+            logger.warning(
+                f"BYOC provisioning for phone {phone_id} lost its reservation "
+                f"(status={observed}); created trunks rolled back"
+            )
+            return
+
+        locked.sip_provider_resource_id = outbound_id
+        locked.sip_inbound_trunk_id = inbound_id
+        locked.sip_dispatch_rule_id = dispatch_id
+        locked.status = PhoneNumberStatusEnum.ACTIVE
+        locked.last_test_result = None
         await self.db.commit()
-        await publish_phone_status_changed(workspace_id, phone.id, phone.status)
+        await publish_phone_status_changed(workspace_id, phone.id, locked.status)
         logger.info(f"BYOC SIP active: phone={phone.id} out={outbound_id} in={inbound_id} dispatch={dispatch_id}")
 
     async def _mark_failed(self, phone: PhoneNumber, reason: str) -> None:
@@ -296,6 +312,8 @@ class PhoneNumberService:
             return None
         if not phone.sip_uri or not phone.sip_transport:
             return None  # incomplete row — nothing to retry
+        if phone.status == PhoneNumberStatusEnum.PROVISIONING:
+            return phone
 
         await self._delete_byoc_trunks(phone)
         phone.sip_provider_resource_id = None
@@ -571,25 +589,27 @@ class PhoneNumberService:
         if subscription.credit_balance < expected_total:
             raise InsufficientBalanceError(required_minor=expected_total, available_minor=subscription.credit_balance)
 
-        subscription.credit_balance -= expected_total
-        subscription.period_debit_minor += expected_total
-        self.db.add(
-            CostEvent(
-                workspace_id=workspace_id,
-                category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                amount_minor=expected_total,
-                currency=CurrencyEnum.RUB,
-                source=cost_source,
-                detail={
-                    "phone_id": str(phone_id),
-                    "source": source.value,
-                    "category": category_name,
-                    "region_id": region_id,
-                    "monthly_fee_minor": expected_monthly,
-                    "setup_fee_minor": expected_setup,
-                    "reason": "rental_attach_provisional",
-                },
-            )
+        await apply_balance_delta(
+            self.db,
+            subscription,
+            -expected_total,
+            BalanceReasonEnum.PHONE_RENTAL,
+            {"workspace_id": str(workspace_id)},
+        )
+        record_rental_cost(
+            self.db,
+            workspace_id,
+            phone_id,
+            expected_total,
+            "rental_attach_provisional",
+            cost_source,
+            {
+                "source": source.value,
+                "category": category_name,
+                "region_id": region_id,
+                "monthly_fee_minor": expected_monthly,
+                "setup_fee_minor": expected_setup,
+            },
         )
         phone = PhoneNumber(
             id=phone_id,
@@ -652,22 +672,21 @@ class PhoneNumberService:
             )
             subscription = sub_result.scalar_one_or_none()
             if subscription is not None:
-                subscription.credit_balance -= fee_delta
-                subscription.period_debit_minor += fee_delta
-                self.db.add(
-                    CostEvent(
-                        workspace_id=workspace_id,
-                        category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                        amount_minor=fee_delta,
-                        currency=CurrencyEnum.RUB,
-                        source=cost_source,
-                        detail={
-                            "phone_id": str(phone_id),
-                            "reason": "rental_attach_fee_delta",
-                            "expected_minor": expected_total,
-                            "actual_minor": actual_total,
-                        },
-                    )
+                await apply_balance_delta(
+                    self.db,
+                    subscription,
+                    -fee_delta,
+                    BalanceReasonEnum.PHONE_RENTAL,
+                    {"workspace_id": str(workspace_id)},
+                )
+                record_rental_cost(
+                    self.db,
+                    workspace_id,
+                    phone_id,
+                    fee_delta,
+                    "rental_attach_fee_delta",
+                    cost_source,
+                    {"expected_minor": expected_total, "actual_minor": actual_total},
                 )
 
         revived = await self.revive_suspended_phones(workspace_id) if fee_delta < 0 else []
@@ -766,23 +785,21 @@ class PhoneNumberService:
             raise InsufficientBalanceError(required_minor=fee, available_minor=subscription.credit_balance)
 
         now = utcnow()
-        subscription.credit_balance -= fee
-        subscription.period_debit_minor += fee
-        self.db.add(
-            CostEvent(
-                workspace_id=workspace_id,
-                category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                amount_minor=fee,
-                currency=CurrencyEnum.RUB,
-                source=cost_source,
-                detail={
-                    "phone_id": str(phone_id),
-                    "source": source.value,
-                    "monthly_fee_minor": fee,
-                    "setup_fee_minor": 0,
-                    "reason": "rental_attach_from_pool",
-                },
-            )
+        await apply_balance_delta(
+            self.db,
+            subscription,
+            -fee,
+            BalanceReasonEnum.PHONE_RENTAL,
+            {"workspace_id": str(workspace_id)},
+        )
+        record_rental_cost(
+            self.db,
+            workspace_id,
+            phone_id,
+            fee,
+            "rental_attach_from_pool",
+            cost_source,
+            {"source": source.value, "monthly_fee_minor": fee, "setup_fee_minor": 0},
         )
         phone.status = PhoneNumberStatusEnum.ACTIVE
         phone.released_at = None
@@ -825,17 +842,20 @@ class PhoneNumberService:
         )
         subscription = sub_result.scalar_one_or_none()
         if subscription is not None:
-            subscription.credit_balance += refund_minor
-            subscription.period_debit_minor -= refund_minor
-            self.db.add(
-                CostEvent(
-                    workspace_id=workspace_id,
-                    category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                    amount_minor=-refund_minor,
-                    currency=CurrencyEnum.RUB,
-                    source=cost_source,
-                    detail={"phone_id": str(phone_id), "reason": "rental_attach_compensation"},
-                )
+            await apply_balance_delta(
+                self.db,
+                subscription,
+                refund_minor,
+                BalanceReasonEnum.PHONE_RENTAL_REFUND,
+                {"workspace_id": str(workspace_id)},
+            )
+            record_rental_cost(
+                self.db,
+                workspace_id,
+                phone_id,
+                -refund_minor,
+                "rental_attach_compensation",
+                cost_source,
             )
 
         revived = await self.revive_suspended_phones(workspace_id) if refund_minor > 0 else []
@@ -873,17 +893,16 @@ class PhoneNumberService:
             fee = phone.monthly_fee_minor
             if subscription.credit_balance < fee:
                 continue
-            subscription.credit_balance -= fee
-            subscription.period_debit_minor += fee
-            self.db.add(
-                CostEvent(
-                    workspace_id=workspace_id,
-                    category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                    amount_minor=fee,
-                    currency=CurrencyEnum.RUB,
-                    source=rental_cost_source_for(phone.country_code),
-                    detail={"phone_id": str(phone.id), "reason": "revive_after_credit"},
-                )
+            await apply_balance_delta(
+                self.db, subscription, -fee, BalanceReasonEnum.PHONE_RENTAL, {"phone_id": str(phone.id)}
+            )
+            record_rental_cost(
+                self.db,
+                workspace_id,
+                phone.id,
+                fee,
+                "revive_after_credit",
+                rental_cost_source_for(phone.country_code),
             )
             phone.status = PhoneNumberStatusEnum.ACTIVE
             phone.suspended_until = None

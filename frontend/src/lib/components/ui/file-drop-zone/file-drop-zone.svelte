@@ -151,7 +151,7 @@
 		<p class="text-muted-foreground text-sm font-medium">{loadingText ?? label}</p>
 	{:else if rejection && rejectionText}
 		<div class={cn('bg-destructive/10 mb-3 flex items-center justify-center', tileClass)}>
-			<Upload class={cn('text-destructive', iconClass)} strokeWidth={1.5} />
+			<Upload class={cn('text-error-700', iconClass)} strokeWidth={1.5} />
 		</div>
 		<p class={cn('text-error-700 font-medium', labelClass)}>{rejectionText}</p>
 		{#if hint}

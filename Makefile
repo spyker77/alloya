@@ -13,13 +13,13 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 
 .PHONY: help all lint fix test build \
         backend-lint backend-fix backend-test backend-purge-test manual \
-        e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
+        e2e-live e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
         frontend-install frontend-ci frontend-generate frontend-relock \
         frontend-dev frontend-build frontend-check frontend-lint \
         frontend-format frontend-test frontend-tech-debt \
         up up-d up-fresh down logs logs-frontend shell db-shell \
         migrate-state migrate-check migrate-gen migrate-run \
-        seed generate-api \
+        seed generate-api compensation-report manual-measured \
         purge-app purge-all \
         k8s-prereqs k8s-build k8s-load k8s-up k8s-down \
         k8s-logs k8s-logs-worker k8s-ps k8s-template
@@ -103,6 +103,9 @@ e2e-stall:  ## Stalled-provider e2e: caller speaks, model answers nothing → wa
 
 e2e-barge:  ## Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT.
 	FAKE_YANDEX_SCRIPT=1 FAKE_YANDEX_BARGE=1 E2E_SELECT="e2e and barge" $(e2e-run)
+
+e2e-live:  ## Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed. Set RECORD_LIVE_TAPE=1 to re-record the tape the frontend replays.
+	FAKE_YANDEX_SCRIPT=1 E2E_SELECT="e2e and liveevents" $(e2e-run)
 
 e2e-webstall:  ## Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing.
 	FAKE_YANDEX_FAULT=silent E2E_SELECT="e2e and webstall" $(e2e-run)
@@ -195,6 +198,15 @@ migrate-gen:  ## Generate migration. Usage: make migrate-gen desc="add foo"
 
 migrate-run:  ## Apply pending migrations
 	$(dc) exec backend alembic upgrade head
+
+compensation-report:  ## Share of turns carried by a provider workaround (ARGS=<docker --since window>)
+	python3 backend/scripts/compensation_report.py $(or $(ARGS),30m)
+
+manual-measured:  ## Run a harness IN the stack and report its compensation rate (window bound to this run)
+	@test -n "$(M)" || { echo 'Set M=<harness>'; exit 2; }
+	@start=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
+	$(dc) exec -T backend python -u -m tests.manual.$(M) $(ARGS); \
+	echo; python3 backend/scripts/compensation_report.py $$start
 
 seed:  ## Seed demo data into the running stack
 	$(dc) exec backend python -m scripts.seed

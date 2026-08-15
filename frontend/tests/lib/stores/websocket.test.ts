@@ -7,6 +7,7 @@ const { mockGetToken, mockTryRefresh } = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/api/client', () => ({
+	getLiveWebSocketUrl: () => 'ws://test/api/live/ws',
 	getToken: mockGetToken,
 	tryRefresh: mockTryRefresh
 }));

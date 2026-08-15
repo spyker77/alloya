@@ -410,7 +410,7 @@
 				<Alert variant="info" class="mb-4">
 					<div class="flex items-center justify-between gap-3">
 						<div class="flex items-center gap-2">
-							<CircleCheck class="text-info h-5 w-5 shrink-0" />
+							<CircleCheck class="text-info-700 h-5 w-5 shrink-0" />
 							<span class="text-sm">{m.playground_sessionended()}</span>
 						</div>
 						<Button size="sm" variant="outline" onclick={clearAndRestart}>
@@ -424,7 +424,7 @@
 				<Alert variant="warning" class="mb-4">
 					<div class="flex items-center justify-between gap-3">
 						<div class="flex items-center gap-2">
-							<CircleAlert class="text-warning h-5 w-5 shrink-0" />
+							<CircleAlert class="text-warning-700 h-5 w-5 shrink-0" />
 							<span class="text-warning-700 text-sm">
 								{endState.reason}
 							</span>
@@ -447,7 +447,7 @@
 				<Alert variant="error" class="mb-4">
 					<div class="flex items-center justify-between gap-3">
 						<div class="flex items-center gap-2">
-							<CircleAlert class="text-error h-5 w-5 shrink-0" />
+							<CircleAlert class="text-error-700 h-5 w-5 shrink-0" />
 							<span class="text-error-700 text-sm">{micError}</span>
 						</div>
 						<Button size="sm" variant="outline" onclick={restartSession}>

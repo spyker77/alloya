@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
+	import { Equalizer } from '$lib/components/ui/equalizer';
 	import { Tooltip } from '$lib/components/ui/tooltip';
 
-	type MessageRole = 'user' | 'assistant' | 'system' | 'caller' | 'tool_call';
+	type MessageRole = 'user' | 'assistant' | 'system' | 'caller' | 'tool_call' | 'operator';
 
 	let {
 		content,
@@ -25,6 +26,7 @@
 	} = $props();
 
 	const isUser = $derived(role === 'user' || role === 'caller');
+	const isOperator = $derived(role === 'operator');
 
 	const hasTail = $derived(isLastInGroup);
 
@@ -56,11 +58,15 @@
 			<div
 				{...props}
 				class={cn(
-					'group/msg relative max-w-[75%] px-3.5 py-2 text-sm leading-relaxed transition-shadow duration-200',
-					isUser ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
+					'group/msg duration-fast relative max-w-[75%] px-3.5 py-2 text-sm leading-relaxed transition-transform',
+					isUser
+						? 'bg-primary text-primary-foreground'
+						: isOperator
+							? 'bg-accent text-accent-foreground ring-border/60 ring-1'
+							: 'bg-muted text-foreground',
 					borderRadiusClass,
 					tailClass,
-					active && 'ring-ring/40 ring-offset-background ring-2 ring-offset-1',
+					active && ['scale-[1.03]', isUser ? 'origin-bottom-right' : 'origin-bottom-left'],
 					onclick && 'cursor-pointer'
 				)}
 				role={onclick ? 'button' : undefined}
@@ -76,6 +82,9 @@
 					: undefined}
 			>
 				{content}
+				{#if active}
+					<Equalizer class={cn('absolute top-1/2 -translate-y-1/2', isUser ? '-left-6' : '-right-6')} />
+				{/if}
 			</div>
 		{/snippet}
 	</Tooltip>

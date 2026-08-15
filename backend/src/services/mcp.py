@@ -11,7 +11,7 @@ from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
 from src.infrastructure.db import get_db
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.mcp import McpConnection
-from src.schemas.mcp import McpConnectionCreateRequest
+from src.schemas.mcp import McpConnectionCreateRequest, McpConnectionUpdateRequest
 from src.services.mcp_client import McpClientError, McpClientService, McpUrlNotAllowedError, get_mcp_client_service
 
 logger = logging.getLogger(__name__)
@@ -113,6 +113,63 @@ class McpService:
             encryption_key_version=key_version,
         )
         self.db.add(connection)
+        try:
+            await self.db.commit()
+        except IntegrityError as e:
+            await self.db.rollback()
+            if "uq_mcp_connections_workspace_url" not in str(e.orig):
+                raise
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="mcp_connection_already_exists") from e
+        await self.db.refresh(connection)
+        return connection
+
+    async def update_connection(
+        self,
+        workspace_id: UUID,
+        connection_id: UUID,
+        payload: McpConnectionUpdateRequest,
+    ) -> McpConnection:
+        connection = await self.get_connection(workspace_id, connection_id)
+
+        server_url = payload.server_url or connection.server_url
+        transport = payload.transport or connection.transport
+        auth_type = payload.auth_type or connection.auth_type
+        credentials_given = payload.bearer_token is not None or payload.headers is not None
+        dropping_credentials = auth_type == McpAuthTypeEnum.NONE
+        switching_type = payload.auth_type is not None and payload.auth_type != connection.auth_type
+
+        if switching_type and not credentials_given and not dropping_credentials:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="mcp_credentials_required")
+
+        if dropping_credentials:
+            headers = {}
+        elif credentials_given:
+            probe = McpConnectionCreateRequest.model_construct(
+                auth_type=auth_type,
+                bearer_token=payload.bearer_token,
+                headers=payload.headers,
+            )
+            headers = self._headers_for(probe)
+        else:
+            headers = self.auth_headers(connection)
+
+        reaches_differently = (
+            server_url != connection.server_url
+            or transport != connection.transport
+            or credentials_given
+            or (switching_type and dropping_credentials)
+        )
+        if reaches_differently:
+            await self._validate(transport, server_url, headers)
+
+        connection.display_name = payload.display_name or connection.display_name
+        connection.server_url = server_url
+        connection.transport = transport
+        connection.auth_type = auth_type
+        if dropping_credentials or credentials_given:
+            ciphertext, key_version = self.crypto.encrypt({"headers": headers})
+            connection.encrypted_credentials = ciphertext
+            connection.encryption_key_version = key_version
         try:
             await self.db.commit()
         except IntegrityError as e:

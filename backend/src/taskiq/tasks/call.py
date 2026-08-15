@@ -20,6 +20,7 @@ from src.models.call import Call
 from src.models.campaign import Campaign
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
+from src.services.call_state import claim_call_for_dialing
 from src.taskiq import broker
 
 logger = logging.getLogger(__name__)
@@ -56,8 +57,9 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
                 logger.info(f"Call {job_id} requeued — campaign {call.campaign_id} paused")
                 return {"status": CallStatusEnum.QUEUED, "message": "Кампания приостановлена"}
 
-        call.status = CallStatusEnum.PROCESSING
-        await db.commit()
+        if not await claim_call_for_dialing(db, job_id):
+            logger.info(f"Call {job_id} not dialled — no longer claimable (status={call.status})")
+            return {"status": CallStatusEnum.CANCELLED, "message": "Звонок отменён"}
 
         called_number = call.called_number
         outgoing_number = call.outgoing_number

@@ -32,7 +32,7 @@ def test_team_member_prompt_omits_control_flow_tools():
     assert "transfer_to_assistant" not in result
     assert "end_call" not in result
     assert "transfer_to_human" not in result
-    assert "оставайтесь на линии" in result
+    assert "не кладите трубку" in result
 
 
 def test_team_section_absent_without_members():

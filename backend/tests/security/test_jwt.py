@@ -7,15 +7,20 @@ from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 
 from src.config import CONFIG
+from src.enums.common import TokenTypeEnum
 from src.security.jwt import (
     create_access_token,
     create_demo_token,
     create_refresh_token,
+    create_reset_token,
     create_stream_token,
+    create_verify_token,
     decode_demo_token,
     decode_refresh_token,
+    decode_reset_token,
     decode_stream_token,
     decode_token,
+    decode_verify_token,
     verify_token,
 )
 
@@ -149,9 +154,8 @@ def test_decode_refresh_token_valid():
     result = decode_refresh_token(token)
 
     assert result is not None
-    decoded_id, decoded_version = result
-    assert decoded_id == user_id
-    assert decoded_version == 3
+    assert result.user_id == user_id
+    assert result.token_version == 3
 
 
 @pytest.mark.parametrize(
@@ -301,3 +305,99 @@ def test_decode_stream_token_valid():
 )
 def test_decode_stream_token_returns_none(make_token):
     assert decode_stream_token(make_token()) is None
+
+
+MATRIX_USER_ID = uuid4()
+MATRIX_WORKSPACE_ID = uuid4()
+MATRIX_CALL_ID = uuid4()
+MATRIX_EMAIL = "matrix@example.com"
+
+TOKEN_MINTERS = {
+    TokenTypeEnum.ACCESS: lambda: create_access_token(MATRIX_USER_ID, MATRIX_WORKSPACE_ID),
+    TokenTypeEnum.REFRESH: lambda: create_refresh_token(MATRIX_USER_ID, 3),
+    TokenTypeEnum.RESET: lambda: create_reset_token(MATRIX_USER_ID, 3),
+    TokenTypeEnum.VERIFY: lambda: create_verify_token(MATRIX_USER_ID, MATRIX_EMAIL),
+    TokenTypeEnum.DEMO: lambda: create_demo_token(MATRIX_CALL_ID),
+    TokenTypeEnum.STREAM: lambda: create_stream_token(MATRIX_CALL_ID),
+}
+
+TOKEN_DECODERS = {
+    TokenTypeEnum.ACCESS: decode_token,
+    TokenTypeEnum.REFRESH: decode_refresh_token,
+    TokenTypeEnum.RESET: decode_reset_token,
+    TokenTypeEnum.VERIFY: decode_verify_token,
+    TokenTypeEnum.DEMO: decode_demo_token,
+    TokenTypeEnum.STREAM: decode_stream_token,
+}
+
+
+def test_the_disguise_matrix_covers_every_token_type():
+    assert set(TOKEN_MINTERS) == set(TokenTypeEnum)
+    assert set(TOKEN_DECODERS) == set(TokenTypeEnum)
+
+
+@pytest.mark.parametrize("minted", list(TokenTypeEnum))
+@pytest.mark.parametrize("decoder", list(TokenTypeEnum))
+def test_only_the_matching_decoder_accepts_a_token(minted, decoder):
+    token = TOKEN_MINTERS[minted]()
+
+    result = TOKEN_DECODERS[decoder](token)
+
+    assert (result is not None) == (minted == decoder)
+
+
+TOKEN_PAYLOAD_CLAIMS = {
+    TokenTypeEnum.ACCESS: {"active_workspace_id": str(MATRIX_WORKSPACE_ID)},
+    TokenTypeEnum.REFRESH: {"version": 3},
+    TokenTypeEnum.RESET: {"version": 3},
+    TokenTypeEnum.VERIFY: {"email": MATRIX_EMAIL},
+    TokenTypeEnum.DEMO: {},
+    TokenTypeEnum.STREAM: {},
+}
+
+
+def mint_with_subject(token_type, sub):
+    payload = {"type": token_type, "exp": 9999999999, "iat": 1234567890, **TOKEN_PAYLOAD_CLAIMS[token_type]}
+    if sub is not None:
+        payload["sub"] = sub
+    return jwt.encode(payload, CONFIG.SECRET_KEY, algorithm="HS256")
+
+
+def test_the_subject_matrix_covers_every_token_type():
+    assert set(TOKEN_PAYLOAD_CLAIMS) == set(TokenTypeEnum)
+
+
+@pytest.mark.parametrize("sub", ["not-a-uuid", "", "../../etc/passwd", None])
+@pytest.mark.parametrize("token_type", list(TokenTypeEnum))
+def test_no_decoder_raises_on_an_unusable_subject(token_type, sub):
+    token = mint_with_subject(token_type, sub)
+
+    assert TOKEN_DECODERS[token_type](token) is None
+
+
+def test_verify_token_rejects_a_malformed_subject_without_crashing():
+    credentials = HTTPAuthorizationCredentials(
+        scheme="Bearer",
+        credentials=mint_with_subject(TokenTypeEnum.ACCESS, "not-a-uuid"),
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        verify_token(credentials)
+
+    assert exc_info.value.status_code == 401
+    assert "Недействительное содержимое токена" in exc_info.value.detail
+
+
+def test_verify_token_rejects_a_malformed_active_workspace():
+    token = jwt.encode(
+        {"sub": str(MATRIX_USER_ID), "type": TokenTypeEnum.ACCESS, "active_workspace_id": "nope", "exp": 9999999999},
+        CONFIG.SECRET_KEY,
+        algorithm="HS256",
+    )
+    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+
+    with pytest.raises(HTTPException) as exc_info:
+        verify_token(credentials)
+
+    assert exc_info.value.status_code == 401
+    assert "Недействительное содержимое токена" in exc_info.value.detail

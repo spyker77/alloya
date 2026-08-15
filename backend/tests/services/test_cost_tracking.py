@@ -200,7 +200,7 @@ async def test_record_chat_completion_swallows_unknown_model(create_call, test_u
     [
         (CostCategoryEnum.TELEPHONY_VOICE, True),
         (CostCategoryEnum.TELEPHONY_SMS, True),
-        (CostCategoryEnum.EMBEDDING, False),
+        (CostCategoryEnum.FRAUD_DETECTION, False),
     ],
 )
 async def test_record_external_usd_converts_to_rub(category, has_call, create_call, test_user, db_session):
@@ -250,7 +250,7 @@ async def test_record_external_usd_skips_non_positive(amount, create_call, test_
 async def test_record_external_usd_workspace_scope_skips_non_positive(amount, test_user, db_session):
     await CostService.record_external_usd(
         workspace_id=test_user.workspace_id,
-        category=CostCategoryEnum.EMBEDDING,
+        category=CostCategoryEnum.FRAUD_DETECTION,
         source="openai",
         amount_usd=amount,
     )
@@ -280,18 +280,17 @@ async def test_aggregate_workspace_costs_groups_by_category(create_call, test_us
     )
     await CostService.record_external_usd(
         workspace_id=test_user.workspace_id,
-        category=CostCategoryEnum.EMBEDDING,
+        category=CostCategoryEnum.FRAUD_DETECTION,
         source="openai",
         amount_usd=0.05,
     )
 
     agg = await CostService.aggregate_workspace_costs(test_user.workspace_id)
 
-    # Two TELEPHONY_VOICE rows should sum; EMBEDDING stays separate.
     # round(0.10 + 0.20, ...) suffers float noise; sum the per-row rounded values instead.
     expected_voice = round(0.10 * USD_TO_RUB * 100) + round(0.20 * USD_TO_RUB * 100)
     assert agg[CostCategoryEnum.TELEPHONY_VOICE.value] == expected_voice
-    assert agg[CostCategoryEnum.EMBEDDING.value] == round(0.05 * USD_TO_RUB * 100)
+    assert agg[CostCategoryEnum.FRAUD_DETECTION.value] == round(0.05 * USD_TO_RUB * 100)
 
 
 async def test_record_external_usd_dedups_voice_on_unique_violation(create_call, test_user, db_session, caplog):

@@ -90,7 +90,7 @@
 
 <header
 	class={cn(
-		'absolute inset-x-0 top-0 z-50 transition-[background-color,box-shadow,backdrop-filter] duration-300 [view-transition-name:site-header] lg:fixed',
+		'duration-slow absolute inset-x-0 top-0 z-50 transition-[background-color,box-shadow,backdrop-filter] [view-transition-name:site-header] lg:fixed',
 		isScrolled ? 'lg:bg-background/60 lg:shadow-[var(--shadow-soft-sm)] lg:backdrop-blur-lg' : 'bg-transparent'
 	)}
 >
@@ -106,7 +106,7 @@
 			<!-- Sliding indicator -->
 			{#if indicatorReady && activeNavIndex >= 0}
 				<div
-					class="bg-muted pointer-events-none absolute inset-y-0 rounded-lg transition-all duration-200 [transition-timing-function:var(--ease-spring)]"
+					class="bg-muted ease-spring duration-fast pointer-events-none absolute inset-y-0 rounded-lg transition-[left,width]"
 					style:left="{indicatorLeft}px"
 					style:width="{indicatorWidth}px"
 				></div>

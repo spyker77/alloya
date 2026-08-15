@@ -1,17 +1,20 @@
 # i18n
 
 Single-locale (ru-RU) message catalogue and locale runtime. No build step, no
-runtime library — `messages.ts` is hand-authored TypeScript, one exported
+runtime library — the `messages-*.ts` files are hand-authored TypeScript, one exported
 function per key.
 
 ## Files
 
-| File          | Purpose                                                                        |
-| ------------- | ------------------------------------------------------------------------------ |
-| `runtime.ts`  | `Locale` type, `DEFAULT_LOCALE`, `getLocale()`, URL helpers (pass-through).    |
-| `messages.ts` | All `m.*()` message functions, one per key, alphabetically sorted.             |
-| `plural.ts`   | `plural(count, forms)` + strict `RussianPluralForms` type (all four required). |
-| `lookups.ts`  | Enum → message lookups (subscription status, pricing tier, etc.).              |
+| File                    | Purpose                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| `runtime.ts`            | `Locale` type, `DEFAULT_LOCALE`, `getLocale()`, URL helpers (pass-through).           |
+| `messages-shared.ts`    | Keys used by BOTH the dashboard and the website (auth, errors, common actions).       |
+| `messages-dashboard.ts` | Dashboard-only `m.*()` functions, alphabetically sorted.                              |
+| `messages-website.ts`   | Marketing-site and legal-text `m.*()` functions.                                      |
+| `plural.ts`             | `plural(count, forms)` + strict `RussianPluralForms` type (all four required).        |
+| `lookups-dashboard.ts`  | Enum → message lookups for dashboard surfaces (subscription status, pricing tier, …). |
+| `lookups-website.ts`    | Enum → message lookups used by the marketing site.                                    |
 
 ## Using messages
 
@@ -26,7 +29,7 @@ m.settings_renews_on({ date: '12 мая' }); // → "Продлевается 12
 
 ## Adding a new message
 
-Pick a key that matches the alphabetical neighbourhood in `messages.ts` and add:
+Pick the file for the surface (`messages-shared.ts` if both use it), find the alphabetical neighbourhood and add:
 
 ```ts
 // Static string:
@@ -52,7 +55,7 @@ Plurals require the `other` branch (TypeScript enforces this). The `zero` and
 
 This is the expansion point. Rough plan:
 
-1. Turn `messages.ts` into `messages.ru.ts` and add sibling files per locale.
+1. Turn each `messages-*.ts` into `messages-*.ru.ts` and add sibling files per locale.
 2. Add a `locale` parameter to `plural()` (or pick the catalogue before calling).
 3. Replace the constant in `runtime.ts:getLocale()` with a real resolver
    (cookie, URL prefix, or `Accept-Language`).
@@ -63,7 +66,7 @@ All call sites use `m.*` — no changes required there.
 ## Convention
 
 **No user-visible string literals in production code.** Every string that a
-user might see belongs in `messages.ts` as a `m.*()` key — including the
+user might see belongs in a `messages-*.ts` file as a `m.*()` key — including the
 "invisible" cases that usually get missed:
 
 - Fallback error messages inside `extractErrorMessage`, `getErrorMessage`,
@@ -83,7 +86,7 @@ test: _"could a Russian user see this exact string?"_ — if yes, it needs
 Some translations come from runtime values rather than static call sites —
 integration provider names, notification channel labels, etc. The backend
 emits a `*_i18n_key` string (e.g. `integrations_yclients_name`); the
-frontend resolves it via `translateKey()` from `lookups.ts`, which falls
+frontend resolves it via `translateKey()` from `lookups-dashboard.ts`, which falls
 back to the raw key if the translation is missing.
 
 That fallback is silent, so a missing key shows up as
@@ -91,7 +94,7 @@ That fallback is silent, so a missing key shows up as
 lost the integrations translations during a refactor and only noticed weeks
 later). The `detect-missing-translations.mjs` script — wired into
 `npm run lint` — scans `backend/src/**/*.py` for `_i18n_key="..."` literals
-and fails if any aren't exported from `messages.ts`.
+and fails if any aren't exported from the `messages-*.ts` files.
 
 When you add a new integration / channel / etc. on the backend, run
 `npm run detect-missing-translations` from `frontend/` to get the list of

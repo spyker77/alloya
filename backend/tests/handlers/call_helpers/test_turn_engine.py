@@ -129,3 +129,152 @@ def test_a_finished_response_is_not_reported_as_interrupted():
     eng.on_speech_started()
 
     assert eng.was_interrupted() is False
+
+
+FRAGMENT = "мне нужно записаться на"
+FINISHED = "хочу записаться на маникюр"
+
+
+def _armed(eng):
+    assert eng.on_caller_transcript(FRAGMENT) is True
+    return eng
+
+
+def test_patience_arms_only_for_an_unfinished_turn():
+    eng = _engine()
+    assert eng.on_caller_transcript(FINISHED) is False
+    assert eng.on_caller_transcript(FRAGMENT) is True
+
+
+def test_patience_does_not_arm_while_a_reply_is_already_playing():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    assert eng.on_caller_transcript(FRAGMENT) is False
+
+
+def test_patience_still_arms_after_a_previous_reply_has_finished():
+    eng = _engine()
+    eng.on_audio_delta("greeting", _CHUNK)
+    eng.on_response_done()
+    assert eng.on_caller_transcript(FRAGMENT) is True
+
+
+def test_held_audio_is_not_forwarded_until_the_deadline():
+    eng = _armed(_engine())
+    assert eng.on_audio_delta("A", _CHUNK) == []
+    assert eng.held_deltas == [_CHUNK]
+    assert eng.release_due() == []
+
+
+def test_release_after_the_deadline_forwards_everything_and_starts_the_playback_clock():
+    eng = _armed(_engine())
+    eng.on_audio_delta("A", _CHUNK)
+    eng.on_audio_delta("A", _CHUNK)
+    _advance(eng, 1.3)
+
+    released = eng.release_due()
+
+    assert released == [ForwardAudio(_CHUNK), ForwardAudio(_CHUNK)]
+    assert eng.response_start_monotonic is not None
+    assert eng.response_audio_bytes == 960
+    assert eng.held_deltas == []
+
+
+def test_deltas_after_release_flow_through_the_normal_path_on_the_same_clock():
+    eng = _armed(_engine())
+    eng.on_audio_delta("A", _CHUNK)
+    _advance(eng, 1.3)
+    eng.release_due()
+
+    assert eng.on_audio_delta("A", _CHUNK) == [ForwardAudio(_CHUNK)]
+    assert eng.response_audio_bytes == 960
+
+
+def test_resume_inside_the_window_discards_the_held_reply_with_a_zero_truncate():
+    eng = _armed(_engine())
+    eng.on_audio_delta("A", _CHUNK)
+
+    intents = eng.on_speech_started()
+
+    assert intents == [TruncateResponse("A", 0)]
+    assert eng.heard_ms is None
+    assert eng.on_audio_delta("A", _CHUNK) == []
+    assert eng.release_due() == []
+
+
+def test_resume_before_any_audio_condemns_the_in_flight_reply():
+    eng = _armed(_engine())
+    eng.mark_provider_event("response.created")
+
+    assert eng.on_speech_started() == []
+    assert eng.condemn_response is True
+    assert eng.gate_audio("A", _CHUNK) == [TruncateResponse("A", 0)]
+    assert eng.on_audio_delta("A", _CHUNK) == []
+
+
+def test_a_condemned_response_never_reaches_the_next_legitimate_one():
+    eng = _armed(_engine())
+    eng.mark_provider_event("response.created")
+    eng.on_speech_started()
+
+    eng.on_response_done()
+
+    assert eng.condemn_response is False
+    assert eng.on_audio_delta("B", _CHUNK) == [ForwardAudio(_CHUNK)]
+
+
+def test_resume_with_nothing_in_flight_condemns_nothing():
+    eng = _armed(_engine())
+
+    assert eng.on_speech_started() == []
+    assert eng.condemn_response is False
+
+
+def test_a_reply_completed_while_held_still_truncates_on_resume():
+    eng = _armed(_engine())
+    eng.on_audio_delta("A", _CHUNK)
+    eng.on_response_done()
+
+    assert eng.held_response_done is True
+    assert eng.on_speech_started() == [TruncateResponse("A", 0)]
+    assert eng.last_assistant_item is None
+
+
+def test_a_reply_completed_while_held_finishes_its_bookkeeping_on_release():
+    eng = _armed(_engine())
+    eng.on_audio_delta("A", _CHUNK)
+    eng.on_response_done()
+    _advance(eng, 1.3)
+
+    released = eng.release_due()
+
+    assert released == [ForwardAudio(_CHUNK)]
+    assert eng.held_response_done is False
+    assert eng.last_assistant_item is None
+
+
+def test_barge_in_during_released_playback_truncates_at_the_played_position():
+    eng = _armed(_engine())
+    eng.on_audio_delta("A", _CHUNK)
+    _advance(eng, 1.3)
+    eng.release_due()
+    _advance(eng, 0.4)
+
+    intents = eng.on_speech_started()
+
+    assert intents == [TruncateResponse("A", 400)]
+
+
+def test_a_leaked_tool_call_response_is_not_released():
+    eng = _armed(_engine())
+    eng.on_audio_delta("A", _CHUNK)
+    for part in ["Соединяю", '{"name":', ' "end_call"}']:
+        eng.on_text_delta(part, _TOOLS)
+    _advance(eng, 1.3)
+
+    assert eng.release_due() == []
+
+
+def test_patience_does_not_rearm_while_already_armed():
+    eng = _armed(_engine())
+    assert eng.on_caller_transcript(FRAGMENT) is False

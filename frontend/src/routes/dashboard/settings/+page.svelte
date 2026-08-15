@@ -2,8 +2,13 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
+
+	async function handleLogout() {
+		await auth.logout();
+	}
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
 	import { page } from '$app/state';
 	import { type WorkspaceResponse as WorkspaceType } from '$lib/api/generated';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -13,14 +18,12 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { Alert } from '$lib/components/ui/alert';
-	import { User, Users, CreditCard, Phone, KeyRound, ShieldCheck, Bell, Server, Handshake } from 'lucide-svelte';
+	import { LogOut, User, Users, CreditCard, KeyRound, ShieldCheck, Bell, Handshake } from 'lucide-svelte';
 	import {
 		AccountTab,
 		TeamTab,
 		BillingTab,
-		PhoneNumbersTab,
 		ApiKeysTab,
-		McpServersTab,
 		ComplianceTab,
 		NotificationsTab,
 		PartnerTab
@@ -29,27 +32,8 @@
 	let { data } = $props();
 
 	// Tab state — persisted via URL query parameter so it survives language switches
-	type Tab =
-		| 'account'
-		| 'team'
-		| 'billing'
-		| 'phoneNumbers'
-		| 'apikeys'
-		| 'mcpServers'
-		| 'compliance'
-		| 'notifications'
-		| 'partner';
-	const VALID_TABS: Tab[] = [
-		'account',
-		'notifications',
-		'team',
-		'partner',
-		'billing',
-		'phoneNumbers',
-		'mcpServers',
-		'apikeys',
-		'compliance'
-	];
+	type Tab = 'account' | 'team' | 'billing' | 'apikeys' | 'compliance' | 'notifications' | 'partner';
+	const VALID_TABS: Tab[] = ['account', 'notifications', 'team', 'partner', 'billing', 'apikeys', 'compliance'];
 
 	function getInitialTab(): Tab {
 		const param = page.url.searchParams.get('tab');
@@ -60,6 +44,25 @@
 	}
 
 	let activeTab = $state<Tab>(getInitialTab());
+
+	let announcedOutcome = false;
+	$effect(() => {
+		if (announcedOutcome) return;
+		const topup = page.url.searchParams.get('topup');
+		const checkout = page.url.searchParams.get('checkout');
+		if (!topup && !checkout) return;
+		announcedOutcome = true;
+
+		if (topup === 'success') toast.success(m.billing_return_topup_success());
+		else if (topup === 'fail') toast.error(m.billing_return_topup_fail());
+		else if (checkout === 'success') toast.success(m.billing_return_checkout_success());
+		else if (checkout === 'fail') toast.error(m.billing_return_checkout_fail());
+
+		const url = new URL(page.url);
+		url.searchParams.delete('topup');
+		url.searchParams.delete('checkout');
+		void goto(`${url.pathname}${url.search}`, { replaceState: true, noScroll: true, keepFocus: true });
+	});
 
 	$effect(() => {
 		const param = page.url.searchParams.get('tab');
@@ -141,7 +144,14 @@
 <DashboardPageMeta title={m.settings_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.settings_title()} description={m.settings_subtitle()} />
+	<PageHeader title={m.settings_title()} description={m.settings_subtitle()}>
+		{#snippet actions()}
+			<Button variant="outline" onclick={handleLogout}>
+				<LogOut class="mr-2 h-4 w-4" />
+				{m.nav_logout()}
+			</Button>
+		{/snippet}
+	</PageHeader>
 
 	<!-- Tabs: personal first (member-visible), then admin tabs by revisit frequency; compliance last.
 	     The mobile tab bar scrolls horizontally — frequent tabs must sit before the fold. -->
@@ -152,8 +162,6 @@
 			{ id: 'team', label: m.settings_team(), icon: Users },
 			{ id: 'partner', label: m.settings_partner(), icon: Handshake, hidden: !isAdmin },
 			{ id: 'billing', label: m.settings_billing(), icon: CreditCard, hidden: !isAdmin },
-			{ id: 'phoneNumbers', label: m.settings_phonenumbers(), icon: Phone, hidden: !isAdmin },
-			{ id: 'mcpServers', label: m.settings_mcpservers(), icon: Server, hidden: !isAdmin },
 			{ id: 'apikeys', label: m.settings_apikeys(), icon: KeyRound, hidden: !isAdmin },
 			{ id: 'compliance', label: m.settings_compliance(), icon: ShieldCheck, hidden: !isAdmin }
 		]}
@@ -177,16 +185,8 @@
 		<TeamTab {currentUser} {isOwner} {isAdmin} />
 	{/if}
 
-	{#if activeTab === 'phoneNumbers' && isAdmin}
-		<PhoneNumbersTab />
-	{/if}
-
 	{#if activeTab === 'apikeys' && isAdmin}
 		<ApiKeysTab />
-	{/if}
-
-	{#if activeTab === 'mcpServers' && isAdmin}
-		<McpServersTab />
 	{/if}
 
 	{#if activeTab === 'billing' && isAdmin}

@@ -3,44 +3,75 @@ from unittest.mock import MagicMock
 
 import httpx2
 import pytest
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
+from tests.services._knowledge_contract import CONTRACT
 
 from src.services.knowledge_backends import FakeKnowledgeBackend, VectorStoreBackend, get_knowledge_backend
 
 
-async def test_upload_file_returns_yandex_file_id(db_session, mock_vs_client):
+async def test_upload_file_returns_yandex_file_id(mock_vs_client):
     mock_vs_client.files.create.return_value = MagicMock(id="file-abc")
 
-    file_id = await VectorStoreBackend(db_session).upload_file("doc.txt", b"hello", "text/plain")
+    file_id = await VectorStoreBackend().upload_file("doc.txt", b"hello", "text/plain")
 
     assert file_id == "file-abc"
     mock_vs_client.files.create.assert_awaited_once()
 
 
-async def test_create_store_returns_id(db_session, mock_vs_client):
+async def test_create_store_returns_id(mock_vs_client):
     mock_vs_client.vector_stores.create.return_value = MagicMock(id="vs-new")
 
-    store_id = await VectorStoreBackend(db_session).create_store("assistant_xyz")
+    store_id = await VectorStoreBackend().create_store("assistant_xyz")
 
     assert store_id == "vs-new"
     mock_vs_client.vector_stores.create.assert_awaited_once_with(name="assistant_xyz")
 
 
-async def test_attach_success(db_session, mock_vs_client):
+async def test_attach_success(mock_vs_client):
     mock_vs_client.vector_stores.files.create_and_poll.return_value = MagicMock(status="completed")
 
-    await VectorStoreBackend(db_session).attach("vs-1", "file-1")
+    await VectorStoreBackend().attach("vs-1", "file-1")
 
     mock_vs_client.vector_stores.files.create_and_poll.assert_awaited_once_with(
-        vector_store_id="vs-1", file_id="file-1"
+        vector_store_id="vs-1",
+        file_id="file-1",
     )
 
 
-async def test_attach_raises_when_status_not_completed(db_session, mock_vs_client):
+async def test_attach_treats_already_indexed_as_success(mock_vs_client):
+    yandex_said = (
+        "Error code: 400 - {'traceId': '8565faa6340aa49b8992fc8a61ed68d2', "
+        "'path': '/v1/vector_stores/fvtopsh2ljlb3hogr7rc/files', 'error': 'Bad Request', "
+        "'message': 'Files with ids [fvt44ks279ojifmvunq3] are already indexed or being indexed', "
+        "'timestamp': '2026-08-11T17:30:00.351+00:00', 'status': 400}"
+    )
+    response = httpx2.Response(400, request=httpx2.Request("POST", "https://example.test/files"))
+    mock_vs_client.vector_stores.files.create_and_poll.side_effect = BadRequestError(
+        yandex_said,
+        response=response,
+        body=None,
+    )
+
+    await VectorStoreBackend().attach("vs-1", "file-1")
+
+
+async def test_attach_still_raises_on_any_other_bad_request(mock_vs_client):
+    response = httpx2.Response(400, request=httpx2.Request("POST", "https://example.test/files"))
+    mock_vs_client.vector_stores.files.create_and_poll.side_effect = BadRequestError(
+        "Error code: 400 - vector store not found",
+        response=response,
+        body=None,
+    )
+
+    with pytest.raises(BadRequestError):
+        await VectorStoreBackend().attach("vs-1", "file-1")
+
+
+async def test_attach_raises_when_status_not_completed(mock_vs_client):
     mock_vs_client.vector_stores.files.create_and_poll.return_value = MagicMock(status="failed")
 
     with pytest.raises(ValueError, match="did not complete"):
-        await VectorStoreBackend(db_session).attach("vs-1", "file-1")
+        await VectorStoreBackend().attach("vs-1", "file-1")
 
 
 async def test_attach_caps_with_timeout(db_session, mock_vs_client, monkeypatch):
@@ -52,20 +83,20 @@ async def test_attach_caps_with_timeout(db_session, mock_vs_client, monkeypatch)
     mock_vs_client.vector_stores.files.create_and_poll.side_effect = hang
 
     with pytest.raises(ValueError, match="timed out"):
-        await VectorStoreBackend(db_session).attach("vs-1", "file-1")
+        await VectorStoreBackend().attach("vs-1", "file-1")
 
 
-async def test_detach_is_best_effort_on_failure(db_session, mock_vs_client):
+async def test_detach_reports_failure_rather_than_swallowing_it(mock_vs_client):
     mock_vs_client.vector_stores.files.delete.side_effect = RuntimeError("yandex hiccup")
 
-    # Must not raise — best-effort contract.
-    await VectorStoreBackend(db_session).detach("vs-1", "file-1")
+    with pytest.raises(RuntimeError):
+        await VectorStoreBackend().detach("vs-1", "file-1")
 
 
-async def test_delete_file_is_best_effort(db_session, mock_vs_client):
+async def test_delete_file_is_best_effort(mock_vs_client):
     mock_vs_client.files.delete.side_effect = RuntimeError("yandex down")
 
-    await VectorStoreBackend(db_session).delete_file("file-1")
+    await VectorStoreBackend().delete_file("file-1")
 
 
 def _vs_file(file_id: str) -> dict:
@@ -96,13 +127,13 @@ async def test_attached_file_ids_paginates(db_session, monkeypatch):
     )
     monkeypatch.setattr("src.services.knowledge_backends.get_yandex_vector_store_client", lambda: client)
 
-    result = await VectorStoreBackend(db_session).attached_file_ids("vs-1")
+    result = await VectorStoreBackend().attached_file_ids("vs-1")
 
     assert result == {"f1", "f2", "f3"}
 
 
-async def test_fake_upload_and_create_store_round_trip(db_session):
-    backend = FakeKnowledgeBackend(db_session)
+async def test_fake_upload_and_create_store_round_trip():
+    backend = FakeKnowledgeBackend()
     f1 = await backend.upload_file("a.txt", b"hello earth", "text/plain")
     f2 = await backend.upload_file("b.txt", b"hello mars", "text/plain")
     vs1 = await backend.create_store("assistant_1")
@@ -121,8 +152,8 @@ async def test_fake_upload_and_create_store_round_trip(db_session):
     assert attached_vs2 == {f1, f2}
 
 
-async def test_fake_detach_removes_only_from_target_store(db_session):
-    backend = FakeKnowledgeBackend(db_session)
+async def test_fake_detach_removes_only_from_target_store():
+    backend = FakeKnowledgeBackend()
     f = await backend.upload_file("shared.txt", b"content", "text/plain")
     vs1 = await backend.create_store("a1")
     vs2 = await backend.create_store("a2")
@@ -135,8 +166,8 @@ async def test_fake_detach_removes_only_from_target_store(db_session):
     assert await backend.attached_file_ids(vs2) == {f}
 
 
-async def test_fake_delete_file_auto_detaches_from_all_stores(db_session):
-    backend = FakeKnowledgeBackend(db_session)
+async def test_fake_delete_file_leaves_attachments_exactly_as_the_real_service_does():
+    backend = FakeKnowledgeBackend()
     f = await backend.upload_file("shared.txt", b"content", "text/plain")
     vs1 = await backend.create_store("a1")
     vs2 = await backend.create_store("a2")
@@ -145,12 +176,17 @@ async def test_fake_delete_file_auto_detaches_from_all_stores(db_session):
 
     await backend.delete_file(f)
 
-    assert await backend.attached_file_ids(vs1) == set()
-    assert await backend.attached_file_ids(vs2) == set()
+    assert await backend.attached_file_ids(vs1) == {f}
+    assert await backend.attached_file_ids(vs2) == {f}
 
 
-async def test_fake_delete_store_removes_attachments(db_session):
-    backend = FakeKnowledgeBackend(db_session)
+@pytest.mark.parametrize("check", CONTRACT, ids=lambda c: c.__name__)
+async def test_the_fake_honours_the_backend_contract(db_session, check):
+    await check(FakeKnowledgeBackend())
+
+
+async def test_fake_delete_store_removes_attachments():
+    backend = FakeKnowledgeBackend()
     f = await backend.upload_file("a.txt", b"hi", "text/plain")
     vs = await backend.create_store("a1")
     await backend.attach(vs, f)
@@ -161,6 +197,5 @@ async def test_fake_delete_store_removes_attachments(db_session):
 
 
 async def test_get_knowledge_backend_returns_fake_under_test_config(db_session):
-    # The CONFIG.KNOWLEDGE_BACKEND fixture in conftest defaults to FAKE for tests.
-    backend = get_knowledge_backend(db_session)
+    backend = get_knowledge_backend()
     assert isinstance(backend, FakeKnowledgeBackend)

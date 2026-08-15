@@ -7,9 +7,14 @@ from src.infrastructure.db import get_db
 from src.models.user import User
 from src.security.auth import (
     ActiveWorkspace,
+    get_current_jwt_user,
     get_current_user,
     require_internal,
     require_jwt_workspace_member,
+    require_verified_admin,
+    require_verified_jwt_member,
+    require_verified_member,
+    require_verified_owner,
     require_workspace_admin,
     require_workspace_member,
     require_workspace_owner,
@@ -37,10 +42,15 @@ from src.services.workspace import WorkspaceService, get_workspace_service
 
 Db = Annotated[AsyncSession, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+JwtUser = Annotated[User, Depends(get_current_jwt_user)]
 WorkspaceMember = Annotated[ActiveWorkspace, Depends(require_workspace_member)]
 WorkspaceAdmin = Annotated[ActiveWorkspace, Depends(require_workspace_admin)]
 WorkspaceOwner = Annotated[ActiveWorkspace, Depends(require_workspace_owner)]
+VerifiedMember = Annotated[ActiveWorkspace, Depends(require_verified_member)]
+VerifiedAdmin = Annotated[ActiveWorkspace, Depends(require_verified_admin)]
+VerifiedOwner = Annotated[ActiveWorkspace, Depends(require_verified_owner)]
 JwtWorkspaceMember = Annotated[ActiveWorkspace, Depends(require_jwt_workspace_member)]
+VerifiedJwtMember = Annotated[ActiveWorkspace, Depends(require_verified_jwt_member)]
 InternalOnly = Annotated[None, Depends(require_internal)]
 AnalyticsSvc = Annotated[AnalyticsService, Depends(get_analytics_service)]
 ApiKeySvc = Annotated[APIKeyService, Depends(get_api_key_service)]

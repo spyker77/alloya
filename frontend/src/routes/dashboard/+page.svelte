@@ -3,7 +3,6 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { getAnalyticsSummary, getBillingOverview, getCallsAnalytics } from '$lib/api/generated';
 	import type {
 		AnalyticsCallsResponse,
@@ -14,7 +13,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Badge } from '$lib/components/ui/badge';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { Button } from '$lib/components/ui/button';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { CallChart } from '$lib/components/ui/chart';
@@ -33,20 +32,13 @@
 	import { auth } from '$lib/stores/auth.svelte';
 	import { trial } from '$lib/stores/trial.svelte';
 	import { plural } from '$lib/i18n/plural';
-	import {
-		getStatusBadgeVariant,
-		CallDirection,
-		PERIOD_DAYS,
-		PERIOD_GRANULARITY,
-		WorkspaceRole,
-		type DashboardPeriod
-	} from '$lib/constants';
-	import { Alert } from '$lib/components/ui/alert';
+	import { CallDirection, PERIOD_DAYS, PERIOD_GRANULARITY, WorkspaceRole, type DashboardPeriod } from '$lib/constants';
+	import { NoticeBanner } from '$lib/components/ui/notice-banner';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { TitleFlourish } from '$lib/utils/title-flourish.svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { Phone, CircleCheck, Clock, Users, Send, Inbox, TriangleAlert } from 'lucide-svelte';
+	import { ArrowRight, Phone, CircleCheck, Clock, Users, Send, Inbox, TriangleAlert } from 'lucide-svelte';
 
 	let { data } = $props();
 
@@ -223,6 +215,10 @@
 
 	const callsBlocked = $derived(billingOverview.data?.calls_admitted === false);
 	const callsBlockedKey = $derived(billingOverview.data?.calls_blocked_i18n_key ?? null);
+
+	const billingSettled = $derived(billingOverview.data !== null || billingOverview.error !== '');
+	const trialSettled = $derived(trial.state.lastFetchedAt !== null || trial.state.error !== null);
+	const runwayPending = $derived(auth.activeRole === WorkspaceRole.OWNER && (!billingSettled || !trialSettled));
 </script>
 
 <DashboardPageMeta title={m.dashboard_title()} />
@@ -234,7 +230,7 @@
 			<!-- Sizer measures the wrapped greeting height; min-block-size transitions it down to the title height at the
 			     end so a 2-line mobile greeting settles smoothly to «Сводка» instead of jumping the page in one frame. -->
 			<span
-				class="grid transition-[min-block-size] duration-300 ease-out"
+				class="duration-slow grid transition-[min-block-size] ease-out"
 				style:min-block-size="{flourish.running ? greetingHeight : 0}px"
 			>
 				{#if flourish.running}
@@ -262,26 +258,25 @@
 	</PageHeader>
 
 	{#if suspendedPhoneCount > 0}
-		<Alert variant="warning" icon={TriangleAlert}>
-			<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-				<div>
-					<p class="text-foreground font-medium">{m.dashboard_suspendedphones_title({ count: suspendedPhoneCount })}</p>
-					<p class="text-muted-foreground text-xs">{m.dashboard_suspendedphones_description()}</p>
-				</div>
-				<div class="flex shrink-0 gap-2">
-					<Button size="sm" variant="outline" href="/dashboard/settings?tab=phoneNumbers">
-						{m.dashboard_suspendedphones_view()}
-					</Button>
-					<Button size="sm" href="/dashboard/settings?tab=billing">
-						{m.dashboard_suspendedphones_topup()}
-					</Button>
-				</div>
-			</div>
-		</Alert>
+		<NoticeBanner
+			variant="warning"
+			icon={TriangleAlert}
+			title={m.dashboard_suspendedphones_title({ count: suspendedPhoneCount })}
+		>
+			{m.dashboard_suspendedphones_description()}
+			{#snippet actions()}
+				<Button size="sm" variant="outline" href="/dashboard/numbers">
+					{m.dashboard_suspendedphones_view()}
+				</Button>
+				<Button size="sm" href="/dashboard/settings?tab=billing">
+					{m.dashboard_suspendedphones_topup()}
+				</Button>
+			{/snippet}
+		</NoticeBanner>
 	{/if}
 
 	<!-- Runway first: how much is left to spend before the service stops -->
-	<RunwayCard {runway} blocked={callsBlocked} blockedKey={callsBlockedKey} />
+	<RunwayCard {runway} pending={runwayPending} blocked={callsBlocked} blockedKey={callsBlockedKey} />
 
 	<!-- Period-aware primary stats -->
 	<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
@@ -314,18 +309,18 @@
 			{#snippet subtitle()}<a
 					href="/dashboard/assistants"
 					data-sveltekit-preload-data="hover"
-					class="text-muted-foreground hover:text-primary block text-xs transition-colors"
-					>{m.dashboard_manageassistants()}</a
+					class="text-muted-foreground hover:text-primary inline-flex items-center gap-1 text-xs transition-colors"
+					>{m.dashboard_manageassistants()}<ArrowRight class="h-3 w-3" /></a
 				>{/snippet}
 		</StatCard>
 
 		<StatCard title={m.dashboard_activephones()} icon={Phone}>
 			{#snippet value()}{activePhoneCount}{/snippet}
 			{#snippet subtitle()}<a
-					href="/dashboard/settings?tab=phoneNumbers"
+					href="/dashboard/numbers"
 					data-sveltekit-preload-data="hover"
-					class="text-muted-foreground hover:text-primary block text-xs transition-colors"
-					>{m.dashboard_managephones()}</a
+					class="text-muted-foreground hover:text-primary inline-flex items-center gap-1 text-xs transition-colors"
+					>{m.dashboard_managephones()}<ArrowRight class="h-3 w-3" /></a
 				>{/snippet}
 		</StatCard>
 	</div>
@@ -336,7 +331,7 @@
 			? 'pointer-events-none grid gap-4 opacity-50 transition-opacity @4xl:grid-cols-3'
 			: 'grid gap-4 transition-opacity @4xl:grid-cols-3'}
 	>
-		<Card class="lg:col-span-2">
+		<Card class="@4xl:col-span-2">
 			<CardHeader>
 				<CardTitle>{m.dashboard_callactivity()}</CardTitle>
 				<CardDescription>{m.dashboard_callactivitydesc()}</CardDescription>
@@ -386,9 +381,9 @@
 							<div class="flex items-center gap-3">
 								<div class="bg-muted flex h-9 w-9 items-center justify-center rounded-full">
 									{#if call.direction === CallDirection.OUTGOING}
-										<Send class="text-success h-4 w-4" />
+										<Send class="text-success-700 h-4 w-4" />
 									{:else}
-										<Inbox class="text-info h-4 w-4" />
+										<Inbox class="text-info-700 h-4 w-4" />
 									{/if}
 								</div>
 								<div>
@@ -405,7 +400,7 @@
 								{#if call.billed_cost}
 									<span class="text-muted-foreground text-xs">{formatCostMinor(call.billed_cost, call.currency)}</span>
 								{/if}
-								<Badge variant={getStatusBadgeVariant(call.status)}>{callStatusLabel(call.status)}</Badge>
+								<StatusBadge kind="call" status={call.status} />
 							</div>
 						</a>
 					{/each}

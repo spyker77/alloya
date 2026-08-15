@@ -16,7 +16,7 @@ from src.infrastructure.db import db_context
 from src.infrastructure.redis import redis_context
 from src.models.call import Call
 from src.schemas.live_events import BaseLiveEvent, LivePhoneStatusChangedEvent
-from src.services.call_termination import terminalize_call
+from src.services.call_state import terminalize_call
 from src.services.telephony_termination import terminate_call_leg
 
 logger = logging.getLogger(__name__)

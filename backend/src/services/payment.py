@@ -5,14 +5,14 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from src.config import CONFIG
 from src.enums.billing import (
+    BalanceReasonEnum,
     BillingIntervalEnum,
-    CostCategoryEnum,
     LegalEntityProfileStatusEnum,
     PaymentChannelEnum,
     PaymentProviderEnum,
@@ -32,8 +32,8 @@ from src.infrastructure.payments.base import (
 )
 from src.infrastructure.payments.factory import create_card_provider, create_wire_provider
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
+from src.models.balance_entry import BalanceEntry
 from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
-from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.schemas.billing import (
@@ -44,9 +44,11 @@ from src.schemas.billing import (
     SubscriptionResponse,
 )
 from src.schemas.workspace import LegalEntityProfileResponse
-from src.services.billing import is_paid_through, on_payment_credited
+from src.services.billing import is_paid_through, is_renewal_due, on_payment_credited
 from src.services.invoice import InvoiceService
+from src.services.ledger import apply_balance_delta
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
+from src.services.subscription_state import transition
 from src.utils.billing_dates import generate_order_ref, next_billing_date, prorate_amount
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -129,6 +131,26 @@ class PaymentService:
             return None
         return await self._apply_refund(payment, refunded_amount, refund_id)
 
+    async def _unclawed_plan_change_credit(self, subscription_id: UUID) -> int:
+        minted = (
+            await self.db.execute(
+                select(func.coalesce(func.sum(BalanceEntry.delta_minor), 0)).where(
+                    BalanceEntry.subscription_id == subscription_id,
+                    BalanceEntry.reason == BalanceReasonEnum.PLAN_CHANGE_CREDIT,
+                )
+            )
+        ).scalar_one()
+        clawed = (
+            await self.db.execute(
+                select(func.coalesce(func.sum(BalanceEntry.delta_minor), 0)).where(
+                    BalanceEntry.subscription_id == subscription_id,
+                    BalanceEntry.reason == BalanceReasonEnum.REFUND_CLAWBACK,
+                    BalanceEntry.detail["scope"].astext == "plan_change_credit",
+                )
+            )
+        ).scalar_one()
+        return max(0, int(minted) + int(clawed))
+
     async def _apply_refund(self, payment: Payment, refunded_amount: int, refund_id: str | None) -> Payment:
         if refund_id is not None:
             processed = list((payment.provider_data or {}).get("processed_refund_ids", []))
@@ -140,36 +162,37 @@ class PaymentService:
         payment.refunded_amount = new_total
         payment.refunded_at = utcnow()
         released: list[PhoneNumber] = []
-        if newly_refunded > 0 and payment.plan_id is None:
+        if newly_refunded > 0:
             subscription = (
                 await self.db.execute(
                     select(Subscription).where(Subscription.workspace_id == payment.workspace_id).with_for_update()
                 )
             ).scalar_one_or_none()
-            if subscription is not None and subscription.credit_balance > 0:
-                clawed = min(subscription.credit_balance, newly_refunded)
-                subscription.credit_balance -= clawed
-                self.db.add(
-                    CostEvent(
-                        workspace_id=payment.workspace_id,
-                        category=CostCategoryEnum.REFUND_CLAWBACK.value,
-                        amount_minor=clawed,
-                        currency=CONFIG.DEFAULT_CURRENCY,
-                        source="refund",
-                        detail={
+            if subscription is not None:
+                if payment.plan_id is None:
+                    claw = newly_refunded
+                else:
+                    claw = min(newly_refunded, await self._unclawed_plan_change_credit(subscription.id))
+                if claw > 0:
+                    await apply_balance_delta(
+                        self.db,
+                        subscription,
+                        -claw,
+                        BalanceReasonEnum.REFUND_CLAWBACK,
+                        {
                             "payment_id": str(payment.id),
                             "provider_transaction_id": payment.provider_transaction_id,
+                            "scope": "topup" if payment.plan_id is None else "plan_change_credit",
                         },
                     )
-                )
-        elif newly_refunded > 0 and payment.plan_id is not None and new_total >= payment.amount:
+        if newly_refunded > 0 and payment.plan_id is not None and new_total >= payment.amount:
             subscription = (
                 await self.db.execute(
                     select(Subscription).where(Subscription.workspace_id == payment.workspace_id).with_for_update()
                 )
             ).scalar_one_or_none()
             if subscription is not None and subscription.status == SubscriptionStatusEnum.ACTIVE:
-                subscription.status = SubscriptionStatusEnum.CANCELLED
+                transition(subscription, SubscriptionStatusEnum.CANCELLED, "full refund of plan payment")
                 released = await PhoneNumberService(self.db).release_workspace_rented_phones(payment.workspace_id)
                 logger.info(
                     f"Full refund of plan payment {payment.id} cancels the subscription "
@@ -742,7 +765,7 @@ class PaymentService:
 
             anchor_day = existing.billing_anchor_day
             existing.plan_id = plan_id
-            existing.status = SubscriptionStatusEnum.ACTIVE
+            transition(existing, SubscriptionStatusEnum.ACTIVE, "plan payment succeeded")
             existing.payment_provider = payment_provider
             existing.billing_interval = billing_interval
             existing.current_period_start = now
@@ -869,11 +892,23 @@ class PaymentService:
                     f"Недостаточно средств на балансе для смены тарифа — не хватает "
                     f"{format_amount(quote.shortfall, new_plan.currency)}. Пополните баланс и повторите."
                 )
-            subscription.credit_balance -= net_charge
+            await apply_balance_delta(
+                self.db,
+                subscription,
+                -net_charge,
+                BalanceReasonEnum.PLAN_CHANGE_CHARGE,
+                {"plan_id": str(new_plan_id)},
+            )
             balance_applied = net_charge
 
         elif net_credit > 0:
-            subscription.credit_balance += net_credit
+            await apply_balance_delta(
+                self.db,
+                subscription,
+                net_credit,
+                BalanceReasonEnum.PLAN_CHANGE_CREDIT,
+                {"plan_id": str(new_plan_id)},
+            )
 
         # Apply sub mutations only after charge succeeded — avoids corrupting sub on failure.
         if interval_changed:
@@ -1129,7 +1164,13 @@ class PaymentService:
                         f"Payment {payment.id}: paid {credited_amount} < invoiced {payment.amount}; "
                         f"crediting only the paid amount"
                     )
-                subscription.credit_balance += credited_amount
+                await apply_balance_delta(
+                    self.db,
+                    subscription,
+                    credited_amount,
+                    BalanceReasonEnum.TOPUP,
+                    {"payment_id": str(payment.id)},
+                )
                 payment.subscription_id = subscription.id
                 credited = True
 
@@ -1179,9 +1220,20 @@ class PaymentService:
                 .with_for_update()
             )
             subscription = result.scalar_one_or_none()
-            if subscription:
-                subscription.status = SubscriptionStatusEnum.PAST_DUE
+            renews_this_subscription = (
+                subscription is not None
+                and payment.subscription_id == subscription.id
+                and subscription.current_period_end is not None
+                and is_renewal_due(subscription, utcnow())
+            )
+            if renews_this_subscription:
+                transition(subscription, SubscriptionStatusEnum.PAST_DUE, "renewal payment failed")
                 logger.warning(f"Subscription {subscription.id} marked as past_due")
+            elif subscription is not None:
+                logger.info(
+                    f"Plan payment {payment.id} failed but subscription {subscription.id} is paid through "
+                    f"{subscription.current_period_end}; leaving it active"
+                )
 
         await self.db.commit()
 

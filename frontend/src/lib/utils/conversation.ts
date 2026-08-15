@@ -12,7 +12,15 @@ import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
 import { parseUTCDate } from '$lib/utils/format';
 
 export function isConversationMessage(message: { speaker: SpeakerType }): boolean {
-	return message.speaker === Speaker.CALLER || message.speaker === Speaker.ASSISTANT;
+	return (
+		message.speaker === Speaker.CALLER || message.speaker === Speaker.ASSISTANT || message.speaker === Speaker.OPERATOR
+	);
+}
+
+export function speakerRole(speaker: SpeakerType): 'caller' | 'operator' | 'assistant' {
+	if (speaker === Speaker.CALLER) return 'caller';
+	if (speaker === Speaker.OPERATOR) return 'operator';
+	return 'assistant';
 }
 
 export type CallEndState = { kind: 'ended' } | { kind: 'disconnected'; reason: string; retryable: boolean } | null;
@@ -39,6 +47,14 @@ export function resolveEndState(
 	if (userInitiated) return null;
 	if (closeCode === 1000) return sessionEstablished ? { kind: 'ended' } : null;
 	return { kind: 'disconnected', reason: fallbackReason, retryable: isRetryableCloseCode(closeCode) };
+}
+
+export function ownTurnIndex(messages: Array<{ speaker: string; kind: string }>, speaker: string): number {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		if (messages[i].kind === MessageKind.HANDOVER) return -1;
+		if (messages[i].speaker === speaker) return i;
+	}
+	return -1;
 }
 
 export type TranscriptAction = 'skip' | 'replace' | 'append';
@@ -198,12 +214,7 @@ export function computeAllOffsets(
 	}));
 }
 
-export function findActiveMessageIndex(
-	offsets: MessageOffset[],
-	currentTime: number,
-	transcriptEndsAtSeconds: number | null
-): number {
-	if (typeof transcriptEndsAtSeconds === 'number' && currentTime > transcriptEndsAtSeconds) return -1;
+export function findActiveMessageIndex(offsets: MessageOffset[], currentTime: number): number {
 	let active = -1;
 	for (let i = 0; i < offsets.length; i++) {
 		if (offsets[i].offsetSeconds <= currentTime) active = i;

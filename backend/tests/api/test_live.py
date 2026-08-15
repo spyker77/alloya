@@ -39,12 +39,14 @@ async def test_send_processing_calls_from_db_sends_sorted_messages(db_session, c
             "kind": MessageKindEnum.SPEECH.value,
             "message": "first",
             "audio_offset_ms": None,
+            "replaces_open_turn": False,
         },
         {
             "speaker": SpeakerEnum.ASSISTANT.value,
             "kind": MessageKindEnum.SPEECH.value,
             "message": "second",
             "audio_offset_ms": None,
+            "replaces_open_turn": False,
         },
     ]
 

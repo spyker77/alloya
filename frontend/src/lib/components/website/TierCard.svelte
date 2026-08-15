@@ -33,7 +33,7 @@
 
 <div
 	class={cn(
-		'glass shadow-soft-lg relative flex flex-col rounded-2xl p-6 text-left transition-all duration-300 sm:p-8',
+		'glass shadow-soft-lg duration-slow relative flex flex-col rounded-2xl p-6 text-left transition-[box-shadow,border-color,opacity] sm:p-8',
 		highlighted && 'glow-border'
 	)}
 >
@@ -54,21 +54,21 @@
 
 	<ul class="text-muted-foreground mt-6 space-y-3 text-sm">
 		<li class="flex items-center gap-2">
-			<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
+			<CircleCheck class="text-success-700 h-4 w-4 shrink-0" aria-hidden="true" />
 			<span>
 				<strong class="text-foreground">{formatNumber(includedMinutes)}</strong>
 				{m.website_pricing_tier_included()}
 			</span>
 		</li>
 		<li class="flex items-center gap-2">
-			<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
+			<CircleCheck class="text-success-700 h-4 w-4 shrink-0" aria-hidden="true" />
 			<span>
 				<strong class="text-foreground">{formatCostMajor(overageRatePerMinute, currency)}</strong>
 				{m.website_pricing_tier_overage()}
 			</span>
 		</li>
 		<li class="flex items-center gap-2">
-			<CircleCheck class="text-success h-4 w-4 shrink-0" aria-hidden="true" />
+			<CircleCheck class="text-success-700 h-4 w-4 shrink-0" aria-hidden="true" />
 			{m.website_pricing_tier_feature_all()}
 		</li>
 	</ul>

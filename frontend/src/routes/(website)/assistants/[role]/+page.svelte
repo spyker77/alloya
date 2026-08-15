@@ -71,7 +71,7 @@
 					<ul class="mt-4 space-y-3">
 						{#each websiteRoleMessages(role.i18nKey)?.features ?? [] as featureFn, idx (idx)}
 							<li class="flex items-start gap-3">
-								<CircleCheck class="text-success mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+								<CircleCheck class="text-success-700 mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
 								<span class="text-muted-foreground text-sm">
 									{featureFn()}
 								</span>

@@ -17,6 +17,7 @@ from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.user import ProcessingInfo
+from src.services.campaign import CampaignService, contact_digest
 from src.utils.phone import normalize_to_e164
 
 logger = logging.getLogger(__name__)
@@ -122,8 +123,8 @@ class ComplianceService:
         call_ids = [call.id for call in calls]
 
         if not call_ids:
-            # Still scrub campaigns even if there are no calls.
             result.campaigns_scrubbed = await self._scrub_campaigns(phone, workspace_id)
+            await self.db.commit()
             return result
 
         recording_keys = [call.recording_key for call in calls if call.recording_key]
@@ -169,9 +170,17 @@ class ComplianceService:
 
             if len(filtered) < original_len:
                 campaign.call_list = filtered
+                await self._recover_attestation(campaign)
                 scrubbed_count += 1
 
         return scrubbed_count
+
+    async def _recover_attestation(self, campaign: Campaign) -> None:
+        attestation = await CampaignService(self.db).current_attestation(campaign.id)
+        if attestation is None:
+            return
+        attestation.contact_digest = contact_digest(campaign.call_list)
+        attestation.contact_count = len(campaign.call_list or [])
 
 
 async def get_compliance_service(db: AsyncSession = Depends(get_db)) -> ComplianceService:

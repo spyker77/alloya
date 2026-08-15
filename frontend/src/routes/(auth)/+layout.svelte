@@ -17,7 +17,7 @@
 		class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"
 	/>
 
-	<Card class="glass-frosted border-border w-full max-w-md border shadow-xl">
+	<Card class="glass-frosted border-border shadow-soft-lg w-full max-w-md border">
 		{@render children()}
 	</Card>
 </div>

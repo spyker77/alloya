@@ -12,11 +12,12 @@
 
 	interface Props {
 		runway: Runway | null;
+		pending: boolean;
 		blocked: boolean;
 		blockedKey: string | null;
 	}
 
-	let { runway, blocked, blockedKey }: Props = $props();
+	let { runway, pending, blocked, blockedKey }: Props = $props();
 
 	const LOW_MINUTES_PCT = 20; // amber while the bar is still wide enough to read
 
@@ -70,7 +71,29 @@
 	const barFill = $derived(runway && runway.remainingPct <= LOW_MINUTES_PCT ? 'bg-warning' : 'bg-success');
 </script>
 
-{#if runway && view}
+{#if pending}
+	<Card
+		class="relative"
+		data-testid="dashboard-runway-card"
+		data-kind="loading"
+		role="status"
+		aria-label={mShared.aria_loading()}
+	>
+		<CardHeader class="flex flex-row items-center justify-between space-y-0 pb-2">
+			<CardTitle class="text-sm font-medium">
+				<span class="skeleton-shimmer block h-5 w-24 rounded-sm" aria-hidden="true"></span>
+			</CardTitle>
+			<span class="skeleton-shimmer block h-4 w-4 rounded-sm" aria-hidden="true"></span>
+		</CardHeader>
+		<CardContent class="flex items-end justify-between gap-4">
+			<div class="min-w-0 flex-1">
+				<div class="skeleton-shimmer h-8 w-32 rounded-sm" aria-hidden="true"></div>
+				<div class="skeleton-shimmer mt-1 h-4 w-48 max-w-full rounded-sm" aria-hidden="true"></div>
+				<div class="bg-muted mt-3 h-1 w-full overflow-hidden rounded-full" aria-hidden="true"></div>
+			</div>
+		</CardContent>
+	</Card>
+{:else if runway && view}
 	{@const Icon = view.icon}
 	<Card
 		interactive={!view.cta}

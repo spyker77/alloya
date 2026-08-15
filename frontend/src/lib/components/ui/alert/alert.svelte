@@ -9,7 +9,7 @@
 				success: 'bg-success-muted text-success-700',
 				warning: 'bg-warning-muted text-warning-700',
 				error: 'bg-error-muted text-error-700',
-				neutral: 'bg-muted/50'
+				neutral: 'bg-muted text-foreground border-border border'
 			}
 		},
 		defaultVariants: {
@@ -41,13 +41,13 @@
 	const iconClass = $derived.by(() => {
 		switch (variant) {
 			case 'success':
-				return 'text-success';
+				return 'text-success-700';
 			case 'error':
-				return 'text-error';
+				return 'text-error-700';
 			case 'warning':
-				return 'text-warning';
+				return 'text-warning-700';
 			case 'info':
-				return 'text-info';
+				return 'text-info-700';
 			default:
 				return 'text-muted-foreground';
 		}
@@ -56,9 +56,9 @@
 
 <div {id} class={cn(alertVariants({ variant }), className)} role="alert">
 	{#if Icon}
-		<div class="flex items-center gap-2">
-			<Icon class={cn('h-4 w-4 shrink-0', iconClass)} aria-hidden="true" />
-			<div class="flex-1">{@render children?.()}</div>
+		<div class="flex w-full items-start gap-2">
+			<Icon class={cn('mt-0.5 h-4 w-4 shrink-0', iconClass)} aria-hidden="true" />
+			<div class="min-w-0 flex-1">{@render children?.()}</div>
 		</div>
 	{:else}
 		{@render children?.()}

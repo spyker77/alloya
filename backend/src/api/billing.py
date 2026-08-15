@@ -3,7 +3,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from src.dependencies import CurrentUser, InvoiceSvc, PaymentSvc, WorkspaceMember, WorkspaceOwner
+from src.dependencies import (
+    InvoiceSvc,
+    JwtUser,
+    PaymentSvc,
+    VerifiedOwner,
+    WorkspaceMember,
+    WorkspaceOwner,
+)
 from src.schemas.billing import (
     BillingOverviewResponse,
     BillingPlanResponse,
@@ -78,8 +85,8 @@ async def get_subscription(ws: WorkspaceMember, payment_service: PaymentSvc) -> 
 @router.post("/subscribe", status_code=status.HTTP_201_CREATED)
 async def subscribe(
     data: SubscribeRequest,
-    user: CurrentUser,
-    ws: WorkspaceOwner,
+    user: JwtUser,
+    ws: VerifiedOwner,
     payment_service: PaymentSvc,
 ) -> CheckoutResponse:
     """
@@ -105,8 +112,8 @@ async def subscribe(
 @router.post("/topup", status_code=status.HTTP_201_CREATED)
 async def topup_balance(
     data: TopupRequest,
-    user: CurrentUser,
-    ws: WorkspaceOwner,
+    user: JwtUser,
+    ws: VerifiedOwner,
     payment_service: PaymentSvc,
 ) -> CheckoutResponse:
     """

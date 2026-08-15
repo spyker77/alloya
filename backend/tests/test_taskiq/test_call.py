@@ -1,5 +1,7 @@
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
@@ -94,6 +96,51 @@ async def test_process_call_task_blocked_when_billing_inactive(
     assert call.status == CallStatusEnum.CANCELLED
     # The reserved slot is released, not left dangling for the stale-session reaper.
     assert await CallSessionService(db_session).get_active_session_for_call(call.id) is None
+
+
+async def test_a_cancelled_call_is_never_dialled(
+    db_session,
+    test_user,
+    create_call,
+    clean_global_rate_limit,
+):
+    call = await create_call(status=CallStatusEnum.CANCELLED)
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock(return_value=(True, ""))),
+        patch("src.taskiq.tasks.call._initiate_livekit_call", AsyncMock()) as mock_initiate,
+    ):
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.CANCELLED
+    mock_initiate.assert_not_called()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.CANCELLED
+
+
+@pytest.mark.parametrize(
+    "arriving_status",
+    [CallStatusEnum.QUEUED, CallStatusEnum.PROCESSING],
+    ids=["immediate_dial", "pacer_promoted"],
+)
+async def test_both_legitimate_arrivals_still_dial(
+    arriving_status,
+    db_session,
+    test_user,
+    create_call,
+    clean_global_rate_limit,
+):
+    call = await create_call(status=arriving_status)
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.call.can_workspace_make_calls", AsyncMock(return_value=(True, ""))),
+        patch("src.taskiq.tasks.call._initiate_livekit_call", AsyncMock()) as mock_initiate,
+    ):
+        await process_call_task(str(call.id))
+
+    mock_initiate.assert_called_once()
 
 
 async def test_process_call_task_gates_test_calls_too(

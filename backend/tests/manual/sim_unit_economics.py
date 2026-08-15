@@ -3,7 +3,14 @@ import math
 import sys
 from dataclasses import dataclass, replace
 
-from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL, MODEL_REGISTRY, Unit, price_usage
+from src.ai.models import (
+    DEFAULT_AGENT_MODEL,
+    DEFAULT_REALTIME_MODEL,
+    MODEL_REGISTRY,
+    STREAMING_STT_MODEL,
+    Unit,
+    price_usage,
+)
 from src.enums.common import CurrencyEnum
 from src.services.exolve_pricing import exolve_call_cost_rub
 from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
@@ -32,6 +39,8 @@ MOSCOW_SAMPLE_NUMBER = "+74951234567"
 # Yandex TTS v3 bills per request, one unit per 250 characters.
 SPEECHKIT_RUB_PER_REQUEST = 0.1626
 SPEECHKIT_CHARS_PER_UNIT = 250
+STT_BLOCK_SECONDS = 15
+TRANSCRIBED_LEGS_PER_CALL = 2
 
 LIVEKIT_VM_RUB_MONTHLY = 1062.0
 
@@ -50,6 +59,13 @@ def registry_rate(model_id: str, unit: Unit) -> float:
 
 # Every rate below was read off the vendor's own price page today and matched against the constant we ship.
 VERIFIED_RATES: tuple[Rate, ...] = (
+    Rate(
+        "Streaming STT (per leg)",
+        registry_rate(STREAMING_STT_MODEL, Unit.INPUT_AUDIO_SECOND),
+        "₽/sec",
+        f"{SPEECHKIT_PRICING_URL} — «Потоковое распознавание 0,1626 ₽» за 15 секунд ОДНОКАНАЛЬНОГО аудио; "
+        "streaming bills «по правилам тарификации синхронного распознавания»",
+    ),
     Rate(
         "Realtime input audio",
         registry_rate(DEFAULT_REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND),
@@ -237,6 +253,11 @@ class CallShape:
     caller_chars_per_turn: int
     assistant_chars_per_turn: int
     outbound_mobile: bool
+    operator_seconds: float = 0.0
+
+    @property
+    def ai_seconds(self) -> float:
+        return self.duration_seconds - self.operator_seconds
 
 
 # Three shapes, not one average — off-band cost is per-call and per-turn, so shape dominates ₽/min.
@@ -244,6 +265,7 @@ CALL_SHAPES: tuple[CallShape, ...] = (
     CallShape("Wrong number (45s)", 45.0, 2, 0.45, 60, 110, True),
     CallShape("Booking (3 min)", 180.0, 12, 0.45, 90, 180, True),
     CallShape("Complex (10 min)", 600.0, 35, 0.50, 110, 210, True),
+    CallShape("Escalated (2 min AI + 3 min human)", 300.0, 8, 0.45, 90, 180, True, operator_seconds=180.0),
 )
 
 
@@ -328,9 +350,11 @@ class CallCost:
     speechkit_tts: float
     telephony: float
     storage: float
+    transcription: float = 0.0
 
     def components(self) -> tuple[tuple[str, float], ...]:
         return (
+            ("Post-transfer transcription (2 legs)", self.transcription),
             ("Realtime audio in (whole call)", self.audio_in),
             ("Realtime audio out (assistant)", self.audio_out),
             ("Realtime text tokens", self.realtime_text),
@@ -350,8 +374,8 @@ class CallCost:
 
 def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
     # add_input_audio (call.py:358) meters EVERY frame we forward — silence and assistant speech included.
-    audio_in = shape.duration_seconds * registry_rate(DEFAULT_REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND)
-    spoken = shape.duration_seconds * shape.assistant_talk_fraction * (1 + assume.barge_in_waste_fraction)
+    audio_in = shape.ai_seconds * registry_rate(DEFAULT_REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND)
+    spoken = shape.ai_seconds * shape.assistant_talk_fraction * (1 + assume.barge_in_waste_fraction)
     audio_out = spoken * registry_rate(DEFAULT_REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND)
 
     control_runs = shape.caller_turns * assume.control_runs_per_caller_turn
@@ -366,6 +390,14 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
     units_per_line = math.ceil(assume.tts_chars_per_line / SPEECHKIT_CHARS_PER_UNIT)
     tts = assume.tts_requests_per_call * units_per_line * SPEECHKIT_RUB_PER_REQUEST
 
+    blocks = math.ceil(shape.operator_seconds / STT_BLOCK_SECONDS) if shape.operator_seconds else 0
+    transcription = (
+        blocks
+        * STT_BLOCK_SECONDS
+        * TRANSCRIBED_LEGS_PER_CALL
+        * registry_rate(STREAMING_STT_MODEL, Unit.INPUT_AUDIO_SECOND)
+    )
+
     return CallCost(
         shape=shape,
         audio_in=audio_in,
@@ -376,6 +408,7 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
         speechkit_tts=tts,
         telephony=telephony_rub(shape, assume),
         storage=(shape.duration_seconds / 60.0) * assume.storage_rub_per_call_minute,
+        transcription=transcription,
     )
 
 

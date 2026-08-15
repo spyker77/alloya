@@ -29,6 +29,7 @@ from src.ai.tool_definitions import ToolDefinition
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum, OpenAIVoiceEnum
 from src.enums.billing import (
+    BalanceReasonEnum,
     BillingIntervalEnum,
     LegalEntityProfileStatusEnum,
     LegalFormEnum,
@@ -37,7 +38,7 @@ from src.enums.billing import (
     SubscriptionStatusEnum,
     TaxIdKindEnum,
 )
-from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
+from src.enums.campaign import CallPurposeEnum, CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
@@ -73,10 +74,12 @@ from src.integrations.base import (
 )
 from src.integrations.crypto import get_default_crypto
 from src.main import app
+from src.models.balance_entry import BalanceEntry
 from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.campaign import Campaign
+from src.models.campaign_attestation import CampaignAttestation
 from src.models.cost_event import CostEvent
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
@@ -90,7 +93,9 @@ from src.schemas.call import AssistantConfig
 from src.schemas.team import TeamCreate
 from src.security.auth import ActiveWorkspace, AuthContext
 from src.security.jwt import create_access_token
+from src.services.api_key import APIKeyService
 from src.services.assistant import AssistantService
+from src.services.campaign import CONSENT_ATTESTATION_VERSION, contact_digest
 from src.services.fx import FX_REDIS_KEY
 from src.services.health import HealthService
 from src.services.knowledge_backends import FakeKnowledgeBackend
@@ -216,6 +221,12 @@ async def _isolate_taskiq_queue():
 def fast_password_hashing():
     # Use minimal Argon2 params to speed up tests (~1ms vs ~200ms per hash).
     pw_module.ph = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+
+
+@pytest.fixture
+def sent_emails():
+    with patch("src.api.auth.send_verification_email_task.kiq", new_callable=AsyncMock) as kiq:
+        yield kiq
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -348,6 +359,17 @@ async def committed_billing_world(_override_db, monkeypatch):
             credit_balance=10_000_000,
         )
         session.add(subscription)
+        await session.flush()
+        session.add(
+            BalanceEntry(
+                workspace_id=workspace.id,
+                subscription_id=subscription.id,
+                delta_minor=subscription.credit_balance,
+                balance_after=subscription.credit_balance,
+                reason=BalanceReasonEnum.TOPUP,
+                currency=CurrencyEnum.RUB,
+            )
+        )
         await session.commit()
         world = CommittedBillingWorld(workspace.id, plan.id, subscription.id)
 
@@ -447,6 +469,9 @@ async def create_test_user(db_session):
         if "is_active" in kwargs:
             await user_service.update_user_fields(user, is_active=kwargs["is_active"])
 
+        if kwargs.get("email_verified", True):
+            await user_service.update_user_fields(user, email_verified_at=utcnow())
+
         if "workspace_role" in kwargs:
             workspace_service = WorkspaceService(db_session)
             updated = await workspace_service.update_user_role(workspace_id, user.id, kwargs["workspace_role"])
@@ -503,6 +528,27 @@ def auth_headers_for():
 @pytest.fixture
 async def auth_headers(test_user: TestUser, auth_headers_for):
     return auth_headers_for(test_user)
+
+
+@pytest.fixture
+async def api_key_headers(db_session, redis_client, test_user: TestUser):
+    _key, plain_key = await APIKeyService(db_session, redis_client).create_api_key(
+        test_user.workspace_id, "boundary", test_user.user.id
+    )
+    await db_session.commit()
+    return {"X-API-Key": plain_key}
+
+
+@pytest.fixture
+async def admin_api_key_headers(db_session, redis_client, test_user: TestUser):
+    _key, plain_key = await APIKeyService(db_session, redis_client).create_api_key(
+        test_user.workspace_id,
+        "boundary-admin",
+        test_user.user.id,
+        role=WorkspaceRoleEnum.ADMIN,
+    )
+    await db_session.commit()
+    return {"X-API-Key": plain_key}
 
 
 @pytest.fixture
@@ -868,7 +914,7 @@ def mock_vs_client(monkeypatch):
 
 @pytest.fixture
 async def create_campaign(db_session, test_user, create_assistant):
-    async def _create(owner=None, **overrides):
+    async def _create(owner=None, attested: bool = False, **overrides):
         target_user = owner or test_user
         assistant = overrides.pop("assistant", None) or await create_assistant(owner=target_user)
 
@@ -887,9 +933,38 @@ async def create_campaign(db_session, test_user, create_assistant):
         campaign = Campaign(**data)
         db_session.add(campaign)
         await db_session.commit()
+
+        if attested:
+            db_session.add(
+                CampaignAttestation(
+                    campaign_id=campaign.id,
+                    workspace_id=campaign.workspace_id,
+                    attested_by_id=target_user.user.id,
+                    text_version=CONSENT_ATTESTATION_VERSION,
+                    call_purpose=CallPurposeEnum.INFORMING,
+                    contact_count=len(campaign.call_list or []),
+                    contact_digest=contact_digest(campaign.call_list),
+                )
+            )
+            await db_session.commit()
         return campaign
 
     return _create
+
+
+@pytest.fixture
+async def attest_campaign(test_client, auth_headers):
+
+    async def _attest(campaign_id, call_purpose: str = "informing"):
+        response = await test_client.post(
+            f"/campaigns/{campaign_id}/attest",
+            params={"call_purpose": call_purpose},
+            headers=auth_headers,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    return _attest
 
 
 @pytest.fixture

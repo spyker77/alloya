@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from src.dependencies import ComplianceSvc, CurrentUser, WorkspaceAdmin, WorkspaceSvc
+from src.dependencies import ComplianceSvc, JwtUser, WorkspaceAdmin, WorkspaceSvc
 from src.schemas.compliance import ErasureRequest, ErasureResponse, ExportCallResponse, ExportResponse
 from src.services.compliance import ExportResult
 from src.taskiq.tasks.email import send_erasure_confirmation_email_task
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/compliance", tags=["compliance"])
 @router.post("/erase")
 async def erase_data_by_phone(
     request: ErasureRequest,
-    user: CurrentUser,
+    user: JwtUser,
     ws: WorkspaceAdmin,
     compliance_service: ComplianceSvc,
     workspace_service: WorkspaceSvc,
@@ -56,7 +56,7 @@ async def export_data_by_phone(
     """
     152-ФЗ ст. 14 (право на доступ). Возвращает все данные, связанные с
     указанным номером в рамках рабочего пространства: метаданные звонков
-    и транскрипции.
+    и расшифровки.
     """
     result: ExportResult = await compliance_service.export_by_phone(phone_number, ws.workspace_id)
     return ExportResponse(

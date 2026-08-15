@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}{% endblock %}</title>
+    <!--[if mso]>
+    <noscript>
+        <xml>
+            <o:OfficeDocumentSettings>
+                <o:PixelsPerInch>96</o:PixelsPerInch>
+            </o:OfficeDocumentSettings>
+        </xml>
+    </noscript>
+    <![endif]-->
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            line-height: 1.6;
+            color: {{ palette.fg }};
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: {{ palette.bg }};
+        }
+
+        .container {
+            background-color: {{ palette.card }};
+            border-radius: 12px;
+            padding: 0;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+        }
+
+        .header {
+            background-color: {{ palette.primary }};
+            background: linear-gradient(135deg, {{ palette.primary }} 0%, {{ palette.accent }} 100%);
+            padding: 32px 24px;
+            text-align: center;
+        }
+
+        .logo {
+            font-size: 24px;
+            font-weight: 700;
+            color: {{ palette.card }};
+            letter-spacing: -0.5px;
+        }
+
+        .content {
+            padding: 32px 24px;
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 20px;
+            font-weight: 700;
+            margin: 0 0 24px 0;
+            color: {{ palette.fg }};
+        }
+
+        p {
+            color: {{ palette.muted }};
+            margin: 0 0 20px 0;
+            font-size: 14px;
+        }
+
+        .cta-button {
+            display: inline-block;
+            background-color: {{ palette.primary }};
+            color: {{ palette.card }} !important;
+            text-decoration: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 14px;
+            text-align: center;
+        }
+
+        .cta-button.block {
+            display: block;
+            padding: 14px 24px;
+            margin: 24px 0;
+        }
+
+        .note {
+            font-size: 13px;
+            color: {{ palette.muted }};
+            background-color: {{ palette.bg }};
+            border: 1px solid {{ palette.border }};
+            padding: 12px 16px;
+            border-radius: 8px;
+            text-align: left;
+        }
+
+        .section-title {
+            font-size: 14px;
+            font-weight: 600;
+            margin: 24px 0 12px 0;
+            color: {{ palette.fg }};
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .sentiment-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 9999px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .sentiment-positive {
+            background-color: {{ palette.success_tint }};
+            color: {{ palette.success_text }};
+        }
+
+        .sentiment-neutral {
+            background-color: {{ palette.neutral_tint }};
+            color: {{ palette.neutral_text }};
+        }
+
+        .sentiment-negative {
+            background-color: {{ palette.error_tint }};
+            color: {{ palette.error_text }};
+        }
+
+        .footer {
+            padding: 20px 24px;
+            background-color: {{ palette.bg }};
+            text-align: center;
+            border-top: 1px solid {{ palette.border }};
+        }
+
+        .footer p {
+            margin: 0;
+            color: {{ palette.muted }};
+            font-size: 12px;
+        }
+
+        .footer p + p {
+            margin-top: 4px;
+        }
+        {% block styles %}{% endblock %}
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="logo">аллоя</div>
+        </div>
+
+        <div class="content">
+            {% block content %}{% endblock %}
+        </div>
+
+        <div class="footer">
+            <p>{{ entity_name }}</p>
+            <p><a href="{{ privacy_url }}" style="color: {{ palette.muted }};">Политика конфиденциальности</a></p>
+        </div>
+    </div>
+</body>
+
+</html>

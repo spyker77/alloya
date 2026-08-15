@@ -75,15 +75,25 @@ class LegalEntityProfileStatusEnum(StrEnum):
     PAID = "paid"
 
 
+class BalanceReasonEnum(StrEnum):
+    TOPUP = "topup"
+    PLAN_CHANGE_CHARGE = "plan_change_charge"
+    PLAN_CHANGE_CREDIT = "plan_change_credit"
+    RENEWAL_CHARGE = "renewal_charge"
+    CALL_CHARGE = "call_charge"
+    PHONE_RENTAL = "phone_rental"
+    PHONE_RENTAL_REFUND = "phone_rental_refund"
+    REFUND_CLAWBACK = "refund_clawback"
+
+
 class CostCategoryEnum(StrEnum):
     REALTIME_TOKENS = "realtime_tokens"
     OUTCOME_CLASSIFICATION = "outcome_classification"
     CONTROL_PLANE = "control_plane"
-    KB_RETRIEVAL = "kb_retrieval"
     SENTIMENT_ANALYSIS = "sentiment_analysis"
     FRAUD_DETECTION = "fraud_detection"
     TIME_PARSING = "time_parsing"
-    EMBEDDING = "embedding"
+    HANDOVER_TRANSCRIPTION = "handover_transcription"
     TELEPHONY_VOICE = "telephony_voice"
     TELEPHONY_TRANSFER = "telephony_transfer"
     TELEPHONY_SMS = "telephony_sms"
@@ -91,8 +101,8 @@ class CostCategoryEnum(StrEnum):
     PLAYGROUND = "playground"
     SELF_LEARNING = "self_learning"
     SELF_LEARNING_DEDUP = "self_learning_dedup"
-    REFUND_CLAWBACK = "refund_clawback"
     CUSTOMER_CALL_CHARGE = "customer_call_charge"
+    CALL_LABELING = "call_labeling"
 
 
 class PlanChangeDirectionEnum(StrEnum):

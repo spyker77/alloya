@@ -1,20 +1,22 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-dashboard';
 	import type { BillingOverviewResponse } from '$lib/api/generated';
-	import { Alert } from '$lib/components/ui/alert';
+	import { NoticeBanner } from '$lib/components/ui/notice-banner';
 	import { Button } from '$lib/components/ui/button';
 	import { TriangleAlert, CircleAlert } from 'lucide-svelte';
 	import type { Runway } from '$lib/utils';
 	import { SubscriptionStatus } from '$lib/constants';
 	import { translateKey } from '$lib/i18n/lookups-dashboard';
+	import { hasLapsed } from './helpers';
 
 	interface Props {
 		overview: BillingOverviewResponse | null;
 		runway: Runway | null;
 		onTopupClick: () => void;
+		onResubscribeClick: () => void;
 	}
 
-	let { overview, runway, onTopupClick }: Props = $props();
+	let { overview, runway, onTopupClick, onResubscribeClick }: Props = $props();
 
 	type Kind = 'past_due' | 'cancelled' | 'spend_cap' | 'bundle_exhausted' | 'blocked' | 'balance_low';
 
@@ -58,7 +60,7 @@
 					icon: hasBalance ? TriangleAlert : CircleAlert,
 					heading: m.billing_banner_past_due_heading(),
 					body: hasBalance ? m.billing_banner_past_due_body_balance() : m.billing_banner_past_due_body(),
-					action: 'topup'
+					action: hasLapsed(overview?.subscription?.status) ? 'resubscribe' : 'topup'
 				} as const;
 			case 'cancelled':
 				return {
@@ -66,7 +68,7 @@
 					icon: CircleAlert,
 					heading: m.billing_banner_cancelled_heading(),
 					body: m.billing_banner_cancelled_body(),
-					action: 'none'
+					action: 'resubscribe'
 				} as const;
 			case 'spend_cap':
 				return {
@@ -106,31 +108,28 @@
 
 {#if banner && view}
 	<div data-testid="billing-status-banner" data-kind={banner}>
-		<Alert variant={view.variant} icon={view.icon} class="mb-4 flex items-start gap-3">
-			<div class="flex flex-1 items-start justify-between gap-4">
-				<div class="flex-1 space-y-1">
-					<p class="font-medium">{view.heading}</p>
-					<p class="text-sm opacity-90">{view.body}</p>
-				</div>
-				{#if view.action !== 'none'}
-					<div class="flex shrink-0 items-center gap-2">
-						{#if view.action === 'adjust_cap'}
-							<Button variant="outline" size="sm" href="#billing-spend-cap" data-testid="billing-status-banner-cta">
-								{m.billing_banner_cta_adjust_cap()}
-							</Button>
-						{:else}
-							<Button
-								variant={view.variant === 'error' ? 'default' : 'outline'}
-								size="sm"
-								onclick={onTopupClick}
-								data-testid="billing-status-banner-cta"
-							>
-								{m.billing_banner_cta_topup()}
-							</Button>
-						{/if}
-					</div>
+		<NoticeBanner variant={view.variant} icon={view.icon} title={view.heading}>
+			{view.body}
+			{#snippet actions()}
+				{#if view.action === 'adjust_cap'}
+					<Button variant="outline" size="sm" href="#billing-spend-cap" data-testid="billing-status-banner-cta">
+						{m.billing_banner_cta_adjust_cap()}
+					</Button>
+				{:else if view.action === 'resubscribe'}
+					<Button variant="default" size="sm" onclick={onResubscribeClick} data-testid="billing-status-banner-cta">
+						{m.billing_banner_cta_resubscribe()}
+					</Button>
+				{:else if view.action !== 'none'}
+					<Button
+						variant={view.variant === 'error' ? 'default' : 'outline'}
+						size="sm"
+						onclick={onTopupClick}
+						data-testid="billing-status-banner-cta"
+					>
+						{m.billing_banner_cta_topup()}
+					</Button>
 				{/if}
-			</div>
-		</Alert>
+			{/snippet}
+		</NoticeBanner>
 	</div>
 {/if}

@@ -15,9 +15,31 @@ from src.infrastructure.email import send_email
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+EMAIL_PALETTE = {
+    "fg": "#0C0A0C",
+    "bg": "#FCFBFC",
+    "card": "#ffffff",
+    "muted": "#615B61",
+    "border": "#E3E0E3",
+    "primary": "#D83CE3",
+    "accent": "#4158FA",
+    "success": "#09D895",
+    "success_text": "#00703C",
+    "success_tint": "#D3F8EC",
+    "warning": "#FD9F07",
+    "warning_text": "#824800",
+    "warning_tint": "#FFEED2",
+    "error": "#E00655",
+    "error_text": "#A7003B",
+    "error_tint": "#F9D2E0",
+    "neutral_tint": "#EEEDEE",
+    "neutral_text": "#615B61",
+}
+
 
 _template_dir = Path(__file__).parent.parent / "templates" / "email"
 _jinja_env = Environment(loader=FileSystemLoader(_template_dir), autoescape=True)
+_jinja_env.globals["palette"] = EMAIL_PALETTE
 
 
 def _render(template_name: str, context: dict[str, Any]) -> str:
@@ -263,6 +285,21 @@ async def send_password_reset_email(to_email: str, reset_url: str, expires_in_mi
     )
 
     subject = "Сброс пароля · аллоя"
+
+    return await send_email(to=to_email, subject=subject, html=html)
+
+
+async def send_verification_email(to_email: str, verify_url: str, expires_in_hours: int) -> bool:
+    html = _render(
+        "verify_email.html",
+        {
+            "verify_url": verify_url,
+            "expires_in_hours": expires_in_hours,
+            "year": utcnow().year,
+        },
+    )
+
+    subject = "Подтвердите почту · аллоя"
 
     return await send_email(to=to_email, subject=subject, html=html)
 

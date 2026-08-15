@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from src.config import CONFIG
 from src.enums.telephony import SentimentEnum, SpeakerEnum
 from src.services.email import (
     _format_duration,
@@ -14,6 +15,7 @@ from src.services.email import (
     send_invoice_issued_email,
     send_invoice_request_notification,
     send_transcript_email,
+    send_verification_email,
 )
 from src.utils.time_utils import utcnow
 
@@ -284,11 +286,11 @@ async def test_transcript_merges_consecutive_same_speaker_messages(mock_send_ema
     # Count message-role divs with Customer label - should be 1 (merged).
     # Use message-role class to avoid matching other occurrences in template.
     customer_count = html.count('message-role user">Клиент<')
-    assert customer_count == 1, f"Expected 1 Клиент message, found {customer_count}"
+    assert customer_count == 1
 
     # Count message-role divs with Assistant label - should be 2.
     assistant_count = html.count('message-role assistant">Ассистент<')
-    assert assistant_count == 2, f"Expected 2 Ассистент messages, found {assistant_count}"
+    assert assistant_count == 2
 
     # All content should still be present (check for substrings that are not HTML-escaped).
     assert "this is Emma" in html
@@ -323,7 +325,7 @@ async def test_transcript_preserves_line_breaks_in_merged_messages(mock_send_ema
 
     # Should be merged into a single Customer entry.
     customer_count = html.count('message-role user">Клиент<')
-    assert customer_count == 1, f"Expected 1 Клиент message (merged), found {customer_count}"
+    assert customer_count == 1
 
     # Line breaks should be converted to <br> for proper HTML rendering in merged content.
     # The merged content will have \n\n between messages, rendered as <br>.
@@ -503,6 +505,24 @@ async def test_send_invoice_request_notification_escapes_html_injection(mock_sen
     assert "<script>bad()</script>" not in html
     assert "&lt;script&gt;" in html
     assert "<img src=x>" not in html
+
+
+async def test_send_verification_email_renders_the_letter(mock_send_email):
+    result = await send_verification_email(
+        to_email="owner@example.com",
+        verify_url="https://alloya.ru/verify-email?token=abc123",
+        expires_in_hours=48,
+    )
+
+    assert result is True
+    call_kwargs = mock_send_email.call_args.kwargs
+    assert call_kwargs["to"] == "owner@example.com"
+    assert call_kwargs["subject"] == "Подтвердите почту · аллоя"
+    html = call_kwargs["html"]
+    assert 'href="https://alloya.ru/verify-email?token=abc123"' in html
+    assert "48 часов" in html
+    assert CONFIG.PUBLIC_LEGAL_ENTITY_NAME in html
+    assert CONFIG.PRIVACY_URL in html
 
 
 async def test_send_contact_form_notification_renders_sender_and_message(mock_send_email):

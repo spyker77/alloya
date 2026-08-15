@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.models import MODEL_REGISTRY, Unit, price_usage, serialize_units
 from src.config import CONFIG
@@ -158,3 +159,24 @@ class CostService:
                 .group_by(CostEvent.category)
             )
             return {category: int(total) for category, total in result.all()}
+
+
+def record_rental_cost(
+    db: AsyncSession,
+    workspace_id: UUID,
+    phone_id: UUID,
+    amount_minor: int,
+    reason: str,
+    source: str | None,
+    extra_detail: dict | None = None,
+) -> None:
+    db.add(
+        CostEvent(
+            workspace_id=workspace_id,
+            category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
+            amount_minor=amount_minor,
+            currency=CurrencyEnum.RUB,
+            source=source,
+            detail={"phone_id": str(phone_id), "reason": reason, **(extra_detail or {})},
+        )
+    )

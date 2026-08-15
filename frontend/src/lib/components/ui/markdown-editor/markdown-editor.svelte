@@ -52,7 +52,7 @@
 <div class={cn('relative', className)}>
 	<!-- Sticky toggle — floats in place during page scroll -->
 	<div
-		class="pointer-events-none sticky top-4 z-10 -mb-12 flex justify-end transition-opacity duration-150"
+		class="duration-fast pointer-events-none sticky top-4 z-10 -mb-12 flex justify-end transition-opacity"
 		class:opacity-0={!showToggle}
 	>
 		<div class:pointer-events-auto={showToggle}>

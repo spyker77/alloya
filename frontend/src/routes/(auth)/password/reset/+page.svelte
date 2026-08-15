@@ -71,7 +71,7 @@
 	<CardContent class="space-y-4">
 		<div class="flex flex-col items-center gap-4 py-4 text-center">
 			<div class="bg-error/10 flex h-16 w-16 items-center justify-center rounded-full">
-				<CircleAlert class="text-error h-8 w-8" />
+				<CircleAlert class="text-error-700 h-8 w-8" />
 			</div>
 		</div>
 	</CardContent>
@@ -90,7 +90,7 @@
 	<CardContent class="space-y-4">
 		<div class="flex flex-col items-center gap-4 py-4 text-center">
 			<div class="bg-success-muted flex h-16 w-16 items-center justify-center rounded-full">
-				<CircleCheck class="text-success h-8 w-8" />
+				<CircleCheck class="text-success-700 h-8 w-8" />
 			</div>
 		</div>
 	</CardContent>

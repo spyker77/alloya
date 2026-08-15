@@ -1,8 +1,12 @@
 # https://dev.max.ru/docs-api
 
 import logging
+import ssl
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
+import certifi
 import httpx2
 
 from src.notifications.base import NotificationAuthError, NotificationConfigError, NotificationDeliveryError
@@ -10,8 +14,17 @@ from src.notifications.base import NotificationAuthError, NotificationConfigErro
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_SECONDS = 8.0
-MAX_API_BASE = "https://platform-api.max.ru"
+MAX_API_BASE = "https://platform-api2.max.ru"
 MAX_TEXT_LENGTH = 4000
+
+RUSSIAN_TRUSTED_ROOT_CA = Path(__file__).resolve().parents[3] / "certs" / "russian_trusted_root_ca.pem"
+
+
+@lru_cache(maxsize=1)
+def max_ssl_context() -> ssl.SSLContext:
+    context = ssl.create_default_context(cafile=certifi.where())
+    context.load_verify_locations(cafile=str(RUSSIAN_TRUSTED_ROOT_CA))
+    return context
 
 
 class MaxBotClient:
@@ -49,6 +62,7 @@ class MaxBotClient:
                 timeout=self._timeout,
                 transport=self._transport,
                 headers=self._headers(),
+                verify=max_ssl_context(),
             ) as http:
                 response = await http.request(method, url, params=params, json=json_body)
         except httpx2.HTTPError as e:

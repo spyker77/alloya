@@ -8,6 +8,7 @@ import type {
 
 import {
 	CallDirectionEnum as CallDirection,
+	CallPurposeEnum as CallPurpose,
 	CallStatusEnum as CallStatus,
 	CampaignStatusEnum as CampaignStatus,
 	FirstMessageModeEnum as FirstMessageMode,
@@ -22,6 +23,7 @@ import {
 
 export {
 	CallDirection,
+	CallPurpose,
 	CallStatus,
 	CampaignStatus,
 	FirstMessageMode,
@@ -62,34 +64,6 @@ export const BillingPlanTier = {
 } as const;
 
 export type BillingPlanTierType = (typeof BillingPlanTier)[keyof typeof BillingPlanTier];
-
-export const StatusBadgeVariant: Record<string, 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'error'> =
-	{
-		[CallStatus.SCHEDULED]: 'secondary',
-		[CallStatus.QUEUED]: 'warning',
-		[CallStatus.PROCESSING]: 'warning',
-		[CallStatus.COMPLETED]: 'success',
-		[CallStatus.CANCELLED]: 'outline',
-		[CallStatus.REJECTED]: 'error',
-		[CallStatus.ERROR]: 'error',
-		// 'scheduled'/'completed' campaign statuses share Call values above.
-		[CampaignStatus.RUNNING]: 'success',
-		[CampaignStatus.PAUSED]: 'warning',
-		[CampaignStatus.STOPPED]: 'error',
-		[CampaignStatus.DRAFT]: 'secondary',
-		[SubscriptionStatus.TRIALING]: 'secondary',
-		[SubscriptionStatus.ACTIVE]: 'success',
-		[SubscriptionStatus.PAST_DUE]: 'warning',
-		[PaymentStatus.PENDING]: 'warning',
-		[PaymentStatus.SUCCEEDED]: 'success',
-		[PaymentStatus.FAILED]: 'error'
-	} as const;
-
-export function getStatusBadgeVariant(
-	status: string
-): 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'error' {
-	return StatusBadgeVariant[status] ?? 'secondary';
-}
 
 // Yandex-only: realtime runs on Yandex; OpenAI voices intentionally absent from picker.
 export const VOICES = [
@@ -206,3 +180,6 @@ export const PUBLIC_API_TIMEOUT_MS = 15_000;
 export const MAX_CAMPAIGN_CONTACTS = 10_000;
 
 export { MessageKindEnum as MessageKind } from '$lib/api/generated';
+
+export const SELF_SERVE_CALL_PURPOSES = [CallPurpose.INFORMING, CallPurpose.SERVICE] as const;
+export type SelfServeCallPurpose = (typeof SELF_SERVE_CALL_PURPOSES)[number];

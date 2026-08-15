@@ -59,10 +59,14 @@ async def telegram_webhook(
         logger.info(f"telegram_enrollment_token_invalid_or_expired chat_id={chat_id}")
 
 
-@router.post("/max/{secret}", status_code=status.HTTP_200_OK, response_class=Response)
-async def max_webhook(secret: str, request: Request, notification_service: NotificationSvc) -> None:
+@router.post("/max", status_code=status.HTTP_200_OK, response_class=Response)
+async def max_webhook(
+    request: Request,
+    notification_service: NotificationSvc,
+    x_max_bot_api_secret: str | None = Header(default=None),
+) -> None:
     """Завершает подключение MAX для уведомлений: по команде `/start <код>` привязывает чат к каналу. Остальные сообщения игнорируются."""
-    _verify_secret(secret, CONFIG.MAX_WEBHOOK_SECRET)
+    _verify_secret(x_max_bot_api_secret, CONFIG.MAX_WEBHOOK_SECRET)
 
     update: dict[str, Any] = await request.json()
     # MAX delivers ``message_created`` updates with a body shaped like

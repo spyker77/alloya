@@ -60,11 +60,13 @@ async def test_telegram_webhook_acks_non_start_messages(test_client, configured_
     assert response.status_code == 200
 
 
+async def test_max_webhook_rejects_missing_header(test_client, configured_max):
+    response = await test_client.post("/webhook/notifications/max", json={})
+    assert response.status_code == 403
+
+
 async def test_max_webhook_rejects_wrong_secret(test_client, configured_max):
-    response = await test_client.post(
-        "/webhook/notifications/max/wrong",
-        json={},
-    )
+    response = await test_client.post("/webhook/notifications/max", json={}, headers={"X-Max-Bot-Api-Secret": "wrong"})
     assert response.status_code == 403
 
 
@@ -74,7 +76,7 @@ async def test_max_webhook_completes_enrollment(test_client, db_session, test_us
     token = enrollment.deep_link.split("start=")[-1]
 
     response = await test_client.post(
-        "/webhook/notifications/max/max-webhook-secret",
+        "/webhook/notifications/max",
         json={
             "update_type": "message_created",
             "message": {
@@ -82,6 +84,7 @@ async def test_max_webhook_completes_enrollment(test_client, db_session, test_us
                 "body": {"text": f"/start {token}"},
             },
         },
+        headers={"X-Max-Bot-Api-Secret": "max-webhook-secret"},
     )
     assert response.status_code == 200
 
@@ -93,7 +96,7 @@ async def test_max_webhook_completes_enrollment(test_client, db_session, test_us
 
 async def test_max_webhook_acks_unknown_token_silently(test_client, configured_max):
     response = await test_client.post(
-        "/webhook/notifications/max/max-webhook-secret",
+        "/webhook/notifications/max",
         json={
             "update_type": "message_created",
             "message": {
@@ -101,5 +104,6 @@ async def test_max_webhook_acks_unknown_token_silently(test_client, configured_m
                 "body": {"text": "/start nope"},
             },
         },
+        headers={"X-Max-Bot-Api-Secret": "max-webhook-secret"},
     )
     assert response.status_code == 200

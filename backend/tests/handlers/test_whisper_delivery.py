@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -18,11 +19,13 @@ from ._factories import make_call_handler
 async def until(predicate, timeout: float = 5.0) -> bool:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    while loop.time() < deadline:
-        if predicate():
-            return True
+    while True:
+        outcome = predicate()
+        if inspect.isawaitable(outcome):
+            outcome = await outcome
+        if outcome or loop.time() >= deadline:
+            return bool(outcome)
         await asyncio.sleep(0.02)
-    return predicate()
 
 
 def whisper_handler(call):
@@ -49,6 +52,10 @@ async def stored_messages(call_id) -> list[str]:
         return [m.content for m in result.scalars().all()]
 
 
+async def _stored_count(call_id) -> bool:
+    return bool(await stored_messages(call_id))
+
+
 async def ping_through_shared_pool() -> bool:
     async with redis_context() as redis:
         return await redis.ping()
@@ -68,6 +75,7 @@ async def test_whisper_reaches_only_the_addressed_call(live_manager, create_call
     await publish_whisper(call_a.id, "Предложи скидку")
 
     assert await until(lambda: bool(handler_a.state.messages))
+    assert await until(lambda: _stored_count(call_a.id))
 
     assert await stored_messages(call_a.id) == ["Предложи скидку"]
     assert await injected_texts(handler_a) == [f"{WHISPER_PREFIX} Предложи скидку"]

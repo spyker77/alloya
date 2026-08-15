@@ -27,11 +27,6 @@ async def _list_all(paged_call) -> list:
 
 
 async def _live_db_refs() -> tuple[set[str], set[str]]:
-    """Return (store_ids_in_use, file_ids_in_use) from the live DB.
-
-    Stores are now per-assistant (post-migration); workspace.vector_store_id no
-    longer exists. Files are still per-KnowledgeDocument (workspace-owned).
-    """
     async with db_context() as db:
         store_rows = await db.execute(select(Assistant.vector_store_id).where(Assistant.vector_store_id.isnot(None)))
         file_rows = await db.execute(
@@ -42,21 +37,28 @@ async def _live_db_refs() -> tuple[set[str], set[str]]:
 
 async def main(apply: bool) -> int:
     c = AsyncOpenAI(
-        api_key=CONFIG.YANDEX_API_KEY, base_url="https://ai.api.cloud.yandex.net/v1", project=CONFIG.YANDEX_FOLDER_ID
+        api_key=CONFIG.YANDEX_API_KEY,
+        base_url="https://ai.api.cloud.yandex.net/v1",
+        project=CONFIG.YANDEX_FOLDER_ID,
     )
 
     stores = await _list_all(c.vector_stores.list)
     files = await _list_all(c.files.list)
     live_stores, live_files = await _live_db_refs()
 
-    # A file is also "live" if any live store has it attached. Walk every store's files.
+    file_ids = {f.id for f in files}
     attached: set[str] = set()
+    dangling: list[tuple[str, str]] = []
     for s in stores:
         if s.id not in live_stores:
             continue
         # Bind store_id via default arg so the closure doesn't loop-capture the var.
         sf = await _list_all(lambda store_id=s.id, **kw: c.vector_stores.files.list(vector_store_id=store_id, **kw))
-        attached.update(f.id for f in sf)
+        for f in sf:
+            if f.id in file_ids:
+                attached.add(f.id)
+            else:
+                dangling.append((s.id, f.id))
 
     orphan_stores = [s for s in stores if s.id not in live_stores]
     orphan_files = [
@@ -77,6 +79,10 @@ async def main(apply: bool) -> int:
     print(f"=== Orphan files ({len(orphan_files)}) ===")
     for f in orphan_files:
         print(f"  {f.id}  bytes={getattr(f, 'bytes', 0)}  filename={getattr(f, 'filename', '?')!r}")
+    print()
+    print(f"=== Dangling attachments ({len(dangling)}) ===")
+    for store_id, file_id in dangling:
+        print(f"  store={store_id}  file={file_id}  (file object no longer exists)")
 
     if not apply:
         print("\nDRY RUN — rerun with --apply to delete the above.")
@@ -85,6 +91,14 @@ async def main(apply: bool) -> int:
     print("\nApplying deletes...")
     deleted_stores = 0
     deleted_files = 0
+    removed_attachments = 0
+    for store_id, file_id in dangling:
+        try:
+            await c.vector_stores.files.delete(vector_store_id=store_id, file_id=file_id)
+            removed_attachments += 1
+            print(f"  ✓ attachment {file_id} detached from {store_id}")
+        except Exception as e:
+            print(f"  ✗ attachment {file_id} in {store_id}: {type(e).__name__}: {e}")
     for s in orphan_stores:
         try:
             await c.vector_stores.delete(s.id)
@@ -99,7 +113,10 @@ async def main(apply: bool) -> int:
             print(f"  ✓ file {f.id} deleted")
         except Exception as e:
             print(f"  ✗ file {f.id}: {type(e).__name__}: {e}")
-    print(f"\nDone: {deleted_stores}/{len(orphan_stores)} stores, {deleted_files}/{len(orphan_files)} files removed.")
+    print(
+        f"\nDone: {deleted_stores}/{len(orphan_stores)} stores, {deleted_files}/{len(orphan_files)} files, "
+        f"{removed_attachments}/{len(dangling)} dangling attachments removed."
+    )
     return 0
 
 

@@ -1,13 +1,15 @@
-import { listConnections, listProviders } from '$lib/api/generated';
+import { listConnections, listMcpConnections, listProviders } from '$lib/api/generated';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async () => {
-	const [providers, connections] = await Promise.all([
+	const [providers, connections, mcpConnections] = await Promise.all([
 		listProviders({ throwOnError: true }),
-		listConnections({ throwOnError: true })
+		listConnections({ throwOnError: true }),
+		listMcpConnections({ throwOnError: true })
 	]);
 	return {
 		providers: providers.items,
-		connections: connections.items
+		connections: connections.items,
+		mcpConnections: mcpConnections.items
 	};
 };

@@ -27,7 +27,7 @@ from src.handlers.call_helpers.control_plane import (
     IDLE_REENGAGE_LINE,
     PROVIDER_STALLED_LINE,
     RECONNECT_BRIDGE_LINE,
-    TOOL_FILLER_LINE,
+    TOOL_FILLER_LINES,
 )
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
@@ -189,7 +189,7 @@ async def test_web_drops_own_nudge_echo_during_playback():
     await handler._handle_openai_message(
         {
             "type": "conversation.item.input_audio_transcription.completed",
-            "transcript": "вы всё ещё на связи",
+            "transcript": IDLE_REENGAGE_LINE.rstrip(".").lower(),
         }
     )
 
@@ -1573,7 +1573,7 @@ async def test_a_running_tool_gets_a_filler_instead_of_a_competing_response():
 
     sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert not [m for m in sent if m.get("type") == "response.create"]
-    handler._cp_play_reengagement.assert_awaited_once_with(TOOL_FILLER_LINE)
+    handler._cp_play_reengagement.assert_awaited_once_with(TOOL_FILLER_LINES[0])
 
 
 async def test_a_session_that_ignores_the_redrive_is_reconnected():

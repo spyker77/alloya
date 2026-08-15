@@ -54,9 +54,9 @@
 						{#each col.points as point, i (i)}
 							<li class="flex items-start gap-2">
 								{#if col.tone === 'alloya'}
-									<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+									<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 								{:else}
-									<CircleX class="text-destructive mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+									<CircleX class="text-error-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 								{/if}
 								<span class="text-muted-foreground">{point()}</span>
 							</li>

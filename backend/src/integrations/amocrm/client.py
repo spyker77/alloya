@@ -11,6 +11,7 @@ from src.integrations.base import (
     IntegrationNotFoundError,
     IntegrationRateLimitError,
     IntegrationTransientError,
+    vendor_host,
 )
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
-DEFAULT_TLD = "amocrm.ru"
+SUPPORTED_TLDS = ("amocrm.ru", "amocrm.com")
 
 
 class AmocrmClient:
@@ -29,19 +30,11 @@ class AmocrmClient:
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
-        clean_subdomain = (subdomain or "").strip().lower()
-        if not clean_subdomain:
-            raise IntegrationConfigError("amoCRM subdomain is required")
         if not access_token:
             raise IntegrationConfigError("amoCRM access token is required")
 
         # Allow customers to paste either "acme" or "acme.amocrm.ru".
-        if "." in clean_subdomain:
-            host = clean_subdomain
-            self._subdomain = clean_subdomain.split(".", 1)[0]
-        else:
-            host = f"{clean_subdomain}.{DEFAULT_TLD}"
-            self._subdomain = clean_subdomain
+        host, self._subdomain = vendor_host(subdomain, SUPPORTED_TLDS, "amoCRM")
         self._base_url = f"https://{host}/api/v4"
         self._access_token = access_token
         self._timeout = timeout

@@ -8,7 +8,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
-from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import BalanceReasonEnum, CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.conversion import ConversionGoalEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
@@ -17,6 +17,7 @@ from src.models.billing import RENEWAL_DUE_LEAD, Subscription, mark_low_balance_
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.services.conversion import emit_attributed_conversion
+from src.services.ledger import apply_balance_delta
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -227,9 +228,13 @@ async def settle_call_usage(usage: CallUsage) -> int:
 
         settlement = await _split_usage(subscription, usage.seconds)
         subscription.period_bundle_seconds_used += settlement.bundle_seconds
-        actual_debit = min(subscription.credit_balance, settlement.billed_minor)
-        subscription.credit_balance -= actual_debit
-        subscription.period_debit_minor += actual_debit
+        actual_debit = -await apply_balance_delta(
+            db,
+            subscription,
+            -settlement.billed_minor,
+            BalanceReasonEnum.CALL_CHARGE,
+            {"call_id": str(usage.call_id) if usage.call_id else None, "billed_minor": settlement.billed_minor},
+        )
         notify_low_balance = mark_low_balance_alert(subscription)
         db.add(
             CostEvent(
@@ -308,9 +313,16 @@ async def debit_balance(
         subscription = result.scalar_one_or_none()
         notify_low_balance = False
         if subscription is not None:
-            actual_debit = min(subscription.credit_balance, amount_minor)
-            subscription.credit_balance -= actual_debit
-            subscription.period_debit_minor += actual_debit
+            actual_debit = -await apply_balance_delta(
+                db,
+                subscription,
+                -amount_minor,
+                BalanceReasonEnum.CALL_CHARGE,
+                {
+                    "call_id": str(call_id) if call_id else None,
+                    "category": cost_category.value if cost_category else None,
+                },
+            )
             notify_low_balance = mark_low_balance_alert(subscription)
             if cost_category is not None:
                 db.add(

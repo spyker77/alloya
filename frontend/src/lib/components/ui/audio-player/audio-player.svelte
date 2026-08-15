@@ -228,7 +228,7 @@
 >
 	{#if error}
 		<div class="flex flex-col items-center justify-center gap-3 py-6">
-			<CircleAlert class="text-destructive h-8 w-8" />
+			<CircleAlert class="text-error-700 h-8 w-8" />
 			<p class="text-error-700 text-sm">{error}</p>
 			<Button variant="outline" size="sm" onclick={loadAudio}>{m.audioplayer_retry()}</Button>
 		</div>

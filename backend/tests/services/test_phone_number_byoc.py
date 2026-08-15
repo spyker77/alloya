@@ -398,3 +398,32 @@ async def test_rotate_password_returns_none_for_non_byoc(db_session, create_phon
 
     result = await service.rotate_sip_password(phone.id, test_user.workspace_id, "x")
     assert result is None
+
+
+async def test_a_lost_reservation_rolls_back_the_trunks_it_just_created(db_session, test_user):
+    trunks = FakeSipTrunkManager()
+    service = _make_service(db_session, trunks)
+    phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
+    phone.status = PhoneNumberStatusEnum.ACTIVE
+    await db_session.commit()
+    trunks.deleted_ids.clear()
+
+    await service._provision_byoc_trunks(phone, test_user.workspace_id)
+
+    assert len(trunks.deleted_ids) == 3
+    await db_session.refresh(phone)
+    assert phone.sip_provider_resource_id is not None
+
+
+async def test_retry_refuses_to_start_a_second_provisioner(db_session, test_user):
+    trunks = FakeSipTrunkManager()
+    service = _make_service(db_session, trunks)
+    phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
+    phone.status = PhoneNumberStatusEnum.PROVISIONING
+    await db_session.commit()
+    created_before = len(trunks.outbound_calls)
+
+    result = await service.retry_attach_byoc_sip(phone.id, test_user.workspace_id)
+
+    assert result is not None
+    assert len(trunks.outbound_calls) == created_before

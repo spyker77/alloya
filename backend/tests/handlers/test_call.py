@@ -932,7 +932,7 @@ async def test_telephony_barge_in_truncates_response_and_clears_carrier():
     handler.state.marks_pending = 1
     handler.state.response_start_timestamp = 1000
     handler.state.latest_media_timestamp = 1800  # 800 ms delivered
-    handler.turn.last_assistant_item = "item_42"
+    handler.turn.account_audio_out("item_42", "AAAA")
     handler.provider_ws = AsyncMock()
     handler.websocket = SimpleNamespace()
     handler.telephony = SimpleNamespace(send_clear=AsyncMock())
@@ -954,7 +954,7 @@ async def test_telephony_barge_in_arms_discard_when_mark_queue_drained():
     handler.clock = ConversationClock()
     handler.call_id = "test-barge-drained"
     handler.state = CallState()
-    handler.turn.last_assistant_item = "item_7"  # active response...
+    handler.turn.account_audio_out("item_7", "AAAA")
     handler.state.response_start_timestamp = 1000
     handler.state.latest_media_timestamp = 1500  # ...but marks_pending left 0 (all marks echoed back)
     handler.provider_ws = AsyncMock()

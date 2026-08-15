@@ -57,7 +57,7 @@ SCENARIOS = [
 MARKERS = {
     "callback-scheduled": "в назначенное время",
     "callback-unavailable": "уточните, пожалуйста, дату",
-    "escalate-announced": "соединяю вас с оператором",
+    "escalate-announced": "соединяю вас с сотрудником",
 }
 # A committed action the caller experiences as done — an unexpected one on a no-action scenario is a false-fire.
 POSITIVE = {"callback-scheduled", "escalate-announced"}

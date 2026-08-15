@@ -354,10 +354,12 @@ async def test_delete_campaign_running_forbidden(test_client, create_test_user, 
     assert "нельзя удалить" in response.json()["error"]["message"].lower()
 
 
-async def test_start_campaign(test_client, auth_headers, create_campaign):
+async def test_start_campaign(test_client, auth_headers, create_campaign, attest_campaign):
     with patch("src.api.campaigns.process_campaign_calls_task") as mock_task:
         mock_task.kiq = AsyncMock()
         campaign = await create_campaign(status=CampaignStatusEnum.DRAFT)
+
+        await attest_campaign(campaign.id)
 
         response = await test_client.post(f"/campaigns/{campaign.id}/start", headers=auth_headers)
 
@@ -384,7 +386,7 @@ async def test_start_campaign_already_running(test_client, auth_headers, create_
     assert response.status_code == 400
 
 
-async def test_start_scheduled_campaign(test_client, auth_headers, create_campaign):
+async def test_start_scheduled_campaign(test_client, auth_headers, create_campaign, attest_campaign):
     future = utcnow() + timedelta(hours=1)
     with patch("src.api.campaigns.process_campaign_calls_task") as mock_task:
         mock_task.kiq = AsyncMock()
@@ -394,6 +396,8 @@ async def test_start_scheduled_campaign(test_client, auth_headers, create_campai
             scheduled_at=future,
         )
 
+        await attest_campaign(campaign.id)
+
         response = await test_client.post(f"/campaigns/{campaign.id}/start", headers=auth_headers)
 
         assert response.status_code == 200
@@ -402,7 +406,7 @@ async def test_start_scheduled_campaign(test_client, auth_headers, create_campai
         mock_task.kiq.assert_called_once_with(str(campaign.id))
 
 
-async def test_start_scheduled_campaign_past_time(test_client, auth_headers, create_campaign):
+async def test_start_scheduled_campaign_past_time(test_client, auth_headers, create_campaign, attest_campaign):
     past = utcnow() - timedelta(hours=1)
     with patch("src.api.campaigns.process_campaign_calls_task") as mock_task:
         mock_task.kiq = AsyncMock()
@@ -411,6 +415,8 @@ async def test_start_scheduled_campaign_past_time(test_client, auth_headers, cre
             schedule_type=ScheduleTypeEnum.SCHEDULED,
             scheduled_at=past,
         )
+
+        await attest_campaign(campaign.id)
 
         response = await test_client.post(f"/campaigns/{campaign.id}/start", headers=auth_headers)
 
@@ -459,8 +465,10 @@ async def test_stop_campaign_already_stopped(test_client, auth_headers, create_c
 
 
 @pytest.mark.parametrize("initial_status", [CampaignStatusEnum.COMPLETED, CampaignStatusEnum.STOPPED])
-async def test_rerun_campaign(test_client, auth_headers, create_campaign, initial_status):
+async def test_rerun_campaign(test_client, auth_headers, create_campaign, attest_campaign, initial_status):
     campaign = await create_campaign(status=initial_status)
+
+    await attest_campaign(campaign.id)
 
     response = await test_client.post(f"/campaigns/{campaign.id}/rerun", headers=auth_headers)
 

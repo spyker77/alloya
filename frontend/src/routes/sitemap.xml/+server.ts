@@ -19,6 +19,7 @@ const pages = [
 		priority: '0.9',
 		changefreq: 'monthly' as const
 	})),
+	{ path: '/solutions/missed-calls', priority: '0.9', changefreq: 'monthly' },
 	{ path: '/pricing', priority: '0.8', changefreq: 'monthly' },
 	{ path: '/mcp', priority: '0.8', changefreq: 'monthly' },
 	...MCP_INTEGRATIONS.map((i) => ({

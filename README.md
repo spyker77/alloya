@@ -130,10 +130,16 @@ deploy/      Out-of-cluster: LiveKit media edge (VM) + static placeholder site
 
 All routes are under `/api/*`. Full docs at `http://localhost/docs`.
 
+Two credentials reach the API and they are **not** interchangeable. A JWT is a signed-in **person**;
+an `X-API-Key` is a **workspace** service credential that names nobody — its role is granted
+independently of whoever created it. So anything acting on a person — `/api/users/me` (read, update,
+delete, export), consents, password change, session switching — requires the JWT and refuses a key
+(`security/auth.py:reject_api_key`). Workspace resources stay open to both.
+
 **Main endpoints:**
 
 - Auth: `/api/auth/{register,login,refresh,logout,switch-workspace,password/*}`
-- Users: `/api/users/me`
+- Users: `/api/users/me` (signed-in person only — not reachable with an API key)
 - Workspace: `/api/workspace` (current workspace; members, invites, transfer, leave, legal-entity profile)
 - Assistants: `/api/assistants`
 - Calls: `/api/calls`, `/api/calls/dial`, `/api/calls/test` (test call via platform number)
@@ -153,7 +159,11 @@ The **MCP server** (Model Context Protocol, for external AI agents) is mounted s
 
 Outbound destinations (dial, test calls, campaigns) are allowlisted to +7/+375
 with premium ranges blocked (`src/security/destination_filter.py`); registration
-screens disposable email domains (`src/security/disposable_email.py`). Referral
+screens disposable email domains (`src/security/disposable_email.py`). A new
+account is usable immediately but must **confirm its email** before anything
+that spends money — dialling, renting a number, paying (`security/auth.py:require_verified_email`,
+enforced on the routes pinned in `tests/api/test_verification_gate.py`, and on
+MCP `make_call`). Changing the address re-arms the requirement. Referral
 links land on `/referral?code=...` and attribute the new workspace to the partner.
 
 ## Architecture & business logic
@@ -271,7 +281,11 @@ same suspended phone won't double-debit because they wait on the same
 subscription row lock; the second one sees no SUSPENDED rows after the
 first commits and is a no-op.
 
-**Subscription lifecycle**: TRIALING → ACTIVE → [PAST_DUE → ] CANCELLED.
+**Subscription lifecycle**: TRIALING → ACTIVE → [PAST_DUE → ] CANCELLED —
+but never one-way: PAST_DUE and CANCELLED both recover to ACTIVE through a
+fresh checkout, and the legal moves are declared in
+`services/subscription_state.py:ALLOWED_TRANSITIONS`, which is the only place
+a status is written.
 Trial customers can use bundle minutes but **cannot** rent phones (no
 balance commitment without a paid sub). Cancellation immediately releases
 billable rented numbers (PROVIDER_RENTED + BYOC_FORWARDING); BYOC SIP is
@@ -373,9 +387,9 @@ sales/reminder agents reference "местное законодательство
 Belarusian users about a Russian statute.
 
 **i18n** stays deliberately framework-free — Paraglide was removed for DX
-reasons. UI strings live in `frontend/src/lib/i18n/messages.ts` as plain
+reasons. UI strings live in `frontend/src/lib/i18n/messages-{shared,dashboard,website}.ts` as plain
 TypeScript functions consumed via `import * as m`. When BY/KZ launches, the
-locale-2 path is: clone `messages.ts` → `messages.{locale}.ts`, swap with a
+locale-2 path is: clone each `messages-*.ts` → `messages-*.{locale}.ts`, swap with a
 ~5-line Vite alias driven by a `LOCALE` build arg. **No new dev commands,
 no regenerate step, no code change in 3000+ message-key call sites.**
 

@@ -3,17 +3,17 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callDirectionLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
+	import { callDirectionLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
+	import { liveCalls, type LiveCall } from '$lib/stores/live-calls.svelte';
 	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
 	import { toast } from 'svelte-sonner';
-	import { getLiveCalls, sendWhisper } from '$lib/api/generated';
+	import { sendWhisper } from '$lib/api/generated';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
 	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Badge } from '$lib/components/ui/badge';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { MessageList } from '$lib/components/ui/message-list';
@@ -25,39 +25,16 @@
 		getErrorMessage,
 		formatDuration,
 		formatCostMinor,
-		parseUTCDate,
 		isConversationMessage,
 		isDisplayableMessage,
 		buildTranscriptRows,
-		transcriptAction
+		speakerRole
 	} from '$lib/utils';
-	import {
-		getStatusBadgeVariant,
-		Speaker,
-		CallStatus,
-		CallDirection,
-		COMPLETED_CALL_REMOVAL_DELAY_MS,
-		MessageKind,
-		type SpeakerType
-	} from '$lib/constants';
+	import { CallStatus, CallDirection } from '$lib/constants';
 	import { Alert } from '$lib/components/ui/alert';
-	import { Phone, Send, Inbox, ExternalLink, MessageSquare, Headphones, SendHorizontal } from 'lucide-svelte';
+	import { ArrowRight, Phone, Send, Inbox, MessageSquare, Headphones, SendHorizontal } from 'lucide-svelte';
 
-	interface LiveCall {
-		id: string;
-		calledNumber: string;
-		direction: string;
-		status: string;
-		startTime: Date;
-		messages: { speaker: SpeakerType; kind: string; content: string; sequence: number; created_at: string }[];
-		duration?: number;
-		billed_cost?: number;
-		currency?: string;
-		error?: string;
-	}
-
-	const liveCalls = new SvelteMap<string, LiveCall>();
-	let selectedCallId = $state<string | null>(null);
+	let explicitCallId = $state<string | null>(null);
 	let now = $state(Date.now());
 	let audioListen = $state<AudioListenStore | null>(null);
 	let whisperText = $state('');
@@ -97,10 +74,11 @@
 		reconnectAttempts: 0
 	});
 
-	let selectedCall = $derived(selectedCallId ? liveCalls.get(selectedCallId) : null);
-	let sortedCalls = $derived(
-		Array.from(liveCalls.values()).sort((a, b) => b.startTime.getTime() - a.startTime.getTime())
+	const sortedCalls = $derived(liveCalls.sorted);
+	const selectedCallId = $derived(
+		explicitCallId && liveCalls.has(explicitCallId) ? explicitCallId : (sortedCalls[0]?.id ?? null)
 	);
+	const selectedCall = $derived(selectedCallId ? (liveCalls.get(selectedCallId) ?? null) : null);
 
 	let displayMessages = $derived.by(() => {
 		if (!selectedCall?.messages) return [];
@@ -117,127 +95,6 @@
 			}
 		}
 	});
-
-	function toLiveMessage(m: { speaker: string; kind?: string; message: string }, index: number) {
-		return {
-			speaker: m.speaker as SpeakerType,
-			kind: m.kind ?? MessageKind.SPEECH,
-			content: m.message,
-			sequence: index,
-			created_at: new Date().toISOString()
-		};
-	}
-
-	let unsubscribers: Array<() => void> = [];
-	let removalTimeouts: ReturnType<typeof setTimeout>[] = [];
-
-	function setupEventHandlers() {
-		unsubscribers.push(
-			liveWebSocket.on('call_started', (event) => {
-				const rawMessages = event.data.messages || [];
-				const newCall: LiveCall = {
-					id: event.call_id,
-					calledNumber: event.data.called_number || m.common_unknown(),
-					direction: event.data.direction || CallDirection.OUTGOING,
-					status: event.data.status || CallStatus.PROCESSING,
-					startTime: event.data.started_at ? parseUTCDate(event.data.started_at) : new Date(event.timestamp),
-					messages: rawMessages.map(toLiveMessage)
-				};
-				liveCalls.set(event.call_id, newCall);
-
-				if (!selectedCallId) {
-					selectedCallId = event.call_id;
-				}
-			})
-		);
-
-		unsubscribers.push(
-			liveWebSocket.on('transcript_update', (event) => {
-				const call = liveCalls.get(event.call_id);
-				if (call) {
-					const lastMessage = call.messages[call.messages.length - 1];
-					const content = event.message.message || '';
-					const action = transcriptAction(lastMessage?.speaker, lastMessage?.content, event.message.speaker, content);
-					if (action === 'skip') return;
-
-					const newMessage = {
-						speaker: event.message.speaker as SpeakerType,
-						kind: event.message.kind ?? MessageKind.SPEECH,
-						content,
-						sequence: action === 'replace' && lastMessage ? lastMessage.sequence : call.messages.length,
-						created_at: new Date().toISOString()
-					};
-					const updatedCall: LiveCall = {
-						...call,
-						messages:
-							action === 'replace' ? [...call.messages.slice(0, -1), newMessage] : [...call.messages, newMessage]
-					};
-					liveCalls.set(event.call_id, updatedCall);
-				}
-			})
-		);
-
-		unsubscribers.push(
-			liveWebSocket.on('call_ended', (event) => {
-				const call = liveCalls.get(event.call_id);
-				if (call) {
-					const updatedCall: LiveCall = {
-						...call,
-						status: event.data.status || CallStatus.COMPLETED,
-						duration: event.data.duration ?? call.duration,
-						billed_cost: event.data.billed_cost ?? call.billed_cost,
-						currency: event.data.currency ?? call.currency,
-						error: event.data.error || call.error
-					};
-					liveCalls.set(event.call_id, updatedCall);
-
-					if (event.data.error) {
-						toast.error(m.live_callendedwitherror({ error: event.data.error }), {
-							id: `call-ended:${event.call_id}`
-						});
-					} else {
-						toast.success(m.live_callcompleted({ duration: formatDuration(event.data.duration || 0) }), {
-							id: `call-ended:${event.call_id}`
-						});
-					}
-
-					const timeoutId = setTimeout(() => {
-						removalTimeouts = removalTimeouts.filter((id) => id !== timeoutId);
-						liveCalls.delete(event.call_id);
-						if (selectedCallId === event.call_id) {
-							selectedCallId = sortedCalls[0]?.id || null;
-						}
-					}, COMPLETED_CALL_REMOVAL_DELAY_MS);
-					removalTimeouts.push(timeoutId);
-				}
-			})
-		);
-
-		unsubscribers.push(
-			liveWebSocket.on('active_calls', (event) => {
-				event.calls.forEach((callData) => {
-					if (!liveCalls.has(callData.call_id)) {
-						const rawMessages = (callData.messages as Array<{ speaker: string; kind: string; message: string }>) || [];
-						liveCalls.set(callData.call_id, {
-							id: callData.call_id,
-							calledNumber: (callData.called_number as string) || m.common_unknown(),
-							direction: (callData.direction as string) || CallDirection.OUTGOING,
-							status: (callData.status as string) || CallStatus.PROCESSING,
-							startTime: callData.started_at ? parseUTCDate(callData.started_at as string) : new Date(event.timestamp),
-							messages: rawMessages.map(toLiveMessage)
-						});
-					}
-				});
-			})
-		);
-
-		unsubscribers.push(
-			liveWebSocket.on('whisper_sent', (_event) => {
-				// Intentionally empty: transcript_update already handles the
-				// [WHISPER] message via update_call_messages() on the backend.
-			})
-		);
-	}
 
 	function getLastConversationMessage(messages: LiveCall['messages']): LiveCall['messages'][number] | undefined {
 		for (let i = messages.length - 1; i >= 0; i--) {
@@ -288,43 +145,18 @@
 		void whisperAction.run();
 	}
 
-	async function fetchLiveCallsFromRest() {
-		try {
-			const calls = await getLiveCalls({ throwOnError: true });
-			const newMap = new Map<string, LiveCall>();
-
-			for (const callData of calls) {
-				const rawMessages = callData.messages || [];
-				newMap.set(callData.call_id, {
-					id: callData.call_id,
-					calledNumber: callData.called_number || m.common_unknown(),
-					direction: callData.direction || CallDirection.OUTGOING,
-					status: CallStatus.PROCESSING,
-					startTime: callData.started_at ? parseUTCDate(callData.started_at) : new Date(),
-					messages: rawMessages.map(toLiveMessage)
+	onMount(() => {
+		const offCallEnded = liveWebSocket.on('call_ended', (event) => {
+			if (!liveCalls.has(event.call_id)) return;
+			if (event.data.error) {
+				toast.error(m.live_callendedwitherror({ error: event.data.error }), {
+					id: `call-ended:${event.call_id}`
+				});
+			} else {
+				toast.success(m.live_callcompleted({ duration: formatDuration(event.data.duration || 0) }), {
+					id: `call-ended:${event.call_id}`
 				});
 			}
-
-			liveCalls.clear();
-			for (const [id, call] of newMap) {
-				liveCalls.set(id, call);
-			}
-
-			if (!selectedCallId && liveCalls.size > 0) {
-				selectedCallId = Array.from(liveCalls.keys())[0];
-			}
-		} catch (err) {
-			console.error('Failed to fetch live calls:', err);
-			toast.error(m.errors_loadingdata());
-		}
-	}
-
-	onMount(() => {
-		setupEventHandlers();
-		fetchLiveCallsFromRest();
-
-		const unsubReconnect = liveWebSocket.on('reconnected', () => {
-			fetchLiveCallsFromRest();
 		});
 
 		const timerInterval = setInterval(() => {
@@ -333,10 +165,7 @@
 
 		return () => {
 			clearInterval(timerInterval);
-			removalTimeouts.forEach(clearTimeout);
-			removalTimeouts = [];
-			unsubReconnect();
-			unsubscribers.forEach((unsub) => unsub());
+			offCallEnded();
 			audioListen?.disconnect();
 		};
 	});
@@ -378,7 +207,7 @@
 	{/if}
 
 	<div class="grid gap-6 @4xl:grid-cols-3">
-		<Card class="lg:col-span-1">
+		<Card class="@4xl:col-span-1">
 			<CardHeader>
 				<CardTitle class="text-lg">{m.live_callslist()}</CardTitle>
 				<CardDescription>{m.live_callslistdesc()}</CardDescription>
@@ -401,7 +230,7 @@
 								call.id
 									? 'bg-muted/50'
 									: ''}"
-								onclick={() => (selectedCallId = call.id)}
+								onclick={() => (explicitCallId = call.id)}
 							>
 								<div class="flex items-center gap-3">
 									<div
@@ -411,9 +240,9 @@
 											: 'bg-info/10'}"
 									>
 										{#if call.direction === CallDirection.OUTGOING}
-											<Send class="text-success h-5 w-5" />
+											<Send class="text-success-700 h-5 w-5" />
 										{:else}
-											<Inbox class="text-info h-5 w-5" />
+											<Inbox class="text-info-700 h-5 w-5" />
 										{/if}
 									</div>
 									<div class="min-w-0 flex-1">
@@ -428,9 +257,7 @@
 													<span class="bg-success relative inline-flex h-2 w-2 rounded-full"></span>
 												</span>
 											{:else}
-												<Badge variant={getStatusBadgeVariant(call.status)} class="px-1.5 py-0 text-[10px]">
-													{callStatusLabel(call.status)}
-												</Badge>
+												<StatusBadge kind="call" status={call.status} class="px-1.5 py-0 text-[10px]" />
 											{/if}
 										</div>
 									</div>
@@ -451,7 +278,7 @@
 			</CardContent>
 		</Card>
 
-		<Card class="lg:col-span-2">
+		<Card class="@4xl:col-span-2">
 			<CardHeader>
 				<div class="flex items-center justify-between">
 					<div>
@@ -472,15 +299,13 @@
 									{audioListen?.isListening ? m.calls_details_stoplistening() : m.calls_details_listen()}
 								</Button>
 							{/if}
-							<Badge variant={getStatusBadgeVariant(selectedCall.status)}>
-								{callStatusLabel(selectedCall.status)}
-							</Badge>
+							<StatusBadge kind="call" status={selectedCall.status} />
 							<a
 								href="/dashboard/calls/{selectedCall.id}"
 								class="text-muted-foreground hover:text-foreground transition-colors"
 								title={m.live_viewdetails()}
 							>
-								<ExternalLink class="h-5 w-5" />
+								<ArrowRight class="h-5 w-5" />
 							</a>
 						</div>
 					{/if}
@@ -531,7 +356,7 @@
 								{:else}
 									<ChatBubble
 										content={row.content}
-										role={row.speaker === Speaker.CALLER ? 'caller' : 'assistant'}
+										role={speakerRole(row.speaker)}
 										isFirstInGroup={row.isFirstInGroup}
 										isLastInGroup={row.isLastInGroup}
 										class={row.isFirstInGroup && row.index !== 0 ? 'mt-4' : ''}
@@ -588,7 +413,7 @@
 
 				{#if selectedCall && selectedCall.status !== CallStatus.PROCESSING}
 					{@const conversationMessageCount = selectedCall.messages?.filter(isConversationMessage).length || 0}
-					<div class="mt-4 grid grid-cols-1 gap-3 sm:gap-4 @xl:grid-cols-3">
+					<div class="mt-4 grid grid-cols-1 gap-3 @xl:grid-cols-3 @xl:gap-4">
 						<div class="bg-muted/30 rounded-xl p-3 text-center">
 							<div class="text-foreground text-2xl font-bold">
 								{formatDuration(selectedCall.duration)}

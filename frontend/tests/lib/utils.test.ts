@@ -301,7 +301,7 @@ describe('formatRelativeTime', () => {
 	it('falls back to formatted date for >=7d', () => {
 		const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
 		const result = formatRelativeTime(old);
-		expect(result.toLowerCase()).not.toMatch(/\bмин\b|\bчас\b|\bдн\b/);
+		expect(result.toLowerCase()).not.toMatch(/(?<![\wа-яё])(?:мин|час|дн)/i);
 	});
 });
 
@@ -519,7 +519,7 @@ describe('computeAllOffsets', () => {
 
 describe('findActiveMessageIndex', () => {
 	it('returns -1 for empty offsets', () => {
-		expect(findActiveMessageIndex([], 5, null)).toBe(-1);
+		expect(findActiveMessageIndex([], 5)).toBe(-1);
 	});
 
 	it('returns -1 when currentTime is before first offset', () => {
@@ -527,7 +527,7 @@ describe('findActiveMessageIndex', () => {
 			{ index: 0, offsetSeconds: 3 },
 			{ index: 1, offsetSeconds: 10 }
 		];
-		expect(findActiveMessageIndex(offsets, 1, null)).toBe(-1);
+		expect(findActiveMessageIndex(offsets, 1)).toBe(-1);
 	});
 
 	it('returns last index whose offset <= currentTime', () => {
@@ -537,8 +537,8 @@ describe('findActiveMessageIndex', () => {
 			{ index: 2, offsetSeconds: 10 },
 			{ index: 3, offsetSeconds: 15 }
 		];
-		expect(findActiveMessageIndex(offsets, 7, null)).toBe(1);
-		expect(findActiveMessageIndex(offsets, 12, null)).toBe(2);
+		expect(findActiveMessageIndex(offsets, 7)).toBe(1);
+		expect(findActiveMessageIndex(offsets, 12)).toBe(2);
 	});
 
 	it('returns that index on exact boundary', () => {
@@ -547,8 +547,8 @@ describe('findActiveMessageIndex', () => {
 			{ index: 1, offsetSeconds: 5 },
 			{ index: 2, offsetSeconds: 10 }
 		];
-		expect(findActiveMessageIndex(offsets, 5, null)).toBe(1);
-		expect(findActiveMessageIndex(offsets, 10, null)).toBe(2);
+		expect(findActiveMessageIndex(offsets, 5)).toBe(1);
+		expect(findActiveMessageIndex(offsets, 10)).toBe(2);
 	});
 
 	it('returns last index when all offsets <= currentTime', () => {
@@ -557,7 +557,7 @@ describe('findActiveMessageIndex', () => {
 			{ index: 1, offsetSeconds: 5 },
 			{ index: 2, offsetSeconds: 10 }
 		];
-		expect(findActiveMessageIndex(offsets, 100, null)).toBe(2);
+		expect(findActiveMessageIndex(offsets, 100)).toBe(2);
 	});
 });
 

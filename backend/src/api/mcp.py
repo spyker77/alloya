@@ -3,7 +3,12 @@ from uuid import UUID
 from fastapi import APIRouter, status
 
 from src.dependencies import McpSvc, WorkspaceAdmin, WorkspaceMember
-from src.schemas.mcp import McpConnectionCreateRequest, McpConnectionListResponse, McpConnectionResponse
+from src.schemas.mcp import (
+    McpConnectionCreateRequest,
+    McpConnectionListResponse,
+    McpConnectionResponse,
+    McpConnectionUpdateRequest,
+)
 
 router = APIRouter(prefix="/mcp", tags=["mcp"])
 
@@ -23,6 +28,17 @@ async def create_mcp_connection(
 ) -> McpConnectionResponse:
     """Подключает MCP-сервер. Проверяет доступность сервера; токен хранится в зашифрованном виде."""
     return await service.create_connection(workspace_id=ws.workspace_id, payload=payload)
+
+
+@router.patch("/connections/{connection_id}")
+async def update_mcp_connection(
+    connection_id: UUID,
+    payload: McpConnectionUpdateRequest,
+    ws: WorkspaceAdmin,
+    service: McpSvc,
+) -> McpConnectionResponse:
+    """Изменяет подключение MCP-сервера. Пустой токен означает «оставить прежний»; смена адреса или токена проверяет доступность сервера."""
+    return await service.update_connection(workspace_id=ws.workspace_id, connection_id=connection_id, payload=payload)
 
 
 @router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -1,10 +1,14 @@
+import ast
+import inspect
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
+import src.services.dial as dial_module
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum
 from src.models.call import Call
 from src.services.call import CallService
@@ -304,3 +308,69 @@ async def test_the_same_request_with_a_differently_formatted_number_still_replay
     )
 
     assert replay.id == winner.id
+
+
+async def test_a_call_that_cannot_be_enqueued_is_not_left_behind_as_queued(
+    db_session,
+    test_user,
+    test_assistant,
+    create_phone_number,
+):
+    await create_phone_number()
+    with patch("src.services.dial.process_call_task") as task:
+        task.kiq = AsyncMock(side_effect=RuntimeError("broker down"))
+        with pytest.raises(RuntimeError):
+            await place_outbound_call(
+                db_session,
+                test_user.workspace_id,
+                "+79991234567",
+                test_assistant.id,
+                client_reference="mcp:retry-me",
+            )
+
+    remaining = (await db_session.execute(select(Call).where(Call.workspace_id == test_user.workspace_id))).scalars()
+    assert list(remaining) == []
+
+
+async def test_a_retry_after_a_failed_enqueue_really_dials(db_session, test_user, test_assistant, create_phone_number):
+    await create_phone_number()
+    with patch("src.services.dial.process_call_task") as task:
+        task.kiq = AsyncMock(side_effect=RuntimeError("broker down"))
+        with pytest.raises(RuntimeError):
+            await place_outbound_call(
+                db_session,
+                test_user.workspace_id,
+                "+79991234567",
+                test_assistant.id,
+                client_reference="mcp:retry-me",
+            )
+
+        task.kiq = AsyncMock()
+        call = await place_outbound_call(
+            db_session,
+            test_user.workspace_id,
+            "+79991234567",
+            test_assistant.id,
+            client_reference="mcp:retry-me",
+        )
+
+    assert call.status == CallStatusEnum.QUEUED
+    task.kiq.assert_awaited_once_with(str(call.id))
+
+
+def test_every_call_enqueue_goes_through_the_dial_module():
+    src_root = Path(inspect.getfile(dial_module)).resolve().parents[1]
+    owner = src_root / "services" / "dial.py"
+    definition = src_root / "taskiq" / "tasks" / "call.py"
+
+    offenders = []
+    for path in src_root.rglob("*.py"):
+        if path in (owner, definition):
+            continue
+        offenders.extend(
+            f"{path.relative_to(src_root)}:{node.lineno}"
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, ast.Name) and node.id == "process_call_task"
+        )
+
+    assert offenders == []

@@ -1,46 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
-	LIVE_STREAM_UNAVAILABLE_CODE,
-	getStatusBadgeVariant,
 	CallStatus,
-	StatusBadgeVariant,
+	LIVE_STREAM_UNAVAILABLE_CODE,
 	validateCron,
 	coerceVoice,
 	DEFAULT_VOICE,
 	VOICES
 } from '$lib/constants';
-
-describe('getStatusBadgeVariant', () => {
-	it.each([
-		[CallStatus.SCHEDULED, 'secondary'],
-		[CallStatus.QUEUED, 'warning'],
-		[CallStatus.PROCESSING, 'warning'],
-		[CallStatus.COMPLETED, 'success'],
-		[CallStatus.CANCELLED, 'outline'],
-		[CallStatus.ERROR, 'error']
-	] as const)('returns %s → %s', (status, expected) => {
-		expect(getStatusBadgeVariant(status)).toBe(expected);
-	});
-
-	it.each(['unknown', 'invalid_status', ''])('returns secondary fallback for %j', (input) => {
-		expect(getStatusBadgeVariant(input)).toBe('secondary');
-	});
-
-	it('matches exact case only (lowercase enum vs uppercase string)', () => {
-		expect(getStatusBadgeVariant('completed')).toBe('success');
-		expect(getStatusBadgeVariant('COMPLETED')).toBe('secondary');
-	});
-});
-
-describe('StatusBadgeVariant mapping', () => {
-	it('covers every CallStatus value with a valid variant', () => {
-		const validVariants = ['success', 'warning', 'error', 'secondary', 'outline'];
-		for (const status of Object.values(CallStatus)) {
-			expect(StatusBadgeVariant[status]).toBeDefined();
-			expect(validVariants).toContain(StatusBadgeVariant[status]);
-		}
-	});
-});
 
 describe('CallStatus enum', () => {
 	it.each([

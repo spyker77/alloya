@@ -1,10 +1,10 @@
-import hashlib
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, select
 
+import src.security.jwt as jwt_module
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.phone_number import PhoneNumber
@@ -12,8 +12,9 @@ from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.user import UserUpdate
+from src.security.jwt import RESET_TOKEN_TTL, create_access_token, create_refresh_token, decode_reset_token
 from src.services.email import send_password_reset_email
-from src.services.user import RESET_TOKEN_PREFIX, UserService
+from src.services.user import UserService
 
 
 async def test_get_user_by_id(db_session, test_user):
@@ -412,20 +413,16 @@ async def test_delete_last_owner_with_multiple_roles_blocked(db_session, create_
     assert result.error == "last_owner_with_members"
 
 
-async def test_create_reset_token_for_existing_user(db_session, create_test_user, redis_client):
+async def test_create_reset_token_for_existing_user(db_session, create_test_user):
     user_service = UserService(db_session)
     user = await create_test_user()
 
     raw_token = await user_service.create_reset_token(user.user.email)
 
-    assert raw_token is not None
-    assert len(raw_token) > 20  # 32 bytes urlsafe base64
-
-    # Verify token hash is stored in Valkey.
-    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
-    stored = await redis_client.get(f"{RESET_TOKEN_PREFIX}{token_hash}")
-    assert stored is not None
-    assert stored == str(user.user.id)
+    claims = decode_reset_token(raw_token)
+    assert claims is not None
+    assert claims.user_id == user.user.id
+    assert claims.token_version == user.user.token_version
 
 
 async def test_create_reset_token_nonexistent_user(db_session):
@@ -444,49 +441,63 @@ async def test_create_reset_token_inactive_user(db_session, create_test_user):
     assert raw_token is None
 
 
-async def test_validate_and_consume_token_valid(db_session, create_test_user):
+async def test_reset_token_is_single_use_because_the_version_bumps(db_session, create_test_user):
     user_service = UserService(db_session)
     user = await create_test_user()
     raw_token = await user_service.create_reset_token(user.user.email)
 
-    user_id = await user_service.validate_and_consume_token(raw_token)
+    first = await user_service.reset_password_with_token(raw_token, "brandnewpassword99")
+    second = await user_service.reset_password_with_token(raw_token, "anotherpassword11")
 
-    assert user_id == user.user.id
+    assert first is True
+    assert second is False
 
 
-async def test_validate_and_consume_token_single_use(db_session, create_test_user):
+async def test_a_password_change_kills_outstanding_reset_links(db_session, create_test_user):
     user_service = UserService(db_session)
     user = await create_test_user()
     raw_token = await user_service.create_reset_token(user.user.email)
+    await user_service.verify_and_update_password(user.user.id, user.password, "manuallychanged77")
 
-    first = await user_service.validate_and_consume_token(raw_token)
-    second = await user_service.validate_and_consume_token(raw_token)
-
-    assert first == user.user.id
-    assert second is None
+    assert await user_service.reset_password_with_token(raw_token, "attackerpassword1") is False
 
 
-async def test_validate_and_consume_token_invalid(db_session):
-    user_service = UserService(db_session)
-    user_id = await user_service.validate_and_consume_token("completely-invalid-token")
-
-    assert user_id is None
-
-
-async def test_token_hash_is_stored_not_raw(db_session, create_test_user, redis_client):
+async def test_an_access_token_is_not_a_reset_token(db_session, create_test_user):
     user_service = UserService(db_session)
     user = await create_test_user()
+    disguised = create_access_token(user.user.id, user.workspace_id)
 
+    assert decode_reset_token(disguised) is None
+    assert await user_service.reset_password_with_token(disguised, "newpassword123") is False
+
+
+async def test_a_refresh_token_is_not_a_reset_token(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    disguised = create_refresh_token(user.user.id, user.user.token_version)
+
+    assert decode_reset_token(disguised) is None
+    assert await user_service.reset_password_with_token(disguised, "newpassword123") is False
+
+
+async def test_an_expired_reset_token_is_rejected(db_session, create_test_user, monkeypatch):
+
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    monkeypatch.setattr(jwt_module, "RESET_TOKEN_TTL", -RESET_TOKEN_TTL)
     raw_token = await user_service.create_reset_token(user.user.email)
-    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
 
-    # The raw token must NOT appear as a key suffix.
-    raw_key_value = await redis_client.get(f"{RESET_TOKEN_PREFIX}{raw_token}")
-    assert raw_key_value is None
+    assert decode_reset_token(raw_token) is None
+    assert await user_service.reset_password_with_token(raw_token, "newpassword123") is False
 
-    # The hashed version must be present.
-    hash_key_value = await redis_client.get(f"{RESET_TOKEN_PREFIX}{token_hash}")
-    assert hash_key_value == str(user.user.id)
+
+async def test_a_tampered_reset_token_is_rejected(db_session, create_test_user):
+    user_service = UserService(db_session)
+    user = await create_test_user()
+    raw_token = await user_service.create_reset_token(user.user.email)
+    tampered = raw_token[:-2] + ("AA" if not raw_token.endswith("AA") else "BB")
+
+    assert await user_service.reset_password_with_token(tampered, "newpassword123") is False
 
 
 async def test_reset_password_full_flow(db_session, create_test_user):

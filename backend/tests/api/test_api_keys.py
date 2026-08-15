@@ -199,14 +199,11 @@ async def test_auth_with_api_key(test_client, db_session, redis_client, test_use
         created_by_user_id=test_user.user.id,
     )
 
-    # Use API key to access a protected endpoint.
     db_session.expire_all()
     headers = {"X-API-Key": plain_key}
-    response = await test_client.get("/users/me", headers=headers)
+    response = await test_client.get("/assistants", headers=headers)
 
     assert response.status_code == 200
-    data = response.json()
-    assert data["email"] == test_user.user.email
 
 
 async def test_auth_with_invalid_api_key(test_client):
@@ -242,7 +239,7 @@ async def test_create_api_key_empty_name(test_client, auth_headers):
     assert response.status_code == 422
 
 
-async def test_the_profile_endpoint_is_identical_under_both_auth_schemes(
+async def test_the_two_auth_schemes_are_deliberately_not_equivalent_on_a_person(
     test_client,
     db_session,
     redis_client,
@@ -261,9 +258,8 @@ async def test_the_profile_endpoint_is_identical_under_both_auth_schemes(
     db_session.expire_all()
     via_api_key = await test_client.get("/users/me", headers={"X-API-Key": plain_key})
 
-    assert via_jwt.status_code == 200, via_jwt.text
-    assert via_api_key.status_code == 200, via_api_key.text
-    assert via_jwt.json() == via_api_key.json()
+    assert via_jwt.status_code == 200
+    assert via_api_key.status_code == 403
 
 
 async def test_a_key_is_created_read_only_by_default(test_client, auth_headers):

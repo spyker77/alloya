@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { formatNumber } from '$lib/utils';
+	import { formatCostMajor, formatNumber } from '$lib/utils';
 	import { LOSS, computeMonthlyLoss, paybackClients } from '$lib/data/loss-calculator';
 	import type { IndustryVertical } from '$lib/data/industry-verticals';
 	import Slider from '$lib/components/ui/slider/slider.svelte';
@@ -9,7 +9,7 @@
 	import { countUp } from '$lib/utils/count-up.svelte';
 
 	interface Props {
-		vertical: IndustryVertical;
+		vertical: Pick<IndustryVertical, 'lossCalc'>;
 	}
 
 	let { vertical }: Props = $props();
@@ -30,7 +30,7 @@
 	const lossHigh = countUp(() => loss.high);
 	const paybackAnim = countUp(() => payback);
 	const fmt = formatNumber;
-	const checkValueText = (v: number) => `${formatNumber(v)} ₽`;
+	const fmtRub = (v: number) => formatCostMajor(v, 'RUB', 0);
 </script>
 
 <Section>
@@ -70,11 +70,10 @@
 				<div>
 					<div class="mb-4 text-center">
 						<span
-							class="text-foreground inline-block min-w-[7ch] text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl"
+							class="text-foreground inline-block min-w-[8ch] text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl"
 						>
-							{fmt(avgCheck)}
+							{fmtRub(avgCheck)}
 						</span>
-						<span class="text-muted-foreground ml-1 text-lg font-medium">₽</span>
 						<p class="text-muted-foreground mt-1 text-sm font-medium">{m.website_losscalc_check_label()}</p>
 					</div>
 					<Slider
@@ -82,12 +81,12 @@
 						max={cfg.avgCheck.max}
 						step={cfg.avgCheck.step}
 						ariaLabel={m.website_losscalc_check_label()}
-						formatValue={checkValueText}
+						formatValue={fmtRub}
 						bind:value={avgCheck}
 					/>
 					<div class="text-muted-foreground mt-2 flex justify-between text-xs tabular-nums">
-						<span>{fmt(cfg.avgCheck.min)}</span>
-						<span>{fmt(cfg.avgCheck.max)}</span>
+						<span>{fmtRub(cfg.avgCheck.min)}</span>
+						<span>{fmtRub(cfg.avgCheck.max)}</span>
 					</div>
 				</div>
 			</div>
@@ -107,7 +106,7 @@
 					<div class="border-border flex-1 border-t"></div>
 					<span class="text-muted-foreground shrink-0 text-sm font-medium">
 						{m.website_losscalc_anchor_prefix()}
-						<span class="text-foreground tabular-nums">{fmt(LOSS.ANCHOR_PRICE)} ₽ / мес</span>
+						<span class="text-foreground tabular-nums">{fmtRub(LOSS.ANCHOR_PRICE)} / мес</span>
 					</span>
 					<div class="border-border flex-1 border-t"></div>
 				</div>

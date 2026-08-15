@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from src.config import CONFIG
-from src.enums.billing import BillingIntervalEnum, PaymentStatusEnum, SubscriptionStatusEnum
+from src.enums.billing import BalanceReasonEnum, BillingIntervalEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.common import TaskSkipReasonEnum
 from src.enums.notification import NotificationEventEnum
 from src.infrastructure.db import db_context
@@ -15,8 +15,10 @@ from src.models.billing import LegalEntityProfile, Payment, Subscription
 from src.models.phone_number import PhoneNumber
 from src.services.billing import is_paid_through, is_renewal_due
 from src.services.invoice import InvoiceService
+from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
+from src.services.subscription_state import transition
 from src.services.workspace import get_workspace_owner
 from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.billing_dates import next_billing_date
@@ -31,7 +33,7 @@ WIRE_RENEWAL_GRACE_DAYS = 14  # matches T-API invoice dueDate
 
 
 def _billing_link() -> str:
-    return f"{CONFIG.PUBLIC_BASE_URL}/dashboard/billing"
+    return CONFIG.BILLING_URL
 
 
 async def _notify_billing_event(
@@ -78,7 +80,14 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         charge_amount = base_price - credit_applied
 
         if charge_amount <= 0:
-            subscription.credit_balance -= credit_applied
+            await apply_balance_delta(
+                db,
+                subscription,
+                -credit_applied,
+                BalanceReasonEnum.RENEWAL_CHARGE,
+                {"subscription_id": str(sub_id)},
+            )
+            transition(subscription, SubscriptionStatusEnum.ACTIVE, "wire renewal covered by credit")
             subscription.current_period_start = subscription.current_period_end
             subscription.current_period_end = next_billing_date(
                 subscription.billing_anchor_day,
@@ -106,7 +115,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         ).scalar_one_or_none()
         profile_missing = profile is None
         if profile_missing:
-            subscription.status = SubscriptionStatusEnum.PAST_DUE
+            transition(subscription, SubscriptionStatusEnum.PAST_DUE, "wire renewal: no legal entity profile")
             await db.commit()
 
     if profile_missing:
@@ -147,7 +156,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                     f"Wire renewal {sub_id} failed (attempt {subscription.retry_count}/{len(RETRY_DELAYS_DAYS)}): {e}"
                 )
             else:
-                subscription.status = SubscriptionStatusEnum.CANCELLED
+                transition(subscription, SubscriptionStatusEnum.CANCELLED, "wire renewal exhausted retries")
                 subscription.cancelled_at = utcnow()
                 subscription.next_retry_at = None
                 wire_auto_cancelled = True
@@ -219,7 +228,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                 logger.info(f"Subscription {sub_id} cancels at period end, not yet reached — holding")
                 return {"status": "skipped", "reason": "cancel_pending_period_end"}
             workspace_id = subscription.workspace_id
-            subscription.status = SubscriptionStatusEnum.CANCELLED
+            transition(subscription, SubscriptionStatusEnum.CANCELLED, "cancelled at period end")
             released = await PhoneNumberService(db).release_workspace_rented_phones(workspace_id)
             await db.commit()
             await publish_phone_statuses(workspace_id, released)
@@ -267,13 +276,13 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                     logger.info(f"Card renewal for subscription {sub_id} awaits the provider charge")
                     return {"status": "skipped", "reason": "awaiting_provider_charge"}
 
-                subscription.status = SubscriptionStatusEnum.PAST_DUE
+                transition(subscription, SubscriptionStatusEnum.PAST_DUE, "card renewal lapsed past grace")
                 await db.commit()
                 logger.warning(f"Card renewal for subscription {sub_id} lapsed past grace, marking past_due")
                 no_payment_method = True
             else:
                 # Fully covered by credit — no bank IO, so finish the renewal in this txn.
-                subscription.status = SubscriptionStatusEnum.ACTIVE
+                transition(subscription, SubscriptionStatusEnum.ACTIVE, "renewed from credit balance")
                 subscription.retry_count = 0
                 subscription.next_retry_at = None
                 new_period_start = subscription.current_period_end
@@ -295,7 +304,13 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                     credit_balance=credit_applied,
                 )
                 if credit_applied > 0:
-                    subscription.credit_balance -= credit_applied
+                    await apply_balance_delta(
+                        db,
+                        subscription,
+                        -credit_applied,
+                        BalanceReasonEnum.RENEWAL_CHARGE,
+                        {"subscription_id": str(sub_id)},
+                    )
                 await db.commit()
                 logger.info(f"Subscription {sub_id} renewed via credit, invoice {invoice.number}")
                 return {"status": "renewed", "payment_id": None, "invoice_number": invoice.number}

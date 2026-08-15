@@ -86,7 +86,7 @@ def test_message_builder_methods(method, args, expected_speaker, expected_conten
 
     assert message.speaker == expected_speaker
     for part in expected_content_parts:
-        assert part.lower() in message.content.lower(), f"Expected '{part}' in '{message.content}'"
+        assert part.lower() in message.content.lower()
 
 
 def test_rewind_offset_none():

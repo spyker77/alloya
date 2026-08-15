@@ -91,7 +91,7 @@ async def notify_workspace_new_call_task(call_id: str) -> dict[str, Any]:
         if not member_ids:
             return {"status": "skipped", "reason": TaskSkipReasonEnum.NO_MEMBERS}
 
-        link = f"{CONFIG.PUBLIC_BASE_URL}/dashboard/calls/{call.id}"
+        link = CONFIG.call_url(call.id)
         sentiment_label = call.sentiment.value if call.sentiment else "—"
         counterparty = counterparty_number(call.direction, call.called_number, call.outgoing_number)
         subject = f"Новый звонок · {counterparty}"

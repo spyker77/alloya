@@ -258,8 +258,8 @@ async def test_webhook_wire_succeeded_but_bank_reports_failed_is_not_credited(
 
 async def test_webhook_payment_failed_marks_past_due(db_session, create_payment, create_subscription):
     service = PaymentService(db_session)
-    sub = await create_subscription()
-    payment = await create_payment(provider_transaction_id="txn-fail-1", plan_id=sub.plan_id)
+    sub = await create_subscription(current_period_end=utcnow())
+    payment = await create_payment(provider_transaction_id="txn-fail-1", plan_id=sub.plan_id, subscription_id=sub.id)
 
     event = WebhookEvent(
         event_type="payment.failed",

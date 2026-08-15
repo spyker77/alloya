@@ -8,6 +8,8 @@
 		IntegrationStatusEnum as IntegrationStatus
 	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
+	import { LoadError } from '$lib/components/ui/load-error';
+	import { McpServers } from '$lib/components/mcp-servers';
 	import { Button } from '$lib/components/ui/button';
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Badge, type BadgeVariant } from '$lib/components/ui/badge';
@@ -17,13 +19,15 @@
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Alert } from '$lib/components/ui/alert';
-	import { ExternalLink, Plus, Trash2 } from 'lucide-svelte';
+	import { ExternalLink, Plus, Unplug } from 'lucide-svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { isComingSoon } from '$lib/data/integration-status';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 
 	let { data } = $props();
+
+	let showAddServer = $state(false);
 
 	// Active providers first, coming-soon last — keeps the catalog scannable as more providers ship.
 	let providers = $derived<IntegrationProviderInfo[]>(
@@ -68,6 +72,7 @@
 		try {
 			const response = await listConnections({ throwOnError: true });
 			connections = response.items;
+			loadError = '';
 		} catch (err) {
 			loadError = getErrorMessage(err, m.integrations_loaderror());
 		}
@@ -136,97 +141,115 @@
 <DashboardPageMeta title={m.integrations_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.integrations_title()} description={m.integrations_subtitle()} />
+	<PageHeader title={m.integrations_title()} description={m.integrations_subtitle()}>
+		{#snippet actions()}
+			<Button onclick={() => (showAddServer = true)}>
+				<Plus class="mr-2 h-4 w-4" />
+				{m.mcpservers_add()}
+			</Button>
+		{/snippet}
+	</PageHeader>
 
 	{#if loadError}
-		<Alert variant="error">{loadError}</Alert>
+		<LoadError message={loadError} onRetry={refreshConnections} />
 	{/if}
 
+	<McpServers bind:showAddDialog={showAddServer} initialConnections={data.mcpConnections} />
+
 	<!-- ── Provider catalog (connected accounts merged inline per card) ── -->
-	<section class="space-y-4">
-		<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
-			{#each providers as provider (provider.provider)}
-				{@const providerConnections = connections.filter((c) => c.provider === provider.provider)}
-				{@const comingSoon = isComingSoon(provider.provider)}
-				{@const isMarketplace = provider.auth_method.type === 'marketplace_install'}
-				{@const providerLabel = translateKey(provider.name_i18n_key)}
-				<Card class={comingSoon ? 'flex flex-col opacity-60' : 'flex flex-col'} aria-disabled={comingSoon || undefined}>
-					<CardHeader>
-						<div class="flex items-start gap-3">
-							<img
-								src="/images/integrations/{provider.provider}.webp"
-								alt=""
-								class={comingSoon
-									? 'h-10 w-10 shrink-0 rounded-lg object-contain grayscale'
-									: 'h-10 w-10 shrink-0 rounded-lg object-contain'}
-							/>
-							<div class="min-w-0 flex-1">
-								<CardTitle>{translateKey(provider.name_i18n_key)}</CardTitle>
-								<CardDescription class="mt-1">
-									{translateKey(provider.description_i18n_key)}
-								</CardDescription>
+	<Card>
+		<CardHeader>
+			<CardTitle>{m.integrations_catalog_title()}</CardTitle>
+			<CardDescription>{m.integrations_catalog_desc()}</CardDescription>
+		</CardHeader>
+		<CardContent>
+			<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
+				{#each providers as provider (provider.provider)}
+					{@const providerConnections = connections.filter((c) => c.provider === provider.provider)}
+					{@const comingSoon = isComingSoon(provider.provider)}
+					{@const isMarketplace = provider.auth_method.type === 'marketplace_install'}
+					{@const providerLabel = translateKey(provider.name_i18n_key)}
+					<Card
+						class={comingSoon ? 'flex flex-col opacity-60' : 'flex flex-col'}
+						aria-disabled={comingSoon || undefined}
+					>
+						<CardHeader>
+							<div class="flex items-start gap-3">
+								<img
+									src="/images/integrations/{provider.provider}.webp"
+									alt=""
+									class={comingSoon
+										? 'h-10 w-10 shrink-0 rounded-lg object-contain grayscale'
+										: 'h-10 w-10 shrink-0 rounded-lg object-contain'}
+								/>
+								<div class="min-w-0 flex-1">
+									<CardTitle>{translateKey(provider.name_i18n_key)}</CardTitle>
+									<CardDescription class="mt-1">
+										{translateKey(provider.description_i18n_key)}
+									</CardDescription>
+								</div>
 							</div>
-						</div>
-					</CardHeader>
-					<CardContent class="mt-auto flex flex-col gap-3 pt-0">
-						{#if comingSoon}
-							<Button variant="outline" size="sm" disabled aria-disabled="true">
-								{m.integrations_comingsoon()}
-							</Button>
-						{:else}
-							{#if providerConnections.length > 0}
-								<ul class="space-y-2">
-									{#each providerConnections as connection (connection.id)}
-										<li class="bg-muted/30 flex items-start gap-2 rounded-lg p-2.5">
-											<div class="min-w-0 flex-1">
-												<div class="flex flex-wrap items-center gap-2">
-													<span class="truncate text-sm font-medium">{connection.display_name}</span>
-													<Badge variant={statusVariant(connection.status)}>
-														{integrationStatusLabel(connection.status)}
-													</Badge>
-												</div>
-												{#if connection.last_error}
-													<p class="text-error-700 mt-1 text-xs">{connection.last_error}</p>
-												{/if}
-											</div>
-											<Button
-												variant="ghost"
-												size="icon"
-												class="text-muted-foreground hover:text-destructive shrink-0"
-												onclick={() => openDeleteDialog(connection)}
-												aria-label={m.integrations_delete()}
-											>
-												<Trash2 class="h-4 w-4" />
-											</Button>
-										</li>
-									{/each}
-								</ul>
-							{/if}
-							{#if isMarketplace && provider.marketplace_listing_url}
-								<Button
-									variant="outline"
-									size="sm"
-									href={provider.marketplace_listing_url}
-									target="_blank"
-									rel="noopener noreferrer"
-									title={m.integrations_opensinnewtab()}
-									aria-label={m.integrations_connectviamarketplace({ provider: providerLabel })}
-								>
-									<ExternalLink class="h-4 w-4" />
-									{providerConnections.length > 0 ? m.integrations_connectmore() : m.integrations_connectbutton()}
+						</CardHeader>
+						<CardContent class="mt-auto flex flex-col gap-3 pt-0">
+							{#if comingSoon}
+								<Button variant="outline" size="sm" disabled aria-disabled="true">
+									{m.integrations_comingsoon()}
 								</Button>
 							{:else}
-								<Button variant="outline" size="sm" onclick={() => openConnectDialog(provider)}>
-									<Plus class="h-4 w-4" />
-									{providerConnections.length > 0 ? m.integrations_connectmore() : m.integrations_connectbutton()}
-								</Button>
+								{#if providerConnections.length > 0}
+									<ul class="space-y-2">
+										{#each providerConnections as connection (connection.id)}
+											<li class="bg-muted/30 flex items-start gap-2 rounded-lg p-2.5">
+												<div class="min-w-0 flex-1">
+													<div class="flex flex-wrap items-center gap-2">
+														<span class="truncate text-sm font-medium">{connection.display_name}</span>
+														<Badge variant={statusVariant(connection.status)}>
+															{integrationStatusLabel(connection.status)}
+														</Badge>
+													</div>
+													{#if connection.last_error}
+														<p class="text-error-700 mt-1 text-xs">{connection.last_error}</p>
+													{/if}
+												</div>
+												<Button
+													variant="ghost"
+													size="icon"
+													class="text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0"
+													onclick={() => openDeleteDialog(connection)}
+													aria-label={m.integrations_delete()}
+												>
+													<Unplug class="h-4 w-4" />
+												</Button>
+											</li>
+										{/each}
+									</ul>
+								{/if}
+								{#if isMarketplace && provider.marketplace_listing_url}
+									<Button
+										variant="outline"
+										size="sm"
+										href={provider.marketplace_listing_url}
+										target="_blank"
+										rel="noopener noreferrer"
+										title={m.integrations_opensinnewtab()}
+										aria-label={m.integrations_connectviamarketplace({ provider: providerLabel })}
+									>
+										<ExternalLink class="h-4 w-4" />
+										{providerConnections.length > 0 ? m.integrations_connectmore() : m.integrations_connectbutton()}
+									</Button>
+								{:else}
+									<Button variant="outline" size="sm" onclick={() => openConnectDialog(provider)}>
+										<Plus class="h-4 w-4" />
+										{providerConnections.length > 0 ? m.integrations_connectmore() : m.integrations_connectbutton()}
+									</Button>
+								{/if}
 							{/if}
-						{/if}
-					</CardContent>
-				</Card>
-			{/each}
-		</div>
-	</section>
+						</CardContent>
+					</Card>
+				{/each}
+			</div>
+		</CardContent>
+	</Card>
 </div>
 
 <!-- ── Connect dialog ─────────────────────────────────────────────── -->

@@ -1,70 +1,11 @@
-<!DOCTYPE html>
-<html>
+{% extends "_base.html" %}
 
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Детали звонка</title>
-    <!--[if mso]>
-    <noscript>
-        <xml>
-            <o:OfficeDocumentSettings>
-                <o:PixelsPerInch>96</o:PixelsPerInch>
-            </o:OfficeDocumentSettings>
-        </xml>
-    </noscript>
-    <![endif]-->
-    <style>
-        /* Base - system font stack (no external requests for privacy compliance) */
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            line-height: 1.6;
-            color: #1B131B;
-            max-width: 600px;
-            margin: 0 auto;
-            padding: 20px;
-            background-color: #FEFDFF;
-        }
+{% block title %}Детали звонка{% endblock %}
 
-        .container {
-            background-color: #ffffff;
-            border-radius: 12px;
-            padding: 0;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-            overflow: hidden;
-        }
-
-        /* Header with brand gradient */
-        .header {
-            background-color: #D83CE3;
-            background: linear-gradient(135deg, #D83CE3 0%, #4158FA 100%);
-            padding: 32px 24px;
-            text-align: center;
-        }
-
-        .logo {
-            font-size: 24px;
-            font-weight: 700;
-            color: #ffffff;
-            letter-spacing: -0.5px;
-        }
-
-        .content {
-            padding: 32px 24px;
-            text-align: center;
-        }
-
-        h1 {
-            font-size: 20px;
-            font-weight: 700;
-            margin: 0 0 24px 0;
-            color: #1B131B;
-        }
-
-        /* Meta info card */
+{% block styles %}
         .meta-info {
-            background-color: #FEFDFF;
-            border: 1px solid #E3E0E3;
+            background-color: {{ palette.bg }};
+            border: 1px solid {{ palette.border }};
             border-radius: 8px;
             padding: 16px;
             margin-bottom: 24px;
@@ -76,7 +17,7 @@
             justify-content: space-between;
             align-items: center;
             padding: 8px 0;
-            border-bottom: 1px solid #E3E0E3;
+            border-bottom: 1px solid {{ palette.border }};
         }
 
         .meta-row:last-child {
@@ -89,66 +30,30 @@
         }
 
         .meta-label {
-            color: #615B61;
+            color: {{ palette.muted }};
             font-size: 14px;
         }
 
         .meta-value {
             font-weight: 600;
-            color: #1B131B;
+            color: {{ palette.fg }};
             font-size: 14px;
         }
 
-        /* Sentiment badges - matches frontend badge component */
-        .sentiment-badge {
-            display: inline-block;
-            padding: 4px 12px;
-            border-radius: 9999px;
-            font-size: 12px;
-            font-weight: 600;
-        }
-
-        .sentiment-positive {
-            background-color: #D9F1E4;
-            color: #03A14A;
-        }
-
-        .sentiment-neutral {
-            background-color: #FCEED9;
-            color: #E68D00;
-        }
-
-        .sentiment-negative {
-            background-color: #FADEE0;
-            color: #DF202E;
-        }
-
-        /* Section titles */
-        .section-title {
-            font-size: 14px;
-            font-weight: 600;
-            margin: 24px 0 12px 0;
-            color: #1B131B;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        /* Summary box */
         .summary {
-            background-color: #FEFDFF;
-            border: 1px solid #E3E0E3;
+            background-color: {{ palette.bg }};
+            border: 1px solid {{ palette.border }};
             padding: 16px;
             border-radius: 8px;
             margin-bottom: 24px;
-            color: #1B131B;
+            color: {{ palette.fg }};
             font-size: 14px;
             text-align: left;
         }
 
-        /* Transcript */
         .transcript {
-            background-color: #FEFDFF;
-            border: 1px solid #E3E0E3;
+            background-color: {{ palette.bg }};
+            border: 1px solid {{ palette.border }};
             border-radius: 8px;
             padding: 16px;
             font-size: 14px;
@@ -157,7 +62,7 @@
 
         .message {
             padding: 12px 0;
-            border-bottom: 1px solid #E3E0E3;
+            border-bottom: 1px solid {{ palette.border }};
         }
 
         .message:last-child {
@@ -178,58 +83,20 @@
         }
 
         .message-role.user {
-            color: #D83CE3;
+            color: {{ palette.primary }};
         }
 
         .message-role.assistant {
-            color: #4158FA;
+            color: {{ palette.accent }};
         }
 
         .message-content {
-            color: #1B131B;
+            color: {{ palette.fg }};
             line-height: 1.6;
         }
+{% endblock %}
 
-        /* CTA Button - matches frontend primary button */
-        .cta-button {
-            display: inline-block;
-            background-color: #D83CE3;
-            color: #ffffff !important;
-            text-decoration: none;
-            padding: 12px 24px;
-            border-radius: 8px;
-            font-weight: 600;
-            font-size: 14px;
-            margin-top: 8px;
-        }
-
-        /* Footer */
-        .footer {
-            padding: 20px 24px;
-            background-color: #FEFDFF;
-            text-align: center;
-            border-top: 1px solid #E3E0E3;
-        }
-
-        .footer p {
-            margin: 0;
-            color: #615B61;
-            font-size: 12px;
-        }
-
-        .footer p + p {
-            margin-top: 4px;
-        }
-    </style>
-</head>
-
-<body>
-    <div class="container">
-        <div class="header">
-            <div class="logo">аллоя</div>
-        </div>
-
-        <div class="content">
+{% block content %}
             <h1>Детали звонка</h1>
 
             {% if summary %}
@@ -282,16 +149,7 @@
                 </div>
                 {% endfor %}
                 {% if not messages %}
-                <p style="color: #615B61; font-style: italic; margin: 0;">Расшифровка недоступна.</p>
+                <p style="color: {{ palette.muted }}; font-style: italic; margin: 0;">Расшифровка недоступна.</p>
                 {% endif %}
             </div>
-        </div>
-
-        <div class="footer">
-            <p>{{ entity_name }}</p>
-            <p><a href="{{ privacy_url }}" style="color: #615B61;">Политика конфиденциальности</a></p>
-        </div>
-    </div>
-</body>
-
-</html>
+{% endblock %}

@@ -6,15 +6,16 @@ import pytest
 from sqlalchemy import select
 
 from src.config import CONFIG
-from src.enums.billing import CostCategoryEnum, PaymentProviderEnum, PaymentStatusEnum
+from src.enums.billing import BalanceReasonEnum, PaymentProviderEnum, PaymentStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.partner import PartnerStatementStatusEnum
+from src.models.balance_entry import BalanceEntry
 from src.models.billing import Payment, Subscription
-from src.models.cost_event import CostEvent
 from src.models.partner import PartnerStatement
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.services import partner as partner_module
+from src.services.ledger import apply_balance_delta
 from src.services.partner import (
     PartnerService,
     _commission,
@@ -507,20 +508,22 @@ async def test_record_refund_claws_back_topup_balance(db_session, test_user, cre
     ).scalar_one()
     assert sub.credit_balance == 0  # 70k balance < 100k refund → clamped at 0
     events = (
-        (await db_session.execute(select(CostEvent).where(CostEvent.workspace_id == test_user.workspace_id)))
+        (await db_session.execute(select(BalanceEntry).where(BalanceEntry.workspace_id == test_user.workspace_id)))
         .scalars()
         .all()
     )
-    assert [(e.category, e.amount_minor) for e in events] == [(CostCategoryEnum.REFUND_CLAWBACK.value, 70_000)]
+    assert [(e.reason, e.delta_minor) for e in events] == [(BalanceReasonEnum.REFUND_CLAWBACK, -70_000)]
 
 
-async def test_record_refund_skips_clawback_for_plan_payment(
+async def test_record_refund_claws_back_plan_payment_credit(
     db_session,
     test_user,
     create_subscription,
     test_billing_plan,
 ):
-    await create_subscription(credit_balance=50_000)
+    sub = await create_subscription(credit_balance=0)
+    await apply_balance_delta(db_session, sub, 30_000, BalanceReasonEnum.TOPUP)
+    await apply_balance_delta(db_session, sub, 20_000, BalanceReasonEnum.PLAN_CHANGE_CREDIT)
     db_session.add(
         Payment(
             amount=30_000,
@@ -539,4 +542,4 @@ async def test_record_refund_skips_clawback_for_plan_payment(
     sub = (
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     ).scalar_one()
-    assert sub.credit_balance == 50_000  # untouched
+    assert sub.credit_balance == 30_000

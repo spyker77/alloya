@@ -3,21 +3,24 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from src.config import CONFIG
-from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import BalanceReasonEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.factory import rental_cost_source_for
+from src.models.balance_entry import BalanceEntry
 from src.models.billing import RENEWAL_DUE_LEAD, Subscription, mark_low_balance_alert
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.services.conversion import upload_pending_conversions
+from src.services.cost_tracking import record_rental_cost
 from src.services.fx import refresh_usd_rate
+from src.services.ledger import apply_balance_delta
 from src.services.live import publish_phone_status_changed
 from src.services.partner import PartnerService
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
@@ -187,19 +190,16 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
             suspended_workspace_id = workspace_id
         else:
             now = utcnow()
-            subscription.credit_balance -= fee
-            subscription.period_debit_minor += fee
+            await apply_balance_delta(db, subscription, -fee, BalanceReasonEnum.PHONE_RENTAL, {"phone_id": str(pid)})
             if mark_low_balance_alert(subscription):
                 low_balance_workspace_id = workspace_id
-            db.add(
-                CostEvent(
-                    workspace_id=workspace_id,
-                    category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                    amount_minor=fee,
-                    currency=CurrencyEnum.RUB,
-                    source=rental_cost_source_for(phone.country_code),
-                    detail={"phone_id": str(pid), "reason": "monthly_renewal"},
-                )
+            record_rental_cost(
+                db,
+                workspace_id,
+                pid,
+                fee,
+                "monthly_renewal",
+                rental_cost_source_for(phone.country_code),
             )
             anchor = phone.next_charged_at or now
             phone.last_charged_at = now
@@ -264,7 +264,7 @@ async def notify_low_balance_task(workspace_id: str) -> dict[str, Any]:
             f"На балансе осталось {balance}. Пополните баланс, чтобы звонки не прерывались — "
             f"при нуле исходящие и приём звонков сверх пакета останавливаются."
         ),
-        link=f"{CONFIG.PUBLIC_BASE_URL}/dashboard/billing",
+        link=CONFIG.BILLING_URL,
     )
     return {"status": "sent"}
 
@@ -306,6 +306,50 @@ async def detect_unreleased_cancelled_phones_task() -> dict[str, Any]:
         return {"status": "success", "detected": len(workspace_ids)}
     except Exception as e:
         logger.exception("Error in detect_unreleased_cancelled_phones_task")
+        return {"status": "error", "message": str(e)}
+
+
+@broker.task(schedule=[{"cron": "30 5 * * *"}])
+async def reconcile_wallet_ledger_task() -> dict[str, Any]:
+    try:
+        async with db_context() as db:
+            ledger = (
+                select(
+                    BalanceEntry.subscription_id.label("subscription_id"),
+                    func.sum(BalanceEntry.delta_minor).label("ledger_balance"),
+                    func.sum(BalanceEntry.shortfall_minor).label("shortfall"),
+                )
+                .group_by(BalanceEntry.subscription_id)
+                .subquery()
+            )
+            rows = (
+                await db.execute(
+                    select(
+                        Subscription.id,
+                        Subscription.workspace_id,
+                        Subscription.credit_balance,
+                        ledger.c.ledger_balance,
+                        ledger.c.shortfall,
+                    ).outerjoin(ledger, ledger.c.subscription_id == Subscription.id)
+                )
+            ).all()
+
+        drifted = [r for r in rows if r.credit_balance != int(r.ledger_balance or 0)]
+        owed = [r for r in rows if r.shortfall]
+
+        for row in drifted:
+            logger.error(
+                f"Wallet drifted from its ledger for workspace {row.workspace_id}: "
+                f"balance={row.credit_balance} ledger={int(row.ledger_balance or 0)}"
+            )
+        if owed:
+            logger.warning(
+                f"Wallets with uncovered debits: count={len(owed)} total={sum(int(r.shortfall) for r in owed)}"
+            )
+
+        return {"status": "success", "checked": len(rows), "drifted": len(drifted), "owing": len(owed)}
+    except Exception as e:
+        logger.exception("Error in reconcile_wallet_ledger_task")
         return {"status": "error", "message": str(e)}
 
 
@@ -352,17 +396,20 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                         )
                     ).scalar_one_or_none()
                     if subscription is not None and refund_minor:  # crashed pool claims have no debit to refund
-                        subscription.credit_balance += refund_minor
-                        subscription.period_debit_minor -= refund_minor
-                        db.add(
-                            CostEvent(
-                                workspace_id=workspace_id,
-                                category=CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                                amount_minor=-refund_minor,
-                                currency=CurrencyEnum.RUB,
-                                source=cost_source,
-                                detail={"phone_id": str(phone.id), "reason": "rental_attach_compensation"},
-                            )
+                        await apply_balance_delta(
+                            db,
+                            subscription,
+                            refund_minor,
+                            BalanceReasonEnum.PHONE_RENTAL_REFUND,
+                            {"phone_id": str(phone.id)},
+                        )
+                        record_rental_cost(
+                            db,
+                            workspace_id,
+                            phone.id,
+                            -refund_minor,
+                            "rental_attach_compensation",
+                            cost_source,
                         )
                     phone.phone_number = f"+{phone.sip_provider_resource_id}"  # resource_id is the bare E.164
                     service.pool_rented_phone(phone)

@@ -30,6 +30,9 @@ SCENARIOS = {
     "goodbye": ["здравствуйте", "спасибо, на этом всё, до свидания"],
 }
 _MACHINERY = re.compile(r"<\s*/?\s*[A-Za-z]|[{}]|```|\[TOOL_CALL")
+_UNSPEAKABLE = re.compile(
+    "[\U0001f300-\U0001faff\U00002600-\U000027bf\U0001f1e6-\U0001f1ff\u2190-\u21ff\u2705\u2b50\u2764]"
+)
 
 
 async def _noop(_call: dict) -> None:
@@ -62,7 +65,7 @@ async def _check_turn(turn_out: dict, tools: ToolClassification) -> tuple[str, l
             audio_total += 1
             turn.on_audio_delta("resp", delta)  # one response → one item id; forwarding gated only by suppress_audio
     out = await process_response_output(turn_out["output"], tools, _noop)
-    committed = out.committable_text(turn.audio_forwarded, turn.was_interrupted())
+    committed = out.committable_text(turn.audio_reaches_caller(), turn.was_interrupted())
     why = "no-audio-produced" if audio_total == 0 else "leak-guard-suppressed"
     raw = " ".join(
         (c.get("transcript") or c.get("text") or "") for item in turn_out["output"] for c in (item.get("content") or [])
@@ -71,6 +74,9 @@ async def _check_turn(turn_out: dict, tools: ToolClassification) -> tuple[str, l
     violations = []
     if _MACHINERY.search(committed):
         violations.append(f"MACHINERY-in-transcript: {committed!r}")
+    unspeakable = _UNSPEAKABLE.findall(committed)
+    if unspeakable:
+        violations.append(f"UNSPEAKABLE-in-speech {unspeakable}: {committed!r}")
     if committed and not turn.audio_forwarded:
         violations.append(f"SHOWN-not-SPOKEN [{why}, audio={audio_total}]  RAW={raw[:120]!r}")
     if turn.audio_forwarded and out.text and not committed:

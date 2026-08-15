@@ -24,13 +24,16 @@ class ResponseOutput:
     narrated_search: bool
     refused_write: bool = False
 
-    def committable_text(self, audio_forwarded: bool, interrupted: bool) -> str:
-        if not audio_forwarded:
+    def committable_text(self, heard: bool, interrupted: bool) -> str:
+        if not heard:
             return ""
         return f"{self.text}{CUT_MARKER}" if interrupted and self.text else self.text
 
-    def produced_real_turn(self, audio_forwarded: bool) -> bool:
-        return (audio_forwarded or self.dispatched_tool) and not self.narrated_search and not self.refused_write
+    def produced_real_turn(self, heard: bool) -> bool:
+        return (heard or self.dispatched_tool) and not self.narrated_search and not self.refused_write
+
+    def answered_the_caller(self, heard: bool) -> bool:
+        return heard and not self.narrated_search and not self.refused_write
 
 
 DEAD_TURN_RECOVERY_INSTRUCTIONS = (

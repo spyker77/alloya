@@ -42,6 +42,22 @@ class RefreshResponse(BaseModel):
     token_type: Literal["bearer"] = "bearer"
 
 
+class VerifyEmailRequest(BaseModel):
+    token: str
+
+
+class VerifyEmailPreviewResponse(BaseModel):
+    email: EmailStr
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+
+
+class ResendVerificationResponse(BaseModel):
+    message: str
+
+
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 

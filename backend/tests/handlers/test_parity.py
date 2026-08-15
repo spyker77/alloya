@@ -447,7 +447,7 @@ async def test_parity_own_echo_is_ignored(make_leg):
     leg.h._idle_reengaged = True
     leg.h._cp_self_speech = IDLE_REENGAGE_LINE  # our nudge/goodbye is playing
 
-    await leg.echo_barrage("вы всё ещё на связи")  # speech_started/stopped + a transcript of our own words
+    await leg.echo_barrage(IDLE_REENGAGE_LINE.rstrip(".").lower())
 
     assert leg.idle_seconds >= 100.0  # silence clock NOT reset → the hangup still progresses
     assert leg.idle_reengaged is True  # check-in NOT re-armed
@@ -1120,6 +1120,7 @@ async def test_parity_kb_citations_survive_to_the_caller_facing_line(make_leg):
                 narrated_search=False,
                 citations=[{"file_id": "f1", "quote": "с 9 до 21"}],
                 produced_real_turn=lambda _heard: True,
+                answered_the_caller=lambda heard: heard,
                 committable_text=lambda _heard, _cut: "Мы работаем с девяти до девяти.",
             )
         ),

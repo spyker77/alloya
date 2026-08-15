@@ -15,6 +15,7 @@
 		AnalyticsAssistantItem,
 		AssistantLeaderboardEntry
 	} from '$lib/api/generated';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { Button } from '$lib/components/ui/button';
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Label } from '$lib/components/ui/label';
@@ -24,8 +25,12 @@
 	import { Avatar } from '$lib/components/ui/avatar';
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { Pagination } from '$lib/components/ui/pagination';
-	import { Alert } from '$lib/components/ui/alert';
 	import { StatCard } from '$lib/components/ui/stat-card';
+	function splitLeadingNumber(formatted: string): [string, string] {
+		const match = formatted.match(/^(\d[\d\s]*)\s+(\D.*)$/);
+		return match ? [match[1], match[2]] : [formatted, ''];
+	}
+
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
@@ -233,7 +238,7 @@
 	</PageHeader>
 
 	{#if list.error}
-		<Alert variant="error">{list.error}</Alert>
+		<LoadError message={list.error} onRetry={() => list.reload()} />
 	{/if}
 
 	{#snippet leaderboardLink(entry: AssistantLeaderboardEntry)}
@@ -314,7 +319,10 @@
 			<StatCard title={m.assistants_leaderboard_busiest()} icon={Activity}>
 				{#snippet value()}
 					{#if leaderboard?.busiest}
-						{leaderboard.busiest.formatted_value}
+						{@const [count, unit] = splitLeadingNumber(leaderboard.busiest.formatted_value)}
+						<span class="whitespace-nowrap"
+							>{count}{#if unit}<span class="text-muted-foreground ml-1 text-sm font-normal">{unit}</span>{/if}</span
+						>
 					{:else}
 						-
 					{/if}

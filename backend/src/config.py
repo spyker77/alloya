@@ -19,7 +19,8 @@ class Config(BaseSettings):
     YANDEX_REALTIME_BASE_URL: str = Field(default="wss://ai.api.cloud.yandex.net")
     YANDEX_BASE_URL: str = Field(default="https://ai.api.cloud.yandex.net/v1")  # chat/vector-store REST base
     SPEECHKIT_TTS_ENDPOINT: str = Field(default="tts.api.cloud.yandex.net:443")  # host:port, the SDK's shape
-    SPEECHKIT_TTS_TLS: bool = Field(default=True)  # off only for the plaintext e2e fake
+    SPEECHKIT_STT_ENDPOINT: str = Field(default="stt.api.cloud.yandex.net:443")
+    SPEECHKIT_TLS: bool = Field(default=True)
     TIMEWEB_AI_API_KEY: str = Field(default="")
     OPENROUTER_API_KEY: str = Field(default="")
     GOOGLE_API_KEY: str = Field(default="")
@@ -99,7 +100,6 @@ class Config(BaseSettings):
     PRIMARY_WIRE_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.TOCHKA_BUSINESS)
 
     SENTRY_DSN: str = Field(default="")
-    OTEL_EXPORTER_OTLP_ENDPOINT: str = Field(default="")
     DADATA_API_KEY: str = Field(default="")
 
     SECRET_KEY: str = Field(default="dev-secret-key-change-in-production")
@@ -165,6 +165,26 @@ class Config(BaseSettings):
     @property
     def TERMS_URL(self) -> str:
         return f"{self.PUBLIC_BASE_URL.rstrip('/')}/terms"
+
+    @property
+    def BILLING_URL(self) -> str:
+        return f"{self.PUBLIC_BASE_URL.rstrip('/')}/dashboard/settings?tab=billing"
+
+    @property
+    def CALLS_URL(self) -> str:
+        return f"{self.PUBLIC_BASE_URL.rstrip('/')}/dashboard/calls"
+
+    def call_url(self, call_id) -> str:
+        return f"{self.CALLS_URL}/{call_id}"
+
+    def invite_url(self, invite_code: str) -> str:
+        return f"{self.PUBLIC_BASE_URL.rstrip('/')}/join?invite={invite_code}"
+
+    def password_reset_url(self, reset_token: str) -> str:
+        return f"{self.PUBLIC_BASE_URL.rstrip('/')}/password/reset?token={reset_token}"
+
+    def verify_email_url(self, verify_token: str) -> str:
+        return f"{self.PUBLIC_BASE_URL.rstrip('/')}/verify-email?token={verify_token}"
 
 
 CONFIG = Config()

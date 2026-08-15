@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { MessageKind } from '$lib/constants';
+import { MessageKind, Speaker } from '$lib/constants';
 
 import {
 	buildTranscriptRows,
 	findActiveMessageIndex,
 	groupPositions,
+	isConversationMessage,
 	isDisplayableMessage,
+	ownTurnIndex,
 	parseHandover,
 	resolveEndState,
-	transcriptAction,
-	stripLegacyWhisperTag
+	speakerRole,
+	stripLegacyWhisperTag,
+	transcriptAction
 } from '$lib/utils/conversation';
 
 describe('transcriptAction', () => {
@@ -236,31 +239,23 @@ describe('buildTranscriptRows — internal lines stay out of the transcript', ()
 	});
 });
 
-describe('findActiveMessageIndex past a transfer', () => {
+describe('findActiveMessageIndex across a transfer', () => {
 	const offsets = [
 		{ index: 0, offsetSeconds: 5 },
-		{ index: 1, offsetSeconds: 20 }
+		{ index: 1, offsetSeconds: 20 },
+		{ index: 2, offsetSeconds: 70 }
 	];
 
-	it('highlights the message being spoken while the transcript still covers the tape', () => {
-		expect(findActiveMessageIndex(offsets, 21, 60)).toBe(1);
+	it('highlights the message being spoken', () => {
+		expect(findActiveMessageIndex(offsets, 21)).toBe(1);
 	});
 
-	it('claims no active message once the recording runs past the handoff', () => {
-		expect(findActiveMessageIndex(offsets, 75, 60)).toBe(-1);
+	it('keeps highlighting past the handover, where the operator turns now live', () => {
+		expect(findActiveMessageIndex(offsets, 75)).toBe(2);
 	});
 
-	it('is unchanged for calls that were never transferred', () => {
-		expect(findActiveMessageIndex(offsets, 75, null)).toBe(1);
-	});
-
-	it('still highlights on the handoff tick itself, and stops on the one after', () => {
-		expect(findActiveMessageIndex(offsets, 60, 60)).toBe(1);
-		expect(findActiveMessageIndex(offsets, 60.001, 60)).toBe(-1);
-	});
-
-	it('treats a handoff at offset zero as a transfer, not as "no transfer"', () => {
-		expect(findActiveMessageIndex(offsets, 30, 0)).toBe(-1);
+	it('claims no active message before the first one is spoken', () => {
+		expect(findActiveMessageIndex(offsets, 1)).toBe(-1);
 	});
 });
 
@@ -321,5 +316,51 @@ describe('stripLegacyWhisperTag', () => {
 
 	it('only strips a leading tag, never one the supervisor typed mid-sentence', () => {
 		expect(stripLegacyWhisperTag('скажи [WHISPER] вслух')).toBe('скажи [WHISPER] вслух');
+	});
+});
+
+describe('the operator half of a transferred call', () => {
+	const operatorLine = { speaker: Speaker.OPERATOR, kind: MessageKind.SPEECH, content: 'слушаю вас' };
+
+	it('treats an operator turn as part of the conversation', () => {
+		expect(isConversationMessage(operatorLine)).toBe(true);
+	});
+
+	it('displays an operator turn', () => {
+		expect(isDisplayableMessage(operatorLine)).toBe(true);
+	});
+
+	it('gives the operator its own bubble role rather than reusing the assistant', () => {
+		expect(speakerRole(Speaker.OPERATOR)).toBe('operator');
+		expect(speakerRole(Speaker.CALLER)).toBe('caller');
+		expect(speakerRole(Speaker.ASSISTANT)).toBe('assistant');
+	});
+
+	it('keeps tool and system rows out of the conversation', () => {
+		expect(isConversationMessage({ speaker: Speaker.TOOL_CALL })).toBe(false);
+		expect(isConversationMessage({ speaker: Speaker.SYSTEM })).toBe(false);
+	});
+});
+
+describe('ownTurnIndex — where a replaces_open_turn update lands', () => {
+	const speech = (speaker: string, content: string) => ({ speaker, kind: MessageKind.SPEECH, content });
+
+	it("finds the speaker's own last row even when the other leg spoke after it", () => {
+		const messages = [speech('caller', 'здравствуйте'), speech('operator', 'слушаю')];
+		expect(ownTurnIndex(messages, 'caller')).toBe(0);
+		expect(ownTurnIndex(messages, 'operator')).toBe(1);
+	});
+
+	it('returns -1 when the speaker has no row yet', () => {
+		expect(ownTurnIndex([speech('operator', 'слушаю')], 'caller')).toBe(-1);
+		expect(ownTurnIndex([], 'caller')).toBe(-1);
+	});
+
+	it('never reaches across the handover divider into the AI half', () => {
+		const messages = [
+			speech('caller', 'да'),
+			{ speaker: 'system', kind: MessageKind.HANDOVER, content: '+79995556677' }
+		];
+		expect(ownTurnIndex(messages, 'caller')).toBe(-1);
 	});
 });

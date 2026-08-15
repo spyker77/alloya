@@ -8,8 +8,9 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Input } from '$lib/components/ui/input';
+	import { SubscriptionStatus } from '$lib/constants';
 	import { Label } from '$lib/components/ui/label';
-	import { Switch } from '$lib/components/ui/switch';
+	import { SwitchRow } from '$lib/components/ui/switch-row';
 	import { CreditCard } from 'lucide-svelte';
 	import { formatCostMinor, getErrorMessage, minorToMajor } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
@@ -32,6 +33,7 @@
 	let { subscription, rentalAtRisk, onReload, onTopupClick }: Props = $props();
 
 	let creditBalance = $derived(subscription?.credit_balance ?? 0);
+	let canTopup = $derived(subscription?.status !== SubscriptionStatus.TRIALING);
 
 	// Narrow currency symbol (e.g. "₽") for the amount-input labels.
 	const currencySymbol =
@@ -123,10 +125,12 @@
 			<CardTitle>{m.billing_balance_title()}</CardTitle>
 			<CardDescription>{m.billing_balance_description()}</CardDescription>
 		</div>
-		<Button onclick={onTopupClick} data-testid="billing-topup-button">
-			<CreditCard class="mr-2 h-4 w-4" />
-			{m.billing_balance_topup()}
-		</Button>
+		{#if canTopup}
+			<Button onclick={onTopupClick} data-testid="billing-topup-button">
+				<CreditCard class="mr-2 h-4 w-4" />
+				{m.billing_balance_topup()}
+			</Button>
+		{/if}
 	</CardHeader>
 	<CardContent>
 		<div class="space-y-6">
@@ -162,17 +166,13 @@
 
 			<!-- Spend cap -->
 			<div id="billing-spend-cap" class="border-border/60 space-y-3 border-t pt-4">
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<div>
-						<p class="font-medium">{m.billing_spend_cap_title()}</p>
-						<p class="text-muted-foreground text-sm">{m.billing_spend_cap_description()}</p>
-					</div>
-					<Switch
-						bind:checked={spendCapEnabled}
-						disabled={spendCapSave.isLoading}
-						aria-label={m.billing_spend_cap_title()}
-					/>
-				</div>
+				<SwitchRow
+					variant="compact"
+					bind:checked={spendCapEnabled}
+					disabled={spendCapSave.isLoading}
+					title={m.billing_spend_cap_title()}
+					description={m.billing_spend_cap_description()}
+				/>
 				<div>
 					<Label for="spend-cap-input">{m.billing_spend_cap_amount()} ({currencySymbol})</Label>
 					<Input

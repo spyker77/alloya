@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from src.dependencies import AssistantSvc, PhoneNumberSvc, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import AssistantSvc, PhoneNumberSvc, VerifiedMember, WorkspaceAdmin, WorkspaceMember
 from src.schemas.phone_number import (
     AvailableNumberResponse,
     BalanceRunwayResponse,
@@ -133,7 +133,7 @@ async def rental_numbers(
 @router.post("/rental", status_code=status.HTTP_201_CREATED)
 async def rent_phone_number(
     data: PhoneNumberRentalRequest,
-    ws: WorkspaceMember,
+    ws: VerifiedMember,
     phone_service: PhoneNumberSvc,
     assistant_service: AssistantSvc,
 ) -> PhoneNumberResponse:
@@ -181,7 +181,7 @@ async def balance_runway(ws: WorkspaceMember) -> BalanceRunwayResponse:
 @router.post("/byoc/forwarding", status_code=status.HTTP_201_CREATED)
 async def attach_byoc_forwarding(
     data: ByocForwardingCreate,
-    ws: WorkspaceMember,
+    ws: VerifiedMember,
     phone_service: PhoneNumberSvc,
     assistant_service: AssistantSvc,
 ) -> PhoneNumberResponse:

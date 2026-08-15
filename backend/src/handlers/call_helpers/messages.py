@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from src.enums.telephony import MessageKindEnum, SpeakerEnum
+from src.enums.telephony import MessageKindEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.constants import AUDIO
 
 
@@ -11,6 +11,7 @@ class MessageInput:
     audio_offset_ms: int | None = None
     citations: list[dict] | None = None
     kind: MessageKindEnum = MessageKindEnum.SPEECH
+    turn: TurnPlacementEnum = TurnPlacementEnum.INFERRED
 
 
 def is_meaningful_transcript(text: str) -> bool:
@@ -74,6 +75,20 @@ class MessageBuilder:
             content=content,
             audio_offset_ms=_rewind_offset(audio_offset_ms),
             citations=citations,
+        )
+
+    @staticmethod
+    def live_speech_message(
+        speaker: SpeakerEnum,
+        content: str,
+        audio_offset_ms: int | None,
+        turn: TurnPlacementEnum,
+    ) -> MessageInput:
+        return MessageInput(
+            speaker=speaker,
+            content=content,
+            audio_offset_ms=audio_offset_ms,
+            turn=turn,
         )
 
     @staticmethod

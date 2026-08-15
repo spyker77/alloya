@@ -2,7 +2,8 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from src.dependencies import CurrentUser, UserSvc, WorkspaceSvc
+from src.dependencies import JwtUser, UserSvc, WorkspaceSvc
+from src.infrastructure.rate_limiter import RateLimiter
 from src.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -11,9 +12,13 @@ from src.schemas.auth import (
     LoginResponse,
     RefreshResponse,
     RegisterRequest,
+    ResendVerificationRequest,
+    ResendVerificationResponse,
     ResetPasswordRequest,
     ResetPasswordResponse,
     SwitchWorkspaceRequest,
+    VerifyEmailPreviewResponse,
+    VerifyEmailRequest,
 )
 from src.security.bot_traps import looks_like_bot
 from src.security.disposable_email import is_disposable_email
@@ -26,10 +31,17 @@ from src.security.jwt import (
     set_refresh_cookie,
 )
 from src.security.login import start_login
-from src.taskiq.tasks.email import send_password_reset_email_task
+from src.taskiq.tasks.email import send_password_reset_email_task, send_verification_email_task
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+RESEND_VERIFICATION_RATE = 1 / 60
+RESEND_VERIFICATION_BURST = 3
+
+PASSWORD_FORGOT_RATE = 1 / 60
+PASSWORD_FORGOT_BURST = 3
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -69,6 +81,14 @@ async def register(
         attribution=data.attribution,
     )
     logger.info(f"Registered new user {user.id}")
+
+    try:
+        await send_verification_email_task.kiq(
+            to_email=user.email,
+            verify_token=user_service.create_verification_token(user),
+        )
+    except Exception:
+        logger.warning(f"Could not enqueue verification email for user {user.id}", exc_info=True)
 
     login_result = await start_login(user, workspace_service)
     access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)
@@ -131,7 +151,7 @@ async def refresh(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Недействительный или просроченный токен обновления"
         )
 
-    user_id, version = result
+    user_id, version = result.user_id, result.token_version
 
     user = await user_service.get_user_by_id(user_id)
     if not user or not user.is_active:
@@ -154,7 +174,7 @@ async def refresh(
 async def switch_workspace(
     data: SwitchWorkspaceRequest,
     response: Response,
-    user: CurrentUser,
+    user: JwtUser,
     workspace_service: WorkspaceSvc,
 ) -> LoginResponse:
     """
@@ -171,7 +191,7 @@ async def switch_workspace(
 
 
 @router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)
-async def change_password(data: ChangePasswordRequest, current_user: CurrentUser, user_service: UserSvc) -> None:
+async def change_password(data: ChangePasswordRequest, current_user: JwtUser, user_service: UserSvc) -> None:
     """
     Меняет пароль текущего пользователя. Требует ввода текущего пароля и
     инвалидирует все ранее выданные refresh-токены.
@@ -186,15 +206,84 @@ async def change_password(data: ChangePasswordRequest, current_user: CurrentUser
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Текущий пароль неверный")
 
 
+@router.post("/verify-email/preview")
+async def preview_verification(data: VerifyEmailRequest, user_service: UserSvc) -> VerifyEmailPreviewResponse:
+    """
+    Проверяет ссылку подтверждения и возвращает адрес, которому она принадлежит, чтобы страница могла
+    его показать. Ничего не меняет: почтовые сканеры, открывающие ссылки, не подтверждают адрес.
+    Токен приходит телом, а не путём: путь оседает в журналах прокси и в истории браузера.
+    """
+    email = await user_service.verified_email_for_token(data.token)
+    if email is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ссылка недействительна или устарела. Запросите новую.",
+        )
+    return VerifyEmailPreviewResponse(email=email)
+
+
+@router.post("/verify-email")
+async def verify_email(data: VerifyEmailRequest, user_service: UserSvc) -> ResendVerificationResponse:
+    """
+    Подтверждает адрес по токену из письма. Повторное подтверждение безвредно: адрес уже
+    подтверждён, ответ тот же.
+    """
+    user = await user_service.confirm_email(data.token)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ссылка недействительна или устарела. Запросите новую.",
+        )
+    return ResendVerificationResponse(message="Почта подтверждена.")
+
+
+@router.post("/resend-verification", status_code=status.HTTP_202_ACCEPTED)
+async def resend_verification(data: ResendVerificationRequest, user_service: UserSvc) -> ResendVerificationResponse:
+    """
+    Отправляет письмо подтверждения ещё раз. Ответ одинаковый для любого адреса —
+    защита от перебора пользователей.
+    """
+    allowed, _ = await RateLimiter.acquire(
+        f"resend_verification:{data.email.lower()}",
+        RESEND_VERIFICATION_RATE,
+        RESEND_VERIFICATION_BURST,
+    )
+    if allowed:
+        user = await user_service.get_user_by_email(data.email)
+        if user and user.is_active and user.email_verified_at is None:
+            try:
+                await send_verification_email_task.kiq(
+                    to_email=user.email, verify_token=user_service.create_verification_token(user)
+                )
+            except Exception:
+                logger.warning(f"Could not enqueue verification email for user {user.id}", exc_info=True)
+
+    return ResendVerificationResponse(message="Если адрес ждёт подтверждения, мы отправили новое письмо.")
+
+
 @router.post("/password/forgot")
 async def forgot_password(data: ForgotPasswordRequest, user_service: UserSvc) -> ForgotPasswordResponse:
     """
     Отправляет письмо со ссылкой для сброса пароля. Ответ одинаковый для
     существующих и несуществующих email — защита от перебора пользователей.
     """
-    raw_token = await user_service.create_reset_token(data.email)
-    if raw_token:
-        await send_password_reset_email_task.kiq(to_email=data.email, reset_token=raw_token)
+    try:
+        allowed, _ = await RateLimiter.acquire(
+            f"password_forgot:{data.email.lower()}",
+            PASSWORD_FORGOT_RATE,
+            PASSWORD_FORGOT_BURST,
+        )
+    except Exception:
+        logger.warning("Rate limiter unavailable for password recovery; letting the request through", exc_info=True)
+        allowed = True
+
+    if allowed:
+        raw_token = await user_service.create_reset_token(data.email)
+        if raw_token:
+            try:
+                await send_password_reset_email_task.kiq(to_email=data.email, reset_token=raw_token)
+            except Exception:
+                logger.warning("Could not enqueue password reset email", exc_info=True)
 
     return ForgotPasswordResponse(
         message="Если аккаунт с таким email существует, мы отправили ссылку для сброса пароля."

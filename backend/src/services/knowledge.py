@@ -24,6 +24,7 @@ from src.utils.uploads import sanitize_filename
 
 logger = logging.getLogger(__name__)
 
+MAX_CONCURRENT_STORE_CALLS = 4
 MAX_FILE_SIZE = 20 * 1024 * 1024  # Per-file cap well under Yandex's max — bounds vector-store cost/abuse
 
 SUPPORTED_MIMES = {
@@ -38,7 +39,7 @@ SUPPORTED_MIMES = {
 class KnowledgeService:
     def __init__(self, db: AsyncSession):
         self.db = db
-        self.backend: KnowledgeBackend = get_knowledge_backend(db)
+        self.backend: KnowledgeBackend = get_knowledge_backend()
 
     async def upload_document(
         self,
@@ -94,15 +95,21 @@ class KnowledgeService:
         logger.info(f"KB normalization co-located qualifiers for {doc.id}: {len(document)} -> {len(normalized)} chars")
         return normalized.encode("utf-8")
 
+    async def _linked_assistant_stores(self, doc: KnowledgeDocument) -> list[tuple[UUID, str | None]]:
+        result = await self.db.execute(
+            select(Assistant.id, Assistant.vector_store_id)
+            .join(
+                assistant_knowledge_documents,
+                Assistant.id == assistant_knowledge_documents.c.assistant_id,
+            )
+            .where(assistant_knowledge_documents.c.knowledge_document_id == doc.id)
+        )
+        return [(row.id, row.vector_store_id) for row in result.all()]
+
     async def linked_assistant_ids(self, doc: KnowledgeDocument) -> list[UUID]:
         if not doc.vector_store_file_id:
             return []
-        result = await self.db.execute(
-            select(assistant_knowledge_documents.c.assistant_id).where(
-                assistant_knowledge_documents.c.knowledge_document_id == doc.id
-            )
-        )
-        return [row[0] for row in result.all()]
+        return [assistant_id for assistant_id, _ in await self._linked_assistant_stores(doc)]
 
     async def _ensure_assistant_store(self, assistant: Assistant) -> str:
         # Lazy: avoid binding assistant CRUD to Yandex API uptime.
@@ -198,20 +205,28 @@ class KnowledgeService:
             )
 
         store_id = await self._ensure_assistant_store(assistant)
-        already_attached = await self.backend.attached_file_ids(store_id)
+        try:
+            already_attached = await self.backend.attached_file_ids(store_id)
+        except Exception as e:
+            logger.warning(f"Skipping reindex for assistant {assistant_id}: cannot list store {store_id}: {e}")
+            return KnowledgeReindexResult(
+                status=KnowledgeSyncStatusEnum.SKIPPED,
+                processed=0,
+                failed=0,
+                reason=KnowledgeSyncReasonEnum.STORE_UNREADABLE,
+            )
         pending = [d for d in docs if d.vector_store_file_id not in already_attached]
-        # Parallel: each attach is an independent Yandex create_and_poll (~30s indexing wait).
-        outcomes = await asyncio.gather(
-            *(self.backend.attach(store_id, d.vector_store_file_id) for d in pending),
-            return_exceptions=True,
-        )
+        limit = asyncio.Semaphore(MAX_CONCURRENT_STORE_CALLS)
+
+        async def attach_one(doc: KnowledgeDocument) -> None:
+            async with limit:
+                await self.backend.attach(store_id, doc.vector_store_file_id)
+
+        outcomes = await asyncio.gather(*(attach_one(d) for d in pending), return_exceptions=True)
         processed = failed = 0
         for doc, outcome in zip(pending, outcomes, strict=True):
             if isinstance(outcome, Exception):
-                logger.error(
-                    f"Failed to attach doc {doc.id} to assistant {assistant_id} store",
-                    exc_info=outcome,
-                )
+                logger.error(f"Failed to attach doc {doc.id} to assistant {assistant_id} store", exc_info=outcome)
                 failed += 1
             else:
                 processed += 1
@@ -251,8 +266,22 @@ class KnowledgeService:
         if not doc:
             return False
 
-        # files.delete auto-detaches from every store the file is attached to.
         if doc.vector_store_file_id:
+            stores = [store for _, store in await self._linked_assistant_stores(doc) if store]
+            limit = asyncio.Semaphore(MAX_CONCURRENT_STORE_CALLS)
+
+            async def detach_one(store_id: str) -> None:
+                async with limit:
+                    await self.backend.detach(store_id, doc.vector_store_file_id)
+
+            outcomes = await asyncio.gather(*(detach_one(s) for s in stores), return_exceptions=True)
+            for store_id, outcome in zip(stores, outcomes, strict=True):
+                if isinstance(outcome, Exception):
+                    logger.error(
+                        f"Detach failed for doc {doc.id} from store {store_id}; deleted content may "
+                        f"remain retrievable until the orphan sweep runs",
+                        exc_info=outcome,
+                    )
             await self.backend.delete_file(doc.vector_store_file_id)
 
         try:

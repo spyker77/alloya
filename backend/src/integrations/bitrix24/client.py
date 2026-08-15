@@ -1,6 +1,5 @@
 # https://apidocs.bitrix24.com/
 
-import asyncio
 import logging
 import re
 from typing import Any
@@ -15,7 +14,7 @@ from src.integrations.base import (
     IntegrationRateLimitError,
     IntegrationTransientError,
 )
-from src.utils.ssrf import UnsafeUrlError, assert_safe_url
+from src.utils.ssrf import SafeResolvingTransport, UnsafeUrlError
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +49,8 @@ class Bitrix24WebhookCredentials:
         match = WEBHOOK_PATH_RE.search(parsed.path)
         if not match:
             raise IntegrationConfigError(
-                "Bitrix24 webhook URL must look like https://<portal>.bitrix24.<tld>/rest/<user_id>/<code>/"
+                "Bitrix24 webhook URL must end with /rest/<user_id>/<code>/ — "
+                "self-hosted portals on your own domain are supported"
             )
         portal = parsed.netloc.split(":")[0].lower()
         user_id = match.group("user_id")
@@ -81,18 +81,17 @@ class Bitrix24Client:
     async def call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
         url = f"{self._creds.base_url}/{method}.json"
 
-        # SSRF guard: the admin-supplied portal must resolve to a public https address (no internal/metadata).
-        try:
-            await asyncio.to_thread(assert_safe_url, self._creds.base_url)
-        except UnsafeUrlError as e:
-            raise IntegrationConfigError(f"Bitrix24 URL is not allowed: {e}") from e
-
         last_exc: Exception | None = None
         attempts = DEFAULT_RETRIES if payload is None else 1
         for attempt in range(attempts):
             try:
-                async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+                async with httpx2.AsyncClient(
+                    timeout=self._timeout,
+                    transport=self._transport or SafeResolvingTransport(),
+                ) as http:
                     response = await http.post(url, json=payload or {})
+            except UnsafeUrlError as e:
+                raise IntegrationConfigError(f"Bitrix24 URL is not allowed: {e}") from e
             except httpx2.TimeoutException as e:
                 last_exc = e
                 logger.warning(f"bitrix24_timeout: method={method} attempt={attempt + 1}")

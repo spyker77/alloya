@@ -102,7 +102,7 @@ async def test_web_replay_forwards_bargein_resumes_and_closes():
     await h._cp_await_tail()
 
     audio = [c.args[0]["audio"] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
-    assert len(audio) == 3, f"expected 2×A + 1×B forwarded (tail + post-finalize dropped), got {len(audio)}"
+    assert len(audio) == 3
 
     assert tape.truncates() and tape.truncates()[0]["item_id"] == "A"  # barge-in truncated the active item
     assert any(c.args[0].get("type") == "transcript" for c in h.send_to_browser.call_args_list)
@@ -127,7 +127,7 @@ async def test_web_replay_resumes_after_dropped_speech_stopped():
     await h.send_to_browser_from_openai()
 
     audio = [c.args[0]["audio"] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
-    assert len(audio) == 2, f"A + recovered B (A-tail dropped); got {len(audio)} — latch not cleared on the new item"
+    assert len(audio) == 2
     assert h.turn.caller_speaking is False  # recovered despite the missing speech_stopped
 
 
@@ -152,11 +152,9 @@ async def test_web_replay_real_captured_yandex_session():
     await h.send_to_browser_from_openai()
 
     sent = [c.args[0] for c in h.send_to_browser.call_args_list]
-    assert any(m.get("type") == "audio" for m in sent), "must forward real Yandex audio deltas"
-    assert sum(1 for m in sent if m.get("type") == "transcript") >= 2, (
-        "must forward real caller + assistant transcripts"
-    )
-    assert tape.truncates(), "the real mid-audio speech_started must trigger a barge-in truncate"
+    assert any(m.get("type") == "audio" for m in sent)
+    assert sum(1 for m in sent if m.get("type") == "transcript") >= 2
+    assert tape.truncates()
 
 
 def _telephony_handler() -> CallWebSocketHandler:
@@ -205,11 +203,11 @@ async def test_telephony_replay_normalizes_forwards_and_discards_bargein_tail():
 
     await h.receive_from_provider()
 
-    assert h.telephony.send_audio.await_count == 2, "A + resumed B forwarded; the barge-in tail dropped"
+    assert h.telephony.send_audio.await_count == 2
     assert tape.truncates() and tape.truncates()[0]["item_id"] == "A"
     h.telephony.send_clear.assert_awaited_once()  # carrier buffer flushed on barge-in
     forwarded = h.telephony.send_audio.await_args_list[0].args[1]
-    assert forwarded != _PCM24, "audio must be μ-law-converted by _normalize_yandex_event, not the raw PCM24 tape"
+    assert forwarded != _PCM24
     h.finalize_call_once.assert_not_called()  # no exception fell through the loop
 
 
@@ -237,7 +235,7 @@ async def test_telephony_recoverable_error_keeps_call_alive():
 
     await h.receive_from_provider()
 
-    assert h.telephony.send_audio.await_count == 2, "A before + B after the benign error → call kept streaming"
+    assert h.telephony.send_audio.await_count == 2
     h.request_hangup.assert_not_called()
     h.finalize_call_once.assert_not_called()
     h._maybe_recover_dead_turn.assert_awaited()  # the real classifier recognised the flake and recovered
@@ -397,7 +395,7 @@ async def test_the_pump_keeps_reading_while_the_control_tail_runs():
     await asyncio.gather(handler.send_to_browser_from_openai(), producer())
 
     delay = processed["speech_started"] - offered["speech_started"]
-    assert delay < 0.1, f"pump blocked {delay:.3f}s on the control tail — caller cannot barge in"
+    assert delay < 0.1
 
 
 async def test_every_turn_in_a_real_healthy_session_is_acked_so_the_ladder_stays_quiet():
@@ -411,12 +409,8 @@ async def test_every_turn_in_a_real_healthy_session_is_acked_so_the_ladder_stays
     ]
     turns = sum(1 for e in inbound if e.get("type") == "input_audio_buffer.speech_stopped")
     acks = sum(1 for e in inbound if e.get("type") == "response.created")
-    assert turns and acks, "the capture must contain both caller turns and acks, else this proves nothing"
-    assert acks >= turns, (
-        f"a healthy session acked {acks} of {turns} caller turns. The ladder treats an UNACKED turn as a "
-        f"wedge, so any real turn that goes unacked would be false-positive recovery — re-driving and "
-        f"reconnecting over a working call"
-    )
+    assert turns and acks
+    assert acks >= turns
 
     handler = _web_handler(OpenAIRealtimeProvider())
     handler._cp_play_reengagement = AsyncMock(return_value=True)
@@ -428,8 +422,103 @@ async def test_every_turn_in_a_real_healthy_session_is_acked_so_the_ladder_stays
         await handler._cp_dispatch_provider_event(raw)
         await handler._cp_tick_response_debt()
 
-    assert not [m for m in tape.sent if m.get("type") == "response.create"], (
-        f"the ladder re-drove a healthy session — false-positive recovery. sent: {tape.sent}"
-    )
+    assert not [m for m in tape.sent if m.get("type") == "response.create"]
     assert handler._reconnect_requested is False
     handler._cp_play_reengagement.assert_not_awaited()
+
+
+def _spoken(text: str) -> dict:
+    return {
+        "type": "response.done",
+        "response": {"output": [{"type": "message", "content": [{"type": "output_audio", "transcript": text}]}]},
+    }
+
+
+_EMPTY_RESPONSE = {"type": "response.done", "response": {"output": []}}
+
+
+async def test_a_spurious_empty_response_does_not_re_prompt_an_answered_turn():
+    h = _web_handler(OpenAIRealtimeProvider())
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _audio("A", _WEB_CHUNK),
+            _spoken("Хорошо, записываю вас на маникюр. На какое время?"),
+            _EMPTY_RESPONSE,
+        ]
+    )
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai()
+    await h._cp_await_tail()
+
+    assert not [m for m in tape.sent if m.get("type") == "response.create"]
+
+
+async def test_a_new_caller_turn_reopens_the_dead_turn_ladder():
+    h = _web_handler(OpenAIRealtimeProvider())
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _audio("A", _WEB_CHUNK),
+            _spoken("Хорошо, записываю."),
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _EMPTY_RESPONSE,
+        ]
+    )
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai()
+    await h._cp_await_tail()
+
+    assert [m for m in tape.sent if m.get("type") == "response.create"]
+
+
+async def test_a_tool_only_response_does_not_count_as_answering_the_caller():
+    h = _web_handler(OpenAIRealtimeProvider())
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            {
+                "type": "response.done",
+                "response": {
+                    "output": [{"type": "function_call", "name": "end_call", "call_id": "c1", "arguments": "{}"}]
+                },
+            },
+        ]
+    )
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai()
+    await h._cp_await_tail()
+
+    assert h._cp_answered_turn != h._cp_caller_turns
+
+
+async def test_a_barged_in_answer_does_not_settle_the_turn_the_caller_moved_to():
+    h = _web_handler(OpenAIRealtimeProvider())
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _audio("A", _WEB_CHUNK),
+            {"type": "input_audio_buffer.speech_started"},  # caller cuts in — this is now a NEW turn
+            {"type": "input_audio_buffer.speech_stopped"},
+            _spoken("…записываю вас на"),
+            _EMPTY_RESPONSE,
+        ]
+    )
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai()
+    await h._cp_await_tail()
+
+    assert [m for m in tape.sent if m.get("type") == "response.create"]

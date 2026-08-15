@@ -16,9 +16,10 @@
 
 	interface Props {
 		open: boolean;
+		onClosed?: () => Promise<void> | void;
 	}
 
-	let { open = $bindable() }: Props = $props();
+	let { open = $bindable(), onClosed }: Props = $props();
 
 	type DialogState = 'select_plan' | 'show_qr';
 
@@ -37,8 +38,14 @@
 		qrDataUrl = null;
 	}
 
-	function close() {
+	function dismiss() {
+		const wasShowingQr = dialogState === 'show_qr';
 		resetState();
+		if (wasShowingQr) void onClosed?.();
+	}
+
+	function close() {
+		dismiss();
 		open = false;
 	}
 
@@ -75,7 +82,7 @@
 	bind:open
 	title={m.settings_sbp_dialog_title()}
 	onOpenChange={(o) => {
-		if (!o) resetState();
+		if (!o) dismiss();
 	}}
 >
 	{#if dialogState === 'select_plan'}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import * as m from '$lib/i18n/messages-shared';
 	import { Button, type ButtonVariant } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -12,6 +13,8 @@
 		cancelLabel?: string;
 		confirmVariant?: ButtonVariant;
 		loading?: boolean;
+		confirmDisabled?: boolean;
+		children?: Snippet;
 		onConfirm: () => void;
 	}
 
@@ -23,6 +26,8 @@
 		cancelLabel,
 		confirmVariant = 'destructive',
 		loading = false,
+		confirmDisabled = false,
+		children,
 		onConfirm
 	}: Props = $props();
 </script>
@@ -31,17 +36,18 @@
 	{#if description}
 		<p class="text-muted-foreground text-sm">{description}</p>
 	{/if}
+	{#if children}
+		<div class="mt-4">{@render children()}</div>
+	{/if}
 	{#snippet footer()}
-		<div class="flex justify-end gap-3">
-			<Button variant="outline" onclick={() => (open = false)} disabled={loading}>
-				{cancelLabel ?? m.common_cancel()}
-			</Button>
-			<Button variant={confirmVariant} onclick={onConfirm} disabled={loading}>
-				{#if loading}
-					<Spinner size="sm" class="mr-2" />
-				{/if}
-				{confirmLabel ?? m.common_confirm()}
-			</Button>
-		</div>
+		<Button variant="outline" onclick={() => (open = false)} disabled={loading}>
+			{cancelLabel ?? m.common_cancel()}
+		</Button>
+		<Button variant={confirmVariant} onclick={onConfirm} disabled={loading || confirmDisabled}>
+			{#if loading}
+				<Spinner size="sm" class="mr-2" />
+			{/if}
+			{confirmLabel ?? m.common_confirm()}
+		</Button>
 	{/snippet}
 </Dialog>

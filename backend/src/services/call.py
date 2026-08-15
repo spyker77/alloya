@@ -32,7 +32,7 @@ from src.models.workspace import Workspace
 from src.schemas.call import AssistantConfig, CallMatch, HangupResponse, QueueStatus, TeammateRef
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
-from src.services.call_termination import terminalize_call
+from src.services.call_state import terminalize_call
 from src.services.phone_number import PhoneNumberService
 from src.services.telephony_termination import terminate_call_leg
 from src.utils.db_utils import paginate

@@ -95,6 +95,7 @@ markers = [
     "webstall: e2e subset driving the REAL /web-call socket against a stalled provider — the web leg had no real-stack coverage; run via `make e2e-webstall`",
     "acksilent: e2e subset where the provider ACKS the turn then dies, to prove an ack buys it no immunity — the ladder still recovers; run via `make e2e-acksilent`",
     "playback: e2e subset where the provider answers with a LONG clip, to prove the silence ladder measures what the caller HEARD rather than what we sent; run via `make e2e-playback`",
+    "liveevents: e2e subset watching the DASHBOARD live socket during a real inbound call, to prove Мониторинг is fed the frames its store reads; run via `make e2e-live`",
 ]
 addopts = [
     "-n=auto",

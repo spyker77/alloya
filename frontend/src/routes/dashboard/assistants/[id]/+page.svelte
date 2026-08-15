@@ -3,7 +3,6 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
@@ -29,7 +28,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Badge } from '$lib/components/ui/badge';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { CallChart } from '$lib/components/ui/chart';
 	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
@@ -43,7 +42,6 @@
 	import { AvatarUpload } from '$lib/components/ui/avatar';
 	import { FlaskConical, Copy, Send, Inbox, Eye, User, ChartColumn } from 'lucide-svelte';
 	import {
-		getStatusBadgeVariant,
 		STATUS_PRIORITY,
 		CallDirection,
 		FirstMessageMode,
@@ -136,6 +134,13 @@
 		chartPeriod = period;
 		await analyticsFetch.run();
 	}
+
+	const successRateTone = $derived.by(() => {
+		if (!analyticsSummary || analyticsSummary.total_calls === 0) return 'text-muted-foreground';
+		if (analyticsSummary.success_rate >= 90) return 'text-success-700';
+		if (analyticsSummary.success_rate >= 70) return 'text-warning-700';
+		return 'text-error-700';
+	});
 
 	function getSentimentLabel(sentiment: {
 		positive: number;
@@ -632,17 +637,8 @@
 					<Card>
 						<CardContent class="p-6">
 							<div class="text-muted-foreground text-sm font-medium">{m.dashboard_successrate()}</div>
-							<div class="mt-1 text-2xl font-bold">
-								<Badge
-									variant={analyticsSummary.success_rate >= 90
-										? 'success'
-										: analyticsSummary.success_rate >= 70
-											? 'warning'
-											: 'destructive'}
-									class="text-lg"
-								>
-									{formatNumber(analyticsSummary.success_rate, 1)}%
-								</Badge>
+							<div class="mt-1 text-2xl font-bold {successRateTone}">
+								{analyticsSummary.total_calls === 0 ? '-' : `${formatNumber(analyticsSummary.success_rate, 1)}%`}
 							</div>
 							<div class="text-muted-foreground mt-1 text-xs">
 								{analyticsSummary.error_calls}
@@ -745,9 +741,9 @@
 													<div class="min-w-0 flex-1">
 														<div class="mb-1 flex items-center gap-2">
 															{#if call.direction === CallDirection.OUTGOING}
-																<Send class="text-success h-4 w-4 shrink-0" />
+																<Send class="text-success-700 h-4 w-4 shrink-0" />
 															{:else}
-																<Inbox class="text-info h-4 w-4 shrink-0" />
+																<Inbox class="text-info-700 h-4 w-4 shrink-0" />
 															{/if}
 															<p class="truncate font-medium">{call.called_number}</p>
 														</div>
@@ -761,9 +757,7 @@
 														</p>
 													</div>
 													<div class="flex flex-col items-end gap-2">
-														<Badge variant={getStatusBadgeVariant(call.status)}>
-															{callStatusLabel(call.status)}
-														</Badge>
+														<StatusBadge kind="call" status={call.status} />
 														<Button variant="outline" size="sm" href={`/dashboard/calls/${call.id}`} class="gap-1.5">
 															<Eye class="h-3.5 w-3.5" />
 															{m.common_view()}
@@ -838,10 +832,10 @@
 													<TableCell>
 														<div class="flex items-center gap-2">
 															{#if call.direction === CallDirection.OUTGOING}
-																<Send class="text-success h-4 w-4" />
+																<Send class="text-success-700 h-4 w-4" />
 																<span>{m.calls_direction_outgoing()}</span>
 															{:else}
-																<Inbox class="text-info h-4 w-4" />
+																<Inbox class="text-info-700 h-4 w-4" />
 																<span>{m.calls_direction_incoming()}</span>
 															{/if}
 														</div>
@@ -854,7 +848,7 @@
 														>{call.billed_cost ? formatCostMinor(call.billed_cost, call.currency) : '-'}</TableCell
 													>
 													<TableCell>
-														<Badge variant={getStatusBadgeVariant(call.status)}>{callStatusLabel(call.status)}</Badge>
+														<StatusBadge kind="call" status={call.status} />
 													</TableCell>
 													<TableCell>
 														<span class="text-muted-foreground text-sm">{formatDate(call.created_at)}</span>

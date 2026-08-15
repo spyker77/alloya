@@ -1,6 +1,32 @@
+import ast
+import inspect
+from pathlib import Path
+
 import pytest
 
+from src import services
 from src.utils.phone import normalize_to_e164
+
+PHONE_FIELDS = frozenset({"called_number", "outgoing_number", "caller_number"})
+NORMALIZER = "normalize_to_e164"
+
+
+def call_constructions_storing_a_number() -> list[str]:
+    root = Path(inspect.getfile(services)).resolve().parent
+    offenders = []
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Call"):
+                continue
+            for kw in node.keywords:
+                if kw.arg not in PHONE_FIELDS:
+                    continue
+                wrapped = isinstance(kw.value, ast.Call) and getattr(kw.value.func, "id", "") == NORMALIZER
+                passthrough = isinstance(kw.value, ast.Attribute)
+                if not (wrapped or passthrough):
+                    offenders.append(f"{path.name}:{kw.value.lineno} {kw.arg}")
+    return offenders
 
 
 @pytest.mark.parametrize(
@@ -79,3 +105,15 @@ def test_non_numeric_passes_through(raw):
 def test_variants_of_same_number_collapse():
     forms = ["+79011234567", "79011234567", "89011234567", "+7 901 123-45-67", "8(901)1234567"]
     assert len({normalize_to_e164(f) for f in forms}) == 1
+
+
+def test_every_stored_number_goes_through_the_normalizer():
+    assert call_constructions_storing_a_number() == []
+
+
+def test_the_normalizer_folds_the_shapes_a_human_actually_types():
+    canonical = "+79991234567"
+
+    assert normalize_to_e164("+7 999 123-45-67") == canonical
+    assert normalize_to_e164("8 (999) 123 45 67") == canonical
+    assert normalize_to_e164(canonical) == canonical

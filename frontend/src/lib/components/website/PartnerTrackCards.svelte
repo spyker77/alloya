@@ -40,7 +40,7 @@
 		{@const copy = TIER_COPY[tier.key]}
 		<div
 			class={cn(
-				'glass shadow-soft-lg relative flex flex-col rounded-2xl p-6 text-left transition-all duration-300 sm:p-8',
+				'glass shadow-soft-lg duration-slow relative flex flex-col rounded-2xl p-6 text-left transition-[box-shadow,border-color,opacity] sm:p-8',
 				tier.featured && 'glow-border'
 			)}
 		>
@@ -60,7 +60,7 @@
 				<ul class="space-y-3 text-sm">
 					{#each copy.perks as perk, i (i)}
 						<li class="flex items-start gap-2">
-							<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+							<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 							<span class="text-muted-foreground">{perk()}</span>
 						</li>
 					{/each}

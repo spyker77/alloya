@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 import httpx2
+import orjson
 import pytest
 import websockets
 from livekit import api
@@ -11,6 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests.e2e.seed import (
     WEB_CALLER_PASSWORD,
+    seed_dashboard_user,
+    seed_escalating_assistant,
     seed_inbound_assistant,
     seed_inbound_team,
     seed_recording_assistant,
@@ -27,6 +30,7 @@ from src.models.message import Message
 
 logger = logging.getLogger(__name__)
 
+ESCALATE_OPERATOR = "+70000000001"
 CALLED = "+70000000001"
 CALLER = "+70000000002"
 SIP_ADDRESS = "livekit-sip:5060"  # loopback trunk aims back at our own SIP edge → INVITE re-enters as inbound
@@ -136,6 +140,11 @@ def assistant_transcripts():
 
 
 @pytest.fixture(scope="session")
+async def escalating_workspace():
+    return await seed_escalating_assistant(CALLED, ESCALATE_OPERATOR)
+
+
+@pytest.fixture(scope="session")
 async def livekit_ready():
     for _ in range(30):
         lk = livekit_api()
@@ -242,18 +251,51 @@ async def await_participant(room: str, identity: str, timeout: float = 25.0) -> 
     return False
 
 
+async def login(email: str, password: str) -> str:
+    async with httpx2.AsyncClient(base_url=APP_BASE_URL, timeout=30) as client:
+        resp = await client.post("/api/auth/login", json={"email": email, "password": password})
+        resp.raise_for_status()
+        return resp.json()["access_token"]
+
+
+def ws_url(path: str) -> str:
+    return f"{APP_BASE_URL.replace('http', 'ws', 1)}{path}"
+
+
+def ws_subprotocols(token: str) -> list[str]:
+    return [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
+
+
 @pytest.fixture
 def web_call():
     @asynccontextmanager
     async def _open():
         workspace_id, assistant_id, email = await seed_web_caller()
-        async with httpx2.AsyncClient(base_url=APP_BASE_URL, timeout=30) as client:
-            resp = await client.post("/api/auth/login", json={"email": email, "password": WEB_CALLER_PASSWORD})
-            resp.raise_for_status()
-            token = resp.json()["access_token"]
-        url = f"{APP_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
-        subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
-        async with websockets.connect(url, subprotocols=subprotocols, max_size=None) as ws:
+        token = await login(email, WEB_CALLER_PASSWORD)
+        url = ws_url(f"/api/playground/web-call?assistant_id={assistant_id}")
+        async with websockets.connect(url, subprotocols=ws_subprotocols(token), max_size=None) as ws:
             yield workspace_id, ws
+
+    return _open
+
+
+@pytest.fixture
+def dashboard_live_ws():
+    @asynccontextmanager
+    async def _open(workspace_id):
+        email = await seed_dashboard_user(workspace_id)
+        token = await login(email, WEB_CALLER_PASSWORD)
+        async with websockets.connect(ws_url("/api/live/ws"), subprotocols=ws_subprotocols(token), max_size=None) as ws:
+            frames: list[dict] = []
+
+            async def pump() -> None:
+                while True:  # incremental: the test polls `frames` while the call is still running
+                    frames.append(orjson.loads(await ws.recv()))
+
+            reader = asyncio.create_task(pump())
+            try:
+                yield frames
+            finally:
+                reader.cancel()
 
     return _open

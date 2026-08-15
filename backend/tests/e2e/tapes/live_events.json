@@ -1,0 +1,115 @@
+{
+  "frames": [
+    {
+      "type": "active_calls",
+      "calls": [],
+      "timestamp": "2026-08-14T12:59:03.478929+00:00"
+    },
+    {
+      "type": "call_started",
+      "timestamp": "2026-08-14T12:59:04.858308+00:00",
+      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "data": {
+        "called_number": "+70000000001",
+        "outgoing_number": "+70000000002",
+        "direction": "incoming",
+        "assistant_id": "a4fe4585-972e-40f2-9649-a2045db724a9",
+        "started_at": "2026-08-14T12:59:04.809574+00:00",
+        "status": null,
+        "messages": []
+      }
+    },
+    {
+      "type": "transcript_update",
+      "timestamp": "2026-08-14T12:59:04.885000+00:00",
+      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "message": {
+        "speaker": "assistant",
+        "kind": "speech",
+        "message": "Здравствуйте! Чем могу помочь?",
+        "audio_offset_ms": null,
+        "replaces_open_turn": false
+      }
+    },
+    {
+      "type": "transcript_update",
+      "timestamp": "2026-08-14T12:59:05.091733+00:00",
+      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "message": {
+        "speaker": "caller",
+        "kind": "speech",
+        "message": "переведите меня на техподдержку, приложение выдаёт ошибку при входе",
+        "audio_offset_ms": null,
+        "replaces_open_turn": false
+      }
+    },
+    {
+      "type": "transcript_update",
+      "timestamp": "2026-08-14T12:59:08.899754+00:00",
+      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "message": {
+        "speaker": "assistant",
+        "kind": "speech",
+        "message": "Секунду, восстанавливаю связь.",
+        "audio_offset_ms": null,
+        "replaces_open_turn": false
+      }
+    },
+    {
+      "type": "transcript_update",
+      "timestamp": "2026-08-14T12:59:12.908682+00:00",
+      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "message": {
+        "speaker": "assistant",
+        "kind": "speech",
+        "message": "Извините, у меня технические неполадки. Пожалуйста, перезвоните чуть позже.",
+        "audio_offset_ms": null,
+        "replaces_open_turn": false
+      }
+    },
+    {
+      "type": "transcript_update",
+      "timestamp": "2026-08-14T12:59:13.666224+00:00",
+      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "message": {
+        "speaker": "system",
+        "kind": "internal",
+        "message": "Запрошено завершение звонка ИИ (попытка 1)",
+        "audio_offset_ms": null,
+        "replaces_open_turn": false
+      }
+    },
+    {
+      "type": "transcript_update",
+      "timestamp": "2026-08-14T12:59:13.687876+00:00",
+      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "message": {
+        "speaker": "system",
+        "kind": "internal",
+        "message": "Звонок call_+70000000002_etvEh3n3dZSc завершён",
+        "audio_offset_ms": null,
+        "replaces_open_turn": false
+      }
+    },
+    {
+      "type": "call_ended",
+      "timestamp": "2026-08-14T12:59:13.828099+00:00",
+      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "data": {
+        "status": "completed",
+        "duration": 8,
+        "billed_cost": 0,
+        "currency": "RUB",
+        "messages_count": 6,
+        "sentiment": "positive",
+        "summary": "e2e-fake",
+        "sentiment_score": 0.0,
+        "mood_curve": [],
+        "outcome": "resolved",
+        "recording_peaks": null,
+        "recording_duration": null,
+        "error": null
+      }
+    }
+  ]
+}

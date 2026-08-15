@@ -640,7 +640,7 @@ async def test_test_call_success(test_client, auth_headers, create_assistant, db
 
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -741,7 +741,7 @@ async def test_test_call_no_phone_number_id_on_call(test_client, auth_headers, c
 
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -767,7 +767,7 @@ async def test_test_call_no_slot_acquired(test_client, auth_headers, create_assi
 
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -853,7 +853,7 @@ async def test_demo_call_success(test_client, test_assistant):
     )
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -945,7 +945,7 @@ async def test_demo_call_with_context_appends_addendum(test_client, test_assista
     )
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -970,7 +970,7 @@ async def test_demo_call_with_unknown_context_succeeds(test_client, test_assista
     )
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -992,7 +992,7 @@ async def test_demo_call_with_locale_overrides_language(test_client, test_assist
     )
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -1013,7 +1013,7 @@ async def test_demo_call_with_invalid_locale_succeeds(test_client, test_assistan
     )
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -1035,7 +1035,7 @@ async def test_demo_call_with_context_and_locale(test_client, test_assistant):
     )
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -1111,7 +1111,7 @@ async def test_demo_call_allows_ru_mobile(test_client, test_assistant):
     )
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -1132,7 +1132,7 @@ async def test_demo_call_allows_belarus(test_client, test_assistant):
     )
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -1152,7 +1152,7 @@ async def test_demo_call_allows_ru_toll_free_800(test_client, test_assistant):
     )
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock()
@@ -1202,7 +1202,7 @@ async def test_test_call_queue_failure_returns_error(test_client, auth_headers, 
 
     with (
         patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.api.calls.process_call_task") as mock_task,
+        patch("src.services.dial.process_call_task") as mock_task,
     ):
         mock_config.PLATFORM_CALLER_ID = "+15551234567"
         mock_task.kiq = AsyncMock(side_effect=Exception("Queue error"))

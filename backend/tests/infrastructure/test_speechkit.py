@@ -11,6 +11,7 @@ from yandex_ai_studio_sdk._utils.proto import service_for_ctor
 from src.config import CONFIG
 from src.infrastructure import speechkit
 from src.infrastructure.speechkit import (
+    STT_SERVICE_NAME,
     TTS_INJECTED_TIMEOUT_SECONDS,
     TTS_PREVIEW_TIMEOUT_SECONDS,
     TTS_SERVICE_NAME,
@@ -22,7 +23,7 @@ from src.infrastructure.speechkit import (
 
 def point_config_at(monkeypatch, port: int) -> None:
     monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_ENDPOINT", f"127.0.0.1:{port}")
-    monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_TLS", False)
+    monkeypatch.setattr(CONFIG, "SPEECHKIT_TLS", False)
     monkeypatch.setattr(CONFIG, "YANDEX_API_KEY", CONFIG.YANDEX_API_KEY or "test-key")
     get_ai_studio.cache_clear()
 
@@ -121,7 +122,7 @@ async def test_the_deadline_actually_fires_on_a_hung_service(monkeypatch):
             await speechkit.synthesize("привет", "alena", "neutral", "mp3", 0.4)
         elapsed = time.monotonic() - started
 
-        assert elapsed < 2.0, f"deadline did not bound the call: {elapsed:.1f}s for a 0.4s timeout"
+        assert elapsed < 2.0
     finally:
         await server.stop(None)
         get_ai_studio.cache_clear()
@@ -158,12 +159,13 @@ def test_the_service_key_is_the_one_the_sdk_actually_looks_up():
 
 def test_the_configured_endpoint_and_tls_reach_the_sdk_client(monkeypatch):
     monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_ENDPOINT", "fake-speechkit:9103")
-    monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_TLS", False)
+    monkeypatch.setattr(CONFIG, "SPEECHKIT_TLS", False)
     get_ai_studio.cache_clear()
 
     client = get_ai_studio()._client
 
-    assert client._service_map_override == {TTS_SERVICE_NAME: "fake-speechkit:9103"}
+    assert client._service_map_override[TTS_SERVICE_NAME] == "fake-speechkit:9103"
+    assert client._service_map_override[STT_SERVICE_NAME] == CONFIG.SPEECHKIT_STT_ENDPOINT
     assert client._verify is False
 
 
@@ -172,7 +174,7 @@ def test_retries_are_sized_for_a_caller_waiting_in_silence():
     interceptors = get_ai_studio()._client._interceptors
     policies = [interceptor._policy for interceptor in interceptors if hasattr(interceptor, "_policy")]
 
-    assert policies, "no retry interceptors installed — the SDK default would apply"
+    assert policies
     for policy in policies:
         assert policy.max_attempts == 2
         assert policy.max_backoff <= 0.5

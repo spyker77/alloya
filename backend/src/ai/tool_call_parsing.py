@@ -127,9 +127,9 @@ def strip_tool_result_tags(text: str) -> str:
     if not contains_tool_result_tag(text):
         return text
     record_leak("tool_result_tag")
-    text = TOOL_RESULT_BLOCK_RE.sub("", text)
-    text = TOOL_RESULT_TAG_RE.sub("", text)  # drop any unbalanced leftover tag
-    return text.strip()
+    text = TOOL_RESULT_BLOCK_RE.sub(" ", text)
+    text = TOOL_RESULT_TAG_RE.sub(" ", text)  # drop any unbalanced leftover tag
+    return heal_excision_seam(text).strip()
 
 
 # TODO(yandex-quirk): code_fence — model wraps tool calls / tokens in ``` fences.
@@ -150,7 +150,7 @@ def strip_code_fences(text: str) -> str:
         if end == -1:
             break
         rest = after[end + len(CODE_FENCE) :]
-    return "".join(out).strip()
+    return heal_excision_seam(" ".join(out)).strip()
 
 
 def _iter_json_objects(text: str):
@@ -186,12 +186,21 @@ def _resolve_leaked_call(
     return None, {}, None
 
 
+SEAM_WHITESPACE_RE = re.compile(r"[^\S\n]+")
+SEAM_BEFORE_PUNCT_RE = re.compile(r" +([,.!?;:…»)])")
+
+
+def heal_excision_seam(text: str) -> str:
+    return SEAM_BEFORE_PUNCT_RE.sub(r"\1", SEAM_WHITESPACE_RE.sub(" ", text))
+
+
 def _clean_visible(before: str, name: str) -> str:
     # Strip the leaked machinery from the spoken/displayed prefix: <tool_result> fences, ANY stray narrated
     # tag (`<file_search>`, the hallucinated `<tool_search>`, …), a parroted inline marker, and a trailing
     # bare tool-name line (the `named_line` form) — the model wraps the call in shifting syntaxes.
-    before = TOOL_RESULT_TAG_RE.sub("", before)
-    before = NARRATED_TOOL_TAG_RE.sub("", before)
+    before = TOOL_RESULT_TAG_RE.sub(" ", before)
+    before = NARRATED_TOOL_TAG_RE.sub(" ", before)
+    before = heal_excision_seam(before)
     before = before.split(INLINE_TOOL_CALL_MARKER)[0]
     lines = before.rstrip().splitlines()
     if lines and lines[-1].strip().lstrip("[").strip() == name:
@@ -202,9 +211,8 @@ def _clean_visible(before: str, name: str) -> str:
 def strip_narrated_control_tags(text: str) -> str:
     if "<" not in text:
         return text
-    return NARRATED_TOOL_TAG_RE.sub(
-        lambda m: "" if m.group(1) in CONTROL_PLANE_TOOL_NAMES else m.group(0), text
-    ).strip()
+    excised = NARRATED_TOOL_TAG_RE.sub(lambda m: " " if m.group(1) in CONTROL_PLANE_TOOL_NAMES else m.group(0), text)
+    return heal_excision_seam(excised).strip()
 
 
 def _classify_realtime_leak(
@@ -247,7 +255,7 @@ def _classify_realtime_leak(
     # assistant the same shape is legit dictated markup (e.g. <input query="телефон">) — muting it kills a real turn.
     if FILE_SEARCH_TOOL_NAME in known_tool_names and NARRATED_QUERY_TAG_RE.search(text):
         call = InlineToolCall(name=FILE_SEARCH_TOOL_NAME, call_id=f"inline-{uuid4().hex[:12]}", arguments="{}")
-        return _clean_visible(NARRATED_QUERY_TAG_RE.sub("", text), FILE_SEARCH_TOOL_NAME), call, "narrated_arg_tag"
+        return _clean_visible(NARRATED_QUERY_TAG_RE.sub(" ", text), FILE_SEARCH_TOOL_NAME), call, "narrated_arg_tag"
 
     return text, None, None
 

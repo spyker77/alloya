@@ -5,13 +5,15 @@
 	import { changePlan, listPlans, previewChangePlan, subscribe } from '$lib/api/generated';
 	import type { BillingPlanResponse, BillingIntervalEnum, PlanChangePreviewResponse } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
+	import { SavingsBadge } from '$lib/components/ui/savings-badge';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Gift } from 'lucide-svelte';
-	import { cn, formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { SubscriptionStatus } from '$lib/constants';
+	import { needsCheckout as lacksActiveSubscription } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 	import TierCard from '$lib/components/website/TierCard.svelte';
@@ -20,11 +22,20 @@
 		open: boolean;
 		currentPlanId: string | null;
 		currentBillingInterval: BillingIntervalEnum | null;
-		isTrial?: boolean;
+		subscriptionStatus?: string | null;
 		onChanged: () => Promise<void> | void;
 	}
 
-	let { open = $bindable(), currentPlanId, currentBillingInterval, isTrial = false, onChanged }: Props = $props();
+	let {
+		open = $bindable(),
+		currentPlanId,
+		currentBillingInterval,
+		subscriptionStatus = null,
+		onChanged
+	}: Props = $props();
+
+	const needsCheckout = $derived(lacksActiveSubscription(subscriptionStatus));
+	const isTrial = $derived(subscriptionStatus === SubscriptionStatus.TRIALING);
 
 	let plans = $state<BillingPlanResponse[]>([]);
 	let isLoading = $state(false);
@@ -62,6 +73,7 @@
 	}
 
 	function isCurrent(plan: BillingPlanResponse): boolean {
+		if (needsCheckout) return false;
 		return plan.id === currentPlanId && billingInterval === currentBillingInterval;
 	}
 
@@ -69,6 +81,12 @@
 		const priceLabel = formatCostMajor(minorToMajor(priceForInterval(plan)), plan.currency, 0);
 		// Always /мес — yearly prices are pre-divided by 12 in priceForInterval.
 		return `${priceLabel}${m.settings_permonth()}`;
+	}
+
+	function formatCheckoutCharge(plan: BillingPlanResponse): string {
+		const total = billingInterval === 'yearly' ? plan.yearly_price : plan.monthly_price;
+		const suffix = billingInterval === 'yearly' ? m.settings_peryear() : m.settings_permonth();
+		return `${formatCostMajor(minorToMajor(total), plan.currency, 0)}${suffix}`;
 	}
 
 	function tierDisplayName(plan: BillingPlanResponse): string {
@@ -79,7 +97,7 @@
 	let currentPlan = $derived(plans.find((p) => p.id === currentPlanId) ?? null);
 
 	$effect(() => {
-		if (!pendingPlan || isTrial) {
+		if (!pendingPlan || needsCheckout) {
 			preview = null;
 			previewLoading = false;
 			return;
@@ -109,13 +127,19 @@
 	);
 	let previewShortfall = $derived(preview ? formatCostMajor(minorToMajor(preview.shortfall), preview.currency, 0) : '');
 
-	let dialogTitle = $derived(pendingPlan ? m.settings_changeplan_confirm_title() : m.settings_changeplan_title());
+	let dialogTitle = $derived(
+		pendingPlan
+			? m.settings_changeplan_confirm_title()
+			: needsCheckout && !isTrial
+				? m.settings_resubscribe_title()
+				: m.settings_changeplan_title()
+	);
 
 	async function handleConfirm() {
 		if (!pendingPlan) return;
 		submittingPlanId = pendingPlan.id;
 		try {
-			if (isTrial) {
+			if (needsCheckout) {
 				const origin = window.location.origin;
 				const resp = await subscribe({
 					body: {
@@ -152,13 +176,6 @@
 	}
 </script>
 
-{#snippet savingsBadge(text: string, layout: string)}
-	<span class={cn('text-success-700 items-center gap-1.5 text-sm font-medium whitespace-nowrap', layout)}>
-		<Gift class="h-4 w-4" aria-hidden="true" />
-		<span>{text}</span>
-	</span>
-{/snippet}
-
 <Dialog
 	bind:open
 	title={dialogTitle}
@@ -170,6 +187,8 @@
 	{#snippet description()}
 		{#if pendingPlan}
 			{m.settings_changeplan_confirm_description()}
+		{:else if needsCheckout && !isTrial}
+			{m.settings_resubscribe_description()}
 		{:else}
 			{m.settings_changeplan_description()}
 		{/if}
@@ -178,7 +197,7 @@
 	{#if pendingPlan}
 		<div class="space-y-4">
 			<div class="bg-muted/30 divide-border/40 divide-y rounded-xl">
-				{#if currentPlan && !isTrial}
+				{#if currentPlan && !needsCheckout}
 					<div class="flex items-center justify-between gap-3 p-3">
 						<span class="text-muted-foreground text-xs tracking-wide uppercase">
 							{m.settings_changeplan_current_label()}
@@ -193,16 +212,20 @@
 						{m.settings_changeplan_new_label()}
 					</span>
 					<span class="text-foreground text-sm font-semibold">
-						{tierDisplayName(pendingPlan)} — {formatPriceWithInterval(pendingPlan)}
+						{tierDisplayName(pendingPlan)} — {needsCheckout
+							? formatCheckoutCharge(pendingPlan)
+							: formatPriceWithInterval(pendingPlan)}
 					</span>
 				</div>
 			</div>
-			{#if isTrial}
-				<p class="text-muted-foreground text-sm">{m.settings_changeplan_narrative_trial()}</p>
+			{#if needsCheckout}
+				<p class="text-muted-foreground text-sm">
+					{isTrial ? m.settings_changeplan_narrative_trial() : m.settings_changeplan_narrative_lapsed()}
+				</p>
 			{:else if previewLoading}
 				<p class="text-muted-foreground text-sm">{m.settings_changeplan_preview_loading()}</p>
 			{:else if preview?.requires_topup}
-				<p class="text-destructive text-sm">
+				<p class="text-error-700 text-sm">
 					{m.settings_changeplan_preview_shortfall({ amount: previewShortfall })}
 				</p>
 			{:else if preview?.direction === 'upgrade'}
@@ -214,7 +237,7 @@
 					{m.settings_changeplan_preview_credit({ amount: previewAmount })}
 				</p>
 			{:else if preview === null}
-				<p class="text-destructive text-sm">{m.settings_changeplan_preview_failed()}</p>
+				<p class="text-error-700 text-sm">{m.settings_changeplan_preview_failed()}</p>
 			{/if}
 		</div>
 	{:else}
@@ -230,12 +253,12 @@
 						value={billingInterval}
 						onchange={(id) => (billingInterval = id as BillingIntervalEnum)}
 					/>
-					{@render savingsBadge(
-						m.website_pricing_tier_annual_note({ form: 'short' }),
-						'hidden justify-self-start sm:inline-flex'
-					)}
+					<SavingsBadge
+						text={m.website_pricing_tier_annual_note({ form: 'short' })}
+						class="hidden justify-self-start sm:inline-flex"
+					/>
 				</div>
-				{@render savingsBadge(m.website_pricing_tier_annual_note({ form: 'full' }), 'flex sm:hidden')}
+				<SavingsBadge text={m.website_pricing_tier_annual_note({ form: 'full' })} class="flex sm:hidden" />
 			</div>
 
 			{#if isLoading}
@@ -278,19 +301,17 @@
 
 	{#snippet footer()}
 		{#if pendingPlan}
-			<div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
-				<Button variant="outline" onclick={() => (pendingPlan = null)} disabled={submittingPlanId !== null}>
-					{m.common_cancel()}
-				</Button>
-				<Button
-					onclick={handleConfirm}
-					disabled={submittingPlanId !== null ||
-						(!isTrial && (previewLoading || preview === null || preview.requires_topup))}
-				>
-					{#if submittingPlanId}<Spinner size="sm" class="mr-2" />{/if}
-					{m.common_confirm()}
-				</Button>
-			</div>
+			<Button variant="outline" onclick={() => (pendingPlan = null)} disabled={submittingPlanId !== null}>
+				{m.common_cancel()}
+			</Button>
+			<Button
+				onclick={handleConfirm}
+				disabled={submittingPlanId !== null ||
+					(!needsCheckout && (previewLoading || preview === null || preview.requires_topup))}
+			>
+				{#if submittingPlanId}<Spinner size="sm" class="mr-2" />{/if}
+				{m.common_confirm()}
+			</Button>
 		{/if}
 	{/snippet}
 </Dialog>

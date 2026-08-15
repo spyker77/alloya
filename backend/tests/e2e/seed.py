@@ -94,6 +94,24 @@ def _active_phone(workspace_id: UUID, assistant_id: UUID, number: str) -> PhoneN
     )
 
 
+async def seed_dashboard_user(workspace_id: UUID) -> str:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        email = f"e2e-dash-{uuid4().hex[:8]}@alloya.ru"
+        user = User(email=email, password_hash=get_password_hash(WEB_CALLER_PASSWORD), is_active=True)
+        db.add(user)
+        await db.flush()
+        db.add(
+            WorkspaceMembership(
+                user_id=user.id,
+                workspace_id=workspace_id,
+                role=WorkspaceRoleEnum.OWNER,
+                joined_at=utcnow(),
+            )
+        )
+        await db.commit()
+        return email
+
+
 async def seed_inbound_assistant(number: str) -> UUID:
     async with AsyncSession(engine, expire_on_commit=False) as db:
         workspace = await _seed_workspace_with_billing(db)

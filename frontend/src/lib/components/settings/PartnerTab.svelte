@@ -6,13 +6,21 @@
 	import { getPartnerStats } from '$lib/api/generated';
 	import type { PartnerAccrued, PartnerStatementOut } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
-	import { copyText } from '$lib/utils';
+	import { copyText, toggleSort, type SortDirection } from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
-	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import {
+		SortableTableHead,
+		Table,
+		TableBody,
+		TableCell,
+		TableHead,
+		TableHeader,
+		TableRow
+	} from '$lib/components/ui/table';
 	import { formatCostMinor, parseUTCDate } from '$lib/utils/format';
 	import { downloadCsv } from '$lib/utils/csv';
 	import { getLocale } from '$lib/i18n/runtime';
@@ -28,6 +36,70 @@
 		onError: () => m.errors_loadingdata()
 	});
 	const stats = $derived(load.data);
+
+	type CustomerSortColumn = 'customer' | 'share' | 'spend' | 'commission';
+	let customerSortColumn = $state<CustomerSortColumn | null>(null);
+	let customerSortDirection = $state<SortDirection>('asc');
+
+	function handleCustomerSort(column: CustomerSortColumn) {
+		const result = toggleSort(customerSortColumn, customerSortDirection, column, ['spend', 'commission']);
+		customerSortColumn = result.column;
+		customerSortDirection = result.direction;
+	}
+
+	function sortedCustomers<T extends { label: string; share: number; month_spend: number; commission: number }>(
+		customers: T[]
+	): T[] {
+		if (!customerSortColumn) return customers;
+		return [...customers].sort((a, b) => {
+			let comparison = 0;
+			switch (customerSortColumn) {
+				case 'customer':
+					comparison = a.label.localeCompare(b.label);
+					break;
+				case 'share':
+					comparison = a.share - b.share;
+					break;
+				case 'spend':
+					comparison = a.month_spend - b.month_spend;
+					break;
+				case 'commission':
+					comparison = a.commission - b.commission;
+					break;
+			}
+			return customerSortDirection === 'asc' ? comparison : -comparison;
+		});
+	}
+
+	type StatementSortColumn = 'period' | 'amount' | 'status';
+	let statementSortColumn = $state<StatementSortColumn | null>(null);
+	let statementSortDirection = $state<SortDirection>('asc');
+
+	function handleStatementSort(column: StatementSortColumn) {
+		const result = toggleSort(statementSortColumn, statementSortDirection, column, ['period', 'amount']);
+		statementSortColumn = result.column;
+		statementSortDirection = result.direction;
+	}
+
+	const sortedStatements = $derived.by(() => {
+		const list = stats?.statements ?? [];
+		if (!statementSortColumn) return list;
+		return [...list].sort((a, b) => {
+			let comparison = 0;
+			switch (statementSortColumn) {
+				case 'period':
+					comparison = a.period_start.localeCompare(b.period_start);
+					break;
+				case 'amount':
+					comparison = a.gross_commission - b.gross_commission;
+					break;
+				case 'status':
+					comparison = (a.paid_at ?? '').localeCompare(b.paid_at ?? '');
+					break;
+			}
+			return statementSortDirection === 'asc' ? comparison : -comparison;
+		});
+	});
 
 	$effect(() => {
 		if (load.error) toast.error(load.error);
@@ -168,15 +240,42 @@
 							<Table>
 								<TableHeader>
 									<TableRow>
-										<TableHead>{m.partner_col_customer()}</TableHead>
-										<TableHead class="text-right">{m.partner_col_share()}</TableHead>
-										<TableHead class="text-right">{m.partner_col_spend()}</TableHead>
-										<TableHead class="text-right">{m.partner_col_commission()}</TableHead>
+										<SortableTableHead
+											column="customer"
+											label={m.partner_col_customer()}
+											sortColumn={customerSortColumn}
+											sortDirection={customerSortDirection}
+											ontoggle={handleCustomerSort}
+										/>
+										<SortableTableHead
+											class="text-right"
+											column="share"
+											label={m.partner_col_share()}
+											sortColumn={customerSortColumn}
+											sortDirection={customerSortDirection}
+											ontoggle={handleCustomerSort}
+										/>
+										<SortableTableHead
+											class="text-right"
+											column="spend"
+											label={m.partner_col_spend()}
+											sortColumn={customerSortColumn}
+											sortDirection={customerSortDirection}
+											ontoggle={handleCustomerSort}
+										/>
+										<SortableTableHead
+											class="text-right"
+											column="commission"
+											label={m.partner_col_commission()}
+											sortColumn={customerSortColumn}
+											sortDirection={customerSortDirection}
+											ontoggle={handleCustomerSort}
+										/>
 									</TableRow>
 								</TableHeader>
 								<TableBody>
 									<!-- label is uuid-derived, so unlike workspace names it's collision-safe as a key. -->
-									{#each acc.customers as c (c.label)}
+									{#each sortedCustomers(acc.customers) as c (c.label)}
 										<TableRow>
 											<TableCell>{c.label}</TableCell>
 											<TableCell class="text-right">{Math.round(c.share * 100)}%</TableCell>
@@ -213,14 +312,34 @@
 					<Table>
 						<TableHeader>
 							<TableRow>
-								<TableHead>{m.partner_col_period()}</TableHead>
-								<TableHead class="text-right">{m.partner_col_amount()}</TableHead>
-								<TableHead class="text-right">{m.partner_col_status()}</TableHead>
+								<SortableTableHead
+									column="period"
+									label={m.partner_col_period()}
+									sortColumn={statementSortColumn}
+									sortDirection={statementSortDirection}
+									ontoggle={handleStatementSort}
+								/>
+								<SortableTableHead
+									class="text-right"
+									column="amount"
+									label={m.partner_col_amount()}
+									sortColumn={statementSortColumn}
+									sortDirection={statementSortDirection}
+									ontoggle={handleStatementSort}
+								/>
+								<SortableTableHead
+									class="text-right"
+									column="status"
+									label={m.partner_col_status()}
+									sortColumn={statementSortColumn}
+									sortDirection={statementSortDirection}
+									ontoggle={handleStatementSort}
+								/>
 								<TableHead></TableHead>
 							</TableRow>
 						</TableHeader>
 						<TableBody>
-							{#each stats.statements as s (s.period_start + s.currency)}
+							{#each sortedStatements as s (s.period_start + s.currency)}
 								<TableRow>
 									<TableCell class="capitalize">{periodLabel(s.period_start)}</TableCell>
 									<TableCell class="text-right font-medium">

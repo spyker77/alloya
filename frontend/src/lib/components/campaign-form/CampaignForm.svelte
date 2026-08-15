@@ -267,7 +267,7 @@
 						class="flex h-16 w-16 items-center justify-center rounded-2xl {isDragOver
 							? 'bg-primary/20 text-primary'
 							: csvError || callListError
-								? 'bg-destructive/20 text-destructive'
+								? 'bg-error-muted text-error-700'
 								: 'bg-muted text-muted-foreground'}"
 					>
 						<Upload class="h-8 w-8" />
@@ -288,7 +288,7 @@
 			<div class="space-y-4">
 				<div class="flex items-center justify-between">
 					<div class="flex items-center gap-2">
-						<FileText class="text-success h-5 w-5" />
+						<FileText class="text-success-700 h-5 w-5" />
 						<div>
 							<p class="text-sm font-medium">
 								{uploadedFileName || m.campaigns_form_existingcontacts()}
@@ -304,7 +304,7 @@
 							variant="ghost"
 							size="sm"
 							onclick={removeContacts}
-							class="text-destructive hover:text-destructive hover:bg-destructive/10 h-9 w-9 shrink-0 p-0"
+							class="text-muted-foreground hover:text-destructive hover:bg-destructive/10 h-9 w-9 shrink-0 p-0"
 							aria-label={m.campaigns_removecontacts()}
 						>
 							<Trash2 class="h-4 w-4" />

@@ -50,7 +50,7 @@
 		/>
 		<Dialog.Content
 			class={cn(
-				'glass border-border shadow-soft-lg @container fixed top-[50%] left-[50%] z-(--z-modal) max-h-[90dvh] w-full max-w-md translate-x-[-50%] translate-y-[-50%] overflow-y-auto rounded-xl border p-6',
+				'glass border-border shadow-soft-lg @container fixed top-[50%] left-[50%] z-(--z-modal) max-h-[90dvh] w-[calc(100%-2rem)] max-w-md translate-x-[-50%] translate-y-[-50%] overflow-y-auto rounded-xl border p-6',
 				className
 			)}
 		>
@@ -97,7 +97,7 @@
 
 			<!-- Footer -->
 			{#if footer}
-				<div class="mt-6">
+				<div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
 					{@render footer()}
 				</div>
 			{/if}

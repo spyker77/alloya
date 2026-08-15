@@ -10,6 +10,7 @@ import uvicorn
 from src.enums.mcp import McpTransportEnum
 from src.services import mcp_client as mc
 from src.services.mcp_client import McpClientError, McpClientService, McpUrlNotAllowedError
+from src.utils import ssrf
 
 METHOD_NOT_FOUND = -32601
 AUTH = {"Authorization": "Bearer probe-token"}
@@ -147,6 +148,7 @@ class _ThreadedServer:
 @pytest.fixture
 def hostile(monkeypatch, request):
     monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)  # loopback is not the subject of these tests
+    monkeypatch.setattr(ssrf, "assert_safe_url", lambda url: ("127.0.0.1",))
     server = HostileServer(**request.param)
     port = _free_port()
     with _ThreadedServer(server, port):

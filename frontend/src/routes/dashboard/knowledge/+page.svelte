@@ -14,9 +14,11 @@
 	import type { KnowledgeDocumentResponse as KnowledgeDocument } from '$lib/api/generated';
 	import { downloadBlob } from '$lib/utils';
 	import { toast } from 'svelte-sonner';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { Button } from '$lib/components/ui/button';
+	import { RowActions } from '$lib/components/ui/row-actions';
 	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Badge } from '$lib/components/ui/badge';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { SkeletonRows } from '$lib/components/ui/skeleton';
@@ -31,7 +33,6 @@
 	} from '$lib/components/ui/table';
 	import { formatDate, formatFileSize, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
-	import { Alert } from '$lib/components/ui/alert';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FileDropZone } from '$lib/components/ui/file-drop-zone';
@@ -210,7 +211,7 @@
 	<PageHeader title={m.knowledge_title()} description={m.knowledge_description()} />
 
 	{#if docsLoad.error}
-		<Alert variant="error">{docsLoad.error}</Alert>
+		<LoadError message={docsLoad.error} onRetry={() => docsLoad.refresh()} />
 	{/if}
 
 	<Card>
@@ -288,35 +289,22 @@
 									<FileText class="text-muted-foreground h-5 w-5" />
 									<span class="font-medium">{doc.original_filename}</span>
 								</div>
-								<div class="flex items-center">
-									<Button
-										variant="ghost"
-										size="icon"
-										onclick={() => handleDownloadDocument(doc)}
-										aria-label={m.knowledge_download()}
-									>
-										<Download class="h-4 w-4" />
-									</Button>
-									<Button
-										variant="ghost"
-										size="icon"
-										onclick={() => (showDeleteDocConfirm = doc.id)}
-										aria-label={m.common_delete()}
-									>
-										<Trash2 class="h-4 w-4" />
-									</Button>
-								</div>
+								<RowActions
+									actions={[
+										{ label: m.knowledge_download(), icon: Download, onclick: () => handleDownloadDocument(doc) },
+										{
+											label: m.common_delete(),
+											icon: Trash2,
+											kind: 'destructive',
+											onclick: () => (showDeleteDocConfirm = doc.id)
+										}
+									]}
+								/>
 							</div>
 							<div class="text-muted-foreground mt-2 flex flex-wrap items-center gap-3 text-sm">
 								<span>{formatFileSize(doc.file_size)}</span>
 								<span>•</span>
-								{#if doc.status === KnowledgeDocumentStatus.READY}
-									<Badge variant="success">{m.knowledge_statusready()}</Badge>
-								{:else if doc.status === KnowledgeDocumentStatus.PROCESSING}
-									<Badge variant="warning">{m.knowledge_statusprocessing()}</Badge>
-								{:else}
-									<Badge variant="destructive">{m.knowledge_statusfailed()}</Badge>
-								{/if}
+								<StatusBadge kind="document" status={doc.status} />
 							</div>
 							<div class="text-muted-foreground mt-2 text-xs">
 								{formatDate(doc.created_at)}
@@ -375,35 +363,26 @@
 								</TableCell>
 								<TableCell>{formatFileSize(doc.file_size)}</TableCell>
 								<TableCell>
-									{#if doc.status === KnowledgeDocumentStatus.READY}
-										<Badge variant="success">{m.knowledge_statusready()}</Badge>
-									{:else if doc.status === KnowledgeDocumentStatus.PROCESSING}
-										<Badge variant="warning">{m.knowledge_statusprocessing()}</Badge>
-									{:else}
-										<Badge variant="destructive">{m.knowledge_statusfailed()}</Badge>
-									{/if}
+									<StatusBadge kind="document" status={doc.status} />
 								</TableCell>
 								<TableCell>{formatDate(doc.created_at)}</TableCell>
 								<TableCell>
 									<div class="flex items-center">
-										<Button
-											variant="ghost"
-											size="icon"
-											onclick={() => handleDownloadDocument(doc)}
-											aria-label={m.knowledge_download()}
-											class="h-9 w-9 shrink-0 p-0"
-										>
-											<Download class="h-4 w-4" />
-										</Button>
-										<Button
-											variant="ghost"
-											size="icon"
-											onclick={() => (showDeleteDocConfirm = doc.id)}
-											aria-label={m.common_delete()}
-											class="text-destructive hover:text-destructive hover:bg-destructive/10 h-9 w-9 shrink-0 p-0"
-										>
-											<Trash2 class="h-4 w-4" />
-										</Button>
+										<RowActions
+											actions={[
+												{
+													label: m.knowledge_download(),
+													icon: Download,
+													onclick: () => handleDownloadDocument(doc)
+												},
+												{
+													label: m.common_delete(),
+													icon: Trash2,
+													kind: 'destructive',
+													onclick: () => (showDeleteDocConfirm = doc.id)
+												}
+											]}
+										/>
 									</div>
 								</TableCell>
 							</TableRow>

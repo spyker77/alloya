@@ -74,12 +74,16 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.audio_clock = AudioClock()
     handler.tools_executor = CallToolsExecutor(handler)
     handler.tool_runner = ToolCallRunner(
-        lambda call: handler.handle_tool_call(call), "Call test-call", lambda: handler.tools_executor.generation
+        lambda call: handler.handle_tool_call(call),
+        "Call test-call",
+        lambda: handler.tools_executor.generation,
     )
     handler.lifecycle_manager = CallLifecycleManager(handler)
     handler.dtmf_handler = CallDTMFHandler(handler)
     handler.call_session = None
     handler.pcm_mirror_warned = set()
+    handler.handover_transcriber = None
+    handler.handover_offsets = {}
     handler.openai_dispatcher = OpenAIEventDispatcher()
     handler._setup_event_handlers()
     handler.recorder = None
@@ -95,8 +99,11 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler = object.__new__(WebCallHandler)
     handler.session_id = session_id
     handler.state = WebCallState(session_id=session_id)
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], system_prompt="")
     handler.assistant_id = uuid4()
+    handler.websocket = AsyncMock()
+    handler.user_id = uuid4()
+    handler.system_message = handler.assistant_config.system_prompt
     handler.tools = NO_TOOLS
     handler.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
     handler.clock = overrides.pop("clock", ConversationClock())
@@ -105,7 +112,9 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler.turn_latency = TurnLatencyTracker()
     handler._latency_observer = CallLatencyObserver(handler.turn_latency, handler.audio_clock, call_id=session_id)
     handler.tool_runner = ToolCallRunner(
-        lambda call: handler._handle_tool_call(call), f"Web call {session_id}", lambda: handler.dispatcher.generation
+        lambda call: handler._handle_tool_call(call),
+        f"Web call {session_id}",
+        lambda: handler.dispatcher.generation,
     )
     handler.dispatcher = ToolDispatcher(
         ctx=ToolContext(

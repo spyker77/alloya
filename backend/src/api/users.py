@@ -2,8 +2,10 @@ import logging
 
 from fastapi import APIRouter, HTTPException, status
 
-from src.dependencies import ConsentSvc, CurrentUser, UserSvc
+from src.api.auth import RESEND_VERIFICATION_BURST, RESEND_VERIFICATION_RATE
+from src.dependencies import ConsentSvc, JwtUser, UserSvc
 from src.enums.consent import ConsentSourceEnum, ConsentTypeEnum
+from src.infrastructure.rate_limiter import RateLimiter
 from src.schemas.consent import ConsentStateResponse, ConsentUpdate
 from src.schemas.user import (
     AccountExportResponse,
@@ -13,7 +15,9 @@ from src.schemas.user import (
     UserResponse,
     UserUpdate,
 )
+from src.security.disposable_email import is_disposable_email
 from src.services.compliance import build_account_processing_info
+from src.taskiq.tasks.email import send_verification_email_task
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -21,13 +25,13 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.get("/me")
-async def get_my_profile(current_user: CurrentUser) -> UserResponse:
+async def get_my_profile(current_user: JwtUser) -> UserResponse:
     """Возвращает профиль текущего пользователя (email, имя, роль в рабочем пространстве)."""
     return current_user
 
 
 @router.get("/me/export")
-async def export_my_data(current_user: CurrentUser, user_service: UserSvc) -> AccountExportResponse:
+async def export_my_data(current_user: JwtUser, user_service: UserSvc) -> AccountExportResponse:
     """Самостоятельный экспорт персональных данных учётной записи (152-ФЗ ст. 14)."""
     user = await user_service.get_user_by_id_with_memberships(current_user.id)
     if user is None:
@@ -43,7 +47,7 @@ async def export_my_data(current_user: CurrentUser, user_service: UserSvc) -> Ac
 
 
 @router.get("/me/consents")
-async def get_my_consents(current_user: CurrentUser, consent_service: ConsentSvc) -> ConsentStateResponse:
+async def get_my_consents(current_user: JwtUser, consent_service: ConsentSvc) -> ConsentStateResponse:
     """Текущее состояние согласий пользователя (152-ФЗ ст. 14)."""
     state = await consent_service.list_current_for_user(current_user.id)
     return ConsentStateResponse(marketing_email=state.get(ConsentTypeEnum.MARKETING_EMAIL, False))
@@ -52,7 +56,7 @@ async def get_my_consents(current_user: CurrentUser, consent_service: ConsentSvc
 @router.patch("/me/consents")
 async def update_my_consents(
     data: ConsentUpdate,
-    current_user: CurrentUser,
+    current_user: JwtUser,
     consent_service: ConsentSvc,
 ) -> ConsentStateResponse:
     """Изменить согласие на маркетинговую рассылку (152-ФЗ ст. 9 — отзыв в любой момент)."""
@@ -69,25 +73,41 @@ async def update_my_consents(
 @router.patch("/me")
 async def update_my_profile(
     data: UserUpdate,
-    current_user: CurrentUser,
+    current_user: JwtUser,
     user_service: UserSvc,
 ) -> UserResponse:
     """
     Обновляет профиль текущего пользователя. Активацию/деактивацию аккаунта
     нельзя менять через профиль — для удаления аккаунта используйте отдельный эндпоинт.
     """
-    if (
-        data.email
-        and data.email != current_user.email
-        and await user_service.check_email_exists(data.email, exclude_user_id=current_user.id)
-    ):
+    email_changed = bool(data.email) and data.email != current_user.email
+    if email_changed and is_disposable_email(data.email):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Обновить профиль не удалось")
+    if email_changed and await user_service.check_email_exists(data.email, exclude_user_id=current_user.id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email уже используется")
 
-    return await user_service.update_user(current_user.id, data)
+    user = await user_service.update_user(current_user.id, data)
+
+    if email_changed:
+        allowed, _ = await RateLimiter.acquire(
+            f"resend_verification:{user.email.lower()}",
+            RESEND_VERIFICATION_RATE,
+            RESEND_VERIFICATION_BURST,
+        )
+        if allowed:
+            try:
+                await send_verification_email_task.kiq(
+                    to_email=user.email,
+                    verify_token=user_service.create_verification_token(user),
+                )
+            except Exception:
+                logger.warning(f"Could not enqueue verification email for user {user.id}", exc_info=True)
+
+    return user
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_my_account(current_user: CurrentUser, user_service: UserSvc) -> None:
+async def delete_my_account(current_user: JwtUser, user_service: UserSvc) -> None:
     """
     Удаляет аккаунт пользователя (152-ФЗ ст. 21). Если пользователь —
     единственный владелец рабочего пространства с другими участниками, сначала

@@ -22,7 +22,8 @@ const exemptRe = [
 	/\.(test|spec)\.ts$/, // tests legitimately assert on RU strings
 	/^src[/\\]lib[/\\]legal\.ts$/, // env-override config constants
 	/^src[/\\]lib[/\\]identity\.ts$/,
-	/^src[/\\]lib[/\\]utils[/\\]format\.ts$/ // RU duration formatter (units + plural forms)
+	/^src[/\\]lib[/\\]utils[/\\]format\.ts$/, // RU duration formatter (units + plural forms)
+	/^src[/\\]routes[/\\]dashboard[/\\]kitchen-sink[/\\]fixtures\.ts$/ // демо-данные dev-галереи
 ];
 
 const cyrillicInString = /(['"`])[^'"`\n]*[А-Яа-яЁё][^'"`\n]*\1/;

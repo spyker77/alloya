@@ -84,7 +84,7 @@ async def detect_fraud_task(call_id: str) -> dict[str, Any]:
             severity=risk_level,
             categories=decision.reasons,
             evidence=classification.result.evidence_quote,
-            dashboard_url=f"{CONFIG.PUBLIC_BASE_URL.rstrip('/')}/dashboard/calls/{call_uuid}",
+            dashboard_url=CONFIG.call_url(call_uuid),
         )
         logger.warning(f"Call {call_uuid} flagged for fraud ({risk_level}): {decision.reasons}")
         return {"status": "flagged", "severity": risk_level}

@@ -1,15 +1,13 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-dashboard';
 	import type { PaymentResponse } from '$lib/api/generated';
-	import { Badge } from '$lib/components/ui/badge';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { SortableTableHead, Table, TableBody, TableCell, TableHeader, TableRow } from '$lib/components/ui/table';
 	import { SkeletonTable } from '$lib/components/ui/skeleton';
 	import { CreditCard } from 'lucide-svelte';
 	import { formatCostMajor, formatDate, minorToMajor, toggleSort, type SortDirection } from '$lib/utils';
-	import { getStatusBadgeVariant } from '$lib/constants';
-	import { paymentStatusLabel } from '$lib/i18n/lookups-dashboard';
 
 	interface Props {
 		recentPayments: PaymentResponse[];
@@ -88,9 +86,7 @@
 									</p>
 								</div>
 								<div class="flex flex-col items-end gap-1.5">
-									<Badge variant={getStatusBadgeVariant(payment.status)}>
-										{paymentStatusLabel(payment.status)}
-									</Badge>
+									<StatusBadge kind="payment" status={payment.status} />
 									<span class="text-muted-foreground text-xs" title={paymentTooltip(payment)}>
 										{paymentPurpose(payment)}
 									</span>
@@ -143,9 +139,7 @@
 									{formatCostMajor(minorToMajor(payment.amount), payment.currency, 0)}
 								</TableCell>
 								<TableCell>
-									<Badge variant={getStatusBadgeVariant(payment.status)}>
-										{paymentStatusLabel(payment.status)}
-									</Badge>
+									<StatusBadge kind="payment" status={payment.status} />
 								</TableCell>
 								<TableCell class="text-muted-foreground">
 									<span title={paymentTooltip(payment)}>{paymentPurpose(payment)}</span>

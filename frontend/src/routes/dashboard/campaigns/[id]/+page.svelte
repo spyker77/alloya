@@ -3,7 +3,6 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callStatusLabel, campaignStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import {
@@ -13,6 +12,7 @@
 		getCampaignStats,
 		listCampaignCalls,
 		pauseCampaign as apiPauseCampaign,
+		attestCampaign as apiAttestCampaign,
 		rerunCampaign as apiRerunCampaign,
 		startCampaign as apiStartCampaign,
 		stopCampaign as apiStopCampaign,
@@ -39,11 +39,12 @@
 		CircleX
 	} from 'lucide-svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { CheckboxRow } from '$lib/components/ui/checkbox-row';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent } from '$lib/components/ui/card';
 	import { StatCard } from '$lib/components/ui/stat-card';
-	import { Badge } from '$lib/components/ui/badge';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { Pagination } from '$lib/components/ui/pagination';
 	import { EmptyState } from '$lib/components/ui/empty-state';
@@ -60,8 +61,17 @@
 	} from '$lib/utils';
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
-	import { getStatusBadgeVariant, CampaignStatus, ScheduleType, type ScheduleTypeType } from '$lib/constants';
+	import {
+		CallPurpose,
+		CampaignStatus,
+		SELF_SERVE_CALL_PURPOSES,
+		ScheduleType,
+		type ScheduleTypeType,
+		type SelfServeCallPurpose
+	} from '$lib/constants';
+	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { createConsentGate } from '$lib/utils/consent-gate.svelte';
 	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
 
 	type Tab = 'config' | 'calls';
@@ -162,7 +172,6 @@
 
 	let showStopDialog = $state(false);
 	let showDeleteDialog = $state(false);
-	let showRerunDialog = $state(false);
 
 	// Editable form state
 	let name = $state('');
@@ -253,21 +262,48 @@
 		{ onError: onApiError }
 	);
 
-	const startAction = createResource(
-		async () => {
-			if (!campaign) return;
-			const prev = campaign.status;
-			campaign.status = 'running'; // optimistic
-			try {
-				await apiStartCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
-				toast.success(m.toasts_campaignstarted());
-				await reloadData();
-			} catch (err) {
-				if (campaign) campaign.status = prev; // rollback
-				throw err;
-			}
-		},
-		{ onError: onApiError }
+	let callPurpose = $state<SelfServeCallPurpose>(CallPurpose.INFORMING);
+	const purposeLabels: Record<SelfServeCallPurpose, string> = {
+		[CallPurpose.INFORMING]: m.campaigns_attest_purpose_informing(),
+		[CallPurpose.SERVICE]: m.campaigns_attest_purpose_service()
+	};
+	const purposeHint = $derived(
+		callPurpose === CallPurpose.SERVICE
+			? m.campaigns_attest_purpose_hint_service()
+			: m.campaigns_attest_purpose_hint_informing()
+	);
+
+	const consentGate = createConsentGate(async () => {
+		if (!campaign) return;
+		await apiAttestCampaign({
+			path: { campaign_id: campaign.id },
+			query: { call_purpose: callPurpose },
+			throwOnError: true
+		});
+	});
+
+	const confirmConsent = createResource(() => consentGate.confirm(), {
+		onError: (err) => getErrorMessage(err, m.campaigns_attest_error())
+	});
+
+	const startAction = consentGate.guard(
+		null,
+		createResource(
+			async () => {
+				if (!campaign) return;
+				const prev = campaign.status;
+				campaign.status = 'running'; // optimistic
+				try {
+					await apiStartCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
+					toast.success(m.toasts_campaignstarted());
+					await reloadData();
+				} catch (err) {
+					if (campaign) campaign.status = prev; // rollback
+					throw err;
+				}
+			},
+			{ onError: onApiError }
+		)
 	);
 
 	const pauseAction = createResource(
@@ -319,14 +355,17 @@
 		{ onError: (err) => getErrorMessage(err, m.errors_failedtoclonecampaign()) }
 	);
 
-	const rerunAction = createResource(
-		async () => {
-			if (!campaign) return;
-			await apiRerunCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
-			toast.success(m.toasts_campaignrerun());
-			await reloadData();
-		},
-		{ onError: onApiError }
+	const rerunAction = consentGate.guard(
+		m.campaigns_attest_rerun_note(),
+		createResource(
+			async () => {
+				if (!campaign) return;
+				await apiRerunCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
+				toast.success(m.toasts_campaignrerun());
+				await reloadData();
+			},
+			{ onError: onApiError }
+		)
 	);
 
 	$effect(() => surfaceErr(saveAction.error));
@@ -336,6 +375,7 @@
 	$effect(() => surfaceErr(deleteAction.error));
 	$effect(() => surfaceErr(cloneAction.error));
 	$effect(() => surfaceErr(rerunAction.error));
+	$effect(() => surfaceErr(confirmConsent.error));
 
 	// Cross-disable for buttons in the action group.
 	const isActioning = $derived(startAction.isLoading || pauseAction.isLoading || stopAction.isLoading);
@@ -372,10 +412,6 @@
 		void cloneAction.run();
 	}
 	function rerunCampaign() {
-		if (campaign) showRerunDialog = true;
-	}
-	function confirmRerunCampaign() {
-		showRerunDialog = false;
 		void rerunAction.run();
 	}
 
@@ -394,9 +430,7 @@
 	>
 		{#snippet titleExtra()}
 			{#if campaign}
-				<Badge variant={getStatusBadgeVariant(campaign.status)}>
-					{campaignStatusLabel(campaign.status)}
-				</Badge>
+				<StatusBadge kind="campaign" status={campaign.status} />
 			{/if}
 		{/snippet}
 		{#snippet actions()}
@@ -604,9 +638,7 @@
 												{formatDate(call.created_at)}
 											</p>
 										</div>
-										<Badge variant={getStatusBadgeVariant(call.status)}>
-											{callStatusLabel(call.status)}
-										</Badge>
+										<StatusBadge kind="call" status={call.status} />
 									</div>
 								</CardContent>
 							</Card>
@@ -673,9 +705,7 @@
 									<TableCell>{formatDuration(call.duration)}</TableCell>
 									<TableCell>{call.billed_cost ? formatCostMinor(call.billed_cost, call.currency) : '-'}</TableCell>
 									<TableCell>
-										<Badge variant={getStatusBadgeVariant(call.status)}>
-											{callStatusLabel(call.status)}
-										</Badge>
+										<StatusBadge kind="call" status={call.status} />
 									</TableCell>
 									<TableCell>
 										<span class="text-muted-foreground text-sm">
@@ -713,14 +743,30 @@
 	onConfirm={confirmStopCampaign}
 />
 
-<!-- Rerun Campaign Confirmation Dialog -->
 <ConfirmDialog
-	bind:open={showRerunDialog}
-	title={m.campaigns_confirmrerun()}
-	description={m.campaigns_confirmrerundesc()}
-	loading={rerunAction.isLoading}
-	onConfirm={confirmRerunCampaign}
-/>
+	bind:open={consentGate.open}
+	title={m.campaigns_attest_title()}
+	description={m.campaigns_attest_description()}
+	confirmLabel={m.campaigns_attest_confirm()}
+	confirmVariant="default"
+	loading={confirmConsent.isLoading}
+	confirmDisabled={!consentGate.accepted}
+	onConfirm={() => void confirmConsent.run()}
+>
+	{#if consentGate.note}
+		<p class="text-muted-foreground mb-3 text-sm">{consentGate.note}</p>
+	{/if}
+	<CheckboxRow bind:checked={consentGate.accepted}>{m.campaigns_attest_checkbox()}</CheckboxRow>
+	<div class="mt-3 space-y-1.5">
+		<p class="text-muted-foreground text-xs">{m.campaigns_attest_purpose_label()}</p>
+		<SegmentedControl
+			segments={SELF_SERVE_CALL_PURPOSES.map((id) => ({ id, label: purposeLabels[id] }))}
+			value={callPurpose}
+			onchange={(id) => (callPurpose = id as SelfServeCallPurpose)}
+		/>
+		<p class="text-muted-foreground text-xs">{purposeHint}</p>
+	</div>
+</ConfirmDialog>
 
 <!-- Delete Campaign Confirmation Dialog -->
 <ConfirmDialog

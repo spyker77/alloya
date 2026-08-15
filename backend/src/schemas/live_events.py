@@ -65,6 +65,7 @@ class LiveTranscriptMessage(BaseModel):
     kind: MessageKindEnum = MessageKindEnum.SPEECH
     message: str
     audio_offset_ms: int | None = None
+    replaces_open_turn: bool = False
 
 
 class LiveTranscriptUpdateEvent(BaseLiveEvent):

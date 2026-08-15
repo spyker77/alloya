@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from livekit.api.twirp_client import TwirpError
 
-from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
+from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient, OutboundTrunkError
 from src.taskiq.tasks.call import _initiate_livekit_call
 
 _API_URL = "src.handlers.call_helpers.telephony.livekit_control.CONFIG.LIVEKIT_API_URL"
@@ -135,9 +135,18 @@ async def test_dial_outbound_dials_callee_into_room(monkeypatch):
 
 
 @pytest.mark.parametrize("dial", _DIAL_METHODS)
-async def test_dial_returns_false_without_trunk(monkeypatch, dial):
-    monkeypatch.setattr(_TRUNK_NAME, "")  # no resolvable name → nothing to dial through
-    assert await dial(LiveKitControlClient(), "room-1", "+74950000000") is False
+async def test_a_missing_trunk_stops_the_dial_on_both_paths(dial, monkeypatch):
+    monkeypatch.setattr(_TRUNK_NAME, "")
+    lk = _fake_lk()
+    client = LiveKitControlClient()
+    monkeypatch.setattr(client, "_api", lambda: lk)
+
+    if dial is _via_transfer:
+        assert await dial(client, "room-1", "+74951234567") is False
+    else:
+        with pytest.raises(OutboundTrunkError, match="not configured"):
+            await dial(client, "room-1", "+74951234567")
+    lk.sip.create_sip_participant.assert_not_awaited()
 
 
 @pytest.mark.parametrize("bad_number", ["+12025550100", "+7803123456"])  # foreign + RU premium range
@@ -207,7 +216,8 @@ async def test_dial_outbound_no_trunk_matching_name(monkeypatch):
     client = LiveKitControlClient()
     monkeypatch.setattr(client, "_api", lambda: lk)
 
-    assert await client.dial_outbound("room-1", "+74951234567", "+74950001100", trunk_id=None) is False
+    with pytest.raises(OutboundTrunkError, match="no trunk named"):
+        await client.dial_outbound("room-1", "+74951234567", "+74950001100", trunk_id=None)
     lk.sip.create_sip_participant.assert_not_awaited()
 
 

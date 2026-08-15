@@ -1,5 +1,5 @@
 import { browser } from '$app/environment';
-import { getToken, tryRefresh } from '$lib/api/client';
+import { getLiveWebSocketUrl, getToken, tryRefresh } from '$lib/api/client';
 import * as m from '$lib/i18n/messages-shared';
 import {
 	APP_SUBPROTOCOL,
@@ -30,7 +30,14 @@ export type WebSocketEvent =
 	| {
 			type: 'transcript_update';
 			call_id: string;
-			message: { speaker: SpeakerType; kind: string; time: string; message: string; audio_offset_ms?: number | null };
+			message: {
+				speaker: SpeakerType;
+				kind: string;
+				time: string;
+				message: string;
+				audio_offset_ms?: number | null;
+				replaces_open_turn?: boolean;
+			};
 			timestamp: string;
 	  }
 	| {
@@ -137,22 +144,6 @@ class WebSocketStore {
 		return this.#status === 'connected';
 	}
 
-	#getWebSocketUrl(): string {
-		const apiUrl = import.meta.env.VITE_API_URL;
-
-		let baseUrl: string;
-		if (apiUrl === '') {
-			baseUrl = window.location.origin;
-		} else if (apiUrl) {
-			baseUrl = apiUrl;
-		} else {
-			baseUrl = 'http://localhost:8000';
-		}
-
-		const wsUrl = baseUrl.replace(/^http/, 'ws');
-		return `${wsUrl}/api/live/ws`;
-	}
-
 	connect() {
 		this.#wantsConnection = true;
 		this.#bindRecoveryListeners();
@@ -188,7 +179,7 @@ class WebSocketStore {
 
 		try {
 			// Token via Sec-WebSocket-Protocol (not URL) to avoid leaking in logs.
-			this.#ws = new WebSocket(this.#getWebSocketUrl(), [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL]);
+			this.#ws = new WebSocket(getLiveWebSocketUrl(), [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL]);
 
 			this.#ws.onopen = () => {
 				this.#status = 'connected';

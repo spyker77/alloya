@@ -27,10 +27,10 @@
 </script>
 
 <div class={cn('bg-card shadow-soft-sm rounded-lg p-1', disabled && 'opacity-50', className)} role="radiogroup">
-	<div class="relative grid" style:grid-template-columns="repeat({segments.length}, 1fr)">
+	<div class="relative grid" style:grid-template-columns="repeat({segments.length}, minmax(0, 1fr))">
 		<!-- Sliding background indicator -->
 		<div
-			class="bg-primary pointer-events-none absolute inset-y-0 rounded-md shadow-sm transition-transform duration-200 [transition-timing-function:var(--ease-spring)]"
+			class="bg-primary duration-fast shadow-soft-sm pointer-events-none absolute inset-y-0 rounded-md transition-transform [transition-timing-function:var(--ease-spring)]"
 			style:width="{100 / segments.length}%"
 			style:transform="translateX({activeIndex * 100}%)"
 		></div>
@@ -42,7 +42,7 @@
 				aria-checked={segment.id === value}
 				{disabled}
 				class={cn(
-					'relative z-10 flex items-center justify-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-medium transition-colors duration-150',
+					'duration-fast relative z-10 flex items-center justify-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
 					segment.id === value ? 'text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
 					disabled && 'pointer-events-none'
 				)}
@@ -50,9 +50,9 @@
 			>
 				{#if segment.icon}
 					{@const Icon = segment.icon}
-					<Icon class="h-3.5 w-3.5" />
+					<Icon class="h-3.5 w-3.5 shrink-0" />
 				{/if}
-				<span>{segment.label}</span>
+				<span class="text-pretty break-words hyphens-auto">{segment.label}</span>
 			</button>
 		{/each}
 	</div>

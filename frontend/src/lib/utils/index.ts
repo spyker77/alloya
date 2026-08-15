@@ -43,6 +43,8 @@ export {
 	computeMessageOffset,
 	computeAllOffsets,
 	findActiveMessageIndex,
+	ownTurnIndex,
+	speakerRole,
 	buildMoodSyncData,
 	type MessageOffset,
 	resolveEndState,

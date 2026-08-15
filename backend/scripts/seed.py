@@ -9,8 +9,14 @@ from uuid import UUID
 from sqlalchemy import select
 
 from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum, YandexVoiceEnum, default_amplua_for_voice
-from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
-from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
+from src.enums.billing import (
+    BalanceReasonEnum,
+    BillingIntervalEnum,
+    PaymentProviderEnum,
+    PaymentStatusEnum,
+    SubscriptionStatusEnum,
+)
+from src.enums.campaign import CallPurposeEnum, CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
 from src.enums.telephony import (
     CallDirectionEnum,
@@ -35,6 +41,11 @@ from src.models.user import User
 from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.call import AssistantConfig
 from src.schemas.role_config import ROLE_CONFIGS
+from src.services.campaign import CampaignService
+from src.services.ledger import apply_balance_delta
+from src.services.payment import PaymentService
+from src.services.user import UserService
+from src.utils.time_utils import utcnow
 
 
 async def _demo_minute_rate(session) -> int:
@@ -47,6 +58,14 @@ async def _demo_minute_rate(session) -> int:
 def _demo_billed_cost(duration_seconds: int, minute_rate_minor: int) -> int:
     return duration_seconds * minute_rate_minor // 60
 
+
+DEMO_WALLET_TOPUP_MINOR = 500_000
+
+ATTESTED_CAMPAIGN_STATUSES = {
+    CampaignStatusEnum.RUNNING,
+    CampaignStatusEnum.SCHEDULED,
+    CampaignStatusEnum.COMPLETED,
+}
 
 NUM_CALLS = 90  # ~60 days of SMB volume; several pages at 20 per page
 NUM_ASSISTANTS = 8  # the named role-based assistants — keeps assistant/call ratios believable
@@ -675,18 +694,25 @@ def _looped_audio(duration_seconds: int) -> tuple[bytes, list, float] | None:
         return None
 
 
+async def _mark_email_verified(session, user: User) -> None:
+    if user.email_verified_at is not None:
+        return
+    user.email_verified_at = utcnow()
+    await session.commit()
+    print("  ✓ Verified demo email (the spend gate blocks calls, numbers and payment otherwise)")
+
+
 async def ensure_demo_user(session) -> tuple[User, UUID]:
     """Get or create the demo user through the real signup service.
 
     Returns (user, workspace_id) — workspace_id comes from the demo user's only membership.
     """
-    from src.services.user import UserService
-
     result = await session.execute(select(User).where(User.email == "demo@alloya.ru"))
     demo_user = result.scalar_one_or_none()
 
     if demo_user:
         print("\nDemo user already exists, skipping creation")
+        await _mark_email_verified(session, demo_user)
         ws_result = await session.execute(
             select(WorkspaceMembership.workspace_id).where(WorkspaceMembership.user_id == demo_user.id).limit(1)
         )
@@ -694,6 +720,7 @@ async def ensure_demo_user(session) -> tuple[User, UUID]:
 
     print("\nCreating demo user and workspace...")
     demo_user = await UserService(session).create_user(email="demo@alloya.ru", password="DemoPass0+")
+    await _mark_email_verified(session, demo_user)
     print(f"  Created demo user: {demo_user.email}")
     return demo_user, demo_user.memberships[0].workspace_id
 
@@ -1114,7 +1141,7 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
     return phones
 
 
-async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]):
+async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant], demo_user_id: UUID):
     """Create demo campaigns spanning RUNNING, COMPLETED, SCHEDULED, DRAFT.
 
     The mix is intentional — the campaigns list page reads better when
@@ -1132,6 +1159,7 @@ async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]
         return
 
     print("\nCreating demo campaigns...")
+    attested: list[Campaign] = []
     now = datetime.now(UTC)
     russian_named = [a for a in assistants if not a.name.lower().startswith("alloya")]
     pool = russian_named or assistants
@@ -1202,14 +1230,24 @@ async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]
             completed_at=now + timedelta(days=completed_off) if completed_off is not None else None,
         )
         session.add(campaign)
+        if status in ATTESTED_CAMPAIGN_STATUSES:
+            attested.append(campaign)
     await session.commit()
     print(f"  ✓ Created {len(campaigns_spec)} demo campaigns")
+
+    service = CampaignService(session)
+    for campaign in attested:
+        await service.record_attestation(
+            campaign=campaign,
+            user_id=demo_user_id,
+            call_purpose=CallPurposeEnum.INFORMING,
+            client_ip=None,
+        )
+    print(f"  ✓ Recorded {len(attested)} consent attestations")
 
 
 async def seed_billing_data(session, workspace_id: str) -> None:
     """Upgrade the demo trial sub to ACTIVE Tree + seed payment methods + history."""
-    from src.services.payment import PaymentService
-
     existing_result = await session.execute(select(Subscription).where(Subscription.workspace_id == workspace_id))
     existing_sub = existing_result.scalar_one_or_none()
     if existing_sub and existing_sub.status == SubscriptionStatusEnum.ACTIVE:
@@ -1287,6 +1325,15 @@ async def seed_billing_data(session, workspace_id: str) -> None:
     await session.commit()
     print("  ✓ Created subscription (Tree plan, active)")
     print(f"  ✓ Created {len(payments)} payment history records")
+
+    await apply_balance_delta(
+        db=session,
+        subscription=subscription,
+        delta_minor=DEMO_WALLET_TOPUP_MINOR,
+        reason=BalanceReasonEnum.TOPUP,
+    )
+    await session.commit()
+    print(f"  ✓ Topped up the demo wallet ({DEMO_WALLET_TOPUP_MINOR // 100} ₽)")
 
 
 def _pick_team_members(assistants: list[Assistant]) -> list[Assistant]:
@@ -1437,7 +1484,7 @@ async def seed_database() -> None:
 
         async with async_session_maker() as session:
             # Step 1: Ensure demo user exists.
-            _demo_user, workspace_id = await ensure_demo_user(session)
+            demo_user, workspace_id = await ensure_demo_user(session)
 
             # Step 2: Create assistants.
             assistants = await seed_assistants(session, workspace_id)
@@ -1454,7 +1501,7 @@ async def seed_database() -> None:
             await seed_extra_teams(session, workspace_id, assistants)
 
             # Step 5: campaigns (cosmetic metadata only).
-            await seed_campaigns(session, workspace_id, assistants)
+            await seed_campaigns(session, workspace_id, assistants, demo_user.id)
 
             # Step 6: Billing data.
             await seed_billing_data(session, workspace_id)

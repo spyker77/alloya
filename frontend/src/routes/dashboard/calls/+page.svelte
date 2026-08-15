@@ -18,6 +18,7 @@
 	} from '$lib/api/generated';
 	import { collectPaged } from '$lib/utils/paginate';
 	import { toast } from 'svelte-sonner';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { Button } from '$lib/components/ui/button';
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -26,6 +27,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { Avatar } from '$lib/components/ui/avatar';
 	import {
 		Table,
@@ -37,7 +39,6 @@
 		SortableTableHead
 	} from '$lib/components/ui/table';
 	import { Pagination } from '$lib/components/ui/pagination';
-	import { Alert } from '$lib/components/ui/alert';
 	import { StatCard } from '$lib/components/ui/stat-card';
 	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
@@ -71,7 +72,7 @@
 		toggleSort,
 		type SortDirection
 	} from '$lib/utils';
-	import { STATUS_PRIORITY, getStatusBadgeVariant, CallStatus, CallDirection, Sentiment } from '$lib/constants';
+	import { STATUS_PRIORITY, CallStatus, CallDirection, Sentiment } from '$lib/constants';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
 	import { callDetailHref } from '$lib/utils/call-deeplink';
@@ -103,7 +104,7 @@
 	let sentimentFilter = $state<string>(page.url.searchParams.get('sentiment') ?? 'all');
 
 	// Sorting state (client-side sort on current page)
-	type SortColumn = 'direction' | 'number' | 'date' | 'duration' | 'cost' | 'status' | 'sentiment';
+	type SortColumn = 'direction' | 'number' | 'assistant' | 'date' | 'duration' | 'cost' | 'status' | 'sentiment';
 	let sortColumn = $state<SortColumn>('date');
 	let sortDirection = $state<SortDirection>('desc');
 
@@ -193,6 +194,14 @@
 				case 'number':
 					comparison = a.called_number.localeCompare(b.called_number);
 					break;
+				case 'assistant': {
+					const aName =
+						(a.assistant_id ? assistantById.get(a.assistant_id)?.name : undefined) ?? a.assistant_name ?? '';
+					const bName =
+						(b.assistant_id ? assistantById.get(b.assistant_id)?.name : undefined) ?? b.assistant_name ?? '';
+					comparison = aName.localeCompare(bName);
+					break;
+				}
 				case 'date':
 					comparison = a.created_at.localeCompare(b.created_at);
 					break;
@@ -372,7 +381,7 @@
 	</PageHeader>
 
 	{#if list.error}
-		<Alert variant="error">{list.error}</Alert>
+		<LoadError message={list.error} onRetry={() => list.reload()} />
 	{/if}
 
 	{#if showNewCallForm}
@@ -556,6 +565,8 @@
 								{ column: 'direction', direction: 'desc', label: m.calls_table_direction() + ' ↓' },
 								{ column: 'number', direction: 'asc', label: m.calls_table_number() + ' ↑' },
 								{ column: 'number', direction: 'desc', label: m.calls_table_number() + ' ↓' },
+								{ column: 'assistant', direction: 'asc', label: m.calls_table_assistant() + ' ↑' },
+								{ column: 'assistant', direction: 'desc', label: m.calls_table_assistant() + ' ↓' },
 								{ column: 'duration', direction: 'desc', label: m.calls_table_duration() + ' ↓' },
 								{ column: 'duration', direction: 'asc', label: m.calls_table_duration() + ' ↑' },
 								{ column: 'cost', direction: 'desc', label: m.calls_details_cost() + ' ↓' },
@@ -588,9 +599,9 @@
 												<div class="min-w-0 flex-1">
 													<div class="mb-1 flex items-center gap-2">
 														{#if call.direction === CallDirection.OUTGOING}
-															<Send class="text-success h-4 w-4 shrink-0" />
+															<Send class="text-success-700 h-4 w-4 shrink-0" />
 														{:else}
-															<Inbox class="text-info h-4 w-4 shrink-0" />
+															<Inbox class="text-info-700 h-4 w-4 shrink-0" />
 														{/if}
 														<p class="truncate font-medium">{call.called_number}</p>
 													</div>
@@ -620,7 +631,7 @@
 													{/if}
 												</div>
 												<div class="flex flex-col items-end gap-1">
-													<Badge variant={getStatusBadgeVariant(call.status)}>{callStatusLabel(call.status)}</Badge>
+													<StatusBadge kind="call" status={call.status} />
 													{#if call.sentiment}
 														<Badge
 															variant={call.sentiment === Sentiment.POSITIVE
@@ -668,7 +679,13 @@
 											{sortDirection}
 											ontoggle={handleSort}
 										/>
-										<TableHead>{m.calls_table_assistant()}</TableHead>
+										<SortableTableHead
+											column="assistant"
+											label={m.calls_table_assistant()}
+											sortColumn={headerSortColumn}
+											{sortDirection}
+											ontoggle={handleSort}
+										/>
 										<SortableTableHead
 											column="duration"
 											label={m.calls_table_duration()}
@@ -723,10 +740,10 @@
 											<TableCell>
 												<div class="flex items-center gap-2">
 													{#if call.direction === CallDirection.OUTGOING}
-														<Send class="text-success h-4 w-4" />
+														<Send class="text-success-700 h-4 w-4" />
 														<span>{m.calls_direction_outgoing()}</span>
 													{:else}
-														<Inbox class="text-info h-4 w-4" />
+														<Inbox class="text-info-700 h-4 w-4" />
 														<span>{m.calls_direction_incoming()}</span>
 													{/if}
 												</div>
@@ -761,7 +778,7 @@
 											<TableCell>{formatDuration(call.duration)}</TableCell>
 											<TableCell>{call.billed_cost ? formatCostMinor(call.billed_cost, call.currency) : '-'}</TableCell>
 											<TableCell>
-												<Badge variant={getStatusBadgeVariant(call.status)}>{callStatusLabel(call.status)}</Badge>
+												<StatusBadge kind="call" status={call.status} />
 											</TableCell>
 											<TableCell>
 												{#if call.sentiment}

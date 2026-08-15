@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { scrollBehavior } from '$lib/motion';
+	import { scrollHints } from './helpers';
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
 	import { onMount, untrack, type Component } from 'svelte';
@@ -48,6 +49,17 @@
 
 	// Sub-menu flyout state
 	let openChildrenIndex = $state(-1);
+
+	let canScrollLeft = $state(false);
+	let canScrollRight = $state(false);
+
+	function measureScrollHints() {
+		const el = scrollContainerEl;
+		if (!el) return;
+		const hints = scrollHints(el.scrollLeft, el.clientWidth, el.scrollWidth);
+		canScrollLeft = hints.left;
+		canScrollRight = hints.right;
+	}
 
 	const activeIndex = $derived(
 		items.findIndex((item) => {
@@ -103,24 +115,27 @@
 		}
 	}
 
-	// Scroll active tab into view and measure indicator on route change
+	function measure() {
+		measureIndicator();
+		measureScrollHints();
+	}
+
 	$effect(() => {
 		const idx = activeIndex;
 		if (idx < 0) return;
 		untrack(() => {
 			const el = tabEls[idx];
 			el?.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest', inline: 'center' });
-			requestAnimationFrame(() => measureIndicator());
+			requestAnimationFrame(measure);
 		});
 	});
 
 	onMount(() => {
-		// Initial measurement after layout settles
-		requestAnimationFrame(() => measureIndicator());
+		requestAnimationFrame(measure);
 
-		// Re-measure on resize (orientation change, dynamic font sizing, etc.)
-		const ro = new ResizeObserver(() => measureIndicator());
+		const ro = new ResizeObserver(measure);
 		if (scrollContainerEl) ro.observe(scrollContainerEl);
+		measure();
 
 		document.addEventListener('click', handleClickOutside, true);
 
@@ -190,16 +205,32 @@
 	<!-- Tab bar -->
 	<nav
 		class={cn(
-			'glass shadow-soft-lg border-border overflow-hidden rounded-xl border transition-opacity duration-200',
+			'glass shadow-soft-lg border-border duration-fast relative overflow-hidden rounded-xl border transition-opacity',
 			className
 		)}
 		aria-label={m.aria_navigation()}
 	>
-		<div bind:this={scrollContainerEl} class="scrollbar-hide relative flex items-stretch overflow-x-auto p-1">
+		{#if canScrollLeft}
+			<div
+				class="from-card pointer-events-none absolute inset-y-0 left-0 z-10 w-8 rounded-l-xl bg-gradient-to-r to-transparent"
+				aria-hidden="true"
+			></div>
+		{/if}
+		{#if canScrollRight}
+			<div
+				class="from-card pointer-events-none absolute inset-y-0 right-0 z-10 w-8 rounded-r-xl bg-gradient-to-l to-transparent"
+				aria-hidden="true"
+			></div>
+		{/if}
+		<div
+			bind:this={scrollContainerEl}
+			class="scrollbar-hide relative flex items-stretch overflow-x-auto p-1"
+			onscroll={measure}
+		>
 			<!-- Sliding pill indicator -->
 			{#if indicatorReady && activeIndex >= 0}
 				<div
-					class="bg-muted pointer-events-none absolute top-1 rounded-[calc(var(--radius-xl)-4px)] transition-all duration-200 [transition-timing-function:var(--ease-spring)]"
+					class="bg-muted ease-spring duration-fast pointer-events-none absolute top-1 rounded-[calc(var(--radius-xl)-4px)] transition-[left,width]"
 					style:left="{indicatorLeft}px"
 					style:width="{indicatorWidth}px"
 					style:height="{indicatorHeight}px"

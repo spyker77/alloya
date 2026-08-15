@@ -10,19 +10,60 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Badge } from '$lib/components/ui/badge';
+	import { RowActions } from '$lib/components/ui/row-actions';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import {
+		SortableTableHead,
+		Table,
+		TableBody,
+		TableCell,
+		TableHead,
+		TableHeader,
+		TableRow
+	} from '$lib/components/ui/table';
 	import { SkeletonTable } from '$lib/components/ui/skeleton';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { copyText, formatDate, getErrorMessage } from '$lib/utils';
+	import { copyText, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
-	import { Plus, KeyRound, CircleCheck, X } from 'lucide-svelte';
+	import { Plus, KeyRound, CircleCheck, RotateCcw, Trash2, X } from 'lucide-svelte';
 
 	let apiKeys = $state<ApiKey[]>([]);
+
+	type KeySortColumn = 'name' | 'access' | 'lastused' | 'expires';
+	let keySortColumn = $state<KeySortColumn | null>(null);
+	let keySortDirection = $state<SortDirection>('asc');
+
+	function handleKeySort(column: KeySortColumn) {
+		const result = toggleSort(keySortColumn, keySortDirection, column, ['lastused', 'expires']);
+		keySortColumn = result.column;
+		keySortDirection = result.direction;
+	}
+
+	const sortedApiKeys = $derived.by(() => {
+		if (!keySortColumn) return apiKeys;
+		return [...apiKeys].sort((a, b) => {
+			let comparison = 0;
+			switch (keySortColumn) {
+				case 'name':
+					comparison = a.name.localeCompare(b.name);
+					break;
+				case 'access':
+					comparison = a.role.localeCompare(b.role);
+					break;
+				case 'lastused':
+					comparison = (a.last_used_at ?? '').localeCompare(b.last_used_at ?? '');
+					break;
+				case 'expires':
+					comparison = (a.expires_at ?? '').localeCompare(b.expires_at ?? '');
+					break;
+			}
+			return keySortDirection === 'asc' ? comparison : -comparison;
+		});
+	});
 	let showCreateApiKey = $state(false);
 	let newApiKeyName = $state('');
 	let newApiKeyExpiry = $state<number | null>(null);
@@ -163,7 +204,7 @@
 		{#if createdApiKey}
 			<div class="bg-success-muted mb-6 rounded-xl p-4">
 				<div class="flex items-start gap-3">
-					<CircleCheck class="text-success mt-0.5 h-5 w-5 shrink-0" />
+					<CircleCheck class="text-success-700 mt-0.5 h-5 w-5 shrink-0" />
 					<div class="min-w-0 flex-1">
 						<h4 class="text-success-700 font-medium">{m.settings_apikeycreatedtitle()}</h4>
 						<p class="text-muted-foreground mt-1 text-sm">{m.settings_apikeycreateddesc()}</p>
@@ -203,16 +244,40 @@
 				<Table>
 					<TableHeader>
 						<TableRow>
-							<TableHead>{m.settings_apikeyname()}</TableHead>
+							<SortableTableHead
+								column="name"
+								label={m.settings_apikeyname()}
+								sortColumn={keySortColumn}
+								sortDirection={keySortDirection}
+								ontoggle={handleKeySort}
+							/>
 							<TableHead>{m.settings_apikeyprefix()}</TableHead>
-							<TableHead>{m.settings_apikeyaccess()}</TableHead>
-							<TableHead>{m.settings_apikeylastused()}</TableHead>
-							<TableHead>{m.settings_apikeyexpires()}</TableHead>
+							<SortableTableHead
+								column="access"
+								label={m.settings_apikeyaccess()}
+								sortColumn={keySortColumn}
+								sortDirection={keySortDirection}
+								ontoggle={handleKeySort}
+							/>
+							<SortableTableHead
+								column="lastused"
+								label={m.settings_apikeylastused()}
+								sortColumn={keySortColumn}
+								sortDirection={keySortDirection}
+								ontoggle={handleKeySort}
+							/>
+							<SortableTableHead
+								column="expires"
+								label={m.settings_apikeyexpires()}
+								sortColumn={keySortColumn}
+								sortDirection={keySortDirection}
+								ontoggle={handleKeySort}
+							/>
 							<TableHead class="text-right">{m.common_actions()}</TableHead>
 						</TableRow>
 					</TableHeader>
 					<TableBody>
-						{#each apiKeys as key (key.id)}
+						{#each sortedApiKeys as key (key.id)}
 							<TableRow>
 								<TableCell class="font-medium">{key.name}</TableCell>
 								<TableCell>
@@ -232,28 +297,23 @@
 									{/if}
 								</TableCell>
 								<TableCell class="text-right">
-									<div class="flex justify-end gap-2">
-										<Button
-											variant="outline"
-											size="sm"
-											disabled={apiKeyActionInProgress === key.id}
-											onclick={() => handleRotateApiKey(key.id)}
-										>
-											{#if apiKeyActionInProgress === key.id}
-												<Spinner size="sm" />
-											{:else}
-												{m.settings_rotate()}
-											{/if}
-										</Button>
-										<Button
-											variant="destructive"
-											size="sm"
-											disabled={apiKeyActionInProgress === key.id}
-											onclick={() => handleDeleteApiKey(key.id)}
-										>
-											{m.common_delete()}
-										</Button>
-									</div>
+									<RowActions
+										actions={[
+											{
+												label: m.settings_rotate(),
+												icon: RotateCcw,
+												busy: apiKeyActionInProgress === key.id,
+												onclick: () => handleRotateApiKey(key.id)
+											},
+											{
+												label: m.common_delete(),
+												icon: Trash2,
+												kind: 'destructive',
+												disabled: apiKeyActionInProgress === key.id,
+												onclick: () => handleDeleteApiKey(key.id)
+											}
+										]}
+									/>
 								</TableCell>
 							</TableRow>
 						{/each}

@@ -11,7 +11,8 @@ from src.dependencies import (
     CallSvc,
     Db,
     InternalOnly,
-    JwtWorkspaceMember,
+    VerifiedJwtMember,
+    VerifiedMember,
     WorkspaceAdmin,
     WorkspaceMember,
 )
@@ -44,10 +45,10 @@ from src.services.dial import (
     ClientReferenceConflict,
     DestinationBlocked,
     NoPhoneNumber,
+    enqueue_call_or_discard,
     place_outbound_call,
 )
 from src.services.live import publish_whisper
-from src.taskiq.tasks.call import process_call_task
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/calls", tags=["calls"])
@@ -117,7 +118,7 @@ async def get_queue_status(ws: WorkspaceMember, call_service: CallSvc) -> QueueS
 
 
 @router.post("/dial")
-async def queue_dial_request(dial_request: DialRequest, ws: WorkspaceMember, db: Db) -> DialResponse:
+async def queue_dial_request(dial_request: DialRequest, ws: VerifiedMember, db: Db) -> DialResponse:
     """
     Ставит исходящий звонок в очередь. Возвращает `call_id`; финальный статус приходит
     асинхронно — опрашивайте `GET /calls/{call_id}`. `phone_number_id` выбирает номер
@@ -171,7 +172,7 @@ async def queue_dial_request(dial_request: DialRequest, ws: WorkspaceMember, db:
 
 
 @router.post("/test")
-async def queue_test_call(request: DialRequest, ws: JwtWorkspaceMember, call_service: CallSvc) -> DialResponse:
+async def queue_test_call(request: DialRequest, ws: VerifiedJwtMember, call_service: CallSvc) -> DialResponse:
     """
     Делает тестовый звонок на указанный номер через платформенный номер, минуя пул номеров
     рабочего пространства. Расходует минуты пакета, но никогда не тарифицируется сверх него:
@@ -205,7 +206,7 @@ async def queue_test_call(request: DialRequest, ws: JwtWorkspaceMember, call_ser
             phone_number_id=None,
         )
 
-        await process_call_task.kiq(str(call.id))
+        await enqueue_call_or_discard(call_service.db, call)
 
         logger.info(f"Queued test call {call.id} via platform number")
 
@@ -264,8 +265,8 @@ async def queue_demo_call(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-ассистент не найден")
 
     assistant_config.system_prompt += (
-        f"\n\n## Идентичность\n\nВаше имя — **{DEMO_ASSISTANT_NAME}**. "
-        "Всегда представляйтесь этим именем, когда спрашивают, кто вы."
+        f"\n\n## Идентичность\n\nТвоё имя — **{DEMO_ASSISTANT_NAME}**. "
+        "Всегда представляйся этим именем, когда спрашивают, кто ты."
     )
     addendum = get_demo_context_addendum(request_body.context)
     if addendum:
@@ -279,7 +280,7 @@ async def queue_demo_call(
             phone_number_id=None,
         )
 
-        await process_call_task.kiq(str(call.id))
+        await enqueue_call_or_discard(call_service.db, call)
 
         ws_token = create_demo_token(call.id)
 
@@ -343,7 +344,7 @@ async def get_call_recording(call_id: UUID, ws: WorkspaceMember, call_service: C
 
 @router.get("/{call_id}")
 async def get_call(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc) -> CallResponse:
-    """Возвращает полную информацию о звонке: метаданные, транскрипция, результаты ИИ-анализа, ссылка на запись."""
+    """Возвращает полную информацию о звонке: метаданные, расшифровка, результаты ИИ-анализа, ссылка на запись."""
     call = await call_service.get_call_for_workspace(call_id, ws.workspace_id)
 
     if not call:

@@ -3,7 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callEndReasonLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
+	import { callEndReasonLabel } from '$lib/i18n/lookups-dashboard';
 	import { getLocale } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { findMessageIndexByOffset, CALL_MOMENT_PARAM } from '$lib/utils/call-deeplink';
@@ -19,7 +19,7 @@
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Badge } from '$lib/components/ui/badge';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { MoodSection } from '$lib/components/ui/mood-section';
 	import { SummarySection } from '$lib/components/ui/summary-section';
 	import { RecordingSection } from '$lib/components/ui/recording-section';
@@ -49,24 +49,25 @@
 		findActiveMessageIndex,
 		buildMoodSyncData,
 		formatCostMinor,
-		type MessageOffset
+		type MessageOffset,
+		speakerRole
 	} from '$lib/utils';
 	import {
-		getStatusBadgeVariant,
 		Speaker,
 		CallStatus,
 		CallDirection,
 		COPY_FEEDBACK_DURATION_MS,
 		LIVE_TIMER_INTERVAL_MS,
 		type CallStatusType,
+		type SpeakerType,
 		MessageKind
 	} from '$lib/constants';
 	import {
+		ArrowRight,
 		ChevronRight,
 		Download,
 		FileText,
 		PhoneOff,
-		CircleX,
 		CircleAlert,
 		Send,
 		Inbox,
@@ -74,7 +75,6 @@
 		Check,
 		Copy,
 		User,
-		ExternalLink,
 		Clock,
 		MessageSquare,
 		Headphones,
@@ -427,10 +427,6 @@
 		return formatRelativeTime(dateString);
 	}
 
-	function getTranslatedStatus(status: string): string {
-		return callStatusLabel(status);
-	}
-
 	const hangupAction = createResource(
 		async () => {
 			if (!call?.id) return;
@@ -484,7 +480,7 @@
 
 			const conversationMessages = call.messages.filter(isConversationMessage);
 			for (const message of conversationMessages) {
-				const speaker = message.speaker === Speaker.CALLER ? m.calls_details_customer() : m.calls_details_aiassistant();
+				const speaker = speakerLabel(message.speaker);
 				const timestamp = parseUTCDate(message.created_at).toLocaleTimeString(locale, {
 					hour: '2-digit',
 					minute: '2-digit',
@@ -566,6 +562,16 @@
 
 	const isSyncEnabled = $derived(isAudioSyncEnabled || isMoodSyncEnabled);
 
+	const SPEAKER_LABEL = {
+		caller: m.calls_details_customer,
+		operator: m.calls_speaker_operator,
+		assistant: m.calls_details_aiassistant
+	};
+
+	const speakerLabel = (speaker: SpeakerType): string => SPEAKER_LABEL[speakerRole(speaker)]();
+
+	const hasOperatorTurns = $derived(convMessages.some((message) => message.speaker === Speaker.OPERATOR));
+
 	const transcriptEndsAtSeconds = $derived.by((): number | null => {
 		const c = call;
 		const atMs = c?.transfer?.at_ms;
@@ -584,7 +590,7 @@
 			if (!isMoodSyncEnabled && activeMessageIndex !== -1) activeMessageIndex = -1;
 			return;
 		}
-		const newIndex = findActiveMessageIndex(messageOffsets, audioCurrentTime, transcriptEndsAtSeconds);
+		const newIndex = findActiveMessageIndex(messageOffsets, audioCurrentTime);
 		if (newIndex !== activeMessageIndex) activeMessageIndex = newIndex;
 	});
 
@@ -791,7 +797,7 @@
 						<Spinner size="sm" class="mr-2" />
 						{m.calls_details_cancelling()}
 					{:else}
-						<CircleX class="mr-2 h-4 w-4" />
+						<PhoneOff class="mr-2 h-4 w-4" />
 						{m.calls_details_cancelcall()}
 					{/if}
 				</Button>
@@ -881,9 +887,9 @@
 										: 'bg-info-muted'}"
 								>
 									{#if call.direction === CallDirection.OUTGOING}
-										<Send class="text-success h-5 w-5" />
+										<Send class="text-success-700 h-5 w-5" />
 									{:else}
-										<Inbox class="text-info h-5 w-5" />
+										<Inbox class="text-info-700 h-5 w-5" />
 									{/if}
 								</div>
 								<div>
@@ -895,9 +901,7 @@
 									<CardDescription>{getRelativeTime(call.created_at)}</CardDescription>
 								</div>
 							</div>
-							<Badge variant={getStatusBadgeVariant(call.status)} class="capitalize"
-								>{getTranslatedStatus(call.status)}</Badge
-							>
+							<StatusBadge kind="call" status={call.status} />
 						</div>
 					</CardHeader>
 					<CardContent class="space-y-5">
@@ -922,7 +926,7 @@
 											title={m.common_copy()}
 										>
 											{#if copiedNumber === call.called_number}
-												<Check class="text-success h-3.5 w-3.5" />
+												<Check class="text-success-700 h-3.5 w-3.5" />
 											{:else}
 												<Copy class="h-3.5 w-3.5" />
 											{/if}
@@ -943,7 +947,7 @@
 												title={m.common_copy()}
 											>
 												{#if copiedNumber === call.outgoing_number}
-													<Check class="text-success h-3.5 w-3.5" />
+													<Check class="text-success-700 h-3.5 w-3.5" />
 												{:else}
 													<Copy class="h-3.5 w-3.5" />
 												{/if}
@@ -969,7 +973,7 @@
 											class="text-muted-foreground hover:text-primary inline-flex items-center gap-1 text-xs transition-colors"
 										>
 											{m.calls_details_viewcurrentconfig()}
-											<ExternalLink class="h-3 w-3" />
+											<ArrowRight class="h-3 w-3" />
 										</a>
 									{/if}
 								</div>
@@ -1026,7 +1030,7 @@
 							</div>
 						{/if}
 
-						<div class="grid grid-cols-1 gap-3 sm:gap-4 @xl:grid-cols-3">
+						<div class="grid grid-cols-1 gap-3 @xl:grid-cols-3 @xl:gap-4">
 							<div class="bg-muted/30 rounded-xl p-3 text-center">
 								<div class="text-foreground text-2xl font-bold tabular-nums">{displayDuration}</div>
 								<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_duration()}</div>
@@ -1150,6 +1154,12 @@
 										<div class="bg-muted border-border h-3 w-3 rounded-full border"></div>
 										<span>{m.calls_details_aiassistant()}</span>
 									</div>
+									{#if hasOperatorTurns}
+										<div class="flex items-center gap-1.5">
+											<div class="bg-accent ring-border/60 h-3 w-3 rounded-full ring-1"></div>
+											<span>{m.calls_speaker_operator()}</span>
+										</div>
+									{/if}
 								</div>
 							{/if}
 						</div>
@@ -1178,7 +1188,7 @@
 													? m.calls_handover_failed_note()
 													: row.variant === 'teammate'
 														? m.calls_handover_teammate_note()
-														: m.calls_handover_untranscribed()}
+														: m.calls_handover_transcribed()}
 												onseek={handoverAt !== null && row.variant === 'human'
 													? () => audioPlayerRef?.seekTo(handoverAt)
 													: undefined}
@@ -1187,7 +1197,7 @@
 											<div data-message-index={row.convIndex}>
 												<ChatBubble
 													content={row.content}
-													role={row.speaker === Speaker.CALLER ? 'caller' : 'assistant'}
+													role={speakerRole(row.speaker)}
 													isFirstInGroup={row.isFirstInGroup}
 													isLastInGroup={row.isLastInGroup}
 													timestamp={formatMessageTime(row.createdAt)}

@@ -3,10 +3,9 @@
 	import * as mWebsite from '$lib/i18n/messages-website';
 	const m = { ...mShared, ...mWebsite };
 	import { localizeHref } from '$lib/i18n/runtime';
-	import { cn } from '$lib/utils';
 	import { PRICING_TIERS } from '$lib/data/pricing';
 	import { REGION } from '$lib/region';
-	import { Gift } from 'lucide-svelte';
+	import { SavingsBadge } from '$lib/components/ui/savings-badge';
 	import { Button } from '$lib/components/ui/button';
 	import SegmentedControl from '$lib/components/ui/segmented-control/segmented-control.svelte';
 	import TierCard from './TierCard.svelte';
@@ -24,13 +23,6 @@
 	]);
 </script>
 
-{#snippet savingsBadge(text: string, layout: string)}
-	<span class={cn('text-success-700 items-center gap-1.5 text-sm font-medium whitespace-nowrap', layout)}>
-		<Gift class="h-4 w-4" aria-hidden="true" />
-		<span>{text}</span>
-	</span>
-{/snippet}
-
 <div class="flex flex-col items-center gap-3">
 	<div class="grid w-full max-w-2xl grid-cols-[1fr_auto_1fr] items-center gap-3">
 		<div aria-hidden="true"></div>
@@ -39,12 +31,12 @@
 			value={isAnnual ? 'yearly' : 'monthly'}
 			onchange={(id) => ontoggle(id === 'yearly')}
 		/>
-		{@render savingsBadge(
-			m.website_pricing_tier_annual_note({ form: 'short' }),
-			'hidden justify-self-start sm:inline-flex'
-		)}
+		<SavingsBadge
+			text={m.website_pricing_tier_annual_note({ form: 'short' })}
+			class="hidden justify-self-start sm:inline-flex"
+		/>
 	</div>
-	{@render savingsBadge(m.website_pricing_tier_annual_note({ form: 'full' }), 'flex sm:hidden')}
+	<SavingsBadge text={m.website_pricing_tier_annual_note({ form: 'full' })} class="flex sm:hidden" />
 </div>
 
 <div class="mx-auto mt-10 grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-3">

@@ -9,22 +9,11 @@
 	import { collectPaged } from '$lib/utils/paginate';
 	import { theme } from '$lib/stores/theme.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
-	import {
-		Search,
-		LayoutDashboard,
-		BookOpen,
-		Calendar,
-		Users,
-		Phone,
-		Activity,
-		Settings,
-		Plus,
-		LogOut,
-		ArrowRight
-	} from 'lucide-svelte';
+	import { Search, Users, Phone, Plus, LogOut, ArrowRight } from 'lucide-svelte';
 	import { ThemeIcon } from '$lib/components/ui/theme';
 
 	import { resolveLabel, isToggleShortcut, type CommandItem } from './helpers';
+	import { ALL_NAV_ENTRIES } from '$lib/data/dashboard-nav';
 
 	let open = $state(false);
 	let search = $state('');
@@ -33,66 +22,14 @@
 	let loadingEntities = $state(false);
 	let inputEl = $state<HTMLInputElement | null>(null);
 
-	// Static navigation commands — mirrors the sidebar's navItems pattern
-	// with labelKey for i18n and keywords for fuzzy search.
-	const navigationCommands: CommandItem[] = [
-		{
-			id: 'nav-dashboard',
-			label: () => m.nav_dashboard(),
-			group: 'navigation',
-			keywords: ['home', 'overview', 'analytics', 'stats'],
-			icon: LayoutDashboard,
-			href: '/dashboard'
-		},
-		{
-			id: 'nav-knowledge',
-			label: () => m.nav_knowledge(),
-			group: 'navigation',
-			keywords: ['docs', 'documents', 'files', 'upload', 'knowledge base'],
-			icon: BookOpen,
-			href: '/dashboard/knowledge'
-		},
-		{
-			id: 'nav-campaigns',
-			label: () => m.nav_campaigns(),
-			group: 'navigation',
-			keywords: ['outbound', 'batch', 'contacts', 'bulk'],
-			icon: Calendar,
-			href: '/dashboard/campaigns'
-		},
-		{
-			id: 'nav-assistants',
-			label: () => m.nav_assistants(),
-			group: 'navigation',
-			keywords: ['agents', 'bots', 'ai', 'manage'],
-			icon: Users,
-			href: '/dashboard/assistants'
-		},
-		{
-			id: 'nav-calls',
-			label: () => m.nav_calls(),
-			group: 'navigation',
-			keywords: ['history', 'log', 'transcripts', 'recordings'],
-			icon: Phone,
-			href: '/dashboard/calls'
-		},
-		{
-			id: 'nav-live',
-			label: () => m.nav_live(),
-			group: 'navigation',
-			keywords: ['monitor', 'real-time', 'active', 'realtime'],
-			icon: Activity,
-			href: '/dashboard/live'
-		},
-		{
-			id: 'nav-settings',
-			label: () => m.nav_settings(),
-			group: 'navigation',
-			keywords: ['account', 'team', 'billing', 'api', 'keys', 'phone numbers', 'config', 'preferences'],
-			icon: Settings,
-			href: '/dashboard/settings'
-		}
-	];
+	const navigationCommands: CommandItem[] = ALL_NAV_ENTRIES.map((entry) => ({
+		id: `nav-${entry.href.split('/').pop() || 'dashboard'}`,
+		label: entry.label,
+		group: 'navigation',
+		keywords: entry.keywords,
+		icon: entry.icon,
+		href: entry.href
+	}));
 
 	// Static action commands
 	const actionCommands: CommandItem[] = $derived([

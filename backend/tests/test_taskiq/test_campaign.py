@@ -1,7 +1,7 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum
@@ -14,6 +14,7 @@ from src.taskiq.tasks.campaign import (
     process_recurring_campaigns_task,
     process_scheduled_calls_task,
 )
+from src.taskiq.tasks.maintenance import reap_stuck_processing_calls_task
 from src.utils.time_utils import utcnow
 
 
@@ -48,13 +49,13 @@ async def test_process_campaign_calls_task_success(db_session, test_user, create
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
         result = await process_campaign_calls_task(str(campaign.id))
 
-    assert result["status"] == "success", f"Expected success but got: {result}"
+    assert result["status"] == "success"
     assert result["calls_created"] == 2
 
 
@@ -91,7 +92,7 @@ async def test_process_campaign_pending_calls_promotes_all_ready(db_session, cre
         )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+    with patch("src.services.dial.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
         result = await process_campaign_pending_calls_task()
 
@@ -123,7 +124,7 @@ async def test_process_campaign_pending_calls_promotes_recurring_campaign(db_ses
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+    with patch("src.services.dial.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
         result = await process_campaign_pending_calls_task()
 
@@ -143,7 +144,7 @@ async def test_pacer_dials_campaignless_scheduled_call_after_activation(db_sessi
 
     await process_scheduled_calls_task()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+    with patch("src.services.dial.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
         result = await process_campaign_pending_calls_task()
 
@@ -163,7 +164,7 @@ async def test_pacer_dials_scheduled_retry_of_completed_campaign(db_session, cre
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+    with patch("src.services.dial.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
         result = await process_campaign_pending_calls_task()
 
@@ -183,7 +184,7 @@ async def test_pacer_holds_paused_campaign_scheduled_call(db_session, create_cam
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+    with patch("src.services.dial.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
         result = await process_campaign_pending_calls_task()
 
@@ -342,7 +343,7 @@ async def test_process_campaign_pending_calls_task_queues_calls(db_session, crea
 
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+    with patch("src.services.dial.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
 
         result = await process_campaign_pending_calls_task()
@@ -365,7 +366,7 @@ async def test_process_campaign_pending_calls_task_respects_calling_hours(db_ses
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=False),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -419,7 +420,7 @@ async def test_process_campaign_calls_task_skip_missing_phone_field(
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -450,7 +451,7 @@ async def test_process_campaign_calls_task_dedupes_in_list_duplicates(
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -481,7 +482,7 @@ async def test_process_campaign_calls_task_skip_blocked_destination(
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -514,7 +515,7 @@ async def test_process_campaign_calls_task_skip_duplicate_calls(
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+    with patch("src.services.dial.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
 
         result = await process_campaign_calls_task(str(campaign.id))
@@ -540,7 +541,7 @@ async def test_process_campaign_calls_task_outside_calling_hours_scheduled(
 
     with (
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=False),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -593,6 +594,7 @@ async def test_process_recurring_campaigns_task_creates_calls_when_cron_matches(
     await create_phone_number(phone_number="+74155559902")
 
     await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="* * * * *",
@@ -602,7 +604,7 @@ async def test_process_recurring_campaigns_task_creates_calls_when_cron_matches(
 
     with (
         patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -622,6 +624,7 @@ async def test_process_recurring_campaigns_task_dedupes_in_list_duplicates(
     await create_phone_number(phone_number="+74155559907")
 
     await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="* * * * *",
@@ -631,7 +634,7 @@ async def test_process_recurring_campaigns_task_dedupes_in_list_duplicates(
 
     with (
         patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -649,6 +652,7 @@ async def test_process_recurring_campaigns_task_creates_new_calls_each_trigger(
     await create_phone_number(phone_number="+74155559903")
 
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="* * * * *",
@@ -658,7 +662,7 @@ async def test_process_recurring_campaigns_task_creates_new_calls_each_trigger(
 
     with (
         patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -699,7 +703,7 @@ async def test_process_recurring_campaigns_task_respects_calling_hours(
     with (
         patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
         patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=False),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -721,7 +725,7 @@ async def test_process_recurring_campaigns_task_no_phone_available(db_session, c
 
     with (
         patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -734,16 +738,28 @@ async def test_process_recurring_campaigns_task_no_phone_available(db_session, c
 
 async def test_process_campaign_pending_calls_task_queue_failure(db_session, create_campaign, create_call, caplog):
     campaign = await create_campaign(status=CampaignStatusEnum.RUNNING)
-    await create_call(campaign_id=campaign.id, assistant_id=campaign.assistant_id, status=CallStatusEnum.QUEUED)
+    call = await create_call(campaign_id=campaign.id, assistant_id=campaign.assistant_id, status=CallStatusEnum.QUEUED)
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+    with patch("src.services.dial.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock(side_effect=Exception("Broker unavailable"))
 
         result = await process_campaign_pending_calls_task()
 
     assert result["queued"] == 0
-    assert "Failed to queue campaign call" in caplog.text
+    assert "left for the reaper" in caplog.text
+
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.PROCESSING
+
+    await db_session.execute(update(Call).where(Call.id == call.id).values(updated_at=utcnow() - timedelta(minutes=31)))
+    await db_session.commit()
+
+    reaped = await reap_stuck_processing_calls_task()
+
+    assert reaped["stuck_calls_reaped"] == 1
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.ERROR
 
 
 async def test_process_recurring_campaigns_task_no_call_list(db_session, create_campaign, test_user):
@@ -757,7 +773,7 @@ async def test_process_recurring_campaigns_task_no_call_list(db_session, create_
 
     with (
         patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -777,6 +793,7 @@ async def test_process_recurring_campaigns_task_contact_missing_phone(
     await create_phone_number(phone_number="+74155559905")
 
     await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.RECURRING,
         cron_expression="* * * * *",
@@ -786,7 +803,7 @@ async def test_process_recurring_campaigns_task_contact_missing_phone(
 
     with (
         patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
-        patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task,
+        patch("src.services.dial.process_call_task") as mock_call_task,
     ):
         mock_call_task.kiq = AsyncMock()
 
@@ -809,7 +826,7 @@ async def test_process_campaign_calls_task_scheduled_type(db_session, test_user,
     )
     await db_session.commit()
 
-    with patch("src.taskiq.tasks.campaign.process_call_task") as mock_call_task:
+    with patch("src.services.dial.process_call_task") as mock_call_task:
         mock_call_task.kiq = AsyncMock()
 
         result = await process_campaign_calls_task(str(campaign.id))

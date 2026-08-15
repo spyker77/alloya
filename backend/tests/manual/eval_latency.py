@@ -2,18 +2,24 @@ import argparse
 import asyncio
 import base64
 import time
+from datetime import UTC, datetime
 
 import httpx2
 import orjson
 import websockets
 
-from src.ai.prompt_assembler import CONVERSATIONAL_RULES
+from src.ai.prompt_assembler import CONVERSATIONAL_RULES, PromptModeEnum, assemble_system_prompt
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
 
 from ._voice_eval import FRAME_BYTES, HEADERS, RATE, RT_RATE, URL, _mulaw_channel, session_update, synth8k
 
 PERSONA = "Ты — Марина, администратор стоматологической клиники «Улыбка». Помогаешь записаться на приём и отвечаешь на вопросы."
-ARMS = {"full-prompt": f"{PERSONA}\n\n{CONVERSATIONAL_RULES}", "minimal": PERSONA}
+PRODUCTION_PROMPT = assemble_system_prompt(PERSONA, True, PromptModeEnum.VOICE, "marina", None, datetime.now(UTC))
+ARMS = {
+    "production": PRODUCTION_PROMPT,
+    "full-prompt": f"{PERSONA}\n\n{CONVERSATIONAL_RULES}",
+    "minimal": PERSONA,
+}
 QUERY = "Сколько стоит чистка зубов у вашего специалиста?"
 VAD = {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 700}
 FIRST_DELTA = "response.output_audio.delta"

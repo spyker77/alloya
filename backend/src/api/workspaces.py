@@ -6,7 +6,9 @@ from fastapi import APIRouter, HTTPException, status
 from src.config import CONFIG
 from src.dependencies import (
     CurrentUser,
+    JwtUser,
     PaymentSvc,
+    VerifiedOwner,
     WorkspaceAdmin,
     WorkspaceMember,
     WorkspaceOwner,
@@ -83,7 +85,7 @@ async def list_workspace_members(ws: WorkspaceMember, workspace_service: Workspa
 
 
 @router.delete("/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def remove_member(user_id: UUID, user: CurrentUser, ws: WorkspaceOwner, workspace_service: WorkspaceSvc) -> None:
+async def remove_member(user_id: UUID, user: JwtUser, ws: WorkspaceOwner, workspace_service: WorkspaceSvc) -> None:
     """Удаляет участника из рабочего пространства. Нельзя удалить самого себя и единственного владельца."""
     try:
         await workspace_service.remove_member(ws.workspace_id, user.id, user_id)
@@ -101,7 +103,7 @@ async def remove_member(user_id: UUID, user: CurrentUser, ws: WorkspaceOwner, wo
 async def update_member_role(
     user_id: UUID,
     data: UpdateMemberRoleRequest,
-    user: CurrentUser,
+    user: JwtUser,
     ws: WorkspaceOwner,
     workspace_service: WorkspaceSvc,
 ) -> WorkspaceMemberResponse:
@@ -187,7 +189,7 @@ async def delete_invite(invite_id: UUID, ws: WorkspaceAdmin, workspace_service: 
 @router.post("/join")
 async def join_workspace(
     data: AcceptInviteRequest,
-    user: CurrentUser,
+    user: JwtUser,
     workspace_service: WorkspaceSvc,
 ) -> WorkspaceResponse:
     """
@@ -206,7 +208,7 @@ async def join_workspace(
 
 
 @router.post("/leave", status_code=status.HTTP_204_NO_CONTENT)
-async def leave_workspace(user: CurrentUser, ws: WorkspaceMember, workspace_service: WorkspaceSvc) -> None:
+async def leave_workspace(user: JwtUser, ws: WorkspaceMember, workspace_service: WorkspaceSvc) -> None:
     """Выход из рабочего пространства. Единственный владелец не может выйти — сначала передайте права."""
     try:
         await workspace_service.leave_workspace(ws.workspace_id, user.id)
@@ -222,7 +224,7 @@ async def leave_workspace(user: CurrentUser, ws: WorkspaceMember, workspace_serv
 @router.post("/transfer")
 async def transfer_ownership(
     data: TransferOwnershipRequest,
-    user: CurrentUser,
+    user: JwtUser,
     ws: WorkspaceOwner,
     workspace_service: WorkspaceSvc,
 ) -> WorkspaceMemberResponse:
@@ -290,8 +292,8 @@ async def legal_entity_lookup(
 
 @router.post("/request-invoice")
 async def request_invoice(
-    user: CurrentUser,
-    ws: WorkspaceOwner,
+    user: JwtUser,
+    ws: VerifiedOwner,
     workspace_service: WorkspaceSvc,
     payment_service: PaymentSvc,
     data: RequestInvoiceRequest | None = None,

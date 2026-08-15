@@ -18,7 +18,7 @@
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import RequestInvoiceDialog from './RequestInvoiceDialog.svelte';
 	import SbpPaymentDialog from './SbpPaymentDialog.svelte';
-	import { FileText, Zap } from 'lucide-svelte';
+	import { Download, FileText, Zap } from 'lucide-svelte';
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -34,9 +34,10 @@
 
 	interface Props {
 		onProfileChange?: (profile: LegalEntityProfile | null) => void;
+		onBillingChanged?: () => Promise<void> | void;
 	}
 
-	let { onProfileChange }: Props = $props();
+	let { onProfileChange, onBillingChanged }: Props = $props();
 
 	// Per-region build: the deployment's country is fixed. The backend re-validates
 	// that the chosen legal_form belongs to the workspace's country.
@@ -245,7 +246,7 @@
 	}
 </script>
 
-<Card>
+<Card data-testid="legal-entity-profile-card">
 	<form onsubmit={handleSubmit}>
 		<CardHeader class="flex-col items-stretch gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between">
 			<div class="space-y-1.5">
@@ -286,7 +287,7 @@
 				</div>
 			{:else}
 				<div class="grid gap-4 @2xl:grid-cols-2">
-					<Field class="md:col-span-2" label={m.settings_legal_form()} required error={legalFieldErrors.legal_form}>
+					<Field class="@2xl:col-span-2" label={m.settings_legal_form()} required error={legalFieldErrors.legal_form}>
 						{#snippet control(props)}
 							<Select
 								{...props}
@@ -305,7 +306,7 @@
 					</Field>
 
 					<Field
-						class="md:col-span-2"
+						class="@2xl:col-span-2"
 						label={m.settings_legal_entity_name()}
 						required
 						error={legalFieldErrors.entity_name}
@@ -324,7 +325,7 @@
 					</Field>
 
 					<Field
-						class={cn((isIndividualEntrepreneur || !isRuProfile) && 'md:col-span-2')}
+						class={cn((isIndividualEntrepreneur || !isRuProfile) && '@2xl:col-span-2')}
 						label={taxIdLabel}
 						required
 						error={legalFieldErrors.tax_id}
@@ -369,7 +370,7 @@
 
 					{#if isRuProfile}
 						<Field
-							class="md:col-span-2"
+							class="@2xl:col-span-2"
 							label={m.settings_legal_ogrn()}
 							error={legalFieldErrors.ogrn}
 							hint={isIndividualEntrepreneur ? m.settings_legal_ogrn_hint_ip() : m.settings_legal_ogrn_hint_yul()}
@@ -390,7 +391,7 @@
 					{/if}
 
 					<Field
-						class="md:col-span-2"
+						class="@2xl:col-span-2"
 						label={m.settings_legal_address()}
 						required
 						error={legalFieldErrors.legal_address}
@@ -433,7 +434,7 @@
 						{/snippet}
 					</Field>
 
-					<Field class="md:col-span-2" label={m.settings_legal_contact_name()} error={legalFieldErrors.contact_name}>
+					<Field class="@2xl:col-span-2" label={m.settings_legal_contact_name()} error={legalFieldErrors.contact_name}>
 						{#snippet control(props)}
 							<Input
 								{...props}
@@ -471,6 +472,7 @@
 								class="text-primary hover:text-primary/80 mt-3 inline-flex items-center gap-1 text-xs font-medium underline-offset-2 hover:underline"
 							>
 								{m.settings_legal_invoice_download_pdf()}
+								<Download class="h-3 w-3" />
 							</a>
 						{/if}
 					</div>
@@ -486,4 +488,4 @@
 </Card>
 
 <RequestInvoiceDialog bind:open={showRequestInvoiceDialog} onIssued={handleInvoiceIssued} />
-<SbpPaymentDialog bind:open={showSbpPaymentDialog} />
+<SbpPaymentDialog bind:open={showSbpPaymentDialog} onClosed={onBillingChanged} />

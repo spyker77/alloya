@@ -96,7 +96,7 @@
 				{@const featured = tier.key === qualifiedKey}
 				<div
 					class={cn(
-						'bg-card/50 shadow-soft relative flex flex-col rounded-2xl p-5 transition-all',
+						'bg-card/50 shadow-soft duration-slow relative flex flex-col rounded-2xl p-5 transition-[box-shadow,border-color,opacity]',
 						featured && 'glow-border',
 						!qualified && 'opacity-60'
 					)}

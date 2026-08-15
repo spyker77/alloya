@@ -9,11 +9,11 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { LoadError } from '$lib/components/ui/load-error';
-	import { SubscriptionStatus } from '$lib/constants';
 	import { deriveRunway, formatDateShort, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import BalanceCard from './billing/BalanceCard.svelte';
 	import BillingStatusBanner from './billing/BillingStatusBanner.svelte';
+	import { hasLapsed, paysByWire } from './billing/helpers';
 	import ChangePlanDialog from './billing/ChangePlanDialog.svelte';
 	import CurrentPlanCard from './billing/CurrentPlanCard.svelte';
 	import LegalEntityProfileCard from './billing/LegalEntityProfileCard.svelte';
@@ -28,6 +28,22 @@
 	let showTopupDialog = $state(false);
 	let showCancelDialog = $state(false);
 	let showChangePlanDialog = $state(false);
+
+	function handlePlanAction(): void {
+		if (hasLapsed(subscription?.status)) {
+			handleResubscribe();
+			return;
+		}
+		showChangePlanDialog = true;
+	}
+
+	function handleResubscribe(): void {
+		if (paysByWire(subscription?.payment_provider)) {
+			document.querySelector('[data-testid="legal-entity-profile-card"]')?.scrollIntoView({ behavior: 'smooth' });
+			return;
+		}
+		showChangePlanDialog = true;
+	}
 
 	let subscription = $derived(billing.data?.subscription ?? null);
 	let plan = $derived(subscription?.plan ?? null);
@@ -87,7 +103,12 @@
 			</CardContent>
 		</Card>
 	{:else}
-		<BillingStatusBanner overview={billing.data ?? null} {runway} onTopupClick={() => (showTopupDialog = true)} />
+		<BillingStatusBanner
+			overview={billing.data ?? null}
+			{runway}
+			onTopupClick={() => (showTopupDialog = true)}
+			onResubscribeClick={handleResubscribe}
+		/>
 
 		<CurrentPlanCard
 			{subscription}
@@ -99,7 +120,7 @@
 			isResuming={resume.isLoading}
 			onCancelClick={openCancelDialog}
 			onResumeClick={() => resume.run()}
-			onChangePlanClick={() => (showChangePlanDialog = true)}
+			onChangePlanClick={handlePlanAction}
 		/>
 
 		<BalanceCard
@@ -109,7 +130,7 @@
 			onTopupClick={() => (showTopupDialog = true)}
 		/>
 
-		<LegalEntityProfileCard />
+		<LegalEntityProfileCard onBillingChanged={billing.refresh} />
 
 		<PaymentHistoryCard {recentPayments} isLoading={billing.isLoading} />
 	{/if}
@@ -121,7 +142,7 @@
 	bind:open={showChangePlanDialog}
 	currentPlanId={plan?.id ?? null}
 	currentBillingInterval={subscription?.billing_interval ?? null}
-	isTrial={subscription?.status === SubscriptionStatus.TRIALING}
+	subscriptionStatus={subscription?.status ?? null}
 	onChanged={billing.refresh}
 />
 
@@ -140,14 +161,12 @@
 		</p>
 	</div>
 	{#snippet footer()}
-		<div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
-			<Button variant="outline" onclick={() => (showCancelDialog = false)} disabled={cancel.isLoading}>
-				{m.common_cancel()}
-			</Button>
-			<Button variant="destructive" onclick={() => cancel.run()} disabled={cancel.isLoading}>
-				{#if cancel.isLoading}<Spinner size="sm" class="mr-2" />{/if}
-				{m.settings_cancel_confirm_action()}
-			</Button>
-		</div>
+		<Button variant="outline" onclick={() => (showCancelDialog = false)} disabled={cancel.isLoading}>
+			{m.common_cancel()}
+		</Button>
+		<Button variant="destructive" onclick={() => cancel.run()} disabled={cancel.isLoading}>
+			{#if cancel.isLoading}<Spinner size="sm" class="mr-2" />{/if}
+			{m.settings_cancel_confirm_action()}
+		</Button>
 	{/snippet}
 </Dialog>

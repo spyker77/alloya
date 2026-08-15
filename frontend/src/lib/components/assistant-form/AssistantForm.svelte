@@ -484,7 +484,7 @@
 								class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
 							>
 								<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-									<FileText class="text-info h-4 w-4 shrink-0" />
+									<FileText class="text-info-700 h-4 w-4 shrink-0" />
 									<span class="truncate text-sm">{item.name}</span>
 								</label>
 								<Switch
@@ -528,7 +528,7 @@
 					<CardDescription>{m.assistants_form_advancedoptionsdesc()}</CardDescription>
 				</div>
 				<ChevronDown
-					class="text-muted-foreground ml-4 h-5 w-5 shrink-0 transition-transform duration-200 {showAdvanced
+					class="text-muted-foreground duration-fast ml-4 h-5 w-5 shrink-0 transition-transform {showAdvanced
 						? 'rotate-180'
 						: ''}"
 				/>
@@ -696,7 +696,7 @@
 					{/if}
 
 					{#if canManageWorkspace}
-						<Button variant="outline" size="sm" href="/dashboard/settings?tab=mcpServers" class="w-full">
+						<Button variant="outline" size="sm" href="/dashboard/integrations" class="w-full">
 							<Plus class="mr-2 h-4 w-4" />
 							{m.assistants_form_mcpserversmanage()}
 						</Button>

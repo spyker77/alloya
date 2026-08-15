@@ -13,7 +13,7 @@ from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 from src.enums.mcp import McpTransportEnum
-from src.utils.ssrf import UnsafeUrlError, assert_safe_url
+from src.utils.ssrf import SafeResolvingTransport, UnsafeUrlError, assert_safe_url
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ def _no_redirect_http_client(
     timeout: httpx2.Timeout | None = None,
     auth: httpx2.Auth | None = None,
 ) -> httpx2.AsyncClient:
-    kwargs: dict[str, Any] = {"follow_redirects": False}
+    kwargs: dict[str, Any] = {"follow_redirects": False, "transport": SafeResolvingTransport()}
     if timeout is not None:
         kwargs["timeout"] = timeout
     if headers is not None:

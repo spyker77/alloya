@@ -178,7 +178,7 @@
 				<!-- Erase -->
 				<div class="bg-error-muted/40 space-y-3 rounded-xl p-4">
 					<div class="flex items-center gap-2">
-						<Trash2 class="text-error h-5 w-5" />
+						<Trash2 class="text-error-700 h-5 w-5" />
 						<h4 class="font-medium">{m.settings_compliance_erasetitle()}</h4>
 					</div>
 					<p class="text-muted-foreground text-sm">{m.settings_compliance_erasedesc()}</p>
@@ -225,18 +225,16 @@
 		{/snippet}
 	</Field>
 	{#snippet footer()}
-		<div class="flex justify-end gap-3">
-			<Button variant="outline" onclick={() => (showEraseDialog = false)}>
-				{m.common_cancel()}
-			</Button>
-			<Button
-				variant="destructive"
-				onclick={confirmErase}
-				loading={eraseAction.isLoading}
-				disabled={eraseConfirmPhone !== phoneNumber.trim()}
-			>
-				{m.settings_compliance_confirmerase()}
-			</Button>
-		</div>
+		<Button variant="outline" onclick={() => (showEraseDialog = false)}>
+			{m.common_cancel()}
+		</Button>
+		<Button
+			variant="destructive"
+			onclick={confirmErase}
+			loading={eraseAction.isLoading}
+			disabled={eraseConfirmPhone !== phoneNumber.trim()}
+		>
+			{m.settings_compliance_confirmerase()}
+		</Button>
 	{/snippet}
 </Dialog>

@@ -3,14 +3,15 @@
 	import type { SubscriptionWithPlanResponse, BillingPlanResponse, TrialSummaryResponse } from '$lib/api/generated';
 	import type { Runway } from '$lib/utils';
 	import { Badge } from '$lib/components/ui/badge';
+	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { ArrowLeftRight, ExternalLink, Sparkles } from 'lucide-svelte';
+	import { ArrowLeftRight, CreditCard, ExternalLink, Sparkles } from 'lucide-svelte';
 	import { formatCostMajor, formatDateShort, formatNumber, minorToMajor } from '$lib/utils';
-	import { getStatusBadgeVariant, SubscriptionStatus } from '$lib/constants';
-	import { subscriptionStatusLabel } from '$lib/i18n/lookups-dashboard';
+	import { SubscriptionStatus } from '$lib/constants';
+	import { hasLapsed as isLapsed } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 
@@ -42,11 +43,12 @@
 
 	let isOnTrial = $derived(subscription?.status === SubscriptionStatus.TRIALING);
 
+	let hasLapsed = $derived(isLapsed(subscription?.status));
 	let canChangePlan = $derived(
-		subscription?.status === SubscriptionStatus.ACTIVE || (isOnTrial && trialSummary !== null)
+		subscription?.status === SubscriptionStatus.ACTIVE || hasLapsed || (isOnTrial && trialSummary !== null)
 	);
 	let showChangePlanAction = $derived(
-		!isLoading && subscription !== null && canChangePlan && (plan !== null || isOnTrial)
+		!isLoading && subscription !== null && canChangePlan && (plan !== null || isOnTrial || hasLapsed)
 	);
 
 	let isYearly = $derived(subscription?.billing_interval === 'yearly');
@@ -72,9 +74,14 @@
 			<CardDescription>{m.settings_currentplandesc()}</CardDescription>
 		</div>
 		{#if showChangePlanAction}
-			<Button variant="outline" onclick={onChangePlanClick}>
-				<ArrowLeftRight class="mr-2 h-4 w-4" />
-				{m.settings_changeplan()}
+			<Button variant={hasLapsed ? 'default' : 'outline'} onclick={onChangePlanClick} data-testid="plan-action">
+				{#if hasLapsed}
+					<CreditCard class="mr-2 h-4 w-4" />
+					{m.settings_resubscribe()}
+				{:else}
+					<ArrowLeftRight class="mr-2 h-4 w-4" />
+					{m.settings_changeplan()}
+				{/if}
 			</Button>
 		{/if}
 	</CardHeader>
@@ -87,9 +94,7 @@
 			<div class="space-y-6" data-testid="billing-trial-panel">
 				<div class="flex flex-wrap items-center gap-3">
 					<h3 class="text-xl font-bold">{m.settings_trial_plan_name()}</h3>
-					<Badge variant={getStatusBadgeVariant(SubscriptionStatus.TRIALING)}>
-						{subscriptionStatusLabel(SubscriptionStatus.TRIALING)}
-					</Badge>
+					<StatusBadge kind="subscription" status={SubscriptionStatus.TRIALING} />
 				</div>
 
 				<div class="grid gap-3 @xl:grid-cols-2">
@@ -116,9 +121,7 @@
 						{#if blocked && subscription.status === SubscriptionStatus.ACTIVE}
 							<Badge variant="warning">{m.settings_awaiting_payment()}</Badge>
 						{:else}
-							<Badge variant={getStatusBadgeVariant(subscription.status)}>
-								{subscriptionStatusLabel(subscription.status)}
-							</Badge>
+							<StatusBadge kind="subscription" status={subscription.status} />
 						{/if}
 						{#if subscription.cancel_at_period_end}
 							<Badge variant="warning">{m.settings_cancelatperiodend()}</Badge>

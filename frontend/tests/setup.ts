@@ -27,6 +27,7 @@ export function createMockUser(overrides: Partial<UserResponse> = {}): UserRespo
 		email: `${id}@example.com`,
 		name: 'Test User',
 		is_active: true,
+		email_verified_at: TIMESTAMP,
 		last_login_at: TIMESTAMP,
 		memberships: [
 			{

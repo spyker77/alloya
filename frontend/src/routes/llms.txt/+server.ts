@@ -10,6 +10,7 @@ export const prerender = true;
 export const GET: RequestHandler = async ({ url }) => {
 	const origin = url.origin;
 	const verticalLinks = INDUSTRY_VERTICALS.map((v) => `- [${v.slug}](${origin}/solutions/${v.slug})`).join('\n');
+	const scenarioLinks = `- [missed-calls](${origin}/solutions/missed-calls)`;
 	const roleLinks = ASSISTANT_ROLES.map((r) => `- [${r.slug}](${origin}/assistants/${r.slug})`).join('\n');
 
 	const body = `# ${BRAND.NAME_RU}
@@ -34,6 +35,7 @@ export const GET: RequestHandler = async ({ url }) => {
 ## Решения по отраслям
 
 ${verticalLinks}
+${scenarioLinks}
 
 ## Голосовые ИИ-ассистенты
 

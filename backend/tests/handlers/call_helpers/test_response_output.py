@@ -30,17 +30,17 @@ def unclassified(*tool_names: str) -> ToolClassification:
 
 def test_committable_text_reflects_what_was_heard():
     heard = ResponseOutput("Здравствуйте", [], False, narrated_search=False)
-    assert heard.committable_text(audio_forwarded=True, interrupted=False) == "Здравствуйте"
-    assert heard.committable_text(audio_forwarded=False, interrupted=False) == ""
+    assert heard.committable_text(heard=True, interrupted=False) == "Здравствуйте"
+    assert heard.committable_text(heard=False, interrupted=False) == ""
     narrated = ResponseOutput("Минутку, уточню.", [], False, narrated_search=True)
-    assert narrated.committable_text(audio_forwarded=True, interrupted=False) == "Минутку, уточню."
-    assert narrated.committable_text(audio_forwarded=False, interrupted=False) == ""  # muted filler → not shown
+    assert narrated.committable_text(heard=True, interrupted=False) == "Минутку, уточню."
+    assert narrated.committable_text(heard=False, interrupted=False) == ""  # muted filler → not shown
 
 
 def test_produced_real_turn():
     heard = ResponseOutput("Здравствуйте", [], False, narrated_search=False)
-    assert heard.produced_real_turn(audio_forwarded=True) is True  # caller heard an answer
-    assert heard.produced_real_turn(audio_forwarded=False) is False
+    assert heard.produced_real_turn(heard=True) is True  # caller heard an answer
+    assert heard.produced_real_turn(heard=False) is False
     assert ResponseOutput("", [], True, narrated_search=False).produced_real_turn(False) is True  # a real tool ran
     assert ResponseOutput("Секунду.", [], False, narrated_search=True).produced_real_turn(True) is False  # heard filler
     assert ResponseOutput("", [], False, narrated_search=False).produced_real_turn(False) is False  # nothing
@@ -293,7 +293,7 @@ _NAME_AGNOSTIC = [
 async def _committable(leak: str) -> str:
     output = [{"content": [{"type": "output_text", "text": leak}]}]
     return (await process_response_output(output, names(*_GRID_OFFERED), AsyncMock())).committable_text(
-        audio_forwarded=True,
+        heard=True,
         interrupted=False,
     )
 
@@ -348,7 +348,7 @@ async def test_a_narrated_external_write_is_refused():
 
     assert dispatched == [], "a narrated write was executed — a booking from a sentence"
     assert out.dispatched_tool is False
-    assert out.produced_real_turn(audio_forwarded=True) is False
+    assert out.produced_real_turn(heard=True) is False
 
 
 async def test_a_narrated_external_READ_is_still_recovered():
@@ -380,9 +380,9 @@ def test_a_turn_the_caller_barged_into_is_marked_not_trimmed():
     said = "Хорошо, записываю вас на маникюр в субботу"
     out = ResponseOutput(text=said, citations=[], dispatched_tool=False, narrated_search=False)
 
-    assert out.committable_text(audio_forwarded=True, interrupted=False) == said
-    assert out.committable_text(audio_forwarded=True, interrupted=True) == f"{said}{CUT_MARKER}"
-    assert out.committable_text(audio_forwarded=False, interrupted=True) == ""
+    assert out.committable_text(heard=True, interrupted=False) == said
+    assert out.committable_text(heard=True, interrupted=True) == f"{said}{CUT_MARKER}"
+    assert out.committable_text(heard=False, interrupted=True) == ""
 
 
 def test_interruption_does_not_leak_into_the_next_turn():

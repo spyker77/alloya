@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -127,3 +128,19 @@ class IntegrationTransientError(IntegrationError):
 
 class IntegrationNotFoundError(IntegrationError):
     pass
+
+
+HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$")
+
+
+def vendor_host(raw: str, allowed_tlds: tuple[str, ...], vendor: str) -> tuple[str, str]:
+    cleaned = (raw or "").strip().lower()
+    if not cleaned:
+        raise IntegrationConfigError(f"{vendor} subdomain is required")
+    if not HOSTNAME_RE.match(cleaned):
+        raise IntegrationConfigError(f"{vendor} subdomain must be a plain host name")
+    if "." not in cleaned:
+        return f"{cleaned}.{allowed_tlds[0]}", cleaned
+    if not any(cleaned.endswith(f".{tld}") for tld in allowed_tlds):
+        raise IntegrationConfigError(f"{vendor} host must end with {' or '.join(allowed_tlds)}")
+    return cleaned, cleaned.split(".", 1)[0]

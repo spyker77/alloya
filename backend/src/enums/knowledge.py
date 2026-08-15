@@ -12,6 +12,7 @@ class KnowledgeSyncReasonEnum(StrEnum):
     FORCE = "force"
     SYNC_MISMATCH = "sync_mismatch"
     NO_READY_DOCS = "no_ready_docs"
+    STORE_UNREADABLE = "store_unreadable"
 
 
 class KnowledgeSyncStatusEnum(StrEnum):

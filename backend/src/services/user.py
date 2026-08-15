@@ -1,4 +1,3 @@
-import hashlib
 import logging
 import re
 import secrets
@@ -15,7 +14,6 @@ from src.enums.common import WorkspaceRoleEnum
 from src.enums.consent import ConsentSourceEnum, ConsentTypeEnum
 from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum
 from src.infrastructure.db import get_db
-from src.infrastructure.redis import redis_context
 from src.models.billing import BillingPlan, Subscription
 from src.models.consent import Consent
 from src.models.user import User
@@ -24,6 +22,7 @@ from src.models.workspace import Workspace, WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.attribution import WorkspaceAttribution
 from src.schemas.user import UserUpdate
+from src.security.jwt import create_reset_token, create_verify_token, decode_reset_token, decode_verify_token
 from src.security.password import get_password_hash, verify_password
 from src.services.compliance import (
     collect_workspace_file_ids,
@@ -37,9 +36,6 @@ from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
-
-RESET_TOKEN_TTL = 30 * 60  # 30 minutes
-RESET_TOKEN_PREFIX = "password_reset:"
 
 DUMMY_PASSWORD_HASH = get_password_hash(secrets.token_urlsafe(32))
 
@@ -241,6 +237,10 @@ class UserService:
 
         update_data = data.model_dump(exclude_unset=True)
 
+        new_email = update_data.get("email")
+        if new_email is not None and new_email != user.email:
+            update_data["email_verified_at"] = None
+
         if "password" in update_data:
             update_data["password_hash"] = get_password_hash(update_data.pop("password"))
 
@@ -393,47 +393,57 @@ class UserService:
         logger.info(f"Admin reset password for user {user_id}, refresh tokens revoked")
         return True
 
+    def create_verification_token(self, user: User) -> str:
+        return create_verify_token(user.id, user.email)
+
+    async def verified_email_for_token(self, raw_token: str) -> str | None:
+        claims = decode_verify_token(raw_token)
+        if claims is None:
+            return None
+        user = await self.get_user_by_id(claims.user_id)
+        if not user or not user.is_active or user.email != claims.email:
+            return None
+        return user.email
+
+    async def confirm_email(self, raw_token: str) -> User | None:
+        claims = decode_verify_token(raw_token)
+        if claims is None:
+            logger.warning("Invalid or expired verification token used")
+            return None
+
+        user = await self.get_user_by_id(claims.user_id)
+        if not user or not user.is_active or user.email != claims.email:
+            logger.warning("Verification token no longer matches its account")
+            return None
+        if user.email_verified_at is None:
+            user.email_verified_at = utcnow()
+            await self.db.commit()
+            logger.info(f"Email verified for user {user.id}")
+        return user
+
     async def create_reset_token(self, email: str) -> str | None:
         user = await self.get_user_by_email(email)
         if not user or not user.is_active:
             # Caller MUST NOT reveal whether the user exists.
             return None
 
-        raw_token = secrets.token_urlsafe(32)
-        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
-
-        async with redis_context() as redis:
-            await redis.set(f"{RESET_TOKEN_PREFIX}{token_hash}", str(user.id), ex=RESET_TOKEN_TTL)
-
         logger.info(f"Password reset token created for user {user.id}")
-        return raw_token
-
-    async def validate_and_consume_token(self, raw_token: str) -> UUID | None:
-        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
-        key = f"{RESET_TOKEN_PREFIX}{token_hash}"
-
-        async with redis_context() as redis:
-            pipe = redis.pipeline()
-            pipe.get(key)
-            pipe.delete(key)
-            results = await pipe.execute()
-
-            user_id_str: str | None = results[0]
-
-        if not user_id_str:
-            logger.warning("Invalid or expired password reset token used")
-            return None
-
-        return UUID(user_id_str)
+        return create_reset_token(user.id, user.token_version)
 
     async def reset_password_with_token(self, raw_token: str, new_password: str) -> bool:
-        user_id = await self.validate_and_consume_token(raw_token)
-        if not user_id:
+        claims = decode_reset_token(raw_token)
+        if claims is None:
+            logger.warning("Invalid or expired password reset token used")
             return False
 
-        success = await self.admin_reset_password(user_id, new_password)
+        user = await self.get_user_by_id(claims.user_id)
+        if not user or not user.is_active or user.token_version != claims.token_version:
+            logger.warning("Invalid or expired password reset token used")
+            return False
+
+        success = await self.admin_reset_password(user.id, new_password)
         if success:
-            logger.info(f"Password reset completed for user {user_id}")
+            logger.info(f"Password reset completed for user {user.id}")
         return success
 
 

@@ -1045,6 +1045,140 @@ async def _echo_trips_vad(gain: float) -> bool:
     return tripped
 
 
+PAUSE_FRAGMENT = "Мне нужно записаться на"
+PAUSE_CONTINUATION = "маникюр, где-то на выходных"
+PAUSE_FILLER_FRAGMENT = "Я хотел бы записаться, эээ"
+PROD_VAD = {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 900}
+PAUSE_SILENCE_FRAMES = 45
+
+
+async def check_pause_fragment_timeline() -> None:
+    print("\n▶ committed mid-thought fragment: transcript content, event order, truncate-at-zero coherence")
+    stamps: dict[str, float] = {}
+    caller_transcripts: list[str] = []
+    reply_transcripts: list[str] = []
+    first_item: list[str] = []
+    second_done = asyncio.Event()
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(
+            orjson.dumps(_session("Ты — ассистент салона красоты «Ирис». Отвечай кратко.", [], vad=PROD_VAD)).decode()
+        )
+        await asyncio.sleep(0.4)
+        t0 = time.monotonic()
+
+        async def reader() -> None:
+            async for raw in ws:
+                m = orjson.loads(raw)
+                kind = m.get("type", "")
+                stamps.setdefault(kind, time.monotonic() - t0)
+                if kind == "conversation.item.input_audio_transcription.completed":
+                    caller_transcripts.append(m.get("transcript", ""))
+                if kind == "response.output_audio.delta" and m.get("item_id") and m["item_id"] not in first_item:
+                    first_item.append(m["item_id"])
+                if kind == "response.done":
+                    output = (m.get("response") or {}).get("output") or []
+                    reply_transcripts.extend(
+                        content["transcript"]
+                        for entry in output
+                        for content in entry.get("content") or []
+                        if content.get("transcript")
+                    )
+                    if stamps.get("_continued") is not None and len(reply_transcripts) >= 2:
+                        second_done.set()
+
+        task = asyncio.create_task(reader())
+        await _stream_frames(ws, _to_pcm24(_synth(PAUSE_FRAGMENT)), trailing_silence_frames=PAUSE_SILENCE_FRAMES)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(20):
+                while not first_item:
+                    await asyncio.sleep(0.02)
+        if first_item:
+            stamps["_continued"] = time.monotonic() - t0
+            await ws.send(
+                orjson.dumps(
+                    {
+                        "type": "conversation.item.truncate",
+                        "item_id": first_item[0],
+                        "content_index": 0,
+                        "audio_end_ms": 0,
+                    }
+                ).decode()
+            )
+            stamps["_truncated"] = time.monotonic() - t0
+            await _stream_frames(
+                ws, _to_pcm24(_synth(PAUSE_CONTINUATION)), trailing_silence_frames=PAUSE_SILENCE_FRAMES
+            )
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(25):
+                    await second_done.wait()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    transcript_at = stamps.get("conversation.item.input_audio_transcription.completed")
+    first_delta_at = stamps.get("response.output_audio.delta")
+    print(f"    caller transcripts: {caller_transcripts!r}")
+    print(f"    replies: {[r[:90] for r in reply_transcripts]!r}")
+    ordered_stamps = {k: round(v, 2) for k, v in sorted(stamps.items(), key=lambda kv: kv[1])}
+    print(f"    stamps: {ordered_stamps}")
+    ordered = transcript_at is not None and first_delta_at is not None and transcript_at < first_delta_at
+    margin = None if not ordered else round((first_delta_at - transcript_at) * 1000)
+    record_fact(
+        "pause-order",
+        "After a silence commit, does the caller transcript arrive before the first response audio delta?",
+        f"YES — transcript leads the first delta by {margin}ms"
+        if ordered
+        else f"⚠ NO — transcript={transcript_at} first_delta={first_delta_at}",
+    )
+    keeps_preposition = bool(caller_transcripts) and caller_transcripts[0].rstrip(" .,!?…").lower().endswith("на")
+    record_fact(
+        "pause-content",
+        "Does the committed transcript keep the trailing preposition of an unfinished fragment?",
+        f"{'YES' if keeps_preposition else '⚠ NO'} — «{caller_transcripts[0] if caller_transcripts else ''}»",
+    )
+    coherent = len(reply_transcripts) >= 2 and any(
+        w in reply_transcripts[-1].lower() for w in ("маникюр", "выходн", "суббот", "воскрес")
+    )
+    record_fact(
+        "truncate-zero",
+        "Does truncate(audio_end_ms=0) before playback + a continued utterance yield a coherent full-context reply?",
+        f"{'YES' if coherent else '⚠ CHECK BY HAND'} — reply: «{reply_transcripts[-1][:120] if reply_transcripts else ''}»",
+    )
+
+
+async def check_pause_filler_transcript() -> None:
+    print("\n▶ does the transcript keep a trailing hesitation filler («эээ»)?")
+    caller_transcripts: list[str] = []
+    async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+        await ws.send(orjson.dumps(_session("Ты — ассистент. Отвечай кратко.", [], vad=PROD_VAD)).decode())
+        await asyncio.sleep(0.4)
+
+        async def reader() -> None:
+            async for raw in ws:
+                m = orjson.loads(raw)
+                if m.get("type") == "conversation.item.input_audio_transcription.completed":
+                    caller_transcripts.append(m.get("transcript", ""))
+
+        task = asyncio.create_task(reader())
+        await _stream_frames(ws, _to_pcm24(_synth(PAUSE_FILLER_FRAGMENT)), trailing_silence_frames=PAUSE_SILENCE_FRAMES)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(15):
+                while not caller_transcripts:
+                    await asyncio.sleep(0.05)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    text = caller_transcripts[0] if caller_transcripts else ""
+    print(f"    transcript: «{text}»")
+    tail = text.rstrip(" .,!?…").lower()
+    kept = tail.endswith(("э", "эм", "м"))
+    record_fact(
+        "pause-filler",
+        "Does the committed transcript keep a trailing hesitation filler?",
+        f"{'YES' if kept else '⚠ NO — fillers are normalized away'} — «{text}»",
+    )
+
+
 GAP_PROBES = {
     "dead-turn-shape": check_dead_turn_recovery_shape,
     "kb-empty-text": lambda: check_kb_turn_empty_text(True),
@@ -1065,6 +1199,8 @@ GAP_PROBES = {
     "response-collision": check_response_collision_error_grammar,
     "kb-recovery": check_kb_dead_turn_recovery,
     "provider-gap": check_provider_event_gaps,
+    "pause-fragment": check_pause_fragment_timeline,
+    "pause-filler": check_pause_filler_transcript,
 }
 
 

@@ -143,7 +143,7 @@
 <div class="bg-background flex min-h-dvh flex-col">
 	<a
 		href="#main-content"
-		class="bg-primary text-primary-foreground fixed top-2 left-1/2 z-[100] -translate-x-1/2 -translate-y-[calc(100%+1rem)] rounded-lg px-4 py-2 text-sm font-medium shadow-lg transition-transform focus:translate-y-0"
+		class="bg-primary text-primary-foreground shadow-soft-lg fixed top-2 left-1/2 z-[100] -translate-x-1/2 -translate-y-[calc(100%+1rem)] rounded-lg px-4 py-2 text-sm font-medium transition-transform focus:translate-y-0"
 	>
 		{m.nav_skiptocontent()}
 	</a>

@@ -8,7 +8,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { PasswordInput } from '$lib/components/ui/password-input';
 	import { Label } from '$lib/components/ui/label';
-	import { Checkbox } from '$lib/components/ui/checkbox';
+	import { CheckboxRow } from '$lib/components/ui/checkbox-row';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Alert } from '$lib/components/ui/alert';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
@@ -181,29 +181,19 @@
 		</div>
 
 		<div class="space-y-2.5 pt-1">
-			<div class="flex items-start gap-2.5">
-				<Checkbox id="pd-consent" bind:checked={pdConsent} required disabled={register.isLoading} />
-				<Label id="pd-consent-label" for="pd-consent" class="text-muted-foreground text-xs leading-relaxed font-normal">
-					{m.auth_consent_pd_prefix()}
-					<a href="/privacy" target="_blank" rel="noopener" class="text-primary underline underline-offset-2"
-						>{m.auth_consent_privacy()}</a
-					>
-					{m.auth_consent_pd_link_conjunction()}
-					<a href="/terms" target="_blank" rel="noopener" class="text-primary underline underline-offset-2"
-						>{m.auth_consent_terms()}</a
-					>.
-				</Label>
-			</div>
-			<div class="flex items-start gap-2.5">
-				<Checkbox id="marketing-consent" bind:checked={marketingConsent} disabled={register.isLoading} />
-				<Label
-					id="marketing-consent-label"
-					for="marketing-consent"
-					class="text-muted-foreground text-xs leading-relaxed font-normal"
+			<CheckboxRow bind:checked={pdConsent} required disabled={register.isLoading} variant="compact">
+				{m.auth_consent_pd_prefix()}
+				<a href="/privacy" target="_blank" rel="noopener" class="text-primary underline underline-offset-2"
+					>{m.auth_consent_privacy()}</a
 				>
-					{m.auth_consent_marketing()}
-				</Label>
-			</div>
+				{m.auth_consent_pd_link_conjunction()}
+				<a href="/terms" target="_blank" rel="noopener" class="text-primary underline underline-offset-2"
+					>{m.auth_consent_terms()}</a
+				>.
+			</CheckboxRow>
+			<CheckboxRow bind:checked={marketingConsent} disabled={register.isLoading} variant="compact">
+				{m.auth_consent_marketing()}
+			</CheckboxRow>
 		</div>
 	</CardContent>
 

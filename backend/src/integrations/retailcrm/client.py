@@ -13,6 +13,7 @@ from src.integrations.base import (
     IntegrationNotFoundError,
     IntegrationRateLimitError,
     IntegrationTransientError,
+    vendor_host,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,21 +38,11 @@ class RetailcrmClient:
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
-        clean_subdomain = (subdomain or "").strip().lower()
-        if not clean_subdomain:
-            raise IntegrationConfigError("retailCRM subdomain is required")
         if not api_key:
             raise IntegrationConfigError("retailCRM api_key is required")
 
         # Allow customers to paste either "acme" or "acme.retailcrm.ru".
-        if "." in clean_subdomain:
-            if not any(clean_subdomain.endswith(tld) for tld in SUPPORTED_TLDS):
-                raise IntegrationConfigError("retailCRM host must end with retailcrm.ru, retailcrm.pro or retailcrm.es")
-            host = clean_subdomain
-            self._subdomain = clean_subdomain.split(".", 1)[0]
-        else:
-            host = f"{clean_subdomain}.{DEFAULT_TLD}"
-            self._subdomain = clean_subdomain
+        host, self._subdomain = vendor_host(subdomain, SUPPORTED_TLDS, "retailCRM")
         # Host root, not the /api/v5 base: methods pass the full path so the unversioned routes stay reachable.
         self._base_url = f"https://{host}"
         self._api_key = api_key

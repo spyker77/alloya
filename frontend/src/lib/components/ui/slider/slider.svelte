@@ -54,7 +54,7 @@
 				{index}
 				aria-label={ariaLabel}
 				aria-valuetext={formatValue?.(value)}
-				class="ring-offset-background focus-visible:ring-ring block h-5.5 w-5.5 rounded-full bg-white shadow-lg transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:pointer-events-none"
+				class="ring-offset-background focus-visible:ring-ring shadow-soft block h-5.5 w-5.5 rounded-full bg-white transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:pointer-events-none"
 			/>
 		{/each}
 	{/snippet}

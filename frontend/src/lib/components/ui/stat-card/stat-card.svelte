@@ -3,6 +3,7 @@
 	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import type { Snippet } from 'svelte';
 	import type { IconComponent } from '$lib/types';
+	import { STAT_CARD_TITLE_BOX } from './index';
 
 	interface Props {
 		title: string;
@@ -16,9 +17,9 @@
 </script>
 
 <Card class={cn('stat-card', className)}>
-	<CardHeader class="flex flex-row items-center justify-between space-y-0 pb-2">
-		<CardTitle class="text-sm font-medium">{title}</CardTitle>
-		<Icon class="text-muted-foreground h-4 w-4" />
+	<CardHeader class="flex flex-row items-start justify-between space-y-0 pb-2">
+		<CardTitle class={cn(STAT_CARD_TITLE_BOX, 'line-clamp-2 font-medium')}>{title}</CardTitle>
+		<Icon class="text-muted-foreground mt-0.5 h-4 w-4 shrink-0" />
 	</CardHeader>
 	<CardContent>
 		<div class="text-2xl font-bold tabular-nums">{@render value()}</div>

@@ -12,7 +12,7 @@ from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallRe
 from src.infrastructure.db import get_db
 from src.models.call import Call
 from src.models.call_session import CallSession
-from src.services.call_termination import terminalize_call
+from src.services.call_state import terminalize_call
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)

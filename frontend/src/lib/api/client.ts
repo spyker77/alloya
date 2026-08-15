@@ -207,16 +207,21 @@ client.interceptors.error.use((error, response) => {
 	return toApiError(error, response.status);
 });
 
-export function getPlaygroundWebSocketUrl(assistantId: string): string {
+function webSocketBase(): string {
 	const baseUrl = API_URL || (browser ? window.location.origin : '');
-	const wsBase = baseUrl.replace(/^http/, 'ws');
-	return `${wsBase}${API_PREFIX}/playground/web-call?assistant_id=${assistantId}`;
+	return `${baseUrl.replace(/^http/, 'ws')}${API_PREFIX}`;
+}
+
+export function getPlaygroundWebSocketUrl(assistantId: string): string {
+	return `${webSocketBase()}/playground/web-call?assistant_id=${assistantId}`;
+}
+
+export function getLiveWebSocketUrl(): string {
+	return `${webSocketBase()}/live/ws`;
 }
 
 export function getListenWebSocketUrl(callId: string): string {
-	const baseUrl = API_URL || (browser ? window.location.origin : '');
-	const wsBase = baseUrl.replace(/^http/, 'ws');
-	return `${wsBase}${API_PREFIX}/live/ws/listen/${callId}`;
+	return `${webSocketBase()}/live/ws/listen/${callId}`;
 }
 
 export type * from './generated/types.gen';

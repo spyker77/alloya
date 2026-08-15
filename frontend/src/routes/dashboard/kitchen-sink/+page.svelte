@@ -1,0 +1,713 @@
+<script lang="ts">
+	import { Alert } from '$lib/components/ui/alert';
+	import { Badge } from '$lib/components/ui/badge';
+	import { Button } from '$lib/components/ui/button';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { ChatBubble } from '$lib/components/ui/chat-bubble';
+	import { SectionEmpty } from '$lib/components/ui/empty-state';
+	import { SkeletonRows } from '$lib/components/ui/skeleton';
+	import { Spinner } from '$lib/components/ui/spinner';
+	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
+	import { AudioPlayer } from '$lib/components/ui/audio-player';
+	import { Avatar } from '$lib/components/ui/avatar';
+	import { CallChart } from '$lib/components/ui/chart';
+	import { MessageList } from '$lib/components/ui/message-list';
+	import { MoodSection } from '$lib/components/ui/mood-section';
+	import { MoodWave } from '$lib/components/ui/mood-wave';
+	import { RecordingSection } from '$lib/components/ui/recording-section';
+	import { RowActions } from '$lib/components/ui/row-actions';
+	import { SavingsBadge } from '$lib/components/ui/savings-badge';
+	import { RunwayCard } from '$lib/components/ui/runway-card';
+	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
+	import { SummarySection } from '$lib/components/ui/summary-section';
+	import { Checkbox } from '$lib/components/ui/checkbox';
+	import { CheckboxRow } from '$lib/components/ui/checkbox-row';
+	import { NoticeBanner } from '$lib/components/ui/notice-banner';
+	import { DateTimePicker } from '$lib/components/ui/date-time-picker';
+	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
+	import { EmailInput } from '$lib/components/ui/email-input';
+	import { EmailListInput } from '$lib/components/ui/email-list-input';
+	import { Equalizer } from '$lib/components/ui/equalizer';
+	import { Field } from '$lib/components/ui/field';
+	import { FileDropZone } from '$lib/components/ui/file-drop-zone';
+	import { FilterBar } from '$lib/components/ui/filter-bar';
+	import { HandoverDivider } from '$lib/components/ui/handover-divider';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
+	import { LoadError } from '$lib/components/ui/load-error';
+	import { Logo } from '$lib/components/ui/logo';
+	import { PageHeader } from '$lib/components/ui/page-header';
+	import { Pagination } from '$lib/components/ui/pagination';
+	import { PasswordInput } from '$lib/components/ui/password-input';
+	import { PhoneInput } from '$lib/components/ui/phone-input';
+	import { SearchSelect } from '$lib/components/ui/search-select';
+	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { Select } from '$lib/components/ui/select';
+	import { Slider } from '$lib/components/ui/slider';
+	import { Switch } from '$lib/components/ui/switch';
+	import { SwitchRow } from '$lib/components/ui/switch-row';
+	import * as Table from '$lib/components/ui/table';
+	import { TabNavigation } from '$lib/components/ui/tab-navigation';
+	import { Textarea } from '$lib/components/ui/textarea';
+	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
+	import { Tooltip } from '$lib/components/ui/tooltip';
+	import { STATUS_VARIANTS, StatusBadge, statusVariant } from '$lib/components/ui/status-badge';
+	import { CircleCheck, Copy, Inbox, Mail, Pencil, Phone, RotateCcw, TriangleAlert, Trash2 } from 'lucide-svelte';
+	import { browser } from '$app/environment';
+	import {
+		AUDIO_WAV_B64,
+		CHART_DAYS,
+		MOOD_POINTS,
+		PEAKS,
+		RECORDING_DURATION,
+		RUNWAY,
+		SENTIMENT,
+		SUMMARY,
+		TRANSCRIPT
+	} from './fixtures';
+
+	const BADGE_VARIANTS = ['default', 'secondary', 'outline', 'success', 'warning', 'error', 'destructive'] as const;
+	const ALERT_VARIANTS = ['info', 'success', 'warning', 'error', 'neutral'] as const;
+	const BUTTON_VARIANTS = ['default', 'outline', 'ghost', 'destructive'] as const;
+
+	const KINDS = Object.entries(STATUS_VARIANTS) as [keyof typeof STATUS_VARIANTS, Record<string, string>][];
+	const UNMAPPED = ['cancelled_subscription', 'provisioning', 'suspended', 'pooled', 'released', 'ready', 'failed'];
+
+	const audioUrl = browser
+		? URL.createObjectURL(
+				new Blob([Uint8Array.from(atob(AUDIO_WAV_B64), (c) => c.charCodeAt(0))], { type: 'audio/wav' })
+			)
+		: '';
+
+	let inputValue = $state('Стоматология «Улыбка»');
+	let invalidValue = $state('не телефон');
+	let textareaValue = $state('Многострочный текст для проверки автоподбора высоты.');
+	let selectValue = $state('a');
+	let searchSelectValue = $state('');
+	let checkboxOn = $state(true);
+	let spendLimitOn = $state(true);
+	let consentRowOn = $state(false);
+	let callPurposeDemo = $state('informing');
+	let consentFootnoteOn = $state(false);
+	let checkboxOff = $state(false);
+	let switchOn = $state(true);
+	let sliderValue = $state(40);
+	let phoneValue = $state('+79991234567');
+	let emailValue = $state('hello@alloya.ru');
+	let emails = $state(['owner@alloya.ru']);
+	let passwordValue = $state('секрет');
+	let dateValue = $state('');
+	let segment = $state('day');
+	let activeTab = $state('profile');
+	let disclosureOpen = $state(false);
+	let searchValue = $state('');
+	let page = $state(2);
+	let demoSortColumn = $state<'number' | 'duration' | null>('duration');
+	let demoSortDirection = $state<'asc' | 'desc'>('desc');
+
+	function demoToggle(column: 'number' | 'duration') {
+		demoSortDirection = demoSortColumn === column && demoSortDirection === 'asc' ? 'desc' : 'asc';
+		demoSortColumn = column;
+	}
+
+	const SELECT_OPTIONS = [
+		{ value: 'a', label: 'Первый вариант' },
+		{ value: 'b', label: 'Второй вариант' },
+		{ value: 'c', label: 'Отключённый', disabled: true }
+	];
+	const SEGMENTS = [
+		{ id: 'day', label: 'День' },
+		{ id: 'week', label: 'Неделя' },
+		{ id: 'month', label: 'Месяц' }
+	];
+	const TABS = [
+		{ id: 'profile', label: 'Профиль' },
+		{ id: 'billing', label: 'Оплата' },
+		{ id: 'numbers', label: 'Номера' }
+	];
+
+	let motionOn = $state(false);
+	let replayKey = $state(0);
+
+	function replayMotion() {
+		motionOn = !motionOn;
+		replayKey += 1;
+	}
+
+	const PALETTE = [
+		['primary', 'bg-primary'],
+		['accent', 'bg-accent'],
+		['success', 'bg-success'],
+		['warning', 'bg-warning'],
+		['error', 'bg-error'],
+		['info', 'bg-info'],
+		['muted', 'bg-muted'],
+		['secondary', 'bg-secondary'],
+		['destructive', 'bg-destructive'],
+		['border', 'bg-border']
+	];
+	const TYPE_SCALE = [
+		['text-3xl font-bold', 'Заголовок раздела'],
+		['text-2xl font-bold', 'Крупная метрика'],
+		['text-xl font-semibold', 'Заголовок карточки'],
+		['text-base', 'Основной текст интерфейса'],
+		['text-sm', 'Второстепенный текст'],
+		['text-xs', 'Подписи и метки']
+	];
+
+	const LONG_RU =
+		'Ассистент для стоматологической клиники «Улыбка» на Ленинском проспекте, отвечает на входящие круглосуточно';
+</script>
+
+<div class="space-y-10 pb-16">
+	<div>
+		<h1 class="text-3xl font-bold">Kitchen sink</h1>
+		<p class="text-muted-foreground mt-1 text-sm">
+			Dev-only. Compare states side by side — anything that disagrees with its neighbour is the bug.
+		</p>
+	</div>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Tokens: palette and type scale</h2>
+		<Card>
+			<CardContent class="space-y-6 p-6">
+				<div class="flex flex-wrap gap-3">
+					{#each PALETTE as [name, cls] (name)}
+						<div class="flex flex-col items-center gap-1">
+							<div class={cls + ' border-border/60 h-12 w-16 rounded-lg border'}></div>
+							<span class="text-muted-foreground text-[10px]">{name}</span>
+						</div>
+					{/each}
+				</div>
+				<div class="space-y-2">
+					{#each TYPE_SCALE as [cls, sample] (cls)}
+						<div class="flex items-baseline gap-4">
+							<span class="text-muted-foreground w-44 shrink-0 text-[10px]">{cls}</span>
+							<span class={cls}>{sample}</span>
+						</div>
+					{/each}
+				</div>
+			</CardContent>
+		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Motion: two durations for state, one for entrances</h2>
+		<Card>
+			<CardContent class="space-y-6 p-6">
+				<Button variant="outline" size="sm" onclick={replayMotion}>Проиграть</Button>
+				<div class="space-y-2">
+					{#each [['--motion-fast · feedback', 'duration-fast'], ['--motion-slow · reveals', 'duration-slow'], ['--motion-entrance · entrances', 'duration-entrance']] as [label, cls] (cls)}
+						<div class="flex items-center gap-4">
+							<span class="text-muted-foreground w-52 shrink-0 text-[10px]">{label}</span>
+							<div class="bg-muted h-2 flex-1 rounded-full">
+								<div
+									class={'bg-primary h-2 rounded-full transition-[width] ' + cls}
+									style:width={motionOn ? '100%' : '15%'}
+								></div>
+							</div>
+						</div>
+					{/each}
+				</div>
+				<div class="space-y-2">
+					{#each [['--ease-out-expo · decisive stop', 'ease-out-expo'], ['--ease-spring · brand pop', 'ease-spring']] as [label, cls] (cls)}
+						<div class="flex items-center gap-4">
+							<span class="text-muted-foreground w-52 shrink-0 text-[10px]">{label}</span>
+							<div class="bg-muted relative h-6 flex-1 rounded-full">
+								<div
+									class={'bg-accent duration-slow absolute top-1 left-1 h-4 w-4 rounded-full transition-transform ' +
+										cls}
+									style:transform={motionOn ? 'translateX(min(16rem, 60cqw))' : 'translateX(0)'}
+								></div>
+							</div>
+						</div>
+					{/each}
+				</div>
+				{#key replayKey}
+					<div class="flex flex-wrap items-center gap-3">
+						<div class="bg-muted [animation:var(--animate-fade-in)] rounded-lg px-3 py-2 text-xs">fade-in</div>
+						<div class="bg-muted [animation:var(--animate-slide-up)] rounded-lg px-3 py-2 text-xs">slide-up</div>
+						<div class="bg-muted [animation:var(--animate-lifecycle-pop)] rounded-lg px-3 py-2 text-xs">
+							lifecycle-pop
+						</div>
+					</div>
+				{/key}
+				<div class="flex flex-wrap items-center gap-6">
+					<div class="skeleton-shimmer h-8 w-40 rounded-md"></div>
+					<div class="bg-foreground h-4 w-0.5 [animation:var(--animate-caret-blink)]"></div>
+					<div class="bg-primary h-3 w-3 [animation:var(--animate-pulse-glow)] rounded-full"></div>
+					<span class="text-muted-foreground text-[10px]">ambient: shimmer · caret · pulse — keep their own rhythm</span
+					>
+				</div>
+			</CardContent>
+		</Card>
+		<p class="text-muted-foreground text-xs">
+			Feedback answers the hand (fast), reveals move furniture (slow), entrances greet once (entrance). Anything with
+			its own rhythm is ambient and lives on the allowlist in motion-coherence.test.ts.
+		</p>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Badge variants</h2>
+		<Card>
+			<CardContent class="flex flex-wrap items-center gap-3 p-6">
+				<div class="flex flex-col items-center gap-1">
+					<SavingsBadge text="2 месяца бесплатно!" class="inline-flex" />
+					<span class="text-muted-foreground text-[10px]">savings</span>
+				</div>
+				{#each BADGE_VARIANTS as variant (variant)}
+					<div class="flex flex-col items-center gap-1">
+						<Badge {variant}>{variant}</Badge>
+						<span class="text-muted-foreground text-[10px]">{variant}</span>
+					</div>
+				{/each}
+			</CardContent>
+		</Card>
+		<p class="text-muted-foreground text-xs">
+			<strong>error</strong> is a muted badge and <strong>destructive</strong> is a solid one. Same colour, opposite weight
+			— picking the wrong one is how a success rate became an alarm.
+		</p>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Every status the app emits</h2>
+		<Card>
+			<CardContent class="space-y-4 p-6">
+				{#each KINDS as [kind, variants] (kind)}
+					<div>
+						<p class="text-muted-foreground mb-2 text-xs uppercase">{kind}</p>
+						<div class="flex flex-wrap gap-2">
+							{#each Object.keys(variants) as status (status)}
+								<StatusBadge {kind} {status} />
+							{/each}
+						</div>
+					</div>
+				{/each}
+				<div>
+					<p class="text-muted-foreground mb-2 text-xs uppercase">
+						Not in the registry — these fall through to grey «secondary»
+					</p>
+					<div class="flex flex-wrap gap-2">
+						{#each UNMAPPED as status (status)}
+							<Badge variant={statusVariant('call', status)}>{status}</Badge>
+						{/each}
+					</div>
+				</div>
+			</CardContent>
+		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Metric cards, including the states nobody designs</h2>
+		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+			<StatCard title="Обычное значение" icon={Phone}>
+				{#snippet value()}55{/snippet}
+				{#snippet subtitle()}<p class="text-muted-foreground text-xs">За последние 30 дней</p>{/snippet}
+			</StatCard>
+			<StatCard title="Нет данных" icon={CircleCheck}>
+				{#snippet value()}-{/snippet}
+				{#snippet subtitle()}<p class="text-muted-foreground text-xs">0 звонков</p>{/snippet}
+			</StatCard>
+			<StatCard title="Очень большое число" icon={Phone}>
+				{#snippet value()}1 284 903{/snippet}
+				{#snippet subtitle()}<p class="text-muted-foreground text-xs">За всё время</p>{/snippet}
+			</StatCard>
+			<StatCard title="Длинный русский заголовок в две строки" icon={CircleCheck}>
+				{#snippet value()}94,5%{/snippet}
+				{#snippet subtitle()}<p class="text-muted-foreground text-xs">{LONG_RU}</p>{/snippet}
+			</StatCard>
+		</div>
+		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+			<StatCardSkeleton />
+			<StatCard title="Загрузилось" icon={Phone}>
+				{#snippet value()}55{/snippet}
+				{#snippet subtitle()}<p class="text-muted-foreground text-xs">За последние 30 дней</p>{/snippet}
+			</StatCard>
+		</div>
+		<p class="text-muted-foreground text-xs">
+			The skeleton and the loaded card must be the same height — otherwise the whole row jumps when the data lands.
+		</p>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Chat bubbles, idle and active</h2>
+		<Card>
+			<CardContent class="space-y-2 p-6">
+				<ChatBubble role="assistant" content="Ассистент, обычное состояние" isFirstInGroup isLastInGroup />
+				<ChatBubble role="assistant" content="Ассистент, активная реплика" isFirstInGroup isLastInGroup active />
+				<ChatBubble role="user" content="Клиент, обычное состояние" isFirstInGroup isLastInGroup />
+				<ChatBubble role="user" content="Клиент, активная реплика" isFirstInGroup isLastInGroup active />
+				<ChatBubble role="operator" content="Оператор после передачи" isFirstInGroup isLastInGroup />
+				<ChatBubble role="assistant" content={LONG_RU} isFirstInGroup isLastInGroup />
+			</CardContent>
+		</Card>
+		<p class="text-muted-foreground text-xs">
+			Active means «звучит сейчас», not «выделено»: the bubble grows from its tail and an equalizer breathes in the
+			gutter. No ring — a stroke turns a message into a form control, and no stroke can follow the pseudo-element tail.
+		</p>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Alerts</h2>
+		<div class="space-y-2">
+			{#each ALERT_VARIANTS as variant (variant)}
+				<Alert {variant}>{variant} — сообщение для проверки тона и контраста</Alert>
+			{/each}
+		</div>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Buttons, every state</h2>
+		<Card>
+			<CardContent class="space-y-3 p-6">
+				{#each BUTTON_VARIANTS as variant (variant)}
+					<div class="flex flex-wrap items-center gap-3">
+						<span class="text-muted-foreground w-24 text-xs">{variant}</span>
+						<Button {variant}>Обычная</Button>
+						<Button {variant} disabled>Отключена</Button>
+						<Button {variant} disabled>
+							<Spinner />
+							Загрузка
+						</Button>
+						<Button {variant} size="sm">Маленькая</Button>
+					</div>
+				{/each}
+			</CardContent>
+		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Row actions: calm at rest, danger on intent</h2>
+		<Card>
+			<CardContent class="flex items-center gap-4 p-6">
+				<RowActions
+					class="justify-start"
+					actions={[
+						{ label: 'Изменить', icon: Pencil, onclick: () => {} },
+						{ label: 'Копировать', icon: Copy, onclick: () => {} },
+						{ label: 'Обновить ключ', icon: RotateCcw, busy: true, onclick: () => {} },
+						{ label: 'Удалить', icon: Trash2, kind: 'destructive', onclick: () => {} }
+					]}
+				/>
+				<span class="text-muted-foreground text-xs">
+					Один компонент RowActions: кнопки h-9 (плотность таблиц; одиночная иконка — h-11), иконки h-4, подписи в
+					тултипах. Красный появляется на наведении; сплошной красный живёт только на кнопке подтверждения.
+				</span>
+			</CardContent>
+		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Waiting and nothing-yet</h2>
+		<div class="grid gap-4 lg:grid-cols-2">
+			<div class="space-y-2">
+				<p class="text-muted-foreground text-xs uppercase">Loading</p>
+				<SkeletonRows rows={2} />
+			</div>
+			<div class="space-y-2">
+				<p class="text-muted-foreground text-xs uppercase">Loading — flat list</p>
+				<SkeletonRows rows={2} flat />
+			</div>
+			<div class="space-y-2">
+				<p class="text-muted-foreground text-xs uppercase">Empty</p>
+				<SectionEmpty icon={Inbox} title="Пока ничего нет" description="Данные появятся после первого звонка." />
+			</div>
+		</div>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Form controls, filled and failing</h2>
+		<Card>
+			<CardContent class="grid gap-6 p-6 lg:grid-cols-2">
+				<Field label="Название компании" required hint="Как ассистент представляется клиентам">
+					{#snippet control(props)}
+						<Input {...props} bind:value={inputValue} />
+					{/snippet}
+				</Field>
+				<Field label="Телефон" error="Это не похоже на номер телефона">
+					{#snippet control(props)}
+						<Input {...props} bind:value={invalidValue} />
+					{/snippet}
+				</Field>
+				<Field label="Описание">
+					{#snippet control(props)}
+						<Textarea {...props} bind:value={textareaValue} rows={2} />
+					{/snippet}
+				</Field>
+				<Field label="Тариф">
+					{#snippet control(props)}
+						<Select {...props} bind:value={selectValue} options={SELECT_OPTIONS} />
+					{/snippet}
+				</Field>
+				<Field label="Поиск с выбором">
+					{#snippet control(props)}
+						<SearchSelect
+							{...props}
+							bind:value={searchSelectValue}
+							options={SELECT_OPTIONS}
+							placeholder="Выберите ассистента"
+						/>
+					{/snippet}
+				</Field>
+				<Field label="Дата и время">
+					{#snippet control(props)}
+						<DateTimePicker {...props} bind:value={dateValue} />
+					{/snippet}
+				</Field>
+				<Field label="Телефон для звонка">
+					{#snippet control(props)}
+						<PhoneInput {...props} bind:value={phoneValue} />
+					{/snippet}
+				</Field>
+				<Field label="Почта">
+					{#snippet control(props)}
+						<EmailInput {...props} bind:value={emailValue} />
+					{/snippet}
+				</Field>
+				<Field label="Пароль">
+					{#snippet control(props)}
+						<PasswordInput {...props} bind:value={passwordValue} />
+					{/snippet}
+				</Field>
+				<Field label="Получатели отчёта">
+					{#snippet control(props)}
+						<EmailListInput {...props} {emails} onchange={(next) => (emails = next)} placeholder="team@alloya.ru" />
+					{/snippet}
+				</Field>
+			</CardContent>
+		</Card>
+		<Card>
+			<CardContent class="grid gap-6 p-6 lg:grid-cols-2">
+				<div class="space-y-3">
+					<div class="flex items-center gap-2">
+						<Checkbox bind:checked={checkboxOn} aria-label="Включено" />
+						<Label>Включено</Label>
+					</div>
+					<div class="flex items-center gap-2">
+						<Checkbox bind:checked={checkboxOff} aria-label="Выключено" />
+						<Label>Выключено</Label>
+					</div>
+					<div class="flex items-center gap-2">
+						<Checkbox checked disabled aria-label="Заблокировано" />
+						<Label>Заблокировано</Label>
+					</div>
+					<div class="flex items-center gap-3">
+						<Switch bind:checked={switchOn} aria-label="Переключатель" />
+						<Slider bind:value={sliderValue} min={0} max={100} ariaLabel="Громкость" class="flex-1" />
+						<span class="text-muted-foreground w-8 text-right text-xs tabular-nums">{sliderValue}</span>
+					</div>
+				</div>
+				<div class="space-y-3">
+					<SwitchRow
+						title="Лимит расходов"
+						description="Останавливать звонки при достижении лимита"
+						bind:checked={spendLimitOn}
+					/>
+					<CheckboxRow bind:checked={consentRowOn}>Согласие в диалоге — вся карточка кликается.</CheckboxRow>
+					<div class="space-y-1.5">
+						<p class="text-muted-foreground text-xs">Цель звонков</p>
+						<SegmentedControl
+							segments={[
+								{ id: 'informing', label: 'Информирование' },
+								{ id: 'service', label: 'Клиентский отдел' }
+							]}
+							value={callPurposeDemo}
+							onchange={(id) => (callPurposeDemo = id)}
+						/>
+						<p class="text-muted-foreground text-xs">
+							{callPurposeDemo === 'service'
+								? 'Ответы на обращения и работа с клиентской базой.'
+								: 'Подтверждения, напоминания, статусы заказов.'}
+						</p>
+					</div>
+					<NoticeBanner variant="warning" icon={Mail} title="Подтвердите адрес почты">
+						Мы отправили письмо на demo@alloya.ru. Пока адрес не подтверждён, звонки на реальные номера, аренда номеров
+						и оплата недоступны.
+						{#snippet actions()}
+							<Button variant="outline" size="sm">Отправить снова</Button>
+						{/snippet}
+					</NoticeBanner>
+					<NoticeBanner
+						variant="error"
+						icon={TriangleAlert}
+						title="Короткий заголовок"
+						onDismiss={() => {}}
+						dismissLabel="Скрыть"
+					>
+						Короткий текст.
+						{#snippet actions()}
+							<Button variant="outline" size="sm">Действие</Button>
+						{/snippet}
+					</NoticeBanner>
+					<CheckboxRow bind:checked={consentFootnoteOn} variant="compact">
+						Сноска под формой: мелкий текст и ссылка на <a
+							href="/privacy"
+							class="text-primary underline underline-offset-2">политику</a
+						>.
+					</CheckboxRow>
+					<FileDropZone
+						accept=".pdf,.docx,.txt"
+						label="Перетащите документы"
+						hint="PDF, DOCX или TXT до 10 МБ"
+						onupload={() => {}}
+					/>
+				</div>
+			</CardContent>
+		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Navigation and structure</h2>
+		<Card>
+			<CardContent class="space-y-5 p-6">
+				<PageHeader title="Заголовок страницы" description="Подзаголовок с пояснением, чем эта страница занята." />
+				<TabNavigation tabs={TABS} {activeTab} onTabChange={(id) => (activeTab = id)} />
+				<div class="flex flex-wrap items-center gap-4">
+					<SegmentedControl segments={SEGMENTS} value={segment} onchange={(id) => (segment = id)} />
+					<DisclosureButton
+						label="Дополнительные настройки"
+						expanded={disclosureOpen}
+						onclick={() => (disclosureOpen = !disclosureOpen)}
+					/>
+				</div>
+				<FilterBar
+					bind:searchValue
+					searchPlaceholder="Поиск по звонкам"
+					hasActiveFilters={searchValue !== ''}
+					onClear={() => (searchValue = '')}
+				/>
+				<Pagination
+					currentPage={page}
+					totalPages={7}
+					totalItems={132}
+					pageSize={20}
+					onchange={(next) => (page = next)}
+				/>
+			</CardContent>
+		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Table</h2>
+		<Card>
+			<CardContent class="p-0">
+				<Table.Root>
+					<Table.Header>
+						<Table.Row>
+							<Table.SortableHead
+								column="number"
+								label="Номер"
+								sortColumn={demoSortColumn}
+								sortDirection={demoSortDirection}
+								ontoggle={demoToggle}
+							/>
+							<Table.Head>Статус</Table.Head>
+							<Table.SortableHead
+								column="duration"
+								label="Длительность"
+								sortColumn={demoSortColumn}
+								sortDirection={demoSortDirection}
+								ontoggle={demoToggle}
+							/>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body>
+						<Table.Row>
+							<Table.Cell>+7 999 123-45-67</Table.Cell>
+							<Table.Cell><StatusBadge kind="call" status="completed" /></Table.Cell>
+							<Table.Cell class="tabular-nums">03:12</Table.Cell>
+						</Table.Row>
+						<Table.Row>
+							<Table.Cell>+7 999 765-43-21</Table.Cell>
+							<Table.Cell><StatusBadge kind="call" status="error" /></Table.Cell>
+							<Table.Cell class="tabular-nums">00:07</Table.Cell>
+						</Table.Row>
+					</Table.Body>
+				</Table.Root>
+			</CardContent>
+		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Identity, feedback and voice</h2>
+		<Card>
+			<CardContent class="flex flex-wrap items-center gap-6 p-6">
+				<Logo />
+				<Avatar name="Алиса Иванова" />
+				<Avatar name="Борис Петров" size="lg" />
+				<div class="flex items-center gap-2">
+					<ThemeIcon />
+					<ThemeLabel />
+				</div>
+				<Tooltip content="Подсказка при наведении">
+					<Button variant="outline" size="sm">Наведи на меня</Button>
+				</Tooltip>
+				<Equalizer />
+			</CardContent>
+		</Card>
+		<Card>
+			<CardContent class="space-y-4 p-6">
+				<HandoverDivider variant="teammate" target="Мария из отдела продаж" note="Клиент просит человека" />
+				<HandoverDivider variant="failed" target="оператор" />
+				<LoadError message="Не удалось загрузить список звонков." onRetry={() => {}} />
+			</CardContent>
+		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Call detail, from one canned call</h2>
+		<div class="grid gap-4 lg:grid-cols-2">
+			<Card>
+				<CardHeader><CardTitle>Динамика звонков</CardTitle></CardHeader>
+				<CardContent><CallChart data={CHART_DAYS} /></CardContent>
+			</Card>
+			<div class="space-y-4">
+				<SummarySection summary={SUMMARY} />
+				<SentimentBreakdown sentiment={SENTIMENT} />
+			</div>
+		</div>
+		<div class="grid gap-4 lg:grid-cols-2">
+			<MoodSection points={MOOD_POINTS} sentiment="positive" sentimentScore={0.62} />
+			<Card>
+				<CardHeader><CardTitle>Волна настроения, отдельно</CardTitle></CardHeader>
+				<CardContent><MoodWave points={MOOD_POINTS} sentiment="positive" /></CardContent>
+			</Card>
+		</div>
+		<Card>
+			<CardHeader><CardTitle>Диалог</CardTitle></CardHeader>
+			<CardContent class="p-6">
+				<MessageList messages={TRANSCRIPT} class="max-h-72 space-y-2">
+					{#each TRANSCRIPT as message, i (i)}
+						<ChatBubble role={message.role} content={message.content} isFirstInGroup isLastInGroup />
+					{/each}
+				</MessageList>
+			</CardContent>
+		</Card>
+		<div class="grid gap-4 lg:grid-cols-2">
+			<RecordingSection callId="fixture" peaks={PEAKS} recordingDuration={RECORDING_DURATION} {audioUrl} />
+			<Card>
+				<CardHeader><CardTitle>Плеер, отдельно</CardTitle></CardHeader>
+				<CardContent>
+					<AudioPlayer callId="fixture" peaks={PEAKS} recordingDuration={RECORDING_DURATION} {audioUrl} />
+				</CardContent>
+			</Card>
+		</div>
+		<div class="grid gap-4 lg:grid-cols-2">
+			<RunwayCard runway={RUNWAY} pending={false} blocked={false} blockedKey={null} />
+		</div>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Long Russian text, where layouts break</h2>
+		<Card>
+			<CardHeader>
+				<CardTitle>{LONG_RU}</CardTitle>
+				<CardDescription>{LONG_RU}</CardDescription>
+			</CardHeader>
+			<CardContent class="flex flex-wrap gap-2">
+				<Badge variant="success">{LONG_RU}</Badge>
+				<Button>{LONG_RU}</Button>
+			</CardContent>
+		</Card>
+	</section>
+</div>

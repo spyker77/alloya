@@ -6,6 +6,7 @@ import pytest
 
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum
+from src.security.jwt import VERIFY_TOKEN_TTL
 from src.taskiq.tasks.email import (
     send_contact_form_notification_task,
     send_daily_digest_task,
@@ -14,6 +15,7 @@ from src.taskiq.tasks.email import (
     send_invoice_request_notification_task,
     send_password_reset_email_task,
     send_transcript_email_task,
+    send_verification_email_task,
 )
 from src.utils.time_utils import current_business_time
 
@@ -282,6 +284,41 @@ async def test_send_password_reset_email_task(return_value, side_effect, raises)
         else:
             result = await send_password_reset_email_task("user@example.com", "reset-token-123")
             assert result["status"] == "sent"
+
+
+@pytest.mark.parametrize(
+    "return_value,side_effect,raises",
+    [
+        (True, None, False),
+        (False, None, True),
+        (None, RuntimeError("SMTP error"), True),
+    ],
+    ids=["success", "send_failure", "exception"],
+)
+async def test_send_verification_email_task(return_value, side_effect, raises):
+    with patch("src.taskiq.tasks.email.send_verification_email", new_callable=AsyncMock) as mock_send:
+        if side_effect:
+            mock_send.side_effect = side_effect
+        else:
+            mock_send.return_value = return_value
+
+        if raises:
+            with pytest.raises(RuntimeError):
+                await send_verification_email_task("user@example.com", "verify-token-123")
+        else:
+            result = await send_verification_email_task("user@example.com", "verify-token-123")
+            assert result["status"] == "sent"
+
+
+async def test_the_verification_link_lands_on_the_page_that_can_read_it():
+    with patch("src.taskiq.tasks.email.send_verification_email", new_callable=AsyncMock) as mock_send:
+        mock_send.return_value = True
+
+        await send_verification_email_task("user@example.com", "verify-token-123")
+
+    url = mock_send.await_args.kwargs["verify_url"]
+    assert url == f"{CONFIG.PUBLIC_BASE_URL}/verify-email?token=verify-token-123"
+    assert mock_send.await_args.kwargs["expires_in_hours"] == int(VERIFY_TOKEN_TTL.total_seconds() // 3600)
 
 
 @pytest.mark.parametrize(

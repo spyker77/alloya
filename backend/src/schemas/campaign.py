@@ -10,10 +10,8 @@ from src.enums.assistant import (
     FirstMessageModeEnum,
     YandexAmpluaEnum,
 )
-from src.enums.assistant import (
-    VoiceEnum as VoiceUnion,
-)
-from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
+from src.enums.assistant import VoiceEnum as VoiceUnion
+from src.enums.campaign import CallPurposeEnum, CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum
 from src.security.phone import E164_PATTERN
 from src.utils.cron_utils import CronExpression
@@ -100,6 +98,17 @@ class CampaignUpdate(BaseModel):
     @classmethod
     def _dedupe_call_list(cls, v: list[CampaignContact] | None) -> list[CampaignContact] | None:
         return _dedupe_by_phone(v) if v is not None else None
+
+
+class CampaignAttestationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    campaign_id: UUID
+    text_version: str
+    call_purpose: CallPurposeEnum
+    contact_count: int
+    attested_at: datetime
 
 
 class CampaignResponse(BaseModel):

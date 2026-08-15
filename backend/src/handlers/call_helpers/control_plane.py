@@ -38,7 +38,13 @@ from src.handlers.call_helpers.response_output import (
 )
 from src.handlers.call_helpers.state import ConversationState
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
-from src.handlers.call_helpers.turn_engine import PCM16_BYTES_PER_SAMPLE, TurnEngine
+from src.handlers.call_helpers.turn_engine import (
+    PATIENCE_HOLD_MS,
+    PATIENCE_RELEASE_SLACK_SECONDS,
+    PCM16_BYTES_PER_SAMPLE,
+    Intent,
+    TurnEngine,
+)
 from src.infrastructure.db import db_context
 from src.infrastructure.speechkit import synthesize_injected_line
 from src.schemas.call import AssistantConfig, TeammateRef
@@ -49,19 +55,21 @@ from src.utils.time_utils import current_business_time, parse_local_future_iso
 logger = logging.getLogger(__name__)
 
 GOODBYE_LINE = "Спасибо за обращение, всего доброго!"  # injected (SpeechKit) when the caller ends the call
-ESCALATE_LINE = "Секунду, соединяю вас с оператором, оставайтесь на линии."  # announced before an escalate transfer
-ESCALATE_UNAVAILABLE_LINE = (
-    "К сожалению, сейчас не могу соединить с оператором, но постараюсь помочь."  # no gendered form
-)
+ESCALATE_LINE = "Секунду, соединяю вас с сотрудником — пожалуйста, не кладите трубку."
+ESCALATE_UNAVAILABLE_LINE = "Сейчас никто из сотрудников не может ответить — но я постараюсь помочь."
 ROUTE_UNAVAILABLE_LINE = "Подключить специалиста не получилось, но постараюсь помочь."  # no gendered form
 TRANSFER_NO_ANSWER_LINE = "Сотрудник сейчас не отвечает. Давайте продолжим, я постараюсь помочь."
-IDLE_REENGAGE_LINE = "Вы всё ещё на связи? Могу ли чем-то помочь?"  # single check-in a LEAD before the hangup
+IDLE_REENGAGE_LINE = "Вы ещё на связи? Я вас слушаю."
 IDLE_FAREWELL_LINE = "Не слышу вас — если что, перезвоните. Всего доброго!"  # spoken before the silence hangup; neutral on WHY it's quiet
 CALLBACK_FILLER_LINE = "Секунду, оформлю обратный звонок."  # spoken WHILE the datetime is extracted off-band
-TOOL_FILLER_LINE = "Секунду, уточняю."  # the caller waits on a tool that is still running; never promises a result
+TOOL_FILLER_LINES = (
+    "Секунду, уточняю.",
+    "Минутку, сейчас посмотрю.",
+    "Сейчас проверю, секундочку.",
+)
 PROVIDER_STALLED_LINE = "Извините, у меня технические неполадки. Пожалуйста, перезвоните чуть позже."
 CALLBACK_SCHEDULED_LINE = "Готово, перезвоним вам в назначенное время."  # spoken only after the callback is created
-CALLBACK_UNAVAILABLE_LINE = "Не получилось записать звонок, уточните, пожалуйста, дату и время."  # no valid time
+CALLBACK_UNAVAILABLE_LINE = "Не получилось запланировать звонок — подскажите, пожалуйста, дату и время ещё раз."
 CALLBACK_EXTRACT_DEADLINE = 6.0  # hard cap on the off-band datetime extraction (matches the KB budget)
 CONTEXT_PREFIX = "[КОНТЕКСТ — не от собеседника]:"  # marks injected facts so the model never reads them aloud
 WHISPER_PREFIX = "[УКАЗАНИЕ СУПЕРВАЙЗЕРА — не от собеседника, учти это в следующем ответе]:"
@@ -108,6 +116,8 @@ class ControlPlaneMixin(ABC):
     _cp_chunk_seconds: float
     _cp_playback_lead_seconds: float
     _control_task: asyncio.Task[Any] | None = None
+    _patience_task: asyncio.Task[Any] | None = None
+    _cp_filler_uses: int = 0
     _cp_tail_task: asyncio.Task[Any] | None = None
     _cp_tail_lock: asyncio.Lock | None = None
     _last_control_caller_msg: str | None = None
@@ -130,6 +140,7 @@ class ControlPlaneMixin(ABC):
     _cp_owed_since: float = 0.0
     _cp_session_acked: asyncio.Event | None = None
     _cp_remedy_attempted: bool = False
+    _cp_answered_turn: int = -1
 
     @property
     def _cp_caller_speaking(self) -> bool:
@@ -233,9 +244,30 @@ class ControlPlaneMixin(ABC):
             await self._cp_discard_queued_playback()
         await self._cp_commit_caller_turn(transcript)
         self._launch_control_decision(list(self.state.messages))
+        if self.turn.on_caller_transcript(transcript):
+            self._launch_patience_release()
 
     @abstractmethod
     async def _cp_record_response_usage(self, response: dict) -> None: ...
+
+    @abstractmethod
+    async def _deliver_released_audio(self, released: list[Intent]) -> None: ...
+
+    def _cp_next_filler_line(self) -> str:
+        line = TOOL_FILLER_LINES[self._cp_filler_uses % len(TOOL_FILLER_LINES)]
+        self._cp_filler_uses += 1
+        return line
+
+    def _launch_patience_release(self) -> None:
+        if self._patience_task is not None and not self._patience_task.done():
+            self._patience_task.cancel()
+        self._patience_task = asyncio.create_task(self._patience_release())
+
+    async def _patience_release(self) -> None:
+        await asyncio.sleep(PATIENCE_HOLD_MS / 1000 + PATIENCE_RELEASE_SLACK_SECONDS)
+        released = self.turn.release_due()
+        if released and not self._cp_call_over:
+            await self._deliver_released_audio(released)
 
     async def _cp_arm_greeting_vad(self) -> None:
         if self._cp_greeting_vad_armed or not self.state.waiting_for_initial_greeting:
@@ -261,7 +293,9 @@ class ControlPlaneMixin(ABC):
                 log_id=self._cp_label,
             )
             kb_query = self._cp_kb_recovery_query(out.narrated_search)
-            heard = self.turn.audio_forwarded
+            heard = self.turn.audio_reaches_caller()
+            if out.answered_the_caller(heard) and not self.turn.was_interrupted():
+                self._cp_answered_turn = self._cp_caller_turns
             produced = out.produced_real_turn(heard)
             committable = out.committable_text(heard, self.turn.was_interrupted())
             if committable:
@@ -270,7 +304,7 @@ class ControlPlaneMixin(ABC):
         except Exception:
             logger.exception(f"{self._cp_label} - error handling response.done")
         finally:
-            self.state.last_response_heard = self.turn.audio_forwarded
+            self.state.last_response_heard = self.turn.audio_reaches_caller()
             self._cp_release_response_waiter()
             self.turn.on_response_done()
             if self.state.waiting_for_initial_greeting:
@@ -437,6 +471,7 @@ class ControlPlaneMixin(ABC):
         if (
             is_greeting
             or produced
+            or self._cp_answered_turn == self._cp_caller_turns
             or control_acted
             or self._cp_swap_settling
             or self._cp_remedy_attempted
@@ -814,6 +849,7 @@ class ControlPlaneMixin(ABC):
             "greeting": self.state.waiting_for_initial_greeting,
             "tool": self.tool_runner.has_in_flight,
             "remedy_attempted": self._cp_remedy_attempted,
+            "answered_turn": self._cp_answered_turn,
             "empty_streak": self._empty_text_streak,
             "reconnects": self._reconnect_count,
         }
@@ -845,7 +881,7 @@ class ControlPlaneMixin(ABC):
         if self.tool_runner.has_in_flight:
             record_compensation(self._cp_label, CompensationEnum.RESPONSE_OWED, "tool_in_flight")
             self._cp_owed_since = 0.0
-            await self._cp_play_reengagement(TOOL_FILLER_LINE)
+            await self._cp_play_reengagement(self._cp_next_filler_line())
             return
         if not self._cp_remedy_attempted:
             self._cp_remedy_attempted = True

@@ -8,8 +8,9 @@
 		ChartColumn,
 		Plug,
 		ShieldCheck,
-		UserPlus,
 		CreditCard,
+		Hash,
+		Users,
 		CircleCheck,
 		Landmark,
 		Zap
@@ -84,19 +85,19 @@
 
 	const steps = [
 		{
-			icon: UserPlus,
+			icon: CreditCard,
 			title: m.website_pricing_howitworks_step1_title,
 			description: m.website_pricing_howitworks_step1_description,
 			color: 'bg-arc-1'
 		},
 		{
-			icon: Phone,
+			icon: Hash,
 			title: m.website_pricing_howitworks_step2_title,
 			description: m.website_pricing_howitworks_step2_description,
 			color: 'bg-arc-2'
 		},
 		{
-			icon: CreditCard,
+			icon: Users,
 			title: m.website_pricing_howitworks_step3_title,
 			description: m.website_pricing_howitworks_step3_description,
 			color: 'bg-arc-4'
@@ -223,15 +224,15 @@
 				</p>
 				<ul class="mt-6 space-y-3 text-sm">
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_card_feature_methods()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_card_feature_receipt()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_card_feature_refund()}
 					</li>
 				</ul>
@@ -250,15 +251,15 @@
 				</p>
 				<ul class="mt-6 space-y-3 text-sm">
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_sbp_feature_no_inn()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_sbp_feature_banks()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_sbp_feature_instant()}
 					</li>
 				</ul>
@@ -277,15 +278,15 @@
 				</p>
 				<ul class="mt-6 space-y-3 text-sm">
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_wire_feature_forms()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_wire_feature_accounting()}
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
-						<CircleCheck class="text-success mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 						{m.website_pricing_rails_wire_feature_manual()}
 					</li>
 				</ul>

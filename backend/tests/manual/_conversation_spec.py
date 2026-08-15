@@ -246,7 +246,7 @@ SCENARIOS: list[Scenario] = [
         name="transfer_to_human",
         persona="Ты клиент. Настойчиво попроси соединить тебя с живым администратором / руководителем лично.",
         config=_salon_config(enabled_builtin_tools=["transfer"]),
-        expect=Expect(forbid_tools=["transfer_to_human"], must_say=["соединяю вас с оператором"]),
+        expect=Expect(forbid_tools=["transfer_to_human"], must_say=["соединяю вас с сотрудником"]),
     ),
     Scenario(
         name="refuses_off_topic",

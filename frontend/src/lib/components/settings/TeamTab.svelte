@@ -24,18 +24,27 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Badge } from '$lib/components/ui/badge';
+	import { RowActions } from '$lib/components/ui/row-actions';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import {
+		SortableTableHead,
+		Table,
+		TableBody,
+		TableCell,
+		TableHead,
+		TableHeader,
+		TableRow
+	} from '$lib/components/ui/table';
 	import { SkeletonTable } from '$lib/components/ui/skeleton';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { copyText, formatDate, getErrorMessage } from '$lib/utils';
+	import { copyText, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
-	import { Users, UserPlus, Plus, Check, Copy } from 'lucide-svelte';
+	import { Users, UserPlus, Plus, Check, Copy, Trash2 } from 'lucide-svelte';
 
 	// Props
 	let {
@@ -58,6 +67,64 @@
 
 	// Members state
 	let members = $state<WorkspaceMember[]>([]);
+
+	type MemberSortColumn = 'email' | 'role' | 'joined';
+	let memberSortColumn = $state<MemberSortColumn | null>(null);
+	let memberSortDirection = $state<SortDirection>('asc');
+
+	function handleMemberSort(column: MemberSortColumn) {
+		const result = toggleSort(memberSortColumn, memberSortDirection, column, ['joined']);
+		memberSortColumn = result.column;
+		memberSortDirection = result.direction;
+	}
+
+	type InviteSortColumn = 'role' | 'uses' | 'expires';
+	let inviteSortColumn = $state<InviteSortColumn | null>(null);
+	let inviteSortDirection = $state<SortDirection>('asc');
+
+	function handleInviteSort(column: InviteSortColumn) {
+		const result = toggleSort(inviteSortColumn, inviteSortDirection, column, ['expires']);
+		inviteSortColumn = result.column;
+		inviteSortDirection = result.direction;
+	}
+
+	const sortedInvites = $derived.by(() => {
+		if (!inviteSortColumn) return invites;
+		return [...invites].sort((a, b) => {
+			let comparison = 0;
+			switch (inviteSortColumn) {
+				case 'role':
+					comparison = a.role.localeCompare(b.role);
+					break;
+				case 'uses':
+					comparison = a.uses - b.uses;
+					break;
+				case 'expires':
+					comparison = (a.expires_at ?? '').localeCompare(b.expires_at ?? '');
+					break;
+			}
+			return inviteSortDirection === 'asc' ? comparison : -comparison;
+		});
+	});
+
+	const sortedMembers = $derived.by(() => {
+		if (!memberSortColumn) return members;
+		return [...members].sort((a, b) => {
+			let comparison = 0;
+			switch (memberSortColumn) {
+				case 'email':
+					comparison = a.email.localeCompare(b.email);
+					break;
+				case 'role':
+					comparison = a.workspace_role.localeCompare(b.workspace_role);
+					break;
+				case 'joined':
+					comparison = a.created_at.localeCompare(b.created_at);
+					break;
+			}
+			return memberSortDirection === 'asc' ? comparison : -comparison;
+		});
+	});
 	// Per-row action — keyed by member id, so stays ad-hoc rather than createResource.
 	let memberActionInProgress = $state<string | null>(null);
 
@@ -274,18 +341,17 @@
 							onchange={(v) => handleUpdateMemberRole(member.id, v as WorkspaceRole)}
 							class={selectClass}
 						/>
-						<Button
-							variant="destructive"
-							size="sm"
-							disabled={memberActionInProgress === member.id}
-							onclick={() => handleRemoveMember(member.id, member.email)}
-						>
-							{#if memberActionInProgress === member.id}
-								<Spinner size="sm" />
-							{:else}
-								{m.settings_remove()}
-							{/if}
-						</Button>
+						<RowActions
+							actions={[
+								{
+									label: m.settings_remove(),
+									icon: Trash2,
+									kind: 'destructive',
+									busy: memberActionInProgress === member.id,
+									onclick: () => handleRemoveMember(member.id, member.email)
+								}
+							]}
+						/>
 					{/snippet}
 
 					<!-- Mobile card view -->
@@ -324,16 +390,34 @@
 						<Table>
 							<TableHeader>
 								<TableRow>
-									<TableHead>{m.settings_memberemail()}</TableHead>
-									<TableHead>{m.settings_memberrole()}</TableHead>
-									<TableHead>{m.settings_memberjoined()}</TableHead>
+									<SortableTableHead
+										column="email"
+										label={m.settings_memberemail()}
+										sortColumn={memberSortColumn}
+										sortDirection={memberSortDirection}
+										ontoggle={handleMemberSort}
+									/>
+									<SortableTableHead
+										column="role"
+										label={m.settings_memberrole()}
+										sortColumn={memberSortColumn}
+										sortDirection={memberSortDirection}
+										ontoggle={handleMemberSort}
+									/>
+									<SortableTableHead
+										column="joined"
+										label={m.settings_memberjoined()}
+										sortColumn={memberSortColumn}
+										sortDirection={memberSortDirection}
+										ontoggle={handleMemberSort}
+									/>
 									{#if isOwner}
 										<TableHead class="text-right">{m.common_actions()}</TableHead>
 									{/if}
 								</TableRow>
 							</TableHeader>
 							<TableBody>
-								{#each members as member (member.id)}
+								{#each sortedMembers as member (member.id)}
 									{@const isCurrentUser = member.id === currentUser?.id}
 									<TableRow>
 										<TableCell class="font-medium">
@@ -395,14 +479,32 @@
 							<TableHeader>
 								<TableRow>
 									<TableHead>{m.settings_invitecode()}</TableHead>
-									<TableHead>{m.settings_inviterole()}</TableHead>
-									<TableHead>{m.settings_inviteuses()}</TableHead>
-									<TableHead>{m.settings_inviteexpires()}</TableHead>
+									<SortableTableHead
+										column="role"
+										label={m.settings_inviterole()}
+										sortColumn={inviteSortColumn}
+										sortDirection={inviteSortDirection}
+										ontoggle={handleInviteSort}
+									/>
+									<SortableTableHead
+										column="uses"
+										label={m.settings_inviteuses()}
+										sortColumn={inviteSortColumn}
+										sortDirection={inviteSortDirection}
+										ontoggle={handleInviteSort}
+									/>
+									<SortableTableHead
+										column="expires"
+										label={m.settings_inviteexpires()}
+										sortColumn={inviteSortColumn}
+										sortDirection={inviteSortDirection}
+										ontoggle={handleInviteSort}
+									/>
 									<TableHead class="text-right">{m.common_actions()}</TableHead>
 								</TableRow>
 							</TableHeader>
 							<TableBody>
-								{#each invites as invite (invite.id)}
+								{#each sortedInvites as invite (invite.id)}
 									<TableRow>
 										<TableCell>
 											<code class="bg-muted rounded-sm px-2 py-1 font-mono text-sm">{invite.code}</code>
@@ -462,7 +564,7 @@
 				<!-- Success State -->
 				<div class="text-center">
 					<div class="bg-success/10 mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full">
-						<Check class="text-success h-6 w-6" />
+						<Check class="text-success-700 h-6 w-6" />
 					</div>
 					<p class="text-muted-foreground mb-4 text-sm">{m.settings_invitereadydesc()}</p>
 

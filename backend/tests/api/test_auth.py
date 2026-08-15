@@ -364,6 +364,28 @@ async def test_forgot_password(test_client, test_user, email, expect_dispatch):
         mock_task.kiq.assert_not_awaited()
 
 
+async def test_forgot_password_sends_the_first_letter_then_stops(test_client, test_user):
+    with patch("src.api.auth.send_password_reset_email_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+        for _ in range(6):
+            await test_client.post("/auth/password/forgot", json={"email": test_user.user.email})
+
+    assert 1 <= mock_task.kiq.await_count <= 3
+
+
+async def test_forgot_password_limit_is_per_address_not_global(test_client, test_user, create_test_user):
+    with patch("src.api.auth.send_password_reset_email_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+        for _ in range(6):
+            await test_client.post("/auth/password/forgot", json={"email": test_user.user.email})
+        spent = mock_task.kiq.await_count
+
+        other = await create_test_user()
+        await test_client.post("/auth/password/forgot", json={"email": other.user.email})
+
+    assert mock_task.kiq.await_count == spent + 1
+
+
 async def test_forgot_password_anti_enumeration(test_client, test_user):
     with patch("src.api.auth.send_password_reset_email_task") as mock_task:
         mock_task.kiq = AsyncMock()

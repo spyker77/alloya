@@ -3,8 +3,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from src.ai.tool_call_parsing import RealtimeLeakGuard
+from src.handlers.call_helpers.turn_patience import unfinished_caller_turn
 
 PCM16_BYTES_PER_SAMPLE = 2
+
+PATIENCE_HOLD_MS = 1200
+PATIENCE_RELEASE_SLACK_SECONDS = 0.05
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,11 @@ class TurnEngine:
         self.last_provider_event_kind = ""
         self.response_in_flight = False
         self.heard_ms: int | None = None
+        self.patience_deadline: float | None = None
+        self.held_item: str | None = None
+        self.held_deltas: list[str] = []
+        self.held_response_done = False
+        self.condemn_response = False
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
         self.leak_guard.feed_text_delta(delta, tool_names)
@@ -77,9 +86,63 @@ class TurnEngine:
         self.last_assistant_item = None
         return item
 
+    def on_caller_transcript(self, text: str) -> bool:
+        if self.audio_forwarded or self.patience_deadline is not None:
+            return False
+        if not unfinished_caller_turn(text):
+            return False
+        self.patience_deadline = self._now() + PATIENCE_HOLD_MS / 1000
+        return True
+
+    def patience_active(self) -> bool:
+        return self.patience_deadline is not None and self._now() < self.patience_deadline
+
+    def gate_audio(self, item_id: str | None, delta: str) -> list[Intent] | None:
+        if self.condemn_response:
+            if item_id and item_id != self.discarded_item_id:
+                self.condemn_response = False
+                self.discarded_item_id = item_id
+                return [TruncateResponse(item_id, 0)]
+            return []
+        if not self.patience_active():
+            return None
+        if item_id and item_id != self.held_item:
+            self.held_item = item_id
+            self.held_deltas = []
+            self.last_assistant_item = item_id
+            self.discarded_item_id = None
+        self.held_deltas.append(delta)
+        return []
+
+    def release_due(self) -> list[Intent]:
+        if self.patience_deadline is None or self._now() < self.patience_deadline:
+            return []
+        self.patience_deadline = None
+        deltas, item = self.held_deltas, self.held_item
+        self.held_deltas, self.held_item = [], None
+        deferred_done = self.held_response_done
+        self.held_response_done = False
+        out: list[Intent] = []
+        if deltas and not self.is_audio_dropped(item):
+            self.caller_speaking = False
+            self.response_start_monotonic = self._now()
+            self.response_audio_bytes = 0
+            for delta in deltas:
+                self.response_audio_bytes += _decoded_len(delta)
+                out.append(ForwardAudio(delta))
+            self.mark_audio_out()
+        if deferred_done:
+            self.audio_forwarded = False
+            self.heard_ms = None
+            self.last_assistant_item = None
+        return out
+
     def on_audio_delta(self, item_id: str | None, delta: str) -> list[Intent]:
         if self.is_audio_dropped(item_id):
             return []
+        gated = self.gate_audio(item_id, delta)
+        if gated is not None:
+            return gated
         self.account_audio_out(item_id, delta)
         return [ForwardAudio(delta)]
 
@@ -103,8 +166,28 @@ class TurnEngine:
         self.audio_forwarded = True
         self.last_audio_out_monotonic = self._now()
 
+    def audio_reaches_caller(self) -> bool:
+        return self.audio_forwarded or bool(self.held_deltas)
+
     def on_speech_started(self) -> list[Intent]:
         self.caller_speaking = True
+        if self.patience_deadline is not None:
+            self.patience_deadline = None
+            held = self.held_item
+            self.held_item = None
+            self.held_deltas = []
+            deferred_done = self.held_response_done
+            self.held_response_done = False
+            if held is not None:
+                self.discarded_item_id = held
+                self.last_assistant_item = None
+                if deferred_done:
+                    self.leak_guard.reset()
+                    self.audio_forwarded = False
+                return [TruncateResponse(held, 0)]
+            if self.response_in_flight:
+                self.condemn_response = True
+            return []
         item = self.discard_active()
         if item is None:
             return []
@@ -118,6 +201,12 @@ class TurnEngine:
         return []
 
     def on_response_done(self) -> None:
+        self.condemn_response = False
+        if self.held_deltas:
+            self.held_response_done = True
+            self.leak_guard.reset()
+            self.response_in_flight = False
+            return
         self.leak_guard.reset()
         self.audio_forwarded = False
         self.heard_ms = None

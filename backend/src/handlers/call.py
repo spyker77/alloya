@@ -12,22 +12,42 @@ from fastapi.websockets import WebSocketDisconnect
 from sqlalchemy import update
 
 from src.ai.call_analyst import analyze_sentiment, classify_call_outcome
-from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL, serialize_units
+from src.ai.models import (
+    DEFAULT_AGENT_MODEL,
+    DEFAULT_REALTIME_MODEL,
+    STREAMING_STT_MODEL,
+    Unit,
+    serialize_units,
+)
 from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.enums.billing import CostCategoryEnum
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.conversion import ConversionGoalEnum
-from src.enums.telephony import AudioSourceEnum, CallDirectionEnum, CallStatusEnum, EndCallReasonEnum
+from src.enums.telephony import (
+    AudioSourceEnum,
+    CallDirectionEnum,
+    CallStatusEnum,
+    EndCallReasonEnum,
+    MessageKindEnum,
+    SpeakerEnum,
+    TurnPlacementEnum,
+)
 from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.audio_clock import AudioClock
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
+from src.handlers.call_helpers.constants import AUDIO, LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import WHISPER_PREFIX, ControlPlaneMixin
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.handover_transcript import HandoverTranscriber
 from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
-from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, supersedes_last_caller
+from src.handlers.call_helpers.messages import (
+    MessageBuilder,
+    MessageInput,
+    is_meaningful_transcript,
+    supersedes_last_caller,
+)
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.persistence import persist_call_record
 from src.handlers.call_helpers.provider import connect_realtime_ws
@@ -51,9 +71,10 @@ from src.handlers.call_helpers.telephony.events import (
 )
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.tools import CallToolsExecutor
-from src.handlers.call_helpers.turn_engine import TruncateResponse, TurnEngine
+from src.handlers.call_helpers.turn_engine import ForwardAudio, Intent, TruncateResponse, TurnEngine, truncate_command
 from src.infrastructure.db import db_context
 from src.infrastructure.storage import save_file
+from src.infrastructure.transcription import TranscriptUpdate
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.message import Message
@@ -126,6 +147,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
         self.active_assistant_id = call.assistant_id
         self.pcm_mirror_warned: set[AudioSourceEnum] = set()
+        self.handover_transcriber: HandoverTranscriber | None = None
+        self.handover_offsets: dict[SpeakerEnum, int | None] = {}
         self.clock = ConversationClock()
         self.turn = TurnEngine(self.clock.now)
         self.audio_clock = AudioClock()
@@ -202,22 +225,36 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def initialize_session(self, provider_ws) -> None:
         await self._cp_open_session(provider_ws)
 
-    async def update_call_messages(self, message: MessageInput) -> None:
+    def _own_row_since_handover(self, speaker: SpeakerEnum) -> Message | None:
+        for m in reversed(self.state.messages):
+            if m.kind is MessageKindEnum.HANDOVER:
+                return None
+            if m.speaker == speaker:
+                return m
+        return None
+
+    async def update_call_messages(self, message: MessageInput) -> bool:
         if self.state.messages:
             last_msg = self.state.messages[-1]
-            if last_msg.speaker == message.speaker and last_msg.content == message.content:
-                return
-
-            if supersedes_last_caller(last_msg, message.content):
-                last_msg.content = message.content
+            if message.turn is TurnPlacementEnum.INFERRED:
+                if last_msg.speaker == message.speaker and last_msg.content == message.content:
+                    return False
+                open_turn = last_msg if supersedes_last_caller(last_msg, message.content) else None
+            else:
+                own_last = self._own_row_since_handover(message.speaker)
+                if own_last is not None and own_last.content == message.content:
+                    return False
+                open_turn = own_last if message.turn is TurnPlacementEnum.OPEN_TURN else None
+            if open_turn is not None:
+                open_turn.content = message.content
                 async with db_context() as db:
                     await db.execute(
-                        update(Message).where(Message.id == last_msg.id).values(content=message.content),
+                        update(Message).where(Message.id == open_turn.id).values(content=message.content),
                         execution_options={"synchronize_session": False},
                     )
                     await db.commit()
-                await self._publish_live_transcript(last_msg)
-                return
+                await self._publish_live_transcript(open_turn, replaces_open_turn=True)
+                return True
 
         # Use in-memory list length (before append) to avoid lazy loading self.call.messages.
         sequence = len(self.state.messages)
@@ -237,9 +274,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
             db.add(new_message)
             await db.commit()
 
-        await self._publish_live_transcript(new_message)
+        await self._publish_live_transcript(new_message, replaces_open_turn=False)
+        return True
 
-    async def _publish_live_transcript(self, msg: Message) -> None:
+    async def _publish_live_transcript(self, msg: Message, replaces_open_turn: bool) -> None:
         if not self.call.workspace_id:
             return
         await publish_workspace_event(
@@ -251,6 +289,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                     kind=msg.kind,
                     message=msg.content,
                     audio_offset_ms=msg.audio_offset_ms,
+                    replaces_open_turn=replaces_open_turn,
                 ),
             ),
         )
@@ -767,6 +806,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
             pcm16 = ulaw2lin(base64.b64decode(mulaw_b64))
             if self.recorder:
                 self.recorder.enqueue(source, pcm16)
+            if self.handover_transcriber:
+                self.handover_transcriber.feed(source, pcm16)
             if self.live_manager:
                 await self.live_manager.publish_audio(self.call.id, base64.b64encode(pcm16).decode())
         except Exception as e:
@@ -791,6 +832,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
         item_id = response.get("item_id")
         if item_id and item_id == self.turn.discarded_item_id:
             return  # barge-in: drop the interrupted response's tail (Yandex streams past truncate + send_clear)
+        gated = self.turn.gate_audio(item_id, response["delta"])
+        if gated is not None:
+            for intent in gated:
+                if isinstance(intent, TruncateResponse):
+                    await self._send_zero_truncate(intent.item_id)
+            return
         if not await self._emit_audio_frame(response["delta"]):
             return
 
@@ -824,7 +871,27 @@ class CallWebSocketHandler(ControlPlaneMixin):
         if cut is None:
             await self._clear_carrier_queue()
             return
+        if cut.audio_end_ms == 0 and not self.turn.audio_forwarded:
+            await self._send_zero_truncate(cut.item_id)
+            return
         await self._truncate_and_clear(cut.item_id)
+
+    async def _send_zero_truncate(self, item: str) -> None:
+        if self.provider_ws:
+            with contextlib.suppress(Exception):
+                await self.provider_ws.send(orjson.dumps(truncate_command(TruncateResponse(item, 0))).decode())
+
+    async def _deliver_released_audio(self, released: list[Intent]) -> None:
+        if self.state.finalized or self._cp_ending:
+            return
+        self.state.response_start_timestamp = self.state.latest_media_timestamp
+        self.state.response_start_offset_ms = self.recorder.get_offset_ms() if self.recorder else None
+        self.state.pending_response_event.clear()
+        for intent in released:
+            if isinstance(intent, ForwardAudio) and not await self._emit_audio_frame(intent.delta):
+                return
+        self.clock.mark_activity()
+        self._cp_hold_through_playback()
 
     async def _truncate_and_clear(self, item: str) -> None:
         self.turn.heard_ms = 0
@@ -872,7 +939,47 @@ class CallWebSocketHandler(ControlPlaneMixin):
         if provider_ws is not None:
             with contextlib.suppress(Exception):
                 await provider_ws.close()
-        logger.info(f"Call {self.call_id} - *** MONITORING *** AI silent, bridge recording the human conversation")
+        self.handover_transcriber = HandoverTranscriber(
+            call_id=self.call_id,
+            sample_rate=AUDIO.SAMPLE_RATE,
+            on_update=self._commit_handover_transcript,
+        )
+        logger.info(f"Call {self.call_id} - *** MONITORING *** AI silent, transcribing the human conversation")
+
+    async def _record_transcription_cost(self, billed_seconds: float) -> None:
+        if billed_seconds <= 0:
+            return
+        try:
+            await CostService.record_cost(
+                workspace_id=self.call.workspace_id,
+                call_id=self.call.id,
+                category=CostCategoryEnum.HANDOVER_TRANSCRIPTION,
+                model=STREAMING_STT_MODEL,
+                units={Unit.INPUT_AUDIO_SECOND: billed_seconds},
+            )
+        except Exception:
+            logger.warning(f"Call {self.call_id} - {billed_seconds}s of transcription went unmetered", exc_info=True)
+
+    async def _commit_handover_transcript(self, speaker: SpeakerEnum, update: TranscriptUpdate) -> None:
+        if not is_meaningful_transcript(update.text):
+            return
+        turn_open = speaker in self.handover_offsets
+        if turn_open:
+            offset = self.handover_offsets[speaker]
+        else:
+            offset = self.recorder.get_offset_ms() if self.recorder else None
+        written = await self.update_call_messages(
+            MessageBuilder.live_speech_message(
+                speaker=speaker,
+                content=update.text,
+                audio_offset_ms=offset,
+                turn=TurnPlacementEnum.OPEN_TURN if turn_open else TurnPlacementEnum.NEW_TURN,
+            )
+        )
+        if update.is_final:
+            self.handover_offsets.pop(speaker, None)
+        elif written and not turn_open:
+            self.handover_offsets[speaker] = offset
 
     async def request_hangup(self, mode: HangupMode = HangupMode.IMMEDIATE) -> None:
         if self.hangup_state.requested or self.hangup_state.closing:
@@ -942,6 +1049,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         self.state.finalized = True
         self.tasks.cancel_all()
+
+        if self.handover_transcriber:
+            await self.handover_transcriber.aclose()
+            await self._record_transcription_cost(self.handover_transcriber.billed_seconds())
+            self.handover_transcriber = None
 
         if self.state.call_end_time is None:
             self.state.call_end_time = utcnow()
@@ -1170,6 +1282,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         self.state.finalized = True
         self.tasks.cancel_all()
+
+        if self.handover_transcriber:
+            await self.handover_transcriber.aclose()
+            await self._record_transcription_cost(self.handover_transcriber.billed_seconds())
+            self.handover_transcriber = None
         self.state.call_end_time = utcnow()
 
         logger.error(f"Call {self.call_id} failed: {error_message}")

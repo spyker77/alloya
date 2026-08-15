@@ -55,7 +55,7 @@ Every `npm run X` has a `make frontend-X` alias at the repo root for parity with
 | Guardrail               | Catches                                                    | Config                                    |
 | ----------------------- | ---------------------------------------------------------- | ----------------------------------------- |
 | `svelte-check` strict   | TypeScript + Svelte type errors                            | `tsconfig.json`                           |
-| `detect-orphan-*`       | Message keys in `messages.ts` with no call site            | `scripts/detect-orphan-messages.mjs`      |
+| `detect-orphan-*`       | Message keys in `messages-*.ts` with no call site          | `scripts/detect-orphan-messages.mjs`      |
 | `detect-missing-*`      | Backend `_i18n_key="..."` strings not exported by frontend | `scripts/detect-missing-translations.mjs` |
 | `bundle:budget`         | Server messages >500 KB, client JS >2.5 MB                 | `scripts/check-bundle-budget.mjs`         |
 | `RussianPluralForms`    | `plural()` calls missing one of `one`/`few`/`many`/`other` | `src/lib/i18n/plural.ts` (type-level)     |

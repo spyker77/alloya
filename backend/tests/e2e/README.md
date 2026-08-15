@@ -11,6 +11,28 @@ command `uvicorn ...livekit_dispatcher:create_app`) + `livekit-server` + `liveki
 is the only mock, wired in via the `YANDEX_REALTIME_BASE_URL` seam; the media leg uses `ws` via the
 `MEDIA_STREAM_SCHEME` seam (default `wss` in prod).
 
+## Every suite, and what it is for
+
+Each target boots its own stack and selects one suite; they are not run by `make backend-test`.
+Regenerate this table from the Makefile's `##` help text when targets change.
+
+| Target | What it proves |
+| --- | --- |
+| `make e2e-acksilent` | Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried |
+| `make e2e-barge` | Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT |
+| `make e2e-chain` | Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor |
+| `make e2e-escalate` | Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded |
+| `make e2e-handoff` | Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap |
+| `make e2e-live` | Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed |
+| `make e2e-playback` | Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it |
+| `make e2e-recording` | Recording e2e on its OWN stack: full ~31s call → mp3 → MinIO → billed duration |
+| `make e2e-reroute` | Two-turn caller tape: routes once, then a waiting caller must NOT be routed again |
+| `make e2e-stall` | Stalled-provider e2e: caller speaks, model answers nothing → watchdog re-drives, reconnects, then ends |
+| `make e2e-telephony` | Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve) |
+| `make e2e-transfer` | Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? |
+| `make e2e-webstall` | Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing |
+| `make e2e-write` | Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome |
+
 ## Runs in the default suite (fast, no Docker)
 
 - **`test_fake_yandex.py`** — verifies `fake_yandex.py` (the offline Yandex realtime stand-in) emits the real
@@ -50,6 +72,23 @@ identical repeat replayed from the ledger instead of rewritten, a value never re
 and then let through, a write the vendor accepts and never answers settling as outcome-unknown and never being
 retried, and `MAX_WRITES_PER_CALL` refusing the extra write while the call keeps talking. All five assert on
 what the **vendor** received and what the caller was told — never on internal call counts.
+
+## Layer 4 — live events (`test_live_events.py`, `make e2e-live`)
+
+The only e2e that watches what the **dashboard** sees. A real inbound call runs while an authenticated client
+sits on `/api/live/ws` — the same socket `LiveCallsStore` consumes — and the test asserts the frame sequence
+(`active_calls` → `call_started` → `transcript_update` → `call_ended`), that the assistant's real greeting
+arrives on it, and that every field path the store reads is still emitted. Before this layer the only live-WS
+coverage was auth rejection, so a rename on the publisher side could have silently blanked Мониторинг.
+
+It also owns `tapes/live_events.json`, recorded from a real call with `RECORD_LIVE_TAPE=1 make e2e-live` and
+replayed against the real store by `frontend/tests/lib/stores/live-calls-tape.test.ts`. That tape is the wire
+contract: the backend run compares its observed shape against it and fails on drift, and the frontend replays
+it in the normal (Docker-free) suite. Hand-written frontend fixtures cannot keep the two sides honest on their
+own — the tape immediately caught that `call_started` really carries `status: null`, a case no fixture had.
+
+Note the **web leg emits no live events at all** (`WebCallHandler` never publishes them), so playground calls
+are invisible to Мониторинг; this layer therefore runs on telephony, which is the production path anyway.
 
 ## Complementary: 2-DID prod canary (not in this dir)
 

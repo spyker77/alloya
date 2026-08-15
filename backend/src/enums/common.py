@@ -52,6 +52,8 @@ WORKSPACE_ROLE_RANK = {
 class TokenTypeEnum(StrEnum):
     ACCESS = "access"
     REFRESH = "refresh"
+    RESET = "reset"
+    VERIFY = "verify"
     DEMO = "demo"
     STREAM = "stream"
 

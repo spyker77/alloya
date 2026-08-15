@@ -98,9 +98,16 @@ class MessageKindEnum(StrEnum):
     INTERNAL = "internal"  # tool output, lifecycle and failsafe lines — never shown to a customer
 
 
+class TurnPlacementEnum(StrEnum):
+    INFERRED = "inferred"
+    NEW_TURN = "new_turn"
+    OPEN_TURN = "open_turn"
+
+
 class SpeakerEnum(StrEnum):
     CALLER = "caller"
     ASSISTANT = "assistant"
+    OPERATOR = "operator"
     TOOL_CALL = "tool_call"
     SYSTEM = "system"
 

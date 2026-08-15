@@ -14,3 +14,12 @@ class CampaignStatusEnum(StrEnum):
     PAUSED = "paused"
     COMPLETED = "completed"
     STOPPED = "stopped"
+
+
+class CallPurposeEnum(StrEnum):
+    INFORMING = "informing"
+    SERVICE = "service"
+    SALES = "sales"
+
+
+SELF_SERVE_CALL_PURPOSES = (CallPurposeEnum.INFORMING, CallPurposeEnum.SERVICE)

@@ -62,7 +62,7 @@ async def test_the_transfer_dial_waits_for_pickup_but_origination_does_not():
 
     client = LiveKitControlClient()
     client._api = lambda: _Lk()
-    client._resolve_outbound_trunk_id = AsyncMock(return_value="trunk-1")
+    client.resolve_outbound_trunk_id = AsyncMock(return_value="trunk-1")
 
     await client.transfer_call("room-1", "+79991234567")
     await client.dial_outbound("room-2", "+79991234567", "+74950000000", "trunk-2")
@@ -128,7 +128,7 @@ async def test_no_operator_is_dialled_into_a_room_the_caller_already_left():
 
     client = LiveKitControlClient()
     client._api = lambda: _Lk()
-    client._resolve_outbound_trunk_id = AsyncMock(return_value="trunk-1")
+    client.resolve_outbound_trunk_id = AsyncMock(return_value="trunk-1")
 
     assert await client.transfer_call("room-gone", "+79991234567") is False
     assert dialled == []

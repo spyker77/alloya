@@ -28,6 +28,23 @@ export const auth_hasaccount = (): string => 'Уже есть профиль?';
 export const auth_hidepassword = (): string => 'Скрыть пароль';
 export const auth_passwordsmatch = (): string => 'Пароли совпадают';
 export const auth_passwordsmismatch_inline = (): string => 'Пароли не совпадают';
+export const auth_verifyemail = (): string => 'Подтверждение почты';
+export const auth_verifyemail_subtitle = (p: { email: string }): string =>
+	`Подтвердите адрес ${p.email}, чтобы открыть звонки на реальные номера, аренду номеров и оплату.`;
+export const auth_verifyemail_btn = (): string => 'Подтвердить почту';
+export const auth_verifyingemail = (): string => 'Подтверждаем…';
+export const auth_verifyemail_done = (): string => 'Почта подтверждена';
+export const auth_verifyemail_done_desc = (): string =>
+	'Спасибо! Теперь вам доступны звонки на реальные номера, аренда номеров и оплата.';
+export const auth_verifyemail_invalid = (): string => 'Не удалось открыть ссылку';
+export const auth_verifyemail_invalid_desc = (): string =>
+	'Возможно, ссылка устарела или прервалась связь. Попробуйте ещё раз — а за новым письмом войдите в кабинет.';
+export const auth_verifyemail_resend = (): string => 'Отправить письмо ещё раз';
+export const auth_verifyemail_sending = (): string => 'Отправляем…';
+export const auth_verifyemail_retry = (): string => 'Попробовать ещё раз';
+export const auth_verifyemail_loading = (): string => 'Проверяем ссылку…';
+export const auth_verifyemail_resent = (): string => 'Если адрес ждёт подтверждения, письмо уже в пути.';
+export const auth_verifyemail_todashboard = (): string => 'Перейти в кабинет';
 export const auth_invalidresetlink = (): string => 'Недействительная или просроченная ссылка';
 export const auth_invalidresetlink_desc = (): string =>
 	'Срок действия ссылки мог истечь, или она уже была использована.';
@@ -39,7 +56,7 @@ export const auth_nameplaceholder = (): string => 'Иван Иванов';
 export const auth_newpassword = (): string => 'Новый пароль';
 export const auth_noaccount = (): string => 'Нет профиля?';
 export const auth_password = (): string => 'Пароль';
-export const auth_passwordresetdone = (): string => 'Пароль успешно сброшен';
+export const auth_passwordresetdone = (): string => 'Пароль сброшен';
 export const auth_passwordresetdone_desc = (): string => 'Ваш пароль обновлён. Теперь вы можете войти с новым паролем.';
 export const auth_registering = (): string => 'Создание профиля...';
 export const auth_registersubtitle = (): string => 'Создайте профиль и начните работу.';
@@ -159,16 +176,17 @@ export const nav_calls = (): string => 'Звонки';
 export const nav_campaigns = (): string => 'Кампании';
 export const nav_collapsesidebar = (): string => 'Свернуть меню';
 export const nav_darkmode = (): string => 'Ночь';
-export const nav_dashboard = (): string => 'Главная';
+export const nav_dashboard = (): string => 'Сводка';
 export const nav_expandsidebar = (): string => 'Развернуть меню';
 export const nav_integrations = (): string => 'Интеграции';
-export const nav_knowledge = (): string => 'База знаний';
+export const nav_knowledge = (): string => 'Знания';
 export const nav_lightmode = (): string => 'День';
 export const nav_live = (): string => 'Мониторинг';
 export const nav_logout = (): string => 'Выйти';
 export const nav_mainnavigation = (): string => 'Основная навигация';
 export const nav_search = (): string => 'Поиск';
-export const nav_settings = (): string => 'Настройки';
+export const nav_account = (): string => 'Аккаунт';
+export const nav_numbers = (): string => 'Номера';
 export const nav_sidebar = (): string => 'Боковое меню';
 export const nav_skiptocontent = (): string => 'Перейти к содержимому';
 export const nav_teams = (): string => 'Команды';
@@ -183,8 +201,7 @@ export const pagination_showing = (p: { from: string | number; to: string | numb
 export const settings_backtodashboard = (): string => 'Назад на главную';
 export const settings_invitecoderequired = (): string =>
 	'Для присоединения к рабочему пространству необходим код приглашения';
-export const settings_joinedworkspace = (): string =>
-	'Вы успешно присоединились к рабочему пространству! Перенаправление...';
+export const settings_joinedworkspace = (): string => 'Вы присоединились к рабочему пространству. Перенаправление...';
 export const settings_joiningworkspace = (): string => 'Присоединение к рабочему пространству...';
 export const settings_joinworkspacedesc = (): string =>
 	'Вас пригласили присоединиться к командному рабочему пространству.';

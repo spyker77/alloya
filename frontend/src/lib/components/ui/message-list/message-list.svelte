@@ -81,7 +81,7 @@
 	{#if userHasScrolledUp}
 		<div class="absolute right-4 bottom-4 z-10">
 			<button
-				class="glass text-muted-foreground hover:text-foreground border-border cursor-pointer rounded-full border p-2 shadow-lg transition-colors"
+				class="glass text-muted-foreground hover:text-foreground border-border shadow-soft-lg cursor-pointer rounded-full border p-2 transition-colors"
 				onclick={scrollToBottom}
 				title={m.messagelist_scrolltolatest()}
 			>

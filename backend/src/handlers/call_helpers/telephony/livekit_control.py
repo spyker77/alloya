@@ -17,6 +17,10 @@ TRANSFER_RING_TIMEOUT = timedelta(seconds=18)
 ROOM_ALREADY_GONE = "not_found"  # LiveKit Twirp code when the room no longer exists
 
 
+class OutboundTrunkError(RuntimeError):
+    pass
+
+
 class LiveKitControlClient:
     def _api(self) -> api.LiveKitAPI:
         return livekit_api()  # a method (not inlined) so tests can monkeypatch the client's LiveKit API
@@ -43,20 +47,23 @@ class LiveKitControlClient:
             return False
         return True
 
-    async def _resolve_outbound_trunk_id(self) -> str | None:
+    async def _list_outbound_trunks(self) -> list:
+        async with self._client() as lk:
+            resp = await lk.sip.list_sip_outbound_trunk(api.ListSIPOutboundTrunkRequest())
+        return list(resp.items)
+
+    async def resolve_outbound_trunk_id(self) -> str:
         name = CONFIG.LIVEKIT_SIP_OUTBOUND_TRUNK_NAME
         if not name:
-            return None
+            raise OutboundTrunkError("LIVEKIT_SIP_OUTBOUND_TRUNK_NAME is not configured")
         try:
-            async with self._client() as lk:
-                resp = await lk.sip.list_sip_outbound_trunk(api.ListSIPOutboundTrunkRequest())
-        except Exception:
-            logger.exception("Error listing LiveKit outbound trunks")
-            return None
-        match = next((t for t in resp.items if t.name == name), None)
+            trunks = await self._list_outbound_trunks()
+        except Exception as e:
+            raise OutboundTrunkError(f"LiveKit is unreachable while listing outbound trunks: {e}") from e
+        match = next((t for t in trunks if t.name == name), None)
         if match is None:
-            logger.warning(f"No LiveKit outbound trunk named {name!r}")
-            return None
+            available = ", ".join(sorted(t.name for t in trunks)) or "none"
+            raise OutboundTrunkError(f"LiveKit has no trunk named {name!r} (available: {available})")
         return match.sip_trunk_id
 
     async def _create_sip_participant(
@@ -117,11 +124,9 @@ class LiveKitControlClient:
             "wait_for_answer": wait_for_answer,
         }
 
-        resolved = trunk_id if trunk_id is not None else await self._resolve_outbound_trunk_id()
-        if not resolved:
-            logger.warning(f"No outbound LiveKit trunk available, cannot {action}")
-            return False
-        return await self._create_sip_participant(trunk_id=resolved, **call)
+        if trunk_id is None:
+            trunk_id = await self.resolve_outbound_trunk_id()
+        return await self._create_sip_participant(trunk_id=trunk_id, **call)
 
     async def _room_has_participants(self, room_name: str) -> bool:
         try:
@@ -138,16 +143,20 @@ class LiveKitControlClient:
         if not await self._room_has_participants(call_sid):
             logger.info(f"Refusing transfer to {to_number}: room {call_sid} is empty — the caller already left")
             return False
-        return await self._dial_sip_participant(
-            room_name=call_sid,
-            to_number=to_number,
-            identity=f"transfer-{to_number}",
-            name="Human agent",
-            action="transfer",
-            from_number=None,  # human transfer presents the trunk's default caller-ID
-            trunk_id=None,  # always the shared platform trunk
-            wait_for_answer=True,  # the caller is already on the line; "dialled" is not "connected"
-        )
+        try:
+            return await self._dial_sip_participant(
+                room_name=call_sid,
+                to_number=to_number,
+                identity=f"transfer-{to_number}",
+                name="Human agent",
+                action="transfer",
+                from_number=None,  # human transfer presents the trunk's default caller-ID
+                trunk_id=None,  # always the shared platform trunk
+                wait_for_answer=True,  # the caller is already on the line; "dialled" is not "connected"
+            )
+        except OutboundTrunkError as e:
+            logger.warning(f"Cannot transfer: {e}")
+            return False
 
     async def dial_outbound(self, room_name: str, to_number: str, from_number: str, trunk_id: str | None) -> bool:
         return await self._dial_sip_participant(
