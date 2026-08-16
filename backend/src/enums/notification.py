@@ -16,6 +16,11 @@ class NotificationChannelStatusEnum(StrEnum):
     ERROR = "error"  # upstream rejected destination
 
 
+class NotificationCategoryEnum(StrEnum):
+    TRANSACTIONAL = "transactional"
+    ACTIVITY = "activity"
+
+
 class NotificationEventEnum(StrEnum):
     # Keep short — each event needs a stable rendering contract across every channel adapter.
     NEW_CALL = "new_call"

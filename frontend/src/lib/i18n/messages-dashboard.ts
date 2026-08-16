@@ -356,6 +356,13 @@ export const calls_details_nomessages = (): string => 'Сообщения не �
 export const calls_details_nomessagesdescription = (): string => 'В этом звонке нет записанного разговора.';
 export const calls_details_participants = (): string => 'Участники разговора';
 export const calls_details_recording = (): string => 'Запись';
+export const calls_details_recordingdisabled = (): string => 'Запись разговоров отключена';
+export const calls_details_recordingdisableddescription = (): string =>
+	'Для этого ассистента запись была выключена на момент звонка.';
+export const calls_details_recordingmissing = (): string => 'Запись недоступна';
+export const calls_details_recordingmissingdescription = (): string =>
+	'Аудио этого разговора не сохранилось. Расшифровка доступна полностью.';
+export const calls_details_recordingenable = (): string => 'Включить запись';
 export const calls_details_scheduled = (): string => 'Запланирован';
 export const calls_details_sentimentscoretooltip = (): string =>
 	'Оценка от -1 (очень негативная) до +1 (очень позитивная)';

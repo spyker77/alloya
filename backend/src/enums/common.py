@@ -63,6 +63,7 @@ class TaskSkipReasonEnum(StrEnum):
     OUTSIDE_CALLING_HOURS = "outside_calling_hours"
     CALL_NOT_FOUND = "call_not_found"
     NO_MEMBERS = "no_members"
+    NO_CHANNELS = "no_channels"
     ALREADY_PROCESSED = "already_processed"
 
 

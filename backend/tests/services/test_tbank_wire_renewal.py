@@ -517,7 +517,7 @@ async def test_wire_renewal_email_quotes_the_full_invoice_not_a_phantom_credit_d
     sub.credit_balance = test_billing_plan.monthly_price // 3  # partial: not enough to renew via credit
     await db_session.commit()
 
-    with patch("src.services.subscription_renewal.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
+    with patch("src.services.subscription_cancel.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
         result = await process_subscription_renewal(str(sub.id))
 
     assert result["status"] == "wire_invoice_issued"

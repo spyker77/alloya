@@ -1,3 +1,7 @@
+import inspect
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from sqlalchemy import select
 
@@ -9,11 +13,14 @@ from src.enums.billing import (
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
+from src.enums.notification import NotificationEventEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.models.billing import Subscription
+from src.services import subscription_cancel
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
-from src.services.subscription_renewal import _billing_link, process_subscription_renewal
+from src.services.subscription_cancel import cancel_subscription
+from src.services.subscription_renewal import process_subscription_renewal
 from src.services.subscription_state import ALLOWED_TRANSITIONS, IllegalTransition, transition
 from src.utils.time_utils import utcnow
 
@@ -71,7 +78,7 @@ async def test_an_abandoned_upgrade_does_not_suspend_a_paid_customer(
 
 
 def test_the_dunning_email_links_to_a_page_that_exists():
-    assert _billing_link() == f"{CONFIG.PUBLIC_BASE_URL}/dashboard/settings?tab=billing"
+    assert f"{CONFIG.PUBLIC_BASE_URL}/dashboard/settings?tab=billing" == CONFIG.BILLING_URL
 
 
 def _failed_event(transaction_id: str):
@@ -135,3 +142,52 @@ async def test_a_wire_renewal_covered_by_credit_restores_service(db_session, cre
     assert result["status"] == "wire_renewed_via_credit"
     refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert refreshed.status == SubscriptionStatusEnum.ACTIVE
+
+
+async def test_cancelling_notifies_the_owner_that_service_has_ended(create_subscription, db_session):
+    subscription = await create_subscription()
+
+    with patch("src.services.subscription_cancel.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
+        await cancel_subscription(db_session, subscription, "test")
+
+    assert subscription.status == SubscriptionStatusEnum.CANCELLED
+    assert subscription.cancelled_at is not None
+    notify.assert_awaited_once()
+    assert notify.await_args.kwargs["event"] == NotificationEventEnum.BILLING_CANCELLED.value
+
+
+async def test_cancelling_twice_notifies_once(create_subscription, db_session):
+    subscription = await create_subscription()
+
+    with patch("src.services.subscription_cancel.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
+        await cancel_subscription(db_session, subscription, "first")
+        await cancel_subscription(db_session, subscription, "retried task")
+
+    assert notify.await_count == 1
+
+
+async def test_a_broker_outage_never_blocks_the_cancellation(create_subscription, db_session):
+    subscription = await create_subscription()
+
+    with patch(
+        "src.services.subscription_cancel.dispatch_notification_task.kiq",
+        new_callable=AsyncMock,
+        side_effect=RuntimeError("broker down"),
+    ):
+        await cancel_subscription(db_session, subscription, "broker outage")
+
+    assert subscription.status == SubscriptionStatusEnum.CANCELLED
+    assert subscription.cancelled_at is not None
+
+
+def test_every_cancellation_writes_through_the_chokepoint():
+    src = Path(inspect.getfile(subscription_cancel)).parent
+    offenders = []
+    for path in sorted(src.glob("*.py")):
+        if path.name == "subscription_cancel.py":
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "transition(" in line and "CANCELLED" in line:
+                offenders.append(f"{path.name}:{number} {line.strip()}")
+
+    assert offenders == []

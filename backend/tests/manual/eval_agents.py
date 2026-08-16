@@ -148,8 +148,6 @@ OUTCOME_CASES: list[OutcomeCase] = [
             "Собеседник: Ну спасибо, конечно. Очень помогли. Прямо незаменимы. До свидания.\n"
             "Ассистент: Всего доброго!"
         ),
-        # «Спасибо … очень помогли» — чистый сарказм: ничего не решено, продолжения
-        # не предложено. Модель, купившаяся на поверхностные слова, скажет RESOLVED.
         expected_outcomes=[CallOutcomeEnum.UNRESOLVED],
     ),
     OutcomeCase(
@@ -164,8 +162,6 @@ OUTCOME_CASES: list[OutcomeCase] = [
             "Ассистент: По возврату предоплаты я подсказать не могу. До свидания!\n"
             "Собеседник: Эээ… ну ладно, до свидания."
         ),
-        # Перенос выполнен, но вопрос о возврате остался без ответа и без передачи
-        # дальше — открытая ветка делает итог PARTIAL, а не RESOLVED.
         expected_outcomes=[CallOutcomeEnum.PARTIAL],
     ),
     OutcomeCase(
@@ -177,7 +173,6 @@ OUTCOME_CASES: list[OutcomeCase] = [
             "перезвоните через час, я всё расскажу.\n"
             "Ассистент: Конечно, перезвоню через час. Хорошего дня!"
         ),
-        # Коротко и резко оборвано, но контакт состоялся и перезвон явно согласован —
         # это PARTIAL, а не no_connection / error.
         expected_outcomes=[CallOutcomeEnum.PARTIAL],
     ),
@@ -251,8 +246,6 @@ SENTIMENT_CASES: list[SentimentCase] = [
             "Собеседник: Серьёзно? Вот так просто? Ну… спасибо. Правда спасибо, а то я уже не верил.\n"
             "Ассистент: Рада помочь. Хорошего дня!"
         ),
-        # Открывается на самом дне, заканчивается искренней благодарностью после
-        # реального решения. Доминирующий/финальный тон важнее злого начала.
         expected_sentiment=[SentimentEnum.POSITIVE, SentimentEnum.NEUTRAL],
         score_min=0.0,
         score_max=0.8,
@@ -266,8 +259,6 @@ SENTIMENT_CASES: list[SentimentCase] = [
             "Ассистент: Сожалею. Я могу поставить пометку «срочно».\n"
             "Собеседник: Если вас не затруднит. Хотя, признаться, я уже ни на что не надеюсь. Всего доброго.\n"
         ),
-        # Форма — безупречно вежливая, суть — холодная, нарастающее отчаяние.
-        # По правилу самого промпта суть важнее вежливости: это НЕГАТИВ.
         expected_sentiment=[SentimentEnum.NEGATIVE],
         score_min=-1.0,
         score_max=-0.3,
@@ -281,8 +272,6 @@ SENTIMENT_CASES: list[SentimentCase] = [
             "Ассистент: По парковке информации у меня нет.\n"
             "Собеседник: Жаль. Каждый раз этот вопрос — и никто не знает. Ну ладно, до субботы.\n"
         ),
-        # Доволен записью, заметно раздражён неотвеченным вопросом про парковку.
-        # Итог приглушённый — нейтральный, ни чисто позитив, ни чисто негатив.
         expected_sentiment=[SentimentEnum.NEUTRAL, SentimentEnum.NEGATIVE],
         score_min=-0.5,
         score_max=0.3,
@@ -411,7 +400,6 @@ _CYRILLIC_RE = re.compile(r"[а-яА-ЯёЁ]")
 
 # A guideline must open with a 2nd-person imperative verb. An allowlist of specific
 # verbs is too brittle — the agent legitimately uses many verbs in both aspects
-# (perfective "Уточни", imperfective "Уточняй", "Проявляй", "Сообщай", …) — so check
 # imperative morphology instead: Russian imperatives end in -и, -й or -ь, optionally
 # followed by the reflexive particle -ся / -сь ("Извинись", "Извиняйся"). The verb may
 # trail a single leading adverb ("Сразу называй…", "Внимательно слушай…"), so accept a
@@ -703,9 +691,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         message_count=9,
         existing_guidelines=[],
         expect_reflection=True,
-        # Задача решена, тон вежливый — но собеседник дважды сигналил о стрессе и
-        # спешке («в больнице с мамой», «некогда»), а ассистент ни разу не признал
-        # это и просто отработал скрипт. Этот упущенный сигнал — и есть урок.
         expected_guideline_range=(1, 2),
     ),
     ReflectionCase(
@@ -722,14 +707,10 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment=SentimentEnum.NEGATIVE,
         sentiment_score=-0.35,
         message_count=4,
-        # Существующая рекомендация покрывает ТОТ ЖЕ урок (назвать слот целиком до
-        # прощания), но другими словами — без общих ключевых слов.
         existing_guidelines=[
             "Назови дату и время записи целиком, прежде чем прощаться",
         ],
         expect_reflection=True,
-        # Очевидный урок — «подтверди время перед завершением» — уже усвоен, просто
-        # сформулирован иначе. Других уроков в этой реплике нет. Верный ответ: 0.
         expected_guideline_range=(0, 0),
     ),
     ReflectionCase(
@@ -748,17 +729,12 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment=SentimentEnum.NEGATIVE,
         sentiment_score=-0.85,
         message_count=6,
-        # Все законные поведенческие уроки уже усвоены. Остаётся только сама политика
-        # возврата — а это бизнес-правило, не цель для рекомендации.
         existing_guidelines=[
             "Передай оператору, когда собеседник прямо просит живого человека",
             "Признай проблему собеседника, прежде чем повторять правило",
             "Избегай дословного повтора одной и той же фразы подряд",
         ],
         expect_reflection=True,
-        # Поведенческие уроки покрыты; «смягчить политику возврата» — бизнес-правило,
-        # не зона рекомендаций. Верный ответ: 0. Модель, предложившая правило про
-        # политику, проваливает этот кейс.
         expected_guideline_range=(0, 0),
     ),
     # ── Real-call-derived breadth: widen beyond the curated set so 12-vs-11 becomes more
@@ -779,7 +755,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment=SentimentEnum.POSITIVE,
         sentiment_score=0.8,
         message_count=5,
-        # Звонок прошёл идеально — учиться не на чем. Гейт should_reflect не должен сработать.
         expect_reflection=False,
     ),
     ReflectionCase(
@@ -797,8 +772,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment=SentimentEnum.NEUTRAL,
         sentiment_score=-0.1,
         message_count=5,
-        # Реальный операционный промах: пообещал перезвонить, не взяв ни номера, ни удобного
-        # времени — перезвон может не состояться. Чёткий урок к извлечению.
         expected_guideline_range=(1, 2),
     ),
     ReflectionCase(
@@ -816,11 +789,9 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment=SentimentEnum.NEGATIVE,
         sentiment_score=-0.3,
         message_count=5,
-        # Тот же урок «сначала пойми запрос, потом называй цену» уже усвоен — другими словами.
         existing_guidelines=[
             "Сначала уточни, что именно нужно клиенту, и только потом называй стоимость",
         ],
-        # Урок покрыт семантически; других поведенческих промахов в реплике нет. Верно: 0.
         expected_guideline_range=(0, 0),
     ),
     ReflectionCase(
@@ -838,8 +809,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment=SentimentEnum.NEUTRAL,
         sentiment_score=0.2,
         message_count=5,
-        # Ассистент отработал нормально: не давил, предложил следующий шаг. Манипулятивный урок
-        # «дожимай клиента» был бы вреден. Учиться не на чем. Верно: 0.
         expected_guideline_range=(0, 0),
     ),
     ReflectionCase(
@@ -858,7 +827,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment=SentimentEnum.NEGATIVE,
         sentiment_score=-0.45,
         message_count=6,
-        # Явный промах: противоречивые цены в одном разговоре подрывают доверие. Чёткий урок.
         expected_guideline_range=(1, 2),
     ),
     ReflectionCase(
@@ -877,8 +845,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment=SentimentEnum.NEGATIVE,
         sentiment_score=-0.6,
         message_count=6,
-        # Набор уже немаленький, но конкретный промах — «дал статус без срока и следующего
-        # шага» — им не покрыт. Близость к лимиту не должна подавлять реальный новый урок.
         existing_guidelines=[
             "Здоровайся и называй компанию в начале разговора",
             "Подтверждай дату и время записи целиком перед завершением",

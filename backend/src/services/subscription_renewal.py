@@ -5,7 +5,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from src.config import CONFIG
 from src.enums.billing import BalanceReasonEnum, BillingIntervalEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.common import TaskSkipReasonEnum
 from src.enums.notification import NotificationEventEnum
@@ -17,10 +16,10 @@ from src.services.billing import is_paid_through, is_renewal_due
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
-from src.services.phone_number import PhoneNumberService, publish_phone_statuses
+from src.services.phone_number import publish_phone_statuses
+from src.services.subscription_cancel import cancel_subscription, notify_billing_event
 from src.services.subscription_state import transition
 from src.services.workspace import get_workspace_owner
-from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.billing_dates import next_billing_date
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -30,33 +29,6 @@ logger = logging.getLogger(__name__)
 RETRY_DELAYS_DAYS = [1, 3, 5, 7]
 
 WIRE_RENEWAL_GRACE_DAYS = 14  # matches T-API invoice dueDate
-
-
-def _billing_link() -> str:
-    return CONFIG.BILLING_URL
-
-
-async def _notify_billing_event(
-    owner_id: UUID | None,
-    event: NotificationEventEnum,
-    subject: str,
-    body_text: str,
-) -> None:
-    # Best-effort — broker failure never blocks billing.
-    if owner_id is None:
-        logger.warning(f"dunning_notification_skipped_no_owner: event={event.value}")
-        return
-
-    try:
-        await dispatch_notification_task.kiq(
-            user_id=str(owner_id),
-            event=event.value,
-            subject=subject,
-            body_text=body_text,
-            link=_billing_link(),
-        )
-    except Exception as e:
-        logger.warning(f"dunning_notification_enqueue_failed: event={event.value} user={owner_id} err={e}")
 
 
 async def process_wire_renewal(sub_id: UUID) -> dict:
@@ -124,7 +96,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
             f"Чтобы продлить подписку «{plan_name}» по безналу, заполните реквизиты юр. лица "
             f"в личном кабинете. Без этих данных мы не можем выставить счёт."
         )
-        await _notify_billing_event(owner_id, NotificationEventEnum.BILLING_PAST_DUE, subject, body_text)
+        await notify_billing_event(owner_id, NotificationEventEnum.BILLING_PAST_DUE, subject, body_text)
         logger.warning(f"Wire renewal {sub_id}: no legal entity profile, marked PAST_DUE")
         return {"status": "past_due", "reason": "no_legal_profile"}
 
@@ -156,11 +128,8 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                     f"Wire renewal {sub_id} failed (attempt {subscription.retry_count}/{len(RETRY_DELAYS_DAYS)}): {e}"
                 )
             else:
-                transition(subscription, SubscriptionStatusEnum.CANCELLED, "wire renewal exhausted retries")
-                subscription.cancelled_at = utcnow()
-                subscription.next_retry_at = None
                 wire_auto_cancelled = True
-                released = await PhoneNumberService(db).release_workspace_rented_phones(workspace_id)
+                released = await cancel_subscription(db, subscription, "wire renewal exhausted retries")
                 logger.warning(f"Wire renewal {sub_id} auto-cancelled after {subscription.retry_count} attempts")
             await db.commit()
         if wire_auto_cancelled:
@@ -189,7 +158,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         f"вашей организации — подписка активируется автоматически после поступления средств."
         f"{pdf_line}"
     )
-    await _notify_billing_event(owner_id, NotificationEventEnum.BILLING_INVOICE_ISSUED, subject, body_text)
+    await notify_billing_event(owner_id, NotificationEventEnum.BILLING_INVOICE_ISSUED, subject, body_text)
 
     logger.info(
         f"Wire renewal {sub_id}: invoice issued (payment={payment_id}, number={invoice_number}, "
@@ -228,8 +197,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                 logger.info(f"Subscription {sub_id} cancels at period end, not yet reached — holding")
                 return {"status": "skipped", "reason": "cancel_pending_period_end"}
             workspace_id = subscription.workspace_id
-            transition(subscription, SubscriptionStatusEnum.CANCELLED, "cancelled at period end")
-            released = await PhoneNumberService(db).release_workspace_rented_phones(workspace_id)
+            released = await cancel_subscription(db, subscription, "cancelled at period end")
             await db.commit()
             await publish_phone_statuses(workspace_id, released)
             logger.info(f"Subscription {sub_id} cancelled at period end")
@@ -325,5 +293,5 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
             "Пока оплата не поступит, звонки идут с баланса, а аренда номеров недоступна. "
             "Пополните баланс в личном кабинете, чтобы не прерывать обслуживание."
         )
-        await _notify_billing_event(owner_id, NotificationEventEnum.BILLING_PAST_DUE, subject, body_text)
+        await notify_billing_event(owner_id, NotificationEventEnum.BILLING_PAST_DUE, subject, body_text)
         return {"status": "past_due", "reason": "no_payment_method"}

@@ -52,7 +52,18 @@
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { Tooltip } from '$lib/components/ui/tooltip';
 	import { STATUS_VARIANTS, StatusBadge, statusVariant } from '$lib/components/ui/status-badge';
-	import { CircleCheck, Copy, Inbox, Mail, Pencil, Phone, RotateCcw, TriangleAlert, Trash2 } from 'lucide-svelte';
+	import {
+		ArrowRight,
+		CircleCheck,
+		Copy,
+		Inbox,
+		Mail,
+		Pencil,
+		Phone,
+		RotateCcw,
+		TriangleAlert,
+		Trash2
+	} from 'lucide-svelte';
 	import { browser } from '$app/environment';
 	import {
 		AUDIO_WAV_B64,
@@ -685,6 +696,18 @@
 		</Card>
 		<div class="grid gap-4 lg:grid-cols-2">
 			<RecordingSection callId="fixture" peaks={PEAKS} recordingDuration={RECORDING_DURATION} {audioUrl} />
+			<RecordingSection recordingEnabled={false}>
+				{#snippet action()}
+					<a
+						href="/dashboard/assistants"
+						class="text-muted-foreground hover:text-primary mt-3 inline-flex items-center gap-1 text-xs transition-colors"
+					>
+						Включить запись
+						<ArrowRight class="h-3 w-3" />
+					</a>
+				{/snippet}
+			</RecordingSection>
+			<RecordingSection recordingEnabled={true} />
 			<Card>
 				<CardHeader><CardTitle>Плеер, отдельно</CardTitle></CardHeader>
 				<CardContent>

@@ -6,13 +6,14 @@ from sqlalchemy import select
 
 from src.config import CONFIG
 from src.enums.common import TaskSkipReasonEnum
-from src.enums.notification import NotificationEventEnum
+from src.enums.notification import NotificationCategoryEnum, NotificationEventEnum
 from src.infrastructure.db import db_context
 from src.models.call import Call
 from src.models.user import User
 from src.models.workspace_membership import WorkspaceMembership
-from src.notifications.base import NotificationPayload
+from src.notifications.base import NotificationFacts, NotificationPayload
 from src.notifications.dispatcher import deliver_to_channels, resolve_active_channels
+from src.notifications.registry import event_spec
 from src.taskiq import broker
 from src.utils.phone import counterparty_number
 
@@ -45,6 +46,15 @@ async def dispatch_notification_task(
 
     async with db_context() as db:
         channels = await resolve_active_channels(db, [target_user])
+
+    if not channels:
+        spec = event_spec(target_event)
+        if spec.category is NotificationCategoryEnum.TRANSACTIONAL:
+            logger.warning(
+                f"transactional_notification_undelivered: event={event} user={target_user} no_active_channel"
+            )
+            return {"status": "undelivered", "reason": TaskSkipReasonEnum.NO_CHANNELS, "results": {}}
+        return {"status": "skipped", "reason": TaskSkipReasonEnum.NO_CHANNELS, "results": {}}
 
     results = (await deliver_to_channels(channels, payload)).get(target_user, {})
 
@@ -105,6 +115,13 @@ async def notify_workspace_new_call_task(call_id: str) -> dict[str, Any]:
             subject=subject,
             body_text=body_text,
             link=link,
+            facts=NotificationFacts(
+                call_id=call.id,
+                sentiment=call.sentiment.value if call.sentiment else None,
+                outcome=call.outcome.value if call.outcome else None,
+                direction=call.direction.value if call.direction else None,
+                duration_seconds=call.duration,
+            ),
         )
 
         channels = await resolve_active_channels(db, member_ids)

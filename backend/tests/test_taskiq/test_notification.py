@@ -3,13 +3,20 @@ from uuid import uuid4
 import pytest
 
 from src.enums.common import CurrencyEnum, TaskSkipReasonEnum, WorkspaceRoleEnum
-from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum, NotificationEventEnum
+from src.enums.notification import (
+    NotificationCategoryEnum,
+    NotificationChannelKindEnum,
+    NotificationChannelStatusEnum,
+    NotificationEventEnum,
+)
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum
 from src.models.user_notification_channel import UserNotificationChannel
 from src.models.workspace import Workspace
 from src.notifications.base import ChannelSpec, NotificationPayload
-from src.notifications.registry import CHANNELS
+from src.notifications.registry import CHANNELS, EVENTS
 from src.taskiq.tasks.notification import _format_duration, dispatch_notification_task, notify_workspace_new_call_task
+
+ACTIVITY = NotificationCategoryEnum.ACTIVITY
 
 
 def _register_fake_channel(kind: NotificationChannelKindEnum, sender) -> ChannelSpec:
@@ -75,12 +82,7 @@ async def test_dispatch_notification_task_happy_path(db_session, test_user, clea
     assert payload.event is NotificationEventEnum.NEW_CALL
 
 
-async def test_dispatch_notification_task_no_bindings_returns_sent_with_empty_map(
-    db_session,
-    clean_notification_registry,
-):
-    # A user with zero bindings is a legitimate state (channels disabled),
-    # not an error — the task should still report ``sent``.
+async def test_an_activity_event_with_no_channel_is_a_quiet_skip(db_session, clean_notification_registry):
     result = await dispatch_notification_task(
         user_id=str(uuid4()),
         event=NotificationEventEnum.NEW_CALL.value,
@@ -88,7 +90,35 @@ async def test_dispatch_notification_task_no_bindings_returns_sent_with_empty_ma
         body_text="b",
     )
 
-    assert result == {"status": "sent", "results": {}}
+    assert result["status"] == "skipped"
+    assert result["reason"] == TaskSkipReasonEnum.NO_CHANNELS
+
+
+async def test_a_transactional_event_with_no_channel_is_reported_undelivered(
+    db_session,
+    clean_notification_registry,
+):
+    result = await dispatch_notification_task(
+        user_id=str(uuid4()),
+        event=NotificationEventEnum.BILLING_CANCELLED.value,
+        subject="s",
+        body_text="b",
+    )
+
+    assert result["status"] == "undelivered"
+    assert result["reason"] == TaskSkipReasonEnum.NO_CHANNELS
+
+
+def test_every_notification_event_declares_a_category():
+    undeclared = [e.value for e in NotificationEventEnum if e not in EVENTS]
+
+    assert undeclared == []
+
+
+def test_no_transactional_event_is_ever_batchable():
+    batchable = [e.value for e, spec in EVENTS.items() if spec.digestible and spec.category is not ACTIVITY]
+
+    assert batchable == []
 
 
 async def test_dispatch_notification_task_invalid_user_id(db_session, clean_notification_registry):

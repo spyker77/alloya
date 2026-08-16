@@ -967,7 +967,7 @@
 											{isTeamCall ? m.calls_details_participants() : m.calls_details_assistantconfig()}
 										</span>
 									</div>
-									{#if call.assistant_id && !isTeamCall}
+									{#if call?.assistant_id && !isTeamCall}
 										<a
 											href="/dashboard/assistants/{call.assistant_id}"
 											class="text-muted-foreground hover:text-primary inline-flex items-center gap-1 text-xs transition-colors"
@@ -1131,8 +1131,21 @@
 								callId={call.id}
 								peaks={call.recording_peaks}
 								recordingDuration={call.recording_duration}
+								recordingEnabled={call.assistant_config?.recording_enabled ?? true}
 								class="border-t pt-4"
-							/>
+							>
+								{#snippet action()}
+									{#if call?.assistant_id && !isTeamCall}
+										<a
+											href="/dashboard/assistants/{call?.assistant_id}"
+											class="text-muted-foreground hover:text-primary mt-3 inline-flex items-center gap-1 text-xs transition-colors"
+										>
+											{m.calls_details_recordingenable()}
+											<ArrowRight class="h-3 w-3" />
+										</a>
+									{/if}
+								{/snippet}
+							</RecordingSection>
 						{/if}
 					</CardContent>
 				</Card>

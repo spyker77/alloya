@@ -142,10 +142,7 @@ def _build_role_based_assistant(
     }
 
 
-# Образцовые ассистенты — по одному-два на каждую роль.
-# Используют встроенную систему ролей с оптимизированными настройками.
 MOCK_ASSISTANTS = [
-    # Поддержка — входящие обращения
     _build_role_based_assistant(
         role=AgentRoleEnum.SUPPORT_AGENT,
         name="Алексей из поддержки",
@@ -158,7 +155,6 @@ MOCK_ASSISTANTS = [
         description="Консультации по тарифам, доставке и возвратам",
         voice="alena",  # ж
     ),
-    # Продажи — исходящие звонки
     _build_role_based_assistant(
         role=AgentRoleEnum.SALES_AGENT,
         name="Мария из продаж",
@@ -171,7 +167,6 @@ MOCK_ASSISTANTS = [
         description="Холодные звонки и отработка заявок с сайта",
         voice="zahar",  # м
     ),
-    # Удовлетворённость — опросы NPS и обратной связи
     _build_role_based_assistant(
         role=AgentRoleEnum.SATISFACTION_AGENT,
         name="Нина из отдела качества",
@@ -185,14 +180,12 @@ MOCK_ASSISTANTS = [
         description="Квалификация входящих лидов и сбор ключевой информации",
         voice="ermil",  # м
     ),
-    # Реактивация — возврат «спящих» клиентов
     _build_role_based_assistant(
         role=AgentRoleEnum.REACTIVATION_AGENT,
         name="Агент реактивации",
         description="Возврат неактивных клиентов и актуализация контактов",
         voice="omazh",  # ж
     ),
-    # Произвольный ассистент — кастомный промпт
     _build_role_based_assistant(
         role=AgentRoleEnum.CUSTOM,
         name="Пользовательский ассистент",
@@ -201,11 +194,7 @@ MOCK_ASSISTANTS = [
     ),
 ]
 
-# Образцовые диалоги — на русском, реалистичные сценарии по ролям.
-# Используются как примеры расшифровок в UI и на лендинге.
 MOCK_MESSAGES = [
-    # Поддержка — входящие обращения (первым говорит клиент)
-    # Алексей из поддержки — статус заказа
     [
         {"speaker": "caller", "message": "Здравствуйте, у меня вопрос по моему заказу."},
         {"speaker": "assistant", "message": "Добрый день, слушаю. Подскажите, пожалуйста, номер заказа."},
@@ -219,7 +208,6 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Нет, это всё. До свидания!"},
         {"speaker": "assistant", "message": "Спасибо за звонок, хорошего дня!"},
     ],
-    # Ольга из справочной — вопрос по счёту
     [
         {"speaker": "caller", "message": "Здравствуйте, у меня вопрос по последней квитанции."},
         {
@@ -239,7 +227,6 @@ MOCK_MESSAGES = [
             "message": "Это ежемесячная плата за премиальное обслуживание. Оно у вас подключено с марта. Что-то ещё уточнить?",
         },
     ],
-    # Алексей из поддержки — возврат и трек
     [
         {"speaker": "caller", "message": "Добрый день, хотел уточнить по возврату недавнего заказа."},
         {
@@ -261,8 +248,6 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Нет, всё понятно. До свидания."},
         {"speaker": "assistant", "message": "Всего доброго!"},
     ],
-    # Продажи — исходящие звонки (первым говорит ассистент)
-    # Мария из продаж — квалификация лида
     [
         {
             "speaker": "assistant",
@@ -289,7 +274,6 @@ MOCK_MESSAGES = [
             "message": "Записала: ivanov собака example точка ru. Отправлю в течение часа. Вторник или среда следующей недели удобнее для короткого звонка?",
         },
     ],
-    # Дмитрий из продаж — холодный звонок
     [
         {
             "speaker": "assistant",
@@ -308,8 +292,6 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Возможно. Пришлите сначала материалы."},
         {"speaker": "assistant", "message": "Хорошо! На какой email отправить?"},
     ],
-    # Удовлетворённость — исходящие опросы
-    # Нина из отдела качества — NPS-опрос
     [
         {
             "speaker": "assistant",
@@ -332,7 +314,6 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Может, быстрее первый отклик, а в целом всё устраивает."},
         {"speaker": "assistant", "message": "Очень ценная обратная связь. Благодарю за уделённое время!"},
     ],
-    # Нина из отдела качества — сбор отзывов после покупки
     [
         {
             "speaker": "assistant",
@@ -350,8 +331,6 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Время ожидания на линии можно бы сократить."},
         {"speaker": "assistant", "message": "Записала. Спасибо вам за обратную связь!"},
     ],
-    # Сбор данных — верификация и счётчики
-    # Агент сбора данных — верификация контактов
     [
         {
             "speaker": "assistant",
@@ -378,7 +357,6 @@ MOCK_MESSAGES = [
             "message": "Отлично, данные обновлены. Ещё чем-то могу помочь?",
         },
     ],
-    # Агент сбора данных — показания электросчётчика
     [
         {
             "speaker": "assistant",
@@ -401,7 +379,6 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Нет, это всё. Спасибо!"},
         {"speaker": "assistant", "message": "Всего доброго, до свидания!"},
     ],
-    # QA-агент — автоматические проверки
     # QA — проверка системы
     [
         {
@@ -431,7 +408,6 @@ CALL_DIRECTIONS = [
 ]
 
 
-# Реактивация — исходящий звонок «спящему» клиенту (MOCK_MESSAGES не трогаем — добавляем 11-й диалог).
 MOCK_MESSAGES.append(
     [
         {"speaker": "assistant", "message": "Добрый день! Это Антон из магазина «Северный ветер». Удобно говорить?"},
@@ -451,7 +427,6 @@ MOCK_MESSAGES.append(
     ]
 )
 
-# Жалоба — негативный звонок (нулевой негатив в аналитике выдаёт демо).
 MOCK_MESSAGES.append(
     [
         {
@@ -483,8 +458,6 @@ MOCK_MESSAGES.append(
     ]
 )
 
-# Сценарий = транскрипт + резюме + роль + тональность как ОДНО целое; длительность, стоимость,
-# turn_count, офсеты и кривая настроения выводятся из транскрипта, а не выбираются случайно.
 # (dialog_idx, assistant_name, direction, summary, sentiment, score, weight)
 SCENARIOS = [
     (
@@ -598,8 +571,8 @@ SCENARIOS = [
 ]
 SCENARIO_CYCLE = [s for s in SCENARIOS for _ in range(s[6])]
 
-WORDS_PER_SECOND = 2.3  # разговорный темп русской речи
-TURN_GAP_SECONDS = 1.4  # пауза между репликами (ожидание/обработка)
+WORDS_PER_SECOND = 2.3
+TURN_GAP_SECONDS = 1.4
 
 
 def _scenario_timeline(turns: list[dict]) -> tuple[list[int], int]:
@@ -749,7 +722,6 @@ async def seed_assistants(session, workspace_id: str):
 
     # Fill remaining with additional role-based assistants.
     if len(existing_assistants) + len(new_assistants) < NUM_ASSISTANTS:
-        # Дополнительные ассистенты по ролям — все на русском.
         additional_role_configs = [
             # (role, name, description, voice_override)
             (

@@ -1,7 +1,21 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from uuid import UUID
 
-from src.enums.notification import NotificationChannelKindEnum, NotificationEventEnum
+from src.enums.notification import (
+    NotificationCategoryEnum,
+    NotificationChannelKindEnum,
+    NotificationEventEnum,
+)
+
+
+@dataclass(frozen=True)
+class NotificationFacts:
+    call_id: UUID | None = None
+    sentiment: str | None = None
+    outcome: str | None = None
+    direction: str | None = None
+    duration_seconds: int | None = None
 
 
 @dataclass(frozen=True)
@@ -13,6 +27,7 @@ class NotificationPayload:
     body_text: str
     body_html: str | None = None
     link: str | None = None
+    facts: NotificationFacts = NotificationFacts()
 
 
 @dataclass(frozen=True)
@@ -52,3 +67,13 @@ class NotificationDeliveryError(NotificationError):
 
 class NotificationAuthError(NotificationError):
     pass
+
+
+@dataclass(frozen=True)
+class EventSpec:
+    event: NotificationEventEnum
+    category: NotificationCategoryEnum
+
+    @property
+    def digestible(self) -> bool:
+        return self.category is NotificationCategoryEnum.ACTIVITY

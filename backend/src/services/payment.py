@@ -48,6 +48,7 @@ from src.services.billing import is_paid_through, is_renewal_due, on_payment_cre
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
+from src.services.subscription_cancel import cancel_subscription
 from src.services.subscription_state import transition
 from src.utils.billing_dates import generate_order_ref, next_billing_date, prorate_amount
 from src.utils.currency import format_amount
@@ -192,8 +193,7 @@ class PaymentService:
                 )
             ).scalar_one_or_none()
             if subscription is not None and subscription.status == SubscriptionStatusEnum.ACTIVE:
-                transition(subscription, SubscriptionStatusEnum.CANCELLED, "full refund of plan payment")
-                released = await PhoneNumberService(self.db).release_workspace_rented_phones(payment.workspace_id)
+                released = await cancel_subscription(self.db, subscription, "full refund of plan payment")
                 logger.info(
                     f"Full refund of plan payment {payment.id} cancels the subscription "
                     f"and releases {len(released)} phone(s)"

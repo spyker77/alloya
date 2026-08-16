@@ -180,8 +180,6 @@ describe('outbound dialing cannot bypass the gate', () => {
 	});
 });
 
-// Цель уезжает в маркировку оператора и в юридический журнал. Захардкоженная строка на месте вызова
-// молча объявляла informing за заказчика — при том что API принимает две цели.
 describe('the declared call purpose comes from the customer', () => {
 	const PAGE = resolve(SRC, GATED_CALL_SITES[0]);
 

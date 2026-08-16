@@ -20,13 +20,13 @@ JudgeKind = Literal["guideline", "summary_outcome", "summary_sentiment"]
 
 class QualityIssue(BaseModel):
     category: Literal[
-        "stilted",  # канцеляризмы, избыточные связки, перегруженный синтаксис
-        "translated",  # калька с английского, дословный перевод
-        "typography",  # неверные кавычки, заглавные месяцы, пробелы, тире
-        "non_imperative",  # для рекомендаций: не повелительное наклонение
-        "vague",  # для рекомендаций: абстрактно, не применимо без уточнений
-        "register_mismatch",  # Вы/ты не соответствует тону транскрипта
-        "other",  # всё, что не укладывается в предыдущие категории
+        "stilted",
+        "translated",
+        "typography",
+        "non_imperative",
+        "vague",
+        "register_mismatch",
+        "other",
     ]
     detail: str = Field(
         min_length=5,
