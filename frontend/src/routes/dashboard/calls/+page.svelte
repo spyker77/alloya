@@ -4,7 +4,7 @@
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import HighlightedSnippet from '$lib/components/calls/highlighted-snippet.svelte';
-	import { callDirectionLabel, callSentimentLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
+	import { callCostLabel, callDirectionLabel, callSentimentLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { activateOnKey } from '$lib/utils';
@@ -620,7 +620,9 @@
 													{/if}
 													<div class="text-muted-foreground flex flex-wrap items-center gap-2 text-sm">
 														<span>{formatDuration(call.duration)}</span>
-														{#if call.billed_cost}<span>• {formatCostMinor(call.billed_cost, call.currency)}</span>{/if}
+														{#if typeof call.billed_cost === 'number'}<span
+																>• {callCostLabel(call.billed_cost, call.currency)}</span
+															>{/if}
 													</div>
 													<p class="text-muted-foreground mt-1 text-xs">{formatDate(call.created_at)}</p>
 													{#if call.match?.snippet}
@@ -776,7 +778,7 @@
 												{/if}
 											</TableCell>
 											<TableCell>{formatDuration(call.duration)}</TableCell>
-											<TableCell>{call.billed_cost ? formatCostMinor(call.billed_cost, call.currency) : '-'}</TableCell>
+											<TableCell>{callCostLabel(call.billed_cost, call.currency)}</TableCell>
 											<TableCell>
 												<StatusBadge kind="call" status={call.status} />
 											</TableCell>

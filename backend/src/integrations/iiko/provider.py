@@ -337,4 +337,5 @@ SPEC = ProviderSpec(
     tools=IIKO_TOOLS,
     validator=validate_credentials,
     executor=execute_tool,
+    ready=False,
 )

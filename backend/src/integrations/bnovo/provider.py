@@ -292,4 +292,5 @@ SPEC = ProviderSpec(
     tools=BNOVO_TOOLS,
     validator=validate_credentials,
     executor=execute_tool,
+    ready=False,
 )

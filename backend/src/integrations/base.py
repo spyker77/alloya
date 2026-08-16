@@ -91,6 +91,7 @@ class ProviderSpec:
     tools: tuple[ToolDefinition, ...]
     validator: Validator
     executor: Executor
+    ready: bool
     marketplace_listing_url: str | None = None
     marketplace_installer: MarketplaceInstaller | None = None
     marketplace_uninstaller: MarketplaceUninstaller | None = None

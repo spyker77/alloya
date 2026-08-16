@@ -1,11 +1,9 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 const EMAIL_DIR = resolve(__dirname, '../../../backend/src/templates/email');
-
-const SURFACE_DIR = resolve(__dirname, '../../src/lib/i18n');
 
 const SURFACES: Record<string, string> = {
 	dashboard: readFileSync(resolve(__dirname, '../../src/lib/i18n/messages-dashboard.ts'), 'utf8'),
@@ -245,18 +243,73 @@ describe('marketing only claims connectors that actually ship', () => {
 		expect(offenders).toEqual([]);
 	});
 
-	it('never names a connector the product still hides behind «Скоро»', () => {
-		const shipping = new Set(
-			[...readFileSync(resolve(SURFACE_DIR, '../data/integration-status.ts'), 'utf8').matchAll(/'([^']+)'/g)].map(
-				([, v]) => v
-			)
+	function shippingProviders(): Set<string> {
+		const dir = resolve(__dirname, '../../../backend/src/integrations');
+		return new Set(
+			readdirSync(dir, { withFileTypes: true })
+				.filter((entry) => entry.isDirectory())
+				.filter((entry) => {
+					const spec = join(dir, entry.name, 'provider.py');
+					return existsSync(spec) && /\bready\s*=\s*True\b/.test(readFileSync(spec, 'utf8'));
+				})
+				.map((entry) => entry.name)
 		);
+	}
+
+	it('reads the provider registry the guard is meant to cover', () => {
+		const dir = resolve(__dirname, '../../../backend/src/integrations');
+		const specs = readdirSync(dir, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.filter((entry) => existsSync(join(dir, entry.name, 'provider.py')));
+
+		expect(specs.length).toBeGreaterThanOrEqual(5);
+	});
+
+	it('gives every registered provider an explicit ready declaration', () => {
+		const dir = resolve(__dirname, '../../../backend/src/integrations');
+		const offenders = readdirSync(dir, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.filter((entry) => existsSync(join(dir, entry.name, 'provider.py')))
+			.filter(
+				(entry) => !/\bready\s*=\s*(?:True|False)\b/.test(readFileSync(join(dir, entry.name, 'provider.py'), 'utf8'))
+			)
+			.map((entry) => entry.name);
+
+		expect(offenders).toEqual([]);
+	});
+
+	it('never names a connector the registry has not marked ready', () => {
+		const shipping = shippingProviders();
 		const vendors = vendorNames().filter((name) => !shipping.has(name.toLowerCase()));
 
 		const offenders = marketingEntries()
 			.filter(([key]) => !CITATION_ONLY.includes(key))
 			.flatMap(([key, body]) => vendors.filter((v) => body.includes(v)).map((v) => `${key} claims ${v}`));
 
-		expect(offenders, 'marketing promises a connector that READY_PROVIDERS does not ship').toEqual([]);
+		expect(offenders).toEqual([]);
+	});
+});
+
+describe('a settled-to-zero call is not shown as unbilled', () => {
+	const TRUTHY_COST_RE = /billed_cost\s*(?:\}|\?(?!\?)|&&)/;
+
+	function offenders(): string[] {
+		return svelteFiles().flatMap((path) =>
+			readFileSync(path, 'utf8')
+				.split('\n')
+				.map((line, index) => [line, `${path.split('/src/')[1]}:${index + 1}`] as const)
+				.filter(([line]) => TRUTHY_COST_RE.test(line))
+				.map(([line, where]) => `${where}  ${line.trim()}`)
+		);
+	}
+
+	it('reads the markup the guard is meant to cover', () => {
+		const seen = svelteFiles().filter((path) => /billed_cost/.test(readFileSync(path, 'utf8')));
+
+		expect(seen.length).toBeGreaterThanOrEqual(5);
+	});
+
+	it('never branches on billed_cost truthiness — 0 ₽ is a real, correctly-billed amount', () => {
+		expect(offenders()).toEqual([]);
 	});
 });

@@ -22,7 +22,6 @@
 	import { ExternalLink, Plus, Unplug } from 'lucide-svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
-	import { isComingSoon } from '$lib/data/integration-status';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 
 	let { data } = $props();
@@ -31,7 +30,7 @@
 
 	// Active providers first, coming-soon last — keeps the catalog scannable as more providers ship.
 	let providers = $derived<IntegrationProviderInfo[]>(
-		data.providers.toSorted((a, b) => Number(isComingSoon(a.provider)) - Number(isComingSoon(b.provider)))
+		data.providers.toSorted((a, b) => Number(!a.ready) - Number(!b.ready))
 	);
 	// Writable derived: tracks data.connections, override locally via refreshConnections().
 	let connections = $derived<IntegrationConnection[]>(data.connections);
@@ -166,7 +165,7 @@
 			<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 				{#each providers as provider (provider.provider)}
 					{@const providerConnections = connections.filter((c) => c.provider === provider.provider)}
-					{@const comingSoon = isComingSoon(provider.provider)}
+					{@const comingSoon = !provider.ready}
 					{@const isMarketplace = provider.auth_method.type === 'marketplace_install'}
 					{@const providerLabel = translateKey(provider.name_i18n_key)}
 					<Card

@@ -1,5 +1,6 @@
 import type { CallStatusEnum } from '$lib/api/generated';
 import * as m from '$lib/i18n/messages-dashboard';
+import { formatCostMinor } from '$lib/utils';
 import { PaymentStatus, type PaymentStatusType, SubscriptionStatus, type SubscriptionStatusType } from '$lib/constants';
 
 const CAMPAIGN_STATUS = {
@@ -226,4 +227,9 @@ export function translateKey(dotKey: string): string {
 		console.warn(`[i18n] Missing translation for key: ${dotKey}`);
 	}
 	return dotKey;
+}
+
+export function callCostLabel(billedCost: number | null | undefined, currency: string | undefined): string {
+	if (typeof billedCost !== 'number') return '—';
+	return formatCostMinor(billedCost, currency);
 }

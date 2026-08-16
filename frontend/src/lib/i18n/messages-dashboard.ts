@@ -305,8 +305,9 @@ export const billing_topup_title = (): string => 'Пополнить балан�
 export const calls_calldetails = (): string => 'О звонке';
 export const calls_calling = (): string => 'Вызов...';
 export const calls_details_aiassistant = (): string => 'ИИ-ассистент';
-export const calls_details_assistantconfig = (): string => 'Профиль ассистента на момент звонка.';
-export const calls_details_atcalltime = (): string => '(на момент звонка)';
+export const calls_details_assistantconfig = (): string => 'Ассистент';
+export const calls_details_assistantconfigdescription = (): string => 'Профиль ассистента на момент звонка.';
+export const calls_details_atcalltime = (): string => '(профиль на момент звонка)';
 export const calls_details_called = (): string => 'Вызываемый';
 export const calls_details_callended = (): string => 'Звонок завершён';
 export const calls_details_caller = (): string => 'Звонящий';

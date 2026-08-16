@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { callCostLabel } from '$lib/i18n/lookups-dashboard';
 import {
 	activateOnKey,
 	cn,
@@ -881,5 +882,25 @@ describe('todayLocalISO', () => {
 		vi.setSystemTime(new Date('2026-03-03T12:00:00Z'));
 		expect(todayLocalISO(5)).toBe('2026-02-26');
 		vi.useRealTimers();
+	});
+});
+
+describe('callCostLabel', () => {
+	it('renders a settled-to-zero call as a real amount, not a dash', () => {
+		const zero = callCostLabel(0, 'RUB');
+
+		expect(zero).not.toBe('—');
+		expect(zero).toContain('0');
+		expect(zero).toContain('₽');
+	});
+
+	it('reserves the dash for a cost we genuinely do not know', () => {
+		expect(callCostLabel(null, 'RUB')).toBe('—');
+		expect(callCostLabel(undefined, 'RUB')).toBe('—');
+	});
+
+	it('formats a real charge through the currency formatter', () => {
+		expect(callCostLabel(1250, 'RUB')).toContain('12');
+		expect(callCostLabel(1250, 'RUB')).toContain('₽');
 	});
 });

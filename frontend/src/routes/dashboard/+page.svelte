@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { callCostLabel } from '$lib/i18n/lookups-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { getAnalyticsSummary, getBillingOverview, getCallsAnalytics } from '$lib/api/generated';
 	import type {
@@ -22,7 +23,6 @@
 	import { RunwayCard } from '$lib/components/ui/runway-card';
 	import {
 		deriveRunway,
-		formatCostMinor,
 		formatDate,
 		todayLocalISO,
 		formatDuration,
@@ -397,8 +397,8 @@
 								<span class="text-muted-foreground text-xs">
 									{call.duration ? formatDuration(call.duration) : '-'}
 								</span>
-								{#if call.billed_cost}
-									<span class="text-muted-foreground text-xs">{formatCostMinor(call.billed_cost, call.currency)}</span>
+								{#if typeof call.billed_cost === 'number'}
+									<span class="text-muted-foreground text-xs">{callCostLabel(call.billed_cost, call.currency)}</span>
 								{/if}
 								<StatusBadge kind="call" status={call.status} />
 							</div>

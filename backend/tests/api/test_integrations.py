@@ -428,3 +428,119 @@ async def test_marketplace_install_callback_returns_provider_listing_url(
     assert item["auth_method"]["type"] == "marketplace_install"
     assert item["auth_method"]["fields"] == []
     assert item["marketplace_listing_url"] == "https://www.yclients.com/marketplace/"
+
+
+async def test_unready_provider_refuses_a_new_connection(
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    registry.register(
+        fake_integration_spec_factory(
+            provider=IntegrationProviderEnum.YCLIENTS,
+            tool_prefix="yclients_",
+            ready=False,
+        )
+    )
+    payload = {"provider": "yclients", "display_name": "My salon", "credentials": {"user_token": "secret-token"}}
+
+    response = await test_client.post("/integrations/connections", json=payload, headers=auth_headers)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "provider_not_available:yclients"
+
+
+async def test_unready_provider_refuses_a_marketplace_install(
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    registry.register(
+        fake_integration_spec_factory(
+            provider=IntegrationProviderEnum.YCLIENTS,
+            tool_prefix="yclients_",
+            auth_type=IntegrationAuthTypeEnum.MARKETPLACE_INSTALL,
+            marketplace_install_result=MarketplaceInstall(
+                external_account_id="acct-mp",
+                external_account_name="Salon",
+                credentials={},
+                config={},
+            ),
+            ready=False,
+        )
+    )
+
+    response = await test_client.get("/integrations/yclients/install/callback?salon_id=1", headers=auth_headers)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "provider_not_available:yclients"
+
+
+async def test_an_unready_provider_still_appears_in_the_catalogue(
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    registry.register(
+        fake_integration_spec_factory(
+            provider=IntegrationProviderEnum.YCLIENTS,
+            tool_prefix="yclients_",
+            ready=False,
+        )
+    )
+
+    response = await test_client.get("/integrations/providers", headers=auth_headers)
+
+    assert response.status_code == 200
+    entry = next(p for p in response.json()["items"] if p["provider"] == "yclients")
+    assert entry["ready"] is False
+
+
+async def test_an_existing_connection_survives_its_provider_becoming_unready(
+    test_client,
+    auth_headers,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
+):
+    pinned = ConnectResult(external_account_id="acct-rollback", external_account_name="Salon", config={})
+    _register_fake(fake_integration_spec_factory, validator_result=pinned)
+    created = await test_client.post(
+        "/integrations/connections",
+        json={"provider": "yclients", "display_name": "My salon", "credentials": {"user_token": "old"}},
+        headers=auth_headers,
+    )
+    assert created.status_code == 201
+    connection_id = created.json()["id"]
+
+    registry.PROVIDERS[IntegrationProviderEnum.YCLIENTS] = dataclasses.replace(
+        registry.get(IntegrationProviderEnum.YCLIENTS),
+        ready=False,
+    )
+
+    rotated = await test_client.patch(
+        f"/integrations/connections/{connection_id}",
+        json={"credentials": {"user_token": "rotated"}},
+        headers=auth_headers,
+    )
+
+    assert rotated.status_code == 200
+
+
+def test_provider_spec_has_no_default_for_ready():
+    ready_field = next(f for f in dataclasses.fields(ProviderSpec) if f.name == "ready")
+
+    assert ready_field.default is dataclasses.MISSING
+    assert ready_field.default_factory is dataclasses.MISSING
+
+
+def test_every_registered_provider_declares_whether_it_ships():
+    undeclared = [s.provider.value for s in registry.all_providers() if not isinstance(s.ready, bool)]
+
+    assert undeclared == []

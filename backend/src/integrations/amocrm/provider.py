@@ -156,4 +156,5 @@ SPEC = ProviderSpec(
     tools=AMOCRM_TOOLS,
     validator=validate_credentials,
     executor=execute_tool,
+    ready=False,
 )

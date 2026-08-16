@@ -11328,6 +11328,10 @@
             "type": "array",
             "title": "Tools"
           },
+          "ready": {
+            "type": "boolean",
+            "title": "Ready"
+          },
           "marketplace_listing_url": {
             "anyOf": [
               {
@@ -11347,7 +11351,8 @@
           "description_i18n_key",
           "auth_method",
           "tool_prefix",
-          "tools"
+          "tools",
+          "ready"
         ],
         "title": "IntegrationProviderSchema"
       },

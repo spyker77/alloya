@@ -67,7 +67,7 @@ class IntegrationService:
         display_name: str,
         credentials: dict[str, Any],
     ) -> IntegrationConnection:
-        spec = self._require_spec(provider)
+        spec = self._require_ready_spec(provider)
         if spec.auth_method.type == IntegrationAuthTypeEnum.MARKETPLACE_INSTALL:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -153,7 +153,7 @@ class IntegrationService:
         provider: IntegrationProviderEnum,
         query_params: dict[str, Any],
     ) -> IntegrationConnection:
-        spec = self._require_spec(provider)
+        spec = self._require_ready_spec(provider)
         if spec.auth_method.type != IntegrationAuthTypeEnum.MARKETPLACE_INSTALL:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -271,6 +271,15 @@ class IntegrationService:
         connection.last_error = error
         connection.last_health_check_at = utcnow()
         await self.db.commit()
+
+    def _require_ready_spec(self, provider: IntegrationProviderEnum) -> ProviderSpec:
+        spec = self._require_spec(provider)
+        if not spec.ready:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"provider_not_available:{provider.value}",
+            )
+        return spec
 
     def _require_spec(self, provider: IntegrationProviderEnum) -> ProviderSpec:
         spec = registry.get_or_none(provider)

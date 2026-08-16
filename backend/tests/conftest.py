@@ -1476,6 +1476,7 @@ def fake_integration_spec_factory():
         auth_type: IntegrationAuthTypeEnum = IntegrationAuthTypeEnum.STATIC_TOKEN,
         marketplace_listing_url: str | None = None,
         marketplace_install_result=None,
+        ready: bool = True,
     ) -> ProviderSpec:
         if validator_result is None:
             validator_result = ConnectResult(
@@ -1523,6 +1524,7 @@ def fake_integration_spec_factory():
             tools=(_integration_fake_tool(),),
             validator=_validator,
             executor=_executor,
+            ready=ready,
             marketplace_listing_url=marketplace_listing_url,
             marketplace_installer=installer,
         )

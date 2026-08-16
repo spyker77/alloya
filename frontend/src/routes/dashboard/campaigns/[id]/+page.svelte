@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { callCostLabel } from '$lib/i18n/lookups-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { untrack } from 'svelte';
@@ -53,7 +54,6 @@
 	import {
 		formatDate,
 		formatDuration,
-		formatCostMinor,
 		formatNumber,
 		getErrorMessage,
 		toggleSort,
@@ -632,7 +632,9 @@
 											<p class="truncate font-medium">{call.called_number}</p>
 											<div class="text-muted-foreground mt-1 flex flex-wrap items-center gap-2 text-sm">
 												<span>{formatDuration(call.duration)}</span>
-												{#if call.billed_cost}<span>• {formatCostMinor(call.billed_cost, call.currency)}</span>{/if}
+												{#if typeof call.billed_cost === 'number'}<span
+														>• {callCostLabel(call.billed_cost, call.currency)}</span
+													>{/if}
 											</div>
 											<p class="text-muted-foreground mt-1 text-xs">
 												{formatDate(call.created_at)}
@@ -703,7 +705,7 @@
 										<span class="font-medium">{call.called_number}</span>
 									</TableCell>
 									<TableCell>{formatDuration(call.duration)}</TableCell>
-									<TableCell>{call.billed_cost ? formatCostMinor(call.billed_cost, call.currency) : '-'}</TableCell>
+									<TableCell>{callCostLabel(call.billed_cost, call.currency)}</TableCell>
 									<TableCell>
 										<StatusBadge kind="call" status={call.status} />
 									</TableCell>

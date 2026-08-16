@@ -165,7 +165,7 @@
 			image="/images/platform/security"
 			imageAlt={m.website_platform_security_imagealt()}
 		/>
-		<!-- Integrations section hidden until a connector ships (READY_PROVIDERS is empty). -->
+		<!-- Integrations section hidden until a connector ships (no ProviderSpec has ready=True). -->
 	</div>
 </Section>
 

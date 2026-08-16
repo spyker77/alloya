@@ -337,6 +337,7 @@ SPEC = ProviderSpec(
     tools=YCLIENTS_TOOLS,
     validator=validate_credentials,
     executor=execute_tool,
+    ready=False,
     marketplace_listing_url=YCLIENTS_MARKETPLACE_LISTING_URL,
     marketplace_installer=install_from_marketplace,
     marketplace_uninstaller=uninstall_from_marketplace,

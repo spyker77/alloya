@@ -3,7 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callDirectionLabel } from '$lib/i18n/lookups-dashboard';
+	import { callCostLabel, callDirectionLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 	import { liveCalls, type LiveCall } from '$lib/stores/live-calls.svelte';
@@ -24,7 +24,6 @@
 	import {
 		getErrorMessage,
 		formatDuration,
-		formatCostMinor,
 		isConversationMessage,
 		isDisplayableMessage,
 		buildTranscriptRows,
@@ -422,9 +421,7 @@
 						</div>
 						<div class="bg-muted/30 rounded-xl p-3 text-center">
 							<div class="text-foreground text-2xl font-bold">
-								{selectedCall.billed_cost !== undefined
-									? formatCostMinor(selectedCall.billed_cost, selectedCall.currency)
-									: '—'}
+								{callCostLabel(selectedCall.billed_cost, selectedCall.currency)}
 							</div>
 							<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_cost()}</div>
 						</div>

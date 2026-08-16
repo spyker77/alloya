@@ -3,7 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callEndReasonLabel } from '$lib/i18n/lookups-dashboard';
+	import { callCostLabel, callEndReasonLabel } from '$lib/i18n/lookups-dashboard';
 	import { getLocale } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { findMessageIndexByOffset, CALL_MOMENT_PARAM } from '$lib/utils/call-deeplink';
@@ -100,7 +100,7 @@
 	});
 	const displayCost = $derived.by(() => {
 		if (isLive && liveCost !== null) return formatCostMinor(liveCost, call?.currency ?? 'RUB');
-		if (call && call.billed_cost) return formatCostMinor(call.billed_cost, call.currency);
+		if (call && typeof call.billed_cost === 'number') return callCostLabel(call.billed_cost, call.currency);
 		return '—';
 	});
 	const displayCostLabel = $derived(m.calls_details_cost());
@@ -1276,7 +1276,7 @@
 	<Dialog
 		bind:open={showConfigModal}
 		title={selectedConfigName}
-		description={m.calls_details_assistantconfig()}
+		description={m.calls_details_assistantconfigdescription()}
 		class="max-w-2xl"
 	>
 		<div class="max-h-[60vh] overflow-auto">

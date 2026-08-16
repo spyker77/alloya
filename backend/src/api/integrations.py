@@ -40,6 +40,7 @@ def _serialize_provider_spec(spec) -> IntegrationProviderSchema:
             ],
         ),
         tool_prefix=spec.tool_prefix,
+        ready=spec.ready,
         tools=[
             IntegrationToolSchema(
                 name=t.name,
