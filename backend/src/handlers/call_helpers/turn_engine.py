@@ -22,7 +22,13 @@ class TruncateResponse:
     audio_end_ms: int
 
 
-Intent = ForwardAudio | TruncateResponse
+@dataclass(frozen=True)
+class CommitText:
+    text: str
+    citations: list | None
+
+
+Intent = ForwardAudio | TruncateResponse | CommitText
 
 
 def truncate_command(intent: TruncateResponse) -> dict:
@@ -62,6 +68,7 @@ class TurnEngine:
         self.held_item: str | None = None
         self.held_deltas: list[str] = []
         self.held_response_done = False
+        self.held_commit: CommitText | None = None
         self.condemn_response = False
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
@@ -114,6 +121,12 @@ class TurnEngine:
         self.held_deltas.append(delta)
         return []
 
+    def hold_commit(self, text: str, citations: list | None) -> bool:
+        if not self.held_deltas:
+            return False
+        self.held_commit = CommitText(text, citations)
+        return True
+
     def release_due(self) -> list[Intent]:
         if self.patience_deadline is None or self._now() < self.patience_deadline:
             return []
@@ -122,6 +135,8 @@ class TurnEngine:
         self.held_deltas, self.held_item = [], None
         deferred_done = self.held_response_done
         self.held_response_done = False
+        commit = self.held_commit
+        self.held_commit = None
         out: list[Intent] = []
         if deltas and not self.is_audio_dropped(item):
             self.caller_speaking = False
@@ -131,6 +146,8 @@ class TurnEngine:
                 self.response_audio_bytes += _decoded_len(delta)
                 out.append(ForwardAudio(delta))
             self.mark_audio_out()
+            if commit is not None:
+                out.append(commit)
         if deferred_done:
             self.audio_forwarded = False
             self.heard_ms = None
@@ -173,6 +190,7 @@ class TurnEngine:
         self.caller_speaking = True
         if self.patience_deadline is not None:
             self.patience_deadline = None
+            self.held_commit = None
             held = self.held_item
             self.held_item = None
             self.held_deltas = []

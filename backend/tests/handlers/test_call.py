@@ -2255,3 +2255,25 @@ async def test_an_injected_line_is_stamped_where_it_was_actually_spoken(monkeypa
 
     assert committed, "the injected line was never persisted"
     assert committed[-1].audio_offset_ms == 29500 - AUDIO.OFFSET_REWIND_MS
+
+
+async def test_an_stt_revision_does_not_re_open_routing_for_the_same_utterance(monkeypatch):
+    handler = _make_control_handler()
+    monkeypatch.setattr(type(handler), "_run_control", AsyncMock())
+    handler._last_control_caller_msg = "а давай короче"
+    handler._routed_this_utterance = True
+
+    handler._launch_control_decision([MessageInput(speaker=SpeakerEnum.CALLER, content="а а давай короче")])
+
+    assert handler._routed_this_utterance is True
+
+
+async def test_a_genuinely_new_utterance_re_opens_routing(monkeypatch):
+    handler = _make_control_handler()
+    monkeypatch.setattr(type(handler), "_run_control", AsyncMock())
+    handler._last_control_caller_msg = "а давай короче"
+    handler._routed_this_utterance = True
+
+    handler._launch_control_decision([MessageInput(speaker=SpeakerEnum.CALLER, content="нет, передумал")])
+
+    assert handler._routed_this_utterance is False

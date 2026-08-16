@@ -110,6 +110,14 @@ TAPES: list[Tape] = [
         "to half a sentence: the patience gate holds it and a resume discards it unplayed, so this one gates",
     ),
     Tape(
+        "think_pause_text",
+        "pause_text_committed",
+        [ThinkPause("Мне нужно записаться на", 1.3, "маникюр, где-то на выходных")],
+        "the transcript must not show a reply the caller never heard. Same discarded turn think_pause_audible "
+        "gates on the AUDIO channel — every other tape scores audio timing and drops transcript content, so "
+        "'shown but not spoken' is invisible to all of them. This one reads the text.",
+    ),
+    Tape(
         "barge_in",
         "barge_in_overlap_ms",
         [BargeIn("Расскажите подробно про все ваши услуги окрашивания", "Стоп, а сколько стоит маникюр?")],
@@ -223,6 +231,10 @@ def score_pause_audible(rec: list[tuple[float, str]], gap_start: float, speech_e
     return any(gap_start <= t <= speech_end + 0.25 for t, k in rec if k == "audio")
 
 
+def score_pause_text_committed(texts: list[tuple[float, str, str]], gap_start: float, speech_end: float) -> bool:
+    return any(gap_start <= t <= speech_end + 0.25 and who == "assistant" and txt.strip() for t, who, txt in texts)
+
+
 def score_kb_reply_latency(rec: list[tuple[float, str]], after_t: float) -> int | None:
     times = [after_t, *sorted(t for t, k in rec if k == "audio" and t > after_t)]
     if len(times) < 2:
@@ -263,7 +275,7 @@ def _verdict(metric: str, value) -> str:
         return "n/a" if not value else _verdict("response_latency_ms", max(value))
     if metric == "think_pause_ended_turn":
         return "FAIL" if value else "PASS"
-    if metric == "pause_audible_interruption":
+    if metric in {"pause_audible_interruption", "pause_text_committed"}:
         return "FAIL" if value else "PASS"
     if metric == "response_latency_ms" and value < 0:
         return "EARLY"  # eagerness/barge — assistant beat the caller to the end, not a latency verdict
@@ -434,10 +446,11 @@ async def _run_act(ws, act, idx: int, rec: list, marks: dict, speaking: asyncio.
         await asyncio.sleep(BARGE_OBSERVE_S)
 
 
-async def _drive(token: str, assistant_id: str, tape: Tape, echo_gain: float) -> tuple[list, dict, dict]:
+async def _drive(token: str, assistant_id: str, tape: Tape, echo_gain: float) -> tuple[list, dict, list, dict]:
     ws_url = f"{API_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
     subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
     rec: list[tuple[float, str]] = []
+    texts: list[tuple[float, str, str]] = []
     marks: dict[str, float] = {}
     state = {"ended": False, "error": None}
     echo_tasks: set[asyncio.Task] = set()  # hold refs: a fire-and-forget task can be collected mid-send
@@ -469,7 +482,9 @@ async def _drive(token: str, assistant_id: str, tape: Tape, echo_gain: float) ->
                     case "stop_playback":
                         rec.append((time.monotonic(), "queue_drop"))
                     case "transcript":
-                        rec.append((time.monotonic(), "transcript"))
+                        at, who = time.monotonic(), m.get("speaker", "")
+                        rec.append((at, f"{who}_text"))
+                        texts.append((at, who, m.get("text", "")))
                     case "tool_call":
                         rec.append((time.monotonic(), "tool_call"))
                         if m.get("name") == "end_call":
@@ -502,10 +517,10 @@ async def _drive(token: str, assistant_id: str, tape: Tape, echo_gain: float) ->
             recv.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await recv
-    return rec, marks, state
+    return rec, marks, texts, state
 
 
-def _score(tape: Tape, rec: list, marks: dict) -> tuple[str, object]:
+def _score(tape: Tape, rec: list, marks: dict, texts: list) -> tuple[str, object]:
     metric = tape.stresses
     if metric == "response_latency_ms":
         return metric, score_response_latency(rec, marks.get("a0.speech_end", 0.0))
@@ -517,6 +532,9 @@ def _score(tape: Tape, rec: list, marks: dict) -> tuple[str, object]:
     if metric == "pause_audible_interruption":
         gs, end = marks.get("a0.gap_start"), marks.get("a0.speech_end")
         return metric, None if gs is None or end is None else score_pause_audible(rec, gs, end)
+    if metric == "pause_text_committed":
+        gs, end = marks.get("a0.gap_start"), marks.get("a0.speech_end")
+        return metric, None if gs is None or end is None else score_pause_text_committed(texts, gs, end)
     if metric == "injected_barge_overlap_ms":
         bs = next((v for k, v in marks.items() if k.endswith(".barge_start")), None)
         if bs is None:
@@ -553,12 +571,12 @@ async def _run(only: list[str], assistant_id: str | None, dump: bool, echo_gain:
     for tape in [t for _ in range(repeat) for t in tapes]:
         print(f"\n▶ {tape.label}  ({tape.stresses})", file=sys.stderr)
         try:
-            rec, marks, st = await _drive(token, assistant_id, tape, echo_gain)
+            rec, marks, texts, st = await _drive(token, assistant_id, tape, echo_gain)
         except Exception as e:
             rows.append((tape.label, tape.stresses, "ERROR", str(e)[:60]))
             worst = max(worst, 2)
             continue
-        metric, value = _score(tape, rec, marks)
+        metric, value = _score(tape, rec, marks, texts)
         verdict = "ERROR" if st["error"] else _verdict(metric, value)
         if verdict == "n/a" and not replied(rec, marks):
             verdict = "NO-REPLY"

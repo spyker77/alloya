@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-dashboard';
 	import { AudioPlayer } from '$lib/components/ui/audio-player';
-	import { Music, MicOff, AudioLines } from 'lucide-svelte';
+	import { Music } from 'lucide-svelte';
 	import { recordingState } from './state';
 	import type { Snippet } from 'svelte';
 
@@ -61,21 +61,9 @@
 			{audioUrl}
 		/>
 	{:else if mode === 'disabled'}
-		<div class="text-muted-foreground flex items-start gap-2 text-sm">
-			<MicOff class="mt-0.5 h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
-			<div>
-				<p>{m.calls_details_recordingdisabled()}</p>
-				<p class="mt-0.5 text-xs">{m.calls_details_recordingdisableddescription()}</p>
-				{#if action}{@render action()}{/if}
-			</div>
-		</div>
+		<p class="text-muted-foreground text-sm">{m.calls_details_recordingdisabled()}</p>
+		{#if action}{@render action()}{/if}
 	{:else}
-		<div class="text-muted-foreground flex items-start gap-2 text-sm">
-			<AudioLines class="mt-0.5 h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
-			<div>
-				<p>{m.calls_details_recordingmissing()}</p>
-				<p class="mt-0.5 text-xs">{m.calls_details_recordingmissingdescription()}</p>
-			</div>
-		</div>
+		<p class="text-muted-foreground text-sm">{m.calls_details_recordingmissing()}</p>
 	{/if}
 </div>

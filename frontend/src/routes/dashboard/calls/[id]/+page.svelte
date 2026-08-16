@@ -44,7 +44,6 @@
 		isDisplayableMessage,
 		buildTranscriptRows,
 		copyText,
-		transcriptAction,
 		computeAllOffsets,
 		findActiveMessageIndex,
 		buildMoodSyncData,
@@ -292,14 +291,14 @@
 			kind: string;
 			message: string;
 			audio_offset_ms?: number | null;
+			replaces_open_turn?: boolean;
 		}) {
 			if (!call || !msg.speaker) return;
 			const messages = call.messages || [];
 			const last = messages[messages.length - 1];
 			const content = msg.message || '';
-			const action = transcriptAction(last?.speaker, last?.content, msg.speaker, content);
-			if (action === 'skip') return;
-			const replace = action === 'replace';
+			if (last?.speaker === msg.speaker && last.content === content) return;
+			const replace = Boolean(msg.replaces_open_turn) && last?.speaker === msg.speaker;
 			const newMessage: CallMessage = {
 				speaker: msg.speaker as CallMessage['speaker'],
 				kind: (msg.kind ?? MessageKind.SPEECH) as CallMessage['kind'],

@@ -46,7 +46,7 @@ from src.handlers.call_helpers.messages import (
     MessageBuilder,
     MessageInput,
     is_meaningful_transcript,
-    supersedes_last_caller,
+    revises_last_caller,
 )
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.persistence import persist_call_record
@@ -239,7 +239,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             if message.turn is TurnPlacementEnum.INFERRED:
                 if last_msg.speaker == message.speaker and last_msg.content == message.content:
                     return False
-                open_turn = last_msg if supersedes_last_caller(last_msg, message.content) else None
+                open_turn = last_msg if revises_last_caller(last_msg, message.content) else None
             else:
                 own_last = self._own_row_since_handover(message.speaker)
                 if own_last is not None and own_last.content == message.content:
@@ -552,12 +552,18 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def _handle_transcription(self, response: dict[str, Any]) -> None:
         await self._cp_ingest_caller_transcript(response.get("transcript") or "")
 
-    async def _cp_commit_caller_turn(self, text: str) -> None:
+    async def _cp_commit_caller_turn(self, text: str, placement: TurnPlacementEnum) -> None:
         logger.info(f"Call {self.call_id} - User transcript ({len(text)} chars)")
         audio_offset = self.state.speech.last_speech_start_offset_ms
         if audio_offset is None and self.recorder:
             audio_offset = self.recorder.get_offset_ms()
-        await self.update_call_messages(MessageBuilder.caller_message(text, audio_offset_ms=audio_offset))
+        await self.update_call_messages(
+            MessageBuilder.caller_message(
+                text,
+                audio_offset_ms=audio_offset,
+                turn=placement,
+            )
+        )
 
     async def _clear_carrier_queue(self) -> None:
         if not self.state.finalized:

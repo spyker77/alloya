@@ -1,5 +1,7 @@
 from src.enums.common import CurrencyEnum
 
+NBSP = "\u00a0"  # ru grouping + the gap before the symbol, matching Intl.NumberFormat
+
 SYMBOLS: dict[CurrencyEnum, str] = {
     CurrencyEnum.RUB: "₽",
     CurrencyEnum.BYN: "Br",
@@ -14,8 +16,8 @@ def currency_symbol(currency: CurrencyEnum) -> str:
 
 
 def format_amount(minor_units: int, currency: CurrencyEnum) -> str:
-    """`12_500, RUB → "125 ₽"`; `12_550, RUB → "125.50 ₽"`. Minor units → major."""
-    major = minor_units / 100
-    if major == int(major):
-        return f"{int(major)} {currency_symbol(currency)}"
-    return f"{major:.2f} {currency_symbol(currency)}"
+    major, minor = divmod(abs(minor_units), 100)
+    grouped = f"{major:,}".replace(",", NBSP)
+    body = grouped if minor == 0 else f"{grouped},{minor:02d}"
+    sign = "-" if minor_units < 0 else ""
+    return f"{sign}{body}{NBSP}{currency_symbol(currency)}"

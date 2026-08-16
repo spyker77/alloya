@@ -1,13 +1,14 @@
 import pytest
 
-from src.enums.telephony import MessageKindEnum, SpeakerEnum
+from src.enums.telephony import MessageKindEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.messages import (
     MessageBuilder,
     MessageInput,
     _rewind_offset,
+    caller_turn_placement,
     is_meaningful_transcript,
-    supersedes_last_caller,
+    revises_last_caller,
 )
 
 
@@ -43,16 +44,65 @@ def test_message_input_immutable():
         (SpeakerEnum.CALLER, "привет я не знаю", "привет", False),  # shorter — not an extension
         (SpeakerEnum.CALLER, "да", "нет, спасибо", False),  # genuinely new utterance
         (SpeakerEnum.ASSISTANT, "Здравствуйте", "Здравствуйте, чем помочь", False),  # only caller partials collapse
+        (SpeakerEnum.CALLER, "а давай короче", "а а давай короче", True),  # prod: STT recovered a dropped head token
+        (SpeakerEnum.CALLER, "запишите меня", "запишите меня пожалуйста на пятницу", True),  # tail growth
+        (SpeakerEnum.CALLER, "хочу записаться", "я хочу записаться", True),  # head insertion
+        (SpeakerEnum.CALLER, "да", "да, конечно, давайте", True),  # mid/tail growth around the original
+        (SpeakerEnum.CALLER, "нет", "да", False),  # contradiction is never a revision
+        (SpeakerEnum.CALLER, "и ещё вопрос", "да", False),  # unrelated shorter utterance
+        (SpeakerEnum.CALLER, "Привет", "привет ещё раз", True),  # case-insensitive
+        (SpeakerEnum.CALLER, "да", "да, конечно", True),  # STT added punctuation on the revision
+        (SpeakerEnum.CALLER, "да,", "ну да конечно", True),  # punctuation on the OLD text, head insertion
     ],
-    ids=["growing_prefix", "exact_dup", "shorter", "new_utterance", "assistant_not_collapsed"],
+    ids=[
+        "growing_prefix",
+        "exact_dup",
+        "shorter",
+        "new_utterance",
+        "assistant_not_collapsed",
+        "prod_head_token_recovered",
+        "tail_growth",
+        "head_insertion",
+        "mid_growth",
+        "contradiction",
+        "unrelated_shorter",
+        "case_insensitive",
+        "punctuation_added",
+        "punctuation_on_old_text",
+    ],
 )
-def test_supersedes_last_caller(last_speaker, last_content, new_content, expected):
+def test_revises_last_caller(last_speaker, last_content, new_content, expected):
     last = MessageInput(speaker=last_speaker, content=last_content)
-    assert supersedes_last_caller(last, new_content) is expected
+
+    assert revises_last_caller(last, new_content) is expected
 
 
-def test_supersedes_last_caller_handles_empty():
-    assert supersedes_last_caller(None, "привет") is False
+@pytest.mark.parametrize(
+    "new_content,expected",
+    [
+        ("а а давай короче", TurnPlacementEnum.OPEN_TURN),  # STT revision of the same utterance
+        ("совсем другое", TurnPlacementEnum.NEW_TURN),  # unrelated text is never folded in
+    ],
+    ids=["revision", "unrelated"],
+)
+def test_caller_turn_placement(new_content, expected):
+    last = MessageInput(speaker=SpeakerEnum.CALLER, content="а давай короче")
+
+    assert caller_turn_placement(last, new_content) is expected
+
+
+def test_a_reply_between_two_turns_keeps_them_apart():
+    assistant_last = MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Записал вас на пятницу.")
+
+    assert caller_turn_placement(assistant_last, "запишите меня на пятницу") is TurnPlacementEnum.NEW_TURN
+
+
+def test_a_first_transcript_opens_a_new_turn():
+    assert caller_turn_placement(None, "привет") is TurnPlacementEnum.NEW_TURN
+
+
+def test_revises_last_caller_handles_empty():
+    assert revises_last_caller(None, "привет") is False
 
 
 @pytest.mark.parametrize(

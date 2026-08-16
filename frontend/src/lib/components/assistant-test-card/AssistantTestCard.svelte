@@ -15,14 +15,7 @@
 		WS_CLOSE_AUTH_FAILED
 	} from '$lib/constants';
 	import { PCMPlayer } from '$lib/utils/pcm-player';
-	import {
-		getErrorMessage,
-		groupPositions,
-		isValidE164,
-		transcriptAction,
-		resolveEndState,
-		type CallEndState
-	} from '$lib/utils';
+	import { getErrorMessage, groupPositions, isValidE164, resolveEndState, type CallEndState } from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -220,13 +213,10 @@
 			case 'transcript':
 				if (data.speaker && data.text) {
 					const last = transcripts[transcripts.length - 1];
-					const action = transcriptAction(last?.speaker, last?.text, data.speaker, data.text);
+					if (last?.speaker === data.speaker && last.text === data.text) break;
 					const msg = { speaker: data.speaker, text: data.text };
-					if (action === 'replace') {
-						transcripts = [...transcripts.slice(0, -1), msg];
-					} else if (action === 'append') {
-						transcripts = [...transcripts, msg];
-					}
+					const replace = Boolean(data.replaces_open_turn) && last?.speaker === data.speaker;
+					transcripts = replace ? [...transcripts.slice(0, -1), msg] : [...transcripts, msg];
 				}
 				break;
 

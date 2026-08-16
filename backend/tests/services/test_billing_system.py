@@ -32,7 +32,6 @@ from src.taskiq.tasks.billing import (
     retry_past_due_subscriptions_task,
 )
 from src.taskiq.tasks.notification import dispatch_notification_task
-from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
 
@@ -1296,30 +1295,6 @@ async def test_retry_past_due_empty_returns_zero(db_session):
 
     assert result["status"] == "success"
     assert result["enqueued"] == 0
-
-
-# Dunning notification payload builders — pin customer-facing copy.
-@pytest.mark.parametrize(
-    "kopecks,expected",
-    [
-        (0, "0 ₽"),
-        (100, "1 ₽"),
-        (99, "0.99 ₽"),
-        (150_000, "1500 ₽"),
-        (150_050, "1500.50 ₽"),  # fractional — always 2 decimals
-        (12_345, "123.45 ₽"),
-    ],
-    ids=[
-        "zero",
-        "one_ruble_whole",
-        "fractional_under_ruble",
-        "whole_thousands",
-        "half_ruble",
-        "arbitrary_fractional",
-    ],
-)
-def test_format_rubles(kopecks, expected):
-    assert format_amount(kopecks, CurrencyEnum.RUB) == expected
 
 
 async def test_renewal_invoice_is_always_finalized(

@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 
 from src.enums.telephony import MessageKindEnum, SpeakerEnum, TurnPlacementEnum
@@ -32,13 +33,34 @@ def is_self_echo(transcript: str, spoken: str | None) -> bool:
     return bool(heard) and _echo_tokens(spoken)[: len(heard)] == heard
 
 
-def supersedes_last_caller(last_msg, content: str) -> bool:
-    return (
-        last_msg is not None
-        and last_msg.speaker == SpeakerEnum.CALLER
-        and content != last_msg.content
-        and content.startswith(last_msg.content)
-    )
+REVISION_TOKEN_RE = re.compile(r"\w+")
+
+
+def _revision_tokens(text: str) -> list[str]:
+    return REVISION_TOKEN_RE.findall(text.casefold())
+
+
+def _is_subsequence(shorter: list[str], longer: list[str]) -> bool:
+    it = iter(longer)
+    return all(token in it for token in shorter)
+
+
+def revises_transcript(previous: str, current: str) -> bool:
+    if current.startswith(previous):
+        return True
+    return _is_subsequence(_revision_tokens(previous), _revision_tokens(current))
+
+
+def revises_last_caller(last_msg, content: str) -> bool:
+    if last_msg is None or last_msg.speaker != SpeakerEnum.CALLER or content == last_msg.content:
+        return False
+    return revises_transcript(last_msg.content, content)
+
+
+def caller_turn_placement(last_msg, content: str) -> TurnPlacementEnum:
+    if revises_last_caller(last_msg, content):
+        return TurnPlacementEnum.OPEN_TURN
+    return TurnPlacementEnum.NEW_TURN
 
 
 def duplicates_last_caller(last_msg, content: str) -> bool:
@@ -57,11 +79,16 @@ class MessageBuilder:
         return MessageInput(speaker=SpeakerEnum.SYSTEM, content=content, kind=kind)
 
     @staticmethod
-    def caller_message(content: str, audio_offset_ms: int | None = None) -> MessageInput:
+    def caller_message(
+        content: str,
+        audio_offset_ms: int | None = None,
+        turn: TurnPlacementEnum = TurnPlacementEnum.INFERRED,
+    ) -> MessageInput:
         return MessageInput(
             speaker=SpeakerEnum.CALLER,
             content=content,
             audio_offset_ms=_rewind_offset(audio_offset_ms),
+            turn=turn,
         )
 
     @staticmethod

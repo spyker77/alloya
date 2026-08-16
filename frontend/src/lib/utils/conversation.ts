@@ -57,20 +57,6 @@ export function ownTurnIndex(messages: Array<{ speaker: string; kind: string }>,
 	return -1;
 }
 
-export type TranscriptAction = 'skip' | 'replace' | 'append';
-
-export function transcriptAction(
-	lastSpeaker: string | undefined,
-	lastText: string | undefined,
-	speaker: string,
-	text: string
-): TranscriptAction {
-	if (lastText === undefined || lastSpeaker !== speaker) return 'append';
-	if (text === lastText) return 'skip';
-	if (text.startsWith(lastText)) return 'replace';
-	return 'append';
-}
-
 export interface GroupPosition {
 	isFirstInGroup: boolean;
 	isLastInGroup: boolean;

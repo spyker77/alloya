@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+// Tables the frontend re-declares from backend source. Each pair below carries a "keep in sync" comment
+// and nothing enforced it — a backend edit shipped a silently stale UI. Parsing beats trusting the comment.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const frontendRoot = join(fileURLToPath(import.meta.url), '..', '..');
+const repoRoot = join(frontendRoot, '..');
+
+const py = (rel) => readFileSync(join(repoRoot, 'backend', rel), 'utf8');
+const ts = (rel) => readFileSync(join(frontendRoot, rel), 'utf8');
+
+const all = (src, re, pick = (m) => m[1]) => [...src.matchAll(re)].map(pick);
+const one = (src, re, label) => {
+	const m = src.match(re);
+	if (!m) throw new Error(`could not parse ${label}`);
+	return m[1];
+};
+const between = (src, start, end, label) => {
+	const at = src.indexOf(start);
+	if (at < 0) throw new Error(`could not find ${label}`);
+	const rest = src.slice(at + start.length);
+	const stop = rest.indexOf(end);
+	if (stop < 0) throw new Error(`could not find the end of ${label}`);
+	return rest.slice(0, stop);
+};
+// Slice a bracketed collection by its identifier: skip the type annotation (which may itself contain
+// brackets), then depth-match from the opening bracket after the `=`.
+const seq = (src, ident, label) => {
+	const at = src.indexOf(ident);
+	if (at < 0) throw new Error(`could not find ${label}`);
+	const eq = src.indexOf('=', at);
+	if (eq < 0) throw new Error(`could not find the assignment for ${label}`);
+	const rel = src.slice(eq).search(/[[({]/);
+	if (rel < 0) throw new Error(`could not find the opening bracket for ${label}`);
+	const openAt = eq + rel;
+	const open = src[openAt];
+	const close = { '[': ']', '(': ')', '{': '}' }[open];
+	let depth = 0;
+	for (let i = openAt; i < src.length; i++) {
+		if (src[i] === open) depth++;
+		else if (src[i] === close && --depth === 0) return src.slice(openAt + 1, i);
+	}
+	throw new Error(`could not find the end of ${label}`);
+};
+
+const MIRRORS = [
+	{
+		name: 'allowed call destinations',
+		backend: () => {
+			const src = seq(py('src/security/destination_filter.py'), 'ALLOWED_COUNTRIES:', 'ALLOWED_COUNTRIES');
+			return all(src, /AllowedCountry\(prefix="([^"]+)"(?:,\s*premium_prefixes=\(([^)]*)\))?/g, (m) => ({
+				prefix: m[1],
+				premium: all(m[2] ?? '', /"([^"]+)"/g)
+			}));
+		},
+		frontend: () => {
+			const src = seq(ts('src/lib/utils/destination.ts'), 'const ALLOWED_COUNTRIES', 'ALLOWED_COUNTRIES');
+			return all(src, /\{\s*prefix:\s*'([^']+)',\s*premiumPrefixes:\s*\[([^\]]*)\]/g, (m) => ({
+				prefix: m[1],
+				premium: all(m[2], /'([^']+)'/g)
+			}));
+		}
+	},
+	{
+		name: 'legal forms by country',
+		backend: () => {
+			const src = seq(py('src/utils/legal_forms.py'), 'LEGAL_FORMS_BY_COUNTRY:', 'LEGAL_FORMS_BY_COUNTRY');
+			return all(src, /CountryCodeEnum\.(\w+):\s*\[([^\]]*)\]/g, (m) => ({
+				country: m[1],
+				forms: all(m[2], /LegalFormEnum\.(\w+)/g).map((f) => f.toLowerCase())
+			}));
+		},
+		frontend: () => {
+			const src = seq(ts('src/lib/data/legal-forms.ts'), 'export const LEGAL_FORMS_BY_COUNTRY', 'table');
+			return all(src, /(\w+):\s*\[([^\]]*)\]/g, (m) => ({
+				country: m[1],
+				forms: all(m[2], /'([^']+)'/g)
+			}));
+		}
+	},
+	{
+		name: 'partner tiers',
+		backend: () =>
+			all(
+				seq(py('src/services/partner.py'), 'PARTNER_TIERS:', 'PARTNER_TIERS').replace(/_/g, ''),
+				/\("(\w+)",\s*(\d+),\s*(\d+)\)/g,
+				(m) => ({ key: m[1], pct: Number(m[2]), rub: Number(m[3]) / 100 })
+			),
+		frontend: () =>
+			all(
+				seq(ts('src/lib/data/partner-tiers.ts'), 'export const PARTNER_TIERS', 'PARTNER_TIERS').replace(/_/g, ''),
+				/key:\s*'(\w+)',\s*share:\s*([\d.]+),\s*threshold:\s*(\d+)/g,
+				(m) => ({ key: m[1], pct: Math.round(Number(m[2]) * 100), rub: Number(m[3]) })
+			)
+	},
+	{
+		name: 'yandex voice catalog + gender split',
+		backend: () => {
+			const src = py('src/enums/assistant.py');
+			const lower = (names) => names.map((n) => n.toLowerCase()).sort();
+			const names = (start, end, label, re) => lower(all(between(src, start, end, label), re));
+			return {
+				all: names('class YandexVoiceEnum', '\n\n', 'YandexVoiceEnum', /^\s+(\w+) = "/gm),
+				feminine: lower(all(seq(src, 'FEMININE_YANDEX_VOICES', 'feminine'), /YandexVoiceEnum\.(\w+)/g)),
+				masculine: lower(all(seq(src, 'MASCULINE_YANDEX_VOICES', 'masculine'), /YandexVoiceEnum\.(\w+)/g))
+			};
+		},
+		frontend: () => {
+			const src = ts('src/lib/constants.ts');
+			const list = (ident, label) => all(seq(src, ident, label), /'([^']+)'/g).sort();
+			return {
+				all: list('export const VOICES', 'VOICES'),
+				feminine: list('export const FEMININE_VOICES', 'FEMININE_VOICES'),
+				masculine: list('export const MASCULINE_VOICES', 'MASCULINE_VOICES')
+			};
+		}
+	},
+	{
+		name: 'TTS preview character cap',
+		backend: () => Number(one(py('src/services/voice_preview.py'), /MAX_PREVIEW_CHARS = (\d+)/, 'MAX_PREVIEW_CHARS')),
+		frontend: () =>
+			Number(one(ts('src/lib/components/voice-studio/VoiceStudio.svelte'), /PREVIEW_MAX = (\d+)/, 'PREVIEW_MAX'))
+	},
+	{
+		name: 'knowledge per-file size cap',
+		backend: () => one(py('src/services/knowledge.py'), /MAX_FILE_SIZE = ([\d *]+?)\s*#/, 'MAX_FILE_SIZE').trim(),
+		frontend: () =>
+			one(ts('src/routes/dashboard/knowledge/+page.svelte'), /MAX_FILE_SIZE = ([\d *]+?);/, 'MAX_FILE_SIZE').trim()
+	}
+];
+
+const failures = [];
+for (const mirror of MIRRORS) {
+	let backend, frontend;
+	try {
+		backend = JSON.stringify(mirror.backend());
+		frontend = JSON.stringify(mirror.frontend());
+	} catch (err) {
+		failures.push(`${mirror.name}: ${err.message} — the guard cannot see this mirror any more, fix the extractor`);
+		continue;
+	}
+	if (backend !== frontend) {
+		failures.push(`${mirror.name}\n     backend:  ${backend}\n     frontend: ${frontend}`);
+	}
+}
+
+if (failures.length) {
+	console.error(`${failures.length} mirror(s) drifted from backend source:\n`);
+	for (const f of failures) console.error(`  ✗ ${f}\n`);
+	process.exit(1);
+}
+
+console.log(`${MIRRORS.length} backend mirrors in sync`);

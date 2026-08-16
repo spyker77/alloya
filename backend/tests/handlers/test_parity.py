@@ -14,7 +14,7 @@ from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.control import ControlOutcome
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
-from src.enums.telephony import CallDirectionEnum, SpeakerEnum
+from src.enums.telephony import CallDirectionEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import (
@@ -134,6 +134,15 @@ class ParityLeg:
             c.args[0].content
             for c in self.h.update_call_messages.call_args_list
             if c.args and getattr(c.args[0], "speaker", None) == SpeakerEnum.ASSISTANT
+        ]
+
+    def caller_placements(self) -> list:
+        if self.name == "web":
+            return [m.turn for m in self.h.state.messages if m.speaker == SpeakerEnum.CALLER]
+        return [
+            c.args[0].turn
+            for c in self.h.update_call_messages.call_args_list
+            if c.args and getattr(c.args[0], "speaker", None) == SpeakerEnum.CALLER
         ]
 
     def caller_lines(self) -> list[str]:
@@ -1278,3 +1287,43 @@ async def test_parity_provider_audio_is_refused_once_the_call_is_ending(make_leg
     leg.set_ending()
     await leg.stream_provider_audio(0.4)
     assert not leg.audio_emitted()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_stt_revision_reopens_the_same_turn(make_leg):
+    leg = make_leg()
+
+    await leg.caller_says("а давай короче")
+    await leg.caller_says("а а давай короче")
+
+    assert leg.caller_placements()[-1] is TurnPlacementEnum.OPEN_TURN
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_revision_after_the_assistant_answered_opens_a_new_turn(make_leg):
+    leg = make_leg()
+
+    await leg.caller_says("запишите меня")
+    await leg.response_done(_TEXT_TURN, heard=True)
+    await leg.caller_says("запишите меня на пятницу")  # a subsequence — only the answered gate keeps it separate
+
+    assert leg.caller_placements() == [TurnPlacementEnum.NEW_TURN, TurnPlacementEnum.NEW_TURN]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_unrelated_utterance_is_never_folded_in(make_leg):
+    leg = make_leg()
+
+    await leg.caller_says("запишите меня")
+    await leg.caller_says("нет передумал")
+
+    assert leg.caller_placements() == [TurnPlacementEnum.NEW_TURN, TurnPlacementEnum.NEW_TURN]
+
+
+async def test_the_web_leg_collapses_the_revision_into_one_row():
+    leg = _web_leg()
+
+    await leg.caller_says("а давай короче")
+    await leg.caller_says("а а давай короче")
+
+    assert leg.caller_lines() == ["а а давай короче"]

@@ -8,6 +8,7 @@ from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.turn_engine import ForwardAudio
 
 FRAGMENT = "мне нужно записаться на"
+SECOND_FRAGMENT = "а ещё я хотела спросить про"
 REPLY = "Конечно, на какой день вас записать?"
 
 LEGS = pytest.mark.parametrize("factory", [make_call_handler, make_web_handler], ids=["telephony", "web"])
@@ -48,8 +49,7 @@ async def test_a_reply_finishing_inside_the_hold_is_still_the_callers_turn(facto
     handler.turn.patience_deadline = handler.turn._now() + 0.01
     await handler._cp_finish_response(response_done(REPLY))
 
-    handler._cp_commit_assistant_turn.assert_awaited_once()
-    assert handler._cp_commit_assistant_turn.await_args.args[0] == REPLY
+    handler._cp_commit_assistant_turn.assert_not_awaited()
 
     produced = handler._cp_spawn_control_tail.call_args.args[1]
     assert produced is True
@@ -57,6 +57,47 @@ async def test_a_reply_finishing_inside_the_hold_is_still_the_callers_turn(facto
 
     await asyncio.sleep(0.1)
     handler._deliver_released_audio.assert_awaited_once()
+    handler._cp_commit_assistant_turn.assert_awaited_once()
+    assert handler._cp_commit_assistant_turn.await_args.args[0] == REPLY
+
+
+@LEGS
+async def test_a_reply_finished_before_the_caller_resumes_is_never_committed(factory, monkeypatch):
+    monkeypatch.setattr(control_plane, "PATIENCE_HOLD_MS", 10)
+    monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
+    handler = quiet(factory())
+    handler._deliver_released_audio = AsyncMock()
+
+    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    assert handler.turn.gate_audio("item-1", "AAAA") == []
+    handler.turn.patience_deadline = handler.turn._now() + 10.0
+    await handler._cp_finish_response(response_done(REPLY))
+    handler.turn.on_speech_started()
+
+    await asyncio.sleep(0.1)
+    handler._cp_commit_assistant_turn.assert_not_awaited()
+    handler._deliver_released_audio.assert_not_awaited()
+
+
+@LEGS
+async def test_discarded_text_does_not_leak_into_a_later_released_turn(factory, monkeypatch):
+    monkeypatch.setattr(control_plane, "PATIENCE_HOLD_MS", 10)
+    monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
+    handler = quiet(factory())
+    handler._deliver_released_audio = AsyncMock()
+
+    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    handler.turn.gate_audio("item-1", "AAAA")
+    await handler._cp_finish_response(response_done(REPLY))
+    handler.turn.on_speech_started()
+
+    await handler._cp_ingest_caller_transcript(SECOND_FRAGMENT)
+    handler.turn.gate_audio("item-2", "BBBB")
+    handler.turn.patience_deadline = handler.turn._now() + 0.01
+    handler._launch_patience_release()
+
+    await asyncio.sleep(0.1)
+    handler._cp_commit_assistant_turn.assert_not_awaited()
 
 
 @LEGS

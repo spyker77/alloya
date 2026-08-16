@@ -187,7 +187,28 @@ describe('LiveCallsStore', () => {
 			data: { called_number: '+79990000001', direction: 'outgoing', started_at: '2026-08-14T10:00:00Z' },
 			timestamp: '2026-08-14T10:00:00Z'
 		});
-		for (const text of ['я хочу', 'я хочу записаться', 'я хочу записаться на завтра']) {
+		for (const [i, text] of ['я хочу', 'я хочу записаться', 'я хочу записаться на завтра'].entries()) {
+			deliver(sockets[0], {
+				type: 'transcript_update',
+				call_id: 'a',
+				message: { speaker: 'caller', kind: 'speech', message: text, replaces_open_turn: i > 0 },
+				timestamp: '2026-08-14T10:00:01Z'
+			});
+		}
+
+		expect(liveCalls.get('a')?.messages.map((msg) => msg.content)).toEqual(['я хочу записаться на завтра']);
+	});
+
+	it('appends a revision the backend did NOT flag, instead of guessing it is a prefix', async () => {
+		const { liveCalls } = await connectedStores();
+
+		deliver(sockets[0], {
+			type: 'call_started',
+			call_id: 'a',
+			data: { called_number: '+79990000001', direction: 'outgoing', started_at: '2026-08-14T10:00:00Z' },
+			timestamp: '2026-08-14T10:00:00Z'
+		});
+		for (const text of ['я хочу', 'я хочу записаться']) {
 			deliver(sockets[0], {
 				type: 'transcript_update',
 				call_id: 'a',
@@ -196,7 +217,7 @@ describe('LiveCallsStore', () => {
 			});
 		}
 
-		expect(liveCalls.get('a')?.messages.map((msg) => msg.content)).toEqual(['я хочу записаться на завтра']);
+		expect(liveCalls.get('a')?.messages.map((msg) => msg.content)).toEqual(['я хочу', 'я хочу записаться']);
 	});
 
 	it('rewrites an open turn in place when the backend replaces it', async () => {

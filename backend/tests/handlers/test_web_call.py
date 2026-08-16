@@ -246,7 +246,6 @@ async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard():
     assert b"".join(sent) == pcm  # every byte, in order
     assert all(guard for _, guard in flags)  # guard up across every chunk and the tail
     assert flags[-1][0] == TIMEOUTS.IDLE_ECHO_TAIL
-    # paced to stay one lead AHEAD of the browser's playhead, so pcm-player never underruns
     assert sum(s for s, _ in flags[:-1]) == pytest.approx(seconds - TIMEOUTS.INJECTED_PLAYBACK_LEAD, abs=0.01)
     assert handler._idle_nudge_in_flight is False
 
@@ -450,7 +449,14 @@ async def test_spoken_turn_does_not_reprompt():
     handler.turn.audio_forwarded = True  # a real spoken turn delivered audio to the caller
     await _run_response_done(handler, [{"content": [{"type": "output_audio", "transcript": "Чем помочь?"}]}])
     handler.provider_ws.send.assert_not_awaited()  # the caller heard a reply
-    handler.send_to_browser.assert_any_call({"type": "transcript", "speaker": "assistant", "text": "Чем помочь?"})
+    handler.send_to_browser.assert_any_call(
+        {
+            "type": "transcript",
+            "speaker": "assistant",
+            "text": "Чем помочь?",
+            "replaces_open_turn": False,
+        }
+    )
     assert len(handler.state.messages) == 1
 
 
@@ -484,7 +490,11 @@ async def test_narrated_filler_committed_when_actually_spoken():
     handler = _make_handler()
     handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
     await handler._handle_openai_message(
-        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "r1"}
+        {
+            "type": "response.output_audio.delta",
+            "delta": _AUDIO_CHUNK,
+            "item_id": "r1",
+        }
     )
     assert handler.turn.audio_forwarded is True
     await _run_response_done(
@@ -497,7 +507,14 @@ async def test_narrated_filler_committed_when_actually_spoken():
             }
         ],
     )
-    handler.send_to_browser.assert_any_call({"type": "transcript", "speaker": "assistant", "text": "Минутку, уточню."})
+    handler.send_to_browser.assert_any_call(
+        {
+            "type": "transcript",
+            "speaker": "assistant",
+            "text": "Минутку, уточню.",
+            "replaces_open_turn": False,
+        }
+    )
     handler.provider_ws.send.assert_awaited_once()  # dead-turn recovery still fires for the real answer
 
 
@@ -552,7 +569,11 @@ async def test_other_recoverable_error_does_not_reprompt():
 async def test_dead_turn_yields_to_control_route():
     handler = _make_handler()
     handler._resolve_pending_control = AsyncMock(
-        return_value=ControlOutcome(action=ControlAction.ROUTE, target=SimpleNamespace(name="Продажи"), usage=None)
+        return_value=ControlOutcome(
+            action=ControlAction.ROUTE,
+            target=SimpleNamespace(name="Продажи"),
+            usage=None,
+        )
     )
     handler._apply_control_decision = AsyncMock()  # stand in for the real swap + post-swap response.create
     await _run_response_done(handler, [])  # silent hand-off turn
@@ -604,7 +625,11 @@ async def test_barge_in_truncates_response_and_stops_audio():
     # Audio that keeps arriving while the caller speaks must NOT be forwarded — don't talk over them.
     handler.send_to_browser.reset_mock()
     await handler._handle_openai_message(
-        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "resp_1"}
+        {
+            "type": "response.output_audio.delta",
+            "delta": _AUDIO_CHUNK,
+            "item_id": "resp_1",
+        }
     )
     audio_after = [c for c in handler.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
     assert audio_after == [], "barge-in must stop forwarding the assistant's audio"
@@ -616,7 +641,11 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
 
     # Assistant mid-response (item_1) → audio flows.
     await handler._handle_openai_message(
-        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "item_1"}
+        {
+            "type": "response.output_audio.delta",
+            "delta": _AUDIO_CHUNK,
+            "item_id": "item_1",
+        }
     )
     # Caller barges in, then stops talking.
     await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
@@ -625,19 +654,22 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
     handler.send_to_browser.reset_mock()
     # item_1 KEEPS streaming after the caller stopped (Yandex ignores truncate) — must stay dropped.
     await handler._handle_openai_message(
-        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "item_1"}
+        {
+            "type": "response.output_audio.delta",
+            "delta": _AUDIO_CHUNK,
+            "item_id": "item_1",
+        }
     )
-    assert not any(c.args[0].get("type") == "audio" for c in handler.send_to_browser.call_args_list), (
-        "interrupted response's tail must stay dropped"
-    )
-
+    assert not any(c.args[0].get("type") == "audio" for c in handler.send_to_browser.call_args_list)
     # A genuinely NEW response (item_2) → forwarding resumes.
     await handler._handle_openai_message(
-        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "item_2"}
+        {
+            "type": "response.output_audio.delta",
+            "delta": _AUDIO_CHUNK,
+            "item_id": "item_2",
+        }
     )
-    assert any(c.args[0] == {"type": "audio", "audio": _AUDIO_CHUNK} for c in handler.send_to_browser.call_args_list), (
-        "a new response must resume audio"
-    )
+    assert any(c.args[0] == {"type": "audio", "audio": _AUDIO_CHUNK} for c in handler.send_to_browser.call_args_list)
 
 
 async def test_new_response_recovers_stuck_caller_speaking():
@@ -651,9 +683,7 @@ async def test_new_response_recovers_stuck_caller_speaking():
     handler.send_to_browser.reset_mock()
     await handler._handle_openai_message({"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "B"})
     assert handler.turn.caller_speaking is False  # new response cleared the stuck flag
-    assert any(c.args[0] == {"type": "audio", "audio": _AUDIO_CHUNK} for c in handler.send_to_browser.call_args_list), (
-        "audio must resume on the new response despite the missing speech_stopped"
-    )
+    assert any(c.args[0] == {"type": "audio", "audio": _AUDIO_CHUNK} for c in handler.send_to_browser.call_args_list)
 
 
 async def test_barge_in_truncates_at_playback_time_not_bytes_queued(monkeypatch):
@@ -668,7 +698,11 @@ async def test_barge_in_truncates_at_playback_time_not_bytes_queued(monkeypatch)
     big_chunk = base64.b64encode(b"\x00\x01" * 24000).decode()  # ~1 s of PCM16 @ 24kHz
     for _ in range(5):
         await handler._handle_openai_message(
-            {"type": "response.output_audio.delta", "delta": big_chunk, "item_id": "resp_1"}
+            {
+                "type": "response.output_audio.delta",
+                "delta": big_chunk,
+                "item_id": "resp_1",
+            }
         )
 
     now[0] = 100.5  # 500 ms of wall-clock playback elapsed before the barge-in
@@ -932,12 +966,34 @@ async def test_web_transcription_collapses_growing_prefix():
     assert caller[0].content == "привет я не знаю о чём ты можешь помочь"
 
 
+async def test_web_transcript_event_carries_the_placement_decision():
+    handler = _make_handler()
+    handler._launch_control_decision = lambda _msgs: None
+    for t in ["привет", "привет я не знаю", "спасибо, всё"]:
+        await handler._handle_openai_message(
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "transcript": t,
+            }
+        )
+
+    flags = [
+        c.args[0]["replaces_open_turn"]
+        for c in handler.send_to_browser.await_args_list
+        if c.args[0].get("type") == "transcript" and c.args[0].get("speaker") == "user"
+    ]
+    assert flags == [False, True, False]
+
+
 async def test_web_transcription_keeps_distinct_utterances():
     handler = _make_handler()
     handler._launch_control_decision = lambda _msgs: None
     for t in ["привет", "привет я не знаю", "спасибо, всё"]:  # the last is a new utterance, not a prefix
         await handler._handle_openai_message(
-            {"type": "conversation.item.input_audio_transcription.completed", "transcript": t}
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "transcript": t,
+            }
         )
     caller = [m.content for m in handler.state.messages if m.speaker == SpeakerEnum.CALLER]
     assert caller == ["привет я не знаю", "спасибо, всё"]
@@ -948,7 +1004,10 @@ async def test_web_transcription_dedups_exact_duplicate():
     handler._launch_control_decision = MagicMock()
     for _ in range(2):
         await handler._handle_openai_message(
-            {"type": "conversation.item.input_audio_transcription.completed", "transcript": "хочу записаться"}
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "transcript": "хочу записаться",
+            }
         )
     caller = [m for m in handler.state.messages if m.speaker == SpeakerEnum.CALLER]
     assert len(caller) == 1 and caller[0].content == "хочу записаться"
@@ -963,7 +1022,11 @@ async def test_response_audio_bytes_tracks_current_response():
 
     for _ in range(2):  # response A streams two audio chunks
         await handler._handle_openai_message(
-            {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "A"}
+            {
+                "type": "response.output_audio.delta",
+                "delta": _AUDIO_CHUNK,
+                "item_id": "A",
+            }
         )
     assert handler.turn.response_audio_bytes == 2 * chunk_bytes
 

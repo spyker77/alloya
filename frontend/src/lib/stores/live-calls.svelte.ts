@@ -8,7 +8,7 @@ import {
 	type SpeakerType
 } from '$lib/constants';
 import * as m from '$lib/i18n/messages-shared';
-import { ownTurnIndex, parseUTCDate, transcriptAction } from '$lib/utils';
+import { ownTurnIndex, parseUTCDate } from '$lib/utils';
 import { liveWebSocket, type WebSocketEvent } from './websocket.svelte';
 
 export interface LiveTranscriptMessage {
@@ -144,20 +144,19 @@ class LiveCallsStore {
 		}
 
 		const lastMessage = call.messages[call.messages.length - 1];
-		const action = transcriptAction(lastMessage?.speaker, lastMessage?.content, event.message.speaker, content);
-		if (action === 'skip') return;
+		if (lastMessage?.speaker === event.message.speaker && lastMessage.content === content) return;
 
 		const newMessage: LiveTranscriptMessage = {
 			speaker: event.message.speaker as SpeakerType,
 			kind: event.message.kind ?? MessageKind.SPEECH,
 			content,
-			sequence: action === 'replace' && lastMessage ? lastMessage.sequence : call.messages.length,
+			sequence: call.messages.length,
 			created_at: new Date().toISOString()
 		};
 
 		this.#calls.set(event.call_id, {
 			...call,
-			messages: action === 'replace' ? [...call.messages.slice(0, -1), newMessage] : [...call.messages, newMessage]
+			messages: [...call.messages, newMessage]
 		});
 	}
 

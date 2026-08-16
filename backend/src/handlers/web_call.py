@@ -16,12 +16,13 @@ from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.ai.tool_definitions import END_CALL
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
+from src.enums.telephony import TurnPlacementEnum
 from src.handlers.call_helpers.audio_clock import AudioClock
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.latency import CallLatencyObserver
-from src.handlers.call_helpers.messages import MessageBuilder, supersedes_last_caller
+from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, BROWSER_BYTES_PER_MS
@@ -317,20 +318,36 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _cp_commit_assistant_turn(self, text: str, citations: list | None) -> None:
         self.state.messages.append(MessageBuilder.assistant_message(text, citations=citations))
-        await self.send_to_browser({"type": "transcript", "speaker": "assistant", "text": text})
+        await self.send_to_browser(
+            {
+                "type": "transcript",
+                "speaker": "assistant",
+                "text": text,
+                "replaces_open_turn": False,
+            }
+        )
 
     async def _cp_record_response_usage(self, response: dict) -> None:
         usage = response.get("response", {}).get("usage", {})
         if usage:
             self.state.tokens.update_from_openai(usage, cached_inclusive=self.realtime.cached_tokens_inclusive)
 
-    async def _cp_commit_caller_turn(self, text: str) -> None:
+    async def _cp_commit_caller_turn(self, text: str, placement: TurnPlacementEnum) -> None:
         messages = self.state.messages
-        if supersedes_last_caller(messages[-1] if messages else None, text):
-            messages[-1] = MessageBuilder.caller_message(text)
+        message = MessageBuilder.caller_message(text, turn=placement)
+        replaces_open_turn = placement is TurnPlacementEnum.OPEN_TURN and bool(messages)
+        if replaces_open_turn:
+            messages[-1] = message
         else:
-            messages.append(MessageBuilder.caller_message(text))
-        await self.send_to_browser({"type": "transcript", "speaker": "user", "text": text})
+            messages.append(message)
+        await self.send_to_browser(
+            {
+                "type": "transcript",
+                "speaker": "user",
+                "text": text,
+                "replaces_open_turn": replaces_open_turn,
+            }
+        )
 
     async def _cp_discard_queued_playback(self) -> None:
         await self.send_to_browser({"type": "stop_playback"})

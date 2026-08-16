@@ -14,15 +14,17 @@ from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL
 from src.ai.prompt_assembler import build_opening_directive
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.compensation import CompensationEnum, record_compensation
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS, build_vad_config
 from src.handlers.call_helpers.messages import (
     MessageInput,
+    caller_turn_placement,
     duplicates_last_caller,
     is_meaningful_transcript,
     is_self_echo,
+    revises_transcript,
 )
 from src.handlers.call_helpers.provider import (
     connect_realtime_ws,
@@ -42,6 +44,7 @@ from src.handlers.call_helpers.turn_engine import (
     PATIENCE_HOLD_MS,
     PATIENCE_RELEASE_SLACK_SECONDS,
     PCM16_BYTES_PER_SAMPLE,
+    CommitText,
     Intent,
     TurnEngine,
 )
@@ -222,7 +225,7 @@ class ControlPlaneMixin(ABC):
     async def _cp_commit_injected_line(self, text: str) -> None: ...
 
     @abstractmethod
-    async def _cp_commit_caller_turn(self, text: str) -> None: ...
+    async def _cp_commit_caller_turn(self, text: str, placement: TurnPlacementEnum) -> None: ...
 
     @abstractmethod
     async def _cp_discard_queued_playback(self) -> None: ...
@@ -239,10 +242,11 @@ class ControlPlaneMixin(ABC):
         if messages and duplicates_last_caller(messages[-1], transcript):
             return
         spoke_over_injected_line = self._idle_nudge_in_flight
+        placement = caller_turn_placement(messages[-1] if messages else None, transcript)
         self._cp_on_caller_turn()
         if spoke_over_injected_line:
             await self._cp_discard_queued_playback()
-        await self._cp_commit_caller_turn(transcript)
+        await self._cp_commit_caller_turn(transcript, placement)
         self._launch_control_decision(list(self.state.messages))
         if self.turn.on_caller_transcript(transcript):
             self._launch_patience_release()
@@ -268,6 +272,9 @@ class ControlPlaneMixin(ABC):
         released = self.turn.release_due()
         if released and not self._cp_call_over:
             await self._deliver_released_audio(released)
+            for intent in released:
+                if isinstance(intent, CommitText):
+                    await self._cp_commit_assistant_turn(intent.text, intent.citations)
 
     async def _cp_arm_greeting_vad(self) -> None:
         if self._cp_greeting_vad_armed or not self.state.waiting_for_initial_greeting:
@@ -298,7 +305,7 @@ class ControlPlaneMixin(ABC):
                 self._cp_answered_turn = self._cp_caller_turns
             produced = out.produced_real_turn(heard)
             committable = out.committable_text(heard, self.turn.was_interrupted())
-            if committable:
+            if committable and not self.turn.hold_commit(committable, out.citations or None):
                 await self._cp_commit_assistant_turn(committable, out.citations or None)
             await self._cp_record_response_usage(response)
         except Exception:
@@ -741,7 +748,7 @@ class ControlPlaneMixin(ABC):
         if last_caller is None:
             return
         prev = self._last_control_caller_msg
-        new_utterance = not (prev and last_caller.startswith(prev))
+        new_utterance = not (prev and revises_transcript(prev, last_caller))
         self._last_control_caller_msg = last_caller
         if new_utterance:
             self._routed_this_utterance = False
