@@ -1,10 +1,11 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { websiteRoleMessages, websiteVerticalMessages } from '$lib/i18n/lookups-website';
+	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
 	import { localizeHref } from '$lib/i18n/runtime';
+	import { cn } from '$lib/utils';
 	import { Logo } from '$lib/components/ui/logo';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
-	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
 </script>
 
 <footer class="border-border bg-surface-0 border-t">
@@ -57,13 +58,23 @@
 					<p class="text-foreground mb-2 text-xs font-semibold tracking-wider uppercase">
 						{m.website_nav_solutions()}
 					</p>
-					{#each INDUSTRY_VERTICALS as v (v.slug)}
-						<a
-							href={localizeHref(`/solutions/${v.slug}`)}
-							class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+					{#each SOLUTIONS_NAV_GROUPS as group, groupIndex (group.key)}
+						<p
+							class={cn(
+								'text-muted-foreground mb-1 text-xs font-semibold tracking-wider uppercase',
+								groupIndex > 0 && 'mt-3'
+							)}
 						>
-							{websiteVerticalMessages(v.i18nKey)?.navLabel()}
-						</a>
+							{group.heading()}
+						</p>
+						{#each group.entries as entry (entry.href)}
+							<a
+								href={localizeHref(entry.href)}
+								class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+							>
+								{entry.label()}
+							</a>
+						{/each}
 					{/each}
 				</nav>
 

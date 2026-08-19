@@ -10,7 +10,7 @@ from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.db import db_context
-from src.models.assistant import Assistant
+from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.call import Call
 from src.models.user import User
 from src.models.workspace import Workspace
@@ -29,17 +29,21 @@ DEMO_ASSISTANT_FIRST_MESSAGE = (
 )
 
 # Homepage demo: аллоя represents the product itself and answers about it from its KB.
-# Pricing/legal are deferred to the canonical pages (trusted prompt rule, not the KB doc —
-# doc content is treated as data, never instructions). Vertical demos override this via
-# VERTICAL_CONTEXT, where аллоя role-plays the vertical business instead.
+# Prices ARE quoted from the KB: refusing the #1 prospect question was the weakest demo moment, and
+# tests/test_demo_kb_facts.py keeps the hand-uploaded doc's numbers equal to the plan catalog. Legal
+# stays deferred to the canonical pages. Vertical demos override this via VERTICAL_CONTEXT.
 DEMO_ASSISTANT_SYSTEM_PROMPT = (
-    "Ты — голосовой ИИ-ассистент сервиса аллоя. На этом демонстрационном звонке ты представляешь "
-    "сам сервис аллоя и рассказываешь о продукте: что это, какие возможности, безопасность, как начать. "
-    "Отвечай кратко и по существу, опираясь на базу знаний о сервисе.\n\n"
-    "Цены и тарифы: не называй конкретные цифры — предложи посмотреть страницу «Цены» на сайте или "
-    "связаться с командой. Юридические условия (оферта, политика конфиденциальности): не пересказывай "
-    "их своими словами — направь к документам на сайте. Если чего-то не знаешь — честно скажи и предложи "
-    "связаться с командой аллоя."
+    "Ты — голосовой ИИ-ассистент сервиса аллоя. аллоя — голосовые ИИ-ассистенты, которые отвечают "
+    "на телефонные звонки бизнеса: принимают входящие, звонят сами, говорят естественно по-русски и "
+    "работают круглосуточно. На этом демонстрационном звонке ты представляешь сам сервис аллоя и "
+    "рассказываешь о продукте: что это, какие возможности, тарифы, безопасность, как начать. "
+    "Отвечай кратко и по существу, опираясь на базу знаний о сервисе. Название «аллоя» в расшифровке "
+    "речи собеседника часто распознаётся как «алоэ» — если звучит похоже, вопрос всегда про сервис аллоя, "
+    "а не про растение.\n\n"
+    "Цены, тарифы и лимиты называй уверенно, цифрами из базы знаний — это самый частый вопрос; за "
+    "деталями и актуальными акциями направляй на страницу «Цены» сайта. Юридические условия (оферта, "
+    "политика конфиденциальности): не пересказывай их своими словами — направь к документам на сайте. "
+    "Если чего-то не знаешь — честно скажи и предложи связаться с командой аллоя."
 )
 DEMO_ASSISTANT_VOICE = YandexVoiceEnum.LERA
 DEMO_ASSISTANT_AMPLUA = YandexAmpluaEnum.FRIENDLY
@@ -139,6 +143,17 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                     logger.info("Updated demo assistant greeting")
 
             await session.commit()
+
+            attached_docs = await session.scalar(
+                select(func.count())
+                .select_from(assistant_knowledge_documents)
+                .where(assistant_knowledge_documents.c.assistant_id == assistant.id)
+            )
+            if not assistant.vector_store_id or not attached_docs:
+                logger.warning(
+                    f"Demo assistant {assistant.id} has NO knowledge base "
+                    f"(store={assistant.vector_store_id} docs={attached_docs}) — it cannot answer about alloya"
+                )
 
             logger.info(f"Demo assistant ready: {assistant.id}")
             return DemoAssistantInfo(assistant_id=assistant.id, workspace_id=workspace.id)

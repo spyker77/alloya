@@ -9,7 +9,7 @@ const BUILD = join(ROOT, 'build');
 
 const BUDGETS = [
 	{
-		dir: 'server/chunks',
+		dir: 'server/chunks/chunks',
 		match: /^messages-.*\.js$/,
 		maxKB: 700,
 		label: 'server messages chunk (~590 KB today after legal docs; 700 KB budget)'
@@ -30,11 +30,13 @@ for (const budget of BUDGETS) {
 	try {
 		files = readdirSync(dirPath).filter((f) => budget.match.test(f));
 	} catch (err) {
-		console.error(`skip ${budget.label}: ${dirPath} not found (${err.code ?? err.message})`);
+		console.error(`FAIL  ${budget.label}: ${dirPath} not found (${err.code ?? err.message})`);
+		failed++;
 		continue;
 	}
 	if (files.length === 0) {
-		console.error(`skip ${budget.label}: no files match in ${budget.dir}`);
+		console.error(`FAIL  ${budget.label}: nothing matched in ${budget.dir} — the budget guards nothing`);
+		failed++;
 		continue;
 	}
 	if (budget.aggregate) {

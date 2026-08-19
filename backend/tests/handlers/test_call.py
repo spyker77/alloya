@@ -24,6 +24,7 @@ from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import clock as clock_module
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.clock import ConversationClock
+from src.handlers.call_helpers.compensation import CompensationEnum, record_compensation
 from src.handlers.call_helpers.constants import AUDIO, LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE, RECONNECT_BRIDGE_LINE
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
@@ -42,7 +43,6 @@ from src.handlers.call_helpers.state import (
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tools import CallToolsExecutor
-from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.infrastructure.db import db_context
 from src.models.call import Call
 from src.models.cost_event import CostEvent
@@ -73,8 +73,6 @@ def _open_ws():
 
 def _make_closing_handler() -> CallWebSocketHandler:
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-closing"
     handler.state = CallState()
     handler.hangup_state = HangupState()
@@ -122,8 +120,6 @@ async def test_transfer_to_human_bridges_immediately():
 
 async def test_transcription_launches_control_plane_for_single_assistant():
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "solo"
     handler.state = CallState()
     handler.recorder = None
@@ -137,8 +133,6 @@ async def test_transcription_launches_control_plane_for_single_assistant():
 
 def _make_leak_handler() -> CallWebSocketHandler:
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "leak-test"
     handler.state = CallState()
     handler.recorder = None
@@ -336,8 +330,6 @@ async def test_empty_text_error_reprompts():
 
 def _make_error_handler() -> CallWebSocketHandler:
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-provider-error"
     handler.state = CallState()
     handler.hangup_state = HangupState()
@@ -397,8 +389,6 @@ async def test_recoverable_pending_tool_error_keeps_call_alive():
 
 def _make_transcription_handler() -> CallWebSocketHandler:
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "transcription"
     handler.state = CallState()
     handler.recorder = None
@@ -467,8 +457,6 @@ def test_provider_error_resolves_to_error_end_reason():
 
 def _make_yandex_handler(call) -> CallWebSocketHandler:
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call = call
     handler.call_id = str(call.id)
     handler.provider = ModelProviderEnum.YANDEX
@@ -549,8 +537,6 @@ async def test_update_token_usage_ignores_empty(create_call, test_user, db_sessi
 
 def _handler_with_call(call: Call) -> CallWebSocketHandler:
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call = call
     return handler
 
@@ -609,8 +595,6 @@ async def test_no_history_written_without_swap(db_session, create_call):
 
 def _make_control_handler() -> CallWebSocketHandler:
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-control"
     handler.state = CallState()
     handler.hangup_state = HangupState()
@@ -925,8 +909,6 @@ async def test_control_escalate_without_phone_does_not_forward():
 
 async def test_telephony_barge_in_truncates_response_and_clears_carrier():
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-barge"
     handler.state = CallState()
     handler.state.marks_pending = 1
@@ -950,8 +932,6 @@ async def test_telephony_barge_in_truncates_response_and_clears_carrier():
 
 async def test_telephony_barge_in_arms_discard_when_mark_queue_drained():
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-barge-drained"
     handler.state = CallState()
     handler.turn.account_audio_out("item_7", "AAAA")
@@ -986,8 +966,6 @@ async def test_telephony_mark_event_decrements_pending_without_going_negative():
 
 async def test_telephony_drops_interrupted_response_audio():
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-barge"
     handler.state = CallState()
     handler.turn.discarded_item_id = "item_42"  # a prior barge-in marked item_42 for dropping
@@ -1011,8 +989,6 @@ async def test_telephony_drops_interrupted_response_audio():
 
 async def test_new_response_recovers_stuck_user_speaking_telephony():
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-stale-speaking"
     handler.state = CallState()
     handler.turn.caller_speaking = True  # speech_stopped never arrived
@@ -1027,6 +1003,43 @@ async def test_new_response_recovers_stuck_user_speaking_telephony():
     await handler.handle_audio_delta({"delta": audio, "item_id": "item_new"})
 
     assert handler.turn.caller_speaking is False
+
+
+def _finalized_caller_audio(caller_turns: int) -> dict:
+    handler = _make_lifecycle_handler()
+    handler.telephony.frames_received = 1500
+    handler.state.speech.started_count = 3
+    handler.state.call_start_time = utcnow() - timedelta(seconds=30)
+    handler.state.call_end_time = utcnow()
+    handler.state.messages = [
+        MessageInput(speaker=SpeakerEnum.CALLER if i < caller_turns else SpeakerEnum.ASSISTANT, content="x")
+        for i in range(caller_turns + 1)
+    ]
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+    return handler.call.cost_details["caller_audio"]
+
+
+def test_concurrency_at_join_is_recorded_for_a_peak_query():
+    handler = _make_lifecycle_handler()
+    handler.telephony.frames_received = 0
+    handler.state.concurrency = {"platform": 7, "workspace": 2}
+    handler.state.call_start_time = utcnow() - timedelta(seconds=30)
+    handler.state.call_end_time = utcnow()
+    handler.state.messages = []
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+    assert handler.call.cost_details["concurrency"] == {"platform": 7, "workspace": 2}
+
+
+def test_caller_audio_counters_land_in_cost_details():
+    block = _finalized_caller_audio(caller_turns=2)
+    assert block == {"frames": 1500, "speech": 3, "transcripts": 2}
+
+
+def test_a_call_that_streamed_audio_but_transcribed_nobody_is_visible():
+    silent = _finalized_caller_audio(caller_turns=0)
+    assert silent["transcripts"] == 0
+    assert silent["frames"] > 0
+    assert _finalized_caller_audio(caller_turns=1)["transcripts"] == 1
 
 
 async def test_ai_end_records_the_call_although_teardown_cancels_the_hangup_task(
@@ -1078,14 +1091,12 @@ async def test_ai_end_records_the_call_although_teardown_cancels_the_hangup_task
     await asyncio.wait_for(owner_task, timeout=10)
 
     await db_session.refresh(call)
-    assert call.duration == pytest.approx(165, abs=2), "the finalizer's write never landed"
+    assert call.duration == pytest.approx(165, abs=2)
     assert call.cost_details is not None  # only _update_call_record writes this — proves finalize ran to the persist
 
 
 def _make_lifecycle_handler():
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-lifecycle"
     handler.state = CallState()
     handler.hangup_state = HangupState()
@@ -1244,7 +1255,7 @@ async def test_telephony_cp_play_pcm_holds_echo_guard_through_tail(monkeypatch):
 
     await handler._cp_play_pcm(b"\x00\x00" * 200, 8000, IDLE_REENGAGE_LINE)
 
-    assert all(flag for _, flag in flags), "guard up during every frame AND the tail"
+    assert all(flag for _, flag in flags)
     assert flags[-1][0] == TIMEOUTS.IDLE_ECHO_TAIL  # last sleep is the echo-tail hold
     assert handler._idle_nudge_in_flight is False  # cleared afterwards
 
@@ -1722,8 +1733,6 @@ async def test_finalize_with_error_saves_recording_and_runs_fraud(monkeypatch):
 
 async def test_silence_timer_resets_only_for_forwarded_audio(monkeypatch):
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "silence-reset"
     handler.state = CallState()
     handler.hangup_state = HangupState()
@@ -1757,8 +1766,6 @@ async def test_update_call_messages_collapses_growing_prefix(create_call, db_ses
     call = await create_call()
     await db_session.commit()
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.state = CallState()
     handler.call = call
 
@@ -1787,8 +1794,6 @@ async def test_supersede_survives_generated_search_vector(create_call, db_sessio
     call = await create_call()
     await db_session.commit()
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.state = CallState()
     handler.call = call
 
@@ -1836,8 +1841,6 @@ async def test_full_call_persistence_lifecycle(create_call, db_session, fresh_se
     call = await create_call()
     await db_session.commit()
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.state = CallState()
     handler.call = call
 
@@ -1874,8 +1877,6 @@ async def test_full_call_persistence_lifecycle(create_call, db_session, fresh_se
 
 async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-recon"
     handler.state = CallState()
     handler.state.messages = [
@@ -1918,8 +1919,6 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
 
 async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "test-recon-fail"
     handler.state = CallState()
     handler.state.messages = []
@@ -1942,8 +1941,6 @@ async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
 
 async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_line(monkeypatch):
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "recon-p0"
     handler.state = CallState()
     handler.state.messages = [
@@ -1987,8 +1984,6 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
 
 async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
     handler = make_call_handler()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.call_id = "recon-cfgfail"
     handler.state = CallState()
     handler.state.messages = []
@@ -2140,7 +2135,7 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech_te
 
     for elapsed in (LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD, LIMITS.SILENCE_TIMEOUT):
         clock = 2000.0 + elapsed
-        assert handler._cp_elapsed_silence() <= 0, f"clock advanced to {elapsed}s while we were still speaking"
+        assert handler._cp_elapsed_silence() <= 0
 
     clock = 2000.0 + answer_seconds + TIMEOUTS.IDLE_ECHO_TAIL + 5
     assert handler._cp_elapsed_silence() == pytest.approx(5, abs=0.01)
@@ -2160,7 +2155,7 @@ async def test_telephony_injected_clip_stops_when_the_caller_talks_over_it(monke
     await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний")
 
     full_clip_frames = seconds / 0.02  # the leg emits 20ms frames
-    assert handler.telephony.send_audio.await_count < full_clip_frames / 100, "kept talking over the caller"
+    assert handler.telephony.send_audio.await_count < full_clip_frames / 100
     assert handler._cp_self_speech_aborted is True
 
 
@@ -2207,7 +2202,7 @@ async def test_settlement_result_is_persisted_after_it_lands(monkeypatch):
 
     await handler._bill_and_settle()
 
-    assert order == ["settle", "realtime", "persist"], "billed_cost must be persisted after settlement lands"
+    assert order == ["settle", "realtime", "persist"]
     assert handler.call.billed_cost == 1200
     assert "settlement_failed" not in handler.call.cost_details
 
@@ -2225,7 +2220,7 @@ async def test_failed_settlement_leaves_the_call_unbilled_and_flagged(monkeypatc
 
     await handler._bill_and_settle()
 
-    assert handler.call.billed_cost is None, "a crashed settlement must not look like a free call"
+    assert handler.call.billed_cost is None
     assert handler.call.cost_details["settlement_failed"] is True
     persist.assert_awaited_once()
 
@@ -2234,8 +2229,6 @@ async def test_an_injected_line_is_stamped_where_it_was_actually_spoken(monkeypa
     handler = make_call_handler()
     handler.call_id = "offset-injected"
     handler.state = CallState()
-    handler.turn = TurnEngine()
-    handler.clock = ConversationClock()
     handler.recorder = SimpleNamespace(get_offset_ms=lambda: 29500)
     handler.state.response_start_offset_ms = 11845
     handler._cp_play_pcm = AsyncMock()
@@ -2253,7 +2246,7 @@ async def test_an_injected_line_is_stamped_where_it_was_actually_spoken(monkeypa
 
     await handler._cp_play_reengagement(IDLE_REENGAGE_LINE)
 
-    assert committed, "the injected line was never persisted"
+    assert committed
     assert committed[-1].audio_offset_ms == 29500 - AUDIO.OFFSET_REWIND_MS
 
 
@@ -2277,3 +2270,66 @@ async def test_a_genuinely_new_utterance_re_opens_routing(monkeypatch):
     handler._launch_control_decision([MessageInput(speaker=SpeakerEnum.CALLER, content="нет, передумал")])
 
     assert handler._routed_this_utterance is False
+
+
+async def test_update_call_messages_collapses_a_rerun_assistant_answer(create_call, db_session, monkeypatch):
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
+    call = await create_call()
+    await db_session.commit()
+    handler = make_call_handler()
+    handler.state = CallState()
+    handler.call = call
+
+    await handler.update_call_messages(MessageBuilder.assistant_message("Есть три тарифа: Росток 9 900 рублей в"))
+    await handler.update_call_messages(
+        MessageBuilder.assistant_message("Есть три тарифа: Росток 9 900 рублей в месяц, Дерево 29 900.")
+    )
+
+    in_memory = [m for m in handler.state.messages if m.speaker == SpeakerEnum.ASSISTANT]
+    assert len(in_memory) == 1
+    assert in_memory[0].content == "Есть три тарифа: Росток 9 900 рублей в месяц, Дерево 29 900."
+    rows = (
+        (
+            await db_session.execute(
+                select(Message).where(
+                    Message.call_id == call.id,
+                    Message.speaker == SpeakerEnum.ASSISTANT,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1 and rows[0].content == "Есть три тарифа: Росток 9 900 рублей в месяц, Дерево 29 900."
+
+
+async def test_update_call_messages_keeps_assistant_turns_across_a_caller_row(create_call, db_session, monkeypatch):
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
+    call = await create_call()
+    await db_session.commit()
+    handler = make_call_handler()
+    handler.state = CallState()
+    handler.call = call
+
+    await handler.update_call_messages(MessageBuilder.assistant_message("Чем могу помочь?"))
+    await handler.update_call_messages(MessageBuilder.caller_message("расскажи про сервис"))
+    await handler.update_call_messages(MessageBuilder.assistant_message("Чем могу помочь? Аллоя — это ассистенты."))
+
+    contents = [m.content for m in handler.state.messages]
+    assert contents == ["Чем могу помочь?", "расскажи про сервис", "Чем могу помочь? Аллоя — это ассистенты."]
+
+
+def test_finalize_persists_the_compensation_odometer_on_the_call_record():
+    handler = _make_lifecycle_handler()
+    handler.telephony.frames_received = 0
+    handler.state.call_start_time = utcnow() - timedelta(seconds=30)
+    handler.state.call_end_time = utcnow()
+    handler.state.messages = []
+    record_compensation(handler._cp_label, CompensationEnum.KB_DEAD_TURN, "q='цена'")
+    record_compensation(handler._cp_label, CompensationEnum.KB_DEAD_TURN, "q='тариф'")
+
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+
+    assert handler.call.cost_details["compensations"] == {"kb_dead_turn": 2}
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+    assert handler.call.cost_details["compensations"] == {}  # drained means drained — no double counting

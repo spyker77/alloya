@@ -907,6 +907,7 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
                     sentiment=case.sentiment,
                     sentiment_score=case.sentiment_score,
                     existing_guidelines=case.existing_guidelines,
+                    knowledge="",
                 )
                 # run_reflection swallows its own errors → None; count that as a malformed run.
                 _record_run("reflection", time.perf_counter() - t0, malformed=(rr is None))

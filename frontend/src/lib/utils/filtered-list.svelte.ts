@@ -25,6 +25,7 @@ export interface FilteredList {
 	apply(): Promise<void>;
 	goTo(target: number): Promise<void>;
 	reload(): Promise<void>;
+	refreshAfterRemoval(): Promise<void>;
 	dispose(): void;
 }
 
@@ -67,6 +68,12 @@ export function createFilteredList(options: FilteredListOptions): FilteredList {
 	async function reload(): Promise<void> {
 		cancelPending();
 		await resource.run();
+	}
+
+	async function refreshAfterRemoval(): Promise<void> {
+		await reload();
+		const last = Math.max(1, Math.ceil(total / options.pageSize));
+		if (page > last) await goTo(last); // deleting the last row of the last page strands the view
 	}
 
 	async function apply(): Promise<void> {
@@ -115,6 +122,7 @@ export function createFilteredList(options: FilteredListOptions): FilteredList {
 		apply,
 		goTo,
 		reload,
+		refreshAfterRemoval,
 		dispose
 	};
 }

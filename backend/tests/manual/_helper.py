@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.ai.models import MODEL_REGISTRY, Unit
+from src.services.knowledge import SUPPORTED_MIMES
 
 # Default credentials: demo user with real phone number.
 DEFAULT_EMAIL = "demo@alloya.ru"
@@ -372,12 +373,13 @@ def upload_knowledge_document(base_url: str, auth_headers: dict, file_path) -> s
     file_path = Path(file_path)
     print(f"📄 Uploading {file_path.name}...")
 
+    content_type = SUPPORTED_MIMES.get(file_path.suffix.lower(), "text/markdown")
     with file_path.open("rb") as f:
         response = httpx2.post(
             f"{base_url}/api/knowledge",
             headers=auth_headers,
-            files={"file": (file_path.name, f, "text/markdown")},
-            timeout=30,
+            files={"file": (file_path.name, f, content_type)},
+            timeout=60,
         )
 
     if response.status_code not in [200, 201]:

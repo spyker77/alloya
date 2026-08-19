@@ -20,7 +20,7 @@ export const website_about_meta_title = (): string => 'О нас · аллоя';
 export const website_about_mission_description = (): string =>
 	'Любой бизнес должен иметь доступ к голосовому ИИ. Не чат-бот с голосом, а настоящий член команды, который обрабатывает каждый звонок с эмпатией и профессионализмом. Мы создаём ИИ-ассистентов для компаний, которые двигают реальную экономику.';
 export const website_about_values_humanity_description = (): string =>
-	'Клиенты ненавидят роботов. ИИ аллоя отвечает за долю секунды, понимает эмоции и звучит как ваш лучший администратор.';
+	'Клиенты ненавидят роботов. ИИ аллоя отвечает без пауз, понимает эмоции и звучит как ваш лучший администратор.';
 export const website_about_values_humanity_title = (): string => 'Человечность';
 export const website_about_values_reliability_description = (): string =>
 	'Бизнес не должен зависеть от человеческого фактора. ИИ аллоя не уходит в отпуск, не выгорает и не упускает ни одного звонка.';
@@ -771,7 +771,7 @@ export const website_lifecycle_subtitle = (): string => 'От найма до п
 export const website_lifecycle_title = (): string => 'Запуск до обеда.';
 export const website_missedcalls_meta_title = (): string => 'Пропущенные звонки клиентов — ИИ отвечает 24/7 | аллоя';
 export const website_missedcalls_meta_description = (): string =>
-	'ИИ-ассистент отвечает на пропущенные звонки круглосуточно: консультирует по вашей базе знаний, собирает заявку и присылает резюме в Telegram. 60 минут бесплатно.';
+	'ИИ-секретарь отвечает на пропущенные звонки 24/7: консультирует по вашей базе знаний, собирает заявку и присылает резюме в Telegram. 60 минут бесплатно.';
 export const website_missedcalls_hero_badge = (): string => 'Страховка от пропущенных звонков';
 export const website_missedcalls_hero_title = (): string => 'Каждый звонок отвечен. Даже в 23:47.';
 export const website_missedcalls_hero_subtitle = (): string =>
@@ -781,7 +781,7 @@ export const website_missedcalls_hero_cta_secondary = (): string => 'Посмо�
 export const website_missedcalls_steps_title = (): string => 'Ничего не меняется. Кроме потерь.';
 export const website_missedcalls_steps_subtitle = (): string =>
 	'Ваши сотрудники отвечают как раньше. Ассистент подхватывает только те звонки, которые вы бы потеряли.';
-export const website_missedcalls_step1_title = (): string => 'Подключите переадресацию «по неответу»';
+export const website_missedcalls_step1_title = (): string => 'Подключите переадресацию';
 export const website_missedcalls_step1_description = (): string =>
 	'Один раз, у вашего оператора — мы покажем коды. Занято, не берёте трубку, нерабочее время: звонок уходит ассистенту, а не конкуренту.';
 export const website_missedcalls_step2_title = (): string => 'Загрузите цены и правила';
@@ -798,7 +798,7 @@ export const website_missedcalls_cta_title = (): string => 'Перестаньт
 export const website_missedcalls_cta_subtitle = (): string =>
 	'Настройка за 5 минут. 60 бесплатных минут — без карты. Отключить можно в один клик.';
 export const website_meta_homedescription = (): string =>
-	'Голосовые ИИ-ассистенты для бизнеса: запись клиентов, обработка пропущенных звонков 24/7, автообзвон. Ответ за 800 мс, 152-ФЗ, хостинг в России. Попробуйте бесплатно.';
+	'Голосовые ИИ-ассистенты для бизнеса: запись клиентов, пропущенные звонки 24/7, автообзвон. Отвечают без пауз. 152-ФЗ, хостинг в России. Попробуйте бесплатно.';
 export const website_meta_hometitle = (): string => 'аллоя · ИИ-сотрудники, которые берут трубку.';
 export const website_nav_about = (): string => 'О нас';
 export const website_nav_api = (): string => 'API';
@@ -828,6 +828,16 @@ export const website_platform_campaigns_feature2 = (): string => 'Заплани
 export const website_platform_campaigns_feature3 = (): string => 'Отслеживание результатов по каждому звонку';
 export const website_platform_campaigns_imagealt = (): string =>
 	'Интерфейс управления кампаниями со списками контактов и расписанием';
+export const website_platform_calls_label = (): string => 'Звонки';
+export const website_platform_calls_title = (): string => 'Найдите разговор по словам из него.';
+export const website_platform_calls_description = (): string =>
+	'История всех звонков с записью, расшифровкой и стоимостью каждого. Поиск идёт по словам внутри разговоров, а не только по номеру, и показывает, в каком месте они прозвучали.';
+export const website_platform_calls_feature1 = (): string =>
+	'Поиск по словам внутри расшифровок, а не только по номеру';
+export const website_platform_calls_feature2 = (): string => 'Фильтры по направлению, статусу и настроению';
+export const website_platform_calls_feature3 = (): string => 'Выгрузка в CSV — для отчётности и разбора';
+export const website_platform_calls_imagealt = (): string =>
+	'Страница звонков: история с поиском, фильтрами, длительностью и стоимостью каждого звонка';
 export const website_platform_campaigns_label = (): string => 'Кампании';
 export const website_platform_campaigns_title = (): string => 'Сотни звонков, пока вы спите.';
 export const website_platform_teams_label = (): string => 'Команды';
@@ -848,7 +858,7 @@ export const website_platform_dashboard_feature2 = (): string => 'Графики
 export const website_platform_dashboard_feature3 = (): string => 'Лента последних звонков';
 export const website_platform_dashboard_imagealt = (): string =>
 	'Обзор панели управления с ключевыми показателями звонков и графиками активности';
-export const website_platform_dashboard_label = (): string => 'Аналитика';
+export const website_platform_dashboard_label = (): string => 'Сводка';
 export const website_platform_dashboard_title = (): string => 'Ваш центр управления.';
 export const website_platform_faq_subtitle = (): string => 'Возможности, настройка и юридические детали.';
 export const website_platform_faq_title = (): string => 'Вопросы о платформе.';
@@ -865,7 +875,7 @@ export const website_platform_knowledge_imagealt = (): string => 'Интерфе
 export const website_platform_knowledge_label = (): string => 'База знаний';
 export const website_platform_knowledge_title = (): string => 'Ваши знания, их экспертиза.';
 export const website_platform_meta_description = (): string =>
-	'Платформа голосовых ИИ-ассистентов для бизнеса: автоматизация звонков, мониторинг в реальном времени, кампании, интеграция через REST API и MCP. Соответствует 152-ФЗ, хостинг в России.';
+	'Платформа голосовых ИИ-ассистентов для бизнеса: звонки, мониторинг в реальном времени, кампании, REST API и MCP. Соответствует 152-ФЗ, хостинг в России.';
 export const website_platform_meta_title = (): string => 'Платформа · аллоя';
 export const website_platform_monitoring_description = (): string =>
 	'Активные звонки с расшифровкой в реальном времени. Обе стороны — прямо перед глазами. Шепните подсказку ИИ посреди разговора — как наставник новичку, но который никогда не нервничает.';
@@ -882,7 +892,17 @@ export const website_platform_security_feature1 = (): string => 'Всё заши
 export const website_platform_security_feature2 = (): string => 'Каждое соединение зашифровано при передаче (TLS)';
 export const website_platform_security_feature3 = (): string => '100% хостинг в России, полное соответствие 152-ФЗ';
 export const website_platform_security_imagealt = (): string =>
-	'Управление API-ключами с безопасной генерацией токенов';
+	'Экран соответствия 152-ФЗ: экспорт и удаление персональных данных по номеру телефона';
+export const website_platform_numbers_label = (): string => 'Номера';
+export const website_platform_numbers_title = (): string => 'Свой номер или наш — на выбор.';
+export const website_platform_numbers_description = (): string =>
+	'Арендуйте номер в пару кликов или оставьте свой: настройте переадресацию коротким кодом либо подключите SIP-транк напрямую. Каждый номер закрепляется за своим ассистентом.';
+export const website_platform_numbers_feature1 = (): string =>
+	'Переадресация по коду — номер остаётся у вашего оператора';
+export const website_platform_numbers_feature2 = (): string => 'Свой SIP-транк для тех, у кого уже есть телефония';
+export const website_platform_numbers_feature3 = (): string => 'Номеров сколько угодно, у каждого — свой ассистент';
+export const website_platform_numbers_imagealt = (): string =>
+	'Страница номеров: подключённые номера с привязанными ассистентами';
 export const website_platform_security_label = (): string => 'Безопасность';
 export const website_platform_security_title = (): string => 'Банковский уровень безопасности.';
 export const website_platform_voiceagents_description = (): string =>
@@ -891,7 +911,7 @@ export const website_platform_voiceagents_feature1 = (): string => 'Естест
 export const website_platform_voiceagents_feature2 = (): string => 'Мультиязычная поддержка из коробки';
 export const website_platform_voiceagents_feature3 = (): string => 'Настройка голоса и характера';
 export const website_platform_voiceagents_imagealt = (): string =>
-	'Сетка выбора ролей со специализированными типами ИИ-ассистентов';
+	'Список ассистентов с ролями, голосами и показателями по каждому';
 export const website_platform_voiceagents_label = (): string => 'Голосовые ИИ-агенты';
 export const website_platform_voiceagents_title = (): string => 'Специалист для каждой задачи.';
 export const website_partners_alt_cta_apply = (): string => 'Подать заявку';
@@ -1153,13 +1173,14 @@ export const website_sections_verticalstats = (): string => 'Статистик�
 export const website_sections_verticaltrust = (): string => 'Безопасность и соответствие';
 export const website_sections_verticalusecases = (): string => 'Сценарии использования';
 export const website_testcall_callended = (): string => 'Звонок завершён';
-export const website_testcall_consent = (): string => 'Один звонок — услышьте сами.';
+export const website_testcall_consent = (): string =>
+	'Позвонит через пару секунд — спрашивайте о чём угодно. Один звонок, без спама.';
 export const website_testcall_dialog_title = (): string => 'Демо-звонок';
 export const website_testcall_didntring = (): string => 'Не позвонили? Попробуйте ещё раз';
 export const website_testcall_errortitle = (): string => 'Не удалось подключиться';
 export const website_testcall_livelabel = (): string => 'Живой';
 export const website_testcall_phonelabel = (): string => 'Номер телефона';
-export const website_testcall_submit = (): string => 'Позвонить';
+export const website_testcall_submit = (): string => 'Хочу услышать';
 export const website_testcall_nolivetranscript = (): string =>
 	'Расшифровка в реальном времени сейчас недоступна — но звонок идёт, возьмите трубку.';
 export const website_testcall_success = (): string => 'Ваш телефон звонит!';
@@ -1167,7 +1188,7 @@ export const website_testcall_successsubtext = (): string => 'Возьмите �
 export const website_testcall_tryagain = (): string => 'Попробовать снова';
 export const website_trust_152fz = (): string => 'Соответствует 152-ФЗ';
 export const website_trust_zerosetup = (): string => '0 ₽ за внедрение';
-export const website_trust_latency = (): string => 'Ответ за 800 мс';
+export const website_trust_latency = (): string => 'Отвечает без пауз';
 export const website_trust_ruhosted = (): string => 'Хостинг в России';
 export const website_verticals_avtosalony_cta_subtitle = (): string =>
 	'Послушайте, как естественно ИИ-ассистент общается с вашими клиентами. Без контракта. 0 ₽ за внедрение.';
@@ -1178,7 +1199,7 @@ export const website_verticals_avtosalony_hero_subtitle = (): string =>
 export const website_verticals_avtosalony_hero_title = (): string =>
 	'Пропущенный звонок — потерянная продажа автомобиля.';
 export const website_verticals_avtosalony_meta_description = (): string =>
-	'ИИ-телефонный ассистент для автосалонов: отвечает на каждый звонок, квалифицирует клиента и присылает карточку в Telegram. Перезваниваете раньше конкурента. Соответствует 152-ФЗ.';
+	'ИИ-телефонный ассистент для автосалонов: берёт каждый звонок, квалифицирует клиента, присылает карточку в Telegram. Перезваниваете раньше конкурента.';
 export const website_verticals_avtosalony_meta_title = (): string => 'ИИ-телефонный ассистент для автосалонов · аллоя';
 export const website_verticals_avtosalony_nav_label = (): string => 'Автосалоны';
 export const website_verticals_avtosalony_nav_tagline = (): string => 'Ни один клиент не останется без ответа.';
@@ -1241,7 +1262,7 @@ export const website_verticals_avtoservisy_hero_subtitle = (): string =>
 	'Рынок автосервиса достиг 1,2 трлн рублей, но спрос на механиков вырос на 189% за год. Более 130 тысяч СТО борются за кадры — и теряют клиентов на пропущенных звонках.';
 export const website_verticals_avtoservisy_hero_title = (): string => 'У ваших мастеров руки в масле — не на телефоне.';
 export const website_verticals_avtoservisy_meta_description = (): string =>
-	'ИИ-телефонный ассистент для автосервисов — автоматическая запись на ТО и ремонт, уведомления о готовности автомобиля, напоминания о сервисе. Соответствует 152-ФЗ, серверы в России.';
+	'ИИ-телефонный ассистент для автосервисов: запись на ТО и ремонт, уведомления о готовности авто, напоминания о сервисе. Соответствует 152-ФЗ.';
 export const website_verticals_avtoservisy_meta_title = (): string =>
 	'ИИ-телефонный ассистент для автосервисов и СТО · аллоя';
 export const website_verticals_avtoservisy_nav_label = (): string => 'Автосервисы';
@@ -1309,7 +1330,7 @@ export const website_verticals_byuti_hero_subtitle = (): string =>
 export const website_verticals_byuti_hero_title = (): string =>
 	'Пока вы стрижёте — клиенты звонят. И уходят к конкурентам.';
 export const website_verticals_byuti_meta_description = (): string =>
-	'ИИ-ассистент для салонов красоты — приём записи 24/7, напоминания и ответы на вопросы клиентов. Соответствует 152-ФЗ, серверы в России.';
+	'Виртуальный администратор для салона красоты: ИИ-ассистент принимает записи 24/7, напоминает о визите и отвечает на вопросы. Соответствует 152-ФЗ.';
 export const website_verticals_byuti_meta_title = (): string =>
 	'ИИ-телефонный ассистент для салонов красоты и СПА · аллоя';
 export const website_verticals_byuti_nav_label = (): string => 'Красота';
@@ -1345,7 +1366,7 @@ export const website_verticals_byuti_usecases_uc2_label = (): string => 'Нап�
 export const website_verticals_byuti_usecases_uc2_title = (): string =>
 	'Сокращайте неявки автоматическими напоминаниями.';
 export const website_verticals_byuti_usecases_uc3_description = (): string =>
-	'Цены, услуги, часы работы, как добраться — ассистент отвечает на самые частые вопросы, не отвлекая мастеров и администратора.';
+	'Цены, услуги, часы работы, как добраться — виртуальный администратор отвечает на частые вопросы, не отвлекая мастеров.';
 export const website_verticals_byuti_usecases_uc3_f1 = (): string => 'Прайс-лист, описание процедур и акции';
 export const website_verticals_byuti_usecases_uc3_f2 = (): string => 'Часы работы, адрес и схема проезда';
 export const website_verticals_byuti_usecases_uc3_f3 = (): string =>
@@ -1443,7 +1464,7 @@ export const website_verticals_kliniki_hero_subtitle = (): string =>
 export const website_verticals_kliniki_hero_title = (): string =>
 	'Ваши администраторы не справляются с потоком звонков. ИИ — справится.';
 export const website_verticals_kliniki_meta_description = (): string =>
-	'ИИ-телефонный ассистент для клиник и стоматологий — запись на приём 24/7, напоминания и сбор данных пациентов до визита. Соответствует 152-ФЗ, серверы в России.';
+	'Виртуальный администратор для клиники и стоматологии: ИИ записывает на приём 24/7, напоминает о визите и собирает данные пациента. Соответствует 152-ФЗ.';
 export const website_verticals_kliniki_meta_title = (): string =>
 	'ИИ-телефонный ассистент для клиник и стоматологий · аллоя';
 export const website_verticals_kliniki_nav_label = (): string => 'Медицина';
@@ -1469,7 +1490,7 @@ export const website_verticals_kliniki_usecases_uc1_f3 = (): string => 'Паци
 export const website_verticals_kliniki_usecases_uc1_label = (): string => 'Запись на приём';
 export const website_verticals_kliniki_usecases_uc1_title = (): string => 'Записывайте пациентов — круглосуточно.';
 export const website_verticals_kliniki_usecases_uc2_description = (): string =>
-	'Часы работы, как добраться, подготовка к процедуре, направления — ассистент мгновенно отвечает на типовые вопросы пациентов.';
+	'Часы работы, как добраться, подготовка к процедуре — виртуальный администратор мгновенно отвечает на типовые вопросы пациентов.';
 export const website_verticals_kliniki_usecases_uc2_f1 = (): string => 'Расписание приёма, адрес и схема проезда';
 export const website_verticals_kliniki_usecases_uc2_f2 = (): string =>
 	'Информация о подготовке к анализам и процедурам';
@@ -1504,9 +1525,9 @@ export const website_verticals_nedvizhimost_hero_subtitle = (): string =>
 export const website_verticals_nedvizhimost_hero_title = (): string =>
 	'Не теряйте клиентов — квалифицируйте их с первого звонка.';
 export const website_verticals_nedvizhimost_meta_description = (): string =>
-	'ИИ-телефонный ассистент для застройщиков и агентств недвижимости: квалифицирует покупателя, отвечает по объектам и записывает на просмотр. Карточка клиента — в Telegram. Соответствует 152-ФЗ.';
+	'ИИ-телефонный ассистент для застройщиков и агентств недвижимости: квалифицирует покупателя, отвечает по объектам и записывает на просмотр.';
 export const website_verticals_nedvizhimost_meta_title = (): string =>
-	'ИИ-телефонный ассистент для застройщиков и агентств недвижимости · аллоя';
+	'ИИ-ассистент для застройщиков и агентств недвижимости · аллоя';
 export const website_verticals_nedvizhimost_nav_label = (): string => 'Недвижимость';
 export const website_verticals_nedvizhimost_nav_tagline = (): string =>
 	'Каждый звонок — квалифицированная карточка клиента.';
@@ -1642,7 +1663,7 @@ export const website_verticals_oteli_hero_subtitle = (): string =>
 export const website_verticals_oteli_hero_title = (): string =>
 	'92,8 млн гостей в год — и каждый звонит с вопросами. Кто ответит?';
 export const website_verticals_oteli_meta_description = (): string =>
-	'ИИ-телефонный ассистент для отелей и курортов: принимает брони круглосуточно, отвечает гостям и присылает заявку в Telegram. Ночной звонок больше не теряется. Соответствует 152-ФЗ.';
+	'ИИ-телефонный ассистент для отелей и курортов: принимает брони круглосуточно, отвечает гостям и присылает заявку в Telegram. Ночной звонок не теряется.';
 export const website_verticals_oteli_meta_title = (): string => 'ИИ-телефонный ассистент для отелей и курортов · аллоя';
 export const website_verticals_oteli_nav_label = (): string => 'Отели';
 export const website_verticals_oteli_nav_tagline = (): string => 'Ни один звонок гостя без ответа.';
@@ -1766,17 +1787,19 @@ export const website_verticals_restorany_usecases_uc4_title = (): string =>
 	'Принимайте заявки на банкеты — без участия менеджера.';
 export const website_verticals_sources_label = (): string => 'Источники: ';
 export const website_vslegacy_alloya_header = (): string => 'аллоя';
-export const website_vslegacy_alloya_point1 = (): string => 'Меньше 800 мс — разговор ощущается живым';
+export const website_vslegacy_alloya_point1 = (): string => 'Отвечает сразу — без провалов в тишину';
 export const website_vslegacy_alloya_point2 = (): string => 'Останавливается, когда вы говорите';
 export const website_vslegacy_alloya_point3 = (): string => 'Отвечает по вашей базе знаний: PDF, DOCX, XLSX';
 export const website_vslegacy_alloya_point4 = (): string => 'Обновили текст — ИИ уже в курсе';
 export const website_vslegacy_alloya_point5 = (): string => 'Звонок принят — клиент остался';
+export const website_vslegacy_alloya_point6 = (): string => 'Импровизирует — но строго по вашей базе знаний';
 export const website_vslegacy_legacy_header = (): string => 'Голосовой робот';
 export const website_vslegacy_legacy_point1 = (): string => '3–5 секунд тишины — клиент думает, что сорвалось';
 export const website_vslegacy_legacy_point2 = (): string => 'Перебили — всё равно дочитывает до конца';
 export const website_vslegacy_legacy_point3 = (): string => '«Я вас не понял» на любой нестандартный вопрос';
 export const website_vslegacy_legacy_point4 = (): string => 'Любая правка — снова переписывать скрипт';
 export const website_vslegacy_legacy_point5 = (): string => 'Реклама привела звонок — бот его слил';
+export const website_vslegacy_legacy_point6 = (): string => 'Зато предсказуем: скажет ровно то, что заложили';
 export const website_vslegacy_subtitle = (): string => 'Скрипт против разговора.';
 export const website_vslegacy_title = (): string => 'Не из тех роботов.';
 
@@ -1822,7 +1845,7 @@ export const website_mcp_faq_a1 = (): string =>
 	'Это сервер Model Context Protocol (MCP), который даёт вашему ИИ-агенту доступ к голосовой телефонии аллоя: совершать звонки и читать их историю, расшифровки и записи. Данные — на российской инфраструктуре, по 152-ФЗ.';
 export const website_mcp_faq_q2 = (): string => 'Каких ИИ-агентов можно подключить?';
 export const website_mcp_faq_a2 = (): string =>
-	'Любого MCP-совместимого: Claude Desktop, Cursor, VS Code, Gemini CLI, а также агентов на базе OpenClaw, Hermes и собственных решений.';
+	'Любого MCP-совместимого: Claude Desktop, Cursor, VS Code, Gemini CLI, DeepSeek Harness, а также агентов на базе OpenClaw, Hermes и собственных решений.';
 export const website_mcp_faq_q3 = (): string => 'Как агент аутентифицируется?';
 export const website_mcp_faq_a3 = (): string =>
 	'По API-ключу рабочего пространства — как Bearer-токен в заголовке Authorization. Создайте ключ в настройках и укажите адрес MCP-сервера в конфигурации агента.';
@@ -1869,3 +1892,118 @@ export const website_mcp_hermes_intro = (): string =>
 export const website_mcp_hermes_step_add = (): string => 'Добавьте сервер в ~/.hermes/config.yaml (см. ниже).';
 export const website_mcp_hermes_step_use = (): string =>
 	'Hermes подхватит изменения автоматически — инструменты аллоя станут доступны агенту.';
+
+export const website_forwarding_meta_title = (): string =>
+	'Переадресация на ИИ-ассистента: коды всех операторов · аллоя';
+export const website_forwarding_meta_description = (): string =>
+	'Подключите переадресацию «по неответу» за 5 минут: универсальные GSM-коды для МТС, Билайна, МегаФона, t2 и Yota. Номер остаётся вашим, отключается одним кодом.';
+export const website_forwarding_hero_badge = (): string => 'Свой номер остаётся';
+export const website_forwarding_hero_title = (): string => 'Один код. И ни одного пропущенного.';
+export const website_forwarding_hero_subtitle = (): string =>
+	'Номер остаётся вашим — переносить ничего не нужно. Сначала звонит ваш телефон, а трубку на неотвеченных берёт аллоя, так что вы никого не теряете.';
+export const website_forwarding_ops_title = (): string => 'Выберите оператора.';
+export const website_forwarding_ops_other = (): string => 'Другие операторы.';
+export const website_forwarding_ops_any = (): string => 'Любой другой оператор';
+export const website_forwarding_ops_subtitle = (): string =>
+	'Коды одинаковые — это стандарт GSM. Мы разложили настройку по шагам для каждого.';
+export const website_forwarding_codes_title = (): string => 'Все коды в одном месте.';
+export const website_forwarding_codes_subtitle = (): string => 'Работают у МТС, Билайна, МегаФона, t2 и Yota.';
+export const website_forwarding_codes_col_mode = (): string => 'Режим';
+export const website_forwarding_codes_col_activate = (): string => 'Включить';
+export const website_forwarding_codes_col_check = (): string => 'Проверить';
+export const website_forwarding_codes_col_deactivate = (): string => 'Выключить';
+export const website_forwarding_timer_note = (): string =>
+	'Время ожидания до переадресации задаётся кодом вида **61*<номер>**20# — от 5 до 30 секунд с шагом 5. Поддерживается большинством операторов.';
+export const website_forwarding_masteroff_note = (): string => 'Передумали — ##002# отключает все переадресации разом.';
+export const website_forwarding_apps_note = (): string =>
+	'То же самое настраивается в приложении оператора — ищите раздел «Переадресация» или «Управление вызовами».';
+export const website_forwarding_step1_title = (): string => 'Возьмите номер-приёмник';
+export const website_forwarding_step1_description = (): string =>
+	'аллоя выдаёт его при подключении номера: Кабинет → «Номера». На него будут уходить ваши неотвеченные звонки.';
+export const website_forwarding_step2_title = (): string => 'Наберите код переадресации';
+export const website_forwarding_step2_description = (): string =>
+	'На своём телефоне: **61*, номер приёмника, # — и вызов. Это режим «по неответу»: сначала звонит ваш телефон.';
+export const website_forwarding_step3_title = (): string => 'Проверьте и позвоните себе';
+export const website_forwarding_step3_description = (): string =>
+	'Код *#61# покажет статус. Позвоните на свой номер с другого телефона и не берите трубку — ответит ассистент.';
+export const website_forwarding_steps_title = (): string => 'Настройка за три шага.';
+export const website_forwarding_steps_subtitle = (): string =>
+	'Пять минут. Без переноса номера и визита в салон связи.';
+export const website_forwarding_cta_title = (): string => 'Начните с пропущенных.';
+export const website_forwarding_cta_subtitle = (): string =>
+	'60 бесплатных минут, запуск за 5 минут, без карты. Отключить переадресацию можно в любой момент.';
+export const website_forwarding_crosslink = (): string =>
+	'Коды переадресации для МТС, Билайна, МегаФона, t2 и Yota — пошаговый гид';
+
+export const website_forwarding_mts_meta_title = (): string =>
+	'Переадресация по неответу на МТС: коды и настройка · аллоя';
+export const website_forwarding_mts_meta_description = (): string =>
+	'Как включить переадресацию «по неответу» на МТС: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
+export const website_forwarding_mts_hero_title = (): string => 'Переадресация на МТС. Один код — и пропущенных нет.';
+export const website_forwarding_beeline_meta_title = (): string =>
+	'Переадресация по неответу на Билайне: коды и настройка · аллоя';
+export const website_forwarding_beeline_meta_description = (): string =>
+	'Как включить переадресацию «по неответу» на Билайне: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
+export const website_forwarding_beeline_hero_title = (): string =>
+	'Переадресация на Билайне. Один код — и пропущенных нет.';
+export const website_forwarding_megafon_meta_title = (): string =>
+	'Переадресация по неответу на МегаФоне: коды и настройка · аллоя';
+export const website_forwarding_megafon_meta_description = (): string =>
+	'Как включить переадресацию «по неответу» на МегаФоне: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
+export const website_forwarding_megafon_hero_title = (): string =>
+	'Переадресация на МегаФоне. Один код — и пропущенных нет.';
+export const website_forwarding_t2_meta_title = (): string =>
+	'Переадресация по неответу на t2: коды и настройка · аллоя';
+export const website_forwarding_t2_meta_description = (): string =>
+	'Как включить переадресацию «по неответу» на t2: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
+export const website_forwarding_t2_hero_title = (): string => 'Переадресация на t2. Один код — и пропущенных нет.';
+export const website_forwarding_yota_meta_title = (): string =>
+	'Переадресация по неответу на Yota: коды и настройка · аллоя';
+export const website_forwarding_yota_meta_description = (): string =>
+	'Как включить переадресацию «по неответу» на Yota: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
+export const website_forwarding_yota_hero_title = (): string => 'Переадресация на Yota. Один код — и пропущенных нет.';
+
+export const website_pricing_faq_forwardingcost_q = (): string => 'Сколько стоит переадресация у оператора?';
+export const website_pricing_faq_forwardingcost_a = (): string =>
+	'Это услуга вашего оператора и тарифицируется по вашему тарифу: у большинства операторов минуты переадресации списываются из пакета, как обычный исходящий. Точные условия — в описании тарифа.';
+export const website_pricing_faq_forwardingclient_q = (): string => 'Что услышит звонящий?';
+export const website_pricing_faq_forwardingclient_a = (): string =>
+	'Обычные гудки, а затем голос ассистента — как будто трубку взял сотрудник. Без «переключаем ваш звонок» и повторного набора.';
+
+export const website_voicerobot_meta_title = (): string =>
+	'Голосовой робот для бизнеса без скриптов — ИИ-ассистент · аллоя';
+export const website_voicerobot_meta_description = (): string =>
+	'Чем ИИ-ассистент отличается от голосового робота: отвечает за секунду-полторы, замолкает, когда клиент заговорил, не читает скрипт. Услышьте разницу в демо.';
+export const website_voicerobot_steps_title = (): string => 'Скрипт кончается. Разговор — нет.';
+export const website_voicerobot_steps_subtitle = (): string =>
+	'Три места, где обычный робот ломается, а ассистент продолжает говорить.';
+export const website_voicerobot_step1_title = (): string => 'Вопрос не по сценарию';
+export const website_voicerobot_step1_description = (): string =>
+	'Робот отвечает «я вас не понял». Ассистент находит ответ в вашей базе знаний и говорит по делу.';
+export const website_voicerobot_step2_title = (): string => 'Клиент перебивает';
+export const website_voicerobot_step2_description = (): string =>
+	'Робот дочитывает заготовку до конца. Ассистент замолкает на первом слове и слушает.';
+export const website_voicerobot_step3_title = (): string => 'Поменялись цены';
+export const website_voicerobot_step3_description = (): string =>
+	'Скрипт переписывают вручную. Здесь достаточно обновить документ — ассистент уже в курсе.';
+export const website_voicerobot_hero_badge = (): string => 'Не скриптовый бот';
+export const website_voicerobot_hero_title = (): string => 'Голосовой робот, который не звучит как робот.';
+export const website_voicerobot_hero_subtitle = (): string =>
+	'Скрипт дочитывает заготовку и «не понимает вопрос». аллоя слушает, отвечает по вашей базе знаний и замолкает, когда вы заговорили.';
+export const website_voicerobot_cta_title = (): string => 'Замените скрипт на ИИ-сотрудника.';
+export const website_voicerobot_cta_subtitle = (): string => '60 бесплатных минут, запуск за 5 минут, без карты.';
+
+export const website_nav_scn_missedcalls = (): string => 'Пропущенные звонки';
+export const website_nav_scn_missedcalls_tagline = (): string => 'ИИ подхватывает, когда никто не ответил.';
+export const website_nav_scn_voicerobot = (): string => 'Голосовой робот';
+export const website_nav_scn_voicerobot_tagline = (): string => 'Живой разговор вместо скрипта.';
+export const website_nav_scn_forwarding = (): string => 'Переадресация';
+export const website_nav_scn_forwarding_tagline = (): string => 'Номер остаётся вашим — ничего не переносить.';
+
+export const website_forwarding_copy_code = (): string => 'Скопировать код';
+export const website_forwarding_code_copied = (): string => 'Код скопирован';
+export const website_forwarding_copy_failed = (): string =>
+	'Не удалось скопировать — выделите код и скопируйте вручную';
+
+export const website_nav_group_industries = (): string => 'По отрасли';
+export const website_nav_group_scenarios = (): string => 'По задаче';

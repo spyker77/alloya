@@ -6,7 +6,13 @@
 	import { onMount, tick, type Snippet } from 'svelte';
 	import { translateKey } from '$lib/i18n/lookups-dashboard';
 	import { DEFAULT_AMPLUA, type YandexAmpluaType } from '$lib/data/voice-amplua';
-	import { listConnections, listDocuments, listMcpConnections, listProviders } from '$lib/api/generated';
+	import {
+		listConnections,
+		listDocuments,
+		listMcpConnections,
+		listProviders,
+		uploadDocument
+	} from '$lib/api/generated';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
 		IntegrationProviderSchema as IntegrationProviderInfo,
@@ -15,6 +21,9 @@
 	} from '$lib/api/generated';
 	import { integrationStatusLabel } from '$lib/i18n/lookups-dashboard';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
+	import { toast } from 'svelte-sonner';
+	import { FileDropZone } from '$lib/components/ui/file-drop-zone';
+	import { KNOWLEDGE_ACCEPTED_FILES, KNOWLEDGE_MAX_FILE_SIZE, KNOWLEDGE_MAX_UPLOAD_FILES } from '$lib/constants';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -82,6 +91,7 @@
 	// Internal state
 	let showAdvanced = $state(false);
 	let isLoadingKnowledge = $state(false);
+	let isUploadingKnowledge = $state(false);
 	let availableKnowledgeDocs = $state<KnowledgeDocument[]>([]);
 	let isLoadingIntegrations = $state(false);
 	let integrationsFailed = $state(false);
@@ -130,6 +140,40 @@
 	$effect(() => {
 		if (forwardNumberError && isValidE164(forwardPhoneNumber)) forwardNumberError = '';
 	});
+
+	async function handleKnowledgeUpload(files: File[]) {
+		isUploadingKnowledge = true;
+		const failed: string[] = [];
+		for (const file of files) {
+			try {
+				const doc = await uploadDocument({ body: { file }, throwOnError: true });
+				availableKnowledgeDocs = [doc, ...availableKnowledgeDocs];
+				selectedKnowledgeDocIds = [...selectedKnowledgeDocIds, doc.id];
+			} catch (err) {
+				console.error('Knowledge upload failed:', err);
+				failed.push(file.name);
+			}
+		}
+		isUploadingKnowledge = false;
+		const uploaded = files.length - failed.length;
+		if (uploaded > 0) {
+			toast.success(
+				m.toasts_documentsuploaded({
+					count: uploaded,
+					label: uploaded === 1 ? m.common_document() : m.common_documents()
+				})
+			);
+		}
+		if (failed.length > 0) {
+			toast.error(
+				m.toasts_uploadfaileddetails({
+					count: failed.length,
+					label: failed.length === 1 ? m.common_file() : m.common_files(),
+					names: failed.join(', ')
+				})
+			);
+		}
+	}
 
 	export async function loadKnowledgeDocuments() {
 		isLoadingKnowledge = true;
@@ -471,11 +515,27 @@
 			</div>
 		{:else}
 			<div class="space-y-4">
-				{#if availableKnowledgeDocs.length === 0}
-					<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
-						{m.assistants_knowledge_nosources()}
-					</div>
-				{:else}
+				{#if !disabled}
+					<!-- Upload in place. Sending the user to the library first discarded a half-filled form
+				     (the create page had no unsaved guard) and made the first assistant a round trip. -->
+					<FileDropZone
+						accept={KNOWLEDGE_ACCEPTED_FILES}
+						multiple
+						filled
+						label={m.knowledge_dropfileshere()}
+						hint={m.knowledge_supportedformats()}
+						rejectedText={m.common_unsupported_file_type()}
+						maxFiles={KNOWLEDGE_MAX_UPLOAD_FILES}
+						maxFilesText={m.common_max_files_exceeded({ max: KNOWLEDGE_MAX_UPLOAD_FILES })}
+						maxSize={KNOWLEDGE_MAX_FILE_SIZE}
+						maxSizeText={m.common_file_too_large({ maxMb: 20 })}
+						loading={isUploadingKnowledge}
+						loadingText={m.knowledge_uploading()}
+						onupload={handleKnowledgeUpload}
+					/>
+				{/if}
+
+				{#if availableKnowledgeDocs.length > 0}
 					<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
 						{#each knowledgeItems as item (item.id)}
 							{@const switchId = `kb-toggle-${item.id}`}

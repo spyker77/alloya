@@ -160,7 +160,7 @@ async def test_filter_semantic_duplicates_fails_open_on_error(monkeypatch, error
     assert usage is None
 
 
-async def _run_reflection(existing_guidelines: list[str]):
+async def _run_reflection(existing_guidelines: list[str], knowledge: str = ""):
     return await run_reflection(
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         role_name="Агент записи",
@@ -170,7 +170,15 @@ async def _run_reflection(existing_guidelines: list[str]):
         sentiment=SentimentEnum.NEGATIVE,
         sentiment_score=-0.4,
         existing_guidelines=existing_guidelines,
+        knowledge=knowledge,
     )
+
+
+def _reflection_run(lapse: str | None, guidelines, input_tokens: int):
+    run = MagicMock()
+    run.output = ReflectionResult(lapse=lapse, guidelines=guidelines)
+    run.usage = RunUsage(input_tokens=input_tokens, output_tokens=10)
+    return run
 
 
 @pytest.mark.parametrize("error", [Exception("API Error"), TimeoutError()], ids=["generic_exception", "timeout"])
@@ -236,3 +244,45 @@ def test_a_guideline_cannot_be_returned_without_the_misstep_that_earned_it():
 
     with pytest.raises(ValidationError):
         ReflectionResult(guidelines=[lesson])
+
+
+async def test_grounded_pass_runs_only_after_the_blind_gate_finds_a_lesson(monkeypatch):
+    candidate = _make_guideline("Не называй услуг, которых нет в базе знаний")
+    gate = _reflection_run("Да, делаем ботокс для волос.", [candidate], input_tokens=500)
+    grounded = _reflection_run("Да, делаем ботокс для волос.", [candidate], input_tokens=700)
+    agent_spy = AsyncMock(side_effect=[gate, grounded])
+    monkeypatch.setattr(reflection_agent, "run", agent_spy)
+
+    run = await _run_reflection([], knowledge="Услуги: стрижка 2500 ₽.")
+
+    assert run is not None
+    assert agent_spy.await_count == 2
+    assert agent_spy.await_args_list[0].kwargs["deps"].knowledge == ""
+    assert agent_spy.await_args_list[1].kwargs["deps"].knowledge == "Услуги: стрижка 2500 ₽."
+    assert run.reflection_usage.input_tokens == 1200
+
+
+async def test_clean_gate_skips_the_grounded_pass(monkeypatch):
+    agent_spy = AsyncMock(return_value=_reflection_run(None, [], input_tokens=500))
+    monkeypatch.setattr(reflection_agent, "run", agent_spy)
+
+    run = await _run_reflection([], knowledge="Услуги: стрижка 2500 ₽.")
+
+    assert run is not None
+    assert agent_spy.await_count == 1
+    assert run.output.guidelines == []
+    assert run.reflection_usage.input_tokens == 500
+
+
+async def test_failed_grounded_pass_falls_back_to_the_gate_verdict(monkeypatch):
+    candidate = _make_guideline("Не называй услуг, которых нет в базе знаний")
+    gate = _reflection_run("Да, делаем ботокс для волос.", [candidate], input_tokens=500)
+    agent_spy = AsyncMock(side_effect=[gate, TimeoutError()])
+    monkeypatch.setattr(reflection_agent, "run", agent_spy)
+
+    run = await _run_reflection([], knowledge="Услуги: стрижка 2500 ₽.")
+
+    assert run is not None
+    assert agent_spy.await_count == 2
+    assert run.output.guidelines == [candidate]
+    assert run.reflection_usage.input_tokens == 500

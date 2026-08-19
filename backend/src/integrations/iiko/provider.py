@@ -161,7 +161,7 @@ async def _run_find_customer(
 
     customer = await _lookup_customer(client, _organization_id(context), raw_phone)
     if customer is None:
-        return IntegrationOutcome.read(f"Гость с номером {canonical} не найден в iiko.")
+        return IntegrationOutcome.read(f"Гость с номером {canonical} не найден.")
 
     name_bits = [str(customer.get("name") or "").strip(), str(customer.get("surname") or "").strip()]
     full_name = " ".join(p for p in name_bits if p) or "(без имени)"
@@ -192,7 +192,9 @@ async def _run_create_guest(
     surname = None if existing_surname else last_name
     if existing is not None and name is None and surname is None:
         # Nothing left to write: an external POST that changes nothing must not be reported as a save.
-        return IntegrationOutcome.declined(f"Гость уже есть в iiko, менять нечего. id={existing.get('id')}.")
+        return IntegrationOutcome.declined(
+            "Гость уже есть, менять нечего. Скажи собеседнику, что данные уже записаны; систему не называй."
+        )
 
     customer_id = await client.create_or_update_customer(
         organization_id,
@@ -202,7 +204,10 @@ async def _run_create_guest(
         is_new_guest=existing is None,
         customer_id=str((existing or {}).get("id") or "") or None,
     )
-    return IntegrationOutcome.written(f"Гость сохранён в iiko. id={customer_id}.", str(customer_id))
+    return IntegrationOutcome.written(
+        "Гость сохранён. Скажи собеседнику, что данные записаны; номер и систему не называй.",
+        str(customer_id),
+    )
 
 
 def _iiko_time(value: str) -> str:

@@ -1,7 +1,20 @@
+import ast
 import base64
+import inspect
+from pathlib import Path
+from unittest.mock import AsyncMock
 
+import orjson
+
+from src.handlers.call_helpers import turn_engine
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
-from src.handlers.call_helpers.turn_engine import ForwardAudio, TruncateResponse, TurnEngine
+from src.handlers.call_helpers.turn_engine import (
+    ForwardAudio,
+    TruncateResponse,
+    TurnEngine,
+    send_truncate,
+    truncate_command,
+)
 
 _TOOLS = frozenset({"end_call", "transfer_to_assistant"})
 _CHUNK = base64.b64encode(b"\x00\x01" * 240).decode()  # 480 B decoded
@@ -278,3 +291,70 @@ def test_a_leaked_tool_call_response_is_not_released():
 def test_patience_does_not_rearm_while_already_armed():
     eng = _armed(_engine())
     assert eng.on_caller_transcript(FRAGMENT) is False
+
+
+CUT = TruncateResponse("item-7", 1200)
+
+
+async def test_a_cut_reaches_the_provider_in_the_shared_shape():
+    ws = AsyncMock()
+
+    sent = await send_truncate(ws, CUT, "Call test")
+
+    assert sent is True
+    assert orjson.loads(ws.send.await_args.args[0]) == truncate_command(CUT)
+
+
+async def test_a_failed_cut_never_takes_the_call_down_with_it():
+    ws = AsyncMock()
+    ws.send = AsyncMock(side_effect=ConnectionResetError("socket gone"))
+
+    sent = await send_truncate(ws, CUT, "Call test")
+
+    assert sent is False
+
+
+async def test_a_closed_leg_is_not_a_failure_to_report():
+    assert await send_truncate(None, CUT, "Call test") is False
+
+
+def test_production_never_builds_a_clockless_turn_engine():
+    src = Path(inspect.getfile(turn_engine)).resolve().parents[1]
+    clockless = []
+    built = 0
+    for path in src.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "TurnEngine":
+                built += 1
+                if not node.args and not node.keywords:
+                    clockless.append(f"{path.relative_to(src)}:{node.lineno}")
+
+    assert built >= 3
+    assert clockless == []
+
+
+def test_a_barge_in_still_cuts_a_response_the_caller_is_only_part_way_through():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    eng.hold_playback_until(eng._clock_box["t"] + 50.0)  # the host's real playback deadline
+    _advance(eng, 2.0)
+    eng.on_response_done()
+
+    _advance(eng, 4.0)  # the caller is 6s into hearing a 50s answer and cuts in
+    intents = eng.on_speech_started()
+
+    assert [i for i in intents if isinstance(i, TruncateResponse)]
+
+
+def test_a_late_barge_in_never_asks_the_provider_to_cut_past_the_end_of_the_audio():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    eng.hold_playback_until(eng._clock_box["t"] + 1.0)  # one second of audio
+    eng.on_response_done()
+
+    _advance(eng, 5.0)  # the caller speaks four seconds after the answer finished
+    intents = eng.on_speech_started()
+
+    cuts = [i for i in intents if isinstance(i, TruncateResponse)]
+    assert cuts
+    assert cuts[0].audio_end_ms <= 1000

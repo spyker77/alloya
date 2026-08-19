@@ -109,30 +109,50 @@ async def run_reflection(
     sentiment: SentimentEnum | None,
     sentiment_score: float | None,
     existing_guidelines: list[str],
+    knowledge: str,
 ) -> ReflectionRunResult | None:
-    deps = ReflectionDeps(
-        role=role,
-        role_name=role_name,
-        outcome=outcome,
-        outcome_summary=outcome_summary,
-        sentiment=sentiment,
-        sentiment_score=sentiment_score,
-        existing_guidelines=existing_guidelines,
-    )
-    try:
-        async with asyncio.timeout(REFLECTION_TIMEOUT):
-            result = await reflection_agent.run(f"Проанализируй расшифровку этого звонка:\n\n{transcript}", deps=deps)
-    except TimeoutError:
-        logger.warning(f"Reflection timed out after {REFLECTION_TIMEOUT}s")
+    def _deps(kb: str) -> ReflectionDeps:
+        return ReflectionDeps(
+            role=role,
+            role_name=role_name,
+            outcome=outcome,
+            outcome_summary=outcome_summary,
+            sentiment=sentiment,
+            sentiment_score=sentiment_score,
+            existing_guidelines=existing_guidelines,
+            knowledge=kb,
+        )
+
+    async def _pass(kb: str):
+        try:
+            async with asyncio.timeout(REFLECTION_TIMEOUT):
+                return await reflection_agent.run(
+                    f"Проанализируй расшифровку этого звонка:\n\n{transcript}",
+                    deps=_deps(kb),
+                )
+        except TimeoutError:
+            logger.warning(f"Reflection timed out after {REFLECTION_TIMEOUT}s")
+            return None
+        except Exception:
+            logger.exception("Reflection agent failed")
+            return None
+
+    gate = await _pass("")
+    if gate is None:
         return None
-    except Exception:
-        logger.exception("Reflection agent failed")
-        return None
+
+    result = gate
+    usage = gate.usage
+    if knowledge.strip() and gate.output.guidelines:
+        grounded = await _pass(knowledge)
+        if grounded is not None and grounded.output.guidelines:
+            result = grounded
+            usage = gate.usage + grounded.usage if gate.usage and grounded.usage else (grounded.usage or gate.usage)
 
     filtered, dedup_usage = await filter_semantic_duplicates(result.output.guidelines, existing_guidelines)
 
     return ReflectionRunResult(
         output=ReflectionResult(lapse=result.output.lapse, guidelines=filtered),
-        reflection_usage=result.usage,
+        reflection_usage=usage,
         dedup_usage=dedup_usage,
     )

@@ -13,7 +13,9 @@
 	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { ScheduleType, type ScheduleTypeType } from '$lib/constants';
 	import { getErrorMessage } from '$lib/utils';
+	import { onMount } from 'svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
 
 	let { data } = $props();
 
@@ -30,6 +32,17 @@
 	let cronExpression = $state('');
 	let callList = $state<Array<{ phone: string; name?: string | null }>>([]);
 
+	const unsavedTracker = trackUnsaved('campaign-new', () => ({
+		name,
+		description,
+		assistantId,
+		scheduleType,
+		scheduledAt,
+		cronExpression,
+		callListCount: callList.length
+	}));
+	onMount(() => unsavedTracker.capture());
+
 	const createAction = createResource(
 		async () => {
 			await createCampaign({
@@ -44,6 +57,7 @@
 				},
 				throwOnError: true
 			});
+			unsavedTracker.release();
 			toast.success(m.toasts_campaigncreated());
 			goto('/dashboard/campaigns');
 		},

@@ -21,8 +21,10 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-acksilent` | Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried |
 | `make e2e-barge` | Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT |
 | `make e2e-chain` | Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor |
+| `make e2e-concurrency` | Load probe: `CALL_CONCURRENCY` simultaneous inbound calls; reports which stage sheds them (rooms / ACTIVE sessions / heard / grounded). Live arm — real Yandex. A red result on the local stack measures the RIG (51 RTP ports vs prod's 201); do not read it as prod capacity |
 | `make e2e-escalate` | Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded |
 | `make e2e-handoff` | Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap |
+| `make e2e-kb-grounding` | KB answer quality on the TELEPHONY leg against REAL Yandex (real spend): paired telephony-vs-web, same assistant, same window. The only check that the web-leg KB numbers transfer to a real SIP call |
 | `make e2e-live` | Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed |
 | `make e2e-playback` | Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it |
 | `make e2e-recording` | Recording e2e on its OWN stack: full ~31s call → mp3 → MinIO → billed duration |
@@ -95,3 +97,15 @@ are invisible to Мониторинг; this layer therefore runs on telephony, w
 Local e2e proves *our wiring*, not that Exolve routes the DID. `check_telephony_qa.py` codes the AI-to-AI form —
 point `CALLER_ID`/`DEST_NUMBER` at **two** owned DIDs (sidesteps the Exolve 400 on a single-DID self-call), run
 `--scenarios happy_path` on demand against prod after a telephony change, alert on failure — never on a schedule (it dials a real DID and drives a real model).
+
+## The live arm (`compose.e2e-live.yml`)
+
+`e2e-kb-grounding` and `e2e-concurrency` answer QUALITY questions, so they swap the Yandex mock for the real
+service: the override injects `YANDEX_API_KEY`/`YANDEX_FOLDER_ID` from the repo-root `./.env` (fails fast via
+`:?` if missing — never commit values into the compose file) and points realtime/classifier/SpeechKit at the
+real endpoints. Two landmines it also defuses, learned the hard way: `.env.test` pins `KNOWLEDGE_BACKEND=fake`
+for BOTH `app` and `e2e-runner`, which hands the real model a `file_search` store id Yandex has never heard of
+(both legs then honestly answer «нет такой информации» — a fixture miss that reads exactly like a KB defect),
+so the override forces `vector_store` on both; and the app's `YANDEX_BASE_URL` must stay on `ai.api` (the
+vector-store host), not `llm.api`. These two targets spend real money per run; everything else in this
+directory stays on `fake-yandex`.

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.response_output import (
     CUT_MARKER,
     ResponseOutput,
@@ -386,7 +387,7 @@ def test_a_turn_the_caller_barged_into_is_marked_not_trimmed():
 
 
 def test_interruption_does_not_leak_into_the_next_turn():
-    engine = TurnEngine()
+    engine = TurnEngine(ConversationClock().now)
     engine.on_audio_delta("item-1", base64.b64encode(b"\x00" * 16000).decode())
     assert engine.was_interrupted() is False
 

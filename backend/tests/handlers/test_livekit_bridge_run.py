@@ -164,6 +164,50 @@ async def test_forwards_media_then_releases_every_resource(monkeypatch):
     room.disconnect.assert_awaited()
 
 
+async def test_teardown_reports_how_many_caller_frames_crossed_the_sip_boundary(monkeypatch, caplog):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    stream = _FakeStream([_Frame(b"\x10\x00" * 160), _Frame(b"\x20\x00" * 160), _Frame(b"\x30\x00" * 160)])
+    ws = _FakeWS()
+    _patch_sdk(monkeypatch, room, source, stream, ws)
+
+    with caplog.at_level("INFO"):
+        await _run(room, fire_track=True, media_stream=lb.MediaStream(url=_WS_URL, token=_STREAM_TOKEN))
+
+    reported = [r.getMessage() for r in caplog.records if "caller frames" in r.getMessage()]
+    assert reported
+    assert "forwarded 3 caller frames" in reported[0]
+
+
+async def test_the_frame_count_survives_a_CANCELLED_teardown(monkeypatch, caplog):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    stream = _FakeStream([_Frame(b"\x10\x00" * 160), _Frame(b"\x20\x00" * 160)], block=True)
+    ws = _FakeWS()
+    _patch_sdk(monkeypatch, room, source, stream, ws)
+
+    task = asyncio.create_task(
+        lb.run_bridge(
+            "room-1",
+            "ws://lk",
+            "key",
+            "secret",
+            media_stream=lb.MediaStream(url=_WS_URL, token=_STREAM_TOKEN),
+        )
+    )
+    await asyncio.sleep(0)
+    room.fire("track_subscribed", MagicMock(kind=lb.rtc.TrackKind.KIND_AUDIO), MagicMock(), object())
+    for _ in range(40):  # let the workers actually forward the frames before we cut the task
+        await asyncio.sleep(0)
+
+    with caplog.at_level("INFO"):
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    assert any("caller frames" in r.getMessage() for r in caplog.records)
+
+
 async def test_releases_resources_on_sip_wait_timeout(monkeypatch):
     room = _FakeRoom({})  # no SIP participant ever joins
     source = _fake_source()
@@ -328,12 +372,39 @@ def _answer(room, identity: str) -> MagicMock:
 async def test_operator_leaving_ends_the_call_rather_than_stranding_the_caller(monkeypatch):
     room = _FakeRoom({"sip": _sip_participant()})
     _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([]), _FakeWS())
+    terminated: list[str] = []
+    monkeypatch.setattr(
+        lb.LiveKitControlClient,
+        "terminate_call",
+        AsyncMock(side_effect=lambda room_name: terminated.append(room_name) or True),
+    )
     task = await _start(room)
 
     operator = _answer(room, "transfer-+74951234567")  # _start already published the caller track
     room.fire("participant_disconnected", operator)  # caller still present in remote_participants
 
     await asyncio.wait_for(task, timeout=2)
+
+    assert terminated, "the bridge exited while the caller was still on the SIP leg — nothing released it"
+
+
+async def test_a_caller_who_hung_up_first_is_not_terminated_again(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([]), _FakeWS())
+    terminated: list[str] = []
+    monkeypatch.setattr(
+        lb.LiveKitControlClient,
+        "terminate_call",
+        AsyncMock(side_effect=lambda room_name: terminated.append(room_name) or True),
+    )
+    task = await _start(room)
+
+    caller = room.remote_participants.pop("sip")
+    room.fire("participant_disconnected", caller)
+
+    await asyncio.wait_for(task, timeout=2)
+
+    assert terminated == []
 
 
 async def test_a_transfer_nobody_answered_leaves_the_caller_with_the_assistant(monkeypatch):
@@ -346,7 +417,7 @@ async def test_a_transfer_nobody_answered_leaves_the_caller_with_the_assistant(m
     room.fire("participant_disconnected", never_answered)
     await asyncio.sleep(0.05)
 
-    assert not task.done(), "the bridge tore down on a ring-out — the caller was hung up on mid-apology"
+    assert not task.done()
     await _hangup(room, task)
 
 
@@ -369,3 +440,24 @@ def test_media_encoding_tags_the_caller_by_default():
 
 def test_media_encoding_tags_the_operator_explicitly():
     assert lb.encode_media_for_ws(b"\x10\x00" * 160, lb.TRACK_OPERATOR)["media"]["track"] == "operator"
+
+
+async def test_a_live_transfer_survives_the_bridge_crashing(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([]), _FakeWS())
+    terminated: list[str] = []
+    monkeypatch.setattr(
+        lb.LiveKitControlClient,
+        "terminate_call",
+        AsyncMock(side_effect=lambda room_name: terminated.append(room_name) or True),
+    )
+    task = await _start(room)
+
+    operator = _answer(room, "transfer-+74951234567")
+    room.remote_participants["transfer-+74951234567"] = operator
+    caller = room.remote_participants["sip"]
+    room.fire("participant_disconnected", caller)
+
+    await asyncio.wait_for(task, timeout=2)
+
+    assert terminated == []

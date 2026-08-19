@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections import defaultdict
 
@@ -9,6 +10,7 @@ from src.infrastructure.yandex import build_default_agent_model
 
 logger = logging.getLogger(__name__)
 
+KB_NORMALIZE_TIMEOUT = 30.0
 TABLE_PREFIX = "|"
 HEADING_PREFIX = "#"
 
@@ -103,7 +105,12 @@ def colocate_qualifiers(document: str, links: list[QualifierLink]) -> str:
 
 
 async def normalize_knowledge_text(document: str) -> str:
-    result = await kb_qualifier_agent.run(f"Документ базы знаний:\n\n{numbered_document(document)}")
+    try:
+        async with asyncio.timeout(KB_NORMALIZE_TIMEOUT):
+            result = await kb_qualifier_agent.run(f"Документ базы знаний:\n\n{numbered_document(document)}")
+    except TimeoutError:
+        logger.warning(f"KB qualifier timed out after {KB_NORMALIZE_TIMEOUT}s — indexing the original document")
+        return document
     fixed = colocate_qualifiers(document, result.output.links)
     if not set(digit_tokens(document)).issubset(set(digit_tokens(fixed))):
         logger.warning("KB qualifier co-location dropped a numeric token — indexing the original document")

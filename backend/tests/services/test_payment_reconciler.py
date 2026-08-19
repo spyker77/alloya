@@ -379,3 +379,48 @@ async def test_the_wire_poller_picks_the_resource_and_key_from_the_payment():
     await poll_wire_payment(_Recorder(), "qrc-9", {"channel": PaymentChannelEnum.SBP_B2B, "qr_id": "qrc-9"})
 
     assert calls == [("invoice", "doc-uuid"), ("sbp", "qrc-9")]
+
+
+async def test_a_call_that_ended_in_error_is_still_billed_for_the_seconds_it_used(
+    db_session,
+    create_subscription,
+    create_call,
+    test_user,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    call = await create_call(status=CallStatusEnum.ERROR, ended_at=utcnow())
+    await db_session.execute(
+        update(Call)
+        .where(Call.id == call.id)
+        .values(
+            billed_cost=None,
+            cost_details={SETTLEMENT_FAILED_KEY: True},
+        )
+    )
+    await db_session.commit()
+
+    stats = await PaymentReconciler().reconcile_failed_settlements()
+
+    assert stats["settlements_recovered"] == 1
+    row = (await db_session.execute(select(Call).where(Call.id == call.id))).scalar_one()
+    await db_session.refresh(row)
+    assert row.billed_cost is not None
+    assert SETTLEMENT_FAILED_KEY not in (row.cost_details or {})
+
+
+async def test_a_cancelled_call_is_not_dragged_into_billing(db_session, create_subscription, create_call, test_user):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    call = await create_call(status=CallStatusEnum.CANCELLED, ended_at=utcnow())
+    await db_session.execute(
+        update(Call)
+        .where(Call.id == call.id)
+        .values(
+            billed_cost=None,
+            cost_details={SETTLEMENT_FAILED_KEY: True},
+        )
+    )
+    await db_session.commit()
+
+    stats = await PaymentReconciler().reconcile_failed_settlements()
+
+    assert stats["settlements_recovered"] == 0

@@ -2,9 +2,11 @@ import asyncio
 import base64
 import time
 from dataclasses import replace
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import orjson
 import pytest
@@ -18,20 +20,20 @@ from src.enums.telephony import CallDirectionEnum, SpeakerEnum, TurnPlacementEnu
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import (
-    CALLBACK_SCHEDULED_LINE,
+    CALLBACK_CONFIRM_PREFIX,
     CALLBACK_UNAVAILABLE_LINE,
     GOODBYE_LINE,
     IDLE_FAREWELL_LINE,
     IDLE_REENGAGE_LINE,
+    callback_scheduled_line,
 )
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
-from src.handlers.call_helpers.response_output import KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
+from src.handlers.call_helpers.response_output import KB_DEAD_TURN_RECOVERY_INSTRUCTIONS, ResponseOutput
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME
-from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallState
 from src.models.call import Call
 from src.schemas.call import TeammateRef
@@ -350,8 +352,6 @@ def _web_leg() -> ParityLeg:
     h.state.waiting_for_initial_greeting = False
     h.tools = ToolClassification(frozenset({"end_call"}), frozenset(), frozenset())
     h.realtime = OpenAIRealtimeProvider()
-    h.turn = TurnEngine()
-    h.clock = ConversationClock()
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
@@ -375,8 +375,6 @@ def _web_leg() -> ParityLeg:
 def _telephony_leg() -> ParityLeg:
     h = make_call_handler()
     h.call_id = "parity-tel"
-    h.turn = TurnEngine()
-    h.clock = ConversationClock()
     h.turn.discarded_item_id = None
     h.state = CallState()
     h.state.latest_media_timestamp = 1000
@@ -465,6 +463,23 @@ async def test_parity_own_echo_is_ignored(make_leg):
     assert leg.speaking_toggles() == []  # (web) no spurious user_speaking event pushed during self-speech
 
 
+# 2a-bis. The ONE place the legs deliberately differ, because the audio path differs. The browser opens the mic
+# with echoCancellation+noiseSuppression (AssistantTestCard.svelte), so speech arriving while our injected line
+# plays is probably a REAL caller — web stops playback and honours the barge-in. A carrier leg has no such
+# cancellation, so the same event is probably our own line echoing back — telephony ignores it rather than cut
+# itself off mid-word. Both are right for their leg; this test exists so the asymmetry stays deliberate.
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_echo_playback_cut_differs_by_leg_on_purpose(make_leg):
+    leg = make_leg()
+    leg.idle_seconds = 100.0
+    leg.h._idle_reengaged = True
+    leg.h._cp_self_speech = IDLE_REENGAGE_LINE
+
+    await leg.echo_barrage(IDLE_REENGAGE_LINE.rstrip(".").lower())
+
+    assert leg.playback_cut() is (leg.name == "web")
+
+
 # 2b. ...but a REAL caller talking over our nudge must still be recorded. The caller's audio reaches the provider
 # regardless, so the model hears and ANSWERS this turn; a time-window guard dropped it and left an assistant reply
 # with no question above it (founder-reported). The guard must key on CONTENT, which is why both legs get both tests.
@@ -513,8 +528,8 @@ async def test_parity_a_redrive_carries_the_question_the_caller_is_still_owed(ma
     items = [m for m in sent if m.get("type") == "conversation.item.create"]
     drives = [i for i, m in enumerate(sent) if m.get("type") == "response.create"]
     carried = [m for m in items if "хорошо расскажи" in str(m)]
-    assert carried, f"{leg.name}: re-drive carried instructions but no question — the model answers nothing useful"
-    assert drives and sent.index(carried[0]) < drives[0], f"{leg.name}: question must precede the response.create"
+    assert carried
+    assert drives and sent.index(carried[0]) < drives[0]
 
 
 _NARRATED_KB_TURN = [
@@ -540,7 +555,7 @@ async def test_parity_a_kb_redrive_carries_the_question_even_after_a_spoken_prea
 
     sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
     carried = [m for m in sent if m.get("type") == "conversation.item.create" and "какие у вас тарифы" in str(m)]
-    assert carried, f"{leg.name}: KB re-drive lost the question once the preamble was committed. sent: {sent}"
+    assert carried
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -548,11 +563,11 @@ async def test_parity_the_speaking_latch_clears_when_the_caller_stops(make_leg):
     leg = make_leg()
 
     await leg.caller_starts_speaking()
-    assert leg.caller_speaking is True, f"{leg.name}: the leg never told the engine the caller started"
+    assert leg.caller_speaking is True
 
     await leg.caller_stops_speaking()
 
-    assert leg.caller_speaking is False, f"{leg.name}: stuck latch disables every control-plane guard"
+    assert leg.caller_speaking is False
 
 
 # 4. a clear goodbye ENDS the call: one clean spoken goodbye, then hangup — identical on both legs
@@ -674,7 +689,7 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
     assert cfg["audio"]["input"]["turn_detection"] is not None  # VAD on immediately
     assert "conversation.item.create" in types and "response.create" in types  # pending caller turn re-driven
     items = [m["item"]["content"][0]["text"] for m in sent if m["type"] == "conversation.item.create"]
-    assert any("расскажи о сервисе" in t for t in items), f"pending question not re-driven: {items}"
+    assert any("расскажи о сервисе" in t for t in items)
     assert not any("Первая реплика" in orjson.dumps(m).decode() for m in sent)
 
 
@@ -782,7 +797,9 @@ async def test_parity_confirmed_callback_survives_the_empty_text_reconnect(monke
     assert handled is True
     assert leg.h._reconnect_requested is True  # the ladder really reached its reconnect threshold
     leg.h._cp_create_callback.assert_awaited_once()  # the agreed callback was booked, not dropped
-    assert CALLBACK_SCHEDULED_LINE in leg.assistant_lines()  # and the caller was told, truthfully
+    assert any(
+        line.startswith(CALLBACK_CONFIRM_PREFIX) for line in leg.assistant_lines()
+    )  # and the caller was told, truthfully
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -810,7 +827,9 @@ async def test_parity_schedule_callback_off_band(monkeypatch, make_leg):
 
     assert ok is True
     leg.h._cp_create_callback.assert_awaited_once()  # the callback was actually created (per-leg seam)
-    assert CALLBACK_SCHEDULED_LINE in leg.assistant_lines()  # truthful confirm only after creation
+    assert any(
+        line.startswith(CALLBACK_CONFIRM_PREFIX) for line in leg.assistant_lines()
+    )  # truthful confirm only after creation
     assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
 
 
@@ -824,7 +843,7 @@ async def test_parity_schedule_callback_no_time_is_not_confirmed(monkeypatch, ma
     assert ok is True  # spoke a truthful terminal line, not a false "scheduled"
     leg.h._cp_create_callback.assert_not_awaited()
     lines = leg.assistant_lines()
-    assert CALLBACK_SCHEDULED_LINE not in lines and CALLBACK_UNAVAILABLE_LINE in lines
+    assert not any(line.startswith(CALLBACK_CONFIRM_PREFIX) for line in lines) and CALLBACK_UNAVAILABLE_LINE in lines
     assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
 
 
@@ -848,7 +867,7 @@ async def test_parity_schedule_callback_creation_failure_is_not_confirmed(monkey
 
     assert ok is True  # truthful terminal line, never a false "scheduled"
     lines = leg.assistant_lines()
-    assert CALLBACK_SCHEDULED_LINE not in lines and CALLBACK_UNAVAILABLE_LINE in lines
+    assert not any(line.startswith(CALLBACK_CONFIRM_PREFIX) for line in lines) and CALLBACK_UNAVAILABLE_LINE in lines
     assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
 
 
@@ -909,7 +928,7 @@ async def test_parity_schedule_callback_is_baseline_not_a_per_assistant_capabili
 
     assert ok is True
     leg.h._cp_create_callback.assert_awaited_once()
-    assert CALLBACK_SCHEDULED_LINE in leg.assistant_lines()
+    assert any(line.startswith(CALLBACK_CONFIRM_PREFIX) for line in leg.assistant_lines())
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1098,7 +1117,7 @@ async def test_parity_a_provider_error_after_the_call_is_over_is_ignored(make_le
 
     await leg.provider_error()
 
-    assert leg.assistant_lines() == [], f"{leg.name}: spoke into a call that was already over"
+    assert leg.assistant_lines() == []
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1125,12 +1144,11 @@ async def test_parity_kb_citations_survive_to_the_caller_facing_line(make_leg):
     with patch(
         "src.handlers.call_helpers.control_plane.process_response_output",
         AsyncMock(
-            return_value=SimpleNamespace(
-                narrated_search=False,
+            return_value=ResponseOutput(
+                text="Мы работаем с девяти до девяти.",
                 citations=[{"file_id": "f1", "quote": "с 9 до 21"}],
-                produced_real_turn=lambda _heard: True,
-                answered_the_caller=lambda heard: heard,
-                committable_text=lambda _heard, _cut: "Мы работаем с девяти до девяти.",
+                dispatched_tool=False,
+                narrated_search=False,
             )
         ),
     ):
@@ -1327,3 +1345,40 @@ async def test_the_web_leg_collapses_the_revision_into_one_row():
     await leg.caller_says("а а давай короче")
 
     assert leg.caller_lines() == ["а а давай короче"]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+def test_parity_legs_hand_the_handler_an_open_socket(make_leg):
+    leg = make_leg()
+
+    assert leg.h.provider_ws is not None
+    assert leg.h.provider_ws.state.name == "OPEN"
+
+
+@pytest.mark.parametrize(
+    ("days_ahead", "hour", "minute", "expected"),
+    [
+        (0, 15, 0, "Готово, перезвоним вам сегодня в 15:00."),
+        (1, 9, 30, "Готово, перезвоним вам завтра в 9:30."),
+        (3, 14, 0, "Готово, перезвоним вам в понедельник, 24 августа, в 14:00."),
+        (12, 11, 0, "Готово, перезвоним вам 2 сентября в 11:00."),
+    ],
+)
+def test_the_caller_hears_the_time_back_so_a_mishearing_is_catchable(
+    days_ahead: int,
+    hour: int,
+    minute: int,
+    expected: str,
+):
+    now = datetime(2026, 8, 21, 10, 0, tzinfo=ZoneInfo("Europe/Moscow"))
+    when = (now + timedelta(days=days_ahead)).replace(hour=hour, minute=minute)
+
+    assert callback_scheduled_line(when, now) == expected
+
+
+def test_the_confirmation_never_hides_the_time_behind_a_vague_phrase():
+    now = datetime(2026, 8, 21, 10, 0, tzinfo=ZoneInfo("Europe/Moscow"))
+    said = callback_scheduled_line(now + timedelta(days=2, hours=5), now)
+
+    assert "назначенное время" not in said  # the caller must be able to catch a misparsed «завтра в три»
+    assert "15:00" in said

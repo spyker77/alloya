@@ -26,6 +26,10 @@ class LiveKitProvider:
     def stream_id(self) -> str | None:
         return self._stream_id
 
+    @property
+    def frames_received(self) -> int:
+        return self._frame_counter
+
     def parse_event(self, raw_message: str) -> TelephonyEvent | None:
         try:
             data = orjson.loads(raw_message)

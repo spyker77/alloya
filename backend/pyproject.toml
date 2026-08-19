@@ -47,6 +47,8 @@ dependencies = [
     "aiohttp==3.14.3",
     "livekit-api==1.2.0",
     "livekit==1.1.14",
+    "openpyxl==3.1.5",
+    "python-docx==1.2.0",
 ]
 
 [dependency-groups]
@@ -68,11 +70,14 @@ line-length = 120
 target-version = "py314"
 
 [tool.ruff.lint]
-select = ["F", "I", "UP", "SIM", "RUF", "Q", "C4", "DTZ", "B", "PERF", "PTH", "LOG", "A"]
+select = ["F", "I", "UP", "SIM", "RUF", "Q", "C4", "DTZ", "B", "PERF", "PTH", "LOG", "A", "PLC0415"]
 ignore = ["RUF001", "RUF002", "RUF003", "UP037", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/models/*.py" = ["F821"]
+"**/src/services/billing.py" = ["PLC0415"]
+"**/src/taskiq/tasks/billing.py" = ["PLC0415"]
+"**/tests/manual/eval_agents.py" = ["PLC0415"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["src", "alembic"]
@@ -84,6 +89,8 @@ markers = [
     "e2e: full-stack telephony e2e needing Docker (livekit-server+sip); excluded by default, run via `make e2e-*`",
     "telephony: the baseline e2e subset (no special fakes/env); run via `make e2e-telephony`",
     "handoff: e2e subset that also needs the scripted caller + fake classifier; run via `make e2e-handoff`",
+    "kbgrounding: e2e subset driving a REAL inbound call against REAL Yandex to measure ANSWER QUALITY on the telephony leg — every other KB measurement drives the web leg; run via `make e2e-kb-grounding`",
+    "concurrency: e2e load probe firing CALL_CONCURRENCY simultaneous inbound calls to find where the media edge sheds them; run via `make e2e-concurrency`",
     "recording: e2e subset that makes a full ~31s recording call; runs on its OWN stack via `make e2e-recording` so it never contends with the trunk canary",
     "transfer: e2e subset probing LiveKit teardown semantics on a transferred SIP leg; run via `make e2e-transfer`",
     "escalate: e2e subset driving a REAL inbound call through an escalate to a human; run via `make e2e-escalate`",

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from src.enums.campaign import CampaignStatusEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
 from src.models.call_session import CallSession
+from src.models.workspace import Workspace
 from src.services.call_session import STALE_THRESHOLD_SECONDS, CallSessionService
 from src.services.campaign import CampaignService
 from src.utils.time_utils import utcnow
@@ -405,3 +406,39 @@ async def test_cleanup_stale_sessions_unwedges_a_campaign_pinned_by_a_dead_call(
     assert await campaign_service.check_and_complete_campaign(campaign.id) is True
     await db_session.refresh(campaign)
     assert campaign.status == CampaignStatusEnum.COMPLETED
+
+
+async def test_count_active_separates_the_platform_from_one_workspace(
+    create_call,
+    create_phone_number,
+    create_call_session,
+    test_user,
+    db_session,
+):
+    session_service = CallSessionService(db_session)
+    phone = await create_phone_number()
+    other = Workspace(name="Neighbour", slug=f"neighbour-{uuid4().hex[:12]}")
+    db_session.add(other)
+    await db_session.flush()
+    other_workspace = other.id
+
+    for status in (CallSessionStatusEnum.ACTIVE, CallSessionStatusEnum.ACTIVE, CallSessionStatusEnum.CONNECTING):
+        call = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id)
+        await create_call_session(
+            call_id=call.id,
+            phone_number_id=phone.id,
+            workspace_id=test_user.workspace_id,
+            status=status,
+        )
+    foreign_call = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id)
+    await create_call_session(
+        call_id=foreign_call.id,
+        phone_number_id=phone.id,
+        workspace_id=other_workspace,
+        status=CallSessionStatusEnum.ACTIVE,
+    )
+    await db_session.commit()
+
+    assert await session_service.count_active() == 3  # 2 ours + 1 foreign; CONNECTING is not yet concurrent
+    assert await session_service.count_active(test_user.workspace_id) == 2
+    assert await session_service.count_active(other_workspace) == 1

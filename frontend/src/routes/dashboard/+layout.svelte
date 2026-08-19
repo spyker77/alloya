@@ -173,8 +173,19 @@
 		return () => document.documentElement.classList.remove('dashboard');
 	});
 
+	let navEl = $state<HTMLElement | null>(null);
+	let navScrolls = $state(false);
+
 	onMount(() => {
+		const measure = () => {
+			navScrolls = !!navEl && navEl.scrollHeight > navEl.clientHeight;
+		};
+		const ro = new ResizeObserver(measure);
+		if (navEl) ro.observe(navEl);
+		measure();
+
 		return () => {
+			ro.disconnect();
 			liveCalls.stop();
 			liveWebSocket.disconnect();
 		};
@@ -207,8 +218,8 @@
 				<item.icon class="h-5 w-5 shrink-0" />
 				<span
 					class={cn(
-						'duration-slow ml-3 overflow-hidden whitespace-nowrap transition-[width,opacity]',
-						isSidebarCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
+						'duration-slow ml-3 overflow-hidden whitespace-nowrap transition-[max-width,opacity]',
+						isSidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-40 opacity-100'
 					)}
 				>
 					{item.label()}
@@ -290,7 +301,9 @@
 
 				<!-- Navigation -->
 				<nav
-					class="min-h-0 flex-1 scrollbar-thin space-y-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent_0,black_8px,black_calc(100%-8px),transparent_100%)] p-2"
+					bind:this={navEl}
+					class="min-h-0 flex-1 scrollbar-thin space-y-1 overflow-y-auto p-2"
+					class:scroll-fade-y={navScrolls}
 					aria-label={m.nav_sidebar()}
 				>
 					<!-- Search shortcut -->
@@ -312,16 +325,16 @@
 						<Search class="h-5 w-5 shrink-0" />
 						<span
 							class={cn(
-								'duration-slow ml-3 flex-1 overflow-hidden text-left whitespace-nowrap transition-[width,opacity]',
-								isSidebarCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
+								'duration-slow ml-3 flex-1 overflow-hidden text-left whitespace-nowrap transition-[max-width,opacity]',
+								isSidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-40 opacity-100'
 							)}
 						>
 							{m.commandpalette_hint()}
 						</span>
 						<span
 							class={cn(
-								'duration-slow flex shrink-0 items-center gap-0.5 transition-[width,opacity]',
-								isSidebarCollapsed ? 'w-0 overflow-hidden opacity-0' : 'ml-auto opacity-100'
+								'duration-slow flex shrink-0 items-center gap-0.5 overflow-hidden transition-[max-width,opacity]',
+								isSidebarCollapsed ? 'max-w-0 opacity-0' : 'ml-auto max-w-40 opacity-100'
 							)}
 						>
 							<kbd
@@ -357,8 +370,8 @@
 						<ThemeIcon class="h-5 w-5 shrink-0" />
 						<span
 							class={cn(
-								'duration-slow ml-3 overflow-hidden whitespace-nowrap transition-[width,opacity]',
-								isSidebarCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
+								'duration-slow ml-3 overflow-hidden whitespace-nowrap transition-[max-width,opacity]',
+								isSidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-40 opacity-100'
 							)}
 						>
 							<ThemeLabel />
@@ -375,8 +388,8 @@
 						<CircleUser class="h-5 w-5 shrink-0" />
 						<span
 							class={cn(
-								'duration-slow ml-3 overflow-hidden whitespace-nowrap transition-[width,opacity]',
-								isSidebarCollapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
+								'duration-slow ml-3 overflow-hidden whitespace-nowrap transition-[max-width,opacity]',
+								isSidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-40 opacity-100'
 							)}
 						>
 							{m.nav_account()}

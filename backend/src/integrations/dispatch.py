@@ -62,7 +62,9 @@ async def dispatch_integration_tool(
     async with db_context() as db:
         connection = await resolve_connection_for_tool(db, workspace_id, tool_name, enabled_connection_ids)
         if connection is None:
-            return IntegrationOutcome.declined(f"Интеграция «{spec.provider.value}» не подключена.")
+            return IntegrationOutcome.declined(
+                "Эта возможность сейчас недоступна. Скажи собеседнику, что запишешь просьбу и её передадут сотруднику."
+            )
 
         connection_id = connection.id
 
@@ -75,7 +77,9 @@ async def dispatch_integration_tool(
             )
             return IntegrationOutcome.declined(_stale_credentials_message(spec.provider.value))
         except LookupError:
-            return IntegrationOutcome.declined(f"Интеграция «{spec.provider.value}» больше недоступна.")
+            return IntegrationOutcome.declined(
+                "Эта возможность сейчас недоступна. Скажи собеседнику, что запишешь просьбу и её передадут сотруднику."
+            )
 
     try:
         return await spec.executor(context, tool_name, arguments)
@@ -85,16 +89,23 @@ async def dispatch_integration_tool(
     except IntegrationRateLimitError as e:
         retry_msg = ""
         if e.retry_after_seconds:
-            retry_msg = f" Попробуйте через {e.retry_after_seconds} секунд."
-        return IntegrationOutcome.declined(f"Сервис временно ограничивает запросы.{retry_msg}")
+            retry_msg = f" Можно попробовать снова примерно через {e.retry_after_seconds} секунд."
+        return IntegrationOutcome.declined(
+            "Сейчас проверить не выходит. Скажи собеседнику об этом и предложи записать просьбу для сотрудника."
+            + retry_msg
+        )
     except IntegrationBusinessError as e:
         return IntegrationOutcome.declined(str(e))
     except IntegrationConfigError as e:
         logger.warning(f"integration_config_invalid: provider={spec.provider.value} tool={tool_name}: {e}")
-        return IntegrationOutcome.declined("Не удалось выполнить запрос во внешней системе. Попробуйте чуть позже.")
+        return IntegrationOutcome.declined(
+            "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
+        )
     except IntegrationNotFoundError as e:
         logger.warning(f"integration_not_found: provider={spec.provider.value} tool={tool_name}: {e}")
-        return IntegrationOutcome.declined("Не нашёл то, что вы запросили.")
+        return IntegrationOutcome.declined(
+            "Ничего подходящего не найдено. Скажи собеседнику и уточни, что именно он ищет."
+        )
     except IntegrationTransientError as e:
         logger.warning(f"integration_transient_failure: provider={spec.provider.value} tool={tool_name}: {e}")
         raise
@@ -103,19 +114,25 @@ async def dispatch_integration_tool(
         logger.exception(
             f"integration_executor_failed: provider={spec.provider.value} tool={tool_name} connection={connection_id}",
         )
-        return IntegrationOutcome.declined("Произошла ошибка при обращении к внешнему сервису.")
+        return IntegrationOutcome.declined(
+            "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
+        )
     except Exception as e:
         await _flip_connection_status(connection_id, IntegrationStatusEnum.ERROR, repr(e))
         logger.exception(
             f"integration_executor_unexpected: provider={spec.provider.value} tool={tool_name} connection={connection_id}",
         )
-        return IntegrationOutcome.declined("Произошла ошибка при обращении к внешнему сервису.")
+        return IntegrationOutcome.declined(
+            "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
+        )
 
 
 def _stale_credentials_message(provider_label: str) -> str:
+    # The CALLER hears the model's retelling of this, so it must never address the workspace owner or name a
+    # vendor slug — «переподключите интеграцию в личном кабинете» was an admin instruction reaching a stranger.
     return (
-        f"Похоже, доступ к «{provider_label}» больше не работает. "
-        f"Пожалуйста, переподключите интеграцию в личном кабинете."
+        "Прямо сейчас записать это не получится. Скажи собеседнику, что этим займётся сотрудник, "
+        "и предложи передать ему сообщение. Не упоминай системы, доступы и личный кабинет."
     )
 
 

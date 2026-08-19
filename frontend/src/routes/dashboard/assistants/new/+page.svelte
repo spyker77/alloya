@@ -31,6 +31,7 @@
 		type YandexAmpluaType
 	} from '$lib/data/voice-amplua';
 	import { getErrorMessage } from '$lib/utils';
+	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 
 	let { data } = $props();
@@ -72,11 +73,57 @@
 		enabledBuiltinTools = role.default_enabled_builtin_tools || [];
 	}
 
+	interface FormSnapshot {
+		name: string;
+		description: string;
+		systemPrompt: string;
+		voice: string;
+		amplua: YandexAmpluaType;
+		sendFirstMessage: boolean;
+		firstMessage: string;
+		enabledBuiltinTools: BuiltinToolEnum[];
+		recordingEnabled: boolean;
+		recordingConsentMessage: string;
+		transcriptEmails: string[];
+		forwardPhoneNumber: string;
+		selfImproveEnabled: boolean;
+		stagedAvatar: string | null;
+		selectedKnowledgeDocIds: string[];
+		selectedIntegrationConnectionIds: string[] | null;
+		selectedMcpConnectionIds: string[] | null;
+	}
+
+	function takeSnapshot(): FormSnapshot {
+		return {
+			name,
+			description,
+			systemPrompt,
+			voice,
+			amplua,
+			sendFirstMessage,
+			firstMessage,
+			enabledBuiltinTools: [...enabledBuiltinTools],
+			recordingEnabled,
+			recordingConsentMessage,
+			transcriptEmails: [...transcriptEmails],
+			forwardPhoneNumber,
+			selfImproveEnabled,
+			stagedAvatar: stagedAvatar?.name ?? null,
+			selectedKnowledgeDocIds: [...selectedKnowledgeDocIds],
+			selectedIntegrationConnectionIds:
+				selectedIntegrationConnectionIds === null ? null : [...selectedIntegrationConnectionIds],
+			selectedMcpConnectionIds: selectedMcpConnectionIds === null ? null : [...selectedMcpConnectionIds]
+		};
+	}
+
+	const unsavedTracker = trackUnsaved('assistant-new', takeSnapshot);
+
 	onMount(() => {
 		const defaultRole = roles.find((r) => r.role === 'custom');
 		if (defaultRole) {
 			applyRole(defaultRole);
 		}
+		unsavedTracker.capture();
 	});
 
 	let stagedAvatar = $state<File | null>(null);
@@ -119,6 +166,7 @@
 				}
 			}
 
+			unsavedTracker.release();
 			toast.success(m.toasts_assistantcreated());
 			goto('/dashboard/assistants');
 		},

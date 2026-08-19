@@ -26,7 +26,9 @@
 	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
 	import { TeamForm } from '$lib/components/team-form';
 	import { getErrorMessage } from '$lib/utils';
+	import { onMount } from 'svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
 
 	let { data } = $props();
 
@@ -35,6 +37,14 @@
 	let memberIds = $state<string[]>([]);
 	let entryAssistantId = $state<string | null>(null);
 	let applyingId = $state<string | null>(null);
+
+	const unsavedTracker = trackUnsaved('team-new', () => ({
+		name,
+		description,
+		memberIds: [...memberIds],
+		entryAssistantId
+	}));
+	onMount(() => unsavedTracker.capture());
 
 	const TEMPLATE_ICONS: Record<string, typeof IconType> = {
 		stethoscope: Stethoscope,
@@ -57,6 +67,7 @@
 				body: {},
 				throwOnError: true
 			});
+			unsavedTracker.release();
 			toast.success(m.toasts_teamfromtemplate());
 			goto(`/dashboard/teams/${created.id}`);
 		} catch (err) {
@@ -74,6 +85,7 @@
 				entry_assistant_id: entryAssistantId
 			};
 			await createTeam({ body: payload, throwOnError: true });
+			unsavedTracker.release();
 			toast.success(m.toasts_teamcreated());
 			goto('/dashboard/teams');
 		},

@@ -212,7 +212,7 @@
 
 		<div class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-3">
 			<!-- Card rail -->
-			<div class="bg-card/50 shadow-soft rounded-2xl p-6 backdrop-blur-sm sm:p-8">
+			<div class="glass-frosted shadow-soft rounded-2xl p-6 sm:p-8">
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
 						<CreditCard class="text-primary h-6 w-6" aria-hidden="true" />
@@ -239,7 +239,7 @@
 			</div>
 
 			<!-- SBP B2B (instant QR) rail. Wire-provider webhook fires on PAID/CANCELLED/EXPIRED in seconds. -->
-			<div class="bg-card/50 shadow-soft rounded-2xl p-6 backdrop-blur-sm sm:p-8">
+			<div class="glass-frosted shadow-soft rounded-2xl p-6 sm:p-8">
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
 						<Zap class="text-primary h-6 w-6" aria-hidden="true" />
@@ -266,7 +266,7 @@
 			</div>
 
 			<!-- Wire transfer rail -->
-			<div class="bg-card/50 shadow-soft rounded-2xl p-6 backdrop-blur-sm sm:p-8">
+			<div class="glass-frosted shadow-soft rounded-2xl p-6 sm:p-8">
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
 						<Landmark class="text-primary h-6 w-6" aria-hidden="true" />

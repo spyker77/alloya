@@ -216,7 +216,7 @@ async def test_create_order_omits_the_undefined_customer_block(patch_integration
         "customerComment": "Хочет доставку",
     }
     assert seen["fields"]["site"] == "main"
-    assert "5555" in output.text
+    assert output.external_ref == "5555"
 
 
 @pytest.mark.parametrize("customer_id", [7, "7"])
@@ -328,7 +328,7 @@ async def test_log_call_note_keeps_text_within_the_documented_limit(patch_integr
     assert len(task["text"]) <= 255
     assert task["text"] == "Запрос по доставке"
     assert task["commentary"] == long_notes
-    assert "8888" in output.text
+    assert output.external_ref == "8888"
     assert output.wrote is True
 
 
@@ -422,7 +422,7 @@ async def test_log_call_note_survives_a_refused_customer_lookup(patch_integratio
     )
     task = orjson.loads(seen["fields"]["task"])
     assert "customer" not in task
-    assert "99" in output.text
+    assert output.external_ref == "99"
 
 
 @pytest.mark.parametrize(

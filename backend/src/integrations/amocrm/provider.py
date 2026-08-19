@@ -117,9 +117,13 @@ async def _run_create_lead(client: AmocrmClient, args: dict[str, Any]) -> Integr
     lead_id, merged = await client.create_lead(lead)
     if merged:
         return IntegrationOutcome.written(
-            f"amoCRM нашёл дубль и обновил существующую сделку. Номер: {lead_id}.", str(lead_id)
+            "Заявка уже была — она обновлена. Скажи собеседнику, что всё записано; не называй системы и номера.",
+            str(lead_id),
         )
-    return IntegrationOutcome.written(f"Лид создан в amoCRM. Номер: {lead_id}.", str(lead_id))
+    return IntegrationOutcome.written(
+        "Заявка создана. Скажи собеседнику, что всё записано; номер и систему не называй.",
+        str(lead_id),
+    )
 
 
 async def _run_find_contact(client: AmocrmClient, args: dict[str, Any]) -> IntegrationOutcome:
@@ -129,7 +133,7 @@ async def _run_find_contact(client: AmocrmClient, args: dict[str, Any]) -> Integ
 
     contact = await client.find_contact_by_query(query)
     if contact is None:
-        return IntegrationOutcome.read(f"Контакт «{query}» не найден в amoCRM.")
+        return IntegrationOutcome.read(f"Контакт «{query}» не найден.")
 
     contact_id = contact.get("id")
     name = str(contact.get("name") or "(без имени)")

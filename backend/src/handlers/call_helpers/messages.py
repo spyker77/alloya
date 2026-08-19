@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from enum import StrEnum
 
 from src.enums.telephony import MessageKindEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.constants import AUDIO
@@ -51,10 +52,24 @@ def revises_transcript(previous: str, current: str) -> bool:
     return _is_subsequence(_revision_tokens(previous), _revision_tokens(current))
 
 
+class TranscriptAction(StrEnum):
+    APPEND = "append"
+    REPLACE = "replace"
+    DROP = "drop"
+
+
+def transcript_action(last_msg, speaker: SpeakerEnum, content: str) -> TranscriptAction:
+    if last_msg is None or last_msg.speaker != speaker:
+        return TranscriptAction.APPEND
+    if content == last_msg.content:
+        return TranscriptAction.DROP
+    if speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT) and revises_transcript(last_msg.content, content):
+        return TranscriptAction.REPLACE
+    return TranscriptAction.APPEND
+
+
 def revises_last_caller(last_msg, content: str) -> bool:
-    if last_msg is None or last_msg.speaker != SpeakerEnum.CALLER or content == last_msg.content:
-        return False
-    return revises_transcript(last_msg.content, content)
+    return transcript_action(last_msg, SpeakerEnum.CALLER, content) is TranscriptAction.REPLACE
 
 
 def caller_turn_placement(last_msg, content: str) -> TurnPlacementEnum:

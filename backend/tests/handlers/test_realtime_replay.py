@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock
 import orjson
 import pytest
 import websockets
-from tests.handlers._factories import make_call_handler, make_web_handler
+from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler
 
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
-from src.handlers.call_helpers.clock import ConversationClock
+from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.provider import is_recoverable_provider_error
@@ -53,6 +53,10 @@ _WEB_CHUNK = base64.b64encode(b"hi").decode()  # opaque audio (OPENAI provider f
 _PCM24 = base64.b64encode(b"\x00\x01" * 240).decode()  # 480 B PCM16 @ 24kHz — valid input for the μ-law normalize
 
 
+def _replay_config() -> SimpleNamespace:
+    return SimpleNamespace(teammates=[], workspace_id=None, name="Replay", description=None, specialty=None)
+
+
 def _audio(item_id: str, delta: str) -> dict:
     return {"type": "response.output_audio.delta", "item_id": item_id, "delta": delta}
 
@@ -64,12 +68,10 @@ def _web_handler(realtime) -> WebCallHandler:
     h.state.waiting_for_initial_greeting = False  # skip the VAD-enable task
     h.tool_names = frozenset({"end_call"})
     h.realtime = realtime  # explicit per test: the adapter IS the thing under test (meters_audio_seconds/speaks_pcm)
-    h.turn = TurnEngine()
-    h.clock = ConversationClock()
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
-    h.assistant_config = SimpleNamespace(teammates=[], workspace_id=None, name="Replay", description=None)
+    h.assistant_config = _replay_config()
     h.send_to_browser = AsyncMock()
     return h
 
@@ -160,8 +162,6 @@ async def test_web_replay_real_captured_yandex_session():
 def _telephony_handler() -> CallWebSocketHandler:
     h = make_call_handler()
     h.call_id = "replay-tel"
-    h.turn = TurnEngine()
-    h.clock = ConversationClock()
     h.state = CallState()
     h.state.latest_media_timestamp = 1000  # carrier media clock (set by the media stream in production)
     h.hangup_state = HangupState()
@@ -170,7 +170,7 @@ def _telephony_handler() -> CallWebSocketHandler:
     h.recorder = None
     h.live_manager = None
     h.call = SimpleNamespace(id="call-1", workspace_id=None)
-    h.assistant_config = SimpleNamespace(teammates=[], name="Replay", description=None)
+    h.assistant_config = _replay_config()
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
@@ -293,11 +293,7 @@ async def test_web_fatal_error_finalizes():
 async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
     h = _telephony_handler()
     h._cp_play_reengagement = AsyncMock()  # bridge audio covered by dedicated tests; focus is the outer-while resume
-    h.assistant_config = SimpleNamespace(
-        teammates=[],
-        name="Replay",
-        description=None,
-    )
+    h.assistant_config = _replay_config()
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
     h.system_message = "BASE"
     h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе")]
@@ -319,12 +315,7 @@ async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
     h = _web_handler(OpenAIRealtimeProvider())
     h._cp_play_reengagement = AsyncMock()
     h._cp_push_session_update = AsyncMock()
-    h.assistant_config = SimpleNamespace(
-        teammates=[],
-        workspace_id=None,
-        name="Replay",
-        description=None,
-    )
+    h.assistant_config = _replay_config()
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
     h.system_message = "BASE"
     h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе")]
@@ -468,6 +459,7 @@ async def test_a_new_caller_turn_reopens_the_dead_turn_ladder():
             _spoken("Хорошо, записываю."),
             {"type": "input_audio_buffer.speech_started"},
             {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("а во сколько вы работаете?"),  # a new turn is a new QUESTION, not just a sound
             _EMPTY_RESPONSE,
         ]
     )
@@ -512,6 +504,7 @@ async def test_a_barged_in_answer_does_not_settle_the_turn_the_caller_moved_to()
             _audio("A", _WEB_CHUNK),
             {"type": "input_audio_buffer.speech_started"},  # caller cuts in — this is now a NEW turn
             {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("нет, лучше на среду"),  # a REAL cut-in leaves a transcript; noise does not
             _spoken("…записываю вас на"),
             _EMPTY_RESPONSE,
         ]
@@ -522,3 +515,180 @@ async def test_a_barged_in_answer_does_not_settle_the_turn_the_caller_moved_to()
     await h._cp_await_tail()
 
     assert [m for m in tape.sent if m.get("type") == "response.create"]
+
+
+def _caller_said(text: str) -> dict:
+    return {"type": "conversation.item.input_audio_transcription.completed", "transcript": text}
+
+
+async def test_noise_over_an_answer_never_makes_the_assistant_repeat_itself():
+    h = _web_handler(OpenAIRealtimeProvider())
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("а сколько это стоит"),
+            {"type": "response.created"},  # the provider announces every response before it streams
+            _audio("A", _WEB_CHUNK),
+            {"type": "input_audio_buffer.speech_started"},  # echo/noise, and NO transcript follows it
+            {"type": "input_audio_buffer.speech_stopped"},
+            _spoken("У нас три тарифа: «Росток» — 9 900 рублей в месяц."),
+            _EMPTY_RESPONSE,
+        ]
+    )
+    h.provider_ws = tape
+
+    await h.send_to_browser_from_openai()
+    await h._cp_await_tail()
+
+    assert not [m for m in tape.sent if m.get("type") == "response.create"]
+    spoken = [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT]
+    assert len(spoken) == 1
+    assert spoken[0].startswith("У нас три тарифа: «Росток» — 9 900 рублей в месяц.")
+
+
+def _drive_clock(h) -> DrivenClock:
+    h.clock = DrivenClock()
+    h.turn = TurnEngine(h.clock.now)  # a turn may never age on a different clock than its handler
+    return h.clock
+
+
+def _web_spoken(h) -> list[str]:
+    return [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT]
+
+
+def _telephony_spoken(h) -> list[str]:
+    return [
+        call.args[0].content
+        for call in h.update_call_messages.await_args_list
+        if call.args and call.args[0].speaker is SpeakerEnum.ASSISTANT
+    ]
+
+
+def _delivery_leg(leg: str) -> tuple[object, str, object]:
+    if leg == "web":
+        return _web_handler(OpenAIRealtimeProvider()), _WEB_CHUNK, _web_spoken
+    return _telephony_handler(), _PCM24, _telephony_spoken  # same control plane, different transport
+
+
+def _delivery_tape(chunk: str, noise: bool, cut_in: bool, audible: bool, trailing_empty: bool) -> list[dict]:
+    events: list[dict] = [
+        {"type": "input_audio_buffer.speech_started"},
+        {"type": "input_audio_buffer.speech_stopped"},
+        _caller_said("а сколько это стоит"),
+        {"type": "response.created"},
+    ]
+    if audible:
+        events.append(_audio("A", chunk))  # a silent turn streams no audio either — that IS the empty-text shape
+    if noise:
+        events += [{"type": "input_audio_buffer.speech_started"}, {"type": "input_audio_buffer.speech_stopped"}]
+    if cut_in:
+        events += [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("нет, лучше про сроки"),
+        ]
+    events.append(_spoken("У нас три тарифа: «Росток» — 9 900 рублей в месяц.") if audible else _EMPTY_RESPONSE)
+    if trailing_empty:
+        events.append(_EMPTY_RESPONSE)
+    return events
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+@pytest.mark.parametrize("noise", [False, True])
+@pytest.mark.parametrize("cut_in", [False, True])
+@pytest.mark.parametrize("audible", [False, True])
+@pytest.mark.parametrize("trailing_empty", [False, True])
+async def test_a_reprompt_is_owed_exactly_when_the_last_real_caller_turn_went_unanswered(
+    leg: str,
+    noise: bool,
+    cut_in: bool,
+    audible: bool,
+    trailing_empty: bool,
+):
+    # Every expectation this case asserts, derived once and named — an assert should compare, never decide.
+    real_caller_turns = 2 if cut_in else 1
+    answered_turn = 1 if audible else 0  # which caller turn got an answer; 0 = none did
+    spoken_answers = 1 if audible else 0  # how many audible answers the tape commits
+    owed = answered_turn < real_caller_turns
+
+    h, chunk, spoken_texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    tape = _Tape(_delivery_tape(chunk, noise, cut_in, audible, trailing_empty))
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.05)  # events arrive spread over time; a simultaneous tape hides every deadline
+    await h._cp_await_tail()
+    clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1.0)
+    await h._cp_tick_response_debt()
+
+    assert h._cp_answered_turn <= 1  # a response answers the turn it STARTED in, never one the caller moved to
+    reprompts = [m for m in tape.sent if m.get("type") == "response.create"]
+    assert bool(reprompts) is owed
+    assert len(reprompts) <= 1
+    spoken = spoken_texts(h)
+    assert len(spoken) == spoken_answers
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_provider_5xx_costs_a_reconnect_not_the_callers_call(leg: str):
+    h, _chunk, _spoken = _delivery_leg(leg)
+    tape = _Tape(
+        [
+            {
+                "type": "error",
+                "error": {"message": "Runtime error: 503: null", "type": "server_error", "code": None},
+            }
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+
+    assert h._reconnect_requested is True
+    assert h.state.finalized is False  # the caller is still on the line
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_the_host_tells_the_engine_how_long_the_caller_is_still_listening(leg: str):
+    h, _chunk, _spoken = _delivery_leg(leg)
+    clock = _drive_clock(h)
+    h.turn.last_assistant_item = "A"
+    h.turn.response_start_monotonic = clock.now()
+    h.turn.response_audio_bytes = int(h._cp_bytes_per_ms * 1000)  # one second of audio for this transport
+
+    h._cp_hold_through_playback()
+
+    assert h.turn.still_reaching_the_caller()
+    h.turn.on_response_done()
+    clock.advance(0.4)  # the caller is 0.4s into hearing a 1s answer and cuts in
+    assert h.turn.on_speech_started()
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_an_empty_text_flake_is_never_mistaken_for_a_5xx_and_never_spends_the_reconnect(leg: str):
+    h, _chunk, _spoken = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    tape = _Tape(
+        [
+            {
+                "type": "error",
+                "error": {
+                    "message": "INVALID_ARGUMENT: Empty text, internal_id=a06cfe9a&request_id=ai-rt-1a53503f",
+                    "type": "server_error",
+                },
+            }
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+
+    assert h._reconnect_requested is False
+    assert h.state.finalized is False

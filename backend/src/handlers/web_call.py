@@ -16,13 +16,14 @@ from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.ai.tool_definitions import END_CALL
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import TurnPlacementEnum
+from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.audio_clock import AudioClock
 from src.handlers.call_helpers.clock import ConversationClock
+from src.handlers.call_helpers.compensation import drain_compensations
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.latency import CallLatencyObserver
-from src.handlers.call_helpers.messages import MessageBuilder
+from src.handlers.call_helpers.messages import MessageBuilder, TranscriptAction, transcript_action
 from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, BROWSER_BYTES_PER_MS
@@ -35,7 +36,7 @@ from src.handlers.call_helpers.turn_engine import (
     Intent,
     TruncateResponse,
     TurnEngine,
-    truncate_command,
+    send_truncate,
 )
 from src.schemas.call import AssistantConfig
 from src.services.cost_tracking import CostService
@@ -146,6 +147,7 @@ class WebCallHandler(ControlPlaneMixin):
                     task.cancel()
 
             await self._record_session_cost()
+            drain_compensations(self._cp_label)  # a disconnect skips the end paths; never leak a session's counter
 
             logger.info(f"Web call session {self.session_id} ended")
 
@@ -190,6 +192,14 @@ class WebCallHandler(ControlPlaneMixin):
 
                 elif event_type == "end":
                     logger.info(f"Web call {self.session_id} - Browser requested end")
+                    with contextlib.suppress(Exception):
+                        await self.send_to_browser(
+                            {
+                                "type": "call_ended",
+                                "reason": "client_end",
+                                "compensations": drain_compensations(self._cp_label),
+                            }
+                        )
                     break
 
         except WebSocketDisconnect:
@@ -207,7 +217,10 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
         response = orjson.loads(raw_message)
-        self.turn.mark_provider_event(response.get("type", ""))
+        kind = response.get("type", "")
+        if kind == "response.created":
+            self._cp_note_response_started()
+        self.turn.mark_provider_event(kind)
         await self._handle_openai_message(response)
 
     async def _handle_openai_message(self, response: dict) -> None:
@@ -235,8 +248,8 @@ class WebCallHandler(ControlPlaneMixin):
                             self.clock.mark_activity()
                         await self.send_to_browser({"type": "audio", "audio": intent.delta})
                         await self._cp_arm_greeting_vad()
-                    elif isinstance(intent, TruncateResponse) and self.provider_ws is not None:
-                        await self.provider_ws.send(orjson.dumps(truncate_command(intent)).decode())
+                    elif isinstance(intent, TruncateResponse):
+                        await send_truncate(self.provider_ws, intent, self._cp_label)
             case "conversation.item.input_audio_transcription.completed":
                 await self._cp_ingest_caller_transcript(response.get("transcript", ""))
             case "response.done":
@@ -250,8 +263,8 @@ class WebCallHandler(ControlPlaneMixin):
                     return
                 self._cp_on_caller_speech()  # caller re-engaged → re-arm the idle ladder + activity clock
                 for intent in self.turn.on_speech_started():
-                    if isinstance(intent, TruncateResponse) and self.provider_ws is not None:
-                        await self.provider_ws.send(orjson.dumps(truncate_command(intent)).decode())
+                    if isinstance(intent, TruncateResponse):
+                        await send_truncate(self.provider_ws, intent, self._cp_label)
                 await self.send_to_browser({"type": "user_speaking", "speaking": True})
             case "input_audio_buffer.speech_stopped":
                 if self._idle_nudge_in_flight:
@@ -270,7 +283,13 @@ class WebCallHandler(ControlPlaneMixin):
         self.state.finalized = True
         logger.info(f"Web call {self.session_id} - ending session: {reason}")
         with contextlib.suppress(Exception):
-            await self.send_to_browser({"type": "call_ended", "reason": reason})
+            await self.send_to_browser(
+                {
+                    "type": "call_ended",
+                    "reason": reason,
+                    "compensations": drain_compensations(self._cp_label),
+                }
+            )
 
     @property
     def _cp_call_over(self) -> bool:
@@ -317,13 +336,23 @@ class WebCallHandler(ControlPlaneMixin):
         await self._cp_commit_assistant_turn(text, None)
 
     async def _cp_commit_assistant_turn(self, text: str, citations: list | None) -> None:
-        self.state.messages.append(MessageBuilder.assistant_message(text, citations=citations))
+        messages = self.state.messages
+        last_msg = messages[-1] if messages else None
+        action = transcript_action(last_msg, SpeakerEnum.ASSISTANT, text)
+        if action is TranscriptAction.DROP:
+            return
+        message = MessageBuilder.assistant_message(text, citations=citations)
+        replaces_open_turn = action is TranscriptAction.REPLACE
+        if replaces_open_turn:
+            messages[-1] = message
+        else:
+            messages.append(message)
         await self.send_to_browser(
             {
                 "type": "transcript",
                 "speaker": "assistant",
                 "text": text,
-                "replaces_open_turn": False,
+                "replaces_open_turn": replaces_open_turn,
             }
         )
 
@@ -480,7 +509,7 @@ class WebCallHandler(ControlPlaneMixin):
         if item is not None and self.provider_ws is not None:
             self.turn.heard_ms = self.turn.played_ms()
             cut = TruncateResponse(item, self.turn.heard_ms)
-            await self.provider_ws.send(orjson.dumps(truncate_command(cut)).decode())
+            await send_truncate(self.provider_ws, cut, self._cp_label)
         await self.send_to_browser({"type": "stop_playback"})
 
     def _cp_tool_generation(self) -> int:

@@ -22,6 +22,9 @@
 	import HeroSection from '$lib/components/website/HeroSection.svelte';
 	import HeroHeading from '$lib/components/website/HeroHeading.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
+	import FaqSection from '$lib/components/website/FaqSection.svelte';
+	import { faqItems } from '$lib/i18n/lookups-website';
+	import { buildFaqJsonLd } from '$lib/seo';
 	import { ASSISTANT_ROLES, getRoleBySlug } from '$lib/data/assistant-roles';
 	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 	import type { PageData } from './$types';
@@ -58,6 +61,12 @@
 			}
 		]
 	});
+
+	// The same founder-written answers every entry page uses: a first-time visitor asks the same four
+	// questions regardless of vertical, and duplicating the copy per vertical is how facts drift.
+	const FAQ_KEYS = ['keepnumber', 'setup', 'transfer', 'trial'] as const;
+
+	const faqJsonLd = buildFaqJsonLd(faqItems(FAQ_KEYS).map((e) => ({ question: e.q(), answer: e.a() })));
 
 	// Service schema per vertical — helps LLMs surface the right vertical page
 	// when end-customers search for "AI voice for clinics in Russia" type queries.
@@ -106,6 +115,7 @@
 
 <JsonLd value={breadcrumbJsonLd} />
 <JsonLd value={serviceJsonLd} />
+<JsonLd value={faqJsonLd} />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      1. HERO — Pain-first headline + LiveDemoCall
@@ -123,9 +133,7 @@
 	<HeroHeading title={msgs?.heroTitle() ?? ''} subtitle={msgs?.heroSubtitle() ?? ''} />
 
 	<!-- LiveDemoCall -->
-	<div class="mx-auto mt-8 max-w-2xl">
-		<LiveDemoCall context={vertical.slug} />
-	</div>
+	<LiveDemoCall context={vertical.slug} />
 </HeroSection>
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
@@ -235,6 +243,8 @@
 		</div>
 	</Section>
 {/if}
+
+<FaqSection items={faqItems(FAQ_KEYS)} />
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
      5. CROSS-SELL OTHER VERTICALS

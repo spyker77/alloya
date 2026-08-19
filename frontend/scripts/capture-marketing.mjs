@@ -17,36 +17,27 @@ const PASSWORD = process.env.DEMO_PASSWORD || 'DemoPass0+';
 
 // 1280 = 2× the 640 px CSS render box on /platform — sharp on Retina, sane bytes.
 const MAX_OUTPUT_DIM = 1280;
+const CAPTURE_WIDTH = 1600; // uniform, so every image shares one downscale factor
 // Below this size = blank/error capture; fail loudly rather than ship broken assets.
 const MIN_FILE_SIZE_BYTES = 5_000;
 
 // Aspect ratios spread across 16:9 / 3:2 / 4:5 / 4:7 so column heights vary on the marketing grid.
 const SHOTS = [
-	{ name: 'analytics', url: '/dashboard', viewport: { width: 1600, height: 1100 }, clipHeight: 1100 },
-	{ name: 'assistants', url: '/dashboard/assistants', viewport: { width: 1500, height: 1000 }, clipHeight: 1000 },
-	{ name: 'knowledge', url: '/dashboard/knowledge', viewport: { width: 1280, height: 1100 }, clipHeight: 1100 },
-	{
-		name: 'call-detail',
-		url: '/dashboard/calls',
-		viewport: { width: 1100, height: 1320 },
-		clipHeight: 1320,
-		resolveCallDetail: true
-	},
-	{
-		name: 'live-monitoring',
-		url: '/dashboard/live',
-		viewport: { width: 1500, height: 700 },
-		clipHeight: 700,
-		mockLiveCall: true
-	},
-	{ name: 'campaigns', url: '/dashboard/campaigns', viewport: { width: 1380, height: 1100 }, clipHeight: 1100 },
-	{
-		name: 'security',
-		url: '/dashboard/settings?tab=compliance',
-		viewport: { width: 1200, height: 900 },
-		clipHeight: 900
-	},
-	{ name: 'integrations', url: '/dashboard/integrations', viewport: { width: 1600, height: 950 }, clipHeight: 950 }
+	// One capture width for every shot. The app is a fixed-width sidebar plus fluid content, so a
+	// per-shot width meant a per-shot downscale (0.80×–1.00×) and the same sidebar rendered at five
+	// different sizes across images that sit side by side on /platform. Vary height only —
+	// but never below 700: shorter viewports scroll the sidebar and drop nav icons from the shot.
+	{ name: 'analytics', url: '/dashboard', clipHeight: 1100 },
+	{ name: 'assistants', url: '/dashboard/assistants', clipHeight: 1085 },
+	{ name: 'knowledge', url: '/dashboard/knowledge', clipHeight: 950 },
+	{ name: 'teams', url: '/dashboard/teams', clipHeight: 700 },
+	{ name: 'numbers', url: '/dashboard/numbers', clipHeight: 700 },
+	{ name: 'calls', url: '/dashboard/calls', clipHeight: 900 },
+	{ name: 'call-detail', url: '/dashboard/calls', clipHeight: 1320, resolveCallDetail: true },
+	{ name: 'live-monitoring', url: '/dashboard/live', clipHeight: 700, mockLiveCall: true },
+	{ name: 'campaigns', url: '/dashboard/campaigns', clipHeight: 1100 },
+	{ name: 'security', url: '/dashboard/settings?tab=compliance', clipHeight: 900 },
+	{ name: 'integrations', url: '/dashboard/integrations', clipHeight: 1020 }
 ];
 
 async function login(page) {
@@ -132,7 +123,7 @@ async function installLiveCallMock(page) {
 }
 
 async function captureOne(page, shot, themeName) {
-	await page.setViewportSize(shot.viewport);
+	await page.setViewportSize({ width: CAPTURE_WIDTH, height: shot.clipHeight });
 	if (shot.mockLiveCall) await installLiveCallMock(page);
 
 	const target = shot.resolveCallDetail ? await resolveFirstCallId(page) : shot.url;
@@ -144,15 +135,15 @@ async function captureOne(page, shot, themeName) {
 	await page.screenshot({
 		path: tmpPng,
 		type: 'png',
-		clip: { x: 0, y: 0, width: shot.viewport.width, height: shot.clipHeight }
+		clip: { x: 0, y: 0, width: CAPTURE_WIDTH, height: shot.clipHeight }
 	});
 
 	// `cwebp -resize W 0` preserves aspect (the `0` means "scale to width"); pick
 	// which axis to constrain based on whether the capture is wider or taller.
-	const captureMax = Math.max(shot.viewport.width, shot.clipHeight);
+	const captureMax = Math.max(CAPTURE_WIDTH, shot.clipHeight);
 	const resizeArgs =
 		captureMax > MAX_OUTPUT_DIM
-			? shot.viewport.width >= shot.clipHeight
+			? CAPTURE_WIDTH >= shot.clipHeight
 				? ['-resize', String(MAX_OUTPUT_DIM), '0']
 				: ['-resize', '0', String(MAX_OUTPUT_DIM)]
 			: [];
@@ -160,7 +151,7 @@ async function captureOne(page, shot, themeName) {
 	unlinkSync(tmpPng);
 
 	const scale = captureMax > MAX_OUTPUT_DIM ? MAX_OUTPUT_DIM / captureMax : 1;
-	const expectedW = Math.round(shot.viewport.width * scale);
+	const expectedW = Math.round(CAPTURE_WIDTH * scale);
 	const expectedH = Math.round(shot.clipHeight * scale);
 
 	const stat = statSync(out);

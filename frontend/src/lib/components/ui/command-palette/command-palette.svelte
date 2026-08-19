@@ -9,11 +9,11 @@
 	import { collectPaged } from '$lib/utils/paginate';
 	import { theme } from '$lib/stores/theme.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
-	import { Search, Users, Phone, Plus, LogOut, ArrowRight } from 'lucide-svelte';
+	import { Search, Users, Phone, LogOut, ArrowRight } from 'lucide-svelte';
 	import { ThemeIcon } from '$lib/components/ui/theme';
 
 	import { resolveLabel, isToggleShortcut, type CommandItem } from './helpers';
-	import { ALL_NAV_ENTRIES } from '$lib/data/dashboard-nav';
+	import { ALL_NAV_ENTRIES, CREATE_ACTIONS } from '$lib/data/dashboard-nav';
 
 	let open = $state(false);
 	let search = $state('');
@@ -33,22 +33,14 @@
 
 	// Static action commands
 	const actionCommands: CommandItem[] = $derived([
-		{
-			id: 'action-new-assistant',
-			label: () => m.commandpalette_actions_newassistant(),
-			group: 'actions',
-			keywords: ['add', 'hire', 'new', 'bot', 'agent'],
-			icon: Plus,
-			href: '/dashboard/assistants/new'
-		},
-		{
-			id: 'action-new-campaign',
-			label: () => m.commandpalette_actions_newcampaign(),
-			group: 'actions',
-			keywords: ['add', 'new', 'outbound', 'batch'],
-			icon: Plus,
-			href: '/dashboard/campaigns/new'
-		},
+		...CREATE_ACTIONS.map((entry) => ({
+			id: `action-new-${entry.href.split('/').at(-2)}`,
+			label: entry.label,
+			group: 'actions' as const,
+			keywords: entry.keywords,
+			icon: entry.icon,
+			href: entry.href
+		})),
 		{
 			id: 'action-toggle-theme',
 			label: () => m.commandpalette_actions_toggletheme(),

@@ -6,7 +6,13 @@ import pytest
 from openai import AsyncOpenAI, BadRequestError
 from tests.services._knowledge_contract import CONTRACT
 
-from src.services.knowledge_backends import FakeKnowledgeBackend, VectorStoreBackend, get_knowledge_backend
+from src.services.knowledge_backends import (
+    SEARCH_SNIPPET_BUDGET,
+    FakeKnowledgeBackend,
+    VectorStoreBackend,
+    get_knowledge_backend,
+    pack_whole_hits,
+)
 
 
 async def test_upload_file_returns_yandex_file_id(mock_vs_client):
@@ -199,3 +205,32 @@ async def test_fake_delete_store_removes_attachments():
 async def test_get_knowledge_backend_returns_fake_under_test_config(db_session):
     backend = get_knowledge_backend()
     assert isinstance(backend, FakeKnowledgeBackend)
+
+
+async def test_search_keeps_the_top_hit_whole_when_it_alone_fills_the_budget():
+    fact = "Росток — 9 900 ₽ в месяц"
+    chunk = ("а" * SEARCH_SNIPPET_BUDGET) + fact
+
+    assert fact in pack_whole_hits([chunk])
+
+
+async def test_search_stops_at_the_budget_instead_of_cutting_a_later_hit():
+    first = "б" * (SEARCH_SNIPPET_BUDGET - 10)
+    second = "в" * 100
+
+    packed = pack_whole_hits([first, second])
+
+    assert packed == first
+
+
+async def test_the_fake_search_only_returns_files_attached_to_that_store():
+    backend = FakeKnowledgeBackend()
+    priced = await backend.upload_file("p.md", "тариф Росток 9 900 ₽".encode(), "text/markdown")
+    other = await backend.upload_file("o.md", "часы работы с 9 до 18".encode(), "text/markdown")
+    mine = await backend.create_store("mine")
+    theirs = await backend.create_store("theirs")
+    await backend.attach(mine, priced)
+    await backend.attach(theirs, other)
+
+    assert "9 900" in await backend.search(mine, "сколько стоит тариф")
+    assert await backend.search(theirs, "сколько стоит тариф") == ""

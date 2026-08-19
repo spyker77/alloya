@@ -9,7 +9,7 @@ export const load: PageLoad = async ({ url }) => {
 
 	const [assistantsRes, leaderboard, assistantsAnalytics] = await Promise.all([
 		listAssistants({ query: { page, page_size, search, voice }, throwOnError: true }),
-		getAssistantLeaderboard({ query: { days: 0 }, throwOnError: true }),
+		getAssistantLeaderboard({ query: { days: 30 }, throwOnError: true }),
 		getAssistantsAnalytics({ throwOnError: true })
 	]);
 

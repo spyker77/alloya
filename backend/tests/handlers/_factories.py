@@ -60,6 +60,7 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.websocket = AsyncMock()
     handler.assistant_config = SimpleNamespace(teammates=[], forward_phone_number=None)
     handler.telephony = AsyncMock()
+    handler.telephony.frames_received = 0
     handler.telephony_control = AsyncMock()
     handler.live_manager = AsyncMock()
     handler.system_message = ""

@@ -26,6 +26,7 @@ MCP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 MCP_MAX_SCHEMA_BYTES = 8192
 MCP_MAX_SCHEMA_DEPTH = 8
 MCP_MAX_RESULT_LEN = 8192
+MCP_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class McpClientError(Exception):
@@ -36,12 +37,28 @@ class McpUrlNotAllowedError(McpClientError):
     pass
 
 
+async def _refuse_oversized_response(response: httpx2.Response) -> None:
+    declared = response.headers.get("content-length")
+    if declared is None:
+        return
+    try:
+        size = int(declared)
+    except ValueError:
+        return
+    if size > MCP_MAX_RESPONSE_BYTES:
+        raise McpClientError(f"MCP-сервер вернул ответ на {size} байт — это больше допустимого предела")
+
+
 def _no_redirect_http_client(
     headers: dict[str, str] | None = None,
     timeout: httpx2.Timeout | None = None,
     auth: httpx2.Auth | None = None,
 ) -> httpx2.AsyncClient:
-    kwargs: dict[str, Any] = {"follow_redirects": False, "transport": SafeResolvingTransport()}
+    kwargs: dict[str, Any] = {
+        "follow_redirects": False,
+        "transport": SafeResolvingTransport(),
+        "event_hooks": {"response": [_refuse_oversized_response]},
+    }
     if timeout is not None:
         kwargs["timeout"] = timeout
     if headers is not None:

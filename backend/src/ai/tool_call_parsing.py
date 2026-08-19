@@ -7,6 +7,7 @@ from uuid import uuid4
 import orjson
 
 from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
+from src.handlers.call_helpers.compensation import CompensationEnum, record_compensation
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ CONTROL_PLANE_TOOL_NAMES = frozenset(
 
 TOOL_RESULT_TAG_RE = re.compile(r"</?tool_result>", re.IGNORECASE)
 TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.IGNORECASE | re.DOTALL)
+LEAK_LABEL = "realtime tool leak"
 NARRATED_TOOL_TAG_RE = re.compile(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*/?\s*>")
 NARRATED_QUERY_TAG_RE = re.compile(r"<[^<>]*?\bquery\s*=[^<>]*>", re.IGNORECASE)
 
@@ -38,10 +40,6 @@ NARRATED_QUERY_TAG_RE = re.compile(r"<[^<>]*?\bquery\s*=[^<>]*>", re.IGNORECASE)
 # narrates tool calls as TEXT instead of emitting structured function_calls. Track via the
 # `realtime_tool_leak` telemetry (syntax=inline_marker | narrated_json | narrated_tag | code_fence); delete each path
 # + its tests once a newer model stops that narration. RecoverableToolError is general robustness — keep.
-
-
-def record_leak(syntax: str, count: int = 1, detail: str | None = None) -> None:
-    logger.info("realtime_tool_leak syntax=%s detail=%s count=%d", syntax, detail or "-", count)
 
 
 class RecoverableToolError(RuntimeError):
@@ -109,7 +107,7 @@ def extract_inline_tool_calls(text: str) -> tuple[str, list[InlineToolCall]]:
         )
 
     if calls:
-        record_leak("inline_marker", count=len(calls))
+        record_compensation(LEAK_LABEL, CompensationEnum.TOOL_LEAK_INLINE_MARKER, f"count={len(calls)}")
     return visible.rstrip(), calls
 
 
@@ -126,7 +124,7 @@ def contains_tool_result_tag(text: str) -> bool:
 def strip_tool_result_tags(text: str) -> str:
     if not contains_tool_result_tag(text):
         return text
-    record_leak("tool_result_tag")
+    record_compensation(LEAK_LABEL, CompensationEnum.TOOL_LEAK_RESULT_TAG, "detail=-")
     text = TOOL_RESULT_BLOCK_RE.sub(" ", text)
     text = TOOL_RESULT_TAG_RE.sub(" ", text)  # drop any unbalanced leftover tag
     return heal_excision_seam(text).strip()
@@ -136,7 +134,7 @@ def strip_tool_result_tags(text: str) -> str:
 def strip_code_fences(text: str) -> str:
     if CODE_FENCE not in text:
         return text
-    record_leak("code_fence")
+    record_compensation(LEAK_LABEL, CompensationEnum.TOOL_LEAK_CODE_FENCE, "detail=-")
     out: list[str] = []
     rest = text
     while True:
@@ -188,10 +186,12 @@ def _resolve_leaked_call(
 
 SEAM_WHITESPACE_RE = re.compile(r"[^\S\n]+")
 SEAM_BEFORE_PUNCT_RE = re.compile(r" +([,.!?;:…»)])")
+SEAM_AFTER_SENTENCE_RE = re.compile(r"([.!?…])([А-ЯЁA-Z])")
 
 
 def heal_excision_seam(text: str) -> str:
-    return SEAM_BEFORE_PUNCT_RE.sub(r"\1", SEAM_WHITESPACE_RE.sub(" ", text))
+    healed = SEAM_BEFORE_PUNCT_RE.sub(r"\1", SEAM_WHITESPACE_RE.sub(" ", text))
+    return SEAM_AFTER_SENTENCE_RE.sub(r"\1 \2", healed)
 
 
 def _clean_visible(before: str, name: str) -> str:
@@ -263,9 +263,7 @@ def _classify_realtime_leak(
 def extract_realtime_tool_leak(text: str, known_tool_names: frozenset[str]) -> tuple[str, InlineToolCall | None]:
     visible, call, detail = _classify_realtime_leak(text, known_tool_names)
     if call is not None:
-        record_leak(
-            "narrated_tag" if detail in ("narrated_tag", "narrated_arg_tag") else "narrated_json", detail=detail
-        )
+        record_compensation(LEAK_LABEL, CompensationEnum.TOOL_LEAK_NARRATED, f"detail={detail}")
     return visible, call
 
 

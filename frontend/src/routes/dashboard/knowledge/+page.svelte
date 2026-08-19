@@ -4,6 +4,9 @@
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
+	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
 	import { optimisticRemove } from '$lib/utils/optimistic';
 	import {
 		deleteDocument,
@@ -18,6 +21,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { RowActions } from '$lib/components/ui/row-actions';
 	import { PageHeader } from '$lib/components/ui/page-header';
+	import { Pagination } from '$lib/components/ui/pagination';
 	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -36,18 +40,16 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FileDropZone } from '$lib/components/ui/file-drop-zone';
+	import { KNOWLEDGE_ACCEPTED_FILES, KNOWLEDGE_MAX_FILE_SIZE, KNOWLEDGE_MAX_UPLOAD_FILES } from '$lib/constants';
 	import { BookOpen, FileText, Trash2, Download } from 'lucide-svelte';
 	import { KnowledgeDocumentStatus } from '$lib/constants';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 
 	let { data } = $props();
 
-	// Mirror the backend upload limits — enforced inline so we fail before the round-trip.
-	const MAX_UPLOAD_FILES = 20;
-	const MAX_FILE_SIZE = 20 * 1024 * 1024; // Per-file cap well under Yandex's max — bounds vector-store cost/abuse.
-
 	// svelte-ignore state_referenced_locally
 	let knowledgeDocs = $state<KnowledgeDocument[]>(data.documents);
+	let pageSize = $state(20);
 	let isDeletingDocument = $state<string | null>(null);
 	let showDeleteDocConfirm = $state<string | null>(null);
 	let pendingFiles = $state<File[] | null>(null);
@@ -82,20 +84,39 @@
 		});
 	});
 
-	const docsLoad = createResource(
-		async () => {
+	function updateUrl(targetPage: number) {
+		const url = new URL(page.url);
+		if (targetPage > 1) url.searchParams.set('page', String(targetPage));
+		else url.searchParams.delete('page');
+		return url.toString();
+	}
+
+	const docsList = createFilteredList({
+		pageSize: 20,
+		serverTotal: () => data.total,
+		serverPage: () => data.currentPage,
+		load: async (targetPage, signal) => {
+			replaceState(updateUrl(targetPage), {});
 			const response = await listDocuments({
-				query: { page: 1, page_size: 50 },
+				query: { page: targetPage, page_size: pageSize },
+				signal,
 				throwOnError: true
 			});
+			if (signal.aborted) return undefined;
 			knowledgeDocs = response.items;
+			return { total: response.total, page: response.page };
 		},
-		{ onError: () => m.errors_failedtoloaddata() }
-	);
+		onError: (err) => getErrorMessage(err, m.errors_failedtoloaddata())
+	});
 
-	function loadDocuments(silent = false) {
-		void docsLoad.run({ silent });
+	const currentPage = $derived(docsList.page);
+	const totalPages = $derived(docsList.totalPages);
+
+	function loadDocuments() {
+		void docsList.reload();
 	}
+
+	onMount(() => docsList.dispose);
 
 	const uploadAction = createResource(
 		async () => {
@@ -115,6 +136,7 @@
 			}
 			const successCount = files.length - errorCount;
 			if (successCount > 0) {
+				await docsList.apply();
 				toast.success(
 					m.toasts_documentsuploaded({
 						count: successCount,
@@ -151,6 +173,7 @@
 				() => deleteDocument({ path: { document_id: docId }, throwOnError: true })
 			);
 			toast.success(m.toasts_documentdeleted());
+			await docsList.refreshAfterRemoval();
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_failedtodeletedocument()));
 		} finally {
@@ -194,7 +217,7 @@
 
 		// Reconnect handler
 		const unsubReconnect = liveWebSocket.on('reconnected', () => {
-			loadDocuments(true);
+			loadDocuments();
 		});
 
 		return () => {
@@ -210,8 +233,8 @@
 <div class="space-y-6">
 	<PageHeader title={m.knowledge_title()} description={m.knowledge_description()} />
 
-	{#if docsLoad.error}
-		<LoadError message={docsLoad.error} onRetry={() => docsLoad.refresh()} />
+	{#if docsList.error}
+		<LoadError message={docsList.error} onRetry={() => loadDocuments()} />
 	{/if}
 
 	<Card>
@@ -222,15 +245,15 @@
 		<CardContent>
 			<!-- Upload Zone -->
 			<FileDropZone
-				accept=".pdf,.docx,.xlsx,.txt,.md"
+				accept={KNOWLEDGE_ACCEPTED_FILES}
 				multiple
 				size="lg"
 				label={m.knowledge_dropfileshere()}
 				hint={m.knowledge_supportedformats()}
 				rejectedText={m.common_unsupported_file_type()}
-				maxFiles={MAX_UPLOAD_FILES}
-				maxFilesText={m.common_max_files_exceeded({ max: MAX_UPLOAD_FILES })}
-				maxSize={MAX_FILE_SIZE}
+				maxFiles={KNOWLEDGE_MAX_UPLOAD_FILES}
+				maxFilesText={m.common_max_files_exceeded({ max: KNOWLEDGE_MAX_UPLOAD_FILES })}
+				maxSize={KNOWLEDGE_MAX_FILE_SIZE}
 				maxSizeText={m.common_file_too_large({ maxMb: 20 })}
 				loading={uploadAction.isLoading}
 				loadingText={m.knowledge_uploading()}
@@ -240,7 +263,7 @@
 	</Card>
 
 	<!-- Documents -->
-	{#if docsLoad.isLoading && knowledgeDocs.length === 0}
+	{#if docsList.isLoading && knowledgeDocs.length === 0}
 		<SkeletonRows />
 	{:else if knowledgeDocs.length === 0}
 		<div class="py-8 text-center">
@@ -391,6 +414,17 @@
 				</Table>
 			</div>
 		</Card>
+
+		<div class="mt-6">
+			<Pagination
+				{currentPage}
+				{totalPages}
+				totalItems={docsList.total}
+				{pageSize}
+				isLoading={docsList.isLoading}
+				onchange={(target: number) => docsList.goTo(target)}
+			/>
+		</div>
 	{/if}
 </div>
 

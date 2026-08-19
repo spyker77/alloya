@@ -87,4 +87,4 @@ if (process.argv.includes('--count')) {
 	}
 }
 
-process.exit(violations.length > 0 && process.env.CI ? 1 : 0);
+process.exit(violations.length > 0 ? 1 : 0);

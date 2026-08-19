@@ -35,8 +35,8 @@ async def notify_billing_event(
             body_text=body_text,
             link=CONFIG.BILLING_URL,
         )
-    except Exception as e:
-        logger.warning(f"billing_notification_enqueue_failed: event={event.value} user={owner_id} err={e}")
+    except Exception:
+        logger.warning(f"billing_notification_enqueue_failed: event={event.value} user={owner_id}", exc_info=True)
 
 
 def cancellation_message(released_count: int) -> tuple[str, str]:

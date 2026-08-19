@@ -183,6 +183,42 @@ describe('createFilteredList', () => {
 		expect(load).not.toHaveBeenCalled();
 	});
 
+	it('steps back when a removal empties the last page', async () => {
+		let total = 21;
+		const load = vi.fn(async (page: number) => ({ total, page }));
+		const list = makeList(load, { initialTotal: 21, initialPage: 2 });
+
+		total = 20;
+		await list.refreshAfterRemoval();
+
+		expect(list.page).toBe(1);
+		expect(list.totalPages).toBe(1);
+	});
+
+	it('stays put when a removal leaves the page inhabited', async () => {
+		let total = 25;
+		const load = vi.fn(async (page: number) => ({ total, page }));
+		const list = makeList(load, { initialTotal: 25, initialPage: 2 });
+
+		total = 24;
+		await list.refreshAfterRemoval();
+
+		expect(list.page).toBe(2);
+		expect(list.total).toBe(24);
+	});
+
+	it('never lands on page zero when the last row in the list is removed', async () => {
+		let total = 1;
+		const load = vi.fn(async (page: number) => ({ total, page }));
+		const list = makeList(load, { initialTotal: 1, initialPage: 1 });
+
+		total = 0;
+		await list.refreshAfterRemoval();
+
+		expect(list.page).toBe(1);
+		expect(list.totalPages).toBe(1);
+	});
+
 	it('surfaces a real failure', async () => {
 		const load = vi.fn(async () => {
 			throw new Error('500');

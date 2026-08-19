@@ -1,19 +1,27 @@
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from src.ai.tool_call_parsing import (
     FILE_SEARCH_TOOL_NAME,
     extract_realtime_tool_leak,
+    heal_excision_seam,
     strip_code_fences,
     strip_narrated_control_tags,
     strip_tool_result_tags,
 )
+from src.handlers.call_helpers.compensation import CompensationEnum, record_compensation
 from src.handlers.call_helpers.tool_classification import ToolClassification
 
 logger = logging.getLogger(__name__)
 
 CUT_MARKER = "…"
+KB_LACK_WORDS = r"(?:нет|не\s+нашл\w*|не\s+содерж\w*|не\s+распола\w*|отсутств\w*)"
+KB_DENIAL_PATTERN = re.compile(
+    rf"баз\w*\s+знаний[^.!?]{{0,80}}?{KB_LACK_WORDS}|{KB_LACK_WORDS}[^.!?]{{0,80}}?баз\w*\s+знаний",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -34,6 +42,9 @@ class ResponseOutput:
 
     def answered_the_caller(self, heard: bool) -> bool:
         return heard and not self.narrated_search and not self.refused_write
+
+    def denied_the_knowledge_base(self) -> bool:
+        return bool(KB_DENIAL_PATTERN.search(self.text))
 
 
 DEAD_TURN_RECOVERY_INSTRUCTIONS = (
@@ -63,6 +74,34 @@ def kb_dead_turn_recovery_command() -> dict:
     return {
         "type": "response.create",
         "response": {"tool_choice": "auto", "instructions": KB_DEAD_TURN_RECOVERY_INSTRUCTIONS},
+    }
+
+
+KB_GROUNDED_FACTS_HEADING = "ФАКТЫ ИЗ БАЗЫ ЗНАНИЙ:"
+KB_GROUNDED_RECOVERY_INSTRUCTIONS = (
+    "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на факты ниже — они уже найдены в "
+    "базе знаний, искать больше не нужно. Одно-три предложения, живой речью, с конкретными цифрами и "
+    "названиями из этих фактов. Не говори, что у тебя нет информации. Не проговаривай поиск, не пиши теги, "
+    "JSON или названия инструментов."
+)
+
+
+KB_ALREADY_HEARD_HEADING = "СОБЕСЕДНИК УЖЕ УСЛЫШАЛ ОТ ТЕБЯ:"
+KB_CONTINUE_RULE = (
+    "Собеседник уже услышал текст ниже — он мог оборваться на полуслове. НЕ повторяй его: продолжи "
+    "с того места, где он оборвался, и договори ответ до конца. Если он уже полный — просто коротко "
+    "предложи помощь дальше."
+)
+
+
+def kb_grounded_recovery_command(facts: str, already_heard: str) -> dict:
+    parts = [KB_GROUNDED_RECOVERY_INSTRUCTIONS]
+    if already_heard.strip():
+        parts.append(f"{KB_CONTINUE_RULE}\n\n{KB_ALREADY_HEARD_HEADING}\n{already_heard.strip()}")
+    parts.append(f"{KB_GROUNDED_FACTS_HEADING}\n{facts}")
+    return {
+        "type": "response.create",
+        "response": {"tool_choice": "none", "instructions": "\n\n".join(parts)},
     }
 
 
@@ -116,7 +155,7 @@ async def process_response_output(
                 await dispatch_unless_server_side(content)
 
     citations = extract_file_citations(output_items)
-    full_text = " ".join(t.strip() for t in transcripts if t and t.strip())
+    full_text = heal_excision_seam(" ".join(t.strip() for t in transcripts if t and t.strip()))
 
     narrated_server_tool = False
     refused_write = False
@@ -126,6 +165,7 @@ async def process_response_output(
             full_text = visible
             if (leaked.name or "") == FILE_SEARCH_TOOL_NAME:
                 narrated_server_tool = True
+                record_compensation(log_id, CompensationEnum.KB_NATIVE_SEARCH_SKIPPED, "narrated_not_executed")
                 logger.info(f"{log_id} - Narrated file_search (not executed) → re-driving the model to search")
             elif (leaked.name or "") in tools.writes:
                 refused_write = True

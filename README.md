@@ -6,7 +6,7 @@ AI-powered voice assistant platform on **self-hosted LiveKit + Exolve telephony*
 
 - **Multi-user auth** - Register/login with JWT, workspace invites
 - **AI Assistants** - Configure prompts, voice, amplua, language, knowledge, teams, and tools
-- **Knowledge Base** - Upload documents (PDF, DOCX, text, markdown); Yandex AI Studio Vector Store + native file_search retrieval during calls. Conditions that change a price («краска не входит», «только по будням») are co-located with that price automatically at upload, so the assistant never quotes an incomplete price
+- **Knowledge Base** - Upload documents (PDF, DOCX, XLSX, TXT, markdown); Yandex AI Studio Vector Store + native file_search retrieval during calls. Conditions that change a price («краска не входит», «только по будням») are co-located with that price at upload for text, DOCX and XLSX — spreadsheets and Word files are extracted to markdown first so the pass can reach them. PDFs are indexed as uploaded (the vendor extracts and OCRs them), so a PDF price list does not get the co-location pass
 - **Call management** - Outbound queue, history, transcripts with timestamps, recordings, cost tracking
 - **Campaigns** - Outbound call campaigns with scheduling and batch dialing
 - **Playground** - Test assistant configurations with simulated calls

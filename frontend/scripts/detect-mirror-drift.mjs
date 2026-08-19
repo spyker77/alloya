@@ -126,8 +126,23 @@ const MIRRORS = [
 	{
 		name: 'knowledge per-file size cap',
 		backend: () => one(py('src/services/knowledge.py'), /MAX_FILE_SIZE = ([\d *]+?)\s*#/, 'MAX_FILE_SIZE').trim(),
+		frontend: () => one(ts('src/lib/constants.ts'), /KNOWLEDGE_MAX_FILE_SIZE = ([\d *]+?);/, 'MAX_FILE_SIZE').trim()
+	},
+	{
+		name: 'campaign call-list cap',
+		backend: () =>
+			one(py('src/schemas/campaign.py'), /MAX_CALL_LIST_CONTACTS = ([\d_]+)/, 'MAX_CALL_LIST_CONTACTS').replace(
+				/_/g,
+				''
+			),
 		frontend: () =>
-			one(ts('src/routes/dashboard/knowledge/+page.svelte'), /MAX_FILE_SIZE = ([\d *]+?);/, 'MAX_FILE_SIZE').trim()
+			one(ts('src/lib/constants.ts'), /MAX_CAMPAIGN_CONTACTS = ([\d_]+);/, 'MAX_CAMPAIGN_CONTACTS').replace(/_/g, '')
+	},
+	{
+		name: 'avatar upload size cap',
+		backend: () => one(py('src/services/assistant.py'), /MAX_AVATAR_SIZE = ([\d *]+?)\s*#/, 'MAX_AVATAR_SIZE').trim(),
+		frontend: () =>
+			one(ts('src/lib/components/ui/avatar/helpers.ts'), /AVATAR_MAX_BYTES = ([\d *]+?);/, 'AVATAR_MAX_BYTES').trim()
 	}
 ];
 

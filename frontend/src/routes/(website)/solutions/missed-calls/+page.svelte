@@ -6,6 +6,7 @@
 	import { Headset, PhoneForwarded, Shield, Timer, Gift, BookOpen, Send } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import Section from '$lib/components/website/Section.svelte';
+	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
 	import ComparisonSection from '$lib/components/website/ComparisonSection.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import VerticalLossCalculator from '$lib/components/website/VerticalLossCalculator.svelte';
@@ -86,9 +87,7 @@
 
 	<HeroHeading title={m.website_missedcalls_hero_title()} subtitle={m.website_missedcalls_hero_subtitle()} />
 
-	<div class="mx-auto mt-10 max-w-2xl">
-		<LiveDemoCall context="missed-calls" />
-	</div>
+	<LiveDemoCall context="missed-calls" />
 </HeroSection>
 
 <TrustBar items={trustItems} label={m.website_missedcalls_hero_badge()} />
@@ -102,18 +101,15 @@
 
 		<div class="mt-12 grid gap-6 md:grid-cols-3">
 			{#each steps as step, index (step.title)}
-				<div class="bg-card/50 shadow-soft rounded-2xl p-6 backdrop-blur-sm">
-					<div class="flex items-center gap-3">
-						<div class="bg-primary/15 flex h-10 w-10 items-center justify-center rounded-xl">
-							<step.icon class="text-primary h-5 w-5" />
-						</div>
-						<span class="text-muted-foreground text-sm font-semibold tracking-wide">0{index + 1}</span>
-					</div>
-					<h3 class="text-foreground mt-4 font-semibold">{step.title()}</h3>
-					<p class="text-muted-foreground mt-2 text-sm leading-relaxed">{step.description()}</p>
-				</div>
+				<FeatureCard icon={step.icon} step="0{index + 1}" title={step.title()} description={step.description()} />
 			{/each}
 		</div>
+
+		<p class="mt-8 text-center">
+			<a href={localizeHref('/solutions/call-forwarding')} class="text-primary text-sm font-medium hover:underline">
+				{m.website_forwarding_crosslink()} →
+			</a>
+		</p>
 	</div>
 </Section>
 

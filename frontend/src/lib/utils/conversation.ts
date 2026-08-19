@@ -1,4 +1,5 @@
 import {
+	CallDirection,
 	MessageKind,
 	MOOD_CURVE_TAIL_THRESHOLD,
 	Speaker,
@@ -10,6 +11,18 @@ import {
 } from '$lib/constants';
 import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
 import { parseUTCDate } from '$lib/utils/format';
+
+type CallNumbers = { direction: string; called_number: string; outgoing_number?: string | null };
+
+export function callCounterparty(call: CallNumbers): string {
+	if (call.direction === CallDirection.OUTGOING) return call.called_number;
+	return call.outgoing_number || call.called_number;
+}
+
+export function callOwnNumber(call: CallNumbers): string | null {
+	if (call.direction === CallDirection.OUTGOING) return call.outgoing_number || null;
+	return call.called_number;
+}
 
 export function isConversationMessage(message: { speaker: SpeakerType }): boolean {
 	return (

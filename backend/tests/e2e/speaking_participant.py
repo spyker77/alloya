@@ -5,7 +5,10 @@ import math
 import struct
 import subprocess
 
+import httpx2
 from livekit import api, rtc
+
+from src.config import CONFIG
 
 SAMPLE_RATE = 8000
 FRAME_MS = 20
@@ -17,6 +20,29 @@ def tone_pcm(seconds: float, hz: int, amplitude: int = 12000) -> bytes:
     return b"".join(
         struct.pack("<h", int(amplitude * math.sin(2 * math.pi * hz * n / SAMPLE_RATE))) for n in range(total)
     )
+
+
+def speech_pcm(text: str, sample_rate: int = SAMPLE_RATE) -> bytes:
+    resp = httpx2.post(
+        "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize",
+        headers={"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"},
+        data={
+            "text": text,
+            "lang": "ru-RU",
+            "voice": "filipp",
+            "format": "lpcm",
+            "sampleRateHertz": "48000",
+            "folderId": CONFIG.YANDEX_FOLDER_ID,
+        },
+        timeout=30,
+    )
+    resp.raise_for_status()
+    cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "s16le", "-ar", "48000", "-ac", "1",
+           "-i", "-", "-f", "s16le", "-ar", str(sample_rate), "-ac", "1", "-"]  # fmt: skip
+    proc = subprocess.run(cmd, input=resp.content, capture_output=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg: {proc.stderr.decode(errors='ignore')[:200]}")
+    return proc.stdout
 
 
 def decode_to_pcm(audio_bytes: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
@@ -79,13 +105,21 @@ async def speaking_participant(livekit_url: str, api_key: str, api_secret: str, 
     track = rtc.LocalAudioTrack.create_audio_track(f"{identity}-audio", source)
     room = rtc.Room()
 
-    async def say(seconds: float, hz: int) -> None:
-        pcm = tone_pcm(seconds, hz)
+    async def _stream(pcm: bytes) -> None:
         frame_bytes = SAMPLES_PER_FRAME * 2
         for start in range(0, len(pcm) - frame_bytes + 1, frame_bytes):
             chunk = pcm[start : start + frame_bytes]
             await source.capture_frame(rtc.AudioFrame(chunk, SAMPLE_RATE, 1, SAMPLES_PER_FRAME))
         await source.wait_for_playout()  # capture_frame only queues; leaving the room here would cut the tail off
+
+    async def say(seconds: float, hz: int) -> None:
+        await _stream(tone_pcm(seconds, hz))
+
+    async def say_text(text: str, trailing_silence_s: float = 1.2) -> None:
+        await say_pcm(speech_pcm(text), trailing_silence_s)
+
+    async def say_pcm(pcm: bytes, trailing_silence_s: float = 1.2) -> None:
+        await _stream(pcm + b"\x00" * int(SAMPLE_RATE * trailing_silence_s) * 2)
 
     async with contextlib.AsyncExitStack() as stack:
         stack.push_async_callback(source.aclose)
@@ -95,4 +129,6 @@ async def speaking_participant(livekit_url: str, api_key: str, api_secret: str, 
             track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
         )
         await asyncio.sleep(0.5)  # let the publication propagate before the caller starts listening
+        say.text = say_text
+        say.pcm = say_pcm  # attribute, not a tuple: 16 existing callers do `as say: await say(...)`
         yield say

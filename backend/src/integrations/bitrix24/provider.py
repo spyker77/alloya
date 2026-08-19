@@ -119,7 +119,10 @@ async def _run_create_lead(
         fields["COMMENTS"] = comments
 
     lead_id = await client.add_lead(fields)
-    return IntegrationOutcome.written(f"Лид создан в Bitrix24. Номер: {lead_id}.", str(lead_id))
+    return IntegrationOutcome.written(
+        "Заявка создана. Скажи собеседнику, что всё записано; номер и систему не называй.",
+        str(lead_id),
+    )
 
 
 async def _run_find_contact(
@@ -133,7 +136,7 @@ async def _run_find_contact(
 
     contact = await client.find_contact_by_phone(phone)
     if contact is None:
-        return IntegrationOutcome.read(f"Контакт с номером {phone} не найден в Bitrix24.")
+        return IntegrationOutcome.read(f"Контакт с номером {phone} не найден.")
 
     name_bits = [
         str(contact.get("NAME") or "").strip(),
@@ -182,7 +185,7 @@ async def _run_log_call_note(
     owner = await _resolve_activity_owner(client, phone)
     if owner is None:
         return IntegrationOutcome.declined(
-            f"В Bitrix24 нет ни контакта, ни лида с номером {phone}, а заметку нужно к чему-то привязать. "
+            f"Нет ни контакта, ни лида с номером {phone}, а заметку нужно к чему-то привязать. "
             "Сначала создай лид через bitrix24_create_lead, потом запиши заметку."
         )
     owner_type_id, owner_id = owner
@@ -202,7 +205,10 @@ async def _run_log_call_note(
     }
 
     activity_id = await client.add_call_activity(fields)
-    return IntegrationOutcome.written(f"Заметка о звонке записана в Bitrix24. id={activity_id}.", str(activity_id))
+    return IntegrationOutcome.written(
+        "Заметка о звонке записана. Скажи собеседнику, что всё зафиксировано; номер и систему не называй.",
+        str(activity_id),
+    )
 
 
 TOOL_HANDLERS = {

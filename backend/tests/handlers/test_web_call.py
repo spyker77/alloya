@@ -29,11 +29,10 @@ from src.handlers.call_helpers.control_plane import (
     RECONNECT_BRIDGE_LINE,
     TOOL_FILLER_LINES,
 )
-from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
 from src.handlers.call_helpers.response_output import (
     DEAD_TURN_RECOVERY_INSTRUCTIONS,
-    KB_DEAD_TURN_RECOVERY_INSTRUCTIONS,
 )
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.tool_classification import ToolClassification
@@ -41,9 +40,12 @@ from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.cost_event import CostEvent
+from src.services.knowledge_backends import FakeKnowledgeBackend
 
 # Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
 USD_TO_RUB = 77.0
+
+KB_SEEDED_FACT = "Бесплатно 60 минут на пробу."
 
 _YANDEX_MODEL = "speech-realtime-260528"
 _YANDEX_FIRST_TURN = {
@@ -218,11 +220,11 @@ async def test_two_clips_never_share_the_wire_or_the_echo_guard():
 
     await asyncio.gather(handler._cp_play_pcm(nudge, rate, IDLE_REENGAGE_LINE), preempt())
 
-    assert guard_during_send, "no audio was sent at all"
+    assert guard_during_send
     assert None not in guard_during_send
     assert guard_during_send[-1] == IDLE_FAREWELL_LINE
     transitions = sum(a != b for a, b in itertools.pairwise(guard_during_send))
-    assert transitions <= 1, f"clips interleaved: {guard_during_send}"
+    assert transitions <= 1
     assert handler._cp_self_speech is None  # both clips done; the slot is released exactly once
 
 
@@ -242,7 +244,7 @@ async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard():
     await handler._cp_play_pcm(pcm, rate, IDLE_REENGAGE_LINE)
 
     sent = [base64.b64decode(c.args[0]["audio"]) for c in handler.send_to_browser.await_args_list]
-    assert len(sent) > 1, "clip was not paced"
+    assert len(sent) > 1
     assert b"".join(sent) == pcm  # every byte, in order
     assert all(guard for _, guard in flags)  # guard up across every chunk and the tail
     assert flags[-1][0] == TIMEOUTS.IDLE_ECHO_TAIL
@@ -265,7 +267,7 @@ async def test_web_injected_clip_stops_when_the_caller_talks_over_it(monkeypatch
     await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний")
 
     full_clip_chunks = seconds / TIMEOUTS.INJECTED_CHUNK_SECONDS
-    assert handler.send_to_browser.await_count < full_clip_chunks / 10, "kept talking over the caller"
+    assert handler.send_to_browser.await_count < full_clip_chunks / 10
     assert handler._cp_self_speech_aborted is True
     assert handler._cp_elapsed_silence() >= 0  # clock no longer credits audio we never played
 
@@ -283,7 +285,7 @@ async def test_web_injected_clip_stops_when_the_call_finalizes(monkeypatch):
     monkeypatch.setattr("asyncio.sleep", finalize_after_two_chunks)
     await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний")
 
-    assert handler.send_to_browser.await_count < 10, "kept streaming into a finalized call"
+    assert handler.send_to_browser.await_count < 10
 
 
 async def test_web_injected_clip_stops_once_the_leg_is_hanging_up(monkeypatch):
@@ -300,7 +302,7 @@ async def test_web_injected_clip_stops_once_the_leg_is_hanging_up(monkeypatch):
     await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний")
 
     assert handler._cp_ending is True
-    assert handler.send_to_browser.await_count < 10, "kept streaming while hanging up"
+    assert handler.send_to_browser.await_count < 10
 
 
 async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
@@ -324,7 +326,7 @@ async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
     await handler._cp_play_pcm(pcm, rate, IDLE_REENGAGE_LINE)
 
     assert handler._cp_self_speech_aborted is True
-    assert handler.send_to_browser.await_count < 10, "kept talking over a genuine caller turn"
+    assert handler.send_to_browser.await_count < 10
     assert [msg.content for msg in handler.state.messages] == ["стоп, а сколько стоит маникюр"]
 
 
@@ -619,7 +621,7 @@ async def test_barge_in_truncates_response_and_stops_audio():
     await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
     sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.call_args_list]
     truncate = next((m for m in sent if m.get("type") == "conversation.item.truncate"), None)
-    assert truncate is not None, "barge-in must truncate the active response on the provider"
+    assert truncate is not None
     assert truncate["item_id"] == "resp_1"
 
     # Audio that keeps arriving while the caller speaks must NOT be forwarded — don't talk over them.
@@ -632,7 +634,7 @@ async def test_barge_in_truncates_response_and_stops_audio():
         }
     )
     audio_after = [c for c in handler.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
-    assert audio_after == [], "barge-in must stop forwarding the assistant's audio"
+    assert audio_after == []
 
 
 async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
@@ -728,9 +730,9 @@ async def test_idle_silence_timeout_ends_session(monkeypatch):
     await handler._silence_monitor_loop()
 
     assert handler.state.finalized is True
-    assert any(
-        c.args[0] == {"type": "call_ended", "reason": "silence_timeout"} for c in handler.send_to_browser.call_args_list
-    )
+    ended = [c.args[0] for c in handler.send_to_browser.call_args_list if c.args[0].get("type") == "call_ended"]
+    assert [m["reason"] for m in ended] == ["silence_timeout"]
+    assert "compensations" in ended[0]  # the odometer rides every call_ended so no session's counts are write-only
 
 
 async def test_silence_monitor_spares_a_caller_still_HEARING_the_answer(monkeypatch):
@@ -884,9 +886,9 @@ async def test_max_duration_ends_session(monkeypatch):
     await handler._max_duration_loop(300)
 
     assert handler.state.finalized is True
-    assert any(
-        c.args[0] == {"type": "call_ended", "reason": "max_duration"} for c in handler.send_to_browser.call_args_list
-    )
+    ended = [c.args[0] for c in handler.send_to_browser.call_args_list if c.args[0].get("type") == "call_ended"]
+    assert [m["reason"] for m in ended] == ["max_duration"]
+    assert "compensations" in ended[0]  # the odometer rides every call_ended so no session's counts are write-only
 
 
 async def test_response_done_handles_function_call_with_null_content():
@@ -962,7 +964,7 @@ async def test_web_transcription_collapses_growing_prefix():
             {"type": "conversation.item.input_audio_transcription.completed", "transcript": t}
         )
     caller = [m for m in handler.state.messages if m.speaker == SpeakerEnum.CALLER]
-    assert len(caller) == 1, f"growing-prefix partials should collapse to one caller message, got {len(caller)}"
+    assert len(caller) == 1
     assert caller[0].content == "привет я не знаю о чём ты можешь помочь"
 
 
@@ -1379,20 +1381,30 @@ async def test_cp_kb_recovery_query_none_without_knowledge_base():
     assert handler._cp_kb_recovery_query(attempted_file_search=True) is None
 
 
-async def test_empty_text_after_file_search_retrieves_and_leaves_reconnect_streak_alone(monkeypatch):
+async def _seed_kb(vector_store_id: str, text: str = KB_SEEDED_FACT) -> None:
+    backend = FakeKnowledgeBackend()
+    file_id = await backend.upload_file("kb.md", text.encode(), "text/markdown")
+    await backend.attach(vector_store_id, file_id)
+
+
+def _driven_instructions(handler) -> list[str]:
+    messages = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    return [m.get("response", {}).get("instructions", "") for m in messages if m.get("type") == "response.create"]
+
+
+async def test_empty_text_after_file_search_answers_the_caller_from_the_knowledge_base(monkeypatch):
     handler = _make_handler()
     handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.turn.leak_guard.file_search_narrated = True  # the model was narrating file_search before the crash
+    handler.turn.leak_guard.file_search_narrated = True
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько минут бесплатно")]
+    await _seed_kb("vs-1")
+
     handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
 
     assert handled is True
     assert handler._empty_text_streak == 0
-    messages = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-    sent = [m.get("type") for m in messages]
-    instructions = [m.get("response", {}).get("instructions") for m in messages if m.get("type") == "response.create"]
-    assert KB_DEAD_TURN_RECOVERY_INSTRUCTIONS in instructions  # the model is re-driven to search
-    assert DEAD_TURN_RECOVERY_INSTRUCTIONS not in instructions  # NOT the generic re-prompt, which forbids KB search
+    assert any(KB_SEEDED_FACT in i for i in _driven_instructions(handler))
+    sent = [orjson.loads(c.args[0]).get("type") for c in handler.provider_ws.send.await_args_list]
     assert "session.update" not in sent
 
 
@@ -1411,12 +1423,11 @@ async def test_a_leaked_file_search_recovers_as_kb_even_without_a_pending_questi
 
     handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
 
-    messages = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-    instructions = [m.get("response", {}).get("instructions") for m in messages if m.get("type") == "response.create"]
+    instructions = _driven_instructions(handler)
     assert handled is True
     assert handler._empty_text_streak == 0
-    assert KB_DEAD_TURN_RECOVERY_INSTRUCTIONS in instructions
-    assert DEAD_TURN_RECOVERY_INSTRUCTIONS not in instructions
+    assert len(instructions) == 1
+    assert all(KB_SEEDED_FACT not in i for i in instructions)
 
 
 async def test_empty_text_flake_without_file_search_reprompts_and_climbs_streak(monkeypatch):
@@ -1426,12 +1437,10 @@ async def test_empty_text_flake_without_file_search_reprompts_and_climbs_streak(
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="спасибо, до свидания")]
     handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
 
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-    instructions = [m.get("response", {}).get("instructions") for m in sent if m.get("type") == "response.create"]
     assert handled is True
-    assert KB_DEAD_TURN_RECOVERY_INSTRUCTIONS not in instructions  # a non-file_search flake must NOT re-drive a search
-    assert handler._empty_text_streak == 1  # the sticky-loop reconnect ladder stays intact for genuine wedges
-    handler.provider_ws.send.assert_awaited_once()  # the legacy dead-turn re-prompt
+    assert all(KB_SEEDED_FACT not in i for i in _driven_instructions(handler))
+    assert handler._empty_text_streak == 1
+    handler.provider_ws.send.assert_awaited_once()
 
 
 async def test_web_initialize_session_folds_opening_line_into_first_push_only(monkeypatch):
@@ -1474,7 +1483,7 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech(mo
     nudge_at = LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD
     for elapsed in (nudge_at, LIMITS.SILENCE_TIMEOUT, answer_seconds - 1):
         clock = 1000.0 + elapsed
-        assert handler._cp_elapsed_silence() <= 0, f"clock advanced to {elapsed}s while we were still speaking"
+        assert handler._cp_elapsed_silence() <= 0
 
     clock = 1000.0 + answer_seconds + TIMEOUTS.IDLE_ECHO_TAIL + 5
     assert handler._cp_elapsed_silence() == pytest.approx(5, abs=0.01)  # counts only from when we stopped
@@ -1526,7 +1535,7 @@ async def test_web_speech_started_stops_injected_playback_without_crediting_a_tu
     await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
 
     sent = [c.args[0]["type"] for c in handler.send_to_browser.call_args_list]
-    assert "stop_playback" in sent, "waiting for a transcript costs ~4.6s — far longer than the clip itself"
+    assert "stop_playback" in sent
     assert handler._cp_self_speech_aborted is True
     # The cheap half only. Echo must never buy a caller turn, re-arm the ladder, or touch the clock.
     assert handler.state.messages == []
@@ -1534,22 +1543,22 @@ async def test_web_speech_started_stops_injected_playback_without_crediting_a_tu
     assert handler.clock.elapsed_silence() >= 100.0
 
 
-async def test_web_kb_dead_turn_redrives_the_model_to_search():
+async def test_web_kb_dead_turn_answers_the_caller_from_the_knowledge_base():
     handler = _make_handler()
+    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
     handler._cp_remedy_attempted = False
     handler.state.messages = []
+    await _seed_kb("vs-1")
 
     await handler._maybe_recover_dead_turn(
         is_greeting=False,
         produced=False,
         control_acted=False,
-        kb_query="хорошо расскажи",
+        kb_query="сколько минут бесплатно",
         side_acted=False,
     )
 
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-    instructions = [m.get("response", {}).get("instructions") for m in sent if m.get("type") == "response.create"]
-    assert KB_DEAD_TURN_RECOVERY_INSTRUCTIONS in instructions
+    assert any(KB_SEEDED_FACT in i for i in _driven_instructions(handler))
     assert handler.send_to_browser.call_count == 0
 
 
@@ -1748,3 +1757,41 @@ async def test_a_provider_that_goes_quiet_after_accepting_still_fires():
 
     sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert [m for m in sent if m.get("type") == "response.create"]
+
+
+async def test_web_assistant_rerun_collapses_the_growing_answer():
+    handler = _make_handler()
+    await handler._cp_commit_assistant_turn("Есть три тарифа: Росток 9 900 рублей в", None)
+    await handler._cp_commit_assistant_turn("Есть три тарифа: Росток 9 900 рублей в месяц, Дерево 29 900.", None)
+    assistant = [m for m in handler.state.messages if m.speaker == SpeakerEnum.ASSISTANT]
+    assert len(assistant) == 1
+    assert assistant[0].content == "Есть три тарифа: Росток 9 900 рублей в месяц, Дерево 29 900."
+    flags = [
+        c.args[0]["replaces_open_turn"]
+        for c in handler.send_to_browser.await_args_list
+        if c.args[0].get("type") == "transcript" and c.args[0].get("speaker") == "assistant"
+    ]
+    assert flags == [False, True]
+
+
+async def test_web_assistant_exact_reemission_is_dropped():
+    handler = _make_handler()
+    await handler._cp_commit_assistant_turn("Чем могу помочь?", None)
+    await handler._cp_commit_assistant_turn("Чем могу помочь?", None)
+    assistant = [m for m in handler.state.messages if m.speaker == SpeakerEnum.ASSISTANT]
+    assert len(assistant) == 1
+
+
+async def test_web_assistant_keeps_distinct_turns_and_turns_across_a_caller_row():
+    handler = _make_handler()
+    await handler._cp_commit_assistant_turn("Здравствуйте!", None)
+    await handler._cp_commit_assistant_turn("Чем могу помочь?", None)
+    handler.state.messages.append(MessageBuilder.caller_message("расскажи про сервис"))
+    await handler._cp_commit_assistant_turn("Чем могу помочь? Аллоя — это голосовые ассистенты.", None)
+    contents = [m.content for m in handler.state.messages]
+    assert contents == [
+        "Здравствуйте!",
+        "Чем могу помочь?",
+        "расскажи про сервис",
+        "Чем могу помочь? Аллоя — это голосовые ассистенты.",
+    ]

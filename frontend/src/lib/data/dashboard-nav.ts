@@ -1,4 +1,16 @@
-import { Activity, BookOpen, CircleUser, Hash, House, Megaphone, Network, Phone, Plug, Users } from 'lucide-svelte';
+import {
+	Activity,
+	BookOpen,
+	CircleUser,
+	Hash,
+	House,
+	Megaphone,
+	Network,
+	Phone,
+	Plug,
+	Plus,
+	Users
+} from 'lucide-svelte';
 
 import * as mDashboard from '$lib/i18n/messages-dashboard';
 import * as mShared from '$lib/i18n/messages-shared';
@@ -12,6 +24,27 @@ export interface NavEntry {
 	icon: IconComponent;
 	keywords: string[];
 }
+
+export const CREATE_ACTIONS: NavEntry[] = [
+	{
+		href: '/dashboard/assistants/new',
+		label: () => m.commandpalette_actions_newassistant(),
+		icon: Plus,
+		keywords: ['add', 'hire', 'new', 'bot', 'agent']
+	},
+	{
+		href: '/dashboard/teams/new',
+		label: () => m.teams_createteam(),
+		icon: Plus,
+		keywords: ['add', 'new', 'group', 'handoff', 'squad']
+	},
+	{
+		href: '/dashboard/campaigns/new',
+		label: () => m.commandpalette_actions_newcampaign(),
+		icon: Plus,
+		keywords: ['add', 'new', 'outbound', 'batch']
+	}
+];
 
 export const NAV_GROUPS: NavEntry[][] = [
 	[

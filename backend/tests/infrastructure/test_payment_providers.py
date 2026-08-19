@@ -776,3 +776,47 @@ def test_card_expiry_is_read_from_the_field_the_vendor_actually_sends():
     )
 
     assert (event.card_expiry_month, event.card_expiry_year) == (11, 2023)
+
+
+def test_a_cancelled_notification_never_credits_the_wallet():
+    event = CloudPaymentsProvider._parse_notification(
+        {
+            "TransactionId": 6,
+            "Amount": 4900.0,
+            "Currency": "RUB",
+            "InvoiceId": "pay-10",
+            "Status": "Cancelled",
+        }
+    )
+
+    assert event.event_type == "payment.cancelled"
+    assert event.event_type != WebhookEventType.PAYMENT_SUCCEEDED
+
+
+def test_a_notification_with_no_status_and_no_reason_is_left_for_the_reconciler():
+    event = CloudPaymentsProvider._parse_notification(
+        {
+            "TransactionId": 7,
+            "Amount": 4900.0,
+            "Currency": "RUB",
+            "InvoiceId": "pay-11",
+        }
+    )
+
+    assert event.event_type == "payment.unknown"
+    assert event.event_type != WebhookEventType.PAYMENT_SUCCEEDED
+
+
+def test_reason_code_zero_is_not_treated_as_a_settled_success():
+    event = CloudPaymentsProvider._parse_notification(
+        {
+            "TransactionId": 8,
+            "Amount": 4900.0,
+            "Currency": "RUB",
+            "InvoiceId": "pay-12",
+            "ReasonCode": 0,
+        }
+    )
+
+    assert event.event_type == "payment.unknown"
+    assert event.event_type != WebhookEventType.PAYMENT_SUCCEEDED

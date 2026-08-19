@@ -1,12 +1,18 @@
+import logging
+import re
 from http import HTTPStatus
 from typing import Any
 
+import orjson
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.services.call import CallSearchTimeout
+
+logger = logging.getLogger(__name__)
 
 
 class ErrorDetail(BaseModel):
@@ -96,3 +102,86 @@ def setup_exception_handlers(app: FastAPI) -> None:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content=error_response.model_dump(exclude_none=True),
         )
+
+
+MULTIPART_OVERHEAD_BYTES = 64 * 1024
+DEFAULT_MAX_BODY_BYTES = 1024 * 1024
+CALL_LIST_BYTES_PER_CONTACT = 512
+
+
+def declared_length(scope: Scope) -> int | None:
+    for name, value in scope.get("headers", []):
+        if name == b"content-length":
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None
+
+
+def too_large(limit: int) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        detail=f"Запрос слишком большой. Максимум: {limit // 1024 // 1024} МБ",
+    )
+
+
+class BodySizeLimitMiddleware:
+    def __init__(self, app: ASGIApp, default_limit: int, route_limits: tuple[tuple[re.Pattern[str], int], ...]) -> None:
+        self.app = app
+        self.default_limit = default_limit
+        self.route_limits = route_limits
+
+    def limit_for(self, path: str) -> int:
+        for pattern, limit in self.route_limits:
+            if pattern.match(path):
+                return limit
+        return self.default_limit
+
+    async def reject(self, send: Send, limit: int, path: str) -> None:
+        detail = too_large(limit).detail
+        logger.warning(f"Refused an oversized request body on {path} (limit {limit} bytes)")
+        error = ErrorResponse(
+            error=ErrorDetail(
+                code=HTTPStatus.CONTENT_TOO_LARGE.phrase.lower().replace(" ", "_"),
+                message=detail,
+            )
+        )
+        body = orjson.dumps(error.model_dump(exclude_none=True))
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status.HTTP_413_CONTENT_TOO_LARGE,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        limit = self.limit_for(path)
+        declared = declared_length(scope)
+        if declared is not None and declared > limit:
+            await self.reject(send, limit, path)
+            return
+
+        received = 0
+
+        async def counted_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message.get("type") == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    logger.warning(f"Streamed body passed the limit on {path} ({received} > {limit} bytes)")
+                    raise too_large(limit)
+            return message
+
+        await self.app(scope, counted_receive, send)

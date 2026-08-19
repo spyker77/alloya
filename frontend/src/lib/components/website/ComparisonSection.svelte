@@ -1,12 +1,26 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { CircleCheck, CircleX } from 'lucide-svelte';
+	import { CircleAlert, CircleCheck, CircleX } from 'lucide-svelte';
 	import SectionHeading from './SectionHeading.svelte';
+
+	type Verdict = 'win' | 'loss' | 'caveat';
+
+	type Point = {
+		text: () => string;
+		verdict: Verdict;
+	};
 
 	type Column = {
 		header: () => string;
-		points: Array<() => string>;
+		points: Point[];
 		tone: 'legacy' | 'alloya';
+	};
+
+	const VERDICT_ICON = { win: CircleCheck, loss: CircleX, caveat: CircleAlert };
+	const VERDICT_CLASS = {
+		win: 'text-success-700',
+		loss: 'text-error-700',
+		caveat: 'text-warning-700'
 	};
 
 	const columns: Column[] = [
@@ -14,22 +28,24 @@
 			tone: 'legacy',
 			header: m.website_vslegacy_legacy_header,
 			points: [
-				m.website_vslegacy_legacy_point1,
-				m.website_vslegacy_legacy_point2,
-				m.website_vslegacy_legacy_point3,
-				m.website_vslegacy_legacy_point4,
-				m.website_vslegacy_legacy_point5
+				{ text: m.website_vslegacy_legacy_point1, verdict: 'loss' },
+				{ text: m.website_vslegacy_legacy_point2, verdict: 'loss' },
+				{ text: m.website_vslegacy_legacy_point3, verdict: 'loss' },
+				{ text: m.website_vslegacy_legacy_point4, verdict: 'loss' },
+				{ text: m.website_vslegacy_legacy_point5, verdict: 'loss' },
+				{ text: m.website_vslegacy_legacy_point6, verdict: 'win' }
 			]
 		},
 		{
 			tone: 'alloya',
 			header: m.website_vslegacy_alloya_header,
 			points: [
-				m.website_vslegacy_alloya_point1,
-				m.website_vslegacy_alloya_point2,
-				m.website_vslegacy_alloya_point3,
-				m.website_vslegacy_alloya_point4,
-				m.website_vslegacy_alloya_point5
+				{ text: m.website_vslegacy_alloya_point1, verdict: 'win' },
+				{ text: m.website_vslegacy_alloya_point2, verdict: 'win' },
+				{ text: m.website_vslegacy_alloya_point3, verdict: 'win' },
+				{ text: m.website_vslegacy_alloya_point4, verdict: 'win' },
+				{ text: m.website_vslegacy_alloya_point5, verdict: 'win' },
+				{ text: m.website_vslegacy_alloya_point6, verdict: 'caveat' }
 			]
 		}
 	];
@@ -52,13 +68,10 @@
 
 					<ul class="border-border mt-5 space-y-3 border-t pt-5 text-sm">
 						{#each col.points as point, i (i)}
+							{@const Icon = VERDICT_ICON[point.verdict]}
 							<li class="flex items-start gap-2">
-								{#if col.tone === 'alloya'}
-									<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-								{:else}
-									<CircleX class="text-error-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-								{/if}
-								<span class="text-muted-foreground">{point()}</span>
+								<Icon class="mt-0.5 h-4 w-4 shrink-0 {VERDICT_CLASS[point.verdict]}" aria-hidden="true" />
+								<span class="text-muted-foreground">{point.text()}</span>
 							</li>
 						{/each}
 					</ul>

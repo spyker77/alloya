@@ -1,6 +1,8 @@
+import io
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import openpyxl
 import pytest
 
 from src.ai.agents.reflection_agent import Guideline, ReflectionResult
@@ -9,7 +11,7 @@ from src.enums.assistant import AssistantGuidelineStatusEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SpeakerEnum
 from src.models.assistant_guideline import AssistantGuideline
 from src.models.message import Message
-from src.taskiq.tasks.reflection import reflect_on_call_task
+from src.taskiq.tasks.reflection import MAX_KNOWLEDGE_CHARS, _knowledge_excerpt, reflect_on_call_task
 
 
 def _make_guideline(text: str = "Подтверди номер телефона перед завершением звонка."):
@@ -171,3 +173,52 @@ async def test_reflect_skips_when_at_capacity(db_session, test_user, create_assi
     result = await reflect_on_call_task(str(call.id))
     assert result["status"] == "skipped"
     assert "capacity" in result.get("reason", "").lower()
+
+
+def _price_xlsx() -> bytes:
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Прайс"
+    sheet.append(["Услуга", "Цена, ₽"])
+    sheet.append(["Окрашивание в один тон", 4500])
+    sheet.append(["Женская стрижка", 1500])
+    sheet.append(["Уточнение", "краска в стоимость НЕ входит, от 1200 ₽ дополнительно за упаковку"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+async def test_a_spreadsheet_knowledge_base_reaches_the_learner_as_facts():
+    with patch("src.taskiq.tasks.reflection.get_file", AsyncMock(return_value=_price_xlsx())):
+        excerpt = await _knowledge_excerpt(["knowledge/ws/doc/прайс.xlsx"])
+
+    assert "4500" in excerpt
+    assert "краска в стоимость НЕ входит" in excerpt
+
+
+async def test_a_text_knowledge_base_is_unchanged_by_the_extraction_fallback():
+    with patch("src.taskiq.tasks.reflection.get_file", AsyncMock(return_value="Стрижка 1500 ₽.".encode())):
+        excerpt = await _knowledge_excerpt(["knowledge/ws/doc/прайс.md"])
+
+    assert excerpt == "Стрижка 1500 ₽."
+
+
+async def test_a_knowledge_file_that_cannot_be_read_contributes_nothing():
+    with patch("src.taskiq.tasks.reflection.get_file", AsyncMock(return_value=b"\xff\xfe\x00broken")):
+        excerpt = await _knowledge_excerpt(["knowledge/ws/doc/скан.pdf"])
+
+    assert excerpt == ""
+
+
+async def test_the_learner_never_sees_more_than_its_budget():
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    for index in range(4000):
+        sheet.append([f"Услуга {index}", 1000 + index])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+
+    with patch("src.taskiq.tasks.reflection.get_file", AsyncMock(return_value=buffer.getvalue())):
+        excerpt = await _knowledge_excerpt(["knowledge/ws/doc/большой.xlsx"])
+
+    assert len(excerpt) <= MAX_KNOWLEDGE_CHARS

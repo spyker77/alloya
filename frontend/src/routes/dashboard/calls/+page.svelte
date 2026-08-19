@@ -8,6 +8,7 @@
 	import { onMount } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { activateOnKey } from '$lib/utils';
+	import { callCounterparty } from '$lib/utils/conversation';
 	import { page } from '$app/state';
 	import { cancelCall, hangupCall, listCalls, queueDialRequest } from '$lib/api/generated';
 	import type {
@@ -192,7 +193,7 @@
 					comparison = a.direction.localeCompare(b.direction);
 					break;
 				case 'number':
-					comparison = a.called_number.localeCompare(b.called_number);
+					comparison = callCounterparty(a).localeCompare(callCounterparty(b));
 					break;
 				case 'assistant': {
 					const aName =
@@ -603,7 +604,7 @@
 														{:else}
 															<Inbox class="text-info-700 h-4 w-4 shrink-0" />
 														{/if}
-														<p class="truncate font-medium">{call.called_number}</p>
+														<p class="truncate font-medium">{callCounterparty(call)}</p>
 													</div>
 													{#if assistantName}
 														<div class="text-muted-foreground mb-1 flex items-center gap-2 text-sm">
@@ -751,7 +752,7 @@
 												</div>
 											</TableCell>
 											<TableCell>
-												<span class="font-medium">{call.called_number}</span>
+												<span class="font-medium">{callCounterparty(call)}</span>
 												{#if call.match?.snippet}
 													<span class="mt-0.5 block max-w-xs truncate"
 														><span class="text-muted-foreground/70 text-[11px]"

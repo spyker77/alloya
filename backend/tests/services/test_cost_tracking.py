@@ -390,3 +390,66 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
 async def test_aggregate_workspace_costs_empty_returns_empty_dict(test_user):
     agg = await CostService.aggregate_workspace_costs(uuid4())
     assert agg == {}
+
+
+async def test_a_dead_fx_rate_still_records_rub_priced_usage(create_call, test_user, db_session, monkeypatch):
+    call = await create_call()
+    await db_session.commit()
+
+    async def dead_rate() -> float:
+        raise RuntimeError("FX rate unavailable: no stored rate and all sources failed")
+
+    monkeypatch.setattr("src.services.cost_tracking.get_usd_to_rub", dead_rate)
+    units = {Unit.INPUT_AUDIO_SECOND: 60.0}
+    expected_rub = price_usage(_YANDEX_REALTIME, units)
+
+    await CostService.record_cost(
+        test_user.workspace_id,
+        call.id,
+        CostCategoryEnum.REALTIME_TOKENS,
+        _YANDEX_REALTIME,
+        units,
+    )
+
+    event = (
+        await db_session.execute(
+            select(CostEvent).where(
+                CostEvent.call_id == call.id,
+                CostEvent.category == CostCategoryEnum.REALTIME_TOKENS,
+            )
+        )
+    ).scalar_one()
+    assert event.amount_minor == round(expected_rub * 100)
+    assert "usd_to_rub" not in event.detail
+    assert event.detail["usage"]["input_audio_second"] == 60.0
+
+
+async def test_a_dead_fx_rate_still_skips_usd_priced_usage(create_call, test_user, db_session, monkeypatch):
+    call = await create_call()
+    await db_session.commit()
+
+    async def dead_rate() -> float:
+        raise RuntimeError("FX rate unavailable: no stored rate and all sources failed")
+
+    monkeypatch.setattr("src.services.cost_tracking.get_usd_to_rub", dead_rate)
+
+    await CostService.record_cost(
+        test_user.workspace_id,
+        call.id,
+        CostCategoryEnum.REALTIME_TOKENS,
+        _REALTIME_MODEL,
+        {Unit.INPUT_TEXT_TOKEN: 100},
+    )
+
+    rows = (
+        (
+            await db_session.execute(
+                select(CostEvent).where(
+                    CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.REALTIME_TOKENS
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert rows == []

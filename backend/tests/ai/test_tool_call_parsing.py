@@ -13,12 +13,14 @@ from src.ai.tool_call_parsing import (
     contains_tool_result_tag,
     extract_inline_tool_calls,
     extract_realtime_tool_leak,
+    heal_excision_seam,
     is_unoffered_tool_error,
     strip_code_fences,
     strip_narrated_control_tags,
     strip_tool_result_tags,
     visible_prefix_len,
 )
+from src.handlers.call_helpers.compensation import CompensationEnum
 
 _NAMES = frozenset({"transfer_to_assistant", "end_call", "transfer_to_human"})
 
@@ -366,21 +368,21 @@ def test_realtime_guard_suppresses_audio_on_code_fence():
 
 
 def test_records_inline_marker_leak(caplog):
-    with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
+    with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.compensation"):
         extract_inline_tool_calls("[TOOL_CALL_START]end_call\n{}")
-    assert any("realtime_tool_leak" in m and "inline_marker" in m for m in caplog.messages)
+    assert any(CompensationEnum.TOOL_LEAK_INLINE_MARKER.value in m for m in caplog.messages)
 
 
 def test_records_narrated_json_leak_with_subtype(caplog):
-    with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
+    with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.compensation"):
         extract_realtime_tool_leak('Соединяю.\n{"name":"end_call","arguments":{}}', _NAMES)
-    assert any("narrated_json" in m and "envelope" in m for m in caplog.messages)
+    assert any(CompensationEnum.TOOL_LEAK_NARRATED.value in m and "envelope" in m for m in caplog.messages)
 
 
 def test_records_code_fence_leak(caplog):
-    with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
+    with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.compensation"):
         strip_code_fences("Вот: ```file_search``` готово")
-    assert any("realtime_tool_leak" in m and "code_fence" in m for m in caplog.messages)
+    assert any(CompensationEnum.TOOL_LEAK_CODE_FENCE.value in m for m in caplog.messages)
 
 
 def test_contains_realtime_leak_stays_silent(caplog):
@@ -467,3 +469,16 @@ def test_every_tag_excision_routes_through_the_seam_healer():
     welding = [line.strip() for line in source.splitlines() if 'sub(""' in line or '"".join(' in line]
 
     assert welding == []
+
+
+def test_a_sentence_the_model_ran_together_is_split():
+    assert heal_excision_seam("У меня нет данных.Могу помочь ещё?") == "У меня нет данных. Могу помочь ещё?"
+    assert heal_excision_seam("Я — ИИ-ассистент.У меня нет цен.") == "Я — ИИ-ассистент. У меня нет цен."
+    assert heal_excision_seam("пауза…Затем") == "пауза… Затем"
+
+
+def test_healing_leaves_urls_decimals_and_abbreviations_alone():
+    assert heal_excision_seam("Цены на alloya.ru") == "Цены на alloya.ru"
+    assert heal_excision_seam("тариф 9.5 рубля") == "тариф 9.5 рубля"
+    assert heal_excision_seam("и т.д. дальше") == "и т.д. дальше"
+    assert heal_excision_seam("Спасибо. Хорошо") == "Спасибо. Хорошо"

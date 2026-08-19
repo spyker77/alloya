@@ -232,7 +232,10 @@
 				</div>
 
 				<Card>
-					<CardHeader><CardTitle>{m.partner_customers()}</CardTitle></CardHeader>
+					<CardHeader>
+						<CardTitle>{m.partner_customers()}</CardTitle>
+						<CardDescription>{m.partner_customershint()}</CardDescription>
+					</CardHeader>
 					<CardContent>
 						{#if acc.customers.length === 0}
 							<SectionEmpty icon={Users} title={m.partner_nocustomers()} />

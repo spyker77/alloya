@@ -83,4 +83,4 @@ if (countOnly) {
 	}
 }
 
-process.exit(orphans.length > 0 && process.env.CI ? 1 : 0);
+process.exit(orphans.length > 0 ? 1 : 0);
