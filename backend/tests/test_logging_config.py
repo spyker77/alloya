@@ -113,3 +113,88 @@ def test_http_client_loggers_covers_transports_pulled_in_by_dependencies():
         f"{uncovered} is installed and logs request URLs at INFO, but is not in HTTP_CLIENT_LOGGERS. "
         "A transport we never import ourselves still leaks: openai and pydantic-ai use httpx."
     )
+
+
+def _enqueue_handlers(tree: ast.Module) -> list[ast.ExceptHandler]:
+    handlers = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try):
+            continue
+        enqueues = any(
+            isinstance(inner, ast.Attribute) and inner.attr == "kiq" for body in node.body for inner in ast.walk(body)
+        )
+        if enqueues:
+            handlers.extend(node.handlers)
+    return handlers
+
+
+def test_a_swallowed_enqueue_failure_always_keeps_its_traceback():
+    src = Path(logging_config.__file__).parent
+    checked = 0
+    silent = []
+    for path in src.rglob("*.py"):
+        for handler in _enqueue_handlers(ast.parse(path.read_text(encoding="utf-8"))):
+            for node in ast.walk(handler):
+                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                    continue
+                if node.func.attr not in ("warning", "error"):
+                    continue
+                checked += 1
+                if not any(kw.arg == "exc_info" for kw in node.keywords):
+                    silent.append(f"{path.relative_to(src)}:{node.lineno}")
+
+    assert checked >= 5
+    assert silent == []
+
+
+def test_every_off_band_model_call_carries_a_named_budget():
+    src = Path(logging_config.__file__).parent
+    unbounded = []
+    checked = 0
+    for path in src.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        bounded = {
+            id(inner)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncWith)
+            and any(
+                isinstance(item.context_expr, ast.Call) and getattr(item.context_expr.func, "attr", "") == "timeout"
+                for item in node.items
+            )
+            for inner in ast.walk(node)
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Await) or not isinstance(node.value, ast.Call):
+                continue
+            func = node.value.func
+            if getattr(func, "attr", "") != "run" or "agent" not in ast.dump(func):
+                continue
+            checked += 1
+            if id(node) not in bounded:
+                unbounded.append(f"{path.relative_to(src)}:{node.lineno}")
+
+    assert checked >= 9
+    assert unbounded == []
+
+
+def test_no_module_rebinds_a_module_level_name_without_using_it():
+    src = Path(logging_config.__file__).parent
+    scanned = 0
+    rebinds = []
+    for path in src.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        scanned += 1
+        seen: set[str] = set()
+        for node in tree.body:
+            if not isinstance(node, ast.Assign):
+                continue
+            referenced = {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}
+            for target in node.targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                if target.id in seen and target.id not in referenced:
+                    rebinds.append(f"{path.relative_to(src)}:{node.lineno} rebinds {target.id}")
+                seen.add(target.id)
+
+    assert scanned > 100
+    assert rebinds == []

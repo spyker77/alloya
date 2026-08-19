@@ -6,12 +6,18 @@ from PIL import Image, ImageOps
 
 logger = logging.getLogger(__name__)
 
+Image.MAX_IMAGE_PIXELS = 50_000_000
+
 AVATAR_TARGET_SIZE = 512
 WEBP_QUALITY = 85
+AVATAR_MAX_PIXELS = 50_000_000
 
 
 def _normalize_avatar_sync(data: bytes) -> bytes:
     with Image.open(io.BytesIO(data)) as img:
+        width, height = img.size
+        if width * height > AVATAR_MAX_PIXELS:
+            raise ValueError(f"avatar is {width}x{height}, over the {AVATAR_MAX_PIXELS} pixel budget")
         # Bake orientation into pixels so "portrait taken sideways" survives the crop.
         img = ImageOps.exif_transpose(img)
 

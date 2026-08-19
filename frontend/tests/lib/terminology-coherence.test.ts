@@ -202,6 +202,9 @@ describe('marketing promises only what the notification actually carries', () =>
 
 describe('marketing only claims connectors that actually ship', () => {
 	const CITATION_ONLY = ['website_verticals_oteli_stats_source'];
+	const NON_MESSAGE_COPY: [string, string][] = [
+		['llms.txt', readFileSync(resolve(__dirname, '../../src/routes/llms.txt/+server.ts'), 'utf8')]
+	];
 	const CYRILLIC_ALIASES: Record<string, string[]> = { Bitrix24: ['Битрикс24', 'Битрикс'] };
 
 	function vendorNames(): string[] {
@@ -212,10 +215,10 @@ describe('marketing only claims connectors that actually ship', () => {
 	}
 
 	function marketingEntries(): [string, string][] {
-		return [...SURFACES.website.matchAll(/export const (\w+) = \(\)[^=]*=>\s*([\s\S]*?);\n/g)].map(([, key, body]) => [
-			key,
-			body
-		]);
+		const fromMessages: [string, string][] = [
+			...SURFACES.website.matchAll(/export const (\w+) = \(\)[^=]*=>\s*([\s\S]*?);\n/g)
+		].map(([, key, body]) => [key, body]);
+		return [...fromMessages, ...NON_MESSAGE_COPY];
 	}
 
 	it('reads the vendor list from the connector catalogue', () => {

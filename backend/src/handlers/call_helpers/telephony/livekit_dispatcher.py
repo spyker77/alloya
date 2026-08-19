@@ -7,6 +7,7 @@ from livekit import api
 
 from src.config import CONFIG
 from src.handlers.call_helpers.telephony.livekit_bridge import report_disposition, run_bridge
+from src.logging_config import route_uvicorn_to_root, setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -102,4 +103,6 @@ def build_app(dispatcher: BridgeDispatcher) -> FastAPI:
 
 
 def create_app() -> FastAPI:
+    setup_logging()
+    route_uvicorn_to_root()
     return build_app(BridgeDispatcher(spawn=run_bridge))

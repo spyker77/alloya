@@ -96,7 +96,8 @@ async def test_dispatch_with_no_active_connection_returns_apology(
         {},
     )
     assert result is not None
-    assert "yclients" in result.text.lower()
+    assert "yclients" not in result.text.lower()  # the CALLER hears this — never leak the vendor slug
+    assert "сотруднику" in result.text.lower()
 
 
 @pytest.mark.parametrize(
@@ -104,7 +105,7 @@ async def test_dispatch_with_no_active_connection_returns_apology(
     [
         (
             IntegrationAuthError("token expired"),
-            "переподключите",
+            "сотрудник",
             IntegrationStatusEnum.NEEDS_REAUTH,
             True,
         ),
@@ -116,13 +117,13 @@ async def test_dispatch_with_no_active_connection_returns_apology(
         ),
         (
             IntegrationConfigError("missing required field"),
-            "не удалось выполнить запрос во внешней системе",
+            "не получается",
             IntegrationStatusEnum.ACTIVE,
             False,
         ),
         (
             IntegrationNotFoundError("appointment 42"),
-            "не нашёл то, что вы запросили",
+            "ничего подходящего не найдено",
             IntegrationStatusEnum.ACTIVE,
             False,
         ),
@@ -246,7 +247,7 @@ async def test_resolve_ignores_inactive_connections(
 @pytest.mark.parametrize(
     "load_error,expected_substring",
     [
-        (IntegrationAuthError("cannot decrypt"), "переподключите"),
+        (IntegrationAuthError("cannot decrypt"), "сотрудник"),
         (LookupError("connection vanished"), "недоступна"),
     ],
 )

@@ -100,8 +100,8 @@ async def test_executor_create_lead_returns_id(patch_integration_client):
             "comments": "Хочет уточнить цены",
         },
     )
-    assert "5555" in output.text
-    assert "Лид" in output.text
+    assert output.external_ref == "5555"  # the id rides external_ref; the caller must not hear it
+    assert "создана" in output.text
     assert output.wrote is True
 
 
@@ -203,7 +203,7 @@ async def test_executor_log_call_note_binds_activity_to_existing_contact(patch_i
     assert fields["COMMUNICATIONS"][0]["VALUE"] == "+79991234567"
     assert fields["COMMUNICATIONS"][0]["ENTITY_ID"] == 275
     assert fields["COMMUNICATIONS"][0]["ENTITY_TYPE_ID"] == 3
-    assert "8888" in output.text
+    assert output.external_ref == "8888"
     assert output.wrote is True
 
 

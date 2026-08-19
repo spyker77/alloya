@@ -20,6 +20,9 @@ MODEL_FACING_MODULE_GLOBS = (
     "handlers/call.py",
     "handlers/web_call.py",
     "handlers/call_helpers/control_plane.py",
+    "handlers/call_helpers/response_output.py",
+    "handlers/call_helpers/provider.py",
+    "services/demo.py",
     "handlers/call_helpers/dtmf.py",
     "handlers/call_helpers/readback.py",
     "handlers/call_helpers/session.py",
@@ -231,8 +234,29 @@ def model_facing_modules() -> set[Path]:
     return paths
 
 
+MODEL_FACING_MARKERS = ("_INSTRUCTIONS", "_SYSTEM_PROMPT", "_COMMAND =", "_RULE =")
+
+
+def uncovered_model_facing_modules(modules: set[Path]) -> list[str]:
+    missed = []
+    for path in sorted(SRC_ROOT.rglob("*.py")):
+        if path in modules:
+            continue
+        body = path.read_text(encoding="utf-8", errors="ignore")
+        if any(marker in body for marker in MODEL_FACING_MARKERS):
+            missed.append(str(path.relative_to(BACKEND_ROOT)))
+    return missed
+
+
 def collect_violations() -> list[tuple[str, int, str, str]]:
     modules = model_facing_modules()
+    uncovered = uncovered_model_facing_modules(modules)
+    if uncovered:
+        raise SystemExit(
+            "detect_english_model_strings: these modules look model-facing but are not deep-scanned, so English "
+            "prose in them would pass unnoticed — add them to MODEL_FACING_MODULE_GLOBS or move the model-facing "
+            "text out:\n  " + "\n  ".join(uncovered)
+        )
     violations: list[tuple[str, int, str, str]] = []
     for path in sorted(SRC_ROOT.rglob("*.py")):
         whole_module = path in modules

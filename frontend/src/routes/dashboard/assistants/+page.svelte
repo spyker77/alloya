@@ -349,7 +349,7 @@
 					{#if leaderboard?.needs_attention}
 						{@render leaderboardLink(leaderboard.needs_attention)}
 					{:else}
-						<p class="text-muted-foreground text-xs">{m.common_all()}</p>
+						<p class="text-muted-foreground text-xs">{m.assistants_leaderboard_allgood()}</p>
 					{/if}
 				{/snippet}
 			</StatCard>
@@ -540,7 +540,12 @@
 											<TableCell>
 												<div class="flex items-center gap-3">
 													<Avatar id={assistant.id} name={assistant.name} avatarUrl={assistant.avatar_url} size="sm" />
-													<span class="font-medium">{assistant.name}</span>
+													<div class="min-w-0">
+														<span class="block truncate font-medium">{assistant.name}</span>
+														{#if assistant.description}
+															<span class="text-muted-foreground block truncate text-xs">{assistant.description}</span>
+														{/if}
+													</div>
 												</div>
 											</TableCell>
 											<TableCell>

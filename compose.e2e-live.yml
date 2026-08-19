@@ -1,0 +1,19 @@
+services:
+  app:
+    environment:
+      YANDEX_API_KEY: ${YANDEX_API_KEY:?real Yandex creds required — set in ./.env}
+      YANDEX_FOLDER_ID: ${YANDEX_FOLDER_ID:?real Yandex creds required — set in ./.env}
+      YANDEX_REALTIME_BASE_URL: ${E2E_REALTIME_URL:-wss://ai.api.cloud.yandex.net}
+      YANDEX_BASE_URL: ${E2E_CLASSIFIER_URL:-https://ai.api.cloud.yandex.net/v1}
+      SPEECHKIT_TTS_ENDPOINT: tts.api.cloud.yandex.net:443
+      SPEECHKIT_STT_ENDPOINT: stt.api.cloud.yandex.net:443
+      SPEECHKIT_TLS: "true"
+      KNOWLEDGE_BACKEND: vector_store
+
+  e2e-runner:
+    environment:
+      KNOWLEDGE_BACKEND: vector_store
+      KB_GROUNDING_RUNS: ${KB_GROUNDING_RUNS:-1}
+      CALL_CONCURRENCY: ${CALL_CONCURRENCY:-10}
+      YANDEX_API_KEY: ${YANDEX_API_KEY:?real Yandex creds required — set in ./.env}
+      YANDEX_FOLDER_ID: ${YANDEX_FOLDER_ID:?real Yandex creds required — set in ./.env}

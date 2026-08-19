@@ -1,12 +1,16 @@
-import time
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
+
+import orjson
 
 from src.ai.tool_call_parsing import RealtimeLeakGuard
 from src.handlers.call_helpers.turn_patience import unfinished_caller_turn
 
-PCM16_BYTES_PER_SAMPLE = 2
+logger = logging.getLogger(__name__)
 
+PCM16_BYTES_PER_SAMPLE = 2
 PATIENCE_HOLD_MS = 1200
 PATIENCE_RELEASE_SLACK_SECONDS = 0.05
 
@@ -40,17 +44,28 @@ def truncate_command(intent: TruncateResponse) -> dict:
     }
 
 
+async def send_truncate(ws: Any, intent: TruncateResponse, label: str) -> bool:
+    if ws is None:
+        return False
+    try:
+        await ws.send(orjson.dumps(truncate_command(intent)).decode())
+    except Exception:
+        logger.warning(f"{label} - could not cut the provider's audio at {intent.audio_end_ms}ms", exc_info=True)
+        return False
+    return True
+
+
 class TurnEngine:
     """Pure turn-state machine for the realtime audio loop, shared by every transport.
 
     Consumes normalized provider events, mutates only its own turn state, and returns intents the host
     executes. Owns the barge-in / playback-clock / leaked-audio gating that was duplicated — and
     divergently buggy — across the telephony and browser handlers. No I/O, so it is exhaustively
-    unit-testable; the clock is injected so timing is deterministic in tests.
+    unit-testable; the host's clock is required, so a turn can never age on a different clock than the
+    handler that owns it — a two-clock handler made every quiet-deadline defect invisible to replay tests.
     """
 
-    def __init__(self, clock: Callable[[], float] | None = None) -> None:
-        # clock=None → resolve time.monotonic() live at call time (so tests can monkeypatch it).
+    def __init__(self, clock: Callable[[], float]) -> None:
         self._clock = clock
         self.leak_guard = RealtimeLeakGuard()
         self.caller_speaking = False
@@ -58,6 +73,7 @@ class TurnEngine:
         self.discarded_item_id: str | None = None
         self.response_start_monotonic: float | None = None
         self.response_audio_bytes = 0
+        self.playback_until = 0.0
         self.audio_forwarded = False
         self.last_audio_out_monotonic = 0.0
         self.last_provider_event_monotonic = 0.0
@@ -142,6 +158,7 @@ class TurnEngine:
             self.caller_speaking = False
             self.response_start_monotonic = self._now()
             self.response_audio_bytes = 0
+            self.playback_until = 0.0
             for delta in deltas:
                 self.response_audio_bytes += _decoded_len(delta)
                 out.append(ForwardAudio(delta))
@@ -169,6 +186,7 @@ class TurnEngine:
             self.caller_speaking = False
             self.response_start_monotonic = self._now()
             self.response_audio_bytes = 0
+            self.playback_until = 0.0
         self.response_audio_bytes += _decoded_len(delta)
         self.mark_audio_out()
         return started
@@ -228,19 +246,29 @@ class TurnEngine:
         self.leak_guard.reset()
         self.audio_forwarded = False
         self.heard_ms = None
-        self.last_assistant_item = None
+        if not self.still_reaching_the_caller():
+            self.last_assistant_item = None
         self.response_in_flight = False
 
     def was_interrupted(self) -> bool:
         return self.heard_ms is not None
 
     def _now(self) -> float:
-        return self._clock() if self._clock is not None else time.monotonic()
+        return self._clock()
 
     def played_ms(self) -> int:
         if self.response_start_monotonic is None:
             return 0
-        return max(0, int((self._now() - self.response_start_monotonic) * 1000))
+        elapsed = self._now() - self.response_start_monotonic
+        if self.playback_until > self.response_start_monotonic:
+            elapsed = min(elapsed, self.playback_until - self.response_start_monotonic)
+        return max(0, int(elapsed * 1000))
+
+    def hold_playback_until(self, deadline: float) -> None:
+        self.playback_until = max(self.playback_until, deadline)
+
+    def still_reaching_the_caller(self) -> bool:
+        return self._now() < self.playback_until
 
     def remaining_playback_ms(self, bytes_per_ms: float) -> int:
         if self.response_start_monotonic is None or self.response_audio_bytes <= 0:

@@ -14,7 +14,14 @@ FAKE_SCENARIOS = {
     "greeting_only": ("", [], False),
     "single_turn": ("Хочу записаться на стрижку", [], False),
     "multi_turn": ("waiting", [], False),
-    "tool_call": ("Хочу записаться", [ScriptedToolCall("mcp_deadbeef_create_booking", {"guests": 2}, False)], False),
+    "tool_call": (
+        "Хочу записаться",
+        [
+            ScriptedToolCall("mcp_deadbeef_create_booking", {"guests": 2}, True),
+            ScriptedToolCall("mcp_deadbeef_check_availability", {"date": "2026-09-01"}, False),
+        ],
+        False,
+    ),
     "bargein": ("Хочу записаться", [], True),
 }
 
@@ -73,15 +80,18 @@ SOURCES = [pytest.param(("fake", name), id=f"fake-{name}") for name in FAKE_SCEN
 ]
 
 
-@pytest.fixture(params=SOURCES)
-async def stream(request) -> list[dict]:
-    kind, key = request.param
+async def load_stream(kind: str, key) -> list[dict]:
     if kind == "capture":
         return orjson.loads(key.read_bytes())["events"]
     if key not in RECORDED:
         script, tool_calls, barge = FAKE_SCENARIOS[key]
         RECORDED[key] = await record_fake_stream(script, tool_calls, barge)
     return RECORDED[key]
+
+
+@pytest.fixture(params=SOURCES)
+async def stream(request) -> list[dict]:
+    return await load_stream(*request.param)
 
 
 def _content_deltas(stream: list[dict]) -> list[dict]:
@@ -157,14 +167,18 @@ async def test_done_reports_completed_wellformed_output(stream):
                         assert isinstance(content.get("text"), str)
 
 
-async def test_call_ids_unique_across_the_session(stream):
-    call_ids = [
+def function_call_ids(stream: list[dict]) -> list[str]:
+    return [
         item["call_id"]
         for event in stream
         if event.get("type") == "response.done"
         for item in event["response"].get("output", [])
         if item.get("type") == "function_call"
     ]
+
+
+async def test_call_ids_unique_across_the_session(stream):
+    call_ids = function_call_ids(stream)
     assert len(call_ids) == len(set(call_ids))
 
 
@@ -188,3 +202,21 @@ async def test_every_caller_turn_is_acked(stream):
     acks = sum(1 for e in stream if e.get("type") == "response.created")
     if turns:
         assert acks >= turns
+
+
+async def test_every_contract_property_is_falsifiable_across_all_sources():
+    ids = transcripts = turns = 0
+    for param in SOURCES:
+        events = await load_stream(*param.values[0])
+        ids += len(function_call_ids(events))
+        transcripts += sum(
+            1 for e in events if e.get("type") == "conversation.item.input_audio_transcription.completed"
+        )
+        turns += sum(1 for e in events if e.get("type") == "input_audio_buffer.speech_stopped")
+
+    thin = {
+        p: n
+        for p, n in {"function_call ids": ids, "caller transcripts": transcripts, "caller turns": turns}.items()
+        if n < (2 if p == "function_call ids" else 1)
+    }
+    assert not thin

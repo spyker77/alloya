@@ -175,7 +175,7 @@
 			{#each integrations as it (it.slug)}
 				<a
 					href={localizeHref(`/mcp/${it.slug}`)}
-					class="glass shadow-soft hover:shadow-soft-lg group flex items-center justify-between gap-4 rounded-3xl p-6 transition-shadow"
+					class="glass shadow-soft hover:shadow-soft-lg group card-interactive flex items-center justify-between gap-4 rounded-3xl p-6"
 				>
 					<div>
 						<h3 class="text-foreground text-lg font-semibold">{it.name}</h3>

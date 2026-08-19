@@ -1,10 +1,13 @@
 import asyncio
+import io
 import random
 import shutil
 import subprocess
+import tempfile
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
@@ -18,6 +21,7 @@ from src.enums.billing import (
 )
 from src.enums.campaign import CallPurposeEnum, CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import CurrencyEnum, LanguageEnum
+from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallStatusEnum,
@@ -28,12 +32,15 @@ from src.enums.telephony import (
     SpeakerEnum,
     TelephonyProviderEnum,
 )
+from src.handlers.call_helpers.audio import CallRecorder
+from src.handlers.call_helpers.constants import AUDIO
 from src.infrastructure.db import async_session_maker, engine
 from src.infrastructure.storage import close_storage, init_storage, save_file
 from src.models.assistant import Assistant
 from src.models.billing import BillingPlan, Payment, Subscription
 from src.models.call import Call
 from src.models.campaign import Campaign
+from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
 from src.models.phone_number import PhoneNumber
 from src.models.team import Team
@@ -106,9 +113,6 @@ if TEST_AUDIO_PATH.exists():
             )
             pcm_data = result.stdout
             TEST_AUDIO_DURATION = len(pcm_data) / (8000 * 2)
-
-            from src.handlers.call_helpers.audio import CallRecorder
-            from src.handlers.call_helpers.constants import AUDIO
 
             TEST_AUDIO_PEAKS = CallRecorder.compute_peaks(pcm_data, AUDIO.WAVEFORM_PEAKS)
             print(f"  Computed {len(TEST_AUDIO_PEAKS)} peaks, duration: {TEST_AUDIO_DURATION:.1f}s")
@@ -396,6 +400,23 @@ MOCK_MESSAGES = [
     ],
 ]
 
+# Demo caller numbers. A random +79XXXXXXXXX collides with a real subscriber, and these rows end up
+# in marketing screenshots — patterned bodies in the +7 999 range read as placeholders, not people.
+DEMO_CALLER_NUMBERS = [
+    "+79990010001",
+    "+79990010002",
+    "+79990010003",
+    "+79990020001",
+    "+79990020002",
+    "+79990020003",
+    "+79990030001",
+    "+79990030002",
+    "+79990030003",
+    "+79990040001",
+    "+79990040002",
+    "+79990040003",
+]
+
 # Enums for random data generation.
 # ~5% errors: enough to show the error badge exists without making the product look broken.
 CALL_STATUSES = [CallStatusEnum.COMPLETED] * 19 + [CallStatusEnum.ERROR]
@@ -509,7 +530,7 @@ SCENARIOS = [
         5,
         "Нина из отдела качества",
         CallDirectionEnum.OUTGOING,
-        "NPS-опрос. Клиент поставил 8 из 10, предложил ускорить первичный отклик в чате.",
+        "NPS-опрос. Клиент поставил 9 из 10, предложил ускорить первый отклик.",
         SentimentEnum.POSITIVE,
         0.5,
         2,
@@ -599,22 +620,18 @@ _LOOPED_AUDIO_CACHE: dict[int, tuple[bytes, list, float]] = {}
 
 def _looped_audio(duration_seconds: int) -> tuple[bytes, list, float] | None:
     """Loop the sample mp3 to the call's actual duration so player time matches call stats."""
-    import shutil as _shutil
-    import subprocess as _subprocess
-    import tempfile
-
     if not TEST_AUDIO_DATA:
         return None
     if duration_seconds in _LOOPED_AUDIO_CACHE:
         return _LOOPED_AUDIO_CACHE[duration_seconds]
-    ffmpeg_bin = _shutil.which("ffmpeg")
+    ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
         return None
     try:
         with tempfile.NamedTemporaryFile(suffix=".mp3") as src_f:
             src_f.write(TEST_AUDIO_DATA)
             src_f.flush()
-            mp3 = _subprocess.run(
+            mp3 = subprocess.run(
                 [
                     ffmpeg_bin,
                     "-hide_banner",
@@ -635,7 +652,7 @@ def _looped_audio(duration_seconds: int) -> tuple[bytes, list, float] | None:
                 capture_output=True,
                 check=True,
             ).stdout
-        pcm = _subprocess.run(
+        pcm = subprocess.run(
             [
                 ffmpeg_bin,
                 "-hide_banner",
@@ -655,8 +672,6 @@ def _looped_audio(duration_seconds: int) -> tuple[bytes, list, float] | None:
             capture_output=True,
             check=True,
         ).stdout
-        from src.handlers.call_helpers.audio import CallRecorder
-        from src.handlers.call_helpers.constants import AUDIO
 
         peaks = CallRecorder.compute_peaks(pcm, AUDIO.WAVEFORM_PEAKS)
         exact = len(pcm) / (8000 * 2)
@@ -888,7 +903,7 @@ async def seed_calls(
         if status == CallStatusEnum.COMPLETED:
             # Latency synthesized; turn count and audio seconds come from the actual transcript.
             turn_count = sum(1 for t in turns if t["speaker"] == "assistant")
-            latency_median = random.randint(420, 720)
+            latency_median = random.randint(260, 420)
             cost_details = {
                 "usage": {
                     "input_text_token": random.randint(800, 2500),
@@ -906,7 +921,7 @@ async def seed_calls(
                 "wallclock_seconds": float(duration),
                 "turn_latency": {
                     "turn_count": turn_count,
-                    "pipeline": {
+                    "inference": {
                         "median": latency_median,
                         "mean": latency_median + random.randint(20, 80),
                         "min": max(180, latency_median - random.randint(150, 250)),
@@ -918,7 +933,7 @@ async def seed_calls(
         messages = turns if status == CallStatusEnum.COMPLETED else []
 
         outgoing = random.choice(outgoing_numbers)
-        called = f"+79{random.randint(100_000_000, 999_999_999)}"
+        called = DEMO_CALLER_NUMBERS[dialog_idx % len(DEMO_CALLER_NUMBERS)]
 
         # Add call_variables for ~30% of outbound calls to demo personalization feature.
         call_variables = None
@@ -950,8 +965,6 @@ async def seed_calls(
                     EndCallReasonEnum.USER_HANGUP,
                     EndCallReasonEnum.ASSISTANT_HANGUP,
                     EndCallReasonEnum.ASSISTANT_REQUEST,
-                    EndCallReasonEnum.SILENCE_TIMEOUT,
-                    EndCallReasonEnum.MAX_DURATION_REACHED,
                 ]
             )
         elif status == CallStatusEnum.ERROR:
@@ -1113,6 +1126,138 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
     return phones
 
 
+DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+FAQ_MD = """# Частые вопросы клиентов
+
+## Что такое аллоя?
+Голосовые ИИ-ассистенты, которые отвечают на телефонные звонки бизнеса: принимают входящие,
+звонят сами, говорят естественно по-русски и работают круглосуточно.
+
+## Сколько занимает подключение?
+Первый ассистент отвечает на звонки через 10–15 минут после регистрации: выберите роль,
+загрузите документы и закрепите номер.
+
+## Что случится, если ассистент не знает ответа?
+Он честно скажет об этом и предложит соединить с сотрудником или запланировать обратный
+звонок — выдумывать факты ему запрещено.
+
+## Можно ли оставить свой номер?
+Да: настройте переадресацию коротким кодом оператора или подключите SIP-транк напрямую.
+
+## Где хранятся записи разговоров?
+На серверах в России, в зашифрованном виде, в полном соответствии со 152-ФЗ.
+"""
+
+GREETING_SCRIPTS_TXT = """Скрипты приветствия
+
+Входящий звонок (рабочие часы):
+Здравствуйте! Это цифровой ассистент компании. Подскажите, пожалуйста, чем могу помочь?
+
+Входящий звонок (после закрытия):
+Здравствуйте! Офис уже закрыт, но я приму вашу заявку прямо сейчас — расскажите, что нужно,
+и менеджер перезвонит утром.
+
+Пропущенный звонок владельца:
+Руководитель сейчас на выезде, но я всё оформлю — расскажите, что вам нужно, и вам
+перезвонят в ближайшее время.
+
+Исходящий звонок-подтверждение:
+Здравствуйте! Звоню подтвердить вашу запись на завтра. Вам удобно говорить?
+"""
+
+TRANSFER_POLICY_TEXT = (
+    "Регламент передачи звонка сотруднику. Ассистент переводит разговор на человека, если клиент "
+    "прямо просит соединить с сотрудником, если вопрос касается претензии или возврата денег, "
+    "а также при любой нестандартной ситуации, которую не покрывает база знаний. Перед переводом "
+    "ассистент кратко пересказывает сотруднику суть обращения. Если никто из сотрудников не отвечает "
+    "в течение 30 секунд, ассистент предлагает клиенту обратный звонок и фиксирует удобное время."
+)
+
+PRICING_ONE_PAGER_TEXT = (
+    "Тарифы аллоя. Росток — 9 900 рублей в месяц: 1 000 минут включено, сверх пакета 12 рублей за минуту. "
+    "Дерево — 29 900 рублей в месяц: 3 500 минут включено, сверх пакета 10 рублей за минуту. "
+    "Оазис — 79 900 рублей в месяц: 10 000 минут включено, сверх пакета 8 рублей за минуту. "
+    "Во все тарифы входят запись и расшифровка разговоров, аналитика, база знаний и командная "
+    "маршрутизация. Оплата картой или по СБП, чек по 54-ФЗ приходит на почту."
+)
+
+
+def build_docx(paragraphs: list[str]) -> bytes:
+    body = "".join(f'<w:p><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>' for text in paragraphs)
+    document = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{body}</w:body></w:document>"
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/></Relationships>'
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", content_types)
+        archive.writestr("_rels/.rels", rels)
+        archive.writestr("word/document.xml", document)
+    return buffer.getvalue()
+
+
+def knowledge_documents() -> list[tuple[str, str, bytes]]:
+    return [
+        ("Прайс-лист тарифов.docx", DOCX_CONTENT_TYPE, build_docx([PRICING_ONE_PAGER_TEXT])),
+        ("Частые вопросы клиентов.md", "text/markdown", FAQ_MD.encode()),
+        ("Регламент передачи звонка.docx", DOCX_CONTENT_TYPE, build_docx([TRANSFER_POLICY_TEXT])),
+        ("Скрипты приветствия.txt", "text/plain", GREETING_SCRIPTS_TXT.encode()),
+    ]
+
+
+async def seed_knowledge_documents(session, workspace_id: str) -> None:
+    """Display-only workspace documents: storage + READY rows, never in the vector backend, never attached."""
+    result = await session.execute(
+        select(KnowledgeDocument.original_filename).where(KnowledgeDocument.workspace_id == workspace_id)
+    )
+    existing = set(result.scalars().all())
+
+    created = 0
+    for original_filename, content_type, data in knowledge_documents():
+        if original_filename in existing:
+            continue
+        doc_id = uuid4()
+        storage_key = f"knowledge/{workspace_id}/{doc_id}/{original_filename}"
+        await save_file(storage_key, data, content_type)
+        session.add(
+            KnowledgeDocument(
+                id=doc_id,
+                filename=original_filename,
+                original_filename=original_filename,
+                content_type=content_type,
+                file_size=len(data),
+                storage_key=storage_key,
+                status=KnowledgeDocumentStatusEnum.READY,
+                workspace_id=workspace_id,
+            )
+        )
+        created += 1
+
+    if created:
+        await session.commit()
+        print(f"\nCreated {created} knowledge documents")
+    else:
+        print("\nKnowledge documents already exist, skipping creation")
+
+
 async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant], demo_user_id: UUID):
     """Create demo campaigns spanning RUNNING, COMPLETED, SCHEDULED, DRAFT.
 
@@ -1156,7 +1301,7 @@ async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]
             42,
         ),
         (
-            "Опрос NPS — апрель 2026",
+            "Опрос NPS — сентябрь 2026",
             "Сбор обратной связи по итогам обращения в поддержку.",
             CampaignStatusEnum.SCHEDULED,
             ScheduleTypeEnum.SCHEDULED,
@@ -1463,6 +1608,9 @@ async def seed_database() -> None:
 
             # Step 3: Create phone numbers.
             await seed_phone_numbers(session, workspace_id, assistants)
+
+            # Step 3.5: Workspace knowledge documents (display-only, never attached).
+            await seed_knowledge_documents(session, workspace_id)
 
             # Step 4: Create calls with messages and recordings.
             await seed_calls(session, workspace_id, assistants)

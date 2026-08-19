@@ -21,7 +21,7 @@ from ._conversation_spec import (
     _setup_assistant,
 )
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from .eval_voice import FRAME_BYTES, FRAME_MS, _synth, _to_pcm24
+from .eval_voice import FRAME_BYTES, FRAME_MS, _synth, _to_pcm24, trailing_silence_seconds
 
 GREETING_TIMEOUT = 35.0
 RESPONSE_TIMEOUT = 35.0
@@ -312,18 +312,6 @@ def leading_silence_seconds(pcm: bytes) -> float:
         if peak > 500:
             return i / FRAME_BYTES * FRAME_MS / 1000
     return 0.0  # all silence — no onset to find
-
-
-def trailing_silence_seconds(pcm: bytes) -> float:
-    for i in range(len(pcm) - FRAME_BYTES, -1, -FRAME_BYTES):
-        block = pcm[i : i + FRAME_BYTES]
-        peak = max(
-            (abs(int.from_bytes(block[j : j + 2], "little", signed=True)) for j in range(0, len(block) - 1, 2)),
-            default=0,
-        )
-        if peak > 500:
-            return (len(pcm) - i - FRAME_BYTES) / FRAME_BYTES * FRAME_MS / 1000
-    return 0.0
 
 
 def attenuate(pcm: bytes, gain: float) -> bytes:

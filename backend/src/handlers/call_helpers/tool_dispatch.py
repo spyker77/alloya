@@ -47,7 +47,7 @@ MCP_TOOL_PREFIX = "mcp_"
 # Tight timeout for the call-setup tools/list fetch so a slow/dead MCP server can't stall a call.
 MCP_DISCOVER_TIMEOUT = 5.0
 MCP_MAX_CONNECTIONS = 5
-MCP_UNREACHABLE_MESSAGE = "Не удалось обратиться к внешнему инструменту. Попробуйте чуть позже."
+MCP_UNREACHABLE_MESSAGE = "Сейчас это не получилось — попробуйте, пожалуйста, чуть позже."
 
 
 def _mcp_prefix(connection_id: UUID) -> str:
@@ -355,7 +355,7 @@ class ToolDispatcher:
             logger.warning(f"Session {self.ctx.session_id} - integration tool '{tool_name}' transient: {e}")
             if not reserved:
                 return IntegrationOutcome.declined(
-                    "Внешний сервис сейчас недоступен. Попробуйте, пожалуйста, ещё раз через минуту."
+                    "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
                 )
             self.ledger.settle_unknown(key, UNCONFIRMED_WRITE_MESSAGE)
             return IntegrationOutcome.blocked(UNCONFIRMED_WRITE_MESSAGE)
@@ -363,7 +363,9 @@ class ToolDispatcher:
             if reserved:
                 self.ledger.abandon(key)
             logger.exception(f"Session {self.ctx.session_id} - integration tool '{tool_name}' crashed: {e}")
-            return IntegrationOutcome.declined("Не удалось обратиться к внешней системе. Попробуйте чуть позже.")
+            return IntegrationOutcome.declined(
+                "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
+            )
         if outcome is None:
             if reserved:
                 self.ledger.abandon(key)

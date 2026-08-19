@@ -1,19 +1,13 @@
-import asyncio
 import tempfile
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from uuid import UUID
 
 from pydantic_evals.evaluators import Evaluator, EvaluatorContext
-from sqlalchemy import select
+from tests._kb import require_attached_kb
 
 from src.ai.models import DEFAULT_REALTIME_MODEL, get_chat_model
 from src.config import CONFIG
-from src.infrastructure.db import db_context
 from src.infrastructure.yandex import build_default_agent_model, get_yandex_vector_store_client
-from src.models.knowledge_document import KnowledgeDocument
-from src.services.knowledge import KnowledgeService
 
 from ._helper import (
     get_or_create_assistant_by_name,
@@ -119,6 +113,7 @@ class Scenario:
     expect: Expect
     config: dict = field(default_factory=_salon_config)
     knowledge_md: str | None = None
+    knowledge_file: str | None = None
     caller_may_hang_up: bool = True
 
 
@@ -440,39 +435,24 @@ async def _persona_next(persona: str, transcript: list[dict]) -> str:
     return (resp.output_text or "").strip()
 
 
-async def _wait_for_knowledge_attached(assistant_id: str, doc_id: str, timeout: float = 90.0) -> None:
-    # Linking REPLACES the doc set (detach old, attach new) — both async Yandex create_and_poll (~30s).
-    # Wait for THIS doc's file specifically, not "any file": a mid-swap store can briefly show the old
-    # (about-to-detach) file and retrieve nothing by chat time.
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        async with db_context() as db:
-            ks = KnowledgeService(db)
-            file_id = (
-                await db.execute(
-                    select(KnowledgeDocument.vector_store_file_id).where(KnowledgeDocument.id == UUID(doc_id))
-                )
-            ).scalar_one_or_none()
-            store_id = await ks.get_assistant_vector_store_id(UUID(assistant_id))
-            if file_id and store_id and file_id in await ks.backend.attached_file_ids(store_id):
-                return
-        await asyncio.sleep(2.0)
-    print(f"   ⚠ [{assistant_id}] knowledge not attached within timeout; proceeding anyway")
-
-
 async def _setup_assistant(base_url: str, auth: dict, scenario: Scenario) -> str:
     assistant_id = get_or_create_assistant_by_name(base_url, auth, f"Eval — {scenario.name}", dict(scenario.config))
-    if scenario.knowledge_md:
-        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
-            f.write(scenario.knowledge_md)
-            doc_path = f.name
+    if scenario.knowledge_file or scenario.knowledge_md:
+        if scenario.knowledge_file:
+            doc_path, temporary = scenario.knowledge_file, False
+        else:
+            with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
+                f.write(scenario.knowledge_md or "")
+                doc_path = f.name
+            temporary = True
         try:
             doc_id = upload_knowledge_document(base_url, auth, doc_path)
             wait_for_processing(base_url, auth, doc_id)
             link_document_to_assistant(base_url, auth, assistant_id, doc_id)
         finally:
-            Path(doc_path).unlink(missing_ok=True)
-        await _wait_for_knowledge_attached(assistant_id, doc_id)
+            if temporary:
+                Path(doc_path).unlink(missing_ok=True)
+        await require_attached_kb(assistant_id, doc_id)
     return assistant_id
 
 

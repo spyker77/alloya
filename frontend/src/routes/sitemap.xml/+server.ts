@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+import { FORWARDING_OPERATORS } from '$lib/data/forwarding-operators';
 import { MCP_INTEGRATIONS } from '$lib/data/mcp-integrations';
 import { formatDateISO } from '$lib/utils';
 
@@ -20,6 +21,13 @@ const pages = [
 		changefreq: 'monthly' as const
 	})),
 	{ path: '/solutions/missed-calls', priority: '0.9', changefreq: 'monthly' },
+	{ path: '/solutions/golosovoy-robot', priority: '0.9', changefreq: 'monthly' },
+	{ path: '/solutions/call-forwarding', priority: '0.8', changefreq: 'monthly' },
+	...FORWARDING_OPERATORS.map((operator) => ({
+		path: `/solutions/call-forwarding/${operator.slug}`,
+		priority: '0.7',
+		changefreq: 'monthly' as const
+	})),
 	{ path: '/pricing', priority: '0.8', changefreq: 'monthly' },
 	{ path: '/mcp', priority: '0.8', changefreq: 'monthly' },
 	...MCP_INTEGRATIONS.map((i) => ({

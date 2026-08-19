@@ -10,6 +10,7 @@ import websockets
 from livekit import api
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests._transcript import echo_pairs
 from tests.e2e.seed import (
     WEB_CALLER_PASSWORD,
     seed_dashboard_user,
@@ -21,11 +22,12 @@ from tests.e2e.seed import (
     seed_writing_assistant,
 )
 
-from src.enums.telephony import CallStatusEnum, SipTransportEnum, SpeakerEnum
+from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, SipTransportEnum, SpeakerEnum
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
 from src.infrastructure.db import engine
 from src.infrastructure.livekit import livekit_api
 from src.models.call import Call
+from src.models.call_session import CallSession
 from src.models.message import Message
 
 logger = logging.getLogger(__name__)
@@ -97,14 +99,54 @@ def finalized_call():
 
 
 @pytest.fixture
+def workspace_calls():
+    async def _fetch(workspace_id) -> int:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            rows = await db.execute(
+                select(CallSession.id).where(
+                    CallSession.workspace_id == workspace_id,
+                    CallSession.status == CallSessionStatusEnum.ACTIVE,
+                )
+            )
+            return len(rows.all())
+
+    return _fetch
+
+
+@pytest.fixture
+def calls_with_caller_speech():
+    async def _fetch(workspace_id, stems: tuple[str, ...]) -> int:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            rows = await db.execute(
+                select(Message.call_id)
+                .join(Call, Message.call_id == Call.id)
+                .where(Call.workspace_id == workspace_id, Message.speaker == SpeakerEnum.CALLER)
+                .distinct()
+            )
+            call_ids = [c for (c,) in rows.all()]
+            if not call_ids:
+                return 0
+            texts = await db.execute(select(Message.call_id, Message.content).where(Message.call_id.in_(call_ids)))
+            matched = {cid for cid, content in texts.all() if any(s in content.lower() for s in stems)}
+            return len(matched)
+
+    return _fetch
+
+
+@pytest.fixture
 def workspace_messages():
     async def _fetch(workspace_id) -> list[str]:
         # ALL messages (incl. the SYSTEM handoff line), read through the real engine.
         async with AsyncSession(engine, expire_on_commit=False) as db:
             rows = await db.execute(
-                select(Message.content).join(Call, Message.call_id == Call.id).where(Call.workspace_id == workspace_id)
+                select(Message.call_id, Message.speaker, Message.content)
+                .join(Call, Message.call_id == Call.id)
+                .where(Call.workspace_id == workspace_id)
+                .order_by(Message.created_at, Message.id)
             )
-            return [c for (c,) in rows.all()]
+            triples = [(str(call_id), speaker, content) for call_id, speaker, content in rows.all()]
+            assert not echo_pairs(triples)
+            return [content for _, _, content in triples]
 
     return _fetch
 
@@ -130,11 +172,14 @@ def assistant_transcripts():
         # Commits from the app process, so read through the real engine (not the rolled-back _override_db session).
         async with AsyncSession(engine, expire_on_commit=False) as db:
             rows = await db.execute(
-                select(Message.content)
+                select(Message.call_id, Message.content)
                 .join(Call, Message.call_id == Call.id)
                 .where(Call.workspace_id == workspace_id, Message.speaker == SpeakerEnum.ASSISTANT)
+                .order_by(Message.created_at, Message.id)
             )
-            return [c for (c,) in rows.all()]
+            triples = [(str(call_id), "assistant", content) for call_id, content in rows.all()]
+            assert not echo_pairs(triples)
+            return [content for _, _, content in triples]
 
     return _fetch
 

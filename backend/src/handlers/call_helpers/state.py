@@ -102,6 +102,7 @@ class Handover:
 
 @dataclass
 class SpeechState:
+    started_count: int = 0
     last_speech_start_offset_ms: int | None = None
     last_speech_end_monotonic: float = 0.0
 
@@ -134,6 +135,7 @@ class CallState(ConversationState):
     pending_response_event: asyncio.Event = field(default_factory=_idle_response_event)
     last_running_cost_monotonic: float = 0.0  # throttles the live-cost broadcast (recomputed at most every N s)
     handover: Handover | None = None  # set once when the operator leg opened; priced and marked from it
+    concurrency: dict[str, int] | None = None  # ACTIVE sessions when this call joined; peak is a SQL max()
 
 
 @dataclass

@@ -195,7 +195,7 @@ def central_assumptions() -> Assumptions:
     return Assumptions(
         chars_per_token=3.4,
         system_prompt_chars=12_000,
-        control_runs_per_caller_turn=1.5,
+        control_runs_per_caller_turn=1.12,
         prompt_cache_works=True,
         barge_in_waste_fraction=0.08,
         tts_requests_per_call=2.0,
@@ -506,7 +506,7 @@ def print_founder_inputs(assume: Assumptions) -> None:
         (
             "control runs / caller turn",
             f"{assume.control_runs_per_caller_turn}",
-            "per-increment firing, cancelled ≠ unbilled",
+            "MEASURED prod 2026-08-16: 1.12 recorded/turn (n=11 calls, 5.09 turns avg)",
         ),
         ("Yandex prompt cache works", f"{assume.prompt_cache_works}", "«Кеширование … не гарантируется»"),
         ("barge-in wasted output audio", f"{assume.barge_in_waste_fraction}", "metered before the discard check"),
@@ -623,7 +623,7 @@ def print_leaks() -> None:
     for line in (
         "SpeechKit TTS      real cash out, zero CostEvent — no Unit exists for it (src/ai/models.py:10)",
         "Realtime tools     native file_search is resolved SERVER-SIDE: the realtime socket emits no tool-token field and no file_search_call event, so the 0.3 RUB/search is real cash we CANNOT observe — reconcile from Yandex billing, not from CostEvents",
-        "Cancelled control  superseded classifier runs were served by Yandex; only the winner is recorded",
+        "Cancelled control  LATENT not active: measured 2026-08-16 on a real call, 23 dispatched / 0 superseded / 23 recorded (classifier ~800ms vs STT increments 3-30s apart). Fires only if the classifier ever slows past the STT cadence, and would be invisible in CostEvents by construction",
         "Playground         web_call.py:557 records cost with call_id=None and never debits the customer",
         "Partial debit      billing.py accepts min(balance, cost) and writes off the rest silently",
         "PHONE_NUMBER_RENTAL CostEvents carry the amount CHARGED to the customer, not what Exolve billed us",

@@ -166,6 +166,14 @@ const FAQ_ENTRY = {
 	numbersuspension: {
 		q: m.website_pricing_faq_numbersuspension_q,
 		a: m.website_pricing_faq_numbersuspension_a
+	},
+	forwardingcost: {
+		q: m.website_pricing_faq_forwardingcost_q,
+		a: m.website_pricing_faq_forwardingcost_a
+	},
+	forwardingclient: {
+		q: m.website_pricing_faq_forwardingclient_q,
+		a: m.website_pricing_faq_forwardingclient_a
 	}
 } as const;
 
@@ -197,6 +205,48 @@ export const PLATFORM_FAQ_KEYS = [
 	'privacy',
 	'operatorlicense'
 ] as const satisfies readonly FaqKey[];
+
+const FORWARDING_OPERATOR_MESSAGES = {
+	mts: {
+		metaTitle: m.website_forwarding_mts_meta_title,
+		metaDescription: m.website_forwarding_mts_meta_description,
+		heroTitle: m.website_forwarding_mts_hero_title
+	},
+	beeline: {
+		metaTitle: m.website_forwarding_beeline_meta_title,
+		metaDescription: m.website_forwarding_beeline_meta_description,
+		heroTitle: m.website_forwarding_beeline_hero_title
+	},
+	megafon: {
+		metaTitle: m.website_forwarding_megafon_meta_title,
+		metaDescription: m.website_forwarding_megafon_meta_description,
+		heroTitle: m.website_forwarding_megafon_hero_title
+	},
+	t2: {
+		metaTitle: m.website_forwarding_t2_meta_title,
+		metaDescription: m.website_forwarding_t2_meta_description,
+		heroTitle: m.website_forwarding_t2_hero_title
+	},
+	yota: {
+		metaTitle: m.website_forwarding_yota_meta_title,
+		metaDescription: m.website_forwarding_yota_meta_description,
+		heroTitle: m.website_forwarding_yota_hero_title
+	}
+} as const;
+
+const SCENARIO_NAV = {
+	missedcalls: { label: m.website_nav_scn_missedcalls, tagline: m.website_nav_scn_missedcalls_tagline },
+	voicerobot: { label: m.website_nav_scn_voicerobot, tagline: m.website_nav_scn_voicerobot_tagline },
+	forwarding: { label: m.website_nav_scn_forwarding, tagline: m.website_nav_scn_forwarding_tagline }
+} as const;
+
+export function scenarioNavMessages(slug: string) {
+	return SCENARIO_NAV[slug as keyof typeof SCENARIO_NAV];
+}
+
+export function forwardingOperatorMessages(slug: string) {
+	return FORWARDING_OPERATOR_MESSAGES[slug as keyof typeof FORWARDING_OPERATOR_MESSAGES];
+}
 
 export function faqItems(keys: readonly FaqKey[]) {
 	return keys.map((key) => {

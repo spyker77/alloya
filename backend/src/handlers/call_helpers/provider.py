@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from typing import Any
 
 import orjson
@@ -13,11 +14,9 @@ from src.handlers.call_helpers.constants import REALTIME_WS
 logger = logging.getLogger(__name__)
 
 EMPTY_TEXT_MARKER = "Empty text"
-# Yandex's own server-VAD tries to close the caller's turn while the agent is still generating and then
-# complains about its own command. We never send it (grep: no input_audio_buffer.commit anywhere), nothing
-# is lost, and the agent still produces its turn — so killing a live call over it is our bug, not theirs.
 ILLEGAL_COMMAND_MARKER = "illegal command"
 RECOVERABLE_ERROR_MARKERS = ("WAITING_FOR_TOOL_RESULT", EMPTY_TEXT_MARKER, ILLEGAL_COMMAND_MARKER)
+TRANSIENT_STATUS_PATTERN = re.compile(r"(?:^|[\s:])(5[0-9]{2})\s*:")
 
 
 def _error_text(error: Any) -> str:
@@ -27,6 +26,17 @@ def _error_text(error: Any) -> str:
 def is_recoverable_provider_error(error: Any) -> bool:
     text = _error_text(error)
     return is_unoffered_tool_error(text) or any(marker in text for marker in RECOVERABLE_ERROR_MARKERS)
+
+
+def is_transient_server_error(error: Any) -> bool:
+    text = _error_text(error)
+    if "server_error" not in text and "Runtime error" not in text:
+        return isinstance(error, dict) and error.get("type") == "server_error" and _has_transient_status(text)
+    return _has_transient_status(text)
+
+
+def _has_transient_status(text: str) -> bool:
+    return bool(TRANSIENT_STATUS_PATTERN.search(text))
 
 
 def recoverable_error_should_reprompt(error: Any) -> bool:

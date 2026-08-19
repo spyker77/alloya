@@ -179,6 +179,10 @@ export const PUBLIC_API_TIMEOUT_MS = 15_000;
 
 export const MAX_CAMPAIGN_CONTACTS = 10_000;
 
+export const KNOWLEDGE_MAX_UPLOAD_FILES = 20;
+export const KNOWLEDGE_MAX_FILE_SIZE = 20 * 1024 * 1024;
+export const KNOWLEDGE_ACCEPTED_FILES = '.pdf,.docx,.xlsx,.txt,.md';
+
 export { MessageKindEnum as MessageKind } from '$lib/api/generated';
 
 export const SELF_SERVE_CALL_PURPOSES = [CallPurpose.INFORMING, CallPurpose.SERVICE] as const;

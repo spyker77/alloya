@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -84,6 +85,7 @@ class LiveConnectionManager:
     AUDIO_CHANNEL_PREFIX = "alloya:audio:"
     WHISPER_CHANNEL_PREFIX = "alloya:whisper:"
     WHISPER_DELIVERY_TIMEOUT = 10.0
+    DASHBOARD_SEND_TIMEOUT = 5.0
 
     def __init__(self):
         self._sub_redis: Redis | None = None
@@ -202,18 +204,28 @@ class LiveConnectionManager:
 
     async def _deliver_to_local_connections(self, workspace_id: str, message: dict) -> None:
         async with self._lock:
-            connections = self.active_connections.get(workspace_id, [])
-            dead_connections = []
+            connections = list(self.active_connections.get(workspace_id, []))
 
-            for connection in connections:
-                try:
+        dead_connections = []
+        for connection in connections:
+            try:
+                async with asyncio.timeout(self.DASHBOARD_SEND_TIMEOUT):
                     await connection.send_json(message)
-                except Exception:
-                    dead_connections.append(connection)
+            except TimeoutError:
+                logger.warning(f"Dashboard send timed out after {self.DASHBOARD_SEND_TIMEOUT}s; dropping connection")
+                dead_connections.append(connection)
+                with contextlib.suppress(Exception):
+                    await connection.close()
+            except Exception:
+                dead_connections.append(connection)
 
+        if not dead_connections:
+            return
+        async with self._lock:
+            live = self.active_connections.get(workspace_id, [])
             for dead in dead_connections:
-                if dead in self.active_connections.get(workspace_id, []):
-                    self.active_connections[workspace_id].remove(dead)
+                if dead in live:
+                    live.remove(dead)
 
     async def connect(self, websocket: WebSocket, workspace_id: UUID) -> None:
         wid = str(workspace_id)

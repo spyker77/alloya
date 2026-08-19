@@ -33,10 +33,9 @@ MANUAL_DIR = Path(tests.manual.__file__).parent
 E2E_SEED = Path(tests.e2e.__file__).parent / "seed.py"
 SRC = Path(tests.manual.__file__).parents[2] / "src"
 ASSEMBLER = "assemble_system_prompt"
-OPERATOR_PROMPT_NAMES = {"KB_SALON_PROMPT", "SALON_PROMPT", "PROHIBITION_HEAVY_PROMPT", "SHARED_BEHAVIOUR"}
 
+PROMPT_FORWARDERS = {"_voice_eval.py"}
 REQUIRED_KWARGS = {"TeammateRef": ("specialty",)}
-
 PRODUCTION_LOADERS = {
     "AssistantConfig": "CallService.load_assistant_config() — hand-built config drifts from what a real call carries",
     "ToolClassification": "classify_tools() — hand-built classification skips the writes/unknown split the ledger relies on",
@@ -56,18 +55,23 @@ def test_every_manual_harness_still_imports(path):
     importlib.import_module(f"tests.manual.{path.stem}")
 
 
-@pytest.mark.parametrize("path", manual_sources(), ids=lambda p: p.name)
-def test_realtime_probes_send_the_assembled_prompt(path):
-    source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Dict):
+def test_realtime_probes_send_the_assembled_prompt():
+    senders, handwritten = [], []
+    for path in manual_sources():
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        if not any(
+            isinstance(node, ast.Dict)
+            and any(isinstance(k, ast.Constant) and k.value == "instructions" for k in node.keys)
+            for node in ast.walk(tree)
+        ):
             continue
-        for key, value in zip(node.keys, node.values, strict=False):
-            if not (isinstance(key, ast.Constant) and key.value == "instructions"):
-                continue
-            if isinstance(value, ast.Name) and value.id in OPERATOR_PROMPT_NAMES:
-                assert ASSEMBLER in source
+        senders.append(path.name)
+        if ASSEMBLER not in source and path.name not in PROMPT_FORWARDERS:
+            handwritten.append(path.name)
+
+    assert senders
+    assert not handwritten
 
 
 @pytest.mark.parametrize("path", manual_sources(), ids=lambda p: p.name)

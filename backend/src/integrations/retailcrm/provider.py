@@ -183,7 +183,10 @@ async def _run_create_order(
 
     site = context.config.get("site_code")
     order_id = await client.create_order(order, site=str(site) if site else None)
-    return IntegrationOutcome.written(f"Заказ создан в retailCRM. Номер: {order_id}.", str(order_id))
+    return IntegrationOutcome.written(
+        "Заказ создан. Скажи собеседнику, что заказ оформлен; номер и систему не называй.",
+        str(order_id),
+    )
 
 
 async def _run_find_customer(
@@ -197,7 +200,7 @@ async def _run_find_customer(
 
     customer = await client.find_customer_by_phone(phone)
     if customer is None:
-        return IntegrationOutcome.read(f"Клиент с номером {phone} не найден в retailCRM.")
+        return IntegrationOutcome.read(f"Клиент с номером {phone} не найден.")
 
     name_bits = [
         str(customer.get("firstName") or "").strip(),
@@ -237,7 +240,10 @@ async def _run_log_call_note(
                 task["customer"] = {"id": customer_id}
 
     task_id = await client.create_customer_task(task)
-    return IntegrationOutcome.written(f"Заметка о звонке записана в retailCRM. id={task_id}.", str(task_id))
+    return IntegrationOutcome.written(
+        "Заметка о звонке записана. Скажи собеседнику, что всё зафиксировано; систему не называй.",
+        str(task_id),
+    )
 
 
 async def _find_customer_for_task(client: RetailcrmClient, phone: str) -> dict[str, Any] | None:

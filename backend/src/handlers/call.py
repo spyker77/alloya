@@ -45,8 +45,9 @@ from src.handlers.call_helpers.lifecycle import CallLifecycleManager
 from src.handlers.call_helpers.messages import (
     MessageBuilder,
     MessageInput,
+    TranscriptAction,
     is_meaningful_transcript,
-    revises_last_caller,
+    transcript_action,
 )
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.persistence import persist_call_record
@@ -71,7 +72,13 @@ from src.handlers.call_helpers.telephony.events import (
 )
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.tools import CallToolsExecutor
-from src.handlers.call_helpers.turn_engine import ForwardAudio, Intent, TruncateResponse, TurnEngine, truncate_command
+from src.handlers.call_helpers.turn_engine import (
+    ForwardAudio,
+    Intent,
+    TruncateResponse,
+    TurnEngine,
+    send_truncate,
+)
 from src.infrastructure.db import db_context
 from src.infrastructure.storage import save_file
 from src.infrastructure.transcription import TranscriptUpdate
@@ -237,9 +244,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
         if self.state.messages:
             last_msg = self.state.messages[-1]
             if message.turn is TurnPlacementEnum.INFERRED:
-                if last_msg.speaker == message.speaker and last_msg.content == message.content:
+                action = transcript_action(last_msg, message.speaker, message.content)
+                if action is TranscriptAction.DROP:
                     return False
-                open_turn = last_msg if revises_last_caller(last_msg, message.content) else None
+                open_turn = last_msg if action is TranscriptAction.REPLACE else None
             else:
                 own_last = self._own_row_since_handover(message.speaker)
                 if own_last is not None and own_last.content == message.content:
@@ -416,7 +424,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 async with db_context() as db:
                     session_service = CallSessionService(db)
                     self.call_session = await session_service.activate_session(self.call.id)
+                    concurrency = {
+                        "platform": await session_service.count_active(),
+                        "workspace": await session_service.count_active(self.call.workspace_id),
+                    }
                 if self.call_session:
+                    self.state.concurrency = concurrency
                     self.tasks.session_heartbeat = asyncio.create_task(self._session_heartbeat_loop())
                 else:
                     logger.warning(f"No CONNECTING session found for call {self.call_id}")
@@ -518,7 +531,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
         response = orjson.loads(raw_message)
-        self.turn.mark_provider_event(response.get("type", ""))
+        kind = response.get("type", "")
+        if kind == "response.created":
+            self._cp_note_response_started()
+        self.turn.mark_provider_event(kind)
         if self.realtime.speaks_pcm:
             response = await self._normalize_yandex_event(response)
         await self.openai_dispatcher.dispatch_openai_event(response)
@@ -583,6 +599,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             await self.handle_audio_delta(response)
 
     async def _handle_speech_started_event(self, response: dict[str, Any]) -> None:
+        self.state.speech.started_count += 1
         if self._idle_nudge_in_flight:
             return  # our own injected nudge/goodbye echoing back — half-duplex during self-speech
         self.state.speech.last_speech_start_offset_ms = self.recorder.get_offset_ms() if self.recorder else None
@@ -883,9 +900,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self._truncate_and_clear(cut.item_id)
 
     async def _send_zero_truncate(self, item: str) -> None:
-        if self.provider_ws:
-            with contextlib.suppress(Exception):
-                await self.provider_ws.send(orjson.dumps(truncate_command(TruncateResponse(item, 0))).decode())
+        await send_truncate(self.provider_ws, TruncateResponse(item, 0), self._cp_label)
 
     async def _deliver_released_audio(self, released: list[Intent]) -> None:
         if self.state.finalized or self._cp_ending:
@@ -906,16 +921,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             # Truncate at the carrier's actual played position (media clock), not server wall-clock.
             elapsed_time = self.state.latest_media_timestamp - self.state.response_start_timestamp
             self.turn.heard_ms = max(0, elapsed_time)
-            truncate_event = {
-                "type": "conversation.item.truncate",
-                "item_id": item,
-                "content_index": 0,
-                "audio_end_ms": elapsed_time,
-            }
-            try:
-                await self.provider_ws.send(orjson.dumps(truncate_event).decode())
-            except Exception:
-                logger.exception("Error sending truncate event")
+            await send_truncate(self.provider_ws, TruncateResponse(item, elapsed_time), self._cp_label)
 
         await self._clear_carrier_queue()
         self.state.response_start_timestamp = None
@@ -1094,6 +1100,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
             f"Call {self.call_id} completed - Duration: {self.call.duration}s, "
             f"Cost: {self.call.billed_cost} {self.call.currency}{latency_info}"
         )
+        caller_audio = (self.call.cost_details or {}).get("caller_audio")
+        if caller_audio and not caller_audio["transcripts"]:
+            logger.warning(
+                f"Call {self.call_id} - caller never transcribed: frames={caller_audio['frames']} "
+                f"speech={caller_audio['speech']} duration={self.call.duration}s"
+            )
 
         await self._run_post_call_analysis(end_call_reason)
         await self._end_call_session(end_call_reason)
@@ -1129,6 +1141,13 @@ class CallWebSocketHandler(ControlPlaneMixin):
             "usage": serialize_units(self.tokens.to_units()),
             "wallclock_seconds": round(wallclock_seconds, 2),
             "turn_latency": self.state.turn_latency.to_summary(),
+            "concurrency": self.state.concurrency,
+            "caller_audio": {
+                "frames": self.telephony.frames_received,
+                "speech": self.state.speech.started_count,
+                "transcripts": sum(1 for m in self.state.messages if m.speaker is SpeakerEnum.CALLER),
+            },
+            "compensations": self._cp_drain_compensations(),
         }
         handover = self.state.handover
         if handover is not None:
@@ -1222,7 +1241,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         try:
             await persist_call_record(self.call)
         except Exception:
-            logger.warning(f"Failed to persist analysis results for call {self.call_id}")
+            logger.warning(f"Failed to persist analysis results for call {self.call_id}", exc_info=True)
 
         try:
             recipients = self.assistant_config.transcript_email_recipients
@@ -1230,19 +1249,19 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 await send_transcript_email_task.kiq(str(self.call.id), recipients)
                 logger.info(f"Call {self.call_id} - Post-call email queued for {len(recipients)} recipient(s)")
         except Exception:
-            logger.warning(f"Failed to dispatch post-call emails for call {self.call_id}")
+            logger.warning(f"Failed to dispatch post-call emails for call {self.call_id}", exc_info=True)
 
         if self.call.assistant_id and self.assistant_config.self_improve_enabled:
             try:
                 await reflect_on_call_task.kiq(str(self.call.id))
             except Exception:
-                logger.warning(f"Failed to enqueue reflection for call {self.call_id}")
+                logger.warning(f"Failed to enqueue reflection for call {self.call_id}", exc_info=True)
 
         if self.call.assistant_id:
             try:
                 await detect_fraud_task.kiq(str(self.call.id))
             except Exception:
-                logger.warning(f"Failed to enqueue fraud detection for call {self.call_id}")
+                logger.warning(f"Failed to enqueue fraud detection for call {self.call_id}", exc_info=True)
 
     async def _end_call_session(self, end_call_reason: EndCallReasonEnum) -> None:
         try:
@@ -1318,7 +1337,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             try:
                 await detect_fraud_task.kiq(str(self.call.id))
             except Exception:
-                logger.warning(f"Failed to enqueue fraud detection for errored call {self.call_id}")
+                logger.warning(f"Failed to enqueue fraud detection for errored call {self.call_id}", exc_info=True)
 
         # Close out the CallSession so it's not left dangling as ACTIVE.
         await self._end_call_session(EndCallReasonEnum.ERROR)

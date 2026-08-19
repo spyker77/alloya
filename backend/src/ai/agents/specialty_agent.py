@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from pydantic import BaseModel, Field
@@ -8,6 +9,7 @@ from src.infrastructure.yandex import build_default_agent_model
 
 logger = logging.getLogger(__name__)
 
+SPECIALTY_TIMEOUT = 30.0
 SPECIALTY_CHARS = 300
 
 
@@ -41,7 +43,11 @@ async def derive_specialty(system_prompt: str | None) -> str | None:
     if not system_prompt or not system_prompt.strip():
         return None
     try:
-        result = await specialty_agent.run(f"Системный промпт ассистента:\n\n{system_prompt}")
+        async with asyncio.timeout(SPECIALTY_TIMEOUT):
+            result = await specialty_agent.run(f"Системный промпт ассистента:\n\n{system_prompt}")
+    except TimeoutError:
+        logger.warning(f"Specialty derivation timed out after {SPECIALTY_TIMEOUT}s — routing by name")
+        return None
     except Exception:
         logger.exception("Specialty derivation failed — this assistant routes by name until its next save")
         return None

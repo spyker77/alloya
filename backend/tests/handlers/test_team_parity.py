@@ -194,7 +194,7 @@ class TeamLeg:
 def _telephony_leg() -> TeamLeg:
     h = make_call_handler()
     h.call_id = "team-tel"
-    h.turn = TurnEngine()
+    h.turn = TurnEngine(h.clock.now)
     h.clock = ConversationClock()
     h.turn.discarded_item_id = None
     h.state = CallState()
@@ -213,6 +213,7 @@ def _telephony_leg() -> TeamLeg:
     h._cp_remedy_attempted = False
     h.websocket = AsyncMock()
     h.provider_ws = AsyncMock()
+    h.provider_ws.state.name = "OPEN"
     h.call = SimpleNamespace(
         id=uuid4(),
         workspace_id=WORKSPACE,
@@ -237,7 +238,7 @@ def _web_leg() -> TeamLeg:
     h = make_web_handler()
     h.session_id = "team-web"
     h.state = WebCallState(session_id="team-web")
-    h.turn = TurnEngine()
+    h.turn = TurnEngine(h.clock.now)
     h.clock = ConversationClock()
     h.realtime = OpenAIRealtimeProvider()
     h.assistant_config = COORDINATOR

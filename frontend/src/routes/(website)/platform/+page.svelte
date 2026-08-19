@@ -4,7 +4,9 @@
 		AudioLines,
 		BookOpen,
 		ChartColumn,
+		Hash,
 		LayoutDashboard,
+		Phone,
 		Radio,
 		Megaphone,
 		ShieldCheck,
@@ -74,6 +76,21 @@
 			imageAlt={m.website_platform_knowledge_imagealt()}
 		/>
 
+		<!-- Numbers -->
+		<PlatformFeature
+			icon={Hash}
+			label={m.website_platform_numbers_label()}
+			title={m.website_platform_numbers_title()}
+			description={m.website_platform_numbers_description()}
+			features={[
+				m.website_platform_numbers_feature1(),
+				m.website_platform_numbers_feature2(),
+				m.website_platform_numbers_feature3()
+			]}
+			image="/images/platform/numbers"
+			imageAlt={m.website_platform_numbers_imagealt()}
+		/>
+
 		<!-- Dashboard Overview -->
 		<PlatformFeature
 			icon={LayoutDashboard}
@@ -87,6 +104,22 @@
 			]}
 			image="/images/platform/analytics"
 			imageAlt={m.website_platform_dashboard_imagealt()}
+			reverse
+		/>
+
+		<!-- Calls -->
+		<PlatformFeature
+			icon={Phone}
+			label={m.website_platform_calls_label()}
+			title={m.website_platform_calls_title()}
+			description={m.website_platform_calls_description()}
+			features={[
+				m.website_platform_calls_feature1(),
+				m.website_platform_calls_feature2(),
+				m.website_platform_calls_feature3()
+			]}
+			image="/images/platform/calls"
+			imageAlt={m.website_platform_calls_imagealt()}
 		/>
 
 		<!-- Analytics — Call Detail -->
@@ -100,9 +133,9 @@
 				m.website_platform_analytics_feature2(),
 				m.website_platform_analytics_feature3()
 			]}
-			reverse
 			image="/images/platform/call-detail"
 			imageAlt={m.website_platform_analytics_imagealt()}
+			reverse
 		/>
 
 		<!-- Live Monitoring -->
@@ -131,9 +164,9 @@
 				m.website_platform_campaigns_feature2(),
 				m.website_platform_campaigns_feature3()
 			]}
-			reverse
 			image="/images/platform/campaigns"
 			imageAlt={m.website_platform_campaigns_imagealt()}
+			reverse
 		/>
 
 		<!-- Teams -->
@@ -164,6 +197,7 @@
 			]}
 			image="/images/platform/security"
 			imageAlt={m.website_platform_security_imagealt()}
+			reverse
 		/>
 		<!-- Integrations section hidden until a connector ships (no ProviderSpec has ready=True). -->
 	</div>

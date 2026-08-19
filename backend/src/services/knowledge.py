@@ -19,6 +19,12 @@ from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.knowledge import KnowledgeReindexResult
 from src.services.knowledge_backends import KnowledgeBackend, get_knowledge_backend
+from src.services.knowledge_extraction import (
+    EXTRACTION_DEADLINE,
+    IndexablePayload,
+    extract_off_loop,
+    markdown_payload,
+)
 from src.utils.db_utils import paginate
 from src.utils.uploads import sanitize_filename
 
@@ -69,8 +75,8 @@ class KnowledgeService:
 
     async def process_document(self, doc: KnowledgeDocument, file_data: bytes) -> list[UUID]:
         if not doc.vector_store_file_id:
-            indexed_data = await self._indexable_bytes(doc, file_data)
-            file_id = await self.backend.upload_file(doc.filename, indexed_data, doc.content_type)
+            payload = await self._indexable_payload(doc, file_data)
+            file_id = await self.backend.upload_file(payload.filename, payload.data, payload.content_type)
             try:
                 doc.vector_store_file_id = file_id
                 await self.db.commit()
@@ -80,20 +86,36 @@ class KnowledgeService:
 
         return await self.linked_assistant_ids(doc)
 
-    async def _indexable_bytes(self, doc: KnowledgeDocument, file_data: bytes) -> bytes:
+    async def _indexable_payload(self, doc: KnowledgeDocument, file_data: bytes) -> IndexablePayload:
+        original = IndexablePayload(file_data, doc.filename, doc.content_type)
         try:
-            document = file_data.decode("utf-8")
+            text = file_data.decode("utf-8")
+            payload = original
         except UnicodeDecodeError, ValueError:
-            return file_data
+            try:
+                async with asyncio.timeout(EXTRACTION_DEADLINE):
+                    extraction = await extract_off_loop(doc.filename, file_data)
+            except TimeoutError:
+                logger.warning(f"Extraction of {doc.id} outlived {EXTRACTION_DEADLINE}s — indexing the original bytes")
+                return original
+            if extraction.text is None:
+                logger.warning(f"Indexing {doc.filename} as uploaded for {doc.id}: {extraction.outcome.value}")
+                return original
+            text = extraction.text
+            payload = markdown_payload(doc.filename, text)
+            logger.info(
+                f"Extracted {doc.filename} to {payload.filename} for {doc.id}: "
+                f"{len(text)} chars ({extraction.outcome.value})"
+            )
         try:
-            normalized = await normalize_knowledge_text(document)
+            normalized = await normalize_knowledge_text(text)
         except Exception:
-            logger.exception(f"KB normalization failed for {doc.id} — indexing the original document")
-            return file_data
-        if normalized == document:
-            return file_data
-        logger.info(f"KB normalization co-located qualifiers for {doc.id}: {len(document)} -> {len(normalized)} chars")
-        return normalized.encode("utf-8")
+            logger.exception(f"KB normalization failed for {doc.id} — indexing without it")
+            return payload
+        if normalized == text:
+            return payload
+        logger.info(f"KB normalization co-located qualifiers for {doc.id}: {len(text)} -> {len(normalized)} chars")
+        return IndexablePayload(normalized.encode("utf-8"), payload.filename, payload.content_type)
 
     async def _linked_assistant_stores(self, doc: KnowledgeDocument) -> list[tuple[UUID, str | None]]:
         result = await self.db.execute(

@@ -88,5 +88,18 @@ export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
 		label: 'Gemini CLI',
 		hint: 'Терминал',
 		code: 'gemini mcp add --transport http --header "Authorization: Bearer <ваш ключ>" alloya https://alloya.ru/mcp'
+	},
+	{
+		id: 'deepseek-harness',
+		label: 'DeepSeek Harness',
+		hint: 'cordis.yml',
+		code: `- id: mcp-alloya
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: alloya
+    transport: streamable-http
+    url: https://alloya.ru/mcp
+    headers:
+      Authorization: 'Bearer <ваш ключ>'`
 	}
 ];

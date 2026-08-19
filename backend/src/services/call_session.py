@@ -4,7 +4,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -56,6 +56,12 @@ class CallSessionService:
 
         logger.info(f"Acquired slot for call {call_id} (session {session.id})")
         return session
+
+    async def count_active(self, workspace_id: UUID | None = None) -> int:
+        stmt = select(func.count()).select_from(CallSession).where(CallSession.status == CallSessionStatusEnum.ACTIVE)
+        if workspace_id is not None:
+            stmt = stmt.where(CallSession.workspace_id == workspace_id)
+        return (await self.db.execute(stmt)).scalar_one()
 
     async def activate_session(self, call_id: UUID) -> CallSession | None:
         result = await self.db.execute(

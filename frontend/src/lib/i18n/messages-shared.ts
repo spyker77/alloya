@@ -76,7 +76,6 @@ export const auth_signup = (): string => 'Зарегистрироваться';
 export const auth_welcomeback = (): string => 'С возвращением';
 export const common_actions = (): string => 'Действия';
 export const common_add = (): string => 'Добавить';
-export const common_all = (): string => 'Все';
 export const common_cancel = (): string => 'Отмена';
 export const common_calls_count = (p: { count: number }): string =>
 	plural(p.count, {

@@ -221,7 +221,7 @@
 	onDestroy(closeWebSocket);
 </script>
 
-<div class={cn('w-full', className)} data-live-demo-call>
+<div class={cn('mx-auto mt-10 w-full max-w-2xl', className)} data-live-demo-call>
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();

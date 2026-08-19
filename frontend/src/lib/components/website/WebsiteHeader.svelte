@@ -2,7 +2,7 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mWebsite from '$lib/i18n/messages-website';
 	const m = { ...mShared, ...mWebsite };
-	import { websiteRoleMessages, websiteVerticalMessages } from '$lib/i18n/lookups-website';
+	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
 	import { localizeHref, deLocalizeHref } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -15,7 +15,7 @@
 	import { Logo } from '$lib/components/ui/logo';
 	import { Button } from '$lib/components/ui/button';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
-	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
 
 	let isScrolled = $state(false);
 	let isAssistantsOpen = $state(false);
@@ -149,27 +149,39 @@
 						sideOffset={8}
 						class="dropdown-panel glass border-border shadow-soft-lg z-50 w-[720px] rounded-xl border p-3"
 					>
-						<div class="grid grid-cols-3 gap-1">
-							{#each INDUSTRY_VERTICALS as v (v.slug)}
-								{@const vMsgs = websiteVerticalMessages(v.i18nKey)}
-								<a
-									href={localizeHref(`/solutions/${v.slug}`)}
-									onclick={() => (isSolutionsOpen = false)}
-									data-pressable
-									class="hover:bg-muted flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
-								>
-									<div
-										class={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white', v.colorClass)}
+						{#each SOLUTIONS_NAV_GROUPS as group, groupIndex (group.key)}
+							<p
+								class={cn(
+									'text-muted-foreground px-3 pb-2 text-xs font-semibold tracking-wider uppercase',
+									groupIndex === 0 ? 'pt-1' : 'border-border mt-2 border-t pt-3'
+								)}
+							>
+								{group.heading()}
+							</p>
+							<div class="grid grid-cols-3 gap-1">
+								{#each group.entries as entry (entry.href)}
+									<a
+										href={localizeHref(entry.href)}
+										onclick={() => (isSolutionsOpen = false)}
+										data-pressable
+										class="hover:bg-muted flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
 									>
-										<v.icon class="h-4 w-4" aria-hidden="true" />
-									</div>
-									<div class="min-w-0">
-										<p class="text-foreground text-sm font-medium">{vMsgs?.navLabel()}</p>
-										<p class="text-muted-foreground truncate text-xs">{vMsgs?.navTagline()}</p>
-									</div>
-								</a>
-							{/each}
-						</div>
+										<div
+											class={cn(
+												'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white',
+												entry.colorClass
+											)}
+										>
+											<entry.icon class="h-4 w-4" aria-hidden="true" />
+										</div>
+										<div class="min-w-0">
+											<p class="text-foreground text-sm font-medium">{entry.label()}</p>
+											<p class="text-muted-foreground truncate text-xs">{entry.tagline()}</p>
+										</div>
+									</a>
+								{/each}
+							</div>
+						{/each}
 					</Popover.Content>
 				</Popover.Portal>
 			</Popover.Root>

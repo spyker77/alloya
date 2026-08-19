@@ -21,6 +21,14 @@ COST_PRECISION = 6
 
 class CostService:
     @staticmethod
+    async def _usd_to_rub_or_none(category: CostCategoryEnum) -> float | None:
+        try:
+            return await get_usd_to_rub()
+        except Exception:
+            logger.warning(f"FX rate unavailable; {category.value} keeps its RUB amount without the USD detail")
+            return None
+
+    @staticmethod
     async def record_cost(
         workspace_id: UUID,
         call_id: UUID | None,
@@ -38,14 +46,16 @@ class CostService:
                     )
                 return
 
-            usd_to_rub = await get_usd_to_rub()
             billed_in_rub = MODEL_REGISTRY[model].currency is CurrencyEnum.RUB
+            usd_to_rub = await CostService._usd_to_rub_or_none(category)
+            if usd_to_rub is None and not billed_in_rub:
+                logger.warning(f"FX rate unavailable; cannot convert {model} ({category.value}) to RUB — not recorded")
+                return
             cost_rub = cost if billed_in_rub else cost * usd_to_rub
-            detail: dict = {
-                "usage": serialize_units(units),
-                "provider_cost_usd": round(cost / usd_to_rub if billed_in_rub else cost, COST_PRECISION),
-                "usd_to_rub": usd_to_rub,
-            }
+            detail: dict = {"usage": serialize_units(units)}
+            if usd_to_rub is not None:
+                detail["provider_cost_usd"] = round(cost / usd_to_rub if billed_in_rub else cost, COST_PRECISION)
+                detail["usd_to_rub"] = usd_to_rub
             if extra_detail:
                 detail.update(extra_detail)
 

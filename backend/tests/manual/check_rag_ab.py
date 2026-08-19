@@ -36,7 +36,18 @@ from src.infrastructure.openrouter import build_openrouter_model
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.utils.time_utils import current_business_time
 
-from ._conversation_spec import KB_SALON_PROMPT
+from ._conversation_spec import (
+    API_BASE_URL,
+    APP_SUBPROTOCOL,
+    KB_SALON_PROMPT,
+    TOKEN_SUBPROTOCOL_PREFIX,
+    Expect,
+    Scenario,
+    _kb_config,
+    _setup_assistant,
+)
+from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
+from .eval_voice import GREETING_TIMEOUT, RESPONSE_TIMEOUT, _stream_audio, _synth, _to_pcm24
 
 
 def realtime_system_prompt() -> str:
@@ -409,8 +420,6 @@ def _err(q: KBQuestion, msg: str, t0: float) -> dict:
 # This is the only arm that can reproduce the prod skip: the web-call surfaces tool_call, so file_search
 # firing IS observable here (unlike raw text mode). Needs a CURRENT backend + a KB-attached assistant.
 async def run_voice(token: str, assistant_id: str, q: KBQuestion) -> dict:
-    from ._conversation_spec import API_BASE_URL, APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
-    from .eval_voice import GREETING_TIMEOUT, RESPONSE_TIMEOUT, _stream_audio, _synth, _to_pcm24
 
     ws_url = f"{API_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
     subs = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
@@ -618,9 +627,6 @@ async def _run(cfg: argparse.Namespace) -> int:
 
     voice_token = voice_assistant = None
     if cfg.voice:  # A_voice arm needs a CURRENT backend + a KB-attached assistant
-        from ._conversation_spec import API_BASE_URL, Expect, Scenario, _kb_config, _setup_assistant
-        from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-
         check_server(API_BASE_URL)
         auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
         voice_token = auth["Authorization"].split(" ", 1)[1]

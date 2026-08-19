@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { MessageKind, Speaker } from '$lib/constants';
+import { CallDirection, MessageKind, Speaker } from '$lib/constants';
 
 import {
 	buildTranscriptRows,
+	callCounterparty,
+	callOwnNumber,
 	findActiveMessageIndex,
 	groupPositions,
 	isConversationMessage,
@@ -335,5 +337,29 @@ describe('ownTurnIndex — where a replaces_open_turn update lands', () => {
 			{ speaker: 'system', kind: MessageKind.HANDOVER, content: '+79995556677' }
 		];
 		expect(ownTurnIndex(messages, 'caller')).toBe(-1);
+	});
+});
+
+describe('callCounterparty / callOwnNumber', () => {
+	const outbound = {
+		direction: CallDirection.OUTGOING,
+		called_number: '+79990010001',
+		outgoing_number: '+74951234567'
+	};
+	const inbound = { direction: CallDirection.INCOMING, called_number: '+74951234567', outgoing_number: '+79990010001' };
+
+	it('shows the customer on both directions, never the workspace line', () => {
+		expect(callCounterparty(outbound)).toBe('+79990010001');
+		expect(callCounterparty(inbound)).toBe('+79990010001');
+	});
+
+	it('shows the workspace line as the own side on both directions', () => {
+		expect(callOwnNumber(outbound)).toBe('+74951234567');
+		expect(callOwnNumber(inbound)).toBe('+74951234567');
+	});
+
+	it('falls back to the dialed number when an inbound caller is anonymous', () => {
+		expect(callCounterparty({ ...inbound, outgoing_number: null })).toBe('+74951234567');
+		expect(callOwnNumber({ ...outbound, outgoing_number: null })).toBeNull();
 	});
 });

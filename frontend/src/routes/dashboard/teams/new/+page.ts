@@ -1,10 +1,11 @@
 import { listAssistants, listTeamTemplates } from '$lib/api/generated';
+import { collectPaged } from '$lib/utils/paginate';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async () => {
 	const [assistants, templates] = await Promise.all([
-		listAssistants({ query: { page: 1, page_size: 100 }, throwOnError: true }),
+		collectPaged((p, ps) => listAssistants({ query: { page: p, page_size: ps }, throwOnError: true })),
 		listTeamTemplates({ throwOnError: true })
 	]);
-	return { assistants: assistants.items, templates: templates.templates };
+	return { assistants, templates: templates.templates };
 };

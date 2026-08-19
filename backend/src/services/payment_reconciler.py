@@ -38,6 +38,8 @@ WIRE_MAX_AGE = timedelta(days=21)  # 14d T-API dueDate + 7d grace
 WIRE_BATCH_SIZE = 200
 WIRE_RECONCILE_CONCURRENCY = 10
 
+BILLABLE_TERMINAL_STATUSES = (CallStatusEnum.COMPLETED, CallStatusEnum.ERROR)
+
 
 class PaymentReconciler:
     async def reconcile(self) -> dict[str, int]:
@@ -113,7 +115,7 @@ class PaymentReconciler:
             result = await db.execute(
                 select(Call.id, Call.workspace_id, Call.duration)
                 .where(
-                    Call.status == CallStatusEnum.COMPLETED,
+                    Call.status.in_(BILLABLE_TERMINAL_STATUSES),
                     Call.cost_details[SETTLEMENT_FAILED_KEY].as_boolean().is_(True),
                     Call.ended_at >= cutoff,
                 )

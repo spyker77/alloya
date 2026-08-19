@@ -2,16 +2,18 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests._kb import require_attached_kb
 from tests.e2e.fake_vendor import VENDOR_HOST
 
 from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
 from src.enums.billing import BillingIntervalEnum, SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum, IntegrationStatusEnum
+from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, TelephonyProviderEnum
 from src.infrastructure.db import engine  # the REAL engine — bypasses the suite's rolled-back _override_db session
 from src.integrations.crypto import get_default_crypto
-from src.models.assistant import Assistant
+from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.billing import BillingPlan, Subscription
 from src.models.integration import IntegrationConnection
 from src.models.phone_number import PhoneNumber
@@ -20,6 +22,7 @@ from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.security.password import get_password_hash
+from src.services.knowledge import KnowledgeService
 from src.utils.time_utils import utcnow
 
 COORDINATOR_NAME = "Координатор"
@@ -121,6 +124,57 @@ async def seed_inbound_assistant(number: str) -> UUID:
         db.add(_active_phone(workspace.id, assistant.id, number))
         await db.commit()
         return workspace.id
+
+
+KB_ASSISTANT_PROMPT = (
+    "Ты — голосовой администратор салона красоты «Золотой локон» в Москве. "
+    "Вся информация об услугах и ценах — в базе знаний: для любого такого вопроса сначала найди ответ "
+    "там и отвечай ТОЛЬКО по найденному. Если в базе знаний ответа нет — честно скажи, что не знаешь. "
+    "Никогда не выдумывай цены или услуги."
+)
+KB_ASSISTANT_KB = (
+    "# Прайс-лист салона «Золотой локон»\n\n"
+    "## Услуги и цены\n"
+    "Женская стрижка — 1500 рублей. Мужская стрижка — 1200 рублей.\n"
+    "Окрашивание в один тон — 4000 рублей, длительность 90 минут.\n"
+    "Маникюр — 2000 рублей.\n\n"
+    "## Чего мы не делаем\n"
+    "Ботокс для волос и наращивание ресниц мы не делаем.\n"
+)
+
+
+async def seed_kb_assistant(number: str) -> tuple[UUID, UUID]:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        workspace = await _seed_workspace_with_billing(db)
+        assistant = _assistant(workspace.id, "e2e kb assistant", system_prompt=KB_ASSISTANT_PROMPT)
+        db.add(assistant)
+        await db.flush()
+        db.add(_active_phone(workspace.id, assistant.id, number))
+        await db.commit()
+
+        payload = KB_ASSISTANT_KB.encode()
+        service = KnowledgeService(db)
+        doc = await service.upload_document(
+            workspace_id=workspace.id,
+            filename="price.md",
+            content_type="text/markdown",
+            file_data=payload,
+        )
+        await db.execute(
+            assistant_knowledge_documents.insert().values(
+                assistant_id=assistant.id,
+                knowledge_document_id=doc.id,
+            )
+        )
+        await db.commit()
+        await service.process_document(doc, payload)
+        await service.link_document_to_assistant(assistant, doc)
+        doc.status = KnowledgeDocumentStatusEnum.READY
+        await db.commit()
+        await db.refresh(assistant)
+
+        await require_attached_kb(assistant.id, doc.id)
+        return workspace.id, assistant.id
 
 
 async def seed_recording_assistant(number: str) -> UUID:

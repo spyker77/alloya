@@ -6,7 +6,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
-from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, _mcp_prefix
+from src.handlers.call_helpers.tool_dispatch import (
+    MCP_UNREACHABLE_MESSAGE,
+    ToolContext,
+    ToolDispatcher,
+    _mcp_prefix,
+)
 from src.services.mcp_client import McpClientError, McpToolResult
 
 DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
@@ -101,7 +106,7 @@ async def test_execute_mcp_tool_client_error_is_graceful(assistant_config_factor
     with _patched_client(call=AsyncMock(side_effect=McpClientError("down"))):
         out = await d.execute_mcp_tool(f"{_mcp_prefix(conn.id)}echo", {})
 
-    assert out is not None and "не удалось" in out.text.lower()
+    assert out is not None and out.text == MCP_UNREACHABLE_MESSAGE
 
 
 async def test_mcp_disabled_allowlist_yields_no_tools(assistant_config_factory):
@@ -184,12 +189,9 @@ async def test_a_failed_mcp_write_is_not_offered_for_retry(assistant_config_fact
         first = await d.execute_mcp_tool(name, {"a": 1})
         second = await d.execute_mcp_tool(name, {"a": 1})
 
-    assert client.call_tool.await_count == 1, "asked the vendor twice for a write that may have landed"
+    assert client.call_tool.await_count == 1
     assert first.text == second.text
-    assert first.action_blocked and second.action_blocked, (
-        "a repeat of a write whose outcome is unknown was replayed as a success — the turn after it is "
-        "unconstrained and the assistant can tell the caller it landed"
-    )
+    assert first.action_blocked and second.action_blocked
     assert d.ledger.writes == 1  # the budget is NOT refunded — we do not know that nothing happened
 
 
@@ -267,7 +269,7 @@ async def test_a_discovery_blip_does_not_disarm_mcp_for_the_rest_of_the_call(ass
         svc.return_value.discover_tools = AsyncMock(side_effect=TimeoutError("server hiccup"))
         after_blip = await d._discover_mcp_tools(conn)
 
-    assert after_blip == tools, "one blip removed the customer's MCP tools for the rest of the call"
+    assert after_blip == tools
 
 
 async def test_a_server_that_never_answered_is_retried_on_the_next_update(assistant_config_factory):
@@ -300,5 +302,5 @@ async def test_a_decrypt_failure_does_not_wedge_the_rest_of_the_call(assistant_c
         first = await d.execute_mcp_tool(tool, {"n": 1})
         second = await asyncio.wait_for(d.execute_mcp_tool(tool, {"n": 1}), timeout=2)
 
-    assert "Не удалось" in first.text
-    assert second is not None, "the retry hung on a reservation nobody released"
+    assert MCP_UNREACHABLE_MESSAGE in first.text
+    assert second is not None

@@ -270,7 +270,7 @@
 
 	async function startAudioCapture() {
 		try {
-			micContext = new AudioContext();
+			micContext = new AudioContext({ sampleRate: 24000 });
 			mediaStream = await navigator.mediaDevices.getUserMedia({
 				audio: {
 					channelCount: 1,

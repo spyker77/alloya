@@ -69,4 +69,4 @@ if (countOnly) {
 	}
 }
 
-process.exit(missing.length > 0 && process.env.CI ? 1 : 0);
+process.exit(missing.length > 0 ? 1 : 0);

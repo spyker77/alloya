@@ -1,6 +1,9 @@
 fmt_cmd  = uv run --project backend ruff format backend --config backend/pyproject.toml
 lint_cmd = uv run --project backend ruff check backend --config backend/pyproject.toml
 lang_cmd = uv run --project backend python backend/scripts/detect_english_model_strings.py
+stale_cmd = uv run --project backend python backend/scripts/detect_stale_harness_calls.py
+tail_cmd = uv run --project backend python backend/scripts/detect_unreachable_module_tail.py
+voice_cmd = uv run --project backend python backend/scripts/detect_caller_facing_jargon.py
 dc       = docker compose
 
 # $$$$ is the recipe shell's PID: one compose project per invocation, so concurrent runs share nothing.
@@ -13,7 +16,7 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 
 .PHONY: help all lint fix test build \
         backend-lint backend-fix backend-test backend-purge-test manual \
-        e2e-live e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
+        e2e-live e2e-kb-grounding e2e-concurrency e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
         frontend-install frontend-ci frontend-generate frontend-relock \
         frontend-dev frontend-build frontend-check frontend-lint \
         frontend-format frontend-test frontend-tech-debt \
@@ -48,6 +51,9 @@ backend-lint:  ## Ruff format check + lint check + model-facing language check
 	$(fmt_cmd) --check --no-cache
 	$(lint_cmd) --no-cache
 	$(lang_cmd)
+	$(stale_cmd)
+	$(tail_cmd)
+	$(voice_cmd)
 
 backend-fix:  ## Ruff format + lint --fix
 	$(fmt_cmd) --no-cache
@@ -66,13 +72,21 @@ manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — 
 	@test -n "$(M)" || { echo 'Set M=<harness>. Harnesses, costs and prerequisites: backend/tests/manual/README.md'; exit 2; }
 	uv run --directory backend python -u -m tests.manual.$(M) $(ARGS)
 
-E2E_UP = HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(e2e_project) -f compose.test.yml --profile e2e up --build \
+canary-kb:  ## Nightly-able KB grounding canary: qualifier family over real voice calls (REAL Yandex spend ~30 calls)
+	@set -a; . ./.env 2>/dev/null; set +a; \
+	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
+	REDIS_URL="redis://localhost:6379/0" \
+	uv run --directory backend python -u -m tests.manual.check_kb_depth --family qualifier --arms filesearch --repeats 10
+
+
+E2E_LIVE_FILE = $(if $(E2E_LIVE),-f compose.e2e-live.yml,)
+E2E_UP = HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e up --build \
 	--attach-dependencies --abort-on-container-exit --exit-code-from e2e-runner e2e-runner
 define e2e-run
 $(E2E_UP) 2>&1 | tee $(e2e_log); \
 if grep -q 'PYTEST_EXIT=0' $(e2e_log); then status=0; else \
 	status=1; grep -q 'PYTEST_EXIT=' $(e2e_log) || echo 'FAILED: pytest reported no verdict — the e2e run never started'; fi; \
-rm -f $(e2e_log); $(dc) -p $(e2e_project) -f compose.test.yml --profile e2e down -v; exit $$status
+rm -f $(e2e_log); $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v; exit $$status
 endef
 
 e2e-telephony:  ## Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve). Needs Docker.
@@ -83,6 +97,14 @@ e2e-handoff:  ## Team-handoff e2e: caller routing intent → fake classifier ROU
 
 e2e-recording:  ## Recording e2e on its OWN stack: full ~31s call → mp3 → MinIO → billed duration. Needs Docker.
 	E2E_SELECT="e2e and recording" $(e2e-run)
+
+e2e-kb-grounding: E2E_LIVE_FILE = -f compose.e2e-live.yml
+e2e-kb-grounding:  ## KB answer quality on the TELEPHONY leg against REAL Yandex (real spend). Needs Docker + .env creds.
+	E2E_SELECT="e2e and kbgrounding" $(e2e-run)
+
+e2e-concurrency: E2E_LIVE_FILE = -f compose.e2e-live.yml
+e2e-concurrency:  ## Load probe: CALL_CONCURRENCY simultaneous inbound calls; finds where the media edge sheds calls. Needs real Yandex creds in ./.env.
+	E2E_SELECT="e2e and concurrency" $(e2e-run)
 
 e2e-transfer:  ## Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? Needs Docker.
 	E2E_SELECT="e2e and transfer" $(e2e-run)
@@ -138,8 +160,9 @@ frontend-relock:  ## Regenerate package-lock.json inside a clean Node container
 frontend-dev:  ## Vite dev server
 	cd frontend && npm run dev
 
-frontend-build:  ## Production frontend build
+frontend-build:  ## Production frontend build + bundle budgets
 	cd frontend && npm run build
+	cd frontend && npm run bundle:budget
 
 frontend-check:  ## svelte-check (TS + Svelte diagnostics)
 	cd frontend && npm run check

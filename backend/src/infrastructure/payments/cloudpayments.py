@@ -40,6 +40,13 @@ def _decode_pass_through(raw: Any) -> dict:
     return {}
 
 
+def _is_failure_reason(reason_code: Any) -> bool:
+    try:
+        return int(reason_code) != 0
+    except TypeError, ValueError:
+        return False
+
+
 class CloudPaymentsProvider:
     def __init__(self, transport: httpx2.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
@@ -268,11 +275,16 @@ class CloudPaymentsProvider:
         if refund_original:
             return CloudPaymentsProvider._refund_event(data, refund_original)
 
-        event_type = CloudPaymentsProvider._event_type_from_status(data.get("Status") or "")
+        status = str(data.get("Status") or "")
+        event_type = CloudPaymentsProvider._event_type_from_status(status)
+        if not event_type and _is_failure_reason(data.get("ReasonCode")):
+            event_type = WebhookEventType.PAYMENT_FAILED
         if not event_type:
-            event_type = (
-                WebhookEventType.PAYMENT_FAILED if data.get("ReasonCode") else WebhookEventType.PAYMENT_SUCCEEDED
+            logger.warning(
+                f"CloudPayments notification: Status={status!r} ReasonCode={data.get('ReasonCode')!r} "
+                "is not a settled outcome — left PENDING for the reconciler"
             )
+            event_type = f"payment.{status.lower()}" if status else "payment.unknown"
 
         metadata = _decode_pass_through(data.get("Data"))
         invoice_id = data.get("InvoiceId")

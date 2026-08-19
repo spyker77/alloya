@@ -5,6 +5,7 @@
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { callCostLabel, callEndReasonLabel } from '$lib/i18n/lookups-dashboard';
 	import { getLocale } from '$lib/i18n/runtime';
+	import { callCounterparty, callOwnNumber } from '$lib/utils/conversation';
 	import { page } from '$app/state';
 	import { findMessageIndexByOffset, CALL_MOMENT_PARAM } from '$lib/utils/call-deeplink';
 	import { cancelCall, getAssistant, getCall, getCallRecording, hangupCall, sendWhisper } from '$lib/api/generated';
@@ -470,7 +471,7 @@
 			lines.push('='.repeat(50));
 			lines.push('');
 			lines.push(`${m.calls_details_callid()}: ${call.id}`);
-			lines.push(`${m.calls_table_number()}: ${call.called_number}`);
+			lines.push(`${m.calls_table_number()}: ${callCounterparty(call)}`);
 			lines.push(`${m.calls_table_created()}: ${formatDate(call.created_at, 'long')}`);
 			lines.push(`${m.calls_table_duration()}: ${formatDuration(call.duration)}`);
 			lines.push('');
@@ -917,14 +918,14 @@
 											: m.calls_details_caller()}</span
 									>
 									<div class="flex items-center gap-2">
-										<span class="font-mono font-medium">{call.called_number}</span>
+										<span class="font-mono font-medium">{callCounterparty(call)}</span>
 										<button
 											type="button"
 											class="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1 transition-colors"
-											onclick={() => copyToClipboard(call?.called_number || '')}
+											onclick={() => call && copyToClipboard(callCounterparty(call))}
 											title={m.common_copy()}
 										>
-											{#if copiedNumber === call.called_number}
+											{#if copiedNumber === callCounterparty(call)}
 												<Check class="text-success-700 h-3.5 w-3.5" />
 											{:else}
 												<Copy class="h-3.5 w-3.5" />
@@ -932,20 +933,20 @@
 										</button>
 									</div>
 								</div>
-								{#if call.outgoing_number}
+								{#if callOwnNumber(call)}
 									<div class="flex items-center justify-between">
 										<span class="text-muted-foreground text-sm"
 											>{call.direction === CallDirection.OUTGOING ? m.common_from() : m.common_to()}</span
 										>
 										<div class="flex items-center gap-2">
-											<span class="text-muted-foreground font-mono">{call.outgoing_number}</span>
+											<span class="text-muted-foreground font-mono">{callOwnNumber(call)}</span>
 											<button
 												type="button"
 												class="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1 transition-colors"
-												onclick={() => copyToClipboard(call?.outgoing_number || '')}
+												onclick={() => call && copyToClipboard(callOwnNumber(call) || '')}
 												title={m.common_copy()}
 											>
-												{#if copiedNumber === call.outgoing_number}
+												{#if copiedNumber === callOwnNumber(call)}
 													<Check class="text-success-700 h-3.5 w-3.5" />
 												{:else}
 													<Copy class="h-3.5 w-3.5" />

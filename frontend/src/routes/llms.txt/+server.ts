@@ -10,15 +10,19 @@ export const prerender = true;
 export const GET: RequestHandler = async ({ url }) => {
 	const origin = url.origin;
 	const verticalLinks = INDUSTRY_VERTICALS.map((v) => `- [${v.slug}](${origin}/solutions/${v.slug})`).join('\n');
-	const scenarioLinks = `- [missed-calls](${origin}/solutions/missed-calls)`;
+	const scenarioLinks = [
+		`- [missed-calls](${origin}/solutions/missed-calls)`,
+		`- [voice-robot](${origin}/solutions/golosovoy-robot)`,
+		`- [call-forwarding](${origin}/solutions/call-forwarding)`
+	].join('\n');
 	const roleLinks = ASSISTANT_ROLES.map((r) => `- [${r.slug}](${origin}/assistants/${r.slug})`).join('\n');
 
 	const body = `# ${BRAND.NAME_RU}
 
 > Платформа голосового ИИ для малого и среднего бизнеса в России и СНГ.
-> Готовый ИИ-сотрудник, который отвечает на звонки за <800 мс,
-> интегрируется с YCLIENTS, AmoCRM, Bnovo, iiko, RetailCRM и работает
-> по российскому законодательству (152-ФЗ, 572-ФЗ).
+> Готовый ИИ-сотрудник, который отвечает на звонки без пауз, ведёт запись
+> и расшифровку каждого разговора, подключается к вашим системам через
+> REST API и MCP и работает по российскому законодательству (152-ФЗ).
 
 ## Ключевые страницы
 

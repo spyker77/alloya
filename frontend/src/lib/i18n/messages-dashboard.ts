@@ -42,7 +42,7 @@ export const assistants_deleteassistant = (): string => 'Удалить асси
 export const assistants_deleteassistanttitle = (): string => 'Удалить ассистента';
 export const assistants_detail_hired = (p: { date: string | number }): string => `На работе с ${p.date}`;
 export const assistants_editassistant = (): string => 'Настроить ассистента';
-export const assistants_editassistantdesc = (): string => 'Настройка профиля и поведения ассистента.';
+export const assistants_editassistantdesc = (): string => 'Настройте голос, знания и поведение.';
 export const assistants_features_callanalytics = (): string => 'Аналитика звонков';
 export const assistants_features_callanalyticsdesc = (): string => 'Отслеживание показателей и расшифровок.';
 export const assistants_features_customvoice = (): string => 'Выбор голоса';
@@ -119,7 +119,7 @@ export const assistants_form_recordingconsentmessageplaceholder = (): string =>
 export const assistants_form_recordingdesc = (): string => 'Настройка записи разговоров и уведомления о записи.';
 export const assistants_form_selfimprove = (): string => 'Самообучение';
 export const assistants_form_selfimprovedesc = (): string =>
-	'Ассистент учится на каждом звонке и автоматически улучшает своё поведение. Отключено по умолчанию.';
+	'Ассистент учится на каждом звонке и автоматически улучшает своё поведение.';
 export const assistants_form_selfimproveenabled = (): string => 'Включить самообучение';
 export const assistants_form_sendfirstmessage = (): string => 'Начать звонок с приветствия';
 export const assistants_form_systemprompt = (): string => 'Инструкции';
@@ -149,11 +149,11 @@ export const assistants_voicestudio_play = (p: { name: string }): string => `П�
 export const assistants_knowledge_description = (): string =>
 	'Выберите файлы, которые ассистент сможет использовать во время звонков.';
 export const assistants_knowledge_manage = (): string => 'Управлять знаниями';
-export const assistants_knowledge_nosources = (): string => 'Нет источников знаний';
 export const assistants_knowledge_title = (): string => 'Знания';
 export const assistants_leaderboard_busiest = (): string => 'Самый активный';
 export const assistants_leaderboard_fastestresolver = (): string => 'Самый быстрый';
 export const assistants_leaderboard_mostcosteffective = (): string => 'Самый экономичный';
+export const assistants_leaderboard_allgood = (): string => 'Все в порядке';
 export const assistants_leaderboard_needsattention = (): string => 'Требует внимания';
 export const assistants_leaderboard_nodata = (): string => 'Недостаточно данных';
 export const assistants_leaderboard_topperformer = (): string => 'Самый эффективный';
@@ -205,14 +205,14 @@ export const assistants_roles_support_agent_usecase = (): string =>
 export const assistants_roles_title = (): string => 'Выберите роль';
 export const assistants_savechanges = (): string => 'Сохранить';
 export const assistants_starttestcall = (): string => 'Позвонить';
-export const assistants_subtitle = (): string => 'Управление голосовыми ассистентами.';
+export const assistants_subtitle = (): string => 'Кто отвечает на звонки и как себя ведёт.';
 export const assistants_table_actions = (): string => 'Действия';
 export const assistants_table_calls = (): string => 'Звонки';
 export const assistants_table_cost = (): string => 'Расходы';
 export const assistants_table_created = (): string => 'Нанят';
 export const assistants_table_name = (): string => 'Имя';
 export const assistants_table_voice = (): string => 'Голос';
-export const assistants_tabs_analytics = (): string => 'Эффективность';
+export const assistants_tabs_analytics = (): string => 'Аттестация';
 export const assistants_tabs_configuration = (): string => 'Профиль';
 export const assistants_test = (): string => 'Тестировать';
 export const assistants_testcallstarted = (): string => 'Тестовый звонок запущен! Ваш телефон скоро зазвонит.';
@@ -415,7 +415,7 @@ export const calls_status_queued = (): string => 'В очереди';
 export const calls_status_rejected = (): string => 'Отклонён';
 export const calls_status_scheduled = (): string => 'Запланирован';
 export const calls_stats_avgpercall = (): string => 'Среднее за звонок';
-export const calls_subtitle = (): string => 'Просмотр и управление историей звонков.';
+export const calls_subtitle = (): string => 'История звонков с записями и расшифровками.';
 export const calls_table_assistant = (): string => 'Ассистент';
 export const calls_table_created = (): string => 'Создан';
 export const calls_table_direction = (): string => 'Направление';
@@ -446,7 +446,7 @@ export const campaigns_attest_rerun_note = (): string =>
 export const campaigns_confirmcancel = (): string => 'Остановить эту кампанию? Это действие нельзя отменить.';
 export const campaigns_confirmdelete = (): string => 'Удалить эту кампанию?';
 export const campaigns_createcampaign = (): string => 'Создать кампанию';
-export const campaigns_editcampaign = (): string => 'Настройки обзвона и список контактов.';
+export const campaigns_editcampaign = (): string => 'Измените расписание, контакты и ассистента.';
 export const campaigns_filters_searchplaceholder = (): string => 'Поиск кампаний...';
 export const campaigns_form_assistant = (): string => 'Ассистент';
 export const campaigns_form_assistantrequired = (): string => 'Выберите ассистента';
@@ -518,7 +518,7 @@ export const campaigns_status_paused = (): string => 'Приостановлен
 export const campaigns_status_running = (): string => 'Выполняется';
 export const campaigns_status_scheduled = (): string => 'Запланирована';
 export const campaigns_status_stopped = (): string => 'Остановлена';
-export const campaigns_subtitle = (): string => 'Массовый обзвон контактов с помощью ассистентов.';
+export const campaigns_subtitle = (): string => 'Обзвон списка контактов по расписанию.';
 export const campaigns_table_assistant = (): string => 'Ассистент';
 export const campaigns_table_contacts = (): string => 'Контакты';
 export const campaigns_table_contacts_count = (p: { count: number }): string =>
@@ -638,7 +638,7 @@ export const dashboard_summary_active = (p: { calls: string; duration: string })
 	`Ваши ассистенты приняли ${p.calls} и провели ${p.duration} на телефоне вместо вас.`;
 export const dashboard_summary_empty = (): string => 'Ассистенты на связи и готовы принимать звонки.';
 export const dashboard_summary_newuser = (): string =>
-	'Создайте первого ИИ-ассистента — и он начнёт принимать звонки за вас.';
+	'Создайте первого ИИ-ассистента — и ни один звонок не останется без ответа.';
 export const dashboard_successrate = (): string => 'Процент успеха';
 export const dashboard_suspendedphones_title = (p: { count: number }): string =>
 	plural(p.count, {
@@ -735,7 +735,7 @@ export const integrations_status_active = (): string => 'Активна';
 export const integrations_status_disabled = (): string => 'Отключена';
 export const integrations_status_error = (): string => 'Ошибка';
 export const integrations_status_needs_reauth = (): string => 'Требуется переподключение';
-export const integrations_subtitle = (): string => 'Два источника инструментов: ваши MCP-серверы и готовые интеграции.';
+export const integrations_subtitle = (): string => 'Инструменты, которыми ассистент пользуется во время звонка.';
 export const integrations_title = (): string => 'Интеграции';
 export const integrations_catalog_title = (): string => 'Готовые интеграции';
 export const integrations_catalog_desc = (): string => 'Подключите внешние CRM и системы бронирования.';
@@ -785,7 +785,7 @@ export const knowledge_columnstatus = (): string => 'Статус';
 export const knowledge_deletedocumentconfirm = (): string =>
 	'Вы уверены, что хотите удалить этот документ? Это действие нельзя отменить.';
 export const knowledge_deletedocumenttitle = (): string => 'Удаление документа';
-export const knowledge_description = (): string => 'Помогите ассистентам отвечать на вопросы.';
+export const knowledge_description = (): string => 'Документы, по которым ассистенты отвечают клиентам.';
 export const knowledge_documentsdescription = (): string => 'Загрузите документы — ассистенты будут отвечать по ним.';
 export const knowledge_documentstitle = (): string => 'Документы';
 export const knowledge_download = (): string => 'Скачать';
@@ -1251,6 +1251,7 @@ export const settings_phonefwd_instructions_mts_caveat = (): string =>
 export const settings_phonefwd_instructions_cancel = (p: { code: string | number }): string =>
 	`Отменить все переадресации: ${p.code}`;
 export const settings_phonefwd_instructions_step1 = (): string => '1. Выберите, какие звонки получит ассистент';
+export const settings_phonefwd_guide_link = (): string => 'Пошаговый гид по переадресации для вашего оператора';
 export const settings_phonefwd_instructions_step1_detail = (p: { marketed: string | number }): string =>
 	`Наберите код нужного сценария на телефоне с номером ${p.marketed}. Остальные звонки продолжит принимать ваша команда.`;
 export const settings_phonefwd_instructions_step2 = (): string => '2. Сделайте контрольный звонок';
@@ -1307,7 +1308,7 @@ export const numbers_stat_total = (): string => 'Всего номеров';
 export const numbers_stat_active = (): string => 'Активные';
 export const numbers_stat_unassigned = (): string => 'Без ассистента';
 export const numbers_stat_unassigned_hint = (): string => 'Звонки на них останутся без ответа';
-export const numbers_subtitle = (): string => 'Номера, на которые звонят ваши клиенты, и номера для исходящих звонков.';
+export const numbers_subtitle = (): string => 'Куда звонят клиенты и с чего звоните вы.';
 export const settings_remove = (): string => 'Удалить';
 export const settings_renews_on = (p: { date: string | number }): string => `Продление ${p.date}`;
 export const settings_role_admin = (): string => 'Администратор';
@@ -1456,6 +1457,7 @@ export const partner_share = (): string => 'ваша доля';
 export const partner_tonexttier = (): string => 'до следующего уровня';
 export const partner_toptier = (): string => 'Максимальный уровень';
 export const partner_customers = (): string => 'Приведённые клиенты';
+export const partner_customershint = (): string => 'Кто пришёл по вашей ссылке и сколько принёс за месяц.';
 export const partner_col_customer = (): string => 'Клиент';
 export const partner_col_spend = (): string => 'Оплатил за месяц';
 export const partner_col_commission = (): string => 'Ваша комиссия';

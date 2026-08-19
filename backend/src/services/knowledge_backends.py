@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Iterable
 from typing import ClassVar, Protocol
 
 from openai import BadRequestError
@@ -14,6 +15,21 @@ logger = logging.getLogger(__name__)
 VS_INDEX_TIMEOUT_SECONDS = 180
 PAGE_SIZE = 100
 ALREADY_INDEXED_MESSAGE = "already indexed or being indexed"
+SEARCH_SNIPPET_BUDGET = 6000
+SEARCH_TERM_MIN_LENGTH = 3
+
+
+def pack_whole_hits(hits: Iterable[str]) -> str:
+    packed: list[str] = []
+    used = 0
+    for text in hits:
+        if not text:
+            continue
+        if packed and used + len(text) > SEARCH_SNIPPET_BUDGET:
+            break
+        packed.append(text)
+        used += len(text)
+    return "\n\n".join(packed)
 
 
 class KnowledgeBackend(Protocol):
@@ -30,6 +46,8 @@ class KnowledgeBackend(Protocol):
     async def detach(self, vector_store_id: str, file_id: str) -> None: ...
 
     async def attached_file_ids(self, vector_store_id: str) -> set[str]: ...
+
+    async def search(self, vector_store_id: str, query: str) -> str: ...
 
 
 class VectorStoreBackend:
@@ -83,6 +101,12 @@ class VectorStoreBackend:
                 ids.add(file.id)
         return ids
 
+    async def search(self, vector_store_id: str, query: str) -> str:
+        result = await self.client.vector_stores.search(vector_store_id=vector_store_id, query=query)
+        return pack_whole_hits(
+            " ".join((getattr(part, "text", "") or "") for part in hit.content).strip() for hit in result.data
+        )
+
 
 class FakeKnowledgeBackend:
     # Process-wide so service instances inside one test share state.
@@ -125,6 +149,19 @@ class FakeKnowledgeBackend:
 
     async def attached_file_ids(self, vector_store_id: str) -> set[str]:
         return set(FakeKnowledgeBackend._attachments.get(vector_store_id, set()))
+
+    async def search(self, vector_store_id: str, query: str) -> str:
+        terms = [t for t in query.lower().split() if len(t) > SEARCH_TERM_MIN_LENGTH]
+        matches: list[str] = []
+        for file_id in sorted(FakeKnowledgeBackend._attachments.get(vector_store_id, set())):
+            stored = FakeKnowledgeBackend._files.get(file_id)
+            if stored is None:
+                continue
+            text = stored[1].decode("utf-8", errors="ignore")
+            lowered = text.lower()
+            if any(term in lowered for term in terms):
+                matches.append(text)
+        return pack_whole_hits(matches)
 
 
 def get_knowledge_backend() -> KnowledgeBackend:

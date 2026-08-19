@@ -51,7 +51,7 @@
 		<Tabs.List
 			class={cn(
 				'border-border flex gap-1 border-b',
-				hasIcons && '-mx-4 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0',
+				'-mx-4 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0',
 				className
 			)}
 		>

@@ -1,5 +1,7 @@
 import asyncio
+import contextlib
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -500,3 +502,19 @@ async def test_hangup_demo_call_keeps_duration_zero_when_call_never_connected(cr
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.COMPLETED
     assert call.duration == 0
+
+
+async def test_a_stalled_dashboard_socket_never_holds_the_manager_lock():
+    manager = LiveConnectionManager()
+    stalled = SimpleNamespace(send_json=AsyncMock(side_effect=lambda _m: asyncio.sleep(3600)), close=AsyncMock())
+    manager.active_connections["ws-1"] = [stalled]
+
+    delivery = asyncio.create_task(manager._deliver_to_local_connections("ws-1", {"type": "transcript"}))
+    await asyncio.sleep(0)
+
+    async with asyncio.timeout(1):
+        await manager.add_whisper_listener(uuid4(), lambda _t: None)
+
+    delivery.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await delivery

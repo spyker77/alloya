@@ -8,8 +8,8 @@
 	import { localizeHref, deLocalizeHref } from '$lib/i18n/runtime';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { theme } from '$lib/stores/theme.svelte';
-	import { websiteRoleMessages, websiteVerticalMessages } from '$lib/i18n/lookups-website';
-	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
+	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
 	import { House, Layers, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from 'lucide-svelte';
@@ -63,16 +63,16 @@
 			label: () => m.website_nav_solutions(),
 			icon: Briefcase,
 			isActive: () => deLocalizeHref(page.url.pathname).startsWith('/solutions'),
-			children: INDUSTRY_VERTICALS.map((v) => {
-				const msgs = websiteVerticalMessages(v.i18nKey);
-				return {
-					href: localizeHref(`/solutions/${v.slug}`),
-					label: () => msgs?.navLabel() ?? v.slug,
-					icon: v.icon,
-					colorClass: v.colorClass,
-					description: msgs ? () => msgs.navTagline() : undefined
-				};
-			})
+			children: SOLUTIONS_NAV_GROUPS.flatMap((group) =>
+				group.entries.map((entry, entryIndex) => ({
+					href: localizeHref(entry.href),
+					label: entry.label,
+					icon: entry.icon,
+					colorClass: entry.colorClass,
+					description: entry.tagline,
+					heading: entryIndex === 0 ? group.heading : undefined
+				}))
+			)
 		},
 		{
 			key: 'assistants',

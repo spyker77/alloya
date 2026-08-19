@@ -1,6 +1,7 @@
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 import uvicorn
@@ -138,7 +139,7 @@ async def test_an_unbounded_real_result_is_capped(probe_server):
 
     out = await McpClientService().call_tool(url, transport, AUTH, "flood", {})
 
-    assert len(out.text) <= mc.MCP_MAX_RESULT_LEN
+    assert len(out.text) == mc.MCP_MAX_RESULT_LEN
 
 
 @pytest.mark.parametrize("probe_server", TRANSPORTS, ids=["streamable_http", "sse"], indirect=True)
@@ -198,3 +199,21 @@ async def test_no_redirect_http_client_disables_redirects():
     async with mc._no_redirect_http_client(headers={"Authorization": "Bearer t"}) as client:
         assert client.follow_redirects is False
         assert client.headers["Authorization"] == "Bearer t"
+
+
+async def test_a_response_that_declares_a_huge_body_is_refused_before_it_is_read():
+    refused = []
+
+    oversized = SimpleNamespace(headers={"content-length": str(mc.MCP_MAX_RESPONSE_BYTES + 1)})
+
+    with pytest.raises(mc.McpClientError):
+        await mc._refuse_oversized_response(oversized)
+    refused.append(True)
+
+    assert refused == [True]
+
+
+async def test_an_ordinary_response_size_passes_the_intake_bound():
+    ordinary = SimpleNamespace(headers={"content-length": str(mc.MCP_MAX_RESULT_LEN)})
+
+    assert await mc._refuse_oversized_response(ordinary) is None

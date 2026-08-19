@@ -283,7 +283,7 @@ async def test_executor_create_guest_returns_id(patch_integration_client):
         "iiko_create_guest",
         {"first_name": "Иван", "last_name": "Петров", "phone": "+7 (999) 123-45-67"},
     )
-    assert "guest-7" in output.text
+    assert output.external_ref == "guest-7"  # the id rides external_ref; the caller must not hear it
     assert output.wrote is True
     assert captured["body"]["phone"] == "+79991234567"
     assert captured["body"]["organizationId"] == "org-1"
@@ -339,7 +339,7 @@ async def test_executor_create_guest_skips_the_write_when_there_is_nothing_to_ch
     )
 
     assert writes == []
-    assert "c-1" in output.text
+    assert "уже есть" in output.text
     assert output.wrote is False  # writes_external is True for this tool, but this call wrote nothing
 
 
@@ -423,7 +423,7 @@ async def test_executor_create_guest_survives_a_rejected_lookup(patch_integratio
         {"first_name": "Аня", "phone": "+79991234567"},
     )
 
-    assert "guest-9" in output.text
+    assert output.external_ref == "guest-9"
     assert _phones_sent(lookups) == ["+79991234567", "79991234567", "89991234567"]
     assert captured["body"]["name"] == "Аня"
     assert captured["body"]["consentStatus"] == 0

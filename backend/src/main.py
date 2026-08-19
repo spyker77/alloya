@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -43,8 +44,17 @@ from src.infrastructure.sentry import init_sentry
 from src.infrastructure.storage import close_storage, init_storage
 from src.logging_config import route_uvicorn_to_root, setup_logging
 from src.mcp_server import build_mcp_app, telephony_mcp
-from src.middleware import setup_exception_handlers
+from src.middleware import (
+    CALL_LIST_BYTES_PER_CONTACT,
+    DEFAULT_MAX_BODY_BYTES,
+    MULTIPART_OVERHEAD_BYTES,
+    BodySizeLimitMiddleware,
+    setup_exception_handlers,
+)
+from src.schemas.campaign import MAX_CALL_LIST_CONTACTS
+from src.services.assistant import MAX_AVATAR_SIZE
 from src.services.demo import ensure_demo_assistant
+from src.services.knowledge import MAX_FILE_SIZE
 from src.services.live import LiveConnectionManager
 from src.services.mcp_client import close_mcp_http_clients
 from src.services.plan_catalog import reconcile_plan_catalog
@@ -122,6 +132,16 @@ app = FastAPI(
     debug=CONFIG.DEBUG,
     lifespan=lifespan,
     generate_unique_id_function=_operation_id,
+)
+
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    default_limit=DEFAULT_MAX_BODY_BYTES,
+    route_limits=(
+        (re.compile(r"^/api/campaigns(/|$)"), MAX_CALL_LIST_CONTACTS * CALL_LIST_BYTES_PER_CONTACT),
+        (re.compile(r"^/api/knowledge(/|$)"), MAX_FILE_SIZE + MULTIPART_OVERHEAD_BYTES),
+        (re.compile(r"^/api/assistants/[^/]+/avatar$"), MAX_AVATAR_SIZE + MULTIPART_OVERHEAD_BYTES),
+    ),
 )
 
 app.add_middleware(

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { ACCOUNT_ENTRY, ALL_NAV_ENTRIES, NAV_ENTRIES, NAV_GROUPS } from '$lib/data/dashboard-nav';
+import { ACCOUNT_ENTRY, ALL_NAV_ENTRIES, CREATE_ACTIONS, NAV_ENTRIES, NAV_GROUPS } from '$lib/data/dashboard-nav';
 
 const ROUTES_DIR = resolve(__dirname, '../../src/routes/dashboard');
 const PALETTE = readFileSync(
@@ -35,6 +35,34 @@ describe('dashboard navigation completeness', () => {
 		const unreachable = dashboardPages().filter((page) => !listed.has(page) && !(page in NOT_IN_NAV));
 
 		expect(unreachable).toEqual([]);
+	});
+
+	it('offers every create page as a palette action', () => {
+		const creatable = readdirSync(ROUTES_DIR, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => `/dashboard/${entry.name}/new`)
+			.filter((href) => {
+				try {
+					return statSync(resolve(ROUTES_DIR, href.split('/')[2], 'new', '+page.svelte')).isFile();
+				} catch {
+					return false;
+				}
+			});
+		expect(creatable.length).toBeGreaterThanOrEqual(3);
+
+		const offered = new Set(CREATE_ACTIONS.map((entry) => entry.href));
+		expect(creatable.filter((href) => !offered.has(href))).toEqual([]);
+	});
+
+	it('points every create action at a page that exists', () => {
+		const missing = CREATE_ACTIONS.filter((entry) => {
+			try {
+				return !statSync(resolve(ROUTES_DIR, '..', '..', 'routes', entry.href.slice(1), '+page.svelte')).isFile();
+			} catch {
+				return true;
+			}
+		}).map((entry) => entry.href);
+		expect(missing).toEqual([]);
 	});
 
 	it('keeps no stale exclusions', () => {
@@ -79,7 +107,7 @@ describe('dashboard navigation completeness', () => {
 	});
 
 	it('lets the sidebar nav scroll instead of pushing the account link off-screen', () => {
-		const nav = LAYOUT.match(/<nav\s+class="([^"]+)"/)?.[1] ?? '';
+		const nav = LAYOUT.match(/<nav\b[^>]*?\sclass="([^"]+)"/s)?.[1] ?? '';
 
 		expect(nav).toContain('min-h-0');
 		expect(nav).toContain('overflow-y-auto');

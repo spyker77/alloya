@@ -21,7 +21,7 @@ describe('messages smoke — all exports across buckets callable and return stri
 
 	it('exports a plausible number of message functions', () => {
 		expect(entries.length).toBeGreaterThan(2000);
-		expect(entries.length).toBeLessThan(2500);
+		expect(entries.length).toBeLessThan(3000);
 	});
 
 	it.each(entries.map(([key, fn]) => [key, fn] as const))(

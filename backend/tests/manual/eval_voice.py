@@ -45,6 +45,7 @@ RESPONSE_TIMEOUT = 35.0
 TOOL_GRACE = 8.0  # post-tool round-trip (search → result → spoken answer); mirrors check_web_call
 TURN_GRACE = 2.0
 END_LINGER_S = 12.0  # after the caller's goodbye, the agent confirms then end_calls on silence — wait for it
+VAD_CLOSE_SILENCE_S = 1.2  # trailing silence that lets the server VAD mark end-of-speech
 
 
 def _synth(text: str) -> bytes:
@@ -74,14 +75,34 @@ def _to_pcm24(lpcm48k: bytes) -> bytes:
     return proc.stdout
 
 
-async def _stream_audio(ws, pcm: bytes) -> None:
+def trailing_silence_seconds(pcm: bytes) -> float:
+    for i in range(len(pcm) - FRAME_BYTES, -1, -FRAME_BYTES):
+        block = pcm[i : i + FRAME_BYTES]
+        peak = max(
+            (abs(int.from_bytes(block[j : j + 2], "little", signed=True)) for j in range(0, len(block) - 1, 2)),
+            default=0,
+        )
+        if peak > 500:
+            return (len(pcm) - i - FRAME_BYTES) / FRAME_BYTES * FRAME_MS / 1000
+    return 0.0
+
+
+async def _send_pcm(ws, pcm: bytes) -> None:
     for i in range(0, len(pcm), FRAME_BYTES):
         await ws.send(json.dumps({"type": "audio", "audio": base64.b64encode(pcm[i : i + FRAME_BYTES]).decode()}))
         await asyncio.sleep(FRAME_MS / 1000)
-    silence = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
-    for _ in range(int(1200 / FRAME_MS)):  # ~1.2s trailing silence → server VAD marks end-of-speech
-        await ws.send(json.dumps({"type": "audio", "audio": silence}))
+
+
+async def _send_silence(ws, seconds: float) -> None:
+    frame = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
+    for _ in range(int(seconds * 1000 / FRAME_MS)):
+        await ws.send(json.dumps({"type": "audio", "audio": frame}))
         await asyncio.sleep(FRAME_MS / 1000)
+
+
+async def _stream_audio(ws, pcm: bytes) -> None:
+    await _send_pcm(ws, pcm)
+    await _send_silence(ws, VAD_CLOSE_SILENCE_S)
 
 
 async def _linger_silence(ws, state: dict, seconds: float) -> None:

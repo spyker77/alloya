@@ -25,6 +25,8 @@
 		multiple?: boolean;
 		/** `"lg"` gives the zone more presence — for pages where upload is the primary action. */
 		size?: 'default' | 'lg';
+		/** Fills the idle state with the muted surface, so the zone reads as an area rather than an outline. */
+		filled?: boolean;
 		/** Show error/invalid border. */
 		invalid?: boolean;
 		/** Active processing state — replaces the icon/label with a spinner + status copy. */
@@ -49,6 +51,7 @@
 		maxSizeText,
 		multiple = false,
 		size = 'default',
+		filled = false,
 		invalid = false,
 		loading = false,
 		loadingText,
@@ -134,7 +137,7 @@
 				? 'border-primary bg-primary/5 cursor-copy'
 				: invalid || rejection
 					? 'border-destructive cursor-pointer'
-					: 'border-muted-foreground/25 hover:border-muted-foreground/50 cursor-pointer',
+					: cn('border-muted-foreground/25 hover:border-muted-foreground/50 cursor-pointer', filled && 'bg-muted/30'),
 		className
 	)}
 	ondragenter={handleDragEnter}

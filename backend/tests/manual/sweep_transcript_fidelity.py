@@ -7,6 +7,7 @@ import orjson
 import websockets
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
+from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_output import process_response_output
 from src.handlers.call_helpers.session import build_yandex_session_update
@@ -56,7 +57,7 @@ async def _capture_turn(ws) -> dict:
 
 async def _check_turn(turn_out: dict, tools: ToolClassification) -> tuple[str, list[str]]:
     # Replay the real leak-gating + commit logic over the captured events, then assert fidelity.
-    turn = TurnEngine()
+    turn = TurnEngine(ConversationClock().now)
     audio_total = 0
     for kind, delta in turn_out["events"]:
         if kind == "text":

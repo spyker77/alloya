@@ -15,6 +15,8 @@ from pydantic_ai import Agent
 from src.infrastructure.yandex import build_default_agent_model
 
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers, get_or_create_assistant_by_name
+from .eval_voice import RESPONSE_TIMEOUT as V_TIMEOUT
+from .eval_voice import TOOL_GRACE, _linger_silence, _stream_audio, _synth, _to_pcm24
 
 API_BASE_URL = "http://localhost:8000"
 WS_BASE_URL = "ws://localhost:8000"
@@ -378,8 +380,6 @@ def setup_team(auth_headers: dict) -> str:
 async def run_scenario(token: str, assistant_id: str, scenario: Scenario, barge_in: bool = False) -> RunResult:
     # Drives the REAL voice web-call (the only test surface — the text chat playground was removed): each
     # caller turn is TTS'd and streamed as PCM16; handoffs/tool-calls/transcripts come back over the socket.
-    from .eval_voice import RESPONSE_TIMEOUT as V_TIMEOUT
-    from .eval_voice import TOOL_GRACE, _linger_silence, _stream_audio, _synth, _to_pcm24
 
     url = f"{WS_BASE_URL}/api/playground/web-call?assistant_id={assistant_id}"
     subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]

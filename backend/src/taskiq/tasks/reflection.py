@@ -1,4 +1,5 @@
 import logging
+from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
 
@@ -19,15 +20,20 @@ from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import redis_context
+from src.infrastructure.storage import get_file
 from src.models.assistant import Assistant
 from src.models.assistant_guideline import AssistantGuideline
 from src.models.call import Call
 from src.models.message import Message
 from src.schemas.role_config import ROLE_CONFIGS
 from src.services.cost_tracking import CostService
+from src.services.knowledge_extraction import extract_off_loop
 from src.taskiq import broker
 
 logger = logging.getLogger(__name__)
+
+
+MAX_KNOWLEDGE_CHARS = 30_000  # bounds a pathological KB; reflection is off-band so this is cost, not latency
 
 
 def _format_transcript(messages: list[Message]) -> str:
@@ -40,6 +46,32 @@ def _format_transcript(messages: list[Message]) -> str:
     return "\n".join(lines)
 
 
+async def _knowledge_excerpt(storage_keys: list[str]) -> str:
+    parts: list[str] = []
+    total = 0
+    for key in storage_keys:
+        if total >= MAX_KNOWLEDGE_CHARS:
+            break
+        try:
+            raw = await get_file(key)
+        except Exception:
+            logger.warning(f"Reflection: could not read knowledge {key}")
+            continue
+        if not raw:
+            continue
+        try:
+            decoded = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            decoded = (await extract_off_loop(PurePosixPath(key).name, raw)).text
+            if decoded is None:
+                logger.warning(f"Reflection: knowledge {key} is neither text nor extractable; no facts from it")
+                continue
+        text = decoded[: MAX_KNOWLEDGE_CHARS - total]
+        parts.append(text)
+        total += len(text)
+    return "\n\n".join(parts)
+
+
 @broker.task
 async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
     call_uuid = UUID(call_id)
@@ -50,6 +82,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
             .options(
                 selectinload(Call.messages),
                 selectinload(Call.assistant).selectinload(Assistant.guidelines),
+                selectinload(Call.assistant).selectinload(Assistant.knowledge_documents),
             )
             .where(Call.id == call_uuid)
         )
@@ -81,6 +114,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
         if outcome is None:
             return {"status": "skipped", "reason": "no_outcome"}
 
+        knowledge_keys = [d.storage_key for d in assistant.knowledge_documents]
         outcome_summary = call.outcome_summary
         sentiment = call.sentiment
         sentiment_score = call.sentiment_score
@@ -93,6 +127,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
             return {"status": "skipped", "reason": "lock_held"}
 
     try:
+        knowledge = await _knowledge_excerpt(knowledge_keys)
         reflection = await run_reflection(
             role=role,
             role_name=config.name,
@@ -102,6 +137,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
             sentiment=sentiment,
             sentiment_score=sentiment_score,
             existing_guidelines=existing_active,
+            knowledge=knowledge,
         )
 
         if reflection is None:

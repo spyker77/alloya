@@ -16,6 +16,7 @@
 		icon: IconComponent;
 		colorClass: string;
 		description?: () => string;
+		heading?: () => string;
 	}
 
 	interface TabItem {
@@ -161,6 +162,16 @@
 			role="menu"
 		>
 			{#each openChildren as child, ci (child.href ?? `action-${ci}`)}
+				{#if child.heading}
+					<p
+						class={cn(
+							'text-muted-foreground px-3 pb-2 text-xs font-semibold tracking-wider uppercase',
+							ci === 0 ? 'pt-1' : 'border-border mt-2 border-t pt-3'
+						)}
+					>
+						{child.heading()}
+					</p>
+				{/if}
 				{#if child.href}
 					<a
 						href={child.href}

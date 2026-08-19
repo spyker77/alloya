@@ -13,6 +13,7 @@ from livekit import api, rtc
 from src.config import CONFIG
 from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
+from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.handlers.call_helpers.telephony.livekit_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
 
 logger = logging.getLogger(__name__)
@@ -165,10 +166,23 @@ async def run_bridge(
         if d.digit:  # IVR keypress -> call.py's dtmf_handler (booking codes, menu navigation)
             dtmf.put_nowait(d.digit)
 
+    async def release_stranded_caller() -> None:
+        remote = list(room.remote_participants.values())
+        if not any(p.identity == sip_identity for p in remote):
+            return
+        others = [p.identity for p in remote if p.identity != sip_identity]
+        if others:
+            logger.info(f"bridge is leaving '{room_name}' but {others} can still talk to the caller — room kept")
+            return
+        logger.warning(f"bridge is leaving '{room_name}' with the caller alone in it — terminating the room")
+        with contextlib.suppress(Exception):
+            await LiveKitControlClient().terminate_call(room_name)
+
     async with contextlib.AsyncExitStack() as stack:
         stack.push_async_callback(source.aclose)
         stack.push_async_callback(room.disconnect)
         await room.connect(livekit_url, token, options=rtc.RoomOptions(auto_subscribe=True))
+        stack.push_async_callback(release_stranded_caller)
         await room.local_participant.publish_track(
             out_track,
             rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE),
@@ -230,9 +244,13 @@ async def run_bridge(
         stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
         await stack.enter_async_context(contextlib.aclosing(stream))
         suppressor = build_noise_suppressor()
+        caller_frames = 0
+        started_at = time.monotonic()
 
         async def room_to_ws() -> None:
+            nonlocal caller_frames
             async for ev in stream:
+                caller_frames += 1
                 frame = suppressor.process(bytes(ev.frame.data))
                 await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
 
@@ -297,6 +315,12 @@ async def run_bridge(
                 if t is not hangup and (exc := t.exception()) is not None:
                     logger.warning(f"bridge worker crashed in '{room_name}'", exc_info=exc)
         finally:
+            # Media seconds far below wall seconds means the FFI stream went quiet without an EOS.
+            wall = time.monotonic() - started_at
+            logger.info(
+                f"bridge '{room_name}' forwarded {caller_frames} caller frames "
+                f"({caller_frames * FRAME_MS / 1000:.1f}s over {wall:.1f}s)"
+            )
             for t in (*workers, hangup):
                 t.cancel()
             results = await asyncio.gather(*workers, hangup, return_exceptions=True)

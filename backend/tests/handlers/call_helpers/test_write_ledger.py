@@ -135,7 +135,7 @@ async def test_the_cap_stops_a_runaway_before_it_reaches_the_customers_system(
     assert all(r.wrote for r in results[:MAX_WRITES_PER_CALL])
     for refused in results[MAX_WRITES_PER_CALL:]:
         assert refused.wrote is False
-        assert "оператор" in refused.text
+        assert "сотрудник" in refused.text
 
 
 async def test_the_cap_does_not_block_reads(

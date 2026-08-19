@@ -45,7 +45,7 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
     # Any builtin/control tool the prompt NAMES must be one the model actually has.
     for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK):
         if f"`{tool_def.name}`" in prompt or f"**{tool_def.name}**" in prompt:
-            assert tool_def.name in offered, f"prompt names {tool_def.name!r} but build_tools never offers it"
+            assert tool_def.name in offered
     # ...and every control/action tool the control plane owns must appear in NEITHER surface.
     owned = {END_CALL.name, TRANSFER_TO_HUMAN.name, SCHEDULE_CALLBACK.name}
     assert owned.isdisjoint(offered)
@@ -292,7 +292,8 @@ async def test_execute_integration_tool_returns_friendly_message_on_crash(
         output = await tool_dispatcher.execute_integration_tool("yclients_book_appointment", {})
 
     assert output is not None
-    assert "Не удалось" in output.text or "не удалось" in output.text
+    assert "не получается" in output.text  # a caller-safe apology, with no mention of systems or tools
+    assert "внешн" not in output.text.lower()
     assert output.wrote is False  # a crash never counts as a write
 
 
@@ -308,7 +309,4 @@ async def test_knowledge_check_does_not_cache_a_store_that_is_still_provisioning
     )
 
     assert await tool_dispatcher.check_knowledge() is False
-    assert tool_dispatcher.knowledge_checked is False, (
-        "caching has_knowledge=True with vector_store_id=None serves the WHOLE call with no file_search and "
-        "logs nothing — measured as 1 call in 5 answering «нет такой информации» on every single turn"
-    )
+    assert tool_dispatcher.knowledge_checked is False

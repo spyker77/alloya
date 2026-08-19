@@ -120,10 +120,10 @@
 			const today = new Date().toDateString();
 			isReturningToday = localStorage.getItem('alloya:dash:lastVisit') === today;
 			localStorage.setItem('alloya:dash:lastVisit', today);
-			if ((summary?.total_calls ?? 0) > 0) {
+			if ((summary?.total_calls ?? 0) === 1) {
 				celebrateFirstCall = localStorage.getItem('alloya:dash:firstCall') !== '1';
-				localStorage.setItem('alloya:dash:firstCall', '1');
 			}
+			if ((summary?.total_calls ?? 0) > 0) localStorage.setItem('alloya:dash:firstCall', '1');
 			flourishSeen = sessionStorage.getItem('alloya:dash:flourished') === '1'; // play once per tab session, not every in-session nav
 			sessionStorage.setItem('alloya:dash:flourished', '1');
 		} catch {

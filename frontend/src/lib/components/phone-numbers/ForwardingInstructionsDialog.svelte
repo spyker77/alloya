@@ -112,6 +112,16 @@
 				</ul>
 
 				<p class="text-muted-foreground text-xs">{m.settings_phonefwd_instructions_carriers()}</p>
+				<p class="text-xs">
+					<a
+						href="/solutions/call-forwarding"
+						target="_blank"
+						rel="noopener"
+						class="text-primary font-medium hover:underline"
+					>
+						{m.settings_phonefwd_guide_link()} →
+					</a>
+				</p>
 				<p class="text-muted-foreground text-xs">{m.settings_phonefwd_instructions_mts_caveat()}</p>
 				<p class="text-muted-foreground text-xs">
 					{m.settings_phonefwd_instructions_cancel({ code: FORWARDING_CANCEL_CODE })}

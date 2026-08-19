@@ -294,7 +294,8 @@ async def _run_reschedule_appointment(client: YclientsClient, args: dict[str, An
     confirmed = updated.get("datetime")
     if not confirmed:
         return IntegrationOutcome.written(
-            f"Запрос на перенос записи №{record_id} отправлен. Салон подтвердит новое время отдельно.",
+            "Перенос отправлен, но подтверждения по нему пока нет. Скажи собеседнику, что новое время "
+            "нужно уточнить, и предложи соединить с сотрудником. НЕ обещай, что с ним свяжутся сами.",
             str(record_id),
         )
     moved_to = str(confirmed)[:16].replace("T", " ")
