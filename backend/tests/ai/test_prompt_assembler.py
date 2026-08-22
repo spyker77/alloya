@@ -4,6 +4,7 @@ import pytest
 
 from src.ai.prompt_assembler import (
     CONVERSATIONAL_RULES,
+    KB_SYNTH_INSTRUCTIONS,
     KNOWLEDGE_BASE_HINT,
     TOOL_RESULT_CLOSE,
     TOOL_RESULT_OPEN,
@@ -13,7 +14,10 @@ from src.ai.prompt_assembler import (
     _build_voice_contract,
     assemble_system_prompt,
     build_opening_directive,
+    call_context_block,
+    callback_context_block,
     fence_tool_result,
+    kb_synth_instructions,
 )
 from src.ai.tool_definitions import SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
 
@@ -201,6 +205,12 @@ def test_knowledge_base_hint_forbids_confabulation():
     hint = KNOWLEDGE_BASE_HINT.lower()
     for forbidden in ("цены", "телефон", "сроки"):
         assert forbidden in hint
+
+
+def test_knowledge_base_hint_compresses_dense_facts_with_a_concrete_example():
+    assert "назови главное" in KNOWLEDGE_BASE_HINT
+    assert "не зачитывай всё подряд" in KNOWLEDGE_BASE_HINT
+    assert "Рассказать подробнее про уровни?" in KNOWLEDGE_BASE_HINT
 
 
 def test_user_prompt_appended():
@@ -464,3 +474,44 @@ def test_build_opening_directive_carries_the_line_verbatim_and_scopes_it():
     assert line in directive  # exact wording, so a 152-ФЗ consent line is delivered word-for-word
     assert "больше никогда не повторяй" in directive  # scoped to the opening turn — no re-greet mid-call
     assert directive.startswith("## Первая реплика")  # its own section, appended to the prompt for the opening push
+
+
+def test_the_off_band_voice_carries_the_assistants_name_and_grammatical_gender():
+    feminine = kb_synth_instructions("Мария из продаж", "тарифы и оплата", "marina")
+    masculine = kb_synth_instructions("Алексей из поддержки", None, "zahar")
+
+    assert "Мария из продаж" in feminine
+    assert "тарифы и оплата" in feminine
+    assert "женском роде" in feminine
+    assert "Алексей из поддержки" in masculine
+    assert "мужском роде" in masculine
+    assert "женском роде" not in masculine
+
+
+def test_the_off_band_voice_speaks_briefly_and_never_narrates_the_search():
+    assert "Одно-три" in KB_SYNTH_INSTRUCTIONS
+    assert "назови только главное" in KB_SYNTH_INSTRUCTIONS
+    assert "не зачитывай всё подряд" in KB_SYNTH_INSTRUCTIONS
+    assert "«Я узнала»" in KB_SYNTH_INSTRUCTIONS
+    assert "как будто знаешь его всегда" in KB_SYNTH_INSTRUCTIONS
+
+
+def test_callback_context_block_carries_the_notes_into_the_prompt():
+    block = callback_context_block("уточнить, когда человек придёт на работу")
+
+    assert "ОБРАТНЫЙ звонок" in block
+    assert "уточнить, когда человек придёт на работу" in block
+    assert callback_context_block(None).endswith("откуда звонишь.")
+
+
+def test_call_context_block_frames_the_briefing_as_company_input():
+    block = call_context_block("Заказ №123 готов, доставка в пятницу — сообщить клиенту.")
+
+    assert "Цель этого звонка" in block
+    assert "Заказ №123 готов, доставка в пятницу — сообщить клиенту." in block
+    assert "своими словами" in block
+
+
+def test_call_context_block_is_empty_without_a_briefing():
+    assert call_context_block(None) == ""
+    assert call_context_block("") == ""

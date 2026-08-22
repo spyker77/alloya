@@ -21,4 +21,5 @@ export interface PlaygroundMessage {
 	done?: boolean;
 	filename?: string;
 	file_id?: string;
+	item_id?: string | null;
 }

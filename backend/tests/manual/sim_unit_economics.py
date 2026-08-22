@@ -276,14 +276,13 @@ class AgentSpec:
     schema_chars: int  # pydantic-ai forces the output schema into every request
     fixed_extra_chars: int  # user-prompt boilerplate
     transcript_turns: int  # 0 = whole transcript
-    includes_system_prompt: bool  # outcome_agent.py:113 injects the live assistant prompt verbatim
+    includes_system_prompt: bool  # post_call_agent's user prompt carries the live assistant prompt verbatim
     output_tokens_base: int
     output_tokens_per_caller_turn: float
 
 
-CONTROL_AGENT = AgentSpec("Control plane (route/end/escalate)", 5_280, 1_382, 195, 12, False, 60, 0.0)
-SENTIMENT_AGENT = AgentSpec("Sentiment + summary", 2_245, 1_328, 41, 0, False, 80, 12.0)
-OUTCOME_AGENT = AgentSpec("Outcome classification", 3_023, 1_493, 34, 0, True, 200, 0.0)
+CONTROL_AGENT = AgentSpec("Control plane (route/end/escalate)", 7_441, 1_598, 195, 12, False, 60, 0.0)
+POST_CALL_AGENT = AgentSpec("Post-call analysis (sentiment+summary+outcome)", 5_077, 3_110, 120, 0, True, 280, 12.0)
 FRAUD_AGENT = AgentSpec("Fraud detection", 2_551, 1_208, 95, 0, False, 60, 0.0)
 REFLECTION_AGENT = AgentSpec("Self-learning reflection", 5_204, 1_809, 41, 0, False, 300, 0.0)
 
@@ -381,8 +380,7 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
     control_runs = shape.caller_turns * assume.control_runs_per_caller_turn
     control = control_runs * agent_call_rub(CONTROL_AGENT, shape, assume)
 
-    post = agent_call_rub(SENTIMENT_AGENT, shape, assume)
-    post += agent_call_rub(OUTCOME_AGENT, shape, assume)
+    post = agent_call_rub(POST_CALL_AGENT, shape, assume)
     post += agent_call_rub(FRAUD_AGENT, shape, assume)
     if assume.reflection_enabled:
         post += agent_call_rub(REFLECTION_AGENT, shape, assume)

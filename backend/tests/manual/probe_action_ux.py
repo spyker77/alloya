@@ -2,6 +2,8 @@ import argparse
 import asyncio
 import sys
 
+from src.handlers.call_helpers.control_plane import CALLBACK_UNAVAILABLE_LINE, ESCALATE_LINE
+
 from ._conversation_spec import Expect, Scenario, _salon_config, _setup_assistant
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
 from .eval_voice import API_BASE_URL, _run_conversation_audio
@@ -55,9 +57,9 @@ SCENARIOS = [
 ]
 
 MARKERS = {
-    "callback-scheduled": "в назначенное время",
-    "callback-unavailable": "уточните, пожалуйста, дату",
-    "escalate-announced": "соединяю вас с сотрудником",
+    "callback-scheduled": "готово, перезвоним",
+    "callback-unavailable": CALLBACK_UNAVAILABLE_LINE.lower(),
+    "escalate-announced": ESCALATE_LINE.lower(),
 }
 # A committed action the caller experiences as done — an unexpected one on a no-action scenario is a false-fire.
 POSITIVE = {"callback-scheduled", "escalate-announced"}

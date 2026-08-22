@@ -60,7 +60,7 @@ async def test_a_preview_asks_for_an_mp3_container(synthesizer):
 
 @pytest.mark.parametrize("sample_rate", [8000, 24000])
 async def test_an_injected_line_asks_for_raw_pcm_at_exactly_that_rate(synthesizer, sample_rate):
-    await synthesize_injected_line("привет", "alena", "neutral", sample_rate)
+    await synthesize_injected_line("привет", "alena", "neutral", sample_rate, TTS_INJECTED_TIMEOUT_SECONDS)
 
     raw = synthesizer.requests[0].output_audio_spec.raw_audio
     assert raw.sample_rate_hertz == sample_rate
@@ -76,19 +76,19 @@ async def test_voice_and_role_reach_the_service(synthesizer):
 
 
 async def test_the_text_reaches_the_service_intact(synthesizer):
-    await synthesize_injected_line("Вы на связи?", "alena", "neutral", 8000)
+    await synthesize_injected_line("Вы на связи?", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
 
     assert synthesizer.requests[0].text == "Вы на связи?"
 
 
 async def test_loudness_is_normalised_so_injected_lines_match_the_call(synthesizer):
-    await synthesize_injected_line("привет", "alena", "neutral", 8000)
+    await synthesize_injected_line("привет", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
 
     assert synthesizer.requests[0].loudness_normalization_type == tts_pb2.UtteranceSynthesisRequest.LUFS
 
 
 async def test_every_streamed_chunk_is_concatenated(synthesizer):
-    audio = await synthesize_injected_line("привет", "alena", "neutral", 8000)
+    audio = await synthesize_injected_line("привет", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
 
     assert audio == EXPECTED_AUDIO
 
@@ -143,7 +143,7 @@ async def test_a_live_call_gets_a_far_tighter_deadline_than_a_dashboard_preview(
 
     monkeypatch.setattr(speechkit, "get_ai_studio", lambda: type("Studio", (), {"speechkit": Recorder()})())
     for call in (
-        synthesize_injected_line("привет", "alena", "neutral", 8000),
+        synthesize_injected_line("привет", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS),
         synthesize_preview_clip("привет", "alena", "neutral"),
     ):
         with pytest.raises(RuntimeError):

@@ -336,25 +336,86 @@ def test_production_never_builds_a_clockless_turn_engine():
 def test_a_barge_in_still_cuts_a_response_the_caller_is_only_part_way_through():
     eng = _engine()
     eng.on_audio_delta("A", _CHUNK)
-    eng.hold_playback_until(eng._clock_box["t"] + 50.0)  # the host's real playback deadline
+    eng.hold_playback_until(eng._clock_box["t"] + 50.0)
     _advance(eng, 2.0)
     eng.on_response_done()
 
-    _advance(eng, 4.0)  # the caller is 6s into hearing a 50s answer and cuts in
+    _advance(eng, 4.0)
     intents = eng.on_speech_started()
 
     assert [i for i in intents if isinstance(i, TruncateResponse)]
 
 
-def test_a_late_barge_in_never_asks_the_provider_to_cut_past_the_end_of_the_audio():
+def test_cutting_the_previous_answers_tail_does_not_mark_the_next_answer_interrupted():
     eng = _engine()
     eng.on_audio_delta("A", _CHUNK)
-    eng.hold_playback_until(eng._clock_box["t"] + 1.0)  # one second of audio
+    eng.hold_playback_until(eng._clock_box["t"] + 50.0)
     eng.on_response_done()
+    _advance(eng, 4.0)
+    eng.on_speech_started()
+    assert eng.heard_ms is not None
 
-    _advance(eng, 5.0)  # the caller speaks four seconds after the answer finished
+    eng.on_audio_delta("B", _CHUNK)
+
+    assert eng.heard_ms is None
+    assert eng.was_interrupted() is False
+
+
+def test_speaking_after_the_playback_window_lapses_never_stamps_the_finished_answer():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    eng.hold_playback_until(eng._clock_box["t"] + 2.0)
+    eng.on_response_done()
+    _advance(eng, 5.0)
+
+    assert eng.on_speech_started() == []
+    assert eng.heard_ms is None
+    assert eng.was_interrupted() is False
+
+
+def test_speaking_inside_the_playback_window_still_truncates_the_tail():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    eng.hold_playback_until(eng._clock_box["t"] + 30.0)
+    eng.on_response_done()
+    _advance(eng, 3.0)
+
     intents = eng.on_speech_started()
 
-    cuts = [i for i in intents if isinstance(i, TruncateResponse)]
-    assert cuts
-    assert cuts[0].audio_end_ms <= 1000
+    assert len(intents) == 1
+    assert eng.heard_ms is not None
+
+
+def test_the_browsers_playhead_shrinks_the_playback_window():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    eng.hold_playback_until(eng._clock_box["t"] + 30.0)
+
+    eng.on_playback_position("A", 1500)
+
+    assert eng.playback_until == eng.response_start_monotonic + 1.5
+    _advance(eng, 3.0)
+    assert eng.played_ms() == 1500  # the truncate uses what the browser really played, not the estimate
+
+
+def test_a_playhead_report_never_grows_the_window():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    eng.hold_playback_until(eng._clock_box["t"] + 2.0)
+
+    eng.on_playback_position("A", 60_000)
+
+    assert eng.playback_until == eng.response_start_monotonic + 2.0
+
+
+def test_a_stale_playhead_report_for_a_finished_item_is_ignored():
+    eng = _engine()
+    eng.on_audio_delta("A", _CHUNK)
+    eng.hold_playback_until(eng._clock_box["t"] + 30.0)
+    eng.on_audio_delta("B", _CHUNK)  # a new utterance took the slot
+    before = eng.playback_until
+
+    eng.on_playback_position("A", 100)
+    eng.on_playback_position(None, 100)
+
+    assert eng.playback_until == before

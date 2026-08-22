@@ -1,9 +1,11 @@
 import asyncio
 import base64
 import contextlib
+import functools
 import logging
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx2
 import orjson
@@ -20,6 +22,19 @@ logger = logging.getLogger(__name__)
 
 
 SAMPLE_RATE = 8000  # mulaw 8k — call.py's media-stream contract and the SIP G.711 source
+REJECTION_LINE = "К сожалению, сейчас не можем принять звонок. Пожалуйста, перезвоните позже."
+REJECTION_ASSET = str(Path(__file__).parent / "assets" / "rejection_line_8k.pcm")
+
+
+@functools.cache
+def rejection_pcm() -> bytes | None:
+    try:
+        return Path(REJECTION_ASSET).read_bytes()
+    except OSError:
+        logger.warning("rejection asset missing — a refused caller will hear a silent teardown")
+        return None
+
+
 FRAME_MS = 20  # 160-sample frames; matches the provider's 20ms chunk so call.py's timestamp math holds
 SIP_WAIT_TIMEOUT = 30.0  # free the room if no SIP caller joins (failed/abandoned call)
 WS_OPEN_TIMEOUT = 10.0  # explicit bound on the media-stream WS handshake (was the websockets 10s default)
@@ -27,6 +42,9 @@ WS_OPEN_TIMEOUT = 10.0  # explicit bound on the media-stream WS handshake (was t
 ATTR_CALLER = "sip.phoneNumber"
 ATTR_CALLED = "sip.trunkPhoneNumber"
 ATTR_CALL_ID = "sip.callID"
+
+DTMF_CODES = {**{str(d): d for d in range(10)}, "*": 10, "#": 11}  # RFC 4733 event codes
+DTMF_INTERTONE_GAP_S = 0.25
 
 TRACK_CALLER = "caller"
 TRACK_OPERATOR = "operator"
@@ -161,6 +179,10 @@ async def run_bridge(
         if _is_sip_participant(participant):
             conversation_over.set()
 
+    @room.on("disconnected")
+    def _on_room_disconnected(reason):
+        conversation_over.set()
+
     @room.on("sip_dtmf_received")
     def _on_dtmf(d):
         if d.digit:  # IVR keypress -> call.py's dtmf_handler (booking codes, menu navigation)
@@ -210,8 +232,13 @@ async def run_bridge(
                     session_id=room_name,
                 )
             except httpx2.HTTPStatusError as e:
-                # 503 (no capacity) / 422 (rejected) — release the caller cleanly, don't crash.
+                # 503 (no capacity) / 422 (rejected) — tell the caller, then release cleanly, don't crash.
                 logger.warning(f"inbound webhook rejected '{room_name}' ({e.response.status_code}); tearing down")
+                pcm = rejection_pcm()
+                if pcm is not None:
+                    with contextlib.suppress(Exception):
+                        await source.capture_frame(rtc.AudioFrame(pcm, SAMPLE_RATE, 1, len(pcm) // 2))
+                        await source.wait_for_playout()
                 return
             logger.info(f"call {call_id} created; connecting media stream")
 
@@ -277,6 +304,13 @@ async def run_bridge(
                             marks.get_nowait()
                     case "mark":
                         playout.put_nowait(mark_name(msg))
+                    case "send_dtmf":
+                        for digit in msg.get("digits", ""):
+                            code = DTMF_CODES.get(digit)
+                            if code is None:
+                                continue
+                            await room.local_participant.publish_dtmf(code=code, digit=digit)
+                            await asyncio.sleep(DTMF_INTERTONE_GAP_S)
 
         async def room_playout() -> None:
             while True:

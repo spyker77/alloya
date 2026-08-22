@@ -201,19 +201,12 @@ async def test_get_single_call_wrong_user(test_client, create_test_user, create_
     assert response.status_code == 404
 
 
-async def test_get_call_with_latency(test_client, auth_headers, create_call, db_session):
+async def test_get_call_latency_is_the_felt_wait_not_model_speed(test_client, auth_headers, create_call, db_session):
     call = await create_call(
         cost_details={
             "price_total_usd": 0.01,
             "turn_latency": {
                 "turn_count": 4,
-                "pipeline": {
-                    "min": 320.1,
-                    "max": 890.5,
-                    "mean": 512.3,
-                    "median": 450.0,
-                    "values_ms": [320.1, 430.0, 470.0, 890.5],
-                },
                 "inference": {
                     "min": 280.0,
                     "max": 800.0,
@@ -221,7 +214,7 @@ async def test_get_call_with_latency(test_client, auth_headers, create_call, db_
                     "median": 400.0,
                     "values_ms": [280.0, 380.0, 420.0, 800.0],
                 },
-                "vad": {"min": 30.0, "max": 90.0, "mean": 55.0, "median": 50.0, "values_ms": [30.0, 45.0, 55.0, 90.0]},
+                "felt": {"min": 760.0, "max": 1500.0, "mean": 1130.0, "median": 1130.0, "values_ms": [760.0, 1500.0]},
             },
         }
     )
@@ -230,14 +223,31 @@ async def test_get_call_with_latency(test_client, auth_headers, create_call, db_
     response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
 
     assert response.status_code == 200
-    data = response.json()
-    latency = data["latency"]
+    latency = response.json()["latency"]
     assert latency is not None
-    assert latency["median_ms"] == 400.0
-    assert latency["avg_ms"] == 450.0
-    assert latency["min_ms"] == 280.0
-    assert latency["max_ms"] == 800.0
-    assert latency["turn_count"] == 4
+    assert latency["median_ms"] == 1130.0
+    assert latency["avg_ms"] == 1130.0
+    assert latency["min_ms"] == 760.0
+    assert latency["max_ms"] == 1500.0
+    assert latency["turn_count"] == 2
+
+
+async def test_a_call_with_only_model_speed_stats_shows_no_latency(test_client, auth_headers, create_call, db_session):
+    call = await create_call(
+        cost_details={
+            "price_total_usd": 0.01,
+            "turn_latency": {
+                "turn_count": 2,
+                "inference": {"min": 280.0, "max": 800.0, "mean": 540.0, "median": 540.0, "values_ms": [280.0, 800.0]},
+            },
+        }
+    )
+    await db_session.commit()
+
+    response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["latency"] is None
 
 
 async def test_get_call_exposes_the_transfer_handover_offset(test_client, auth_headers, create_call, db_session):
@@ -333,9 +343,7 @@ async def test_get_call_latency_zero_turns(test_client, auth_headers, create_cal
             "price_total_usd": 0.0,
             "turn_latency": {
                 "turn_count": 0,
-                "pipeline": {"min": 0.0, "max": 0.0, "mean": 0.0, "median": 0.0, "values_ms": []},
                 "inference": {"min": 0.0, "max": 0.0, "mean": 0.0, "median": 0.0, "values_ms": []},
-                "vad": {"min": 0.0, "max": 0.0, "mean": 0.0, "median": 0.0, "values_ms": []},
             },
         }
     )
@@ -347,7 +355,7 @@ async def test_get_call_latency_zero_turns(test_client, auth_headers, create_cal
     assert response.json()["latency"] is None
 
 
-async def test_get_call_includes_latency(test_client, auth_headers, create_call, db_session):
+async def test_a_july_era_blob_without_felt_shows_no_latency(test_client, auth_headers, create_call, db_session):
     call = await create_call(
         cost_details={
             "turn_latency": {
@@ -363,7 +371,7 @@ async def test_get_call_includes_latency(test_client, auth_headers, create_call,
     response = await test_client.get(f"/calls/{call.id}", headers=auth_headers)
 
     assert response.status_code == 200
-    assert response.json()["latency"]["median_ms"] == 350.0  # inference median (platform response latency)
+    assert response.json()["latency"] is None
 
 
 async def test_list_calls_is_lean(test_client, auth_headers, create_call, db_session):

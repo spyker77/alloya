@@ -7,7 +7,7 @@ from tests.manual._speechkit_probe import CALLER_LINE, OPERATOR_LINE, SAMPLE_RAT
 
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum
-from src.infrastructure.speechkit import get_ai_studio, synthesize_injected_line
+from src.infrastructure.speechkit import TTS_INJECTED_TIMEOUT_SECONDS, get_ai_studio, synthesize_injected_line
 
 PRICING_URL = "https://aistudio.yandex.ru/docs/ru/speechkit/pricing"
 
@@ -253,8 +253,20 @@ async def stt_bistream(mono_pcm: bytes) -> dict:
 async def run_stt_lane() -> list[dict]:
     print("\n=== LANE B — STT: which recognition tier for the post-transfer transcript? ===")
     print("synthesising ground truth at 8 kHz via our own TTS...")
-    caller = await synthesize_injected_line(CALLER_LINE, YandexVoiceEnum.ALENA.value, "neutral", SAMPLE_RATE)
-    operator = await synthesize_injected_line(OPERATOR_LINE, YandexVoiceEnum.ERMIL.value, "neutral", SAMPLE_RATE)
+    caller = await synthesize_injected_line(
+        CALLER_LINE,
+        YandexVoiceEnum.ALENA.value,
+        "neutral",
+        SAMPLE_RATE,
+        TTS_INJECTED_TIMEOUT_SECONDS,
+    )
+    operator = await synthesize_injected_line(
+        OPERATOR_LINE,
+        YandexVoiceEnum.ERMIL.value,
+        "neutral",
+        SAMPLE_RATE,
+        TTS_INJECTED_TIMEOUT_SECONDS,
+    )
     print(f"  caller {speech_seconds(caller):.1f}s, operator {speech_seconds(operator):.1f}s")
 
     mono_wav = to_wav(caller, 1)

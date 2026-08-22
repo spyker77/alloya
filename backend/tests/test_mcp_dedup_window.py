@@ -20,9 +20,9 @@ def login(test_user):
     return test_user
 
 
-async def place(number: str, assistant_id: str, moment: datetime):
+async def place(number: str, assistant_id: str, moment: datetime, context: str | None = None):
     with patch("src.mcp_server.utcnow", return_value=moment):
-        return await make_call(called_number=number, assistant_id=assistant_id)
+        return await make_call(called_number=number, assistant_id=assistant_id, context=context)
 
 
 async def test_two_seconds_across_a_minute_boundary_is_still_one_dial(test_user, create_assistant, create_phone_number):
@@ -84,3 +84,27 @@ async def test_a_different_assistant_is_never_collapsed(test_user, create_assist
     other = await place(number, str(two.id), at(13, 0, 6))
 
     assert first.call_id != other.call_id
+
+
+async def test_a_different_context_is_a_different_call_not_a_replay(test_user, create_assistant, create_phone_number):
+    as_owner = login(test_user)
+    await create_phone_number(owner=test_user)
+    assistant = await create_assistant(owner=as_owner)
+    number = "+79001112299"
+
+    first = await place(number, str(assistant.id), at(14, 0, 5), context="Заказ №1 готов")
+    other = await place(number, str(assistant.id), at(14, 0, 6), context="Заказ №2 задерживается")
+
+    assert first.call_id != other.call_id
+
+
+async def test_a_retry_with_the_same_context_still_replays(test_user, create_assistant, create_phone_number):
+    as_owner = login(test_user)
+    await create_phone_number(owner=test_user)
+    assistant = await create_assistant(owner=as_owner)
+    number = "+79001112300"
+
+    first = await place(number, str(assistant.id), at(15, 0, 5), context="Заказ №1 готов")
+    repeat = await place(number, str(assistant.id), at(15, 0, 7), context="Заказ №1 готов")
+
+    assert repeat.call_id == first.call_id

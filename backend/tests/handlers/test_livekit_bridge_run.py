@@ -63,7 +63,7 @@ class _FakeRoom:
     def __init__(self, participants: dict) -> None:
         self._handlers: dict = {}
         self.remote_participants = participants
-        self.local_participant = MagicMock(publish_track=AsyncMock())
+        self.local_participant = MagicMock(publish_track=AsyncMock(), publish_dtmf=AsyncMock())
         self.connect = AsyncMock()
         self.disconnect = AsyncMock()
 
@@ -300,6 +300,34 @@ async def test_ws_media_is_captured_into_room(monkeypatch):
     await _hangup(room, task)
 
     source.capture_frame.assert_awaited()
+
+
+def test_the_rejection_asset_is_committed_playable_pcm():
+    pcm = lb.rejection_pcm()
+
+    assert pcm is not None  # a refused caller must hear the apology — the asset ships with the code
+    assert len(pcm) % 2 == 0  # PCM16
+    seconds = len(pcm) / 2 / lb.SAMPLE_RATE
+    assert 2.0 < seconds < 15.0  # a spoken sentence, not a truncated stub and not a runaway blob
+
+
+async def test_ws_send_dtmf_publishes_tones_with_rfc_codes(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    ws = _FakeWS(incoming=[orjson.dumps({"event": "send_dtmf", "digits": "1x*#9"}).decode()])
+    _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
+
+    task = await _start(room)
+    await asyncio.sleep(1.2)  # four valid tones with the inter-tone gap between them
+    await _hangup(room, task)
+
+    published = [c.kwargs for c in room.local_participant.publish_dtmf.await_args_list]
+    assert published == [
+        {"code": 1, "digit": "1"},
+        {"code": 10, "digit": "*"},
+        {"code": 11, "digit": "#"},
+        {"code": 9, "digit": "9"},
+    ]  # the junk «x» is dropped, never guessed
 
 
 async def test_ws_clear_flushes_playout_on_bargein(monkeypatch):

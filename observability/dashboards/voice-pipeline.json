@@ -1,10 +1,11 @@
 {
-  "version": 5,
-  "dashboardId": "",
+  "version": 8,
+  "dashboardId": "7469711907528638464",
   "title": "Voice Pipeline",
   "description": "Voice-AI turn-latency SLOs and API health (alloya). PromQL/metrics.",
   "role": "",
-  "owner": "",
+  "owner": "svc-observability@alloya.ru",
+  "created": "2026-06-08T11:28:19.288371113Z",
   "tabs": [
     {
       "tabId": "default",
@@ -18,15 +19,15 @@
           "config": {
             "show_legends": true,
             "legends_position": null,
+            "unit": "milliseconds",
             "base_map": {
               "type": "osm"
             },
             "map_view": {
-              "zoom": 1,
-              "lat": 0,
-              "lng": 0
-            },
-            "unit": "milliseconds"
+              "zoom": 1.0,
+              "lat": 0.0,
+              "lng": 0.0
+            }
           },
           "queryType": "promql",
           "queries": [
@@ -49,7 +50,7 @@
               "config": {
                 "promql_legend": "p50",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             },
             {
@@ -71,7 +72,7 @@
               "config": {
                 "promql_legend": "p95",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             },
             {
@@ -93,15 +94,15 @@
               "config": {
                 "promql_legend": "p99",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             }
           ],
           "layout": {
             "x": 0,
-            "y": 0,
-            "w": 12,
-            "h": 8,
+            "y": 16,
+            "w": 48,
+            "h": 16,
             "i": 1
           }
         },
@@ -113,15 +114,15 @@
           "config": {
             "show_legends": true,
             "legends_position": null,
+            "unit": "milliseconds",
             "base_map": {
               "type": "osm"
             },
             "map_view": {
-              "zoom": 1,
-              "lat": 0,
-              "lng": 0
-            },
-            "unit": "milliseconds"
+              "zoom": 1.0,
+              "lat": 0.0,
+              "lng": 0.0
+            }
           },
           "queryType": "promql",
           "queries": [
@@ -144,7 +145,7 @@
               "config": {
                 "promql_legend": "p50",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             },
             {
@@ -166,67 +167,16 @@
               "config": {
                 "promql_legend": "p95",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             }
           ],
           "layout": {
-            "x": 0,
-            "y": 8,
-            "w": 6,
-            "h": 8,
+            "x": 48,
+            "y": 16,
+            "w": 24,
+            "h": 16,
             "i": 2
-          }
-        },
-        {
-          "id": "p_vad",
-          "type": "line",
-          "title": "VAD latency (p95)",
-          "description": "",
-          "config": {
-            "show_legends": true,
-            "legends_position": null,
-            "base_map": {
-              "type": "osm"
-            },
-            "map_view": {
-              "zoom": 1,
-              "lat": 0,
-              "lng": 0
-            },
-            "unit": "milliseconds"
-          },
-          "queryType": "promql",
-          "queries": [
-            {
-              "query": "histogram_quantile(0.95, sum(rate(voice_turn_eou_delay_bucket[5m])) by (le))",
-              "vrlFunctionQuery": "",
-              "customQuery": true,
-              "fields": {
-                "stream": "voice_turn_eou_delay_bucket",
-                "stream_type": "metrics",
-                "x": [],
-                "y": [],
-                "z": [],
-                "filter": {
-                  "filterType": "group",
-                  "logicalOperator": "AND",
-                  "conditions": []
-                }
-              },
-              "config": {
-                "promql_legend": "p95",
-                "layer_type": "scatter",
-                "weight_fixed": 1
-              }
-            }
-          ],
-          "layout": {
-            "x": 6,
-            "y": 8,
-            "w": 6,
-            "h": 8,
-            "i": 3
           }
         },
         {
@@ -241,9 +191,9 @@
               "type": "osm"
             },
             "map_view": {
-              "zoom": 1,
-              "lat": 0,
-              "lng": 0
+              "zoom": 1.0,
+              "lat": 0.0,
+              "lng": 0.0
             }
           },
           "queryType": "promql",
@@ -267,15 +217,15 @@
               "config": {
                 "promql_legend": "turns/min",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             }
           ],
           "layout": {
             "x": 0,
-            "y": 16,
-            "w": 6,
-            "h": 8,
+            "y": 32,
+            "w": 24,
+            "h": 16,
             "i": 4
           }
         },
@@ -287,15 +237,15 @@
           "config": {
             "show_legends": true,
             "legends_position": null,
+            "unit": "milliseconds",
             "base_map": {
               "type": "osm"
             },
             "map_view": {
-              "zoom": 1,
-              "lat": 0,
-              "lng": 0
-            },
-            "unit": "milliseconds"
+              "zoom": 1.0,
+              "lat": 0.0,
+              "lng": 0.0
+            }
           },
           "queryType": "promql",
           "queries": [
@@ -318,15 +268,15 @@
               "config": {
                 "promql_legend": "mean",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             }
           ],
           "layout": {
-            "x": 6,
-            "y": 16,
-            "w": 6,
-            "h": 8,
+            "x": 48,
+            "y": 32,
+            "w": 57,
+            "h": 16,
             "i": 5
           }
         },
@@ -342,9 +292,9 @@
               "type": "osm"
             },
             "map_view": {
-              "zoom": 1,
-              "lat": 0,
-              "lng": 0
+              "zoom": 1.0,
+              "lat": 0.0,
+              "lng": 0.0
             }
           },
           "queryType": "promql",
@@ -368,15 +318,15 @@
               "config": {
                 "promql_legend": "req/s",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             }
           ],
           "layout": {
-            "x": 0,
-            "y": 24,
-            "w": 6,
-            "h": 8,
+            "x": 48,
+            "y": 0,
+            "w": 57,
+            "h": 16,
             "i": 6
           }
         },
@@ -388,15 +338,15 @@
           "config": {
             "show_legends": true,
             "legends_position": null,
+            "unit": "percent-1",
             "base_map": {
               "type": "osm"
             },
             "map_view": {
-              "zoom": 1,
-              "lat": 0,
-              "lng": 0
-            },
-            "unit": "percent-1"
+              "zoom": 1.0,
+              "lat": 0.0,
+              "lng": 0.0
+            }
           },
           "queryType": "promql",
           "queries": [
@@ -419,15 +369,15 @@
               "config": {
                 "promql_legend": "5xx ratio",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             }
           ],
           "layout": {
-            "x": 6,
-            "y": 24,
-            "w": 6,
-            "h": 8,
+            "x": 72,
+            "y": 16,
+            "w": 33,
+            "h": 16,
             "i": 7
           }
         },
@@ -439,15 +389,15 @@
           "config": {
             "show_legends": true,
             "legends_position": null,
+            "unit": "milliseconds",
             "base_map": {
               "type": "osm"
             },
             "map_view": {
-              "zoom": 1,
-              "lat": 0,
-              "lng": 0
-            },
-            "unit": "milliseconds"
+              "zoom": 1.0,
+              "lat": 0.0,
+              "lng": 0.0
+            }
           },
           "queryType": "promql",
           "queries": [
@@ -470,22 +420,25 @@
               "config": {
                 "promql_legend": "p95",
                 "layer_type": "scatter",
-                "weight_fixed": 1
+                "weight_fixed": 1.0
               }
             }
           ],
           "layout": {
             "x": 0,
-            "y": 32,
-            "w": 12,
-            "h": 8,
+            "y": 0,
+            "w": 48,
+            "h": 16,
             "i": 8
           }
         }
       ]
     }
   ],
-  "variables": null,
+  "variables": {
+    "list": [],
+    "showDynamicFilters": false
+  },
   "defaultDatetimeDuration": {
     "type": "relative",
     "relativeTimePeriod": "15m"

@@ -39,3 +39,17 @@ class CallPlaced(BaseModel):
     call_id: str = Field(description="UUID of the queued call — poll get_call for its status.")
     status: str = Field(description="Initial status: 'queued' (runs now) or 'scheduled' (runs at the requested time).")
     message: str = Field(description="Human-readable confirmation.")
+
+
+class CallCancelled(BaseModel):
+    call_id: str = Field(description="UUID of the cancelled call.")
+    status: str = Field(description="Resulting status — 'cancelled'.")
+    message: str = Field(description="Human-readable confirmation.")
+
+
+class PhoneNumberInfo(BaseModel):
+    id: str = Field(description="Phone number identifier (UUID) — pass to make_call as phone_number_id.")
+    phone_number: str = Field(description="The number, E.164.")
+    friendly_name: str | None = Field(description="Human label the workspace gave this number, if any.")
+    status: str = Field(description="Number status, e.g. 'active' or 'pending'.")
+    can_place_calls: bool = Field(description="Whether make_call can dial FROM this number right now.")

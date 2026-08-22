@@ -42,7 +42,7 @@ async def test_get_analytics_summary_empty(test_client, auth_headers):
 
 
 async def test_get_analytics_summary_with_date_filter(test_client, auth_headers, calls_with_data):
-    today = datetime.now(UTC).date()
+    today = datetime.now(ZoneInfo(CONFIG.TIMEZONE)).date()
     start_date = (today - timedelta(days=7)).isoformat()
     end_date = today.isoformat()
 
@@ -132,7 +132,7 @@ async def test_get_analytics_calls_monthly(test_client, auth_headers, calls_with
 
 
 async def test_get_analytics_calls_with_date_range(test_client, auth_headers, calls_with_data):
-    today = datetime.now(UTC).date()
+    today = datetime.now(ZoneInfo(CONFIG.TIMEZONE)).date()
     start_date = (today - timedelta(days=30)).isoformat()
     end_date = today.isoformat()
 

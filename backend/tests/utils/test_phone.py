@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from src import services
-from src.utils.phone import normalize_to_e164
+from src.utils.phone import extracted_callback_number, normalize_to_e164
 
 PHONE_FIELDS = frozenset({"called_number", "outgoing_number", "caller_number"})
 NORMALIZER = "normalize_to_e164"
@@ -117,3 +117,23 @@ def test_the_normalizer_folds_the_shapes_a_human_actually_types():
     assert normalize_to_e164("+7 999 123-45-67") == canonical
     assert normalize_to_e164("8 (999) 123 45 67") == canonical
     assert normalize_to_e164(canonical) == canonical
+
+
+@pytest.mark.parametrize(
+    ("spoken", "expected"),
+    [
+        ("89535930098", "+79535930098"),
+        ("восемь 953 593 00 98", "+79535930098"),
+        ("+7 953 593-00-98", "+79535930098"),
+        ("9535930098", "+79535930098"),
+        (None, None),
+        ("", None),
+        ("не диктовал", None),
+        ("593 00 98", None),
+        ("895359300987", None),
+        ("+375291234567", "+375291234567"),
+        ("12345678901234567890", None),
+    ],
+)
+def test_a_dictated_callback_number_is_normalized_or_discarded(spoken, expected):
+    assert extracted_callback_number(spoken) == expected

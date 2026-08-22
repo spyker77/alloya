@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -14,21 +15,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SpeakerEnum
+from src.enums.telephony import (
+    CallDirectionEnum,
+    CallStatusEnum,
+    PhoneNumberSourceEnum,
+    PhoneNumberStatusEnum,
+    SpeakerEnum,
+)
 from src.infrastructure.db import db_context
 from src.infrastructure.storage import get_file_url
 from src.models.call import Call
+from src.schemas.dial import CALL_CONTEXT_MAX_CHARS
 from src.schemas.mcp_telephony import (
     AssistantInfo,
+    CallCancelled,
     CallDetail,
     CallPlaced,
     CallSummary,
+    PhoneNumberInfo,
     TranscriptTurn,
 )
 from src.security.auth import bearer_token, resolve_workspace_from_api_key
 from src.security.destination_filter import allowed_country_codes_list
 from src.services.assistant import AssistantService
-from src.services.call import CallService
+from src.services.call import CallSearchTimeout, CallService
 from src.services.dial import (
     AssistantNotFound,
     BillingNotAllowed,
@@ -38,6 +48,7 @@ from src.services.dial import (
     ScheduledInPast,
     place_outbound_call,
 )
+from src.services.phone_number import PhoneNumberService
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -65,9 +76,9 @@ if CONFIG.DOMAIN and CONFIG.DOMAIN not in _mcp_allowed_hosts:
 telephony_mcp = MCPServer(
     "alloya",
     instructions=(
-        "Telephony tools for an alloya workspace: place outbound calls, read call "
-        "history and per-call details (transcripts and recordings), and list the "
-        "assistants available to run a call."
+        "Telephony tools for an alloya workspace: place and cancel outbound calls, read call "
+        "history and per-call details (transcripts and recordings), search past conversations, "
+        "and list the assistants and phone numbers available to run a call."
     ),
 )
 
@@ -115,6 +126,18 @@ def workspace_tool(annotations: ToolAnnotations):
     return decorate
 
 
+def _call_summary(call) -> CallSummary:
+    return CallSummary(
+        id=str(call.id),
+        direction=call.direction.value,
+        called_number=call.called_number,
+        status=call.status.value,
+        duration_seconds=call.duration or 0,
+        created_at=call.created_at.isoformat(),
+        summary=call.summary,
+    )
+
+
 def _transcript_turns(call) -> list[TranscriptTurn]:
     turns = []
     for m in sorted(call.messages, key=lambda m: m.sequence):
@@ -143,11 +166,19 @@ async def _send_unauthorized(send) -> None:
     await send({"type": "http.response.body", "body": b'{"error":"missing or invalid bearer token"}'})
 
 
-def _dedup_references(assistant_id: UUID, called_number: str, scheduled_at: datetime | None) -> list[str]:
+def _dedup_references(
+    assistant_id: UUID,
+    called_number: str,
+    scheduled_at: datetime | None,
+    context: str | None,
+) -> list[str]:
+    base = f"mcp:{assistant_id}:{called_number}"
+    if context:
+        base += f":{hashlib.sha1(context.encode()).hexdigest()[:8]}"
     if scheduled_at is not None:
-        return [f"mcp:{assistant_id}:{called_number}:{scheduled_at.isoformat()}"]
+        return [f"{base}:{scheduled_at.isoformat()}"]
     bucket = int(utcnow().timestamp() // MCP_DEDUP_WINDOW_SECONDS)
-    return [f"mcp:{assistant_id}:{called_number}:{bucket - back}" for back in range(MCP_DEDUP_LOOKBACK_WINDOWS)]
+    return [f"{base}:{bucket - back}" for back in range(MCP_DEDUP_LOOKBACK_WINDOWS)]
 
 
 async def _recent_duplicate(db: AsyncSession, workspace_id: UUID, references: list[str]) -> Call | None:
@@ -230,12 +261,31 @@ async def make_call(
             "call later. Omit to call now."
         ),
     ] = None,
+    phone_number_id: Annotated[
+        UUID | None,
+        Field(
+            description="Which of the workspace's numbers to call FROM — use list_phone_numbers to find IDs. "
+            "Omit for the workspace default."
+        ),
+    ] = None,
+    context: Annotated[
+        str | None,
+        Field(
+            max_length=CALL_CONTEXT_MAX_CHARS,
+            description=(
+                "Optional briefing for THIS call: why the assistant is calling and what it should know or "
+                "communicate (e.g. 'Заказ №123 готов, доставка в пятницу — сообщить клиенту'). The assistant "
+                "weaves it into the conversation in its own words; it supplements, not replaces, the "
+                "assistant's standing instructions."
+            ),
+        ),
+    ] = None,
 ) -> CallPlaced:
-    """Place an outbound call: an alloya assistant dials the number and speaks with whoever answers. Runs
-    asynchronously — poll get_call for the outcome.
+    """Place an outbound call: an alloya assistant dials the number and speaks with whoever answers. Pass
+    context to brief the assistant on this call's purpose. Runs asynchronously — poll get_call for the outcome.
     """
     workspace_id = _workspace_id()
-    references = _dedup_references(assistant_id, called_number, scheduled_at)
+    references = _dedup_references(assistant_id, called_number, scheduled_at, context)
     async with db_context() as db:
         replay = await _recent_duplicate(db, workspace_id, references)
         if replay is not None:
@@ -252,7 +302,9 @@ async def make_call(
                 called_number,
                 assistant_id,
                 scheduled_at=scheduled_at,
+                phone_number_id=phone_number_id,
                 client_reference=client_reference,
+                context=context,
             )
         except DestinationBlocked as e:
             if e.reason == "country":
@@ -268,6 +320,11 @@ async def make_call(
                 "This workspace cannot place calls right now — check its plan and balance in the alloya dashboard."
             ) from e
         except NoPhoneNumber as e:
+            if phone_number_id is not None:
+                raise ValueError(
+                    f"phone_number_id {phone_number_id} did not match a number that can place calls — "
+                    "see list_phone_numbers."
+                ) from e
             raise ValueError("No connected phone number in this workspace — add one first.") from e
         except ScheduledInPast as e:
             raise ValueError("scheduled_at must be a future time.") from e
@@ -291,6 +348,33 @@ async def make_call(
 
 @workspace_tool(
     annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=True,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
+async def cancel_call(
+    call_id: Annotated[UUID, Field(description="UUID of the call to cancel — from make_call or list_calls.")],
+) -> CallCancelled:
+    """Cancel a scheduled or queued call before it dials. Cancelling an already-cancelled call succeeds
+    (safe to retry); a call that is already running or finished cannot be cancelled.
+    """
+    async with db_context() as db:
+        service = CallService(db)
+        call = await service.get_call_for_workspace(call_id, _workspace_id())
+        if not call:
+            raise ValueError(f"Call {call_id} not found in this workspace.")
+        if call.status == CallStatusEnum.CANCELLED:
+            return CallCancelled(call_id=str(call.id), status=call.status.value, message="Call was already cancelled.")
+        if call.status not in (CallStatusEnum.SCHEDULED, CallStatusEnum.QUEUED):
+            raise ValueError(f"Call is {call.status.value} — only scheduled or queued calls can be cancelled.")
+        call = await service.cancel_call(call)
+    return CallCancelled(call_id=str(call.id), status=call.status.value, message="Call cancelled — it will not dial.")
+
+
+@workspace_tool(
+    annotations=ToolAnnotations(
         readOnlyHint=True,
         idempotentHint=True,
         openWorldHint=False,
@@ -300,25 +384,83 @@ async def list_calls(
     limit: Annotated[int, Field(ge=1, le=100, description="Max calls to return (1-100).")] = 10,
     status: Annotated[CallStatusEnum | None, Field(description="Filter by call status. Omit for all.")] = None,
     direction: Annotated[CallDirectionEnum | None, Field(description="Filter by call direction. Omit for all.")] = None,
+    since: Annotated[
+        AwareDatetime | None,
+        Field(description="Only calls created at or after this ISO-8601 time WITH a timezone offset. Omit for all."),
+    ] = None,
 ) -> list[CallSummary]:
     """List the workspace's most recent calls, newest first. Call get_call with include_transcript /
     include_recording for a single call's full details.
     """
     async with db_context() as db:
         calls, _ = await CallService(db).list_calls_for_workspace(
-            _workspace_id(), page=1, page_size=limit, status=status, direction=direction
+            _workspace_id(),
+            page=1,
+            page_size=limit,
+            status=status,
+            direction=direction,
+            created_after=since,
         )
-        return [
-            CallSummary(
-                id=str(call.id),
-                direction=call.direction.value,
-                called_number=call.called_number,
-                status=call.status.value,
-                duration_seconds=call.duration or 0,
-                created_at=call.created_at.isoformat(),
-                summary=call.summary,
+        return [_call_summary(call) for call in calls]
+
+
+@workspace_tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
+async def search_calls(
+    query: Annotated[
+        str,
+        Field(
+            min_length=2,
+            max_length=100,
+            description="Words to find in transcripts and summaries, Russian morphology-aware "
+            "(e.g. 'жаловался на доставку').",
+        ),
+    ],
+    limit: Annotated[int, Field(ge=1, le=50, description="Max calls to return (1-50).")] = 10,
+) -> list[CallSummary]:
+    """Full-text search over the workspace's call transcripts and summaries, most relevant first.
+    Use get_call with include_transcript for the matching conversation.
+    """
+    async with db_context() as db:
+        try:
+            calls, _ = await CallService(db).list_calls_for_workspace(
+                _workspace_id(), page=1, page_size=limit, search=query
             )
-            for call in calls
+        except CallSearchTimeout as e:
+            raise ValueError("Search took too long — try fewer or more specific words.") from e
+        return [_call_summary(call) for call in calls]
+
+
+@workspace_tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
+async def list_phone_numbers(
+    limit: Annotated[int, Field(ge=1, le=100, description="Max numbers to return (1-100).")] = 20,
+) -> list[PhoneNumberInfo]:
+    """List the workspace's connected phone numbers. Numbers with can_place_calls=true can be passed to
+    make_call as phone_number_id to choose the caller ID."""
+    async with db_context() as db:
+        numbers, _ = await PhoneNumberService(db).list_phone_numbers(_workspace_id(), page=1, page_size=limit)
+        return [
+            PhoneNumberInfo(
+                id=str(n.id),
+                phone_number=n.phone_number,
+                friendly_name=n.friendly_name,
+                status=n.status.value,
+                can_place_calls=(
+                    n.status == PhoneNumberStatusEnum.ACTIVE and n.source != PhoneNumberSourceEnum.BYOC_FORWARDING
+                ),
+            )
+            for n in numbers
         ]
 
 

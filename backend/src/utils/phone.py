@@ -28,6 +28,23 @@ def normalize_to_e164(raw: str) -> str:
     return f"+{digits}"
 
 
+CALLBACK_NUMBER_SHAPES = (("7", 11), ("375", 12))  # the normalizer's own RU/KZ + BY scope
+
+
+def extracted_callback_number(spoken: str | None) -> str | None:
+    if not spoken:
+        return None
+    normalized = normalize_to_e164(spoken)
+    if not normalized.startswith("+"):
+        return None
+    digits = normalized[1:]
+    if not digits.isdigit():
+        return None
+    if not any(digits.startswith(prefix) and len(digits) == length for prefix, length in CALLBACK_NUMBER_SHAPES):
+        return None
+    return normalized
+
+
 def counterparty_number(direction: CallDirectionEnum, called_number: str, outgoing_number: str) -> str:
     # The other end of the call: on inbound that is the caller, on outbound the person we dialled.
     return outgoing_number if direction == CallDirectionEnum.INCOMING else called_number

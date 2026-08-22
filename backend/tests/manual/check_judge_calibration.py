@@ -161,14 +161,22 @@ CONFIGS = [
     JudgeConfig("ds-noreason-1call", "deepseek/deepseek-v4-pro", reasoning=False, consolidated=True),
     JudgeConfig("gpt-sol-3calls", "openai/gpt-5.6-sol", reasoning=False, consolidated=False),
     JudgeConfig("gpt-sol-1call", "openai/gpt-5.6-sol", reasoning=False, consolidated=True),
-    JudgeConfig("glm-reason-3calls", "z-ai/glm-5.2", reasoning=True, consolidated=False),
-    JudgeConfig("glm-reason-1call", "z-ai/glm-5.2", reasoning=True, consolidated=True),
-    JudgeConfig("glm-noreason-3calls", "z-ai/glm-5.2", reasoning=False, consolidated=False),
-    JudgeConfig("glm-noreason-1call", "z-ai/glm-5.2", reasoning=False, consolidated=True),
     JudgeConfig("qwen-reason-3calls", "qwen/qwen3.8-max", reasoning=True, consolidated=False),
     JudgeConfig("qwen-reason-1call", "qwen/qwen3.8-max", reasoning=True, consolidated=True),
     JudgeConfig("qwen-noreason-3calls", "qwen/qwen3.8-max", reasoning=False, consolidated=False),
     JudgeConfig("qwen-noreason-1call", "qwen/qwen3.8-max", reasoning=False, consolidated=True),
+    JudgeConfig("glm53-reason-3calls", "z-ai/glm-5.3", reasoning=True, consolidated=False),
+    JudgeConfig("glm53-reason-1call", "z-ai/glm-5.3", reasoning=True, consolidated=True),
+    JudgeConfig("glm53-noreason-3calls", "z-ai/glm-5.3", reasoning=False, consolidated=False),
+    JudgeConfig("glm53-noreason-1call", "z-ai/glm-5.3", reasoning=False, consolidated=True),
+    JudgeConfig("ox-reason-3calls", "stealth/ox-alpha", reasoning=True, consolidated=False),
+    JudgeConfig("ox-reason-1call", "stealth/ox-alpha", reasoning=True, consolidated=True),
+    JudgeConfig("ox-noreason-3calls", "stealth/ox-alpha", reasoning=False, consolidated=False),
+    JudgeConfig("ox-noreason-1call", "stealth/ox-alpha", reasoning=False, consolidated=True),
+    JudgeConfig("kimi-reason-3calls", "moonshotai/kimi-k3", reasoning=True, consolidated=False),
+    JudgeConfig("kimi-reason-1call", "moonshotai/kimi-k3", reasoning=True, consolidated=True),
+    JudgeConfig("kimi-noreason-3calls", "moonshotai/kimi-k3", reasoning=False, consolidated=False),
+    JudgeConfig("kimi-noreason-1call", "moonshotai/kimi-k3", reasoning=False, consolidated=True),
 ]
 
 TRIALS = int(os.environ.get("JUDGE_TRIALS", "3"))  # repeat each config N× — variance is the deciding metric for a judge
@@ -426,8 +434,6 @@ def _config_mae(res: ConfigResult, expected_by_id: dict[str, CalibrationCase]) -
 
 
 def print_variance_ranking(config_maes: dict[str, list[float]], config_lats: dict[str, list[float]]) -> None:
-    # Rank by mean + std: a judge is a measuring instrument, so run-to-run INCONSISTENCY is penalized alongside
-    # average inaccuracy — a low-mean/high-variance judge gives non-reproducible eval scores (see GLM-5.2).
     rows = []
     for label, maes in config_maes.items():
         if not maes:
@@ -454,19 +460,25 @@ async def main() -> None:
         print("❌ OPENROUTER_API_KEY not set")
         sys.exit(1)
 
+    only = {label.strip() for label in os.environ.get("JUDGE_ONLY", "").split(",") if label.strip()}
+    configs = [c for c in CONFIGS if not only or c.label in only]
+    if only and len(configs) != len(only):
+        missing = only - {c.label for c in configs}
+        print(f"❌ JUDGE_ONLY names unknown configs: {sorted(missing)}")
+        sys.exit(1)
     print(f"Calibration cases: {len(CALIBRATION_CASES)}")
-    print(f"Judge configs:     {len(CONFIGS)}")
+    print(f"Judge configs:     {len(configs)}")
     print(f"Trials per config: {TRIALS}  (set JUDGE_TRIALS to change)")
 
     client = AsyncOpenAI(api_key=api_key, base_url=OPENROUTER_BASE_URL, max_retries=5, timeout=120.0)
     expected_by_id = {c.case_id: c for c in CALIBRATION_CASES}
-    config_maes: dict[str, list[float]] = {c.label: [] for c in CONFIGS}
-    config_lats: dict[str, list[float]] = {c.label: [] for c in CONFIGS}
+    config_maes: dict[str, list[float]] = {c.label: [] for c in configs}
+    config_lats: dict[str, list[float]] = {c.label: [] for c in configs}
     first_run: list[ConfigResult] = []
 
     t0 = time.monotonic()
     for trial in range(TRIALS):
-        results = await asyncio.gather(*[run_config(client, c) for c in CONFIGS])
+        results = await asyncio.gather(*[run_config(client, c) for c in configs])
         if trial == 0:
             first_run = list(results)
         for res in results:

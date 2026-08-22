@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import orjson
 from fastapi import WebSocket
@@ -14,10 +15,10 @@ from fastapi.websockets import WebSocketDisconnect
 from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.ai.tool_definitions import END_CALL
+from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
-from src.handlers.call_helpers.audio_clock import AudioClock
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
@@ -80,9 +81,8 @@ class WebCallHandler(ControlPlaneMixin):
         self.max_duration_task: asyncio.Task | None = None
         self.clock = ConversationClock()
         self.turn = TurnEngine(self.clock.now)
-        self.audio_clock = AudioClock()
         self.turn_latency = TurnLatencyTracker()
-        self._latency_observer = CallLatencyObserver(self.turn_latency, self.audio_clock, call_id=self.session_id)
+        self._latency_observer = CallLatencyObserver(self.turn_latency, call_id=self.session_id)
         self.tools: ToolClassification = NO_TOOLS
         self.tool_runner = ToolCallRunner(
             self._handle_tool_call,
@@ -182,22 +182,18 @@ class WebCallHandler(ControlPlaneMixin):
                 if event_type == "audio":
                     ws = self.provider_ws  # re-read each frame; None/closing during a reconnect drops that audio
                     if ws is not None and ws.state.name == "OPEN":
-                        self.audio_clock.on_append(self.clock.now())
                         audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
                         await ws.send(orjson.dumps(audio_append).decode())
                         if self.realtime.meters_audio_seconds:  # per-second billing
                             self.state.tokens.add_input_audio(len(base64.b64decode(data["audio"])), 24000)
 
+                elif event_type == "playback_position":
+                    self.turn.on_playback_position(data.get("item_id"), int(data.get("played_ms") or 0))
+
                 elif event_type == "end":
                     logger.info(f"Web call {self.session_id} - Browser requested end")
                     with contextlib.suppress(Exception):
-                        await self.send_to_browser(
-                            {
-                                "type": "call_ended",
-                                "reason": "client_end",
-                                "compensations": self._cp_drain_compensations(),
-                            }
-                        )
+                        await self.send_to_browser(self._call_ended_payload("client_end"))
                     break
 
         except WebSocketDisconnect:
@@ -233,7 +229,7 @@ class WebCallHandler(ControlPlaneMixin):
                 await self.send_to_browser({"type": "error", "message": "Realtime provider error"})
                 self.state.finalized = True
             case "response.output_text.delta" if "delta" in response:
-                self.turn.on_text_delta(response["delta"], self.tools.names)
+                self._cp_on_text_delta(response["delta"], self.tools.names)
             case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:
                 if self._cp_ending:
                     return
@@ -244,7 +240,13 @@ class WebCallHandler(ControlPlaneMixin):
                         self._cp_hold_through_playback()
                         if not self._idle_nudge_in_flight:
                             self.clock.mark_activity()
-                        await self.send_to_browser({"type": "audio", "audio": intent.delta})
+                        await self.send_to_browser(
+                            {
+                                "type": "audio",
+                                "audio": intent.delta,
+                                "item_id": self.turn.last_assistant_item,
+                            }
+                        )
                         await self._cp_arm_greeting_vad()
                     elif isinstance(intent, TruncateResponse):
                         await send_truncate(self.provider_ws, intent, self._cp_label)
@@ -281,13 +283,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.state.finalized = True
         logger.info(f"Web call {self.session_id} - ending session: {reason}")
         with contextlib.suppress(Exception):
-            await self.send_to_browser(
-                {
-                    "type": "call_ended",
-                    "reason": reason,
-                    "compensations": self._cp_drain_compensations(),
-                }
-            )
+            await self.send_to_browser(self._call_ended_payload(reason))
 
     @property
     def _cp_call_over(self) -> bool:
@@ -320,7 +316,13 @@ class WebCallHandler(ControlPlaneMixin):
                 self._cp_hold_through_playback()
                 if not self._idle_nudge_in_flight:
                     self.clock.mark_activity()
-                await self.send_to_browser({"type": "audio", "audio": intent.delta})
+                await self.send_to_browser(
+                    {
+                        "type": "audio",
+                        "audio": intent.delta,
+                        "item_id": self.turn.last_assistant_item,
+                    }
+                )
         await self._cp_arm_greeting_vad()
 
     @property
@@ -409,8 +411,14 @@ class WebCallHandler(ControlPlaneMixin):
                 # Integration Hub tools first — workspace-scoped providers.
                 integration_output = await self.dispatcher.execute_integration_tool(tool_name or "", args)
                 if integration_output is not None:
+                    if integration_output.readback_missing:
+                        await self._cp_request_readback(tool_name or "", args, integration_output.readback_missing)
                     await self.send_to_browser(
-                        {"type": "tool_call", "name": tool_name, "message": f"Integration: {tool_name}"}
+                        {
+                            "type": "tool_call",
+                            "name": tool_name,
+                            "message": f"Integration: {tool_name}",
+                        }
                     )
                     await self._send_tool_response(
                         call_id,
@@ -422,12 +430,18 @@ class WebCallHandler(ControlPlaneMixin):
 
                 mcp_output = await self.dispatcher.execute_mcp_tool(tool_name or "", args)
                 if mcp_output is not None:
+                    if mcp_output.readback_missing:
+                        await self._cp_request_readback(tool_name or "", args, mcp_output.readback_missing)
                     await self.send_to_browser({"type": "tool_call", "name": tool_name, "message": f"MCP: {tool_name}"})
                     await self._send_tool_response(call_id, tool_name, mcp_output.text, mcp_output.action_blocked)
                     return
 
                 await self.send_to_browser(
-                    {"type": "tool_call", "name": tool_name, "message": f"Tool '{tool_name}' is not available"}
+                    {
+                        "type": "tool_call",
+                        "name": tool_name,
+                        "message": f"Tool '{tool_name}' is not available",
+                    }
                 )
                 output = orjson.dumps(
                     {
@@ -479,20 +493,43 @@ class WebCallHandler(ControlPlaneMixin):
     def _cp_vector_store_id(self) -> str | None:
         return self.dispatcher.vector_store_id
 
-    async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool:
+    async def _cp_create_callback(self, callback_dt: datetime, notes: str | None, target_number: str | None) -> bool:
         logger.info(f"Web call {self.session_id} - schedule_callback simulated for {callback_dt:%Y-%m-%d %H:%M}")
+        local_dt = callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE))
+        number_note = f" на {target_number}" if target_number else ""
         await self.send_to_browser(
-            {"type": "test_mode", "message": f"Перезвон на {callback_dt:%d.%m %H:%M} — в тестовом звонке не создаётся."}
+            {
+                "type": "test_mode",
+                "message": f"Перезвон{number_note} {local_dt:%d.%m в %H:%M} — в тестовом звонке не создаётся.",
+            }
+        )
+        return True
+
+    async def _cp_send_dtmf_tones(self, digits: str) -> bool:
+        logger.info(f"Web call {self.session_id} - send_dtmf simulated: {digits}")
+        await self.send_to_browser(
+            {
+                "type": "test_mode",
+                "message": f"Нажатие клавиш {digits} — в тестовом звонке тоны не отправляются.",
+            }
         )
         return True
 
     async def _cp_send_audio_chunk(self, pcm: bytes, rate: int) -> None:
         await self.send_to_browser({"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True})
 
+    def _call_ended_payload(self, reason: str) -> dict:
+        return {
+            "type": "call_ended",
+            "reason": reason,
+            "compensations": self._cp_drain_compensations(),
+            "tools": self.dispatcher.drain_tool_metrics(),
+        }
+
     async def _end_browser_call(self, reason: str) -> None:
         self.state.ending = True
         await self._drain_assistant_audio()
-        await self.send_to_browser({"type": "call_ended", "reason": reason})
+        await self.send_to_browser(self._call_ended_payload(reason))
         self.state.finalized = True
 
     async def _drain_assistant_audio(self) -> None:
@@ -512,6 +549,15 @@ class WebCallHandler(ControlPlaneMixin):
 
     def _cp_tool_generation(self) -> int:
         return self.dispatcher.generation
+
+    def _cp_read_tool_defs(self) -> list[dict]:
+        return self.dispatcher.read_tool_defs
+
+    async def _cp_dispatch_off_band_tool(self, tool_name: str, arguments: dict):
+        outcome = await self.dispatcher.execute_integration_tool(tool_name, arguments)
+        if outcome is None:
+            outcome = await self.dispatcher.execute_mcp_tool(tool_name, arguments)
+        return outcome
 
     async def _cp_prewarm_tools(self, target_config: AssistantConfig) -> None:
         await self.dispatcher.prewarm(target_config)

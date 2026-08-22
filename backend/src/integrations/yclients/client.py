@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx2
 
+from src.config import CONFIG
 from src.integrations.base import (
     IntegrationAuthError,
     IntegrationBusinessError,
@@ -19,7 +20,6 @@ logger = logging.getLogger(__name__)
 
 # Booking endpoints sit under /api/v1/...; marketplace partner endpoints sit at root /marketplace/...
 # Methods below pass the full path including the /api/v1 prefix where required.
-YCLIENTS_BASE_URL = "https://api.yclients.com"
 YCLIENTS_ACCEPT = "application/vnd.yclients.v2+json"
 DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
@@ -60,7 +60,7 @@ class YclientsClient:
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
     ) -> Any:
-        url = f"{YCLIENTS_BASE_URL}{path}"
+        url = f"{CONFIG.YCLIENTS_BASE_URL}{path}"
         headers = self._headers()
 
         last_exc: Exception | None = None

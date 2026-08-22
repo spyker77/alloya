@@ -4,6 +4,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class CallTimeouts:
     PROVIDER_QUIET_DEADLINE: float = 2.0
+    MIDSTREAM_STALL_DEADLINE: float = 6.0  # in-flight response with no provider events = the stream died mid-answer
     SESSION_UPDATED_ACK: float = 1.5  # cap on a session.update ack before we drive the response anyway
 
     END_CALL_MIN_GRACE: float = 3.0  # always wait this long after end_call (captures trailing speech)

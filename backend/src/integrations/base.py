@@ -57,10 +57,16 @@ class IntegrationOutcome:
     wrote: bool = False
     external_ref: str | None = None
     action_blocked: bool = False
+    failed: bool = False
+    readback_missing: tuple[str, ...] = ()
 
     @classmethod
     def read(cls, text: str) -> IntegrationOutcome:
         return cls(text=text)
+
+    @classmethod
+    def readback_required(cls, text: str, missing: tuple[str, ...]) -> IntegrationOutcome:
+        return cls(text=text, readback_missing=missing)
 
     @classmethod
     def written(cls, text: str, external_ref: str | None = None) -> IntegrationOutcome:
@@ -68,7 +74,7 @@ class IntegrationOutcome:
 
     @classmethod
     def declined(cls, text: str) -> IntegrationOutcome:
-        return cls(text=text)
+        return cls(text=text, failed=True)
 
     @classmethod
     def blocked(cls, text: str) -> IntegrationOutcome:

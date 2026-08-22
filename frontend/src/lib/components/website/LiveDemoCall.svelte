@@ -44,7 +44,16 @@
 	onMount(() => {
 		instanceId = Math.random().toString(36).slice(2, 8);
 		renderedAtMs = Date.now();
+		document.addEventListener('visibilitychange', reconnectOnReturn);
+		return () => document.removeEventListener('visibilitychange', reconnectOnReturn);
 	});
+
+	function reconnectOnReturn() {
+		if (document.visibilityState !== 'visible') return;
+		if (ws !== null || !callId) return;
+		if (callState.step !== 'ringing' && callState.step !== 'connected') return;
+		connectWebSocket();
+	}
 
 	const callState: DemoCallState = $state({
 		step: 'idle',

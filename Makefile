@@ -72,6 +72,18 @@ manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — 
 	@test -n "$(M)" || { echo 'Set M=<harness>. Harnesses, costs and prerequisites: backend/tests/manual/README.md'; exit 2; }
 	uv run --directory backend python -u -m tests.manual.$(M) $(ARGS)
 
+vitals:  ## Product vitals in one run: extractor probe + classifier floors + 2 live data-capture calls (REAL spend ~1$, dev stack up; CALLER=gemini to skip OpenAI)
+	@set -a; . ./.env 2>/dev/null; set +a; \
+	echo "── 1/3 callback extractor (real agent model) ──" && \
+	uv run --directory backend python -u -m tests.manual.probe_callback_extract && \
+	echo "── 2/3 control-plane classifier floors ──" && \
+	uv run --directory backend python -u -m tests.manual.check_control_conformance --repeats 1 && \
+	echo "── 3/3 data capture over a live /web-call (caller: $(or $(CALLER),openai)) ──" && \
+	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
+	REDIS_URL="redis://localhost:6379/0" \
+	uv run --directory backend python -u -m tests.manual.check_data_capture --caller $(or $(CALLER),openai) --only phone-plain time-tomorrow-afternoon --repeat 1 && \
+	echo "── vitals GREEN ──"
+
 canary-kb:  ## Nightly-able KB grounding canary: qualifier family over real voice calls (REAL Yandex spend ~30 calls)
 	@set -a; . ./.env 2>/dev/null; set +a; \
 	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \

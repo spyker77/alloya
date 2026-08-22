@@ -4,13 +4,16 @@ import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import orjson
 import pytest
 import websockets
 from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler
 
+from src.ai.agents.control_agent import ControlAction
+from src.ai.control import ControlOutcome
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.constants import TIMEOUTS
@@ -21,6 +24,9 @@ from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, 
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
+from src.integrations.base import IntegrationOutcome
+from src.schemas.call import TeammateRef
+from src.services.knowledge_backends import KbAnswer
 
 
 class _Tape:
@@ -35,6 +41,9 @@ class _Tape:
 
     async def send(self, message: str) -> None:
         self.sent.append(orjson.loads(message))
+
+    async def close(self) -> None:
+        self.state.name = "CLOSED"
 
     def __aiter__(self):
         return self._iter()
@@ -54,7 +63,14 @@ _PCM24 = base64.b64encode(b"\x00\x01" * 240).decode()  # 480 B PCM16 @ 24kHz —
 
 
 def _replay_config() -> SimpleNamespace:
-    return SimpleNamespace(teammates=[], workspace_id=None, name="Replay", description=None, specialty=None)
+    return SimpleNamespace(
+        teammates=[],
+        workspace_id=None,
+        name="Replay",
+        description=None,
+        specialty=None,
+        voice="marina",
+    )
 
 
 def _audio(item_id: str, delta: str) -> dict:
@@ -180,6 +196,7 @@ def _telephony_handler() -> CallWebSocketHandler:
         send_audio=AsyncMock(return_value=True),
         send_clear=AsyncMock(),
         send_mark=AsyncMock(return_value=True),
+        send_dtmf=AsyncMock(return_value=True),
     )
     h.update_call_messages = AsyncMock()
     h.finalize_call_once = AsyncMock()
@@ -566,6 +583,17 @@ def _telephony_spoken(h) -> list[str]:
     ]
 
 
+async def _resolved(value: str) -> str:
+    return value
+
+
+def _attach_store(h, store_id: str | None) -> None:
+    if hasattr(h, "dispatcher") and h.dispatcher is not None:
+        h.dispatcher.vector_store_id = store_id
+    else:
+        h.tools_executor.dispatcher = SimpleNamespace(vector_store_id=store_id, read_tool_defs=[], generation=0)
+
+
 def _delivery_leg(leg: str) -> tuple[object, str, object]:
     if leg == "web":
         return _web_handler(OpenAIRealtimeProvider()), _WEB_CHUNK, _web_spoken
@@ -636,7 +664,7 @@ async def test_a_reprompt_is_owed_exactly_when_the_last_real_caller_turn_went_un
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
 async def test_a_provider_5xx_costs_a_reconnect_not_the_callers_call(leg: str):
-    h, _chunk, _spoken = _delivery_leg(leg)
+    h, _chunk, _texts = _delivery_leg(leg)
     tape = _Tape(
         [
             {
@@ -656,7 +684,7 @@ async def test_a_provider_5xx_costs_a_reconnect_not_the_callers_call(leg: str):
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
 async def test_the_host_tells_the_engine_how_long_the_caller_is_still_listening(leg: str):
-    h, _chunk, _spoken = _delivery_leg(leg)
+    h, _chunk, _texts = _delivery_leg(leg)
     clock = _drive_clock(h)
     h.turn.last_assistant_item = "A"
     h.turn.response_start_monotonic = clock.now()
@@ -672,7 +700,7 @@ async def test_the_host_tells_the_engine_how_long_the_caller_is_still_listening(
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
 async def test_an_empty_text_flake_is_never_mistaken_for_a_5xx_and_never_spends_the_reconnect(leg: str):
-    h, _chunk, _spoken = _delivery_leg(leg)
+    h, _chunk, _texts = _delivery_leg(leg)
     h._cp_play_reengagement = AsyncMock(return_value=True)
     tape = _Tape(
         [
@@ -692,3 +720,719 @@ async def test_an_empty_text_flake_is_never_mistaken_for_a_5xx_and_never_spends_
 
     assert h._reconnect_requested is False
     assert h.state.finalized is False
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_denial_is_caught_in_the_text_stream_before_its_audio_reaches_the_caller(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    _attach_store(h, "vs-1")
+    h._cp_kb_prefetch = asyncio.create_task(_resolved("Стрижка — 2 500 ₽"))
+    await asyncio.sleep(0.01)
+    for delta in ["Точно ", "не подскажу. ", "Могу помочь с чем-то ещё?"]:
+        h._cp_on_text_delta(delta, frozenset({"end_call"}))
+
+    assert h.turn.denial_suppressed is True
+    assert h.turn.is_audio_dropped("A") is True
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_real_answer_is_never_suppressed(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    _attach_store(h, "vs-1")
+    for delta in ["У нас три тарифа: ", "«Росток» — 9 900 рублей в месяц."]:
+        h._cp_on_text_delta(delta, frozenset({"end_call"}))
+
+    assert h.turn.denial_suppressed is False
+    assert h.turn.is_audio_dropped("A") is False
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_an_assistant_without_a_knowledge_base_never_suppresses_a_denial(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    _attach_store(h, None)
+    for delta in ["Точно ", "не подскажу."]:
+        h._cp_on_text_delta(delta, frozenset({"end_call"}))
+
+    assert h.turn.denial_suppressed is False
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_denial_is_only_suppressed_when_the_store_actually_holds_an_answer(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    _attach_store(h, "vs-1")
+    h._cp_kb_prefetch = asyncio.create_task(_resolved(""))
+    await asyncio.sleep(0.01)
+    for delta in ["Точно ", "не подскажу."]:
+        h._cp_on_text_delta(delta, frozenset({"end_call"}))
+
+    assert h.turn.denial_suppressed is False
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_denial_over_a_store_that_answers_is_suppressed(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    _attach_store(h, "vs-1")
+    h._cp_kb_prefetch = asyncio.create_task(_resolved("Стрижка — 2 500 ₽"))
+    await asyncio.sleep(0.01)
+    for delta in ["Точно ", "не подскажу."]:
+        h._cp_on_text_delta(delta, frozenset({"end_call"}))
+
+    assert h.turn.denial_suppressed is True
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_prefetch_still_in_flight_never_suppresses(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    _attach_store(h, "vs-1")
+    h._cp_kb_prefetch = asyncio.create_task(asyncio.sleep(5, result="Стрижка — 2 500 ₽"))
+    for delta in ["Точно ", "не подскажу."]:
+        h._cp_on_text_delta(delta, frozenset({"end_call"}))
+    h._cp_kb_prefetch.cancel()
+
+    assert h.turn.denial_suppressed is False
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_the_caller_can_barge_in_over_an_off_band_answer(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    _attach_store(h, "vs-1")
+    h._cp_self_speech = "Стрижка стоит 1500 рублей."
+
+    h._cp_on_caller_turn()
+
+    assert h._cp_self_speech_aborted is True
+    assert h._cp_playback_stopped is True
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_new_caller_turn_drops_stale_kb_evidence_before_the_next_denial(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    _attach_store(h, "vs-1")
+    h._cp_kb_prefetch = asyncio.create_task(_resolved("Стрижка — 1500 ₽"))
+    await asyncio.sleep(0.01)
+
+    h._cp_launch_kb_prefetch("а сколько стоит окрашивание")
+
+    assert h._cp_kb_has_an_answer() is False
+    h._cp_kb_prefetch.cancel()
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_one_caller_turn_gets_exactly_one_answer_even_when_the_provider_offers_two(leg: str):
+    h, chunk, spoken_texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("расскажите про тарифы"),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken("У нас три тарифа: «Росток» — 9 900 рублей в месяц."),
+            {"type": "response.created"},
+            _audio("B", chunk),
+            _spoken("Первый тариф — «Росток» за 9 900 рублей в месяц."),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.05)
+    await h._cp_await_tail()
+
+    assert len(spoken_texts(h)) == 1
+    assert tape.truncates()
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_stream_that_dies_mid_answer_is_rescued_with_a_continue_re_drive(leg: str):
+    h, chunk, _spoken = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Расскажите про тарифы?"),
+            {"type": "response.created"},
+            _audio("A", chunk),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.05)
+    clock.advance(TIMEOUTS.MIDSTREAM_STALL_DEADLINE + 1.0)
+    await h._cp_tick_response_debt()
+
+    redrives = [m for m in tape.sent if m.get("type") == "response.create"]
+    assert len(redrives) == 1
+    assert "оборвался" in redrives[0]["response"]["instructions"]
+    assert h.turn.response_in_flight is False
+    assert h._cp_owed_since > 0
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_healthy_streaming_response_is_never_mistaken_for_a_stall(leg: str):
+    h, chunk, _spoken = _delivery_leg(leg)
+    clock = _drive_clock(h)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Расскажите про тарифы?"),
+            {"type": "response.created"},
+            _audio("A", chunk),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.05)
+    clock.advance(TIMEOUTS.MIDSTREAM_STALL_DEADLINE - 2.0)
+    await h._cp_tick_response_debt()
+
+    assert [m for m in tape.sent if m.get("type") == "response.create"] == []
+    assert h.turn.response_in_flight is True
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_fabricated_tool_result_is_re_driven_into_a_real_call(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    fabricated = 'сейчас проверю доступные окна. <tool_result>{"slots":["14:00"]}</tool_result>'
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Есть завтра свободное время на стрижку?"),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken(fabricated),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+    await h._cp_await_tail()
+
+    redrives = [m for m in tape.sent if m.get("type") == "response.create"]
+    assert len(redrives) == 1
+    assert "придумал результат" in redrives[0]["response"]["instructions"]
+    assert h._cp_answered_turn != h._cp_caller_turns
+
+
+async def _done_task(value):
+    return value
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_prefetched_tool_result_grounds_the_rescue_instead_of_a_blind_retry(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    fabricated = 'сейчас проверю доступные окна. <tool_result>{"slots":["10:00"]}</tool_result>'
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Есть завтра свободное время на стрижку?"),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken(fabricated),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+        if "response.created" in raw:
+            h._cp_tool_prefetch = asyncio.create_task(
+                _done_task(("yclients_find_available_slots", "Свободные слоты на 2026-08-23: 14:00, 16:30"))
+            )
+            await asyncio.sleep(0)
+    assert h._cp_prefetched_tool_result() is not None
+    await h._cp_await_tail()
+
+    redrives = [m for m in tape.sent if m.get("type") == "response.create"]
+    assert len(redrives) == 1
+    assert "РЕЗУЛЬТАТ ИНСТРУМЕНТА" in redrives[0]["response"]["instructions"]
+    assert "14:00, 16:30" in redrives[0]["response"]["instructions"]
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_dead_turn_with_a_prefetched_tool_result_answers_from_it(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Есть завтра свободное время на стрижку?"),
+            {"type": "response.created"},
+            _EMPTY_RESPONSE,
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+        if "response.created" in raw:
+            h._cp_tool_prefetch = asyncio.create_task(
+                _done_task(("yclients_find_available_slots", "На 2026-08-23 свободных слотов нет."))
+            )
+            await asyncio.sleep(0)
+    await h._cp_await_tail()
+
+    redrives = [m for m in tape.sent if m.get("type") == "response.create"]
+    assert len(redrives) == 1
+    assert "свободных слотов нет" in redrives[0]["response"]["instructions"]
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_tool_selection_refuses_names_the_session_never_offered(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    defs = [{"name": "yclients_search_services", "description": "услуги", "parameters": {}}]
+    intent = SimpleNamespace(tool_name="yclients_book_appointment", arguments={})
+    run_result = SimpleNamespace(usage=None, output=intent)
+    executed: list[str] = []
+
+    async def _dispatch(name, args):
+        executed.append(name)
+        return None
+
+    h._cp_dispatch_off_band_tool = _dispatch
+    with patch("src.handlers.call_helpers.control_plane.tool_intent_agent") as agent:
+        agent.run = AsyncMock(return_value=run_result)
+        assert await h._cp_select_and_run_read_tool(defs) is None
+
+    assert executed == []
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_tool_selection_discards_blocked_and_readback_outcomes(leg: str):
+    h, _chunk, _texts = _delivery_leg(leg)
+    defs = [{"name": "yclients_search_services", "description": "услуги", "parameters": {}}]
+    intent = SimpleNamespace(tool_name="yclients_search_services", arguments={"query": "стрижка"})
+    run_result = SimpleNamespace(usage=None, output=intent)
+
+    async def _blocked(name, args):
+        return IntegrationOutcome.blocked("нельзя")
+
+    h._cp_dispatch_off_band_tool = _blocked
+    with patch("src.handlers.call_helpers.control_plane.tool_intent_agent") as agent:
+        agent.run = AsyncMock(return_value=run_result)
+        assert await h._cp_select_and_run_read_tool(defs) is None
+
+    async def _failed(name, args):
+        return IntegrationOutcome.declined("токен не настроен")
+
+    h._cp_dispatch_off_band_tool = _failed
+    with patch("src.handlers.call_helpers.control_plane.tool_intent_agent") as agent:
+        agent.run = AsyncMock(return_value=run_result)
+        assert await h._cp_select_and_run_read_tool(defs) is None
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_an_announced_handoff_the_classifier_missed_is_rechecked_and_routed(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    teammate = TeammateRef(assistant_id=uuid4(), name="QA Продажи", specialty="цены и тарифы")
+    h.assistant_config.teammates = [teammate]
+    if leg == "telephony":
+        h.update_call_messages = AsyncMock(side_effect=lambda m: h.state.messages.append(m))
+    stay = ControlOutcome(action=ControlAction.STAY, target=None, usage=None)
+    route = ControlOutcome(action=ControlAction.ROUTE, target=teammate, usage=None, confidence=1.0)
+    h._run_control = AsyncMock(side_effect=[stay, route])
+    h._apply_control_decision = AsyncMock()
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Хочу узнать про тарифы и цены."),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken("Секунду, передаю вас Ирине, она занимается тарифами — не кладите трубку."),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+    await h._cp_await_tail()
+
+    assert h._run_control.await_count == 2
+    applied = [c.args[0] for c in h._apply_control_decision.await_args_list]
+    assert applied[-1] is route
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_reply_without_a_handoff_announce_never_triggers_a_recheck(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    clock = _drive_clock(h)
+    h.assistant_config.teammates = [TeammateRef(assistant_id=uuid4(), name="QA Продажи", specialty="цены")]
+    if leg == "telephony":
+        h.update_call_messages = AsyncMock(side_effect=lambda m: h.state.messages.append(m))
+    h._run_control = AsyncMock(return_value=ControlOutcome(action=ControlAction.STAY, target=None, usage=None))
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Хочу узнать про тарифы и цены."),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken("У нас три тарифа, расскажу подробнее."),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+    await h._cp_await_tail()
+
+    assert h._run_control.await_count == 1
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_the_greeting_plants_a_single_no_regreet_whisper(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    clock = _drive_clock(h)
+    h.state.waiting_for_initial_greeting = True
+    h._cp_arm_greeting_vad = AsyncMock()
+    injected: list[str] = []
+
+    async def _capture(ws, text):
+        injected.append(text)
+
+    h._cp_inject_context = _capture
+    tape = _Tape(
+        [
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken("Здравствуйте! Я аллоя, чем могу помочь?"),
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Привет, расскажи, чем можешь помочь?"),
+            {"type": "response.created"},
+            _audio("B", chunk),
+            _spoken("Я могу принимать звонки и записывать клиентов."),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+    await h._cp_await_tail()
+
+    whispers = [text for text in injected if "НЕ здоровайся" in text]
+    assert len(whispers) == 1
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_cleanly_done_but_truncated_answer_is_continued_not_abandoned(leg: str):
+    h, chunk, spoken_texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("хорошо расскажи сколько это стоит"),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken("Первый — «Росток» за 9 900 рублей. Третий — «Оазис» за"),
+        ]
+    )
+    continuation = _Tape(
+        [
+            {"type": "response.created"},
+            _audio("B", chunk),
+            _spoken("«Оазис» стоит 99 000 рублей в месяц, включено 10 000 минут."),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+    await h._cp_await_tail()
+
+    redrives = [m for m in tape.sent if m.get("type") == "response.create"]
+    assert len(redrives) == 1
+    assert "оборвался" in redrives[0]["response"]["instructions"]
+
+    async for raw in continuation:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+    await h._cp_await_tail()
+
+    spoken = spoken_texts(h)
+    assert len(spoken) == 2
+    assert spoken[1].startswith("«Оазис» стоит 99 000")
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_an_empty_done_racing_a_live_answer_never_cuts_it(leg: str):
+    h, chunk, spoken_texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("хорошо а сколько это стоит"),
+            _EMPTY_RESPONSE,
+            {"type": "response.created"},
+            _audio("B", chunk),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+    await h._cp_await_tail()
+
+    assert [m for m in tape.sent if m.get("type") == "response.create"] == []
+    assert tape.truncates() == []
+
+    await h._cp_dispatch_provider_event(
+        orjson.dumps(_spoken("У нас три тарифа: «Росток», «Дерево» и «Оазис».")).decode()
+    )
+    await h._cp_await_tail()
+
+    assert spoken_texts(h) == ["У нас три тарифа: «Росток», «Дерево» и «Оазис»."]
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_stalled_then_truncated_response_gets_exactly_one_continuation(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Расскажите про тарифы?"),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken("Первый — «Росток» за 9 900 рублей. Третий — «Оазис» за"),
+        ]
+    )
+    h.provider_ws = tape
+
+    iterator = tape.__aiter__()
+    for _ in range(5):
+        await h._cp_dispatch_provider_event(await anext(iterator))
+        clock.advance(0.3)
+    clock.advance(TIMEOUTS.MIDSTREAM_STALL_DEADLINE + 1.0)
+    await h._cp_tick_response_debt()
+    await h._cp_dispatch_provider_event(await anext(iterator))
+    await h._cp_await_tail()
+
+    continues = [
+        m for m in tape.sent if m.get("type") == "response.create" and "оборвался" in m["response"]["instructions"]
+    ]
+    assert len(continues) == 1
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_suppressed_denial_settles_the_turn_without_a_second_remedy(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    _attach_store(h, "vs-1")
+    h._cp_kb_has_an_answer = lambda: True
+    with patch("src.handlers.call_helpers.control_plane.get_knowledge_backend") as backend:
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Парковка бесплатная, на 20 мест.", 10, 5))
+        backend.return_value.search = AsyncMock(return_value="Парковка бесплатная, на 20 мест.")
+        tape = _Tape(
+            [
+                {"type": "input_audio_buffer.speech_started"},
+                {"type": "input_audio_buffer.speech_stopped"},
+                _caller_said("А у вас есть парковка?"),
+                {"type": "response.created"},
+                _audio("A", chunk),
+                _spoken("У меня нет такой информации в базе знаний."),
+            ]
+        )
+        h.provider_ws = tape
+
+        iterator = tape.__aiter__()
+        for _ in range(5):
+            await h._cp_dispatch_provider_event(await anext(iterator))
+            clock.advance(0.3)
+        h._cp_on_text_delta("У меня нет такой информации в базе знаний.", frozenset())
+        await h._cp_dispatch_provider_event(await anext(iterator))
+        await h._cp_await_tail()
+        if h._cp_kb_prefetch is not None:
+            await asyncio.gather(h._cp_kb_prefetch, return_exceptions=True)
+
+    compensations = dict(h._cp_compensations or {})
+    assert compensations.get("kb_denial_suppressed") == 1
+    assert "dead_turn_reprompt" not in compensations
+    assert [m for m in tape.sent if m.get("type") == "response.create"] == []
+    assert "Парковка бесплатная, на 20 мест." in [c.args[0] for c in h._cp_play_reengagement.await_args_list]
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_rechecked_route_wins_over_a_truncated_continuation(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    teammate = TeammateRef(assistant_id=uuid4(), name="QA Продажи", specialty="цены и тарифы")
+    h.assistant_config.teammates = [teammate]
+    stay = ControlOutcome(action=ControlAction.STAY, target=None, usage=None)
+    route = ControlOutcome(action=ControlAction.ROUTE, target=teammate, usage=None, confidence=1.0)
+    h._run_control = AsyncMock(side_effect=[stay, route])
+    h._apply_control_decision = AsyncMock()
+    if leg == "telephony":
+        h.update_call_messages = AsyncMock(side_effect=lambda m: h.state.messages.append(m))
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Хочу узнать про тарифы и цены."),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken("Секунду, передаю вас Ирине, она расскажет про"),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.3)
+    await h._cp_await_tail()
+
+    applied = [c.args[0] for c in h._apply_control_decision.await_args_list]
+    assert applied and applied[-1] is route
+    continues = [
+        m for m in tape.sent if m.get("type") == "response.create" and "оборвался" in m["response"]["instructions"]
+    ]
+    assert continues == []
+
+
+async def test_machinery_in_a_committed_turn_trips_the_invariant_counter():
+    h, _, _ = _delivery_leg("web")
+    h._cp_observe_commit('хорошо, записываю. {"services": [{"id": 101}]}')
+    assert dict(h._cp_compensations) == {"invariant_machinery_committed": 1}
+
+    clean, _, _ = _delivery_leg("web")
+    clean._cp_observe_commit("Записала вас на четырнадцать часов, ждём вас.")
+    assert clean._cp_compensations is None
+
+
+async def test_a_redrive_on_an_answered_turn_trips_the_invariant_counter():
+    h, _, _ = _delivery_leg("web")
+    tape = _Tape([])
+    h.provider_ws = tape
+    h._cp_caller_turns = 1
+    h._cp_answered_turn = 1
+    await h._cp_redrive_answer(tape, {"type": "response.create"}, None)
+    assert dict(h._cp_compensations) == {"invariant_remedy_on_answered": 1}
+
+    h._cp_continuation_expected = True
+    await h._cp_redrive_answer(tape, {"type": "response.create"}, None)
+    assert dict(h._cp_compensations) == {"invariant_remedy_on_answered": 1}
+
+
+async def test_an_overlapping_injected_line_trips_the_invariant_counter():
+    h, _, _ = _delivery_leg("web")
+    h._cp_speech_in_flight = 1
+    with patch(
+        "src.handlers.call_helpers.control_plane.synthesize_injected_line",
+        side_effect=RuntimeError("synth down"),
+    ):
+        assert await h._cp_play_reengagement("Секунду, уточняю.") is False
+    assert dict(h._cp_compensations) == {"invariant_overlapping_injection": 1}
+
+    clean, _, _ = _delivery_leg("web")
+    with patch(
+        "src.handlers.call_helpers.control_plane.synthesize_injected_line",
+        side_effect=RuntimeError("synth down"),
+    ):
+        assert await clean._cp_play_reengagement("Секунду, уточняю.") is False
+    assert clean._cp_compensations is None
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_patience_held_reply_never_marks_the_turn_answered(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("я хотел спросить про"),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _EMPTY_RESPONSE,
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.3)
+    await h._cp_await_tail()
+
+    assert h.turn.held_deltas or not h.turn.audio_forwarded
+    assert h._cp_answered_turn == -1
+
+    clock.advance(TIMEOUTS.MIDSTREAM_STALL_DEADLINE + 2.0)
+    await h._cp_tick_response_debt()
+    await h._cp_await_tail()
+
+    compensations = dict(h._cp_compensations or {})
+    assert not any(k.startswith("invariant_") for k in compensations)
+    if h._patience_task is not None and not h._patience_task.done():
+        h._patience_task.cancel()
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_a_completed_answer_pays_the_debt_before_a_late_continuation_stalls(leg: str):
+    h, chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    tape = _Tape(
+        [
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken("У нас три тарифа: «Росток», «Дерево» и «Оазис»."),
+            {"type": "response.created"},
+        ]
+    )
+    h.provider_ws = tape
+
+    iterator = tape.__aiter__()
+    await h._cp_dispatch_provider_event(await anext(iterator))
+    await h._cp_dispatch_provider_event(await anext(iterator))
+    clock.advance(TIMEOUTS.MIDSTREAM_STALL_DEADLINE + 1.0)
+    await h._cp_tick_response_debt()
+    await h._cp_dispatch_provider_event(await anext(iterator))
+    await h._cp_await_tail()
+    await h._cp_dispatch_provider_event(await anext(iterator))
+    clock.advance(TIMEOUTS.MIDSTREAM_STALL_DEADLINE + 2.0)
+    await h._cp_tick_response_debt()
+    await h._cp_await_tail()
+
+    compensations = dict(h._cp_compensations or {})
+    assert not any(k.startswith("invariant_") for k in compensations)
+    assert h._cp_owed_since == 0.0
+    if h._patience_task is not None and not h._patience_task.done():
+        h._patience_task.cancel()

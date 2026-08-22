@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE
 from src.models.call import Call
 from src.security.destination_filter import looks_like_bad_destination
 from src.services.billing import can_workspace_make_calls
@@ -63,7 +64,9 @@ async def place_outbound_call(
     scheduled_at: datetime | None = None,
     phone_number_id: UUID | None = None,
     client_reference: str | None = None,
+    context: str | None = None,
 ) -> Call:
+    context = context.strip() or None if context else None
     if client_reference is not None:
         existing = await CallService(db).find_by_client_reference(workspace_id, client_reference)
         if existing is not None:
@@ -98,6 +101,7 @@ async def place_outbound_call(
             phone_number_id=phone.id,
             scheduled_at=scheduled_at,
             client_reference=client_reference,
+            call_variables={CALL_CONTEXT_VARIABLE: context} if context else None,
         )
     except IntegrityError:
         await db.rollback()

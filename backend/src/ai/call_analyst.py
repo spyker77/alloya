@@ -4,28 +4,26 @@ from dataclasses import dataclass
 
 from pydantic_ai.usage import RunUsage
 
-from src.ai.agents.outcome_agent import OutcomeDeps, OutcomeResult, outcome_agent
-from src.ai.agents.sentiment_agent import SentimentResult, sentiment_agent
-from src.enums.telephony import CallOutcomeEnum, SpeakerEnum
+from src.ai.agents.post_call_agent import MoodPoint, PostCallAnalysis, build_post_call_prompt, post_call_agent
+from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SpeakerEnum
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.messages import MessageInput
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-SENTIMENT_TIMEOUT = 30.0
-
 
 @dataclass(frozen=True)
-class ClassificationResult:
-    outcome: OutcomeResult
-    usage: RunUsage | None  # None for rule-based path (no LLM call)
-
-
-@dataclass(frozen=True)
-class SentimentAnalysisResult:
-    result: SentimentResult
-    usage: RunUsage
+class PostCallResult:
+    outcome: CallOutcomeEnum
+    outcome_summary: str
+    confidence: float
+    extracted_data: dict | None
+    summary: str | None
+    sentiment: SentimentEnum | None
+    sentiment_score: float | None
+    mood_curve: list[MoodPoint]
+    usage: RunUsage | None  # None for the rule-based fallback (no LLM call)
 
 
 def _format_transcript(messages: list[MessageInput]) -> str:
@@ -44,7 +42,6 @@ def _get_conversation_messages(messages: list[MessageInput]) -> list[MessageInpu
 
 
 def _classify_from_metadata(end_reason: str | None) -> tuple[CallOutcomeEnum, str]:
-    # Summary is a short Russian phrase for call-list display.
     if end_reason:
         end_reason_lower = end_reason.lower()
         if "busy" in end_reason_lower:
@@ -57,64 +54,59 @@ def _classify_from_metadata(end_reason: str | None) -> tuple[CallOutcomeEnum, st
     return CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"
 
 
-async def classify_call_outcome(
-    messages: list[MessageInput],
-    end_reason: str | None,
-    system_prompt: str,
-) -> ClassificationResult | None:
-    # LLM path with ≥2 conversation messages, rule-based metadata fallback otherwise.
-    conversation = _get_conversation_messages(messages)
-
-    if len(conversation) >= 2:
-        result = await _classify_with_llm(conversation, system_prompt)
-        if result:
-            return result
-
+def _fallback_result(end_reason: str | None) -> PostCallResult:
     outcome, summary = _classify_from_metadata(end_reason)
-    return ClassificationResult(
-        outcome=OutcomeResult(
-            outcome=outcome,
-            summary=summary,
-            confidence=1.0,
-            extracted_data=None,
-        ),
+    return PostCallResult(
+        outcome=outcome,
+        outcome_summary=summary,
+        confidence=1.0,
+        extracted_data=None,
+        summary=None,
+        sentiment=None,
+        sentiment_score=None,
+        mood_curve=[],
         usage=None,
     )
 
 
-async def _classify_with_llm(conversation: list[MessageInput], system_prompt: str) -> ClassificationResult | None:
-    try:
-        transcript = _format_transcript(conversation)
-        deps = OutcomeDeps(current_time=utcnow(), system_prompt=system_prompt)
-        async with asyncio.timeout(LIMITS.OUTCOME_TIMEOUT):
-            result = await outcome_agent.run(f"Классифицируй итог этого звонка:\n\n{transcript}", deps=deps)
-        logger.info(
-            f"LLM outcome classification: {result.output.outcome.value} "
-            f"(confidence={result.output.confidence:.2f}) — {result.output.summary}"
-        )
-        return ClassificationResult(outcome=result.output, usage=result.usage)
-    except TimeoutError:
-        logger.warning(f"Outcome classification timed out after {LIMITS.OUTCOME_TIMEOUT}s")
-        return None
-    except Exception:
-        logger.exception("Failed to classify outcome with LLM")
-        return None
-
-
-async def analyze_sentiment(messages: list[MessageInput]) -> SentimentAnalysisResult | None:
+async def analyze_post_call(messages: list[MessageInput], end_reason: str | None, system_prompt: str) -> PostCallResult:
     conversation = _get_conversation_messages(messages)
     if len(conversation) < 2:
-        return None
+        return _fallback_result(end_reason)
 
+    analysis, usage = await _analyze_with_llm(conversation, system_prompt)
+    if analysis is None:
+        return _fallback_result(end_reason)
+    return PostCallResult(
+        outcome=analysis.outcome,
+        outcome_summary=analysis.outcome_summary,
+        confidence=analysis.confidence,
+        extracted_data=analysis.extracted_data,
+        summary=analysis.summary,
+        sentiment=analysis.sentiment,
+        sentiment_score=analysis.sentiment_score,
+        mood_curve=analysis.mood_curve,
+        usage=usage,
+    )
+
+
+async def _analyze_with_llm(
+    conversation: list[MessageInput],
+    system_prompt: str,
+) -> tuple[PostCallAnalysis | None, RunUsage | None]:
     try:
-        transcript = _format_transcript(conversation)
-        async with asyncio.timeout(SENTIMENT_TIMEOUT):
-            result = await sentiment_agent.run(f"Проанализируй тональность этого звонка:\n\n{transcript}")
-        logger.info(f"Sentiment analysis: {result.output.sentiment.value}, score={result.output.sentiment_score:.2f}")
-        return SentimentAnalysisResult(result=result.output, usage=result.usage)
+        prompt = build_post_call_prompt(_format_transcript(conversation), utcnow(), system_prompt)
+        async with asyncio.timeout(LIMITS.OUTCOME_TIMEOUT):
+            result = await post_call_agent.run(prompt)
+        analysis = result.output
+        logger.info(
+            f"Post-call analysis: outcome={analysis.outcome.value} (confidence={analysis.confidence:.2f}), "
+            f"sentiment={analysis.sentiment.value} ({analysis.sentiment_score:.2f}) — {analysis.outcome_summary}"
+        )
+        return analysis, result.usage
     except TimeoutError:
-        logger.warning(f"Sentiment analysis timed out after {SENTIMENT_TIMEOUT}s")
-        return None
+        logger.warning(f"Post-call analysis timed out after {LIMITS.OUTCOME_TIMEOUT}s")
+        return None, None
     except Exception:
-        logger.exception("Failed to analyze sentiment")
-        return None
+        logger.exception("Post-call analysis failed")
+        return None, None

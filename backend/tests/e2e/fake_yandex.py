@@ -146,7 +146,6 @@ class FakeYandexRealtime:
         self._script_idx += 1
         await asyncio.sleep(0.2)  # let the app commit the greeting turn before the caller "speaks"
         await _send(ws, {"type": "input_audio_buffer.speech_started", "audio_start_ms": 0})
-        # The caller's voice stopped one silence window before we say so — that gap is what eou_delay measures.
         await _send(
             ws,
             {

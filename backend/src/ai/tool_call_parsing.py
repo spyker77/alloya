@@ -215,6 +215,24 @@ def strip_narrated_control_tags(text: str) -> str:
     return heal_excision_seam(excised).strip()
 
 
+INLINE_MARKER_CALL_RE = re.compile(re.escape(INLINE_TOOL_CALL_MARKER) + r"\s*([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
+
+
+def _marker_call(text: str, known_tool_names: frozenset[str]) -> tuple[str, InlineToolCall] | None:
+    m = INLINE_MARKER_CALL_RE.search(text)
+    if m is None or m.group(1) not in known_tool_names:
+        return None
+    args: dict = {}
+    rest = text[m.end() :].lstrip()
+    if rest.startswith("{"):
+        try:
+            args, _ = JSON_SCANNER.raw_decode(rest)
+        except ValueError:
+            args = {}
+    call = InlineToolCall(name=m.group(1), call_id=f"inline-{uuid4().hex[:12]}", arguments=orjson.dumps(args).decode())
+    return _clean_visible(text[: m.start()], m.group(1)), call
+
+
 def _classify_realtime_leak(
     text: str,
     known_tool_names: frozenset[str],
@@ -227,6 +245,10 @@ def _classify_realtime_leak(
     # *before* the real call, so we scan EVERY balanced object, not just the first, and recover the
     # first one that resolves to a known tool. Only resolves known names, so braces in natural speech
     # won't false-positive. Returns (visible_text, call_or_None, syntax_detail).
+    if (marker := _marker_call(text, known_tool_names)) is not None:
+        visible, call = marker
+        return visible, call, "inline_marker"
+
     for m in NARRATED_TOOL_TAG_RE.finditer(text):
         if m.group(1) in known_tool_names:
             call = InlineToolCall(name=m.group(1), call_id=f"inline-{uuid4().hex[:12]}", arguments="{}")
@@ -268,9 +290,48 @@ def extract_realtime_tool_leak(text: str, known_tool_names: frozenset[str]) -> t
 
 
 def contains_realtime_tool_leak(text: str, known_tool_names: frozenset[str]) -> bool:
-    if "{" not in text and "<" not in text:
+    if "{" not in text and "<" not in text and "[" not in text:
         return False
     return _classify_realtime_leak(text, known_tool_names)[1] is not None
+
+
+JSON_MACHINERY_OPENER = '{"'
+
+
+def contains_spoken_json_object(text: str) -> bool:
+    if "{" not in text:
+        return False
+    if JSON_MACHINERY_OPENER in text:
+        return True
+    for blob, _start, _end in _iter_json_objects(text):
+        try:
+            parsed = orjson.loads(blob)
+        except orjson.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict) and parsed:
+            return True
+    return False
+
+
+def strip_spoken_json_blobs(text: str) -> str:
+    if not contains_spoken_json_object(text):
+        return text
+    record_compensation(LEAK_LABEL, CompensationEnum.TOOL_LEAK_JSON_SPEECH, "detail=-")
+    out: list[str] = []
+    cursor = 0
+    for blob, start, end in _iter_json_objects(text):
+        try:
+            parsed = orjson.loads(blob)
+        except orjson.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict) and parsed:
+            out.append(text[cursor:start])
+            cursor = end
+    out.append(text[cursor:])
+    joined = " ".join(out)
+    if (opener := joined.find(JSON_MACHINERY_OPENER)) != -1:
+        joined = joined[:opener]
+    return heal_excision_seam(joined).strip()
 
 
 @dataclass
@@ -285,7 +346,10 @@ class RealtimeLeakGuard:
             return  # both flags latched — nothing left to detect
         _, leaked, _ = _classify_realtime_leak(self.buffer, tool_names)
         if not self.suppress_audio and (
-            leaked is not None or contains_code_fence(self.buffer) or contains_tool_result_tag(self.buffer)
+            leaked is not None
+            or contains_code_fence(self.buffer)
+            or contains_tool_result_tag(self.buffer)
+            or contains_spoken_json_object(self.buffer)
         ):
             self.suppress_audio = True
         if leaked is not None and (leaked.name or "") == FILE_SEARCH_TOOL_NAME:

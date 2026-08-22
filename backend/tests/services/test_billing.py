@@ -80,14 +80,14 @@ async def test_record_chat_completion(test_user):
     await CostService.record_chat_completion(
         test_user.workspace_id,
         None,
-        CostCategoryEnum.SENTIMENT_ANALYSIS,
+        CostCategoryEnum.POST_CALL_ANALYSIS,
         "gpt-5.6-sol",
         500,
         100,
     )
 
     event = await _get_single_cost_event(test_user.workspace_id)
-    assert event.category == CostCategoryEnum.SENTIMENT_ANALYSIS
+    assert event.category == CostCategoryEnum.POST_CALL_ANALYSIS
     assert event.currency == CurrencyEnum.RUB
     assert event.source == "gpt-5.6-sol"
     assert event.detail["usage"]["input_text_token"] == 500
@@ -101,7 +101,7 @@ async def test_record_chat_completion_zero_tokens_skipped(test_user):
     await CostService.record_chat_completion(
         test_user.workspace_id,
         None,
-        CostCategoryEnum.OUTCOME_CLASSIFICATION,
+        CostCategoryEnum.POST_CALL_ANALYSIS,
         "gpt-5.6-sol",
         0,
     )
@@ -113,7 +113,7 @@ async def test_record_chat_completion_extra_detail(test_user):
     await CostService.record_chat_completion(
         test_user.workspace_id,
         None,
-        CostCategoryEnum.OUTCOME_CLASSIFICATION,
+        CostCategoryEnum.POST_CALL_ANALYSIS,
         "gpt-5.6-sol",
         200,
         50,

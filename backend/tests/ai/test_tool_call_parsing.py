@@ -17,6 +17,7 @@ from src.ai.tool_call_parsing import (
     is_unoffered_tool_error,
     strip_code_fences,
     strip_narrated_control_tags,
+    strip_spoken_json_blobs,
     strip_tool_result_tags,
     visible_prefix_len,
 )
@@ -482,3 +483,62 @@ def test_healing_leaves_urls_decimals_and_abbreviations_alone():
     assert heal_excision_seam("тариф 9.5 рубля") == "тариф 9.5 рубля"
     assert heal_excision_seam("и т.д. дальше") == "и т.д. дальше"
     assert heal_excision_seam("Спасибо. Хорошо") == "Спасибо. Хорошо"
+
+
+INTEGRATION_NAMES = frozenset({"yclients_search_services", "yclients_book_appointment"})
+
+
+def test_the_glued_marker_narration_from_the_live_call_is_recovered():
+    live = '[TOOL_CALL_START]yclients_search_services{"query":"стрижка"}'
+
+    visible, call = extract_realtime_tool_leak(live, INTEGRATION_NAMES)
+
+    assert call is not None
+    assert call.name == "yclients_search_services"
+    assert orjson.loads(call.arguments) == {"query": "стрижка"}
+    assert visible == ""
+
+
+def test_a_lowercase_marker_is_recovered_too():
+    visible, call = extract_realtime_tool_leak(
+        'сейчас посмотрю. [tool_call_start]yclients_search_services{"query":"маникюр"}', INTEGRATION_NAMES
+    )
+
+    assert call is not None
+    assert call.name == "yclients_search_services"
+    assert visible == "сейчас посмотрю."
+
+
+def test_a_marker_with_an_unknown_name_recovers_nothing():
+    visible, call = extract_realtime_tool_leak("[TOOL_CALL_START]made_up_tool{}", INTEGRATION_NAMES)
+
+    assert call is None
+    assert "made_up_tool" in visible
+
+
+def test_fabricated_result_json_is_stripped_from_speech():
+    fab = 'хорошо, запишу вас. {"services":[{"id":101,"name":"женская стрижка"}]} что-нибудь ещё?'
+
+    assert strip_spoken_json_blobs(fab) == "хорошо, запишу вас. что-нибудь ещё?"
+
+
+def test_braces_in_natural_speech_survive_the_json_strip():
+    text = "возьмите скобки { и не пугайтесь"
+
+    assert strip_spoken_json_blobs(text) == text
+
+
+def test_the_leak_guard_mutes_audio_once_fabricated_json_appears():
+    guard = RealtimeLeakGuard()
+    guard.feed_text_delta("хорошо, запишу вас. ", INTEGRATION_NAMES)
+    assert guard.suppress_audio is False
+
+    guard.feed_text_delta('{"services":[{"id":101}]}', INTEGRATION_NAMES)
+
+    assert guard.suppress_audio is True
+
+
+def test_a_truncated_blob_before_a_complete_one_is_still_cut():
+    text = 'приняла. {"partial then {"y":1} и ещё текст'
+
+    assert strip_spoken_json_blobs(text) == "приняла."

@@ -69,8 +69,15 @@ def build_yandex_session_update(
     }
 
 
-def build_opening_line(config, call_variables: dict | None) -> str | None:
+CALLBACK_GREETING = "Здравствуйте! Это {name}, вы просили перезвонить — звоню, как договаривались. Удобно говорить?"
+
+
+def build_opening_line(config, call_variables: dict | None, is_callback: bool) -> str | None:
     consent = config.recording_consent_message if config.recording_enabled else None
+
+    if is_callback:
+        greeting = CALLBACK_GREETING.format(name=config.name)
+        return f"{consent} {greeting}" if consent else greeting
 
     first_message = config.first_message
     if first_message and call_variables:

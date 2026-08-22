@@ -5,7 +5,7 @@ from uuid import uuid4
 from src.enums.assistant import BuiltinToolEnum
 from src.enums.telephony import MessageKindEnum
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import TRANSFER_NO_ANSWER_LINE
+from src.handlers.call_helpers.control_plane import TRANSFER_NO_ANSWER_LINE, TRANSFER_UNAVAILABLE_LINE
 from src.handlers.call_helpers.telephony.livekit_control import TRANSFER_RING_TIMEOUT, LiveKitControlClient
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
@@ -73,39 +73,58 @@ async def test_the_transfer_dial_waits_for_pickup_but_origination_does_not():
     assert seen["caller-+79991234567"].wait_until_answered is False
 
 
-async def test_a_transfer_nobody_answers_keeps_the_caller_with_the_assistant():
-    handler = SimpleNamespace(
+def _transfer_handler(call_sid: str | None, answers: bool) -> SimpleNamespace:
+    return SimpleNamespace(
         call_id=uuid4(),
-        call=SimpleNamespace(call_sid="room-1"),
+        call=SimpleNamespace(call_sid=call_sid),
         assistant_config=SimpleNamespace(forward_phone_number="+79991234567"),
-        telephony_control=SimpleNamespace(transfer_call=AsyncMock(return_value=False)),
+        telephony_control=SimpleNamespace(transfer_call=AsyncMock(return_value=answers)),
         update_call_messages=AsyncMock(),
         enter_monitor_mode=AsyncMock(),
         _cp_play_reengagement=AsyncMock(),
+        provider_ws=AsyncMock(),
     )
 
-    await CallToolsExecutor(handler).execute_transfer("+79991234567")
+
+async def test_a_transfer_nobody_answers_keeps_the_caller_with_the_assistant():
+    handler = _transfer_handler("room-1", answers=False)
+
+    await CallToolsExecutor(handler).execute_transfer("+79991234567", "call-1")
 
     handler.enter_monitor_mode.assert_not_awaited()
     spoken = [c.args[0] for c in handler._cp_play_reengagement.await_args_list]
     assert spoken == [TRANSFER_NO_ANSWER_LINE]
+    handler.provider_ws.send.assert_awaited()  # the model gets a tool result, not a WAITING_FOR_TOOL_RESULT stall
 
     kinds = [c.args[0].kind for c in handler.update_call_messages.await_args_list]
     assert MessageKindEnum.HANDOVER not in kinds
 
 
-async def test_a_connected_transfer_marks_the_handover_for_the_dashboard():
-    handler = SimpleNamespace(
-        call_id=uuid4(),
-        call=SimpleNamespace(call_sid="room-1"),
-        assistant_config=SimpleNamespace(forward_phone_number="+79991234567"),
-        telephony_control=SimpleNamespace(transfer_call=AsyncMock(return_value=True)),
-        update_call_messages=AsyncMock(),
-        enter_monitor_mode=AsyncMock(),
-        _cp_play_reengagement=AsyncMock(),
-    )
+async def test_a_transfer_without_a_call_sid_apologises_out_loud():
+    handler = _transfer_handler(None, answers=True)
 
-    await CallToolsExecutor(handler).execute_transfer("+79991234567")
+    await CallToolsExecutor(handler).execute_transfer("+79991234567", "call-1")
+
+    handler.enter_monitor_mode.assert_not_awaited()
+    assert [c.args[0] for c in handler._cp_play_reengagement.await_args_list] == [TRANSFER_UNAVAILABLE_LINE]
+    handler.provider_ws.send.assert_awaited()
+
+
+async def test_a_transfer_crash_apologises_instead_of_dead_air():
+    handler = _transfer_handler("room-1", answers=True)
+    handler.telephony_control.transfer_call = AsyncMock(side_effect=RuntimeError("SIP down"))
+
+    await CallToolsExecutor(handler).execute_transfer("+79991234567", "call-1")
+
+    handler.enter_monitor_mode.assert_not_awaited()
+    assert [c.args[0] for c in handler._cp_play_reengagement.await_args_list] == [TRANSFER_UNAVAILABLE_LINE]
+    handler.provider_ws.send.assert_awaited()
+
+
+async def test_a_connected_transfer_marks_the_handover_for_the_dashboard():
+    handler = _transfer_handler("room-1", answers=True)
+
+    await CallToolsExecutor(handler).execute_transfer("+79991234567", "call-1")
 
     handler.enter_monitor_mode.assert_awaited_once()
     written = [(c.args[0].kind, c.args[0].content) for c in handler.update_call_messages.await_args_list]

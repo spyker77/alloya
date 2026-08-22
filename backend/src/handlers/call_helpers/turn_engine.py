@@ -86,10 +86,18 @@ class TurnEngine:
         self.held_response_done = False
         self.held_commit: CommitText | None = None
         self.condemn_response = False
+        self.denial_suppressed = False
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
         self.leak_guard.feed_text_delta(delta, tool_names)
         return []
+
+    def streamed_text(self) -> str:
+        return self.leak_guard.buffer
+
+    def suppress_as_denial(self) -> None:
+        self.leak_guard.suppress_audio = True
+        self.denial_suppressed = True
 
     def is_audio_dropped(self, item_id: str | None) -> bool:
         return self.leak_guard.suppress_audio or (item_id is not None and item_id == self.discarded_item_id)
@@ -104,6 +112,9 @@ class TurnEngine:
     def discard_active(self) -> str | None:
         item = self.last_assistant_item
         if item is None:
+            return None
+        if not self.audio_forwarded and not self.still_reaching_the_caller():
+            self.last_assistant_item = None
             return None
         self.discarded_item_id = item
         self.last_assistant_item = None
@@ -186,6 +197,7 @@ class TurnEngine:
             self.caller_speaking = False
             self.response_start_monotonic = self._now()
             self.response_audio_bytes = 0
+            self.heard_ms = None
             self.playback_until = 0.0
         self.response_audio_bytes += _decoded_len(delta)
         self.mark_audio_out()
@@ -246,6 +258,7 @@ class TurnEngine:
         self.leak_guard.reset()
         self.audio_forwarded = False
         self.heard_ms = None
+        self.denial_suppressed = False
         if not self.still_reaching_the_caller():
             self.last_assistant_item = None
         self.response_in_flight = False
@@ -263,6 +276,13 @@ class TurnEngine:
         if self.playback_until > self.response_start_monotonic:
             elapsed = min(elapsed, self.playback_until - self.response_start_monotonic)
         return max(0, int(elapsed * 1000))
+
+    def on_playback_position(self, item_id: str | None, played_ms: int) -> None:
+        if not item_id or item_id != self.last_assistant_item or self.response_start_monotonic is None:
+            return
+        reported_until = self.response_start_monotonic + max(0, played_ms) / 1000.0
+        if reported_until < self.playback_until:
+            self.playback_until = reported_until
 
     def hold_playback_until(self, deadline: float) -> None:
         self.playback_until = max(self.playback_until, deadline)

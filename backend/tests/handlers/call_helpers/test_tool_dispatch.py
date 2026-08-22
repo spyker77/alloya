@@ -12,7 +12,7 @@ from src.ai.tool_definitions import (
 )
 from src.enums.assistant import BuiltinToolEnum
 from src.enums.integration import IntegrationProviderEnum
-from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, retain_read_tool_defs
 from src.integrations import registry as integration_registry
 from src.integrations.base import IntegrationOutcome
 
@@ -310,3 +310,36 @@ async def test_knowledge_check_does_not_cache_a_store_that_is_still_provisioning
 
     assert await tool_dispatcher.check_knowledge() is False
     assert tool_dispatcher.knowledge_checked is False
+
+
+def test_tool_metrics_classify_write_blocked_failed_and_ok(assistant_config_factory):
+    ctx = ToolContext(assistant_config=assistant_config_factory(), assistant_id=uuid4(), session_id="test")
+    dispatcher = ToolDispatcher(ctx=ctx, transcript=[])
+    dispatcher._meter_tool("yclients_book_appointment", IntegrationOutcome.written("готово", "r-1"))
+    dispatcher._meter_tool("yclients_book_appointment", IntegrationOutcome.blocked("нельзя"))
+    dispatcher._meter_tool("yclients_search_services", IntegrationOutcome.declined("сервис недоступен"))
+    dispatcher._meter_tool("yclients_search_services", IntegrationOutcome.read("вот услуги"))
+    dispatcher._meter_tool("unclaimed_tool", None)
+    dispatcher._meter_tool("yclients_book_appointment", IntegrationOutcome.readback_required("повтори", ("phone",)))
+
+    assert dispatcher.drain_tool_metrics() == {
+        "yclients_book_appointment:write": 1,
+        "yclients_book_appointment:blocked": 1,
+        "yclients_book_appointment:readback": 1,
+        "yclients_search_services:failed": 1,
+        "yclients_search_services:ok": 1,
+    }
+    assert dispatcher.drain_tool_metrics() == {}
+
+
+def test_read_tool_defs_hold_only_executable_reads():
+    tools = [
+        {"name": "file_search", "description": "kb"},
+        {"name": "yclients_search_services", "description": "услуги"},
+        {"name": "yclients_book_appointment", "description": "запись"},
+        {"name": "mcp_ab12cd34_lookup", "description": "mcp read"},
+        {"name": "mcp_ab12cd34_create", "description": "mcp unknown"},
+    ]
+    kept = retain_read_tool_defs(tools, frozenset({"yclients_book_appointment"}), frozenset({"mcp_ab12cd34_create"}))
+
+    assert [t["name"] for t in kept] == ["yclients_search_services", "mcp_ab12cd34_lookup"]

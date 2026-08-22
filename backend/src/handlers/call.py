@@ -11,7 +11,7 @@ from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 from sqlalchemy import update
 
-from src.ai.call_analyst import analyze_sentiment, classify_call_outcome
+from src.ai.call_analyst import analyze_post_call
 from src.ai.models import (
     DEFAULT_AGENT_MODEL,
     DEFAULT_REALTIME_MODEL,
@@ -19,7 +19,14 @@ from src.ai.models import (
     Unit,
     serialize_units,
 )
-from src.ai.prompt_assembler import prepend_handoff_preamble
+from src.ai.prompt_assembler import (
+    CALL_CONTEXT_VARIABLE,
+    DTMF_CAPTURE_HINT,
+    DTMF_IVR_HINT,
+    call_context_block,
+    callback_context_block,
+    prepend_handoff_preamble,
+)
 from src.enums.billing import CostCategoryEnum
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.conversion import ConversionGoalEnum
@@ -33,10 +40,9 @@ from src.enums.telephony import (
     TurnPlacementEnum,
 )
 from src.handlers.call_helpers.audio import CallRecorder
-from src.handlers.call_helpers.audio_clock import AudioClock
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import AUDIO, LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import WHISPER_PREFIX, ControlPlaneMixin
+from src.handlers.call_helpers.control_plane import PROVIDER_STALLED_LINE, WHISPER_PREFIX, ControlPlaneMixin
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.handover_transcript import HandoverTranscriber
@@ -114,12 +120,27 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 
+def call_system_message(config: AssistantConfig, call: Call) -> str:
+    variables = call.call_variables or {}
+    system_prompt = config.system_prompt
+    if variables:
+        system_prompt = substitute_variables(system_prompt, variables)
+    if call.parent_call_id is not None:
+        system_prompt += callback_context_block(variables.get("callback_notes"))
+    system_prompt += call_context_block(variables.get(CALL_CONTEXT_VARIABLE))
+    system_prompt += DTMF_CAPTURE_HINT
+    if call.direction == CallDirectionEnum.OUTGOING:
+        system_prompt += DTMF_IVR_HINT
+    return system_prompt
+
+
 class CallWebSocketHandler(ControlPlaneMixin):
     state: CallState
     _cp_audio_rate = 8000  # telephony caller leg is 8 kHz mulaw
     _cp_bytes_per_ms = TELEPHONY_BYTES_PER_MS
     _cp_chunk_seconds = 0.02  # the carrier expects small, evenly paced frames
     _cp_playback_lead_seconds = 0.0  # the carrier paces the wire; running ahead would just buffer at the SBC
+    _cp_supports_dtmf = True
 
     def __init__(
         self,
@@ -139,10 +160,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.telephony_control = telephony_control
         self.live_manager = live_manager
 
-        system_prompt = self.assistant_config.system_prompt
-        if call.call_variables:
-            system_prompt = substitute_variables(system_prompt, call.call_variables)
-        self.system_message = system_prompt
+        self.system_message = call_system_message(assistant_config, call)
 
         self.state = CallState()
         self.hangup_state = HangupState()
@@ -158,7 +176,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.handover_offsets: dict[SpeakerEnum, int | None] = {}
         self.clock = ConversationClock()
         self.turn = TurnEngine(self.clock.now)
-        self.audio_clock = AudioClock()
 
         self.tools_executor = CallToolsExecutor(self)
         self.tool_runner = ToolCallRunner(self.handle_tool_call, f"Call {self.call_id}", self._cp_tool_generation)
@@ -172,7 +189,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     def _setup_event_handlers(self) -> None:
         # Latency observer — fires BEFORE handlers for accurate timestamps.
-        self._latency_observer = CallLatencyObserver(self.state.turn_latency, self.audio_clock, call_id=self.call_id)
+        self._latency_observer = CallLatencyObserver(self.state.turn_latency, call_id=self.call_id)
         self.openai_dispatcher.add_observer(self._latency_observer.on_openai_event)
 
         self.openai_dispatcher.register(
@@ -309,10 +326,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         confidence: float | None = None,
     ) -> None:
         self.assistant_config = target_config
-        system_prompt = target_config.system_prompt
-        if self.call.call_variables:
-            system_prompt = substitute_variables(system_prompt, self.call.call_variables)
-        self.system_message = prepend_handoff_preamble(system_prompt)
+        self.system_message = prepend_handoff_preamble(call_system_message(target_config, self.call))
         self.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
         self.active_assistant_id = target_config.assistant_id
         self.tools_executor.retarget()
@@ -399,12 +413,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
                     "audio": base64.b64encode(pcm16_24k).decode(),
                 }
                 await ws.send(orjson.dumps(audio_append).decode())
-                self.audio_clock.on_append(self.clock.now())
                 self.tokens.add_input_audio(len(pcm16_24k), 24000)  # Yandex per-second billing
             else:
                 audio_append = {"type": "input_audio_buffer.append", "audio": event.audio_payload}
                 await ws.send(orjson.dumps(audio_append).decode())
-                self.audio_clock.on_append(self.clock.now())
 
         # Outside the session guard: the recording must survive a reconnect AND monitor mode, where there is
         # deliberately no provider socket but the caller is still talking to a human.
@@ -590,7 +602,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self._clear_carrier_queue()
 
     async def _handle_output_text_delta_event(self, response: dict[str, Any]) -> None:
-        self.turn.on_text_delta(response.get("delta", ""), self.tools_executor.tools.names)
+        self._cp_on_text_delta(response.get("delta", ""), self.tools_executor.tools.names)
 
     async def _handle_audio_delta_event(self, response: dict[str, Any]) -> None:
         if "delta" in response:
@@ -693,13 +705,15 @@ class CallWebSocketHandler(ControlPlaneMixin):
         dispatcher = self.tools_executor.dispatcher
         return dispatcher.vector_store_id if dispatcher else None
 
-    async def _cp_create_callback(self, callback_dt: datetime, notes: str | None) -> bool:
+    async def _cp_create_callback(self, callback_dt: datetime, notes: str | None, target_number: str | None) -> bool:
         try:
             call = self.call
             if call.direction == CallDirectionEnum.INCOMING:
                 called_number, outgoing_number = call.outgoing_number, call.called_number
             else:
                 called_number, outgoing_number = call.called_number, call.outgoing_number
+            if target_number is not None:
+                called_number = target_number
             variables = dict(call.call_variables or {})
             if notes:
                 variables["callback_notes"] = notes
@@ -761,11 +775,30 @@ class CallWebSocketHandler(ControlPlaneMixin):
     def _cp_tool_generation(self) -> int:
         return self.tools_executor.generation
 
+    def _cp_read_tool_defs(self) -> list[dict]:
+        dispatcher = self.tools_executor.dispatcher
+        return dispatcher.read_tool_defs if dispatcher else []
+
+    async def _cp_dispatch_off_band_tool(self, tool_name: str, arguments: dict):
+        dispatcher = self.tools_executor._ensure_dispatcher()
+        outcome = await dispatcher.execute_integration_tool(tool_name, arguments)
+        if outcome is None:
+            outcome = await dispatcher.execute_mcp_tool(tool_name, arguments)
+        return outcome
+
     async def _cp_prewarm_tools(self, target_config: AssistantConfig) -> None:
         await self.tools_executor.prewarm(target_config)
 
+    async def _cp_tick_input_channels(self) -> None:
+        await self.dtmf_handler.tick(self.provider_ws)
+
+    async def _cp_send_dtmf_tones(self, digits: str) -> bool:
+        if self.state.finalized:
+            return False
+        return await self.telephony.send_dtmf(self.websocket, digits)
+
     def _cp_opening_line(self) -> str | None:
-        return build_opening_line(self.assistant_config, self.call.call_variables)
+        return build_opening_line(self.assistant_config, self.call.call_variables, self.call.parent_call_id is not None)
 
     async def _cp_push_session_update(self, ws, turn_detection: dict | None, system_message: str) -> None:
         tools = await self.tools_executor.build_tools_list()
@@ -1148,6 +1181,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 "transcripts": sum(1 for m in self.state.messages if m.speaker is SpeakerEnum.CALLER),
             },
             "compensations": self._cp_drain_compensations(),
+            "tools": self.tools_executor.drain_tool_metrics(),
         }
         handover = self.state.handover
         if handover is not None:
@@ -1183,58 +1217,39 @@ class CallWebSocketHandler(ControlPlaneMixin):
         # Commit analysis before routing so email tasks see committed summary/sentiment.
         messages = list(self.state.messages)
 
-        sentiment_result = None
+        analysis = None
         try:
-            sentiment_result = await analyze_sentiment(messages)
-            if sentiment_result:
-                r = sentiment_result.result
-                self.call.summary = r.summary
-                self.call.sentiment = r.sentiment
-                self.call.sentiment_score = r.sentiment_score
-                self.call.mood_curve = [
-                    {"score": p.score, "caller_turn_index": p.caller_turn_index} for p in r.mood_curve
-                ]
-                logger.info(f"Call {self.call_id} sentiment: {r.sentiment.value}, score={r.sentiment_score}")
-        except Exception:
-            logger.warning(f"Sentiment analysis failed for call {self.call_id}")
-
-        # Record cost immediately so it survives later failures.
-        if sentiment_result and sentiment_result.usage:
-            await CostService.record_chat_completion(
-                self.call.workspace_id,
-                self.call.id,
-                CostCategoryEnum.SENTIMENT_ANALYSIS,
-                DEFAULT_AGENT_MODEL,
-                sentiment_result.usage.input_tokens,
-                sentiment_result.usage.output_tokens,
-                cached_tokens=sentiment_result.usage.cache_read_tokens,
-            )
-
-        classification = None
-        try:
-            classification = await classify_call_outcome(
+            analysis = await analyze_post_call(
                 messages,
                 end_call_reason.value if end_call_reason else None,
                 system_prompt=self.system_message,
             )
-
-            if classification:
-                self.call.outcome = classification.outcome.outcome
-                self.call.outcome_summary = classification.outcome.summary
-                self.call.outcome_extracted_data = classification.outcome.extracted_data
-                logger.info(f"Call {self.call_id} outcome: {classification.outcome.outcome.value}")
+            self.call.outcome = analysis.outcome
+            self.call.outcome_summary = analysis.outcome_summary
+            self.call.outcome_extracted_data = analysis.extracted_data
+            if analysis.sentiment is not None:
+                self.call.summary = analysis.summary
+                self.call.sentiment = analysis.sentiment
+                self.call.sentiment_score = analysis.sentiment_score
+                self.call.mood_curve = [
+                    {"score": p.score, "caller_turn_index": p.caller_turn_index} for p in analysis.mood_curve
+                ]
+            logger.info(
+                f"Call {self.call_id} outcome: {analysis.outcome.value}"
+                + (f", sentiment: {analysis.sentiment.value}" if analysis.sentiment is not None else "")
+            )
         except Exception:
-            logger.exception(f"Outcome classification failed for call {self.call_id}")
+            logger.exception(f"Post-call analysis failed for call {self.call_id}")
 
-        if classification and classification.usage:
+        if analysis and analysis.usage:
             await CostService.record_chat_completion(
                 self.call.workspace_id,
                 self.call.id,
-                CostCategoryEnum.OUTCOME_CLASSIFICATION,
+                CostCategoryEnum.POST_CALL_ANALYSIS,
                 DEFAULT_AGENT_MODEL,
-                classification.usage.input_tokens,
-                classification.usage.output_tokens,
-                cached_tokens=classification.usage.cache_read_tokens,
+                analysis.usage.input_tokens,
+                analysis.usage.output_tokens,
+                cached_tokens=analysis.usage.cache_read_tokens,
             )
 
         # Persist before routing so email tasks read committed data.
@@ -1304,6 +1319,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def finalize_call_with_error(self, error_message: str) -> None:
         if self.state.finalized:
             return
+
+        if self.state.call_start_time is not None:
+            with contextlib.suppress(Exception):
+                await self._cp_play_reengagement(PROVIDER_STALLED_LINE)
 
         self.state.finalized = True
         self.tasks.cancel_all()

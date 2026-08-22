@@ -234,7 +234,21 @@ def model_facing_modules() -> set[Path]:
     return paths
 
 
-MODEL_FACING_MARKERS = ("_INSTRUCTIONS", "_SYSTEM_PROMPT", "_COMMAND =", "_RULE =")
+MODEL_FACING_SUFFIXES = ("_INSTRUCTIONS", "_SYSTEM_PROMPT", "_COMMAND", "_RULE")
+
+
+def defines_model_facing_constant(path: Path) -> bool:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
+    except SyntaxError:
+        return False
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
+        for target in targets:
+            name = getattr(target, "id", "")
+            if name.endswith(MODEL_FACING_SUFFIXES):
+                return True
+    return False
 
 
 def uncovered_model_facing_modules(modules: set[Path]) -> list[str]:
@@ -242,8 +256,7 @@ def uncovered_model_facing_modules(modules: set[Path]) -> list[str]:
     for path in sorted(SRC_ROOT.rglob("*.py")):
         if path in modules:
             continue
-        body = path.read_text(encoding="utf-8", errors="ignore")
-        if any(marker in body for marker in MODEL_FACING_MARKERS):
+        if defines_model_facing_constant(path):
             missed.append(str(path.relative_to(BACKEND_ROOT)))
     return missed
 

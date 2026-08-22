@@ -3782,7 +3782,7 @@
           "calls"
         ],
         "summary": "Queue Dial Request",
-        "description": "Ставит исходящий звонок в очередь. Возвращает `call_id`; финальный статус приходит\nасинхронно — опрашивайте `GET /calls/{call_id}`. `phone_number_id` выбирает номер\nдля звонка, `client_reference` делает повторный запрос идемпотентным.",
+        "description": "Ставит исходящий звонок в очередь. Возвращает `call_id`; финальный статус приходит\nасинхронно — опрашивайте `GET /calls/{call_id}`. `phone_number_id` выбирает номер\nдля звонка, `client_reference` делает повторный запрос идемпотентным. `context` — вводная\nименно для этого звонка (зачем звоним, что сообщить): ассистент передаст её своими словами.",
         "operationId": "queue_dial_request",
         "requestBody": {
           "content": {
@@ -10644,6 +10644,18 @@
               }
             ],
             "title": "Client Reference"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
           }
         },
         "type": "object",

@@ -2,7 +2,7 @@ from functools import cache
 from typing import Literal
 
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent
+from pydantic_ai import Agent, NativeOutput
 
 from src.infrastructure.openrouter import build_openrouter_model
 
@@ -10,10 +10,10 @@ from src.infrastructure.openrouter import build_openrouter_model
 # so a product-side chat-model bump must NOT silently shift verdicts. Prefer a DATED snapshot id when the
 # provider offers one (e.g. "openai/gpt-5.6-sol-YYYY-MM-DD") so the alias can't drift under us either. Change this
 # and bump JUDGE_VERSION together — old scores are not comparable across a model or rubric change.
-JUDGE_MODEL = "openai/gpt-5.6-sol"
+JUDGE_MODEL = "z-ai/glm-5.3"
 
 # Bump when `INSTRUCTIONS`, the output schema, OR JUDGE_MODEL changes. Old runs' scores are not comparable.
-JUDGE_VERSION = "v2"
+JUDGE_VERSION = "v3"
 
 JudgeKind = Literal["guideline", "summary_outcome", "summary_sentiment"]
 
@@ -116,7 +116,7 @@ _KIND_HINTS: dict[JudgeKind, str] = {
 
 @cache
 def quality_judge() -> Agent:
-    return Agent(build_openrouter_model(JUDGE_MODEL), output_type=QualityAssessment)
+    return Agent(build_openrouter_model(JUDGE_MODEL), output_type=NativeOutput(QualityAssessment))
 
 
 async def judge(text: str, kind: JudgeKind, transcript: str | None) -> QualityAssessment:

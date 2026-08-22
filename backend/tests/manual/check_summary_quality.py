@@ -6,10 +6,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent
 from tests.manual._summary_cases import SUMMARY_CASES, SummaryCase
 
-from src.ai.agents.outcome_agent import INSTRUCTIONS, OutcomeDeps, outcome_agent
+from src.ai.agents.post_call_agent import INSTRUCTIONS, build_post_call_prompt, post_call_agent
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum
 from src.infrastructure.yandex import build_default_agent_model
@@ -38,31 +38,18 @@ class ControlOutcomeResult(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
 
 
-def _assistant_context(system_prompt: str) -> str:
-    prompt = system_prompt.strip()
-    return f"\n<инструкции_ассистента>\n{prompt}\n</инструкции_ассистента>\n" if prompt else ""
-
-
 def _control_instructions() -> str:
-    start = INSTRUCTIONS.index("2. **summary**")
+    start = INSTRUCTIONS.index("2. **outcome_summary**")
     end = INSTRUCTIONS.index("3. **extracted_data**")
     return INSTRUCTIONS[:start] + CONTROL_PROMPT_BLOCK + "\n\n" + INSTRUCTIONS[end:]
 
 
 control_agent = Agent(
     build_default_agent_model(),
-    deps_type=OutcomeDeps,
     output_type=ControlOutcomeResult,
+    instructions=_control_instructions(),
     defer_model_check=True,
 )
-
-
-@control_agent.instructions
-def _build_control(ctx: RunContext[OutcomeDeps]) -> str:
-    return _control_instructions().format(
-        current_time=ctx.deps.current_time.strftime("%Y-%m-%d %H:%M:%S"),
-        assistant_context=_assistant_context(ctx.deps.system_prompt),
-    )
 
 
 @dataclass
@@ -105,21 +92,21 @@ def score(case: SummaryCase, summary: str, outcome: str, arm: Arm) -> None:
         )
 
 
-async def run_arm(agent, case: SummaryCase, deps: OutcomeDeps):
-    result = await agent.run(f"Классифицируй итог этого звонка:\n\n{case.transcript}", deps=deps)
-    return result.output.summary, result.output.outcome.value
+async def run_arm(agent, case: SummaryCase, system_prompt: str):
+    prompt = build_post_call_prompt(case.transcript, datetime.now(tz=UTC), system_prompt)
+    result = await agent.run(prompt)
+    out = result.output
+    summary = out.summary if isinstance(out, ControlOutcomeResult) else out.outcome_summary
+    return summary, out.outcome.value
 
 
 async def main_async(repeats: int, only: list[str], concurrency: int) -> int:
     if TREATMENT_MARKER not in INSTRUCTIONS:
-        print("ERROR: outcome_agent.py does not carry the «запрос — итог» wording — nothing to A/B.")
+        print("ERROR: post_call_agent.py does not carry the «запрос — итог» wording — nothing to A/B.")
         return 2
 
     cases = [c for c in SUMMARY_CASES if not only or c.name in only]
-    deps = OutcomeDeps(
-        current_time=datetime.now(tz=UTC),
-        system_prompt=ROLE_CONFIGS[AgentRoleEnum.CUSTOM].default_prompt,
-    )
+    system_prompt = ROLE_CONFIGS[AgentRoleEnum.CUSTOM].default_prompt
     limit = asyncio.Semaphore(concurrency)
     control, treat = Arm(), Arm()
 
@@ -128,7 +115,7 @@ async def main_async(repeats: int, only: list[str], concurrency: int) -> int:
     async def one(case: SummaryCase, agent, arm: Arm) -> None:
         async with limit:
             try:
-                summary, outcome = await run_arm(agent, case, deps)
+                summary, outcome = await run_arm(agent, case, system_prompt)
             except Exception as exc:
                 arm.errors += 1
                 print(f"    {case.name}: ERROR {exc}", flush=True)
@@ -139,7 +126,7 @@ async def main_async(repeats: int, only: list[str], concurrency: int) -> int:
     for case in cases:
         for _ in range(repeats):
             jobs.append(one(case, control_agent, control))
-            jobs.append(one(case, outcome_agent, treat))
+            jobs.append(one(case, post_call_agent, treat))
     await asyncio.gather(*jobs)
 
     for label, arm in (("CONTROL (what happened)", control), ("TREATMENT (запрос — итог)", treat)):

@@ -122,7 +122,8 @@ async def queue_dial_request(dial_request: DialRequest, ws: VerifiedMember, db: 
     """
     Ставит исходящий звонок в очередь. Возвращает `call_id`; финальный статус приходит
     асинхронно — опрашивайте `GET /calls/{call_id}`. `phone_number_id` выбирает номер
-    для звонка, `client_reference` делает повторный запрос идемпотентным.
+    для звонка, `client_reference` делает повторный запрос идемпотентным. `context` — вводная
+    именно для этого звонка (зачем звоним, что сообщить): ассистент передаст её своими словами.
     """
     try:
         call = await place_outbound_call(
@@ -132,6 +133,7 @@ async def queue_dial_request(dial_request: DialRequest, ws: VerifiedMember, db: 
             dial_request.assistant_id,
             phone_number_id=dial_request.phone_number_id,
             client_reference=dial_request.client_reference,
+            context=dial_request.context,
         )
     except DestinationBlocked as e:
         logger.warning(f"dial_destination_blocked reason={e.reason}")

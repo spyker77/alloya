@@ -1,14 +1,18 @@
 import logging
-import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from enum import StrEnum
 
+from src.ai.prompt_assembler import KB_DENIAL_PATTERN
 from src.ai.tool_call_parsing import (
     FILE_SEARCH_TOOL_NAME,
+    contains_spoken_json_object,
+    contains_tool_result_tag,
     extract_realtime_tool_leak,
     heal_excision_seam,
     strip_code_fences,
     strip_narrated_control_tags,
+    strip_spoken_json_blobs,
     strip_tool_result_tags,
 )
 from src.handlers.call_helpers.tool_classification import ToolClassification
@@ -16,11 +20,26 @@ from src.handlers.call_helpers.tool_classification import ToolClassification
 logger = logging.getLogger(__name__)
 
 CUT_MARKER = "…"
-KB_LACK_WORDS = r"(?:нет|не\s+нашл\w*|не\s+содерж\w*|не\s+распола\w*|отсутств\w*)"
-KB_DENIAL_PATTERN = re.compile(
-    rf"баз\w*\s+знаний[^.!?]{{0,80}}?{KB_LACK_WORDS}|{KB_LACK_WORDS}[^.!?]{{0,80}}?баз\w*\s+знаний",
-    re.IGNORECASE,
-)
+SPEECH_TERMINALS = ".!?…»)"
+RESPONSE_STATUS_INCOMPLETE = "incomplete"
+
+
+class TurnVerdictEnum(StrEnum):
+    COMPLETE = "complete"
+    EMPTY = "empty"
+    NARRATED_SEARCH = "narrated_search"
+    FABRICATED = "fabricated"
+    TRUNCATED = "truncated"
+
+
+# TODO(yandex-quirk): text-shape fallback for truncations the provider stamps "completed" anyway; the
+# structural signal is response.status == "incomplete". Every firing logs which signal caught it — delete
+# this heuristic once the odometer shows status covers all real truncations.
+def ends_mid_sentence(text: str) -> bool:
+    stripped = text.rstrip()
+    if not stripped or stripped.endswith(CUT_MARKER):
+        return False
+    return stripped[-1] not in SPEECH_TERMINALS
 
 
 @dataclass(frozen=True)
@@ -30,17 +49,35 @@ class ResponseOutput:
     dispatched_tool: bool
     narrated_search: bool
     refused_write: bool = False
+    fabricated_result: bool = False
+    status_incomplete: bool = False
 
-    def committable_text(self, heard: bool, interrupted: bool) -> str:
+    def verdict(self, heard: bool, interrupted: bool) -> TurnVerdictEnum:
+        if self.narrated_search:
+            return TurnVerdictEnum.NARRATED_SEARCH
+        if self.fabricated_result:
+            return TurnVerdictEnum.FABRICATED
+        if (self.status_incomplete or (self.text and ends_mid_sentence(self.text))) and heard and not interrupted:
+            return TurnVerdictEnum.TRUNCATED
+        if self.produced_real_turn(heard):
+            return TurnVerdictEnum.COMPLETE
+        return TurnVerdictEnum.EMPTY
+
+    def committable_text(self, heard: bool, interrupted: bool, truncated: bool) -> str:
         if not heard:
             return ""
-        return f"{self.text}{CUT_MARKER}" if interrupted and self.text else self.text
+        return f"{self.text}{CUT_MARKER}" if (interrupted or truncated) and self.text else self.text
 
     def produced_real_turn(self, heard: bool) -> bool:
-        return (heard or self.dispatched_tool) and not self.narrated_search and not self.refused_write
+        return (
+            (heard or self.dispatched_tool)
+            and not self.narrated_search
+            and not self.refused_write
+            and not self.fabricated_result
+        )
 
     def answered_the_caller(self, heard: bool) -> bool:
-        return heard and not self.narrated_search and not self.refused_write
+        return heard and not self.narrated_search and not self.refused_write and not self.fabricated_result
 
     def denied_the_knowledge_base(self) -> bool:
         return bool(KB_DENIAL_PATTERN.search(self.text))
@@ -64,8 +101,9 @@ def dead_turn_recovery_command() -> dict:
 KB_DEAD_TURN_RECOVERY_INSTRUCTIONS = (
     "Ответь собеседнику на его последний вопрос вслух. Сначала МОЛЧА выполни поиск по базе знаний и отвечай "
     "ТОЛЬКО найденными фактами, одним-тремя предложениями. Не проговаривай вызов инструмента, не пиши теги, "
-    "JSON или названия инструментов. Если в базе знаний ничего подходящего нет — честно скажи об этом и "
-    "предложи соединить с оператором."
+    "JSON или названия инструментов. Никогда не начинай ответ с «Я узнала», «Я нашла», «Согласно базе» — "
+    "сразу называй сам факт, как будто знаешь его всегда. Если в базе знаний ничего подходящего нет — честно "
+    "скажи об этом и предложи соединить с оператором."
 )
 
 
@@ -80,8 +118,10 @@ KB_GROUNDED_FACTS_HEADING = "ФАКТЫ ИЗ БАЗЫ ЗНАНИЙ:"
 KB_GROUNDED_RECOVERY_INSTRUCTIONS = (
     "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на факты ниже — они уже найдены в "
     "базе знаний, искать больше не нужно. Одно-три предложения, живой речью, с конкретными цифрами и "
-    "названиями из этих фактов. Не говори, что у тебя нет информации. Не проговаривай поиск, не пиши теги, "
-    "JSON или названия инструментов."
+    "названиями из этих фактов. Если фактов больше, чем помещается в три предложения, — назови главное и "
+    "предложи рассказать подробнее. Не говори, что у тебя нет информации. Не проговаривай поиск, не пиши "
+    "теги, JSON или названия инструментов. Никогда не начинай ответ с «Я узнала», «Я нашла», «Согласно базе» "
+    "— сразу называй сам факт, как будто знаешь его всегда."
 )
 
 
@@ -91,6 +131,58 @@ KB_CONTINUE_RULE = (
     "с того места, где он оборвался, и договори ответ до конца. Если он уже полный — просто коротко "
     "предложи помощь дальше."
 )
+
+
+TOOL_RESULT_HEADING = "РЕЗУЛЬТАТ ИНСТРУМЕНТА (уже выполнен, вызывать заново не нужно):"
+TOOL_GROUNDED_RECOVERY_INSTRUCTIONS = (
+    "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на результат инструмента ниже — "
+    "он уже выполнен по-настоящему. Одно-три предложения, живой речью, с конкретными цифрами и названиями "
+    "из результата. Не проговаривай вызовы, не пиши теги, JSON или названия инструментов. Не начинай с "
+    "«Результат:», «По данным запроса», «Система вернула» — говори как человек, который только что "
+    "посмотрел: естественно и сразу по сути."
+)
+
+
+def tool_grounded_recovery_command(result_text: str, already_heard: str) -> dict:
+    parts = [TOOL_GROUNDED_RECOVERY_INSTRUCTIONS]
+    if already_heard.strip():
+        parts.append(f"{KB_CONTINUE_RULE}\n\n{KB_ALREADY_HEARD_HEADING}\n{already_heard.strip()}")
+    parts.append(f"{TOOL_RESULT_HEADING}\n{result_text}")
+    return {
+        "type": "response.create",
+        "response": {"tool_choice": "none", "instructions": "\n\n".join(parts)},
+    }
+
+
+FABRICATED_RESULT_RECOVERY_INSTRUCTIONS = (
+    "Ты придумал результат инструмента, НЕ вызвав его — собеседник ответа ещё не получил. "
+    "Вызови нужный инструмент ПО-НАСТОЯЩЕМУ и МОЛЧА, отдельной репликой: без слов, без тегов, без JSON. "
+    "Заговоришь уже после его результата — только реальными данными."
+)
+
+
+def fabricated_result_recovery_command() -> dict:
+    return {
+        "type": "response.create",
+        "response": {"tool_choice": "auto", "instructions": FABRICATED_RESULT_RECOVERY_INSTRUCTIONS},
+    }
+
+
+MIDSTREAM_CONTINUE_INSTRUCTIONS = (
+    "Твой ответ оборвался на полуслове — собеседник услышал только начало. Договори ответ до конца "
+    "СВОИМИ словами: продолжи ровно с того места, где оборвалось, НЕ повторяя уже сказанное и не "
+    "здороваясь заново."
+)
+
+
+def midstream_continue_command(already_heard: str) -> dict:
+    parts = [MIDSTREAM_CONTINUE_INSTRUCTIONS]
+    if already_heard.strip():
+        parts.append(f"{KB_ALREADY_HEARD_HEADING}\n{already_heard.strip()}")
+    return {
+        "type": "response.create",
+        "response": {"tool_choice": "none", "instructions": "\n\n".join(parts)},
+    }
 
 
 def kb_grounded_recovery_command(facts: str, already_heard: str) -> dict:
@@ -125,6 +217,7 @@ async def process_response_output(
     output_items: list[dict],
     tools: ToolClassification,
     dispatch_tool_call: Callable[[dict], Awaitable[None]],
+    response_status: str | None,
     log_id: str = "",
 ) -> ResponseOutput:
     transcripts: list[str] = []
@@ -178,8 +271,20 @@ async def process_response_output(
                     {"name": leaked.name, "arguments": leaked.arguments, "call_id": leaked.call_id}
                 )
 
-    visible = strip_narrated_control_tags(strip_tool_result_tags(strip_code_fences(full_text)))
+    machinery_spoken = contains_tool_result_tag(full_text) or contains_spoken_json_object(full_text)
+    fabricated = machinery_spoken and not had_structured_call and not dispatched_real_tool and not narrated_server_tool
+    if fabricated:
+        logger.warning(f"{log_id} - fabricated tool result in speech (no tool was called) → re-driving a real call")
+    visible = strip_spoken_json_blobs(strip_narrated_control_tags(strip_tool_result_tags(strip_code_fences(full_text))))
     leaked_names = [n for n in tools.names if n in visible]
     if leaked_names:
         logger.warning(f"{log_id} - tool name leaked into transcript (unrecovered): {sorted(leaked_names)}")
-    return ResponseOutput(visible, citations, dispatched_real_tool, narrated_server_tool, refused_write)
+    return ResponseOutput(
+        visible,
+        citations,
+        dispatched_real_tool,
+        narrated_server_tool,
+        refused_write,
+        fabricated,
+        response_status == RESPONSE_STATUS_INCOMPLETE,
+    )

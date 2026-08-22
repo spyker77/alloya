@@ -1,16 +1,17 @@
+import asyncio
 import logging
 import re
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import orjson
 import pytest
 from tests.handlers._factories import make_web_handler
 
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
+from src.ai.prompt_assembler import KNOWLEDGE_BASE_HINT
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.compensation import CompensationEnum
+from src.handlers.call_helpers.control_plane import TOOL_FILLER_LINES
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.response_output import (
     KB_ALREADY_HEARD_HEADING,
@@ -22,6 +23,7 @@ from src.handlers.call_helpers.response_output import (
     ResponseOutput,
     kb_grounded_recovery_command,
 )
+from src.services.knowledge_backends import KbAnswer
 
 CONTROL_PLANE = "src.handlers.call_helpers.control_plane"
 COMPENSATION_LOGGER = "src.handlers.call_helpers.compensation"
@@ -43,9 +45,14 @@ def _sent(handler) -> list[dict]:
     return [orjson.loads(call.args[0]) for call in handler.provider_ws.send.call_args_list]
 
 
+async def _resolved(value: str) -> str:
+    return value
+
+
 def _backend(result):
     backend = AsyncMock()
     backend.search = AsyncMock(**result)
+    backend.answer = AsyncMock(return_value=KbAnswer(None))
     return backend
 
 
@@ -158,7 +165,7 @@ def test_the_turn_reads_back_only_what_this_turn_actually_spoke():
         assert handler._cp_spoken_this_turn() == ""
 
 
-DENIAL = "У меня нет такой информации в базе знаний. Могу помочь с чем-то ещё?"
+DENIAL = "Точно не подскажу. Могу помочь с чем-то ещё?"
 
 
 def _denial_output(narrated: bool):
@@ -342,7 +349,7 @@ async def test_the_outcome_is_reported_from_the_real_response_path(caplog):
     assert "9 900" in settled[0]
 
 
-KB_MISS_SPOKEN = "У меня нет такой информации в базе знаний. Могу помочь с чем-то ещё?"
+KB_MISS_SPOKEN = "Точно не подскажу. Могу помочь с чем-то ещё?"
 
 
 async def test_the_denial_path_stays_silent_while_the_narrated_path_still_recovers():
@@ -360,6 +367,8 @@ async def test_the_denial_path_stays_silent_while_the_narrated_path_still_recove
         "К сожалению, в моей базе знаний нет данных о ценах. Рекомендую посмотреть актуальные тарифы на сайте.",
         "Да, я точно выполнила поиск по базе знаний — информации о ценах там нет.",
         "К сожалению, в моей базе знаний нет сведений об условиях партнёрской программы.",
+        "К сожалению, конкретные цены я не могу назвать прямо сейчас. Рекомендую заглянуть на страницу «Цены».",
+        "Точнее сказать не смогу, к сожалению.",
     ],
 )
 def test_every_denial_the_model_actually_spoke_is_seen(said: str):
@@ -390,16 +399,312 @@ def test_an_answer_that_mentions_the_knowledge_base_is_not_a_denial(said: str):
 
 
 def test_the_detector_and_the_prompt_it_watches_cannot_drift_apart():
-    prompt = assemble_system_prompt(
-        user_prompt="Ты ассистент.",
-        has_knowledge_base=True,
-        mode=PromptModeEnum.VOICE,
-        voice="lera",
-        team_members=None,
-        now=datetime.now(UTC),
-    )
-    taught = [phrase for phrase in re.findall(r"«([^»]{10,})»", prompt) if "баз" in phrase.lower()]
+    taught = re.findall(r"(?:например: |или )«([^»]+)»", KNOWLEDGE_BASE_HINT)
+    examples = [phrase for phrase in taught if "не подскажу" in phrase or "не знаю" in phrase]
 
-    assert taught
-    unseen = [phrase for phrase in taught if not KB_DENIAL_PATTERN.search(phrase)]
-    assert not unseen
+    assert len(examples) >= 2
+    assert [phrase for phrase in examples if KB_DENIAL_PATTERN.search(phrase)] == examples
+
+
+async def test_a_narrated_search_is_answered_off_band_and_spoken_not_re_driven():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    assert spoken[0] in TOOL_FILLER_LINES
+    assert spoken[1:] == ["Стрижка стоит 2 500 рублей."]
+    assert not [item for item in _sent(handler) if item.get("type") == "response.create"]
+    assert handler._cp_owed_since == 0.0
+
+
+async def test_consecutive_rescues_rotate_the_bridge_line_instead_of_repeating_it():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+        handler.state.messages = []
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    bridges = [line for line in spoken if line in TOOL_FILLER_LINES]
+    assert len(bridges) == 2
+    assert bridges[0] != bridges[1]
+
+
+async def test_the_session_is_told_what_the_caller_heard_since_yandex_rejects_assistant_items():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей.", 0, 0))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    injected = [item for item in _sent(handler) if item.get("type") == "conversation.item.create"]
+    assert len(injected) == 1
+    said = injected[0]["item"]["content"][0]["text"]
+    assert injected[0]["item"]["role"] == "user"
+    assert "Стрижка стоит 2 500 рублей." in said
+
+
+async def test_a_silent_off_band_answer_falls_back_to_the_grounded_re_drive():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer(None))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    assert len(spoken) == 1
+    assert spoken[0] in TOOL_FILLER_LINES
+    assert [item for item in _sent(handler) if item.get("type") == "response.create"]
+
+
+async def test_the_off_band_answer_never_talks_over_a_turn_the_model_already_spoke():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей."))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler.state.messages = [
+            MessageInput(speaker=SpeakerEnum.CALLER, content=QUERY),
+            MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Точно не подскажу."),
+        ]
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    handler._cp_play_reengagement.assert_not_awaited()
+
+
+async def test_a_silent_denial_gets_the_facts_spoken_off_band_not_a_re_drive():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей."))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=QUERY))
+        await handler._cp_verify_denial(handler.provider_ws, QUERY, DENIAL)
+
+    handler._cp_play_reengagement.assert_awaited_once_with("Стрижка стоит 2 500 рублей.")
+    assert not [item for item in _sent(handler) if item.get("type") == "response.create"]
+
+
+async def test_a_suppressed_denial_with_no_off_band_answer_still_speaks_the_models_own_words():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value="")
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer(None))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=QUERY))
+
+        await handler._cp_replace_suppressed_denial("Точно не подскажу. Могу помочь с чем-то ещё?")
+
+    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    assert spoken[0] in TOOL_FILLER_LINES
+    assert spoken[1:] == ["Точно не подскажу. Могу помочь с чем-то ещё?"]
+
+
+async def test_a_suppressed_denial_prefers_the_off_band_answer_over_the_denial():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей."))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=QUERY))
+
+        await handler._cp_replace_suppressed_denial("Точно не подскажу.")
+
+    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    assert spoken[0] in TOOL_FILLER_LINES
+    assert spoken[1:] == ["Стрижка стоит 2 500 рублей."]
+
+
+async def test_speaking_for_a_suppressed_turn_settles_it_so_the_ladder_never_re_prompts():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей."))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=QUERY))
+
+        spoke = await handler._cp_replace_suppressed_denial("Точно не подскажу.")
+
+    assert spoke is True
+
+
+async def test_recovery_reuses_the_turns_prefetched_search_instead_of_paying_twice():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock()
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 1500 рублей."))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler._cp_kb_prefetch_query = QUERY
+        handler._cp_kb_prefetch = asyncio.create_task(_resolved(FACTS))
+        await asyncio.sleep(0.01)
+
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    backend.return_value.search.assert_not_awaited()
+
+
+async def test_a_stale_prefetch_from_another_turn_is_never_reused():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer(None))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler._cp_kb_prefetch_query = "совсем другой вопрос"
+        handler._cp_kb_prefetch = asyncio.create_task(_resolved("нерелевантные куски"))
+        await asyncio.sleep(0.01)
+
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    backend.return_value.search.assert_awaited_once()
+
+
+async def test_every_off_band_search_lands_in_cost_events():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+        patch(f"{CONTROL_PLANE}.CostService") as costs,
+    ):
+        backend.return_value.search = AsyncMock(return_value=FACTS)
+        costs.record_chat_completion = AsyncMock()
+        handler._cp_launch_kb_prefetch("сколько стоит стрижка")
+        await handler._cp_kb_prefetch
+
+    kwargs = costs.record_chat_completion.await_args.kwargs
+    assert kwargs["file_search_requests"] == 1
+
+
+async def test_a_recovery_with_no_evidence_never_speaks_the_lookup_bridge():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.search = AsyncMock(return_value="")
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    handler._cp_play_reengagement.assert_not_awaited()
+
+
+async def test_a_suppressed_denial_is_bridged_before_the_answer_is_generated():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler._cp_pending_caller_text = lambda: QUERY
+        assert await handler._cp_replace_suppressed_denial("У меня нет такой информации.") is True
+
+    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    assert spoken[0] in TOOL_FILLER_LINES
+    assert spoken[1:] == ["Стрижка стоит 2 500 рублей."]
+
+
+async def test_a_suppressed_denial_falls_back_to_the_prefetch_query_when_the_turn_looks_answered():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler._cp_kb_prefetch_query = QUERY
+
+        assert await handler._cp_replace_suppressed_denial("У меня нет такой информации.") is True
+
+    backend.return_value.answer.assert_awaited_once()
+    assert backend.return_value.answer.await_args.args[1] == QUERY
+    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    assert spoken[0] in TOOL_FILLER_LINES
+    assert spoken[1:] == ["Стрижка стоит 2 500 рублей."]
+
+
+async def test_a_denial_regenerated_for_an_already_answered_turn_is_not_suppressed():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend"),
+    ):
+        handler._cp_kb_prefetch = None
+        handler._cp_kb_has_an_answer = lambda: True
+        handler._cp_answered_turn = handler._cp_caller_turns
+
+        handler._cp_on_text_delta("У меня нет такой информации в базе знаний.", frozenset())
+
+    assert handler.turn.denial_suppressed is False
+
+
+async def test_a_rescue_answer_is_not_spoken_over_a_caller_who_moved_on():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+
+        async def _answer_and_move_on(*args):
+            handler._cp_caller_turns += 1
+            return KbAnswer("Про шум по вечерам данных нет.", 10, 5)
+
+        backend.return_value.answer = _answer_and_move_on
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        injected: list[str] = []
+
+        async def _capture(ws, text):
+            injected.append(text)
+
+        handler._cp_inject_context = _capture
+
+        assert await handler._cp_answer_off_band(handler.provider_ws, "шумно бывает по вечерам") is True
+
+    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    assert spoken == []
+    assert any("шумно бывает по вечерам" in text for text in injected)
+
+
+async def test_a_stale_fallback_denial_is_never_spoken_into_the_next_turn():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+
+        async def _fail_and_move_on(*args):
+            handler._cp_caller_turns += 1
+            return KbAnswer(None)
+
+        backend.return_value.answer = _fail_and_move_on
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler._cp_kb_prefetch_query = "шумно бывает по вечерам"
+
+        await handler._cp_replace_suppressed_denial("Не подскажу про шум.")
+
+    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    assert any(line in TOOL_FILLER_LINES for line in spoken)
+    assert "Не подскажу про шум." not in spoken

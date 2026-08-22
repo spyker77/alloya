@@ -344,3 +344,9 @@ async def test_a_transient_failure_propagates_instead_of_claiming_nothing_happen
     await db_session.refresh(connection)
     assert connection.status == IntegrationStatusEnum.ACTIVE  # transient is not the connection's fault
     assert connection.last_error is None
+
+
+def test_no_provider_ships_without_a_behavioral_fake():
+    behaviorally_gated = {IntegrationProviderEnum.YCLIENTS}
+    shipped = {spec.provider for spec in registry.all_providers() if spec.ready}
+    assert shipped <= behaviorally_gated

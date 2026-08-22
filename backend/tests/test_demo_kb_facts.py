@@ -1,7 +1,9 @@
 import re
 from pathlib import Path
 
+from src.enums.notification import NotificationChannelKindEnum
 from src.integrations.registry import all_providers
+from src.services.knowledge import SUPPORTED_MIMES
 from src.services.partner import PARTNER_TIERS, STARTER_BONUS_DAYS, STARTER_BONUS_PCT
 from src.services.plan_catalog import PLAN_CATALOG
 
@@ -25,7 +27,7 @@ def test_the_hand_uploaded_demo_kb_quotes_the_real_prices():
     checked = []
     for spec in active:
         ru_name = RU_PLAN_NAMES[spec.slug]
-        bullet = next((b for b in bullets if f"**{ru_name}**" in b and "₽" in b), None)
+        bullet = next((b for b in bullets if f"**{ru_name}**" in b and ("₽" in b or "рублей" in b)), None)
         assert bullet
         expected = {spec.monthly_price // 100, spec.included_minutes, spec.price_per_extra_minute // 100}
         assert _digits(bullet) == expected
@@ -62,3 +64,53 @@ def test_the_hand_uploaded_demo_kb_does_not_claim_unready_integrations():
 
     assert claimed == [], f"the demo KB claims shipped integrations while {len(unready)} are gated off"
     assert "на подходе" in text
+
+
+PROVIDER_KB_MARKERS = {
+    "yclients": "yclients",
+    "amocrm": "amocrm",
+    "bitrix24": "битрикс24",
+    "retailcrm": "retailcrm",
+    "iiko": "iiko",
+    "bnovo": "bnovo",
+}
+
+
+def test_the_demo_kb_names_every_integration_provider():
+    flat = DEMO_KB.read_text(encoding="utf-8").lower().replace(" ", "")
+    registered = {spec.provider.value for spec in all_providers()}
+    assert registered == set(PROVIDER_KB_MARKERS), "provider registry changed — update the map AND the demo KB"
+    for value, marker in PROVIDER_KB_MARKERS.items():
+        assert marker in flat, f"provider {value} is missing from the demo KB"
+
+
+def test_the_demo_kb_names_every_supported_upload_format():
+    flat = DEMO_KB.read_text(encoding="utf-8").lower()
+    for ext in SUPPORTED_MIMES:
+        assert ext.lstrip(".") in flat, f"upload format {ext} is missing from the demo KB"
+
+
+def test_the_demo_kb_names_every_owner_notification_channel():
+    flat = DEMO_KB.read_text(encoding="utf-8").lower()
+    channel_markers = {
+        NotificationChannelKindEnum.EMAIL: "почт",
+        NotificationChannelKindEnum.TELEGRAM: "telegram",
+        NotificationChannelKindEnum.MAX: "max",
+    }
+    assert set(channel_markers) == set(NotificationChannelKindEnum)
+    for kind, marker in channel_markers.items():
+        assert marker in flat, f"owner notification channel {kind.value} is missing from the demo KB"
+
+
+def test_the_demo_kb_yearly_discount_matches_the_catalog_math():
+    flat = re.sub(r"\s+", " ", DEMO_KB.read_text(encoding="utf-8"))
+    for spec in PLAN_CATALOG:
+        if spec.is_active:
+            assert spec.yearly_price == spec.monthly_price * 10
+    assert "2 месяца бесплатно" in flat
+
+
+def test_the_demo_kb_never_overclaims_latency():
+    flat = DEMO_KB.read_text(encoding="utf-8").lower()
+    for overclaim in ("меньше чем за секунду", "долю секунды", "доли секунды", "миллисекунд"):
+        assert overclaim not in flat, f"the demo KB overclaims latency: {overclaim!r}"

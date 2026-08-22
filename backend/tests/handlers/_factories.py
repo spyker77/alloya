@@ -5,7 +5,6 @@ from uuid import uuid4
 
 from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.handlers.call import CallWebSocketHandler
-from src.handlers.call_helpers.audio_clock import AudioClock
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
@@ -56,9 +55,22 @@ class DrivenClock(ConversationClock):
 def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler = object.__new__(CallWebSocketHandler)
     handler.call_id = "test-call"
-    handler.call = SimpleNamespace(id=uuid4(), workspace_id=None, call_variables=None, assistant_id=uuid4())
+    handler.call = SimpleNamespace(
+        id=uuid4(),
+        workspace_id=None,
+        call_variables=None,
+        assistant_id=uuid4(),
+        parent_call_id=None,
+    )
     handler.websocket = AsyncMock()
-    handler.assistant_config = SimpleNamespace(teammates=[], forward_phone_number=None)
+    handler.assistant_config = SimpleNamespace(
+        teammates=[],
+        forward_phone_number=None,
+        name="Тест",
+        specialty=None,
+        voice="marina",
+        workspace_id=None,
+    )
     handler.telephony = AsyncMock()
     handler.telephony.frames_received = 0
     handler.telephony_control = AsyncMock()
@@ -72,7 +84,6 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.active_assistant_id = handler.call.assistant_id
     handler.clock = overrides.pop("clock", ConversationClock())
     handler.turn = TurnEngine(handler.clock.now)
-    handler.audio_clock = AudioClock()
     handler.tools_executor = CallToolsExecutor(handler)
     handler.tool_runner = ToolCallRunner(
         lambda call: handler.handle_tool_call(call),
@@ -100,7 +111,14 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler = object.__new__(WebCallHandler)
     handler.session_id = session_id
     handler.state = WebCallState(session_id=session_id)
-    handler.assistant_config = SimpleNamespace(teammates=[], system_prompt="")
+    handler.assistant_config = SimpleNamespace(
+        teammates=[],
+        system_prompt="",
+        name="Тест",
+        specialty=None,
+        voice="marina",
+        workspace_id=None,
+    )
     handler.assistant_id = uuid4()
     handler.websocket = AsyncMock()
     handler.user_id = uuid4()
@@ -109,9 +127,8 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
     handler.clock = overrides.pop("clock", ConversationClock())
     handler.turn = TurnEngine(handler.clock.now)
-    handler.audio_clock = AudioClock()
     handler.turn_latency = TurnLatencyTracker()
-    handler._latency_observer = CallLatencyObserver(handler.turn_latency, handler.audio_clock, call_id=session_id)
+    handler._latency_observer = CallLatencyObserver(handler.turn_latency, call_id=session_id)
     handler.tool_runner = ToolCallRunner(
         lambda call: handler._handle_tool_call(call),
         f"Web call {session_id}",

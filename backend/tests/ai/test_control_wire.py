@@ -27,7 +27,7 @@ def _wire(args: dict) -> FunctionModel:
 
 
 async def test_the_default_test_wire_reaches_decide_action_at_all():
-    out = await decide_action([_caller("расскажите про тарифы")], TEAM, CUR, CUR_DESC)
+    out = await decide_action([_caller("расскажите про тарифы")], TEAM, CUR, CUR_DESC, False)
 
     assert out.action == ControlAction.STAY
     assert out.usage is not None  # a real agent run produced real usage, not a mock
@@ -35,7 +35,7 @@ async def test_the_default_test_wire_reaches_decide_action_at_all():
 
 async def test_route_through_the_real_parser_resolves_the_roster_index():
     with control_agent.override(model=_wire({"action": "route", "target_index": 2, "confidence": 0.9, "reason": "t"})):
-        out = await decide_action([_caller("приложение не работает")], TEAM, CUR, CUR_DESC)
+        out = await decide_action([_caller("приложение не работает")], TEAM, CUR, CUR_DESC, False)
 
     assert out.action == ControlAction.ROUTE
     assert out.target is TECH
@@ -43,7 +43,7 @@ async def test_route_through_the_real_parser_resolves_the_roster_index():
 
 async def test_a_hallucinated_roster_number_degrades_to_stay():
     with control_agent.override(model=_wire({"action": "route", "target_index": 7, "confidence": 0.9, "reason": "t"})):
-        out = await decide_action([_caller("соедините с седьмым отделом")], TEAM, CUR, CUR_DESC)
+        out = await decide_action([_caller("соедините с седьмым отделом")], TEAM, CUR, CUR_DESC, False)
 
     assert out.action == ControlAction.STAY
 
@@ -59,14 +59,14 @@ async def test_an_unconfident_route_degrades_to_stay():
             }
         )
     ):
-        out = await decide_action([_caller("может быть продажи, не уверен")], TEAM, CUR, CUR_DESC)
+        out = await decide_action([_caller("может быть продажи, не уверен")], TEAM, CUR, CUR_DESC, False)
 
     assert out.action == ControlAction.STAY
 
 
 async def test_garbage_on_the_wire_degrades_to_stay_not_a_crash():
     with control_agent.override(model=_wire({"action": "explode", "target_index": "not-a-number", "confidence": 5.0})):
-        out = await decide_action([_caller("алло")], TEAM, CUR, CUR_DESC)
+        out = await decide_action([_caller("алло")], TEAM, CUR, CUR_DESC, False)
 
     assert out.action == ControlAction.STAY
     assert out.usage is None  # the degraded path carries no billable usage

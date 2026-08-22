@@ -12,6 +12,7 @@ from src.services.knowledge_backends import (
     VectorStoreBackend,
     get_knowledge_backend,
     pack_whole_hits,
+    strip_spoken_markdown,
 )
 
 
@@ -234,3 +235,57 @@ async def test_the_fake_search_only_returns_files_attached_to_that_store():
 
     assert "9 900" in await backend.search(mine, "сколько стоит тариф")
     assert await backend.search(theirs, "сколько стоит тариф") == ""
+
+
+async def test_answer_never_returns_a_denial_as_though_it_were_an_answer():
+    backend = FakeKnowledgeBackend()
+    store = await backend.create_store("denial-store")
+    file_id = await backend.upload_file(
+        "kb.md",
+        "В базе данных нет информации о том, сколько мастеров работает.".encode(),
+        "text/markdown",
+    )
+    await backend.attach(store, file_id)
+
+    answer = await backend.answer(store, "сколько мастеров работает", "", "yandex-realtime", "Ты ассистент.")
+
+    assert answer.text is None
+
+
+async def test_answer_returns_real_content_unchanged():
+    backend = FakeKnowledgeBackend()
+    store = await backend.create_store("real-store")
+    file_id = await backend.upload_file("kb.md", "Женская стрижка стоит 1500 рублей.".encode(), "text/markdown")
+    await backend.attach(store, file_id)
+
+    answer = await backend.answer(store, "стрижка стоит сколько", "", "yandex-realtime", "Ты ассистент.")
+
+    assert answer.text is not None
+    assert "1500" in answer.text
+
+
+def test_the_founders_markdown_tariff_answer_is_spoken_clean():
+    live = (
+        "У нас три тарифа: * **«Росток»** — для малого бизнеса, 9 900 рублей в месяц. * **«Дерево»** — 29 900 рублей."
+    )
+
+    assert strip_spoken_markdown(live) == (
+        "У нас три тарифа: «Росток» — для малого бизнеса, 9 900 рублей в месяц. «Дерево» — 29 900 рублей."
+    )
+
+
+def test_bullet_lists_and_headers_flatten_into_speech():
+    text = "Тарифы:\n- «Росток» — 9 900 ₽\n- «Дерево» — 29 900 ₽\n# Итог\nЗвоните!"
+
+    cleaned = strip_spoken_markdown(text)
+
+    assert "\n" not in cleaned
+    assert "*" not in cleaned
+    assert "#" not in cleaned
+    assert "«Росток» — 9 900 ₽" in cleaned
+
+
+def test_plain_speech_survives_the_markdown_strip():
+    text = "Стрижка стоит 2 500 рублей — приходите к 14:00, адрес: Тверская, 12."
+
+    assert strip_spoken_markdown(text) == text

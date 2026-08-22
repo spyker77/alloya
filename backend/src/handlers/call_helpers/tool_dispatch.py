@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -50,6 +51,17 @@ MCP_MAX_CONNECTIONS = 5
 MCP_UNREACHABLE_MESSAGE = "Сейчас это не получилось — попробуйте, пожалуйста, чуть позже."
 
 
+def retain_read_tool_defs(tools: list[dict], writes: frozenset[str], unknown: frozenset[str]) -> list[dict]:
+    return [
+        tool
+        for tool in tools
+        if (name := tool.get("name") or "")
+        and name != FILE_SEARCH_TOOL_NAME
+        and name not in writes
+        and name not in unknown
+    ]
+
+
 def _mcp_prefix(connection_id: UUID) -> str:
     return f"{MCP_TOOL_PREFIX}{connection_id.hex[:8]}_"
 
@@ -85,6 +97,8 @@ class ToolDispatcher:
     ledger: WriteLedger = field(default_factory=WriteLedger, init=False)
     readback_refusals: dict[str, int] = field(default_factory=dict, init=False)
     mcp_discovered: dict[UUID, list[dict]] = field(default_factory=dict, init=False)
+    tool_metrics: Counter = field(default_factory=Counter, init=False)
+    read_tool_defs: list[dict] = field(default_factory=list, init=False)
     write_tools: frozenset[str] = field(default=frozenset(), init=False)
     unknown_tools: frozenset[str] = field(default=frozenset(), init=False)
     generation: int = field(default=0, init=False)
@@ -111,6 +125,7 @@ class ToolDispatcher:
         classified = classify_tools(tools)
         self.write_tools |= classified.writes
         self.unknown_tools |= classified.unknown
+        self.read_tool_defs = retain_read_tool_defs(tools, self.write_tools, self.unknown_tools)
         return tools
 
     async def prewarm(self, config: AssistantConfig) -> None:
@@ -183,7 +198,32 @@ class ToolDispatcher:
         self.mcp_discovered[conn.id] = discovered
         return discovered
 
+    def _meter_tool(self, tool_name: str, outcome: IntegrationOutcome | None) -> None:
+        if outcome is None:
+            return
+        if outcome.wrote:
+            kind = "write"
+        elif outcome.readback_missing:
+            kind = "readback"
+        elif outcome.action_blocked:
+            kind = "blocked"
+        elif outcome.failed:
+            kind = "failed"
+        else:
+            kind = "ok"
+        self.tool_metrics[f"{tool_name}:{kind}"] += 1
+
+    def drain_tool_metrics(self) -> dict[str, int]:
+        counted = dict(self.tool_metrics)
+        self.tool_metrics.clear()
+        return counted
+
     async def execute_mcp_tool(self, tool_name: str, arguments: dict) -> IntegrationOutcome | None:
+        outcome = await self._execute_mcp_tool(tool_name, arguments)
+        self._meter_tool(tool_name, outcome)
+        return outcome
+
+    async def _execute_mcp_tool(self, tool_name: str, arguments: dict) -> IntegrationOutcome | None:
         if not tool_name or not tool_name.startswith(MCP_TOOL_PREFIX):
             return None
 
@@ -302,7 +342,7 @@ class ToolDispatcher:
             if seen <= MAX_READBACK_REFUSALS:
                 logger.info(f"Session {self.ctx.session_id} - '{tool_name}' not read back: {missing} — refusing")
                 # A nudge, not a veto: the model is meant to read the value back and call again this turn.
-                return key, IntegrationOutcome.declined(READBACK_REQUIRED_MESSAGE), False
+                return key, IntegrationOutcome.readback_required(READBACK_REQUIRED_MESSAGE, tuple(missing)), False
             logger.warning(f"Session {self.ctx.session_id} - '{tool_name}' read-back unproven after {seen}; allowing")
 
         if is_write and self.ledger.at_cap(declared_write):
@@ -328,6 +368,11 @@ class ToolDispatcher:
         return {**arguments, "phone": self.ctx.caller_phone}, frozenset({"phone"})
 
     async def execute_integration_tool(self, tool_name: str, arguments: dict) -> IntegrationOutcome | None:
+        outcome = await self._execute_integration_tool(tool_name, arguments)
+        self._meter_tool(tool_name, outcome)
+        return outcome
+
+    async def _execute_integration_tool(self, tool_name: str, arguments: dict) -> IntegrationOutcome | None:
         # None lets caller fall through to custom-tool handling.
         if integration_registry.find_by_tool_name(tool_name) is None:
             return None

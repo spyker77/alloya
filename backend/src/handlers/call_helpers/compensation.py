@@ -8,14 +8,24 @@ COMPENSATION_PREFIX = "COMPENSATION"
 
 class CompensationEnum(StrEnum):
     KB_NATIVE_SEARCH_SKIPPED = "kb_native_search_skipped"
+    KB_OFF_BAND_ANSWER = "kb_off_band_answer"
+    KB_DENIAL_SUPPRESSED = "kb_denial_suppressed"
     KB_DEAD_TURN = "kb_dead_turn"
     KB_UNSEARCHED_DENIAL = "kb_unsearched_denial"
     TOOL_LEAK_INLINE_MARKER = "tool_leak_inline_marker"
     TOOL_LEAK_RESULT_TAG = "tool_leak_result_tag"
     TOOL_LEAK_CODE_FENCE = "tool_leak_code_fence"
     TOOL_LEAK_NARRATED = "tool_leak_narrated"
+    TOOL_LEAK_JSON_SPEECH = "tool_leak_json_speech"
+    TOOL_RESULT_FABRICATED = "tool_result_fabricated"
+    TOOL_OFF_BAND_RESULT = "tool_off_band_result"
+    ROUTE_ANNOUNCE_RECHECK = "route_announce_recheck"
+    ROUTE_ANNOUNCED_NOT_EXECUTED = "route_announced_not_executed"
     KB_CORRECTION_OUTCOME = "kb_correction_outcome"
     PROVIDER_ERROR_SWALLOWED = "provider_error_swallowed"
+    PROVIDER_MIDSTREAM_STALL = "provider_midstream_stall"
+    PROVIDER_TRUNCATED_DONE = "provider_truncated_done"
+    PROVIDER_TRUNCATION_REDELIVERY = "provider_truncation_redelivery"
     RESPONSE_OWED = "response_owed"
     RESPONSE_OWED_RECONNECT = "response_owed_reconnect"
     DEAD_TURN_REPROMPT = "dead_turn_reprompt"
@@ -26,7 +36,20 @@ class CompensationEnum(StrEnum):
     IDLE_REENGAGE = "idle_reengage"
     POST_SWAP_REPLY_FALLBACK = "post_swap_reply_fallback"
     SESSION_ACK_FALLBACK = "session_ack_fallback"
+    INVARIANT_MACHINERY_COMMITTED = "invariant_machinery_committed"
+    INVARIANT_OVERLAPPING_INJECTION = "invariant_overlapping_injection"
+    INVARIANT_REMEDY_ON_ANSWERED = "invariant_remedy_on_answered"
+
+
+INVARIANT_KINDS = frozenset(
+    {
+        CompensationEnum.INVARIANT_MACHINERY_COMMITTED,
+        CompensationEnum.INVARIANT_OVERLAPPING_INJECTION,
+        CompensationEnum.INVARIANT_REMEDY_ON_ANSWERED,
+    }
+)
 
 
 def record_compensation(label: str, kind: CompensationEnum, why: str) -> None:
-    logger.warning(f"{COMPENSATION_PREFIX} {kind.value} - {label} {why}")
+    level = logging.ERROR if kind in INVARIANT_KINDS else logging.WARNING
+    logger.log(level, f"{COMPENSATION_PREFIX} {kind.value} - {label} {why}")

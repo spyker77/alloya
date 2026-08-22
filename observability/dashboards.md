@@ -10,9 +10,8 @@ OpenObserve → **Streams** (type `metrics`). From the code the instruments are
 
 | Instrument | Meaning |
 | --- | --- |
-| `voice.turn.felt` | last media → first audio (end-to-end turn) |
+| `voice.turn.felt` | VAD silence window + inference (the wait the caller hears) |
 | `voice.turn.inference` | speech stopped → first audio (model) |
-| `voice.turn.eou_delay` | last media → speech stopped (VAD) |
 
 Histograms ingested via OTLP become three streams each — `_bucket`, `_sum`, `_count` —
 with `.` → `_`. So expect `voice_turn_felt_bucket` etc. **OpenObserve may append the
@@ -37,12 +36,6 @@ histogram_quantile(0.99, sum(rate(voice_turn_felt_bucket[5m])) by (le))
 ```promql
 histogram_quantile(0.50, sum(rate(voice_turn_inference_bucket[5m])) by (le))
 histogram_quantile(0.95, sum(rate(voice_turn_inference_bucket[5m])) by (le))
-```
-
-**VAD latency** — p95:
-
-```promql
-histogram_quantile(0.95, sum(rate(voice_turn_eou_delay_bucket[5m])) by (le))
 ```
 
 **Turn volume** (turns/min):

@@ -24,9 +24,8 @@ from pydantic_ai.settings import ModelSettings
 from tests.manual._judge import JUDGE_VERSION, JudgeKind, QualityAssessment, format_assessment, judge
 
 from src.ai.agents.dedup_agent import dedup_agent
-from src.ai.agents.outcome_agent import OutcomeDeps, OutcomeResult, outcome_agent
+from src.ai.agents.post_call_agent import PostCallAnalysis, build_post_call_prompt, post_call_agent
 from src.ai.agents.reflection_agent import reflection_agent
-from src.ai.agents.sentiment_agent import SentimentResult, sentiment_agent
 from src.ai.models import DEFAULT_CHAT_MODEL
 from src.ai.self_improve import normalize_guideline, run_reflection, should_reflect
 from src.config import CONFIG
@@ -330,16 +329,13 @@ def _print_latency_reliability() -> None:
 async def run_outcome_eval() -> list[tuple[str, bool, str]]:
     results: list[tuple[str, bool, str]] = []
     for case in OUTCOME_CASES:
-        deps = OutcomeDeps(
-            current_time=datetime.now(tz=UTC),
-            system_prompt=ROLE_CONFIGS[case.role].default_prompt,
-        )
-        first_out: OutcomeResult | None = None
+        prompt = build_post_call_prompt(case.transcript, datetime.now(tz=UTC), ROLE_CONFIGS[case.role].default_prompt)
+        first_out: PostCallAnalysis | None = None
         last_err: Exception | None = None
         for _ in range(_REPEATS):
             t0 = time.perf_counter()
             try:
-                result = await outcome_agent.run(f"Классифицируй итог этого звонка:\n\n{case.transcript}", deps=deps)
+                result = await post_call_agent.run(prompt)
                 _record_run("outcome", time.perf_counter() - t0, malformed=False)
                 if first_out is None:
                     first_out = result.output
@@ -351,9 +347,9 @@ async def run_outcome_eval() -> list[tuple[str, bool, str]]:
             continue
         out = first_out
         passed = out.outcome in case.expected_outcomes
-        detail = f"{out.outcome.value} (conf={out.confidence:.2f}) — {out.summary}"
-        if out.outcome not in (CallOutcomeEnum.ERROR, CallOutcomeEnum.NO_CONNECTION) and out.summary:
-            detail += await _maybe_judge(out.summary, "summary_outcome", case.transcript)
+        detail = f"{out.outcome.value} (conf={out.confidence:.2f}) — {out.outcome_summary}"
+        if out.outcome not in (CallOutcomeEnum.ERROR, CallOutcomeEnum.NO_CONNECTION) and out.outcome_summary:
+            detail += await _maybe_judge(out.outcome_summary, "summary_outcome", case.transcript)
         results.append((case.name, passed, detail))
     return results
 
@@ -361,12 +357,12 @@ async def run_outcome_eval() -> list[tuple[str, bool, str]]:
 async def run_sentiment_eval() -> list[tuple[str, bool, str]]:
     results: list[tuple[str, bool, str]] = []
     for case in SENTIMENT_CASES:
-        first_out: SentimentResult | None = None
+        first_out: PostCallAnalysis | None = None
         last_err: Exception | None = None
         for _ in range(_REPEATS):
             t0 = time.perf_counter()
             try:
-                result = await sentiment_agent.run(f"Проанализируй тональность этого звонка:\n\n{case.transcript}")
+                result = await post_call_agent.run(build_post_call_prompt(case.transcript, datetime.now(tz=UTC), ""))
                 _record_run("sentiment", time.perf_counter() - t0, malformed=False)
                 if first_out is None:
                     first_out = result.output
@@ -1070,11 +1066,10 @@ async def main():
 
     total_failures = 0
 
-    # Override every agent's model for the run — covers direct calls (outcome,
-    # sentiment) and the nested reflection_agent + dedup_agent calls inside
-    # run_reflection.
+    # Override every agent's model for the run — covers the direct post-call analysis calls and the nested
+    # reflection_agent + dedup_agent calls inside run_reflection.
     with ExitStack() as stack:
-        for agent in (outcome_agent, sentiment_agent, reflection_agent, dedup_agent):
+        for agent in (post_call_agent, reflection_agent, dedup_agent):
             stack.enter_context(agent.override(model=model))
 
         if not args.agent or args.agent == "outcome":

@@ -31,9 +31,7 @@ from src.handlers.call_helpers.control_plane import (
 )
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
-from src.handlers.call_helpers.response_output import (
-    DEAD_TURN_RECOVERY_INSTRUCTIONS,
-)
+from src.handlers.call_helpers.response_output import DEAD_TURN_RECOVERY_INSTRUCTIONS, TurnVerdictEnum
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
@@ -119,6 +117,80 @@ async def test_dead_turn_recovers_at_most_once_per_caller_turn():
     handler._cp_remedy_attempted = True  # already recovered this caller turn
     await _run_response_done(handler, [])
     handler.provider_ws.send.assert_not_awaited()
+
+
+TRUNCATED_OUTPUT = [{"content": [{"type": "output_audio", "transcript": "У нас три тарифа. Первый — «Росток» за"}]}]
+
+
+async def test_a_truncated_answer_continues_even_after_an_earlier_remedy():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = True
+    handler._cp_remedy_attempted = True  # a dead-turn reprompt already fired this caller turn
+
+    await _run_response_done(handler, TRUNCATED_OUTPUT)
+
+    handler.provider_ws.send.assert_awaited_once()
+    sent = orjson.loads(handler.provider_ws.send.await_args.args[0])
+    assert sent["type"] == "response.create"
+    assert "оборвался на полуслове" in sent["response"]["instructions"]
+    assert handler._cp_truncation_remedied is True
+
+
+async def test_a_twice_truncated_answer_is_redelivered_off_band():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = True
+    handler._cp_truncation_remedied = True  # the continuation already ran and the retry died too
+    handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="сколько это стоит"))
+    handler._cp_answer_off_band = AsyncMock(return_value=True)
+
+    await _run_response_done(handler, TRUNCATED_OUTPUT)
+
+    handler._cp_answer_off_band.assert_awaited_once()
+    assert handler._cp_answer_off_band.await_args.args[1] == "сколько это стоит"
+    assert handler._cp_answered_turn == handler._cp_caller_turns
+
+
+async def test_redelivery_falls_back_to_restating_complete_sentences():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = True
+    handler._cp_truncation_remedied = True
+    handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="сколько это стоит"))
+    handler._cp_answer_off_band = AsyncMock(return_value=False)
+    handler._cp_play_reengagement = AsyncMock(return_value=True)
+
+    await _run_response_done(handler, TRUNCATED_OUTPUT)
+
+    spoken = handler._cp_play_reengagement.await_args.args[0]
+    assert spoken.startswith("Извините, меня прервало")
+    assert spoken.endswith("У нас три тарифа.")
+    assert "Росток" not in spoken  # the mid-word tail is never read back
+    assert handler._cp_answered_turn == handler._cp_caller_turns
+
+
+async def test_a_late_closing_retry_never_answers_a_turn_twice():
+    handler = _make_handler()
+    handler.turn.audio_forwarded = True
+    handler._cp_truncation_remedied = True
+    handler._cp_truncation_redelivered = True  # the off-band redelivery already spoke this turn
+    handler._cp_answer_off_band = AsyncMock(return_value=True)
+    handler._cp_play_reengagement = AsyncMock(return_value=True)
+
+    await _run_response_done(handler, TRUNCATED_OUTPUT)
+
+    handler._cp_answer_off_band.assert_not_awaited()
+    handler._cp_play_reengagement.assert_not_awaited()
+
+
+async def test_an_empty_done_never_reprompts_while_a_newer_response_streams():
+    handler = _make_handler()
+    handler._cp_owe_the_caller()
+
+    await handler._handle_response_done({"response": {"output": []}})
+    handler.turn.response_in_flight = True  # the real answer's response.created lands before the tail task runs
+    await handler._cp_await_tail()
+
+    handler.provider_ws.send.assert_not_awaited()
+    assert handler._cp_remedy_attempted is False  # the budget survives for a genuinely dead turn later
 
 
 async def test_idle_reengage_nudges_within_window_web():
@@ -600,7 +672,7 @@ async def test_clean_text_does_not_gate_audio():
     assert handler.turn.leak_guard.suppress_audio is False
 
     await handler._handle_openai_message({"type": "response.audio.delta", "delta": "base64audio"})
-    handler.send_to_browser.assert_called_once_with({"type": "audio", "audio": "base64audio"})
+    handler.send_to_browser.assert_called_once_with({"type": "audio", "audio": "base64audio", "item_id": None})
 
 
 async def test_barge_in_truncates_response_and_stops_audio():
@@ -615,7 +687,7 @@ async def test_barge_in_truncates_response_and_stops_audio():
             "item_id": "resp_1",
         }
     )
-    handler.send_to_browser.assert_awaited_with({"type": "audio", "audio": _AUDIO_CHUNK})
+    handler.send_to_browser.assert_awaited_with({"type": "audio", "audio": _AUDIO_CHUNK, "item_id": "resp_1"})
 
     # Caller barges in: must truncate the active item on the provider (Yandex ignores response.cancel).
     await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
@@ -671,7 +743,7 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
             "item_id": "item_2",
         }
     )
-    assert any(c.args[0] == {"type": "audio", "audio": _AUDIO_CHUNK} for c in handler.send_to_browser.call_args_list)
+    assert any(c.args[0].get("audio") == _AUDIO_CHUNK for c in handler.send_to_browser.call_args_list if c.args)
 
 
 async def test_new_response_recovers_stuck_caller_speaking():
@@ -685,7 +757,7 @@ async def test_new_response_recovers_stuck_caller_speaking():
     handler.send_to_browser.reset_mock()
     await handler._handle_openai_message({"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "B"})
     assert handler.turn.caller_speaking is False  # new response cleared the stuck flag
-    assert any(c.args[0] == {"type": "audio", "audio": _AUDIO_CHUNK} for c in handler.send_to_browser.call_args_list)
+    assert any(c.args[0].get("audio") == _AUDIO_CHUNK for c in handler.send_to_browser.call_args_list if c.args)
 
 
 async def test_barge_in_truncates_at_playback_time_not_bytes_queued(monkeypatch):
@@ -914,7 +986,7 @@ async def test_response_done_handles_function_call_with_null_content():
 async def test_supervisor_debounce_cancels_in_flight_decision(monkeypatch):
     handler = _make_handler()
 
-    async def _slow(_messages):
+    async def _slow(_messages, announced_handoff):
         await asyncio.sleep(5)
         return None
 
@@ -1058,10 +1130,13 @@ async def test_end_drains_goodbye_audio_before_call_ended(monkeypatch):
     await handler._cp_apply_end()
 
     assert slept and slept[0] >= 1.5  # waited out the remaining playback before ending
-    assert any(
-        c.args[0] == {"type": "call_ended", "reason": "assistant_request"}
-        for c in handler.send_to_browser.call_args_list
-    )
+    ended = [c.args[0] for c in handler.send_to_browser.call_args_list if c.args[0].get("type") == "call_ended"]
+    assert [(m["reason"], sorted(m)) for m in ended] == [
+        (
+            "assistant_request",
+            ["compensations", "reason", "tools", "type"],
+        )
+    ]
     assert handler.state.finalized is True
 
 
@@ -1187,7 +1262,13 @@ async def test_produced_turn_resets_empty_text_streak():
     await handler._recover_if_recoverable_error(_empty_text_error())
     assert handler._empty_text_streak == 1
 
-    await handler._cp_apply_control_tail(is_greeting=False, produced=True, kb_query=None)
+    await handler._cp_apply_control_tail(
+        is_greeting=False,
+        produced=True,
+        kb_query=None,
+        verdict=TurnVerdictEnum.COMPLETE,
+        response_text="",
+    )
     assert handler._empty_text_streak == 0  # the session answered → streak cleared
 
 
@@ -1555,6 +1636,8 @@ async def test_web_kb_dead_turn_answers_the_caller_from_the_knowledge_base():
         produced=False,
         control_acted=False,
         kb_query="сколько минут бесплатно",
+        verdict=TurnVerdictEnum.EMPTY,
+        response_text="",
         side_acted=False,
     )
 

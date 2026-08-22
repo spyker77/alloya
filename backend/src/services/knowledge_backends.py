@@ -1,10 +1,14 @@
 import asyncio
 import logging
+import re
 from collections.abc import Iterable
 from typing import ClassVar, Protocol
 
 from openai import BadRequestError
 
+from src.ai.models import get_chat_model
+from src.ai.prompt_assembler import KB_DENIAL_PATTERN, kb_synth_prompt
+from src.ai.tool_call_parsing import heal_excision_seam
 from src.config import CONFIG
 from src.enums.knowledge import KnowledgeBackendEnum
 from src.infrastructure.yandex import get_yandex_vector_store_client
@@ -17,6 +21,25 @@ PAGE_SIZE = 100
 ALREADY_INDEXED_MESSAGE = "already indexed or being indexed"
 SEARCH_SNIPPET_BUDGET = 6000
 SEARCH_TERM_MIN_LENGTH = 3
+MARKDOWN_NOISE_RE = re.compile(r"\*+|`+|^#{1,6}\s+|^[-•]\s+", re.MULTILINE)
+
+
+def strip_spoken_markdown(text: str) -> str:
+    cleaned = MARKDOWN_NOISE_RE.sub("", text)
+    cleaned = re.sub(r"\s*\n+\s*", " ", cleaned)
+    return heal_excision_seam(cleaned).strip()
+
+
+FILE_SEARCH_MAX_RESULTS = 8
+KB_ANSWER_DEADLINE = 6.0
+KB_ANSWER_MAX_TOKENS = 500
+
+
+class KbAnswer:
+    def __init__(self, text: str | None, input_tokens: int = 0, output_tokens: int = 0) -> None:
+        self.text = text
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
 
 
 def pack_whole_hits(hits: Iterable[str]) -> str:
@@ -48,6 +71,15 @@ class KnowledgeBackend(Protocol):
     async def attached_file_ids(self, vector_store_id: str) -> set[str]: ...
 
     async def search(self, vector_store_id: str, query: str) -> str: ...
+
+    async def answer(
+        self,
+        vector_store_id: str,
+        query: str,
+        history: str,
+        realtime_model: str,
+        instructions: str,
+    ) -> KbAnswer: ...
 
 
 class VectorStoreBackend:
@@ -107,6 +139,56 @@ class VectorStoreBackend:
             " ".join((getattr(part, "text", "") or "") for part in hit.content).strip() for hit in result.data
         )
 
+    async def answer(
+        self,
+        vector_store_id: str,
+        query: str,
+        history: str,
+        realtime_model: str,
+        instructions: str,
+    ) -> KbAnswer:
+        if not query.strip() or not vector_store_id:
+            return KbAnswer(None)
+        model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{get_chat_model(realtime_model)}/latest"
+        prompt = kb_synth_prompt(history, query)
+        text = ""
+        input_tokens = output_tokens = 0
+        try:
+            async with asyncio.timeout(KB_ANSWER_DEADLINE):
+                stream = await self.client.responses.create(
+                    model=model_uri,
+                    instructions=instructions,
+                    input=[{"role": "user", "content": prompt}],
+                    tools=[
+                        {
+                            "type": "file_search",
+                            "vector_store_ids": [vector_store_id],
+                            "max_num_results": FILE_SEARCH_MAX_RESULTS,
+                        }
+                    ],
+                    tool_choice={"type": "file_search"},
+                    max_output_tokens=KB_ANSWER_MAX_TOKENS,
+                    stream=True,
+                )
+                async for event in stream:
+                    kind = getattr(event, "type", "") or ""
+                    if kind == "response.output_text.delta":
+                        text += getattr(event, "delta", "") or ""
+                    elif kind in {"response.completed", "response.incomplete"}:
+                        usage = getattr(getattr(event, "response", None), "usage", None)
+                        input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+                        output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
+                    elif kind in {"response.failed", "response.error", "error"}:
+                        logger.warning(f"KB answer error for {query!r}: {getattr(event, 'error', None)}")
+                        return KbAnswer(None, input_tokens, output_tokens)
+        except Exception:
+            logger.exception(f"KB answer failed for {query!r}")
+            return KbAnswer(None)
+        found = strip_spoken_markdown(text)
+        if not found or KB_DENIAL_PATTERN.search(found):
+            return KbAnswer(None, input_tokens, output_tokens)
+        return KbAnswer(found, input_tokens, output_tokens)
+
 
 class FakeKnowledgeBackend:
     # Process-wide so service instances inside one test share state.
@@ -149,6 +231,19 @@ class FakeKnowledgeBackend:
 
     async def attached_file_ids(self, vector_store_id: str) -> set[str]:
         return set(FakeKnowledgeBackend._attachments.get(vector_store_id, set()))
+
+    async def answer(
+        self,
+        vector_store_id: str,
+        query: str,
+        history: str,
+        realtime_model: str,
+        instructions: str,
+    ) -> KbAnswer:
+        found = await self.search(vector_store_id, query)
+        if not found or KB_DENIAL_PATTERN.search(found):
+            return KbAnswer(None)
+        return KbAnswer(found)
 
     async def search(self, vector_store_id: str, query: str) -> str:
         terms = [t for t in query.lower().split() if len(t) > SEARCH_TERM_MIN_LENGTH]

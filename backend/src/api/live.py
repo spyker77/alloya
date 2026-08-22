@@ -330,8 +330,8 @@ async def _forward_demo_events(pubsub, call_id: str, websocket: WebSocket) -> No
 
 @router.websocket("/ws/demo/{call_id}")
 async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
-    """Транслирует расшифровку демо-звонка в реальном времени. Закрытие до завершения звонка завершает звонок."""
-    # Disconnect before call_ended = hang up; demo WS is the only viewer.
+    """Транслирует расшифровку демо-звонка в реальном времени. Закрытие до дозвона отменяет звонок."""
+    # Disconnect only cancels a QUEUED call; a live call keeps running (mobile backgrounds the page on answer).
     await accept_websocket_with_protocol(websocket)
 
     token_call_id = authenticate_demo_websocket(websocket)

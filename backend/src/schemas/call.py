@@ -192,17 +192,17 @@ class CallResponse(BaseModel):
         if not self.cost_details:
             return None
         tl = self.cost_details.get("turn_latency")
-        if not tl or not tl.get("turn_count"):
+        if not tl:
             return None
-        inference = tl.get("inference")
-        if not inference:
+        felt = tl.get("felt")
+        if not felt:
             return None
         return LatencyResponse(
-            median_ms=inference["median"],
-            avg_ms=inference["mean"],
-            min_ms=inference["min"],
-            max_ms=inference["max"],
-            turn_count=tl["turn_count"],
+            median_ms=felt["median"],
+            avg_ms=felt["mean"],
+            min_ms=felt["min"],
+            max_ms=felt["max"],
+            turn_count=len(felt["values_ms"]),
         )
 
 

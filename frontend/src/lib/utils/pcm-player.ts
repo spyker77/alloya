@@ -4,12 +4,21 @@ export interface PCMPlayerOptions {
 	sampleRate: number;
 }
 
+export interface PlaybackPosition {
+	itemId: string | null;
+	playedMs: number;
+}
+
 export class PCMPlayer {
 	private audioContext: AudioContext | null = null;
 	private gainNode: GainNode | null = null;
 	private readonly sampleRate: number;
 	private nextStartTime = 0;
 	private sources: AudioBufferSourceNode[] = [];
+	private currentItemId: string | null = null;
+	private utteranceStartTime = 0;
+
+	onUtteranceEnd: ((position: PlaybackPosition) => void) | null = null;
 
 	constructor(options: PCMPlayerOptions) {
 		this.sampleRate = options.sampleRate;
@@ -28,7 +37,7 @@ export class PCMPlayer {
 		return { ctx: this.audioContext, gain: this.gainNode! };
 	}
 
-	play(base64Audio: string): void {
+	play(base64Audio: string, itemId: string | null = null): void {
 		try {
 			const { ctx, gain } = this.ensureContext();
 
@@ -55,18 +64,38 @@ export class PCMPlayer {
 			source.connect(gain);
 
 			const now = ctx.currentTime;
-			if (this.nextStartTime < now) {
+			const idle = this.nextStartTime < now;
+			if (idle) {
 				this.nextStartTime = now;
+			}
+			if (idle || (itemId !== null && itemId !== this.currentItemId)) {
+				this.currentItemId = itemId;
+				this.utteranceStartTime = this.nextStartTime;
 			}
 			source.start(this.nextStartTime);
 			this.nextStartTime += audioBuffer.duration;
 			this.sources.push(source);
 			source.onended = () => {
 				this.sources = this.sources.filter((s) => s !== source);
+				if (this.sources.length === 0 && this.audioContext && this.nextStartTime > 0) {
+					this.onUtteranceEnd?.(this.position());
+				}
 			};
 		} catch (error) {
 			console.error('PCMPlayer: failed to play audio chunk:', error);
 		}
+	}
+
+	// The playhead within the current utterance — how much the listener has actually heard.
+	position(): PlaybackPosition {
+		if (!this.audioContext || this.nextStartTime === 0) {
+			return { itemId: this.currentItemId, playedMs: 0 };
+		}
+		const playhead = Math.min(this.audioContext.currentTime, this.nextStartTime);
+		return {
+			itemId: this.currentItemId,
+			playedMs: Math.max(0, Math.round((playhead - this.utteranceStartTime) * 1000))
+		};
 	}
 
 	// Seconds of audio still scheduled to play (0 when idle) — lets callers wait out the tail (e.g. the
@@ -77,9 +106,12 @@ export class PCMPlayer {
 	}
 
 	// Barge-in: halt playback immediately and drop any audio still scheduled ahead.
-	stop(): void {
+	// Returns where the playhead actually was, so the halt can be reported upstream.
+	stop(): PlaybackPosition {
+		const position = this.position();
 		for (const source of this.sources) {
 			try {
+				source.onended = null;
 				source.stop();
 			} catch {
 				// already stopped or ended — nothing to do
@@ -87,6 +119,8 @@ export class PCMPlayer {
 		}
 		this.sources = [];
 		this.nextStartTime = 0;
+		this.currentItemId = null;
+		return position;
 	}
 
 	set volume(value: number) {
@@ -102,6 +136,7 @@ export class PCMPlayer {
 	destroy(): void {
 		this.sources = [];
 		this.nextStartTime = 0;
+		this.currentItemId = null;
 		if (this.audioContext) {
 			this.audioContext.close();
 			this.audioContext = null;

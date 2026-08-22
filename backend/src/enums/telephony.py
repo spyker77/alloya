@@ -18,6 +18,16 @@ class CallStatusEnum(StrEnum):
     ERROR = "error"
 
 
+CALL_TERMINAL_STATUSES = frozenset(
+    {
+        CallStatusEnum.COMPLETED,
+        CallStatusEnum.CANCELLED,
+        CallStatusEnum.REJECTED,
+        CallStatusEnum.ERROR,
+    }
+)
+
+
 class CallDirectionEnum(StrEnum):
     OUTGOING = "outgoing"
     INCOMING = "incoming"

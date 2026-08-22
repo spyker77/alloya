@@ -9,6 +9,12 @@ make manual M=<harness> [ARGS="..."]
 
 `make manual` with no `M` prints a pointer back here. Output is unbuffered, so long runs stream.
 
+`make vitals` bundles the cheap always-relevant subset — extractor probe, classifier floors at
+`--repeats 1`, and two live data-capture calls — into one scorecard run (~1$, dev stack + OPENAI key).
+Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate.
+`CALLER=gemini` swaps the data-capture caller when OpenAI credits are dry. The compose backend does NOT
+hot-reload: `docker compose restart backend` before any live run, or you measure stale code.
+
 ## Harnesses
 
 Harnesses that touch the DB from the host (KB attach checks, anything importing `tests._kb`) need
@@ -41,12 +47,20 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `check_fraud_detection` | Sole coverage of `classify_fraud`, including the false-positive side. | real model |
 | `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
 | `check_email` | Does UniOne actually deliver a transcript email? | UniOne creds |
+| `check_integration_depth` | Does the yclients integration survive real conversation depth — lookup→hold→write chains against the stateful fake (433 on unheld slots = the fabrication detector)? Seeds and TEARS DOWN its own connection. | real model, dev stack up |
 | `check_judge_calibration` | **Cold storage** — calibrates a rubric no shipped judge uses. Do not run until re-pointed at `_judge.py`'s rubric. | very expensive: 4 frontier models |
 | `eval_agents` | Sole coverage of outcome / sentiment / reflection / dedup agents. | real model + judge |
 | `eval_bystander` | Does the assistant stay silent when a bystander (not the caller) speaks? | real model + judge |
 | `sweep_transcript_fidelity` | **Sole guard** that what the caller HEARS equals what the transcript SHOWS, through the real `TurnEngine`. | real model |
 | `probe_greeting_fidelity` | Verbatim consent/greeting delivery as a RATE at n≥10. | real model, cents |
 | `probe_recorder_concurrency` | How many simultaneous recorded calls one worker carries before the tape drifts off wallclock. | CPU only, in-container |
+| `bench_call_load` | Does call #N sound like call #1 (`--mode concurrency --fleet 1 4 8`), and does a long call drift (`--mode endurance --minutes 12`)? SpeechKit caller clips, no OpenAI. | real model — рубли, dev stack up |
+| `check_data_capture` | Can dictated data reach a SYSTEM intact? An AI caller (`--caller openai\|gemini`, e.g. gemini-3.1-flash-live-preview for pronunciation variety) dictates phone numbers (plain/corrected/two-numbers), dates, order IDs, addresses, emails to the real /web-call; scores the SCHEDULED CALLBACK notice + spoken read-back. `limitation` rows document channel limits (letter-by-letter surnames, spoken emails) without gating. | real model + OpenAI/Google caller + **ffmpeg** — localhost only, dev stack up |
+| `gen_rejection_asset` | Regenerates the committed inbound-rejection clip (assets/rejection_line_8k.pcm) after changing REJECTION_LINE or the platform voice. Commit the .pcm it writes. | real SpeechKit — kopecks |
+| `probe_dtmf_livekit` | Do DTMF tones actually cross a REAL LiveKit server (exact RFC codes, order), and does room deletion fire `disconnected`? Run INSIDE the cluster (`kubectl exec -i <dispatcher> -- python - < …`) — the prod VM is VPC-only. Free, isolated qa-dtmf-* room. | prod/dev LiveKit creds |
+| `probe_callback_extract` | Does the callback extractor pull the DICTATED number (words→digits) and map «сейчас/в ближайшее время» to now+5min, on the real agent model? Includes the verbatim prod call-1 transcript and distractor-digits cases. | real model — kopecks |
+| `check_demo_truthfulness` | Does the demo assistant answer the questions prospects actually ask (SMS? интеграции? перевод при занятом менеджере? свой номер? скорость?) truthfully — required facts present, known fabrications absent? 8-probe bank against the live demo config + KB; retries narrated turns; ≥7/8 floor (one Yandex flake allowed). Run after ANY edit to about-alloya.md or the demo prompt. | real Yandex — kopecks |
+| `probe_kb_synth_brevity` | Does the off-band KB voice compress dense facts (rate tables, tariff grids) to a spoken headline + follow-up offer instead of reading them aloud — grounded, ≤4 sentences, no «Я узнала» narration? Also reports how many answers fit the 6s off-band deadline (informational: dense KBs ride the grounded redrive). | real Yandex (store + synthesis) — kopecks |
 | `probe_stt_post_transfer` | Can SpeechKit transcribe the caller↔operator legs from BYTES (no bucket), with per-channel attribution and word timings? | real SpeechKit — kopecks |
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
 | `probe_speechkit_matrix` | Races every SpeechKit approach head to head on the real service (`--lane tts\|stt`): does synthesis actually stream, and does the 4× cheaper `deferred-general` recognition tier cost us accuracy? | real SpeechKit — a few ₽ |

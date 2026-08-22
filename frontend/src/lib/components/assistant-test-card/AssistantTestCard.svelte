@@ -201,6 +201,11 @@
 		restartSession();
 	}
 
+	function reportPlaybackPosition(position: { itemId: string | null; playedMs: number } | undefined) {
+		if (!position?.itemId || ws?.readyState !== WebSocket.OPEN) return;
+		ws.send(JSON.stringify({ type: 'playback_position', item_id: position.itemId, played_ms: position.playedMs }));
+	}
+
 	function handleMessage(data: PlaygroundMessage) {
 		switch (data.type) {
 			case 'session.started':
@@ -224,20 +229,20 @@
 				if (!data.audio) break;
 				if (data.injected) {
 					isUserSpeaking = false;
-					player?.play(data.audio);
+					player?.play(data.audio, data.item_id ?? null);
 				} else if (!isUserSpeaking) {
-					player?.play(data.audio);
+					player?.play(data.audio, data.item_id ?? null);
 				}
 				break;
 
 			case 'stop_playback':
-				player?.stop();
+				reportPlaybackPosition(player?.stop());
 				break;
 
 			case 'user_speaking':
 				isUserSpeaking = data.speaking === true;
 				if (data.speaking) {
-					player?.stop();
+					reportPlaybackPosition(player?.stop());
 				}
 				break;
 
@@ -300,6 +305,7 @@
 			workletNode.connect(micContext.destination);
 
 			player = new PCMPlayer({ sampleRate: AUDIO_OUTPUT_SAMPLE_RATE });
+			player.onUtteranceEnd = (position) => reportPlaybackPosition(position);
 		} catch (err) {
 			const name = err instanceof DOMException ? err.name : '';
 			micError =

@@ -12,13 +12,11 @@ from redis.asyncio.client import PubSub
 from sqlalchemy import select
 
 from src.config import CONFIG
-from src.enums.telephony import CallStatusEnum, EndCallReasonEnum, PhoneNumberStatusEnum
+from src.enums.telephony import CallStatusEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import redis_context
 from src.models.call import Call
 from src.schemas.live_events import BaseLiveEvent, LivePhoneStatusChangedEvent
-from src.services.call_state import terminalize_call
-from src.services.telephony_termination import terminate_call_leg
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +48,6 @@ async def publish_phone_status_changed(workspace_id: UUID, phone_id: UUID, statu
 
 
 async def hangup_demo_call(call_id: UUID) -> None:
-    # Best-effort: terminates demo call when viewer disconnects.
     try:
         async with db_context() as db:
             result = await db.execute(select(Call).where(Call.id == call_id))
@@ -63,18 +60,6 @@ async def hangup_demo_call(call_id: UUID) -> None:
                 call.status = CallStatusEnum.CANCELLED
                 await db.commit()
                 logger.info(f"Demo call {call_id} cancelled (viewer disconnected)")
-                return
-
-            if call.status != CallStatusEnum.PROCESSING or not call.call_sid:
-                return
-
-        await terminate_call_leg(call)
-
-        async with db_context() as db:
-            if await terminalize_call(db, call_id, CallStatusEnum.COMPLETED, EndCallReasonEnum.USER_HANGUP):
-                logger.info(f"Demo call {call_id} hung up (viewer disconnected)")
-            else:
-                logger.info(f"Demo call {call_id} already terminal — leaving the finalizer's record intact")
 
     except Exception as e:
         logger.warning(f"Error hanging up demo call {call_id}: {e}")

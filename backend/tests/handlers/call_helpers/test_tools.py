@@ -74,7 +74,7 @@ async def test_transfer_to_human_bridges_immediately(call_tools_executor):
 async def test_execute_transfer_calls_telephony_control(call_tools_executor):
     executor, handler = call_tools_executor(forward_phone="+7930123456")
 
-    await executor.execute_transfer("+7930123456")
+    await executor.execute_transfer("+7930123456", "call-1")
 
     handler.telephony_control.transfer_call.assert_called_once_with("CA_test", "+7930123456")
 
@@ -135,7 +135,7 @@ async def test_transfer_no_call_sid_logs_error(call_tools_executor):
     executor, handler = call_tools_executor(forward_phone="+7930123456")
     handler.call.call_sid = None
 
-    await executor.execute_transfer("+7930123456")
+    await executor.execute_transfer("+7930123456", "call-1")
 
     handler.telephony_control.transfer_call.assert_not_called()
 
@@ -144,7 +144,7 @@ async def test_transfer_telephony_error_sends_failure_message(call_tools_executo
     executor, handler = call_tools_executor(forward_phone="+7930123456")
     handler.telephony_control.transfer_call = AsyncMock(side_effect=Exception("Telephony down"))
 
-    await executor.execute_transfer("+7930123456")
+    await executor.execute_transfer("+7930123456", "call-1")
 
     msgs = [c[0][0] for c in handler.update_call_messages.call_args_list]
     assert [m for m in msgs if m.kind == MessageKindEnum.HANDOVER_FAILED]
@@ -197,7 +197,7 @@ async def test_cp_create_callback_creates_scheduled_call(db_session, create_call
     handler.call, handler.call_id = parent_call, "test-call-id"
     future = (utcnow() + timedelta(hours=2)).replace(microsecond=0)
 
-    ok = await handler._cp_create_callback(future, notes="follow up on pricing")
+    ok = await handler._cp_create_callback(future, notes="follow up on pricing", target_number=None)
 
     assert ok is True
     result = await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
@@ -222,7 +222,11 @@ async def test_cp_create_callback_swaps_numbers_for_inbound_parent(db_session, c
     handler = make_call_handler()
     handler.call, handler.call_id = parent_call, "test-call-id"
 
-    ok = await handler._cp_create_callback((utcnow() + timedelta(hours=1)).replace(microsecond=0), notes=None)
+    ok = await handler._cp_create_callback(
+        (utcnow() + timedelta(hours=1)).replace(microsecond=0),
+        notes=None,
+        target_number=None,
+    )
 
     assert ok is True
     result = await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
@@ -231,10 +235,35 @@ async def test_cp_create_callback_swaps_numbers_for_inbound_parent(db_session, c
     assert callback.outgoing_number == "+70000000001"
 
 
+async def test_cp_create_callback_dials_the_dictated_number(db_session, create_call, test_user):
+    parent_call = await create_call(
+        owner=test_user,
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+70000000002",
+        outgoing_number="+70000000001",
+    )
+    await db_session.commit()
+
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent_call, "test-call-id"
+
+    ok = await handler._cp_create_callback(
+        (utcnow() + timedelta(hours=1)).replace(microsecond=0),
+        notes=None,
+        target_number="+79535930098",
+    )
+
+    assert ok is True
+    result = await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
+    callback = result.scalar_one()
+    assert callback.called_number == "+79535930098"  # the dictated number wins over the current counterpart
+    assert callback.outgoing_number == "+70000000001"
+
+
 async def test_successful_transfer_monitors_instead_of_hanging_up(call_tools_executor):
     executor, handler = call_tools_executor(forward_phone="+7930123456")
 
-    await executor.execute_transfer("+7930123456")
+    await executor.execute_transfer("+7930123456", "call-1")
 
     handler.enter_monitor_mode.assert_awaited_once()
     handler.request_hangup.assert_not_awaited()
@@ -244,7 +273,7 @@ async def test_failed_transfer_does_not_monitor(call_tools_executor):
     executor, handler = call_tools_executor(forward_phone="+7930123456")
     handler.telephony_control.transfer_call = AsyncMock(return_value=False)
 
-    await executor.execute_transfer("+7930123456")
+    await executor.execute_transfer("+7930123456", "call-1")
 
     handler.enter_monitor_mode.assert_not_awaited()  # nothing was bridged, so there is nothing to monitor
 

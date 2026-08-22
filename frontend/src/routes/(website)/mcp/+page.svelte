@@ -4,7 +4,19 @@
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { BRAND } from '$lib/identity';
 	import { buildFaqJsonLd } from '$lib/seo';
-	import { PhoneOutgoing, List, PhoneCall, FileText, Mic, Bot, Terminal, ArrowRight } from 'lucide-svelte';
+	import {
+		PhoneOutgoing,
+		PhoneOff,
+		List,
+		PhoneCall,
+		FileText,
+		Mic,
+		Bot,
+		Search,
+		Hash,
+		Terminal,
+		ArrowRight
+	} from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
 	import Section from '$lib/components/website/Section.svelte';
@@ -48,6 +60,21 @@
 			icon: Bot,
 			title: m.website_mcp_tool_assistants_title(),
 			description: m.website_mcp_tool_assistants_desc()
+		},
+		{
+			icon: PhoneOff,
+			title: m.website_mcp_tool_cancel_title(),
+			description: m.website_mcp_tool_cancel_desc()
+		},
+		{
+			icon: Search,
+			title: m.website_mcp_tool_search_title(),
+			description: m.website_mcp_tool_search_desc()
+		},
+		{
+			icon: Hash,
+			title: m.website_mcp_tool_numbers_title(),
+			description: m.website_mcp_tool_numbers_desc()
 		}
 	];
 

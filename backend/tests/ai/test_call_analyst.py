@@ -2,18 +2,10 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pydantic_ai import RunContext
-from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
-from src.ai.agents.outcome_agent import OutcomeDeps, OutcomeResult, build_instructions, outcome_agent
-from src.ai.agents.sentiment_agent import SentimentResult, sentiment_agent
-from src.ai.call_analyst import (
-    _classify_from_metadata,
-    _format_transcript,
-    analyze_sentiment,
-    classify_call_outcome,
-)
+from src.ai.agents.post_call_agent import MoodPoint, PostCallAnalysis, build_post_call_prompt, post_call_agent
+from src.ai.call_analyst import _classify_from_metadata, _format_transcript, analyze_post_call
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 
@@ -38,6 +30,7 @@ from src.handlers.call_helpers.messages import MessageInput
 )
 def test_format_transcript(messages, expected_in_output, expected_not_in_output):
     result = _format_transcript(messages)
+
     for expected in expected_in_output:
         assert expected in result
     for unexpected in expected_not_in_output:
@@ -48,184 +41,126 @@ def test_format_transcript(messages, expected_in_output, expected_not_in_output)
     "end_reason,expected_outcome,expected_summary_fragment",
     [
         ("busy", CallOutcomeEnum.NO_CONNECTION, "Занято"),
-        ("timeout", CallOutcomeEnum.ERROR, "таймауту"),
         ("silence_timeout", CallOutcomeEnum.ERROR, "таймауту"),
-        ("error_occurred", CallOutcomeEnum.ERROR, "Техническая"),
+        ("provider_error", CallOutcomeEnum.ERROR, "ошибка"),
         (None, CallOutcomeEnum.NO_CONNECTION, "не ответил"),
         ("user_hangup", CallOutcomeEnum.NO_CONNECTION, "не ответил"),
     ],
 )
 def test_classify_from_metadata(end_reason, expected_outcome, expected_summary_fragment):
     outcome, summary = _classify_from_metadata(end_reason)
+
     assert outcome == expected_outcome
     assert expected_summary_fragment in summary
 
 
-async def test_classify_call_outcome_no_conversation_uses_metadata():
-    messages = [MessageInput(SpeakerEnum.SYSTEM, "Call started")]
+def _analysis(**overrides) -> PostCallAnalysis:
+    fields = {
+        "summary": "Клиент спросил про заказ, ассистент подтвердил доставку. Разговор завершился благодарностью.",
+        "sentiment": SentimentEnum.POSITIVE,
+        "sentiment_score": 0.7,
+        "mood_curve": [MoodPoint(score=0.5, caller_turn_index=0)],
+        "outcome": CallOutcomeEnum.RESOLVED,
+        "outcome_summary": "Спрашивал про заказ — доставка подтверждена",
+        "confidence": 0.85,
+        "extracted_data": {"product": "widget"},
+    }
+    fields.update(overrides)
+    return PostCallAnalysis(**fields)
 
-    result = await classify_call_outcome(messages, end_reason="busy", system_prompt="")
 
-    assert result is not None
-    assert result.outcome.outcome == CallOutcomeEnum.NO_CONNECTION
-    assert result.outcome.confidence == 1.0
-    assert "Занято" in result.outcome.summary
-    assert result.usage is None  # rule-based path, no LLM call
+async def test_no_conversation_uses_metadata_fallback():
+    result = await analyze_post_call([], end_reason="busy", system_prompt="")
+
+    assert result.outcome == CallOutcomeEnum.NO_CONNECTION
+    assert result.outcome_summary == "Занято"
+    assert result.confidence == 1.0
+    assert result.sentiment is None and result.summary is None
+    assert result.mood_curve == []
+    assert result.usage is None
 
 
-async def test_classify_call_outcome_with_conversation_uses_llm(monkeypatch):
-    mock_result = MagicMock(
-        output=OutcomeResult(
-            outcome=CallOutcomeEnum.RESOLVED,
-            summary="Клиент подтвердил заказ и оплатит при получении",
-            confidence=0.85,
-            extracted_data={"product": "widget"},
-        ),
-        usage=RunUsage(input_tokens=120, output_tokens=45),
-    )
-    monkeypatch.setattr(outcome_agent, "run", AsyncMock(return_value=mock_result))
+async def test_short_conversation_uses_metadata_fallback():
+    messages = [MessageInput(SpeakerEnum.ASSISTANT, "Алло?")]
+
+    result = await analyze_post_call(messages, end_reason=None, system_prompt="")
+
+    assert result.outcome == CallOutcomeEnum.NO_CONNECTION
+    assert result.usage is None
+
+
+async def test_conversation_runs_one_llm_pass_for_everything(monkeypatch):
+    mock_result = MagicMock(output=_analysis(), usage=RunUsage(input_tokens=120, output_tokens=45))
+    run = AsyncMock(return_value=mock_result)
+    monkeypatch.setattr(post_call_agent, "run", run)
 
     messages = [
         MessageInput(SpeakerEnum.ASSISTANT, "Hi, can I tell you about our products?"),
         MessageInput(SpeakerEnum.CALLER, "Yes, I'm interested!"),
     ]
 
-    result = await classify_call_outcome(
-        messages,
-        end_reason=None,
-        system_prompt="",
-    )
+    result = await analyze_post_call(messages, end_reason=None, system_prompt="Ты — ассистент магазина.")
 
-    assert result is not None
-    assert result.outcome.outcome == CallOutcomeEnum.RESOLVED
-    assert result.outcome.confidence == 0.85
-    assert result.outcome.summary == "Клиент подтвердил заказ и оплатит при получении"
-    assert result.outcome.extracted_data == {"product": "widget"}
+    run.assert_awaited_once()  # sentiment + summary + mood + outcome ride ONE call — the transcript is paid once
+    assert result.outcome == CallOutcomeEnum.RESOLVED
+    assert result.outcome_summary == "Спрашивал про заказ — доставка подтверждена"
+    assert result.confidence == 0.85
+    assert result.extracted_data == {"product": "widget"}
+    assert result.sentiment == SentimentEnum.POSITIVE
+    assert result.sentiment_score == 0.7
+    assert [p.caller_turn_index for p in result.mood_curve] == [0]
     assert result.usage.input_tokens == 120  # the LLM run's usage is threaded through (→ billing)
     assert result.usage.output_tokens == 45
 
 
 @pytest.mark.parametrize("error", [Exception("API Error"), TimeoutError()], ids=["generic_exception", "timeout"])
-async def test_classify_call_outcome_llm_fails_falls_back_to_metadata(monkeypatch, error):
-    monkeypatch.setattr(outcome_agent, "run", AsyncMock(side_effect=error))
+async def test_llm_failure_falls_back_to_metadata(monkeypatch, error):
+    monkeypatch.setattr(post_call_agent, "run", AsyncMock(side_effect=error))
 
     messages = [
-        MessageInput(SpeakerEnum.ASSISTANT, "Hello"),
-        MessageInput(SpeakerEnum.CALLER, "Hi"),
+        MessageInput(SpeakerEnum.ASSISTANT, "Здравствуйте!"),
+        MessageInput(SpeakerEnum.CALLER, "Добрый день."),
     ]
 
-    result = await classify_call_outcome(
-        messages,
-        end_reason="user_hangup",
-        system_prompt="",
-    )
+    result = await analyze_post_call(messages, end_reason="provider_error", system_prompt="")
 
-    # Falls back to metadata classification. "user_hangup" matches no special
-    # pattern so we land in the default NO_CONNECTION bucket.
-    assert result is not None
-    assert result.outcome.outcome == CallOutcomeEnum.NO_CONNECTION
-    assert result.usage is None  # fallback path, no LLM usage
+    assert result.outcome == CallOutcomeEnum.ERROR
+    assert result.sentiment is None  # sentiment is best-effort; the outcome quad must still land
+    assert result.usage is None
 
 
-async def test_classify_call_outcome_short_conversation_uses_metadata():
-    # Only one conversation message → skip LLM, use metadata.
-    messages = [MessageInput(SpeakerEnum.CALLER, "Hello?")]
+async def test_non_conversation_messages_never_reach_the_prompt(monkeypatch):
+    captured = {}
 
-    result = await classify_call_outcome(
-        messages,
-        end_reason="timeout",
-        system_prompt="",
-    )
+    async def capture(prompt):
+        captured["prompt"] = prompt
+        return MagicMock(output=_analysis(), usage=RunUsage(input_tokens=1, output_tokens=1))
 
-    assert result is not None
-    assert result.outcome.outcome == CallOutcomeEnum.ERROR
-    assert result.usage is None  # rule-based path
-
-
-def test_outcome_agent_build_instructions():
-    test_time = datetime(2025, 6, 15, 14, 30, 0, tzinfo=UTC)
-    deps = OutcomeDeps(current_time=test_time, system_prompt="")
-    ctx = MagicMock(spec=RunContext)
-    ctx.deps = deps
-
-    instructions = build_instructions(ctx)
-
-    assert "2025-06-15 14:30:00" in instructions
-    for bucket in ("resolved", "partial", "unresolved", "no_connection", "error"):
-        assert bucket in instructions
-    assert isinstance(instructions, str)
-    assert len(instructions) > 100
-    assert "</инструкции_ассистента>" not in instructions
-
-
-def test_outcome_agent_build_instructions_includes_system_prompt():
-    deps = OutcomeDeps(
-        current_time=datetime(2025, 6, 15, 14, 30, 0, tzinfo=UTC),
-        system_prompt="  Запиши клиента к парикмахеру. Не предлагай скидки.  ",
-    )
-    ctx = MagicMock(spec=RunContext)
-    ctx.deps = deps
-
-    instructions = build_instructions(ctx)
-
-    assert "<инструкции_ассистента>" in instructions
-    assert "</инструкции_ассистента>" in instructions
-    assert "Запиши клиента к парикмахеру. Не предлагай скидки." in instructions
-    # Surrounding whitespace stripped.
-    assert "<инструкции_ассистента>\nЗапиши" in instructions
-
-
-async def test_analyze_sentiment_too_few_messages():
-    # Only one conversation message (system messages are filtered out).
-    messages = [MessageInput(SpeakerEnum.SYSTEM, "Call started"), MessageInput(SpeakerEnum.CALLER, "Hello")]
-
-    result = await analyze_sentiment(messages)
-
-    assert result is None
-
-
-async def test_analyze_sentiment_successful():
-    mock_output = SentimentResult(
-        summary="Customer asked about menu and was satisfied.",
-        sentiment=SentimentEnum.POSITIVE,
-        sentiment_score=0.8,
-        mood_curve=[],
-    )
+    monkeypatch.setattr(post_call_agent, "run", capture)
 
     messages = [
-        MessageInput(SpeakerEnum.ASSISTANT, "Welcome! How can I help?"),
-        MessageInput(SpeakerEnum.CALLER, "What's on the menu today?"),
+        MessageInput(SpeakerEnum.SYSTEM, "internal marker"),
+        MessageInput(SpeakerEnum.ASSISTANT, "Здравствуйте!"),
+        MessageInput(SpeakerEnum.TOOL_CALL, "secret_tool"),
+        MessageInput(SpeakerEnum.CALLER, "Добрый день."),
     ]
 
-    with sentiment_agent.override(model=TestModel(custom_output_args=mock_output.model_dump())):
-        result = await analyze_sentiment(messages)
+    await analyze_post_call(messages, end_reason=None, system_prompt="")
 
-    assert result is not None
-    assert result.result.sentiment == SentimentEnum.POSITIVE
-    assert result.result.sentiment_score == 0.8
-    assert result.result.summary == "Customer asked about menu and was satisfied."
-    assert result.usage.input_tokens > 0
+    assert "internal marker" not in captured["prompt"]
+    assert "secret_tool" not in captured["prompt"]
+    assert "Собеседник: Добрый день." in captured["prompt"]
 
 
-@pytest.mark.parametrize("error", [Exception("API Error"), TimeoutError()], ids=["generic_exception", "timeout"])
-async def test_analyze_sentiment_errors_return_none(monkeypatch, error):
-    monkeypatch.setattr(sentiment_agent, "run", AsyncMock(side_effect=error))
+def test_prompt_carries_time_and_assistant_context_outside_the_static_prefix():
+    prompt = build_post_call_prompt("Собеседник: алло", datetime(2026, 8, 23, 10, 0, tzinfo=UTC), "Ты — портье.")
 
-    messages = [MessageInput(SpeakerEnum.ASSISTANT, "Hello"), MessageInput(SpeakerEnum.CALLER, "Hi there")]
-
-    result = await analyze_sentiment(messages)
-
-    assert result is None
+    assert "2026-08-23 10:00:00 UTC" in prompt
+    assert "<инструкции_ассистента>\nТы — портье.\n</инструкции_ассистента>" in prompt
+    assert prompt.rstrip().endswith("Проанализируй звонок.")
 
 
-async def test_analyze_sentiment_filters_non_conversation_messages(monkeypatch):
-    messages = [
-        MessageInput(SpeakerEnum.SYSTEM, "Call started"),
-        MessageInput(SpeakerEnum.TOOL_CALL, "lookup_order"),
-        MessageInput(SpeakerEnum.CALLER, "Help me"),
-    ]
+def test_prompt_omits_the_assistant_block_when_the_prompt_is_blank():
+    prompt = build_post_call_prompt("Собеседник: алло", datetime(2026, 8, 23, 10, 0, tzinfo=UTC), "   ")
 
-    # Only 1 conversation message after filtering → should return None without calling the agent.
-    result = await analyze_sentiment(messages)
-
-    assert result is None
+    assert "<инструкции_ассистента>" not in prompt

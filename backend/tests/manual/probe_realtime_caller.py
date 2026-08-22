@@ -292,6 +292,7 @@ async def _bridge(
     run = BridgeRun()
     rec_a, rec_c, marks = run.rec_a, run.rec_c, run.marks
     lines: list[tuple[float, str, str]] = []  # (t, role, text) → ConvResult.dialogue, sorted at the end
+    notices: list[str] = []
     tools: list[str] = []
     tool_args: dict[str, str] = {}
     usage = TokenUsage()
@@ -341,6 +342,8 @@ async def _bridge(
                         tool_args[name] = str(m["arguments"])
                     if name == "end_call":
                         state["ended"] = True
+                case "test_mode":
+                    notices.append(m.get("message", ""))
                 case "handoff":
                     rec_a.append((t, "handoff"))
                 case "call_ended":
@@ -424,27 +427,35 @@ async def _bridge(
     async def drain_free() -> None:
         # Free mode: forward each caller turn real-time (40 ms/frame), THEN append trailing silence so the assistant's
         # Yandex server-VAD closes the turn — without it the assistant mis-reads the caller's first turn and re-greets.
+        # Under --telephony the whole turn is buffered first so the 8k band-limit runs once per turn, not per frame.
         while not state["ended"]:
             while not caller_pcm and not state["ended"]:
                 await asyncio.sleep(0.02)  # wait for a caller turn to start
             if state["ended"]:
                 return
-            while not state["ended"]:
-                await asyncio.sleep(FRAME_MS / 1000)
-                if len(caller_pcm) >= FRAME_BYTES:
-                    frame = bytes(caller_pcm[:FRAME_BYTES])
-                    del caller_pcm[:FRAME_BYTES]
-                    await send_a({"type": "audio", "audio": base64.b64encode(frame).decode()})
-                elif caller_done.is_set():  # turn finished generating and the buffer is drained
-                    if caller_pcm:
-                        await send_a(
-                            {
-                                "type": "audio",
-                                "audio": base64.b64encode(bytes(caller_pcm).ljust(FRAME_BYTES, b"\x00")).decode(),
-                            }
-                        )
-                        caller_pcm.clear()
-                    break
+            if telephony:
+                while not caller_done.is_set() and not state["ended"]:
+                    await asyncio.sleep(0.05)
+                turn_pcm = _telephony_degrade(bytes(caller_pcm), snr_db)
+                caller_pcm.clear()
+                await stream_to_a(turn_pcm)
+            else:
+                while not state["ended"]:
+                    await asyncio.sleep(FRAME_MS / 1000)
+                    if len(caller_pcm) >= FRAME_BYTES:
+                        frame = bytes(caller_pcm[:FRAME_BYTES])
+                        del caller_pcm[:FRAME_BYTES]
+                        await send_a({"type": "audio", "audio": base64.b64encode(frame).decode()})
+                    elif caller_done.is_set():  # turn finished generating and the buffer is drained
+                        if caller_pcm:
+                            await send_a(
+                                {
+                                    "type": "audio",
+                                    "audio": base64.b64encode(bytes(caller_pcm).ljust(FRAME_BYTES, b"\x00")).decode(),
+                                }
+                            )
+                            caller_pcm.clear()
+                        break
             await silence_to_a(TRAILING_SILENCE_S)
 
     async def caller_turn(cue: str) -> bytes:
@@ -537,7 +548,13 @@ async def _bridge(
     run.overlap_s = score_emission_overlap(rec_a, rec_c)
     dialogue = "\n".join(f"{role}: {text}" for _, role, text in sorted(lines) if text)
     assistant_text = " ".join(text for _, role, text in lines if role == "assistant")
-    run.conv = ConvResult(dialogue=dialogue, assistant_text=assistant_text, tools=tools, tool_args=tool_args)
+    run.conv = ConvResult(
+        dialogue=dialogue,
+        assistant_text=assistant_text,
+        tools=tools,
+        tool_args=tool_args,
+        notices=notices,
+    )
     return run
 
 
@@ -930,7 +947,7 @@ async def _smoke(eagerness: str) -> int:
     return 0 if (transcript or audio_bytes) else 1
 
 
-def _preflight(cfg: RunConfig) -> None:
+def _preflight() -> None:
     if not CONFIG.OPENAI_API_KEY:
         sys.exit("OPENAI_API_KEY is empty — the caller leg is OpenAI. Set a real key (ideally a ZDR org) and retry.")
     host = API_BASE_URL.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
@@ -941,7 +958,7 @@ def _preflight(cfg: RunConfig) -> None:
 
 
 async def _main_async(suite: str, cfg: RunConfig) -> int:
-    _preflight(cfg)
+    _preflight()
     check_server(API_BASE_URL)
     auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
     runners = {"turn-taking": _run_turn_taking, "behavior": _run_behavior, "action": _run_action}
@@ -987,8 +1004,9 @@ def main() -> None:
         sys.exit(asyncio.run(_smoke(args.eagerness)))
     if args.snr is not None and not args.telephony:
         p.error("--snr needs --telephony (the noise rides on the 8k path).")
-    if args.telephony and args.suite != "turn-taking":
-        p.error("--telephony applies to the beat-mode turn-taking suite only; free-mode suites stream the caller live.")
+    if args.telephony and args.suite not in ("turn-taking",):
+        p.error("--telephony applies to the turn-taking suite here; for free-mode data cases use check_data_capture.")
+
     cfg = RunConfig(
         only=args.only,
         eagerness=args.eagerness,

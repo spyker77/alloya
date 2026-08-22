@@ -18,6 +18,7 @@ from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.control_plane import PROVIDER_STALLED_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.response_output import TurnVerdictEnum
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.call_helpers.turn_engine import TurnEngine
@@ -131,7 +132,7 @@ class TeamLeg:
         return [p for p in sent if p.get("type") == "response.create" and p.get("response")]
 
     async def dead_turn(self) -> None:  # a response.done that produced nothing, with no control decision pending
-        await self.h._cp_apply_control_tail(False, False, None)
+        await self.h._cp_apply_control_tail(False, False, None, TurnVerdictEnum.EMPTY, "")
 
     async def provider_audio_reaches_caller(self) -> None:
         delta = base64.b64encode(b"\x00" * 640).decode()
@@ -148,7 +149,7 @@ class TeamLeg:
         return spy
 
     async def caller_barges_in(self) -> None:
-        self.h.turn.begin_response("resp-item")
+        self.h.turn.account_audio_out("resp-item", base64.b64encode(bytes(480)).decode())
         if self.name == "telephony":
             self.h.state.response_start_timestamp = 0
             self.h.state.latest_media_timestamp = 1200
@@ -219,6 +220,7 @@ def _telephony_leg() -> TeamLeg:
         workspace_id=WORKSPACE,
         currency="RUB",
         call_variables=None,
+        parent_call_id=None,
         assistant_id=A_ID,
         assistant_config={"name": "Координатор"},
         started_at=None,
@@ -665,7 +667,7 @@ async def test_parity_a_barged_in_turn_is_marked_cut_on_both_legs(make_leg):
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_swap_drops_the_outgoing_assistants_tail_on_both_legs(make_leg):
     leg = make_leg()
-    leg.h.turn.begin_response("outgoing-item")
+    leg.h.turn.account_audio_out("outgoing-item", base64.b64encode(bytes(480)).decode())
     leg.h._cp_prewarm_tools = AsyncMock()
 
     await leg.h._cp_supersede_playback()
@@ -682,3 +684,20 @@ async def test_parity_a_handoff_reconfigures_the_session_for_the_specialist(make
     pushed = orjson.dumps(leg.session_updates()).decode()
     assert leg.session_updates()
     assert SPECIALIST.name in pushed
+
+
+async def _prefetched(value: str) -> str:
+    return value
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_handoff_drops_the_previous_assistants_kb_evidence(make_leg):
+    leg = make_leg()
+    leg.h._cp_kb_prefetch = asyncio.create_task(_prefetched("Стрижка — 1500 ₽"))
+    await asyncio.sleep(0.01)
+    assert leg.h._cp_kb_has_an_answer() is True
+
+    await leg.route(B_REF)
+
+    assert leg.h._cp_kb_prefetch is None
+    assert leg.h._cp_kb_has_an_answer() is False

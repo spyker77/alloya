@@ -101,7 +101,7 @@ spec:
           lifecycle:
             preStop:
               exec:
-                command: ["sh", "-c", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:{{ .Values.backend.appPort }}/health/drain', timeout=320)\" || true"]
+                command: ["sh", "-c", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:{{ .Values.backend.appPort }}/health/drain', timeout=580)\" || true"]
           resources:
             {{- toYaml .Values.backend.resources | nindent 12 }}
           securityContext:

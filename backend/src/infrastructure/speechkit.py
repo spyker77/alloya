@@ -12,6 +12,7 @@ MP3_FORMAT = "mp3"
 LOUDNESS_NORMALIZATION = "lufs"
 
 TTS_INJECTED_TIMEOUT_SECONDS = 2.0
+TTS_ANSWER_TIMEOUT_SECONDS = 8.0
 TTS_PREVIEW_TIMEOUT_SECONDS = 8.0
 SPEECHKIT_RETRY_POLICY = RetryPolicy(
     max_attempts=2,
@@ -49,9 +50,9 @@ async def synthesize(text: str, voice: str, role: str, audio_format, timeout: fl
     return result.data
 
 
-async def synthesize_injected_line(text: str, voice: str, role: str, sample_rate: int) -> bytes:
+async def synthesize_injected_line(text: str, voice: str, role: str, sample_rate: int, timeout: float) -> bytes:
     audio_format = get_ai_studio().speechkit.AudioFormat.PCM16(sample_rate)
-    return await synthesize(text, voice, role, audio_format, TTS_INJECTED_TIMEOUT_SECONDS)
+    return await synthesize(text, voice, role, audio_format, timeout)
 
 
 async def synthesize_preview_clip(text: str, voice: str, role: str) -> bytes:

@@ -229,6 +229,7 @@ class CallService:
         phone_number_id: UUID | None,
         scheduled_at: datetime | None = None,
         client_reference: str | None = None,
+        call_variables: dict | None = None,
     ) -> Call:
         billing_currency = (await self.db.get_one(Workspace, assistant_config.workspace_id)).billing_currency
 
@@ -243,6 +244,7 @@ class CallService:
             scheduled_at=scheduled_at,
             phone_number_id=phone_number_id,
             client_reference=client_reference,
+            call_variables=call_variables,
         )
         self.db.add(call)
         await self.db.commit()
@@ -452,8 +454,11 @@ class CallService:
         sentiment: SentimentEnum | None = None,
         updated_after: datetime | None = None,
         updated_after_id: UUID | None = None,
+        created_after: datetime | None = None,
     ) -> tuple[list[Call], int]:
         filters = [Call.workspace_id == workspace_id]
+        if created_after:
+            filters.append(Call.created_at >= created_after)
         if status:
             filters.append(Call.status == status)
         if direction:

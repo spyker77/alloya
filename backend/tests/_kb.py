@@ -16,7 +16,7 @@ async def require_attached_kb(assistant_id: UUID | str, doc_id: UUID | str, time
         raise RuntimeError(
             f"a knowledge-backed test needs the REAL vector store; got {CONFIG.KNOWLEDGE_BACKEND}. The fake "
             "backend hands out store ids Yandex has never heard of, so file_search finds nothing and the model "
-            "honestly answers «нет такой информации» — a fixture miss that reads exactly like a KB defect."
+            "honestly answers «не подскажу» — a fixture miss that reads exactly like a KB defect."
         )
     assistant_uuid = UUID(str(assistant_id))
     doc_uuid = UUID(str(doc_id))

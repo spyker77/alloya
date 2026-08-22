@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import orjson
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import undefer
 from tests.handlers._factories import make_call_handler
 
@@ -32,6 +32,7 @@ from src.handlers.call_helpers.lifecycle import CallLifecycleManager
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.persistence import persist_call_record
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.response_output import TurnVerdictEnum
 from src.handlers.call_helpers.state import (
     CallState,
     Handover,
@@ -115,7 +116,8 @@ async def test_transfer_to_human_bridges_immediately():
     await handler._cp_await_tail()
     await handler.tool_runner.drain()  # tool calls now run off the receive loop
 
-    handler.tools_executor.execute_transfer.assert_awaited_once_with("+79991112233")
+    handler.tools_executor.execute_transfer.assert_awaited_once()
+    assert handler.tools_executor.execute_transfer.await_args.args[0] == "+79991112233"
 
 
 async def test_transcription_launches_control_plane_for_single_assistant():
@@ -191,6 +193,7 @@ async def test_narrated_query_tag_does_not_gate_audio_without_file_search():
             frozenset(),
         ),
         generation=0,
+        dispatcher=SimpleNamespace(vector_store_id=None),
     )
     for delta in ["добавьте поле ", '<input query="', 'телефон"> на страницу']:
         await handler._handle_output_text_delta_event({"delta": delta})
@@ -807,13 +810,13 @@ async def test_control_route_respects_transfer_budget():
 
 async def test_run_control_books_control_plane_cost(monkeypatch):
     handler = _make_control_handler()
-    usage = SimpleNamespace(input_tokens=12, output_tokens=34)
+    usage = SimpleNamespace(input_tokens=12, output_tokens=34, cache_read_tokens=8)
     outcome = ControlOutcome(ControlAction.STAY, None, usage)
     monkeypatch.setattr(control_plane_module, "decide_action", AsyncMock(return_value=outcome))
     record = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", record)
 
-    result = await handler._run_control([MessageInput(speaker=SpeakerEnum.CALLER, content="хочу")])
+    result = await handler._run_control([MessageInput(speaker=SpeakerEnum.CALLER, content="хочу")], False)
 
     assert result is outcome
     record.assert_awaited_once()
@@ -830,7 +833,7 @@ async def test_run_control_skips_cost_without_usage(monkeypatch):
     record = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", record)
 
-    await handler._run_control([MessageInput(speaker=SpeakerEnum.CALLER, content="хочу")])
+    await handler._run_control([MessageInput(speaker=SpeakerEnum.CALLER, content="хочу")], False)
 
     record.assert_not_called()  # no usage → nothing to bill
 
@@ -1836,6 +1839,61 @@ async def test_persist_call_record_immune_to_generated_search_vector(create_call
     assert row.duration == 42 and row.status == CallStatusEnum.COMPLETED
 
 
+async def test_persist_never_overwrites_a_terminal_row(create_call, db_session, fresh_session_db):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    await db_session.commit()
+
+    async with db_context() as db:
+        detached = (await db.execute(select(Call).where(Call.id == call.id))).scalars().first()
+
+    ended = utcnow()
+    async with db_context() as db:
+        await db.execute(
+            update(Call)
+            .where(Call.id == call.id)
+            .values(status=CallStatusEnum.CANCELLED, end_call_reason=EndCallReasonEnum.USER_HANGUP, ended_at=ended)
+        )
+        await db.commit()
+
+    detached.status = CallStatusEnum.COMPLETED
+    detached.end_call_reason = EndCallReasonEnum.ASSISTANT_REQUEST
+    detached.ended_at = utcnow()
+    detached.duration = 60
+    detached.summary = "итог"
+
+    await persist_call_record(detached)
+
+    async with db_context() as db:
+        row = (await db.execute(select(Call).where(Call.id == call.id))).scalars().first()
+    assert row.status == CallStatusEnum.CANCELLED
+    assert row.end_call_reason == EndCallReasonEnum.USER_HANGUP
+    assert row.ended_at == ended
+    assert row.duration == 60 and row.summary == "итог"
+
+
+async def test_mid_call_persist_cannot_resurrect_a_terminal_row(create_call, db_session, fresh_session_db):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    await db_session.commit()
+
+    async with db_context() as db:
+        detached = (await db.execute(select(Call).where(Call.id == call.id))).scalars().first()
+
+    async with db_context() as db:
+        await db.execute(
+            update(Call)
+            .where(Call.id == call.id)
+            .values(status=CallStatusEnum.COMPLETED, end_call_reason=EndCallReasonEnum.USER_HANGUP)
+        )
+        await db.commit()
+
+    await persist_call_record(detached)
+
+    async with db_context() as db:
+        row = (await db.execute(select(Call).where(Call.id == call.id))).scalars().first()
+    assert row.status == CallStatusEnum.COMPLETED
+    assert row.end_call_reason == EndCallReasonEnum.USER_HANGUP
+
+
 async def test_full_call_persistence_lifecycle(create_call, db_session, fresh_session_db, monkeypatch):
     monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
     call = await create_call()
@@ -2091,7 +2149,13 @@ async def test_control_plane_stays_out_of_a_conversation_a_human_took_over():
     handler._resolve_pending_control = AsyncMock()
     handler._maybe_recover_dead_turn = AsyncMock()
 
-    await handler._cp_apply_control_tail(is_greeting=False, produced=False, kb_query=None)
+    await handler._cp_apply_control_tail(
+        is_greeting=False,
+        produced=False,
+        kb_query=None,
+        verdict=TurnVerdictEnum.EMPTY,
+        response_text="",
+    )
 
     handler._resolve_pending_control.assert_not_awaited()
     handler._maybe_recover_dead_turn.assert_not_awaited()

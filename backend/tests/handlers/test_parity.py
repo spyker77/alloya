@@ -1,8 +1,10 @@
+import ast
 import asyncio
 import base64
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -17,31 +19,44 @@ from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.control import ControlOutcome
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, SpeakerEnum, TurnPlacementEnum
+from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import (
+    CALLBACK_CONFIRM_DICTATED_PREFIX,
     CALLBACK_CONFIRM_PREFIX,
+    CALLBACK_INELIGIBLE_LINE,
+    CALLBACK_NUMBER_REPEAT_LINE,
+    CALLBACK_NUMBER_REPEAT_LINE_DTMF,
     CALLBACK_UNAVAILABLE_LINE,
     GOODBYE_LINE,
     IDLE_FAREWELL_LINE,
     IDLE_REENGAGE_LINE,
+    WHISPER_PREFIX,
     callback_scheduled_line,
 )
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.readback import READBACK_REQUIRED_MESSAGE
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
-from src.handlers.call_helpers.response_output import KB_DEAD_TURN_RECOVERY_INSTRUCTIONS, ResponseOutput
+from src.handlers.call_helpers.response_output import (
+    KB_DEAD_TURN_RECOVERY_INSTRUCTIONS,
+    ResponseOutput,
+    TurnVerdictEnum,
+)
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME
-from src.handlers.web_call import WebCallState
+from src.handlers.call_helpers.tools import CallToolsExecutor
+from src.handlers.web_call import WebCallHandler, WebCallState
+from src.integrations.base import IntegrationOutcome
 from src.models.call import Call
 from src.schemas.call import TeammateRef
 
 
 @pytest.fixture(autouse=True)
 def _fake_synth(monkeypatch):
-    async def _synth(text, voice, role, sample_rate=None):
+    async def _synth(text, voice, role, sample_rate=None, timeout=None):
         return b"\x00\x00" * 240  # deterministic PCM — the play path runs for real, only the network TTS is faked
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_injected_line", _synth)
@@ -53,6 +68,11 @@ def _fast_echo_tail(monkeypatch):
     monkeypatch.setattr("src.handlers.call.TIMEOUTS", fast)
     monkeypatch.setattr("src.handlers.web_call.TIMEOUTS", fast)
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.TIMEOUTS", fast)
+
+
+@pytest.fixture(autouse=True)
+def _workspace_may_call(monkeypatch):
+    monkeypatch.setattr(control_plane, "can_workspace_make_calls", AsyncMock(return_value=(True, "")))
 
 
 class CallerEar:
@@ -341,7 +361,11 @@ def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     if leg.name == "web":
         h.dispatcher = SimpleNamespace(build_tools=AsyncMock(return_value=[]), generation=0)
     else:
-        h.tools_executor = SimpleNamespace(build_tools_list=AsyncMock(return_value=[]), generation=0)
+        h.tools_executor = SimpleNamespace(
+            build_tools_list=AsyncMock(return_value=[]),
+            generation=0,
+            dispatcher=SimpleNamespace(vector_store_id=None, read_tool_defs=[]),
+        )
     return leg
 
 
@@ -411,6 +435,7 @@ def _telephony_leg() -> ParityLeg:
         send_audio=AsyncMock(return_value=True),
         send_clear=AsyncMock(),
         send_mark=AsyncMock(return_value=True),
+        send_dtmf=AsyncMock(return_value=True),
     )
 
     async def _append(msg):  # the real one appends to state.messages; a bare mock hides pending-question loss
@@ -421,6 +446,7 @@ def _telephony_leg() -> ParityLeg:
     h.tools_executor = SimpleNamespace(
         tools=ToolClassification(frozenset({"end_call"}), frozenset(), frozenset()),
         generation=0,
+        dispatcher=SimpleNamespace(vector_store_id=None, read_tool_defs=[]),
     )
     h.update_token_usage = AsyncMock()
     h.openai_dispatcher = OpenAIEventDispatcher()
@@ -623,7 +649,7 @@ async def test_parity_end_deferred_while_caller_speaking(make_leg):
 # 6. a failed synth leaves NO phantom transcript line (the line the caller never heard)
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_no_phantom_line_when_synth_fails(make_leg, monkeypatch):
-    async def _boom(text, voice, role, sample_rate=None):
+    async def _boom(text, voice, role, sample_rate=None, timeout=None):
         raise RuntimeError("speechkit unavailable")
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_injected_line", _boom)
@@ -694,7 +720,7 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
 
 
 def _attach_kb(leg: ParityLeg) -> ParityLeg:
-    store = SimpleNamespace(vector_store_id="vs-parity", generation=0)
+    store = SimpleNamespace(vector_store_id="vs-parity", generation=0, read_tool_defs=[])
     leg.h.assistant_config.workspace_id = None
     if leg.name == "web":
         leg.h.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
@@ -823,14 +849,17 @@ async def test_parity_schedule_callback_off_band(monkeypatch, make_leg):
     _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00", notes="обсудить запись"))
     leg = _attach_callback(make_leg())
 
+    leg.h.provider_ws.state.name = "OPEN"
     ok = await leg.h._cp_schedule_callback()  # control plane detected a callback intent → execute off-band, in-call
 
     assert ok is True
     leg.h._cp_create_callback.assert_awaited_once()  # the callback was actually created (per-leg seam)
-    assert any(
-        line.startswith(CALLBACK_CONFIRM_PREFIX) for line in leg.assistant_lines()
-    )  # truthful confirm only after creation
+    confirms = [line for line in leg.assistant_lines() if line.startswith(CALLBACK_CONFIRM_PREFIX)]
+    assert confirms and "15:00" in confirms[0]  # the caller hears THEIR wall clock, not the stored UTC 12:00
     assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
+    sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
+    injected = [e["item"]["content"][0]["text"] for e in sent if e.get("type") == "conversation.item.create"]
+    assert any("уже оформлен" in text for text in injected)  # the realtime model is told, so it stops re-asking
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -898,10 +927,163 @@ async def test_parity_schedule_callback_correction_reschedules(monkeypatch, make
     leg = _attach_callback(make_leg())
 
     await leg.h._cp_schedule_callback()  # first confirmed time
+    leg.h._cp_caller_turns += 1  # the correction arrives as a NEW caller turn
     ok = await leg.h._cp_schedule_callback()  # caller CORRECTED the time → re-create, not drop
 
     assert ok is True
     assert leg.h._cp_create_callback.await_count == 2  # the corrected time was actually scheduled
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_asap_reextraction_jitter_books_exactly_one_callback(monkeypatch, make_leg):
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.callback_extract_agent.run",
+        AsyncMock(
+            side_effect=[
+                SimpleNamespace(output=ExtractedCallback(datetime_iso="2099-01-02T15:00:07"), usage=None),
+                SimpleNamespace(output=ExtractedCallback(datetime_iso="2099-01-02T15:00:41"), usage=None),
+            ]
+        ),
+    )
+    leg = _attach_callback(make_leg())
+
+    await leg.h._cp_schedule_callback()
+    leg.h._cp_caller_turns += 1
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is False
+    leg.h._cp_create_callback.assert_awaited_once()  # sub-minute jitter must not create a second booking
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_dictated_number_reaches_the_callback(monkeypatch, make_leg):
+    _stub_callback_extract(
+        monkeypatch,
+        ExtractedCallback(datetime_iso="2099-01-02T15:00:00", phone="восемь 953 593 00 98"),
+    )
+    leg = _attach_callback(make_leg())
+
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is True
+    leg.h._cp_create_callback.assert_awaited_once()
+    assert leg.h._cp_create_callback.await_args.args[2] == "+79535930098"
+    assert any(line.startswith(CALLBACK_CONFIRM_DICTATED_PREFIX) for line in leg.assistant_lines())
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_garbled_number_asks_for_a_redictation(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00", phone="593 00"))
+    leg = _attach_callback(make_leg())
+
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is True
+    leg.h._cp_create_callback.assert_not_awaited()  # never book a number the caller did not actually dictate
+    lines = leg.assistant_lines()
+    repeat_line = CALLBACK_NUMBER_REPEAT_LINE_DTMF if leg.name == "telephony" else CALLBACK_NUMBER_REPEAT_LINE
+    assert repeat_line in lines  # a phone leg also offers the keypad — the caller has one in hand
+    assert not any(line.startswith(CALLBACK_CONFIRM_PREFIX) for line in lines)
+    assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
+
+    leg.h._cp_caller_turns += 1
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00", phone="89535930098"))
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is True
+    assert leg.h._cp_create_callback.await_args.args[2] == "+79535930098"
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_unintelligible_number_is_never_replaced_by_the_current_one(monkeypatch, make_leg):
+    _stub_callback_extract(
+        monkeypatch,
+        ExtractedCallback(datetime_iso="2099-01-02T15:00:00", phone=None, phone_mentioned=True),
+    )
+    leg = _attach_callback(make_leg())
+
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is True
+    leg.h._cp_create_callback.assert_not_awaited()  # noisy line: asking again beats booking the WRONG number
+    repeat_line = CALLBACK_NUMBER_REPEAT_LINE_DTMF if leg.name == "telephony" else CALLBACK_NUMBER_REPEAT_LINE
+    assert repeat_line in leg.assistant_lines()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_same_time_new_number_is_rescheduled(monkeypatch, make_leg):
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.callback_extract_agent.run",
+        AsyncMock(
+            side_effect=[
+                SimpleNamespace(output=ExtractedCallback(datetime_iso="2099-01-02T15:00:00"), usage=None),
+                SimpleNamespace(
+                    output=ExtractedCallback(datetime_iso="2099-01-02T15:00:00", phone="89535930098"), usage=None
+                ),
+            ]
+        ),
+    )
+    leg = _attach_callback(make_leg())
+
+    await leg.h._cp_schedule_callback()
+    leg.h._cp_caller_turns += 1
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is True
+    assert leg.h._cp_create_callback.await_count == 2
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_failed_extraction_is_not_retried_on_the_same_caller_turn(monkeypatch, make_leg):
+    extract = AsyncMock(return_value=SimpleNamespace(output=ExtractedCallback(datetime_iso=None), usage=None))
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.callback_extract_agent.run", extract)
+    leg = _attach_callback(make_leg())
+
+    await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is False
+    assert extract.await_count == 1
+    assert leg.assistant_lines().count(CALLBACK_UNAVAILABLE_LINE) == 1
+
+    leg.h._cp_caller_turns += 1
+    await leg.h._cp_schedule_callback()
+
+    assert extract.await_count == 2
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_send_dtmf_presses_keys_on_the_right_seam(make_leg):
+    leg = make_leg()
+    decision = ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SEND_DTMF], dtmf_digits="402")
+
+    ok = await leg.h._cp_dispatch_side_action(SideActionEnum.SEND_DTMF, decision)
+
+    assert ok is True
+    if leg.name == "telephony":
+        leg.h.telephony.send_dtmf.assert_awaited_once()
+        assert leg.h.telephony.send_dtmf.await_args.args[1] == "402"
+    else:
+        notices = [
+            c.args[0]["message"] for c in leg.h.send_to_browser.await_args_list if c.args[0].get("type") == "test_mode"
+        ]
+        assert any("402" in n for n in notices)
+    lines = leg.assistant_lines()
+    assert any("Отправлены тоны: 402" in line for line in lines)  # the dashboard sees WHAT was pressed
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("digits", ["", "12a4", "*" * 17, "нажми1"])
+async def test_parity_garbage_digits_never_reach_the_carrier(make_leg, digits):
+    leg = make_leg()
+    decision = ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SEND_DTMF], dtmf_digits=digits)
+
+    ok = await leg.h._cp_dispatch_side_action(SideActionEnum.SEND_DTMF, decision)
+
+    assert ok is False
+    if leg.name == "telephony":
+        leg.h.telephony.send_dtmf.assert_not_awaited()
+    assert leg.assistant_lines() == []
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -913,7 +1095,13 @@ async def test_parity_unconfirmed_action_is_not_committed(monkeypatch, make_leg)
         return ControlOutcome(action=ControlAction.STAY, target=None, usage=None, actions=[])
 
     leg.h._control_task = asyncio.create_task(_decision())
-    await leg.h._cp_apply_control_tail(is_greeting=False, produced=True, kb_query=None)
+    await leg.h._cp_apply_control_tail(
+        is_greeting=False,
+        produced=True,
+        kb_query=None,
+        verdict=TurnVerdictEnum.COMPLETE,
+        response_text="",
+    )
 
     leg.h._cp_create_callback.assert_not_awaited()  # nothing confirmed → nothing committed
 
@@ -945,7 +1133,13 @@ async def test_parity_side_action_does_not_starve_same_turn_kb(monkeypatch, make
         )
 
     leg.h._control_task = asyncio.create_task(_decision())
-    await leg.h._cp_apply_control_tail(is_greeting=False, produced=False, kb_query="тарифы")
+    await leg.h._cp_apply_control_tail(
+        is_greeting=False,
+        produced=False,
+        kb_query="тарифы",
+        verdict=TurnVerdictEnum.EMPTY,
+        response_text="",
+    )
 
     leg.h._cp_create_callback.assert_awaited_once()  # the side-action fired
     assert leg.kb_recovery_fired() is True  # ...AND the KB read still got its search re-driven
@@ -960,7 +1154,13 @@ async def test_parity_end_with_pending_action_commits_before_hangup(monkeypatch,
         return ControlOutcome(ControlAction.END, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK])
 
     leg.h._control_task = asyncio.ensure_future(_decision())
-    await leg.h._cp_apply_control_tail(is_greeting=False, produced=True, kb_query=None)
+    await leg.h._cp_apply_control_tail(
+        is_greeting=False,
+        produced=True,
+        kb_query=None,
+        verdict=TurnVerdictEnum.COMPLETE,
+        response_text="",
+    )
 
     leg.h._cp_create_callback.assert_awaited_once()  # the action committed...
     assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
@@ -982,7 +1182,13 @@ async def test_parity_kb_action_route_interleaved_in_one_turn(monkeypatch, make_
         )
 
     leg.h._control_task = asyncio.ensure_future(_decision())
-    await leg.h._cp_apply_control_tail(is_greeting=False, produced=True, kb_query="тарифы")
+    await leg.h._cp_apply_control_tail(
+        is_greeting=False,
+        produced=True,
+        kb_query="тарифы",
+        verdict=TurnVerdictEnum.COMPLETE,
+        response_text="",
+    )
 
     leg.h._cp_create_callback.assert_awaited_once()
     leg.h._apply_control_decision.assert_awaited_once()
@@ -999,9 +1205,37 @@ async def test_parity_confirmed_action_fires_even_if_caller_barges_in(monkeypatc
         return ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK])
 
     leg.h._control_task = asyncio.ensure_future(_decision())
-    await leg.h._cp_apply_control_tail(is_greeting=False, produced=True, kb_query=None)
+    await leg.h._cp_apply_control_tail(
+        is_greeting=False,
+        produced=True,
+        kb_query=None,
+        verdict=TurnVerdictEnum.COMPLETE,
+        response_text="",
+    )
 
     leg.h._cp_create_callback.assert_awaited_once()  # a confirmed action is not vetoed by a barge-in
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_ineligible_workspace_hears_a_refusal_not_a_promise(monkeypatch, make_leg):
+    monkeypatch.setattr(control_plane, "can_workspace_make_calls", AsyncMock(return_value=(False, "no balance")))
+    leg = _attach_callback(make_leg())
+
+    async def _decision():
+        return ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK])
+
+    leg.h._control_task = asyncio.create_task(_decision())
+    await leg.h._cp_apply_control_tail(
+        is_greeting=False,
+        produced=True,
+        kb_query=None,
+        verdict=TurnVerdictEnum.COMPLETE,
+        response_text="",
+    )
+
+    leg.h._cp_create_callback.assert_not_awaited()  # nothing scheduled — a fire-time cancel would break the promise
+    assert CALLBACK_INELIGIBLE_LINE in leg.assistant_lines()
+    assert not any(line.startswith(CALLBACK_CONFIRM_PREFIX) for line in leg.assistant_lines())
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1358,6 +1592,7 @@ def test_parity_legs_hand_the_handler_an_open_socket(make_leg):
 @pytest.mark.parametrize(
     ("days_ahead", "hour", "minute", "expected"),
     [
+        (0, 10, 10, "Готово, перезвоним вам в ближайшие минуты."),
         (0, 15, 0, "Готово, перезвоним вам сегодня в 15:00."),
         (1, 9, 30, "Готово, перезвоним вам завтра в 9:30."),
         (3, 14, 0, "Готово, перезвоним вам в понедельник, 24 августа, в 14:00."),
@@ -1373,12 +1608,112 @@ def test_the_caller_hears_the_time_back_so_a_mishearing_is_catchable(
     now = datetime(2026, 8, 21, 10, 0, tzinfo=ZoneInfo("Europe/Moscow"))
     when = (now + timedelta(days=days_ahead)).replace(hour=hour, minute=minute)
 
-    assert callback_scheduled_line(when, now) == expected
+    assert callback_scheduled_line(when, now, False) == expected
+
+
+def test_an_asap_callback_on_a_dictated_number_says_both():
+    now = datetime(2026, 8, 21, 10, 0, tzinfo=ZoneInfo("Europe/Moscow"))
+
+    said = callback_scheduled_line(now + timedelta(minutes=5), now, True)
+
+    assert said == "Готово, перезвоним на продиктованный номер в ближайшие минуты."
 
 
 def test_the_confirmation_never_hides_the_time_behind_a_vague_phrase():
     now = datetime(2026, 8, 21, 10, 0, tzinfo=ZoneInfo("Europe/Moscow"))
-    said = callback_scheduled_line(now + timedelta(days=2, hours=5), now)
+    said = callback_scheduled_line(now + timedelta(days=2, hours=5), now, False)
 
     assert "назначенное время" not in said  # the caller must be able to catch a misparsed «завтра в три»
     assert "15:00" in said
+
+
+def _web_handled_events() -> set[str]:
+    tree = ast.parse(Path("src/handlers/web_call.py").read_text())
+    handled: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.match_case):
+            patterns = [node.pattern]
+            while patterns:
+                pattern = patterns.pop()
+                if isinstance(pattern, ast.MatchOr):
+                    patterns.extend(pattern.patterns)
+                elif isinstance(pattern, ast.MatchValue) and isinstance(pattern.value, ast.Constant):
+                    handled.add(pattern.value.value)
+        if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "kind":
+            for comparator in node.comparators:
+                if isinstance(comparator, ast.Constant) and isinstance(comparator.value, str):
+                    handled.add(comparator.value)
+    return handled
+
+
+def _telephony_handled_events() -> set[str]:
+    tree = ast.parse(Path("src/handlers/call.py").read_text())
+    handled: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "register"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+        ):
+            handled.add(node.args[0].value)
+        if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "kind":
+            for comparator in node.comparators:
+                if isinstance(comparator, ast.Constant) and isinstance(comparator.value, str):
+                    handled.add(comparator.value)
+        if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "event_type":
+            for comparator in node.comparators:
+                values = comparator.elts if isinstance(comparator, ast.Tuple) else [comparator]
+                for value in values:
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        handled.add(value.value)
+    return handled
+
+
+def test_both_legs_handle_the_same_provider_events():
+    web = _web_handled_events()
+    telephony = _telephony_handled_events()
+
+    assert len(web) >= 8
+    assert len(telephony) >= 8
+    assert web == telephony
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_unread_back_write_whispers_the_values_to_speak(make_leg):
+    leg = make_leg()
+    outcome = IntegrationOutcome.readback_required(READBACK_REQUIRED_MESSAGE, ("phone",))
+    injected: list[str] = []
+
+    async def _capture(ws, text):
+        injected.append(text)
+
+    leg.h._cp_inject_context = _capture
+    item = {
+        "name": "yclients_book_appointment",
+        "arguments": '{"phone": "+79991234567", "datetime": "2026-08-23T14:00:00"}',
+        "call_id": "call-1",
+    }
+    if leg.name == "web":
+        leg.h.dispatcher = SimpleNamespace(
+            execute_integration_tool=AsyncMock(return_value=outcome),
+            execute_mcp_tool=AsyncMock(return_value=None),
+        )
+        leg.h._send_tool_response = AsyncMock()
+        await WebCallHandler._handle_tool_call(leg.h, item)
+    else:
+        executor = CallToolsExecutor(leg.h)
+        executor.dispatcher = SimpleNamespace(
+            execute_integration_tool=AsyncMock(return_value=outcome),
+            execute_mcp_tool=AsyncMock(return_value=None),
+        )
+        executor._send_tool_response = AsyncMock()
+        leg.h.update_call_messages = AsyncMock()
+        leg.h.call_id = "parity-tel"
+        await executor.handle_tool_call(item)
+
+    assert len(injected) == 1
+    assert injected[0].startswith(WHISPER_PREFIX)
+    assert "+79991234567" in injected[0]
+    assert "yclients_book_appointment" in injected[0]

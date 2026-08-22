@@ -32,7 +32,7 @@ def _real_handler(
         first_message=first_message,
         first_message_mode=first_message_mode,
     )
-    handler.call = SimpleNamespace(call_variables=None)
+    handler.call = SimpleNamespace(call_variables=None, parent_call_id=None)
     handler._cp_push_session_update = AsyncMock()
     handler._cp_inject_call_facts = AsyncMock()
     handler._cp_await_session_ack = AsyncMock()
@@ -44,25 +44,27 @@ def _config(
     recording_consent_message: str | None = None,
     first_message: str | None = None,
     first_message_mode: FirstMessageModeEnum = FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
+    name: str = "аллоя",
 ):
     return SimpleNamespace(
         recording_enabled=recording_enabled,
         recording_consent_message=recording_consent_message,
         first_message=first_message,
         first_message_mode=first_message_mode,
+        name=name,
     )
 
 
 def test_initial_message_no_recording_no_greeting_returns_none():
     variables = None
     config = _config(first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST)
-    assert build_opening_line(config, variables) is None
+    assert build_opening_line(config, variables, False) is None
 
 
 def test_initial_message_greeting_only():
     variables = None
     config = _config(first_message="Hello!")
-    result = build_opening_line(config, variables)
+    result = build_opening_line(config, variables, False)
     assert result == "Hello!"
 
 
@@ -74,7 +76,7 @@ def test_initial_message_consent_only_caller_speaks_first():
         recording_consent_message="This call is recorded.",
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
     )
-    result = build_opening_line(config, variables)
+    result = build_opening_line(config, variables, False)
     assert result == "This call is recorded."
 
 
@@ -85,7 +87,7 @@ def test_initial_message_consent_plus_greeting_merged():
         recording_consent_message="This call is recorded.",
         first_message="Hello, how can I help?",
     )
-    result = build_opening_line(config, variables)
+    result = build_opening_line(config, variables, False)
     assert result == "This call is recorded. Hello, how can I help?"
 
 
@@ -97,7 +99,7 @@ def test_initial_message_consent_plus_greeting_caller_speaks_first():
         first_message="Hello, how can I help?",
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
     )
-    result = build_opening_line(config, variables)
+    result = build_opening_line(config, variables, False)
     assert result == "This call is recorded."
 
 
@@ -108,7 +110,7 @@ def test_initial_message_recording_disabled_ignores_consent():
         recording_consent_message="This call is recorded.",
         first_message="Hello!",
     )
-    result = build_opening_line(config, variables)
+    result = build_opening_line(config, variables, False)
     assert result == "Hello!"
 
 
@@ -119,14 +121,14 @@ def test_initial_message_recording_enabled_no_consent_text():
         recording_consent_message=None,
         first_message="Здравствуйте!",
     )
-    result = build_opening_line(config, variables)
+    result = build_opening_line(config, variables, False)
     assert result == "Здравствуйте!"
 
 
 def test_initial_message_variable_substitution():
     variables = {"name": "Иван"}
     config = _config(first_message="Здравствуйте, {{name}}!")
-    result = build_opening_line(config, variables)
+    result = build_opening_line(config, variables, False)
     assert result == "Здравствуйте, Иван!"
 
 
@@ -137,7 +139,7 @@ def test_initial_message_variable_substitution_with_consent():
         recording_consent_message="Этот звонок записывается.",
         first_message="Здравствуйте, {{name}}!",
     )
-    result = build_opening_line(config, variables)
+    result = build_opening_line(config, variables, False)
     assert result == "Этот звонок записывается. Здравствуйте, Сергей!"
 
 
@@ -147,7 +149,7 @@ def test_initial_message_no_greeting_no_consent_caller_speaks_first():
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         first_message=None,
     )
-    assert build_opening_line(config, variables) is None
+    assert build_opening_line(config, variables, False) is None
 
 
 @pytest.mark.parametrize("first_message", [None, ""], ids=["none", "empty"])
@@ -157,7 +159,7 @@ def test_initial_message_assistant_speaks_first_but_no_message(first_message):
         first_message=first_message,
         first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
     )
-    assert build_opening_line(config, variables) is None
+    assert build_opening_line(config, variables, False) is None
 
 
 def test_yandex_session_includes_role():
@@ -229,3 +231,25 @@ async def test_initialize_session_user_speaks_first_no_greeting_no_trigger():
     # No opening line → no directive, no response.create trigger; the assistant waits for the caller.
     assert not any("Первая реплика" in p for p in pushed)
     assert not any(m.get("type") == "response.create" for m in sent)
+
+
+def test_a_callback_call_opens_as_a_return_call_not_a_cold_greeting():
+    config = _config(first_message="Салон «Золотой локон», здравствуйте!", name="аллоя")
+
+    result = build_opening_line(config, None, True)
+
+    assert result == "Здравствуйте! Это аллоя, вы просили перезвонить — звоню, как договаривались. Удобно говорить?"
+
+
+def test_a_callback_call_keeps_the_recording_consent_prefix():
+    config = _config(
+        first_message="Привет!",
+        recording_enabled=True,
+        recording_consent_message="Разговор записывается.",
+        name="аллоя",
+    )
+
+    result = build_opening_line(config, None, True)
+
+    assert result.startswith("Разговор записывается.")
+    assert "вы просили перезвонить" in result

@@ -17,6 +17,23 @@ READBACK_REQUIRED_MESSAGE = (
     "После подтверждения вызови инструмент снова."
 )
 
+READBACK_FIELD_LABELS = {
+    "phone": "телефон",
+    "phone_number": "телефон",
+    "datetime": "дату и время",
+    "date": "дату",
+    "time": "время",
+}
+
+
+def readback_whisper(tool_name: str, arguments: dict, missing: list[str]) -> str:
+    values = "; ".join(f"{READBACK_FIELD_LABELS[name]}: {arguments.get(name)}" for name in missing)
+    return (
+        f"Действие пока НЕ выполнено. Сначала произнеси собеседнику вслух своими словами ({values}) "
+        f"и спроси, всё ли верно. Как только собеседник подтвердит — сразу СНОВА вызови инструмент "
+        f"{tool_name} с теми же данными."
+    )
+
 
 def digits_of(text: str) -> str:
     return "".join(c for c in text if c.isdigit())

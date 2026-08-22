@@ -1,6 +1,6 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx2
 import pytest
@@ -9,21 +9,26 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import ToolAnnotations
 
+from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE
 from src.enums.common import WorkspaceRoleEnum
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum, SpeakerEnum
 from src.infrastructure.redis import redis_context
 from src.mcp_server import (
     McpPrincipal,
     _bearer_token,
     _principal_ctx,
     build_mcp_app,
+    cancel_call,
     get_call,
     list_assistants,
     list_calls,
+    list_phone_numbers,
     make_call,
+    search_calls,
     telephony_mcp,
     workspace_tool,
 )
+from src.models.call import Call
 from src.security.auth import resolve_workspace_from_api_key
 from src.services.api_key import APIKeyService
 from src.services.dial import NoPhoneNumber
@@ -192,6 +197,192 @@ async def test_make_call_queues_and_persists(test_assistant, create_phone_number
     assert detail.status == "queued"
 
 
+async def test_make_call_context_reaches_the_assistant_briefing(
+    test_assistant,
+    create_phone_number,
+    test_user,
+    db_session,
+):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    await create_phone_number()
+    with patch("src.services.dial.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+        result = await make_call(
+            called_number="+79991234567",
+            assistant_id=str(test_assistant.id),
+            context="Заказ №123 готов, доставка в пятницу — сообщить клиенту.",
+        )
+
+    call = await db_session.get(Call, UUID(result.call_id))
+    assert call.call_variables == {CALL_CONTEXT_VARIABLE: "Заказ №123 готов, доставка в пятницу — сообщить клиенту."}
+
+
+async def test_cancel_call_stops_a_scheduled_call_and_replays_idempotently(create_call, test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    call = await create_call(status=CallStatusEnum.SCHEDULED, scheduled_at=utcnow() + timedelta(hours=3))
+
+    first = await cancel_call(str(call.id))
+    again = await cancel_call(str(call.id))
+
+    assert first.status == "cancelled"
+    assert again.status == "cancelled"
+    assert "already" in again.message
+
+
+async def test_cancel_call_refuses_a_finished_call(create_call, test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    call = await create_call(status=CallStatusEnum.COMPLETED)
+
+    with pytest.raises(ValueError, match="completed"):
+        await cancel_call(str(call.id))
+
+
+async def test_cancel_call_never_touches_a_foreign_workspace(create_call, create_test_user, test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    foreign = await create_call(owner=await create_test_user(), status=CallStatusEnum.SCHEDULED)
+
+    with pytest.raises(ValueError, match="not found"):
+        await cancel_call(str(foreign.id))
+
+
+async def test_cancel_call_is_write_gated(create_call, test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.VIEWER,
+            email_verified=True,
+        )
+    )
+    call = await create_call(status=CallStatusEnum.SCHEDULED)
+
+    with pytest.raises(PermissionError):
+        await cancel_call(str(call.id))
+
+
+async def test_search_calls_finds_a_conversation_by_its_words(create_call, create_message, test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    hit = await create_call(called_number="+79990001111")
+    await create_message(hit.id, speaker=SpeakerEnum.CALLER, content="жалуюсь на доставку заказа", sequence=0)
+    other = await create_call(called_number="+79990002222")
+    await create_message(other.id, speaker=SpeakerEnum.CALLER, content="хочу записаться на стрижку", sequence=0)
+
+    out = await search_calls("доставка заказа")
+
+    ids = [c.id for c in out]
+    assert str(hit.id) in ids
+    assert str(other.id) not in ids
+
+
+async def test_list_calls_since_filters_out_older_calls(create_call, test_user, db_session):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    old = await create_call(called_number="+79990003333")
+    fresh = await create_call(called_number="+79990004444")
+    cutoff = utcnow() - timedelta(hours=1)
+    await db_session.execute(
+        Call.__table__.update().where(Call.id == old.id).values(created_at=cutoff - timedelta(days=2))
+    )
+    await db_session.commit()
+
+    out = await list_calls(limit=50, since=cutoff)
+
+    ids = [c.id for c in out]
+    assert str(fresh.id) in ids
+    assert str(old.id) not in ids
+
+
+async def test_list_phone_numbers_scopes_and_flags_dialability(create_phone_number, create_test_user, test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    mine = await create_phone_number(phone_number="+79001110001")
+    forwarding = await create_phone_number(phone_number="+79001110002", source=PhoneNumberSourceEnum.BYOC_FORWARDING)
+    foreign = await create_phone_number(owner=await create_test_user(), phone_number="+79001110003")
+
+    out = await list_phone_numbers()
+
+    by_id = {n.id: n for n in out}
+    assert str(mine.id) in by_id
+    assert by_id[str(mine.id)].can_place_calls is True
+    assert by_id[str(forwarding.id)].can_place_calls is False
+    assert str(foreign.id) not in by_id
+
+
+async def test_make_call_dials_from_the_chosen_number(test_assistant, create_phone_number, test_user, db_session):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    await create_phone_number(phone_number="+79001110001")
+    second = await create_phone_number(phone_number="+79001110002")
+    with patch("src.services.dial.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+        result = await make_call(
+            called_number="+79991234567",
+            assistant_id=str(test_assistant.id),
+            phone_number_id=str(second.id),
+        )
+
+    call = await db_session.get(Call, UUID(result.call_id))
+    assert call.outgoing_number == second.phone_number
+
+
+async def test_make_call_names_the_bad_phone_number_id(test_assistant, create_phone_number, test_user):
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    await create_phone_number(phone_number="+79001110001")
+
+    with pytest.raises(ValueError, match="list_phone_numbers"):
+        await make_call(called_number="+79991234567", assistant_id=str(test_assistant.id), phone_number_id=str(uuid4()))
+
+
 async def test_make_call_blocks_foreign_destination(test_assistant, test_user):
     _principal_ctx.set(
         McpPrincipal(
@@ -308,7 +499,15 @@ async def test_make_call_rejects_past_schedule(test_user, test_assistant, create
         )
 
 
-EXPECTED_TOOLS = {"make_call", "list_calls", "get_call", "list_assistants"}
+EXPECTED_TOOLS = {
+    "get_call",
+    "make_call",
+    "cancel_call",
+    "list_calls",
+    "search_calls",
+    "list_assistants",
+    "list_phone_numbers",
+}
 
 
 def _http_client(app, key: str | None = None) -> httpx2.AsyncClient:

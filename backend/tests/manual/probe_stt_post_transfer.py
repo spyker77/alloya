@@ -5,7 +5,7 @@ from tests.manual._speechkit_probe import CALLER_LINE, OPERATOR_LINE, SAMPLE_RAT
 
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum
-from src.infrastructure.speechkit import get_ai_studio, synthesize_injected_line
+from src.infrastructure.speechkit import TTS_ANSWER_TIMEOUT_SECONDS, get_ai_studio, synthesize_injected_line
 
 
 def describe(result, label: str) -> None:
@@ -29,8 +29,20 @@ async def main() -> int:
         return 2
 
     print("synthesising two legs at 8 kHz via our own TTS...")
-    caller = await synthesize_injected_line(CALLER_LINE, YandexVoiceEnum.ALENA.value, "neutral", SAMPLE_RATE)
-    operator = await synthesize_injected_line(OPERATOR_LINE, YandexVoiceEnum.ERMIL.value, "neutral", SAMPLE_RATE)
+    caller = await synthesize_injected_line(
+        CALLER_LINE,
+        YandexVoiceEnum.ALENA.value,
+        "neutral",
+        SAMPLE_RATE,
+        TTS_ANSWER_TIMEOUT_SECONDS,
+    )
+    operator = await synthesize_injected_line(
+        OPERATOR_LINE,
+        YandexVoiceEnum.ERMIL.value,
+        "neutral",
+        SAMPLE_RATE,
+        TTS_ANSWER_TIMEOUT_SECONDS,
+    )
     seconds = len(caller) / 2 / SAMPLE_RATE + len(operator) / 2 / SAMPLE_RATE
     print(f"  caller {len(caller)}B, operator {len(operator)}B  (~{seconds:.1f}s of speech)")
 

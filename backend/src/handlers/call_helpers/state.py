@@ -5,46 +5,39 @@ from datetime import datetime
 from enum import StrEnum
 
 from src.ai.models import Unit
-from src.handlers.call_helpers.constants import LIMITS
+from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS, LIMITS
 from src.handlers.call_helpers.messages import MessageInput
 
 
 class HangupMode(StrEnum):
-    IMMEDIATE = "immediate"  # hang up immediately (silence timeout, max duration, errors)
-    GRACEFUL = "graceful"  # wait for trailing speech (end_call tool)
+    IMMEDIATE = "immediate"
+    GRACEFUL = "graceful"
 
 
 @dataclass
 class TurnLatency:
     turn_index: int
-    speech_stopped_at: float  # monotonic: server VAD detected end-of-turn (fires silence_duration after the last word)
-    first_audio_at: float  # monotonic: first audio_delta received & sent to the caller
+    speech_stopped_at: float
+    first_audio_at: float
     inference_ms: float  # speech_stopped → first audio_delta (model + TTS)
-    eou_delay_ms: float | None = None
-
-    @property
-    def felt_ms(self) -> float | None:
-        return None if self.eou_delay_ms is None else self.inference_ms + self.eou_delay_ms
+    felt_ms: float  # inference + the configured VAD silence window — the wait the caller actually heard
 
 
 @dataclass
 class TurnLatencyTracker:
     turns: list[TurnLatency] = field(default_factory=list)
-    tool_timings: dict[int, dict] = field(default_factory=dict)  # keyed by turn index
-    _pending_speech_stop: float | None = None  # monotonic ts of last speech_stopped
-    _pending_eou_delay: float | None = None  # measured VAD wait for that same turn
+    tool_timings: dict[int, dict] = field(default_factory=dict)
+    vad_window_ms: float = float(CALL_VAD_SILENCE_MS)
+    _pending_speech_stop: float | None = None
 
-    def mark_speech_stopped(self, mono_now: float, eou_at: float | None = None) -> None:
+    def mark_speech_stopped(self, mono_now: float) -> None:
         self._pending_speech_stop = mono_now
-        self._pending_eou_delay = None if eou_at is None else round((mono_now - eou_at) * 1000.0, 1)
 
     def mark_first_audio_delta(self, mono_now: float) -> TurnLatency | None:
         if self._pending_speech_stop is None:
             return None
         speech_stop = self._pending_speech_stop
-        eou_delay = self._pending_eou_delay
         self._pending_speech_stop = None
-        self._pending_eou_delay = None
 
         inference_ms = (mono_now - speech_stop) * 1000.0
         turn = TurnLatency(
@@ -52,7 +45,7 @@ class TurnLatencyTracker:
             speech_stopped_at=speech_stop,
             first_audio_at=mono_now,
             inference_ms=round(inference_ms, 1),
-            eou_delay_ms=eou_delay,
+            felt_ms=round(inference_ms + self.vad_window_ms, 1),
         )
         self.turns.append(turn)
         return turn
@@ -81,13 +74,8 @@ class TurnLatencyTracker:
             base = {
                 "turn_count": len(self.turns),
                 "inference": self._stats([t.inference_ms for t in self.turns]),
+                "felt": self._stats([t.felt_ms for t in self.turns]),
             }
-            measured_eou = [t.eou_delay_ms for t in self.turns if t.eou_delay_ms is not None]
-            if measured_eou:
-                base["eou_delay"] = self._stats(measured_eou)
-                base["felt"] = self._stats(
-                    [t.inference_ms + t.eou_delay_ms for t in self.turns if t.eou_delay_ms is not None]
-                )
         if self.tool_timings:
             base["tool_timings"] = self.tool_timings
         return base
@@ -124,8 +112,8 @@ class ConversationState:
 
 @dataclass(slots=True)
 class CallState(ConversationState):
-    latest_media_timestamp: int = 0  # most recent telephony media timestamp
-    marks_pending: int = 0  # outstanding carrier playback marks, echoed back one-per-frame via _handle_mark_event
+    latest_media_timestamp: int = 0
+    marks_pending: int = 0
     response_start_timestamp: int | None = None  # when assistant response started (media ts, for truncation)
     response_start_offset_ms: int | None = None  # recording offset when assistant started speaking
     call_start_time: datetime | None = None
@@ -133,7 +121,7 @@ class CallState(ConversationState):
     speech: SpeechState = field(default_factory=SpeechState)
     turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
     pending_response_event: asyncio.Event = field(default_factory=_idle_response_event)
-    last_running_cost_monotonic: float = 0.0  # throttles the live-cost broadcast (recomputed at most every N s)
+    last_running_cost_monotonic: float = 0.0
     handover: Handover | None = None  # set once when the operator leg opened; priced and marked from it
     concurrency: dict[str, int] | None = None  # ACTIVE sessions when this call joined; peak is a SQL max()
 
@@ -216,7 +204,6 @@ class TokenUsage:
         self.output_audio += int(output_details.get("audio_tokens") or 0)
 
     def to_units(self) -> dict[Unit, float]:
-        # Emit both audio tokens and seconds; rate book prices whichever it bills (no double-count).
         return {
             Unit.INPUT_TEXT_TOKEN: max(0, self.input_text - self.cached_input_text),
             Unit.CACHED_INPUT_TEXT_TOKEN: self.cached_input_text,

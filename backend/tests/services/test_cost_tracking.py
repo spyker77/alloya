@@ -101,8 +101,8 @@ async def test_record_cost_writes_no_event(model, units, expected_log, create_ca
 @pytest.mark.parametrize(
     "category",
     [
-        CostCategoryEnum.OUTCOME_CLASSIFICATION,
-        CostCategoryEnum.SENTIMENT_ANALYSIS,
+        CostCategoryEnum.POST_CALL_ANALYSIS,
+        CostCategoryEnum.POST_CALL_ANALYSIS,
         CostCategoryEnum.TIME_PARSING,
         CostCategoryEnum.SELF_LEARNING,
         CostCategoryEnum.PLAYGROUND,
@@ -161,7 +161,7 @@ async def test_record_chat_completion_splits_cached_at_discounted_rate(create_ca
     await CostService.record_chat_completion(
         workspace_id=test_user.workspace_id,
         call_id=call.id,
-        category=CostCategoryEnum.OUTCOME_CLASSIFICATION,
+        category=CostCategoryEnum.POST_CALL_ANALYSIS,
         model="aliceai-llm-flash",
         input_tokens=1_000,
         output_tokens=100,

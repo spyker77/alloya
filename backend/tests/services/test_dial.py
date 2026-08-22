@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 import src.services.dial as dial_module
+from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum
 from src.models.call import Call
 from src.services.call import CallService
@@ -32,6 +33,34 @@ async def test_place_outbound_call_success(db_session, test_user, test_assistant
     assert call.direction == CallDirectionEnum.OUTGOING
     assert call.status == CallStatusEnum.QUEUED
     task.kiq.assert_awaited_once_with(str(call.id))
+
+
+async def test_call_context_rides_the_call_trimmed(db_session, test_user, test_assistant, create_phone_number):
+    await create_phone_number()
+    with patch("src.services.dial.process_call_task") as task:
+        task.kiq = AsyncMock()
+        call = await place_outbound_call(
+            db_session,
+            test_user.workspace_id,
+            "+79991234567",
+            test_assistant.id,
+            context="  Заказ №123 готов, доставка в пятницу — сообщить клиенту.  ",
+        )
+    assert call.call_variables == {CALL_CONTEXT_VARIABLE: "Заказ №123 готов, доставка в пятницу — сообщить клиенту."}
+
+
+async def test_blank_call_context_is_dropped_not_stored(db_session, test_user, test_assistant, create_phone_number):
+    await create_phone_number()
+    with patch("src.services.dial.process_call_task") as task:
+        task.kiq = AsyncMock()
+        call = await place_outbound_call(
+            db_session,
+            test_user.workspace_id,
+            "+79991234567",
+            test_assistant.id,
+            context="   ",
+        )
+    assert call.call_variables is None
 
 
 async def test_place_outbound_call_blocks_foreign_destination(db_session, test_user, test_assistant):

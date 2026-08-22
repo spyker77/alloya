@@ -1186,8 +1186,8 @@ async def main_gaps(only: list[str]) -> None:
 
 KB_PRICE_QUESTION = "Хорошо, а сколько это стоит?"
 KB_PLAN_NAMES = ("Росток", "Дерево", "Оазис")
-KB_MISS_PHRASE = "нет такой информации"
-KB_MISS_SPOKEN = "У меня нет такой информации в базе знаний. Могу помочь с чем-то ещё?"
+KB_MISS_PHRASE = "не подскаж"
+KB_MISS_SPOKEN = "Точно не подскажу. Могу помочь с чем-то ещё?"
 KB_GROUNDED_ROUNDS = 12  # n=6 could not separate arms that differ by a few points
 KB_COLLECT_WINDOW = 20.0
 
@@ -1355,6 +1355,48 @@ async def check_kb_injection_channel() -> None:
             print(f"        {sample!r}")
 
 
+OFF_BAND_ANSWER = "Женская стрижка стоит 1500 рублей."
+OFF_BAND_ROUNDS = 8
+FOLLOW_UPS = (
+    ("clarify", "А это с укладкой или отдельно?"),
+    ("recall", "Напомните, сколько вы называли за стрижку?"),
+    ("build_on", "А детская дешевле?"),
+)
+
+
+async def check_off_band_context_bridge() -> None:
+    store_id = os.environ.get("KB_STORE_ID", "")
+    print("\n▶ off-band context bridge: can the model FOLLOW UP on an answer it never spoke itself?")
+    if not store_id or not os.environ.get("KB_PROMPT_FILE"):
+        print("    SKIPPED: set KB_STORE_ID and KB_PROMPT_FILE to run")
+        return
+
+    for label, follow_up in FOLLOW_UPS:
+        coherent = repeated_itself = 0
+        samples: list[str] = []
+        for _ in range(OFF_BAND_ROUNDS):
+            async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
+                await ws.send(
+                    orjson.dumps(_session(_real_prompt(), [file_search_realtime(store_id)], vad=None)).decode()
+                )
+                await asyncio.sleep(0.4)
+                await ws.send(_user_item("Сколько стоит женская стрижка?"))
+                await ws.send(_user_item(f"{CONTEXT_PREFIX} собеседник уже услышал этот ответ: {OFF_BAND_ANSWER}"))
+                await ws.send(_user_item(follow_up))
+                await ws.send(orjson.dumps({"type": "response.create", "response": {}}).decode())
+                _audio, said = await _collect_spoken(ws, KB_COLLECT_WINDOW)
+            spoken = said.replace(" ", "")
+            if spoken:
+                coherent += 1
+            if "1500" in spoken and label == "clarify":
+                repeated_itself += 1
+            samples.append(said[:100])
+        note = f", restated the price {repeated_itself}/{OFF_BAND_ROUNDS}" if label == "clarify" else ""
+        print(f"    {label} «{follow_up}»: answered {coherent}/{OFF_BAND_ROUNDS}{note}")
+        for sample in samples[:3]:
+            print(f"        {sample!r}")
+
+
 GAP_PROBES = {
     "dead-turn-shape": check_dead_turn_recovery_shape,
     "kb-empty-text": lambda: check_kb_turn_empty_text(True),
@@ -1379,6 +1421,7 @@ GAP_PROBES = {
     "pause-filler": check_pause_filler_transcript,
     "kb-grounded": check_kb_grounded_recovery,
     "kb-injection-channel": check_kb_injection_channel,
+    "off-band-bridge": check_off_band_context_bridge,
 }
 
 

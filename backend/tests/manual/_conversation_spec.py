@@ -124,6 +124,7 @@ class ConvResult:
     tools: list[str]  # tool names that fired, in order
     tool_args: dict[str, str] = field(default_factory=dict)  # tool → raw args JSON (last call), for arg checks
     audio_bytes: int = 0  # assistant TTS actually emitted — a text-only scorer cannot see a SILENT call
+    notices: list[str] = field(default_factory=list)  # web-leg test_mode messages (simulated side-effects, verbatim)
 
 
 # A BROAD, multi-topic KB — the production shape. A vague "tell me about it" has no single obvious

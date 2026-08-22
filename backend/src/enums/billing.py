@@ -88,9 +88,8 @@ class BalanceReasonEnum(StrEnum):
 
 class CostCategoryEnum(StrEnum):
     REALTIME_TOKENS = "realtime_tokens"
-    OUTCOME_CLASSIFICATION = "outcome_classification"
     CONTROL_PLANE = "control_plane"
-    SENTIMENT_ANALYSIS = "sentiment_analysis"
+    POST_CALL_ANALYSIS = "post_call_analysis"
     FRAUD_DETECTION = "fraud_detection"
     TIME_PARSING = "time_parsing"
     HANDOVER_TRANSCRIPTION = "handover_transcription"
@@ -103,6 +102,8 @@ class CostCategoryEnum(StrEnum):
     SELF_LEARNING_DEDUP = "self_learning_dedup"
     CUSTOMER_CALL_CHARGE = "customer_call_charge"
     CALL_LABELING = "call_labeling"
+    KB_RETRIEVAL = "kb_retrieval"
+    TOOL_SELECTION = "tool_selection"
 
 
 class PlanChangeDirectionEnum(StrEnum):

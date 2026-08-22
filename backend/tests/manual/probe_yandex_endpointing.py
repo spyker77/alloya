@@ -40,7 +40,7 @@ from src.config import CONFIG
 from src.handlers.call_helpers.provider import connect_realtime_ws
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.session import build_yandex_session_update
-from src.infrastructure.speechkit import synthesize_injected_line
+from src.infrastructure.speechkit import TTS_INJECTED_TIMEOUT_SECONDS, synthesize_injected_line
 
 UTTERANCE = "Здравствуйте, подскажите, пожалуйста, во сколько вы сегодня работаете?"
 RATE = 24000
@@ -282,7 +282,13 @@ async def _between_turns_gap(pcm: bytes, base_ms: int, drop_ms: int) -> tuple[fl
 
 
 async def run_b4(leads: list[int], repeats: int) -> None:
-    raw = await synthesize_injected_line(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
+    raw = await synthesize_injected_line(
+        UTTERANCE,
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
+    )
     pcm = _trim_trailing_silence(raw)
     print(f"model={DEFAULT_REALTIME_MODEL}  leads={leads}ms  repeats={repeats}")
     print("\nB4: HOW CLOSE to the end of speech can we re-arm the window before the VAD wedges?")
@@ -350,7 +356,13 @@ async def run_b4(leads: list[int], repeats: int) -> None:
 
 
 async def sweep_windows(windows: list[int], repeats: int) -> None:
-    raw = await synthesize_injected_line(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
+    raw = await synthesize_injected_line(
+        UTTERANCE,
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
+    )
     pcm = _trim_trailing_silence(raw)
     print(f"model={DEFAULT_REALTIME_MODEL}  windows={windows}  repeats={repeats}")
     print("\nFelt latency vs VAD window — the price of the CALL_VAD_SILENCE_MS constant (constants.py).")
@@ -365,7 +377,13 @@ async def sweep_windows(windows: list[int], repeats: int) -> None:
 
 async def main() -> None:
     print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
-    raw = await synthesize_injected_line(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
+    raw = await synthesize_injected_line(
+        UTTERANCE,
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
+    )
     pcm = _trim_trailing_silence(raw)
     print(f"synth ~{len(raw) / (RATE * 2):.1f}s -> trimmed ~{len(pcm) / (RATE * 2):.1f}s of RU speech PCM")
 
@@ -499,7 +517,13 @@ async def _burst_gap(pcm: bytes, silence_ms: int, burst_ms: int) -> tuple[float 
 
 async def run_b56(repeats: int, window_ms: int = 900) -> None:
     print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
-    raw = await synthesize_injected_line(UTTERANCE, voice="marina", role="neutral", sample_rate=RATE)
+    raw = await synthesize_injected_line(
+        UTTERANCE,
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
+    )
     pcm = _trim_trailing_silence(raw)
     print(f"synth ~{len(raw) / (RATE * 2):.1f}s -> trimmed ~{len(pcm) / (RATE * 2):.1f}s;  window={window_ms}ms")
     print("\nA and B manipulate YANDEX CONFIG (commit event, silence_duration_ms). B5/B6 manipulate the APPEND")
@@ -591,7 +615,11 @@ async def _inject_probe(pcm: bytes, code_word: str) -> tuple[bool, str, bool]:
 async def run_inject(repeats: int) -> None:
     print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
-        "Повтори, пожалуйста, кодовое слово, которое тебе передали.", voice="marina", role="neutral", sample_rate=RATE
+        "Повтори, пожалуйста, кодовое слово, которое тебе передали.",
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
     pcm = _trim_trailing_silence(raw)
     print("\n=== INJECT: does a silent conversation.item.create reach the model? ===")

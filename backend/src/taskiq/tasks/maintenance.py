@@ -161,3 +161,14 @@ async def purge_expired_calls_task() -> dict[str, Any]:
         except Exception as e:
             logger.exception("Error purging expired calls")
             return {"status": "error", "message": str(e)}
+
+
+@broker.task(schedule=[{"cron": "45 3 * * *"}])  # daily — the privacy policy
+async def purge_demo_calls_task() -> dict[str, Any]:
+    async with db_context() as db:
+        try:
+            purged = await RetentionService(db).purge_demo_calls()
+            return {"demo_calls_purged": purged}
+        except Exception as e:
+            logger.exception("Error purging demo calls")
+            return {"status": "error", "message": str(e)}
