@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import httpx2
 
 from src.config import CONFIG
+from src.infrastructure.numbers.exolve_branded_call import ExolveBrandedCallApi
 from src.infrastructure.numbers.exolve_rental_manager import ExolveRentalManager
 from src.services.numbers import RentablePhoneNumberManager, UnsupportedCountryError
 
@@ -46,6 +47,16 @@ DEFAULT_RENTAL_COUNTRY = CONFIG.REGION.value
 
 def get_rental_manager(country_code: str | None) -> RentablePhoneNumberManager:
     return _rental_route(country_code).build()
+
+
+COUNTRY_BRANDED_CALL: dict[str, Callable[[], ExolveBrandedCallApi]] = {
+    "RU": lambda: ExolveBrandedCallApi(_exolve_http_client()),
+}
+
+
+def get_branded_call_api(country_code: str) -> ExolveBrandedCallApi | None:
+    build = COUNTRY_BRANDED_CALL.get(country_code.upper())
+    return build() if build else None
 
 
 def rental_cost_source_for(country_code: str | None) -> str:

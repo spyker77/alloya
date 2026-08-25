@@ -104,8 +104,9 @@
 	{#if callState.step === 'ringing'}
 		<div class="relative flex flex-col items-center gap-4 py-6 text-center">
 			<button
+				type="button"
 				onclick={handleReset}
-				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 shrink-0 rounded-lg p-1.5 transition-colors"
+				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 			>
 				<X class="h-4 w-4" />
 				<span class="sr-only">{m.common_close()}</span>
@@ -123,9 +124,10 @@
 				<p class="text-muted-foreground text-sm">{m.website_testcall_successsubtext()}</p>
 			</div>
 			<button
+				type="button"
 				onclick={handleReset}
 				data-pressable
-				class="text-muted-foreground hover:text-primary cursor-pointer text-sm transition-colors"
+				class="text-muted-foreground hover:text-primary cursor-pointer text-sm transition-colors pointer-coarse:min-h-11"
 			>
 				{m.website_testcall_didntring()}
 			</button>
@@ -159,8 +161,9 @@
 						</div>
 					</div>
 					<button
+						type="button"
 						onclick={handleReset}
-						class="text-muted-foreground hover:bg-muted hover:text-foreground -mr-1 shrink-0 rounded-lg p-1.5 transition-colors"
+						class="text-muted-foreground hover:bg-muted hover:text-foreground -mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 					>
 						<X class="h-4 w-4" />
 						<span class="sr-only">{m.common_close()}</span>
@@ -234,8 +237,9 @@
 	{:else if callState.step === 'error'}
 		<div class="relative flex flex-col items-center gap-4 py-6 text-center">
 			<button
+				type="button"
 				onclick={handleReset}
-				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 shrink-0 rounded-lg p-1.5 transition-colors"
+				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 			>
 				<X class="h-4 w-4" />
 				<span class="sr-only">{m.common_close()}</span>
@@ -248,9 +252,10 @@
 				<p class="text-muted-foreground text-sm">{callState.errorMessage}</p>
 			</div>
 			<button
+				type="button"
 				onclick={handleReset}
 				data-pressable
-				class="text-primary cursor-pointer text-sm underline underline-offset-4"
+				class="text-primary cursor-pointer text-sm underline underline-offset-4 pointer-coarse:min-h-11"
 			>
 				{m.website_testcall_tryagain()}
 			</button>

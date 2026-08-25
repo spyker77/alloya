@@ -107,7 +107,7 @@ OpenObserve not ingesting — the failure mode a value-based alert can't see.
 ## 3. Importable artifacts
 
 - Dashboard: [`dashboards/voice-pipeline.json`](./dashboards/voice-pipeline.json) — built +
-  validated (v5 schema). Apply per [`README.md`](./README.md).
+  validated (v8 schema, 7 panels). Apply per [`README.md`](./README.md).
 - Alerts: **deferred** — §2 above is the spec; build against the v2 alert API once the
   `voice_turn_*` streams exist (after first calls).
 

@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx2
 import pytest
 
-from src.infrastructure.numbers.exolve_api import ExolveApi
+from src.infrastructure.numbers.exolve_api import NUMBER_BASE_URL, ExolveApi
 from src.services.numbers import NumberManagementError, SipAuthenticationError, SipReachabilityError
 
 
@@ -20,7 +20,7 @@ def _resp(status: int, json_body=None, text: str = "") -> MagicMock:
 def _api(resp=None, exc=None) -> ExolveApi:
     http = MagicMock()
     http.post = AsyncMock(return_value=resp, side_effect=exc)
-    return ExolveApi(http)
+    return ExolveApi(http, NUMBER_BASE_URL)
 
 
 async def test_returns_json_on_200():

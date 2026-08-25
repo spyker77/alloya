@@ -4,8 +4,7 @@
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { buildFaqJsonLd, buildHowToJsonLd } from '$lib/seo';
-	import { copyText } from '$lib/utils';
-	import { toast } from 'svelte-sonner';
+	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
 	import { Check, Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Shield, Timer } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
@@ -23,17 +22,9 @@
 	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
 	import { FORWARDING_CODES, FORWARDING_OPERATORS } from '$lib/data/forwarding-operators';
 
-	let copied = $state<string | null>(null);
+	const copyFeedback = createCopyFeedback();
 
-	async function copyCode(code: string) {
-		if (!(await copyText(code))) {
-			toast.error(m.website_forwarding_copy_failed());
-			return;
-		}
-		copied = code;
-		toast.success(m.website_forwarding_code_copied());
-		setTimeout(() => (copied = null), 2000);
-	}
+	const copyCode = (code: string) => copyFeedback.copy(code);
 
 	const FAQ_KEYS = ['keepnumber', 'forwardingclient', 'forwardingcost', 'trial'] as const;
 
@@ -136,7 +127,7 @@
 									<span class="text-muted-foreground shrink-0 text-xs">{label}</span>
 									<span class="flex items-center gap-2 font-mono text-sm">
 										{code}
-										{#if copied === code}
+										{#if copyFeedback.isCopied(code)}
 											<Check class="text-success-700 h-4 w-4 shrink-0" aria-hidden="true" />
 										{:else}
 											<Copy class="text-muted-foreground h-4 w-4 shrink-0" aria-hidden="true" />
@@ -173,7 +164,7 @@
 											class="hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center gap-1.5 rounded-md px-1.5 font-mono text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none sm:text-sm"
 										>
 											{code}
-											{#if copied === code}
+											{#if copyFeedback.isCopied(code)}
 												<Check class="text-success-700 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
 											{:else}
 												<Copy class="text-muted-foreground h-3.5 w-3.5 shrink-0" aria-hidden="true" />

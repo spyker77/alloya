@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Alert } from '$lib/components/ui/alert';
 	import { Badge } from '$lib/components/ui/badge';
+	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
@@ -255,6 +256,35 @@
 		<p class="text-muted-foreground text-xs">
 			Feedback answers the hand (fast), reveals move furniture (slow), entrances greet once (entrance). Anything with
 			its own rhythm is ambient and lives on the allowlist in motion-coherence.test.ts.
+		</p>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Copy button</h2>
+		<Card>
+			<CardContent class="flex flex-wrap items-center gap-6 p-6">
+				<div class="flex flex-col items-center gap-1">
+					<CopyButton text="+7 900 123-45-67" />
+					<span class="text-muted-foreground text-[10px]">icon only</span>
+				</div>
+				<div class="flex flex-col items-center gap-1">
+					<CopyButton text="+7 900 123-45-67" showLabel />
+					<span class="text-muted-foreground text-[10px]">showLabel</span>
+				</div>
+				<div class="flex flex-col items-center gap-1">
+					<CopyButton
+						text="https://alloya.ru/join?invite=demo"
+						label="Скопировать ссылку"
+						variant="default"
+						size="default"
+					/>
+					<span class="text-muted-foreground text-[10px]">custom label</span>
+				</div>
+			</CardContent>
+		</Card>
+		<p class="text-muted-foreground text-sm">
+			Копирование подтверждается на самой кнопке — галочка на 2 секунды, без тоста. Тост остаётся только для ошибки.
+			Поведение живёт в createCopyFeedback: повторный клик перезапускает таймер, а не копит их.
 		</p>
 	</section>
 

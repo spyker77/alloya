@@ -7,6 +7,7 @@
 	import { browser } from '$app/environment';
 	import { cn, getErrorMessage, isConversationMessage, isValidE164 } from '$lib/utils';
 	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
+	import { demoCallOrb } from '$lib/stores/demo-call-orb.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
@@ -113,7 +114,9 @@
 
 					if (callState.step === 'ringing') {
 						callState.step = 'connected';
+						demoCallOrb.start();
 					}
+					demoCallOrb.speak();
 				} else if (data.type === 'call_ended') {
 					// Extract post-call analysis from the event payload.
 					if (data.data) {
@@ -125,6 +128,7 @@
 						}
 					}
 					callState.step = 'ended';
+					demoCallOrb.stop();
 					closeWebSocket();
 				}
 			} catch {
@@ -193,12 +197,14 @@
 			reachGoal(MetrikaGoal.DemoCall);
 			connectWebSocket();
 		} catch (err) {
+			demoCallOrb.stop();
 			callState.step = 'error';
 			callState.errorMessage = getErrorMessage(err, m.errors_generic()) || m.errors_generic();
 		}
 	}
 
 	function resetDemoCall() {
+		demoCallOrb.stop();
 		closeWebSocket();
 		callState.step = 'idle';
 		callState.errorMessage = '';
@@ -227,7 +233,10 @@
 		}
 	}
 
-	onDestroy(closeWebSocket);
+	onDestroy(() => {
+		demoCallOrb.stop();
+		closeWebSocket();
+	});
 </script>
 
 <div class={cn('mx-auto mt-10 w-full max-w-2xl', className)} data-live-demo-call>

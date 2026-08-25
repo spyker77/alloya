@@ -246,6 +246,9 @@ livekit:
 exolve:
   allowNumberPurchase: false
 
+callSignature:
+  enabled: false
+
 secrets:
   yandexApiKey: ""
   yandexFolderId: ""

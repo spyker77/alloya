@@ -7,6 +7,8 @@ import {
 } from '$lib/api/generated';
 import { PERIOD_DAYS, PERIOD_GRANULARITY, type DashboardPeriod } from '$lib/constants';
 import { todayLocalISO } from '$lib/utils';
+import { collectPaged } from '$lib/utils/paginate';
+
 import type { PageLoad } from './$types';
 
 const DEFAULT_PERIOD: DashboardPeriod = 'month';
@@ -15,7 +17,7 @@ export const load: PageLoad = async () => {
 	const startISO = todayLocalISO(PERIOD_DAYS[DEFAULT_PERIOD]);
 	const endISO = todayLocalISO();
 
-	const [summary, callsData, assistantsRes, phonesRes, recentRes] = await Promise.all([
+	const [summary, callsData, assistantsRes, phoneNumbers, recentRes] = await Promise.all([
 		getAnalyticsSummary({
 			query: { start_date: startISO, end_date: endISO },
 			throwOnError: true
@@ -25,7 +27,7 @@ export const load: PageLoad = async () => {
 			throwOnError: true
 		}),
 		listAssistants({ query: { page: 1, page_size: 1 }, throwOnError: true }),
-		listPhoneNumbers({ throwOnError: true }),
+		collectPaged((p, ps) => listPhoneNumbers({ query: { page: p, page_size: ps }, throwOnError: true })),
 		listCalls({ query: { page: 1, page_size: 5 }, throwOnError: true })
 	]);
 
@@ -34,7 +36,7 @@ export const load: PageLoad = async () => {
 		summary,
 		callsData,
 		totalAssistants: assistantsRes.total,
-		phoneNumbers: phonesRes.items,
+		phoneNumbers,
 		recentCalls: recentRes.items
 	};
 };

@@ -23,7 +23,7 @@ make all     # everything CI runs (lint + test + frontend build, both sides)
 Single side:
 
 ```bash
-make backend-lint        # ruff format check + ruff check
+make backend-lint        # ruff format --check + ruff check + four backend guards
 make backend-fix         # ruff format + ruff check --fix
 make backend-test        # backend pytest via compose.test.yml
 
@@ -34,6 +34,15 @@ make frontend-test       # vitest with coverage
 make frontend-build      # production frontend build
 make frontend-generate   # regenerate openapi-ts SDK from frontend/openapi.json
 ```
+
+`make backend-lint` is more than ruff. After `ruff format --check` and `ruff check` it runs four repo guards, each of
+which fails the target on its own:
+
+- `backend/scripts/detect_english_model_strings.py` — English prose in the modules whose strings reach the model
+- `backend/scripts/detect_stale_harness_calls.py` — calls in `tests/` and `scripts/` that no longer bind to the
+  signature of the `src.` symbol they import
+- `backend/scripts/detect_unreachable_module_tail.py` — definitions stranded below `if __name__ == "__main__"`
+- `backend/scripts/detect_caller_facing_jargon.py` — jargon in the constants the assistant speaks to a caller
 
 ## Making changes
 

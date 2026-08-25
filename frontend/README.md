@@ -35,7 +35,7 @@ Frontend runs at `http://localhost` via Caddy reverse proxy when using `make up`
 
 You almost never need to invoke the sub-commands directly. If you want to:
 
-- **Just lint**: `npm run lint` (ESLint + orphan-message check)
+- **Just lint**: `npm run lint` (ESLint, then the orphan-message, missing-translation, Cyrillic-literal, untranslated-UI-string, mirror-drift and unguarded-form guards)
 - **Just typecheck**: `npm run check`
 - **Auto-fix lint issues**: `npm run lint:fix`
 - **Check bundle size**: `npm run build && npm run bundle:budget`
@@ -52,16 +52,18 @@ Every `npm run X` has a `make frontend-X` alias at the repo root for parity with
 
 ### What the guardrails enforce (so you don't have to remember)
 
-| Guardrail               | Catches                                                    | Config                                    |
-| ----------------------- | ---------------------------------------------------------- | ----------------------------------------- |
-| `svelte-check` strict   | TypeScript + Svelte type errors                            | `tsconfig.json`                           |
-| `detect-orphan-*`       | Message keys in `messages-*.ts` with no call site          | `scripts/detect-orphan-messages.mjs`      |
-| `detect-missing-*`      | Backend `_i18n_key="..."` strings not exported by frontend | `scripts/detect-missing-translations.mjs` |
-| `bundle:budget`         | Server messages >500 KB, client JS >2.5 MB                 | `scripts/check-bundle-budget.mjs`         |
-| `RussianPluralForms`    | `plural()` calls missing one of `one`/`few`/`many`/`other` | `src/lib/i18n/plural.ts` (type-level)     |
-| `no-restricted-imports` | Anyone trying to re-introduce paraglide / inlang           | `eslint.config.js`                        |
+| Guardrail               | Catches                                                             | Config                                    |
+| ----------------------- | ------------------------------------------------------------------- | ----------------------------------------- |
+| `svelte-check` strict   | TypeScript + Svelte type errors                                     | `tsconfig.json`                           |
+| `detect-orphan-*`       | Message keys with no call site, **and keys only a test references** | `scripts/detect-orphan-messages.mjs`      |
+| `detect-missing-*`      | Backend `_i18n_key="..."` strings not exported by frontend          | `scripts/detect-missing-translations.mjs` |
+| `bundle:budget`         | Server messages >700 KB (~590 KB today), client JS >2.5 MB          | `scripts/check-bundle-budget.mjs`         |
+| `RussianPluralForms`    | `plural()` calls missing one of `one`/`few`/`many`/`other`          | `src/lib/i18n/plural.ts` (type-level)     |
+| `no-restricted-imports` | Anyone trying to re-introduce paraglide / inlang                    | `eslint.config.js`                        |
 
-Orphan check is **warn-only locally, hard-fail in CI** — feel free to prototype inline, you just clean up before pushing.
+Orphan check **hard-fails everywhere it runs** (`npm run lint`, pre-commit, CI) and on two classes: a key with no
+call site at all, and a key referenced ONLY from `tests/` — a test that keeps a dead message alive hid
+`dashboard_failedcalls` from the UI for months.
 
 ### i18n convention (please enforce in code review)
 
@@ -95,9 +97,12 @@ The frontend talks to the backend via a configured API base URL.
   - `calls/` — call history and call detail view
   - `campaigns/` — outbound call campaigns
   - `integrations/` — Integration Hub (CRM/PMS connectors)
+  - `kitchen-sink/` — dev-only component gallery (`+page.ts` 404s outside `import.meta.env.DEV`)
   - `knowledge/` — knowledge base documents (linked into assistants from the assistant detail page)
   - `live/` — real-time call monitoring
-  - `settings/` — workspace, billing, phone numbers, team, API keys, compliance, partner program (referral link, tiers, statements)
+  - `numbers/` — rented phone numbers and the add-number wizard
+  - `settings/` — one page of tabs: account + workspace, notifications, team members, partner program (referral link, tiers, statements), billing, API keys, compliance
+  - `teams/` — assistant teams that hand a call to each other (list, `new`, `[id]`)
 
 ## Live monitoring
 

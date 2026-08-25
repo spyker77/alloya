@@ -371,7 +371,6 @@
 					<Select
 						id="voice"
 						bind:value={voiceFilter}
-						class="h-10"
 						onchange={handleFilterChange}
 						options={[
 							{ value: 'all', label: m.calls_filters_all() },
@@ -451,7 +450,7 @@
 								sortDirection = dir;
 							}}
 						/>
-						<div class="grid gap-3">
+						<div class="grid grid-cols-1 gap-3">
 							{#each sortedAssistants as assistant (assistant.id)}
 								<a href="/dashboard/assistants/{assistant.id}" class="block">
 									<Card class="hover:bg-muted/50 transition-colors">

@@ -38,7 +38,7 @@
 				? `${options[0].column}-${options[0].direction}`
 				: ''}
 		onchange={handleChange}
-		class="h-9 w-auto px-2"
+		class="h-9 w-auto px-2 pointer-coarse:h-11"
 		options={options.map((o) => ({ value: `${o.column}-${o.direction}`, label: o.label }))}
 	/>
 </div>

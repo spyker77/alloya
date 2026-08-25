@@ -5262,6 +5262,44 @@
         ]
       }
     },
+    "/api/phone-numbers/call-signature": {
+      "get": {
+        "tags": [
+          "phone-numbers"
+        ],
+        "summary": "Call Signature",
+        "description": "Возвращает подпись, которую видит вызываемый абонент при звонке с облачных номеров аллоя,\nили `null`, если оператор её ещё не назначил. Для своих SIP-номеров подпись настраивает\nоператор связи клиента, и здесь она не отображается.",
+        "operationId": "call_signature",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CallSignatureResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Call Signature"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/phone-numbers/balance-runway": {
       "get": {
         "tags": [
@@ -9357,6 +9395,61 @@
           "transcript"
         ],
         "title": "CallSearchFieldEnum"
+      },
+      "CallSignatureResponse": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "type": {
+            "$ref": "#/components/schemas/CallSignatureTypeEnum"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CallSignatureStatusEnum"
+          },
+          "mass_authorized": {
+            "type": "boolean",
+            "title": "Mass Authorized"
+          },
+          "activated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "type",
+          "status",
+          "mass_authorized",
+          "activated_at"
+        ],
+        "title": "CallSignatureResponse"
+      },
+      "CallSignatureStatusEnum": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "active"
+        ],
+        "title": "CallSignatureStatusEnum"
+      },
+      "CallSignatureTypeEnum": {
+        "type": "string",
+        "enum": [
+          "basic",
+          "extended"
+        ],
+        "title": "CallSignatureTypeEnum"
       },
       "CallStatusEnum": {
         "type": "string",

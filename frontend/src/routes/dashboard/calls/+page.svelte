@@ -475,7 +475,6 @@
 					<Select
 						id="direction"
 						bind:value={directionFilter}
-						class="h-10"
 						onchange={handleFilterChange}
 						options={[
 							{ value: 'all', label: m.calls_filters_all() },
@@ -491,7 +490,6 @@
 					<Select
 						id="status"
 						bind:value={statusFilter}
-						class="h-10"
 						onchange={handleFilterChange}
 						options={[
 							{ value: 'all', label: m.calls_filters_all() },
@@ -511,7 +509,6 @@
 					<Select
 						id="sentiment"
 						bind:value={sentimentFilter}
-						class="h-10"
 						onchange={handleFilterChange}
 						options={[
 							{ value: 'all', label: m.calls_filters_all() },
@@ -589,7 +586,7 @@
 								}
 							}}
 						/>
-						<div class="grid gap-3">
+						<div class="grid grid-cols-1 gap-3">
 							{#each sortedCalls as call (call.id)}
 								{@const assistant = call.assistant_id ? assistantById.get(call.assistant_id) : undefined}
 								{@const assistantName = assistant?.name ?? call.assistant_name ?? null}

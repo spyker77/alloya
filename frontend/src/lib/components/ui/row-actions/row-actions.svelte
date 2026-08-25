@@ -18,7 +18,7 @@
 	let { actions, class: className }: { actions: RowAction[]; class?: string } = $props();
 </script>
 
-<div class={cn('flex items-center justify-end gap-1', className)}>
+<div class={cn('flex items-center justify-end gap-1 pointer-coarse:gap-2', className)}>
 	{#each actions as action (action.label)}
 		<Tooltip content={action.label}>
 			{#snippet trigger({ props })}
@@ -28,7 +28,7 @@
 					size="icon"
 					href={action.href}
 					class={cn(
-						'h-9 w-9',
+						'h-9 w-9 pointer-coarse:h-11 pointer-coarse:w-11',
 						action.kind === 'destructive' && 'text-muted-foreground hover:text-destructive hover:bg-destructive/10'
 					)}
 					disabled={action.disabled || action.busy}

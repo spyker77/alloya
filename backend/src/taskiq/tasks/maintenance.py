@@ -2,7 +2,8 @@ import logging
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+import sqlalchemy as sa
+from sqlalchemy import String, cast, distinct, func, select, update
 
 from src.config import CONFIG
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum
@@ -77,6 +78,26 @@ async def cleanup_stale_call_sessions_task() -> dict[str, Any]:
         except Exception as e:
             logger.exception("Error cleaning up stale call sessions")
             return {"status": "error", "message": str(e)}
+
+
+@broker.task(schedule=[{"cron": "20 3 * * *"}])  # nightly
+async def validate_enum_storage_task() -> dict[str, Any]:
+    invalid: list[str] = []
+    async with db_context() as db:
+        for table in Call.registry.metadata.tables.values():
+            for column in table.columns:
+                if not isinstance(column.type, sa.Enum) or column.type.enum_class is None:
+                    continue
+                raw = cast(column, String)
+                stored = (await db.execute(select(distinct(raw)).where(column.isnot(None)))).scalars().all()
+                for value in stored:
+                    if value in column.type._object_lookup:
+                        continue
+                    count = (await db.execute(select(func.count()).where(raw == value))).scalar_one()
+                    finding = f"{table.name}.{column.name}={value!r} ({count} rows)"
+                    invalid.append(finding)
+                    logger.error(f"Invalid enum storage breaks reads of the whole table: {finding}")
+    return {"invalid_enum_values": invalid}
 
 
 @broker.task(schedule=[{"cron": "*/5 * * * *"}])  # every 5 minutes

@@ -225,6 +225,7 @@
 						{#each sortedCalls as call (call.id)}
 							{@const lastMsg = getLastConversationMessage(call.messages)}
 							<button
+								type="button"
 								class="hover:bg-muted/50 w-full cursor-pointer p-4 text-left transition-colors {selectedCallId ===
 								call.id
 									? 'bg-muted/50'
@@ -370,6 +371,7 @@
 							<div class="flex scrollbar-thin gap-1.5 overflow-x-auto pb-1">
 								{#each WHISPER_PRESETS as preset (preset.key)}
 									<button
+										type="button"
 										class="border-border text-muted-foreground hover:bg-muted hover:text-foreground shrink-0 cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-50"
 										disabled={whisperAction.isLoading}
 										onclick={() => handleSendWhisper(preset.instruction())}

@@ -6,7 +6,8 @@
 	import { getPartnerStats } from '$lib/api/generated';
 	import type { PartnerAccrued, PartnerStatementOut } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
-	import { copyText, toggleSort, type SortDirection } from '$lib/utils';
+	import { toggleSort, type SortDirection } from '$lib/utils';
+	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
 	import { Button } from '$lib/components/ui/button';
@@ -29,7 +30,7 @@
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { STARTER_BONUS_PCT } from '$lib/data/partner-tiers';
-	import { Award, Copy, Download, Receipt, TrendingUp, Users } from 'lucide-svelte';
+	import { Award, Download, Receipt, TrendingUp, Users } from 'lucide-svelte';
 
 	const load = createResource(() => getPartnerStats({ throwOnError: true }), {
 		immediate: true,
@@ -129,12 +130,6 @@
 
 	const moneyCsv = (minor: number): string => (minor / 100).toFixed(2);
 
-	async function copyLink() {
-		if (!referralLink) return;
-		if (await copyText(referralLink)) toast.success(m.partner_copied());
-		else toast.error(m.errors_generic());
-	}
-
 	function downloadStatements() {
 		if (!stats || stats.statements.length === 0) return;
 		const headers = [
@@ -181,9 +176,7 @@
 			<CardContent>
 				<div class="flex flex-col gap-2 sm:flex-row">
 					<Input value={referralLink} readonly class="font-mono text-sm" />
-					<Button onclick={copyLink} class="shrink-0">
-						<Copy class="mr-2 h-4 w-4" />{m.partner_copy()}
-					</Button>
+					<CopyButton text={referralLink} label={m.partner_copy()} variant="default" size="default" class="shrink-0" />
 				</div>
 			</CardContent>
 		</Card>

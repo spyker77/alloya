@@ -8,7 +8,7 @@
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 	import JsonLd from './JsonLd.svelte';
-	import CopyButton from './CopyButton.svelte';
+	import { CopyButton } from '$lib/components/ui/copy-button';
 	import CtaSection from './CtaSection.svelte';
 
 	interface Props {
@@ -87,8 +87,8 @@
 
 			<div class="glass shadow-soft-lg rounded-3xl p-6 sm:p-8">
 				<div class="mb-3 flex items-center justify-between gap-3">
-					<span class="text-muted-foreground font-mono text-xs">{configHint}</span>
-					<CopyButton text={configCode} />
+					<span class="text-muted-foreground min-w-0 truncate font-mono text-xs">{configHint}</span>
+					<CopyButton text={configCode} showLabel class="shrink-0" />
 				</div>
 				<pre class="text-foreground overflow-x-auto text-sm leading-relaxed"><code>{configCode}</code></pre>
 			</div>

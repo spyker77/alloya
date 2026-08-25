@@ -281,7 +281,7 @@
 						type="button"
 						onclick={refreshNumbers}
 						disabled={isSubmitting || isLoadingNumbers || !regionId}
-						class="text-muted-foreground hover:bg-muted inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50"
+						class="text-muted-foreground hover:bg-muted inline-flex min-h-8 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50 pointer-coarse:min-h-11"
 						aria-label={m.settings_phonerental_refresh()}
 						title={m.settings_phonerental_refresh()}
 					>

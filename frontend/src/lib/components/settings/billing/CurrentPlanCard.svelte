@@ -164,7 +164,7 @@
 					<div class="border-border/60 border-t pt-3 text-right">
 						<button
 							type="button"
-							class="text-muted-foreground hover:text-error-700 focus-visible:ring-ring rounded-sm text-xs underline-offset-4 hover:underline focus:outline-none focus-visible:ring-2"
+							class="text-muted-foreground hover:text-error-700 focus-visible:ring-ring rounded-sm text-xs underline-offset-4 hover:underline focus:outline-none focus-visible:ring-2 pointer-coarse:min-h-11"
 							onclick={onCancelClick}
 						>
 							{m.settings_cancelsubscription()}

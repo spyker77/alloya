@@ -22,7 +22,7 @@
 	import { CircleUser, Search, WifiOff } from 'lucide-svelte';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { Logo } from '$lib/components/ui/logo';
-	import { CommandPalette } from '$lib/components/ui/command-palette';
+	import { CommandPalette, openCommandPalette } from '$lib/components/ui/command-palette';
 	import { NavigationProgress } from '$lib/components/ui/navigation-progress';
 	import { TrialBanner } from '$lib/components/ui/trial-banner';
 	import { VerifyBanner } from '$lib/components/ui/verify-banner';
@@ -85,9 +85,7 @@
 			key: 'search',
 			label: () => m.nav_search(),
 			icon: Search,
-			action: () => {
-				document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
-			}
+			action: openCommandPalette
 		},
 		{
 			key: 'theme',
@@ -263,8 +261,9 @@
 						<Logo href="/dashboard" />
 					{/if}
 					<button
+						type="button"
 						onclick={toggleSidebar}
-						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground cursor-pointer rounded-md p-1.5 transition-colors"
+						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 						title={isSidebarCollapsed ? m.nav_expandsidebar() : m.nav_collapsesidebar()}
 					>
 						{#if isSidebarCollapsed}
@@ -308,14 +307,8 @@
 				>
 					<!-- Search shortcut -->
 					<button
-						onclick={() => {
-							const event = new KeyboardEvent('keydown', {
-								key: 'k',
-								metaKey: true,
-								bubbles: true
-							});
-							document.dispatchEvent(event);
-						}}
+						type="button"
+						onclick={openCommandPalette}
 						class={cn(
 							'text-sidebar-foreground/40 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex w-full cursor-pointer items-center rounded-lg px-3 py-2.5 text-sm transition-colors',
 							!isSidebarCollapsed && 'ring-sidebar-border ring-1'
@@ -362,6 +355,7 @@
 				<div class="shrink-0 space-y-1 p-2">
 					<!-- Theme toggle -->
 					<button
+						type="button"
 						onclick={toggleTheme}
 						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent flex w-full cursor-pointer touch-manipulation items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors"
 						data-pressable

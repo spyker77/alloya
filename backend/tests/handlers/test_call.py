@@ -1839,6 +1839,25 @@ async def test_persist_call_record_immune_to_generated_search_vector(create_call
     assert row.duration == 42 and row.status == CallStatusEnum.COMPLETED
 
 
+async def test_terminalizing_persist_stores_enum_names_the_orm_can_read_back(create_call, db_session, fresh_session_db):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    await db_session.commit()
+
+    async with db_context() as db:
+        detached = (await db.execute(select(Call).where(Call.id == call.id))).scalars().first()
+
+    detached.status = CallStatusEnum.COMPLETED
+    detached.end_call_reason = EndCallReasonEnum.SILENCE_TIMEOUT
+    detached.ended_at = utcnow()
+
+    await persist_call_record(detached)
+
+    async with db_context() as db:
+        row = (await db.execute(select(Call).where(Call.id == call.id))).scalars().first()
+    assert row.status == CallStatusEnum.COMPLETED
+    assert row.end_call_reason == EndCallReasonEnum.SILENCE_TIMEOUT
+
+
 async def test_persist_never_overwrites_a_terminal_row(create_call, db_session, fresh_session_db):
     call = await create_call(status=CallStatusEnum.PROCESSING)
     await db_session.commit()

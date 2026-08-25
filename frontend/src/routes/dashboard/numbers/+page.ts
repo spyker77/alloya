@@ -1,13 +1,14 @@
-import { listAssistants, listPhoneNumbers } from '$lib/api/generated';
+import { callSignature, listAssistants, listPhoneNumbers } from '$lib/api/generated';
 import { collectPaged } from '$lib/utils/paginate';
 
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async () => {
-	const [phoneResponse, assistants] = await Promise.all([
-		listPhoneNumbers({ throwOnError: true }),
-		collectPaged((p, ps) => listAssistants({ query: { page: p, page_size: ps }, throwOnError: true }))
+	const [phoneNumbers, assistants, signature] = await Promise.all([
+		collectPaged((p, ps) => listPhoneNumbers({ query: { page: p, page_size: ps }, throwOnError: true })),
+		collectPaged((p, ps) => listAssistants({ query: { page: p, page_size: ps }, throwOnError: true })),
+		callSignature().catch(() => null)
 	]);
 
-	return { phoneNumbers: phoneResponse.items, assistants };
+	return { phoneNumbers, assistants, signature: signature ?? null };
 };

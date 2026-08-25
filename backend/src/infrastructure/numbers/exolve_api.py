@@ -9,7 +9,9 @@ from src.services.numbers import NumberManagementError, SipAuthenticationError, 
 
 logger = logging.getLogger(__name__)
 
-BASE_URL = "https://api.exolve.ru/number"
+API_ROOT = "https://api.exolve.ru"
+NUMBER_BASE_URL = f"{API_ROOT}/number"
+BRANDED_CALL_BASE_URL = f"{API_ROOT}/branded-call"
 
 
 def _is_transient_safe(exc: BaseException) -> bool:
@@ -23,8 +25,9 @@ def _is_transient_unsafe(exc: BaseException) -> bool:
 
 
 class ExolveApi:
-    def __init__(self, http_client: httpx2.AsyncClient) -> None:
+    def __init__(self, http_client: httpx2.AsyncClient, base_url: str) -> None:
         self._http_client = http_client
+        self._base_url = base_url
 
     async def post_idempotent(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         return await self._envelope(path, body, sender=self._send_idempotent)
@@ -39,7 +42,7 @@ class ExolveApi:
         reraise=True,
     )
     async def _send_idempotent(self, path: str, body: dict[str, Any]) -> httpx2.Response:
-        resp = await self._http_client.post(f"{BASE_URL}/{path}", json=body, headers=self._headers())
+        resp = await self._http_client.post(f"{self._base_url}/{path}", json=body, headers=self._headers())
         if resp.status_code >= 500:
             resp.raise_for_status()
         return resp
@@ -51,7 +54,7 @@ class ExolveApi:
         reraise=True,
     )
     async def _send_non_idempotent(self, path: str, body: dict[str, Any]) -> httpx2.Response:
-        return await self._http_client.post(f"{BASE_URL}/{path}", json=body, headers=self._headers())
+        return await self._http_client.post(f"{self._base_url}/{path}", json=body, headers=self._headers())
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {CONFIG.EXOLVE_API_TOKEN}"}

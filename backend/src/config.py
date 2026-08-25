@@ -35,6 +35,7 @@ class Config(BaseSettings):
 
     EXOLVE_API_TOKEN: str = Field(default="")
     EXOLVE_ALLOW_NUMBER_PURCHASE: bool = Field(default=False)
+    CALL_SIGNATURE_ENABLED: bool = Field(default=False)
 
     PLATFORM_CALLER_ID: str = Field(default="")
 

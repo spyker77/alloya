@@ -178,19 +178,21 @@ Every `phone_numbers` row has a `source` (`PhoneNumberSourceEnum`) that
 determines who's the legal subscriber, who pays whom, and which call
 directions are supported.
 
-| Source            | Legal subscriber   | Customer needs                  | Inbound | Outbound | Wallet fee |
-| ----------------- | ------------------ | ------------------------------- | ------- | -------- | ---------- |
-| `byoc_sip`        | Customer's carrier | SIP trunk creds                 | ✅      | ✅       | No         |
-| `byoc_forwarding` | Customer's carrier | Existing number + carrier `*21` | ✅      | ❌       | Yes        |
-| `provider_rented` | Customer (via us)  | Carrier DID — Exolve (RU)       | ✅      | ✅       | Yes        |
+| Source            | Legal subscriber           | Customer needs                  | Inbound | Outbound | Wallet fee |
+| ----------------- | -------------------------- | ------------------------------- | ------- | -------- | ---------- |
+| `byoc_sip`        | Customer's carrier         | SIP trunk creds                 | ✅      | ✅       | No         |
+| `byoc_forwarding` | Customer's carrier         | Existing number + carrier `*21` | ✅      | ❌       | Yes        |
+| `provider_rented` | Us (Exolve account holder) | Carrier DID — Exolve (RU)       | ✅      | ✅       | Yes        |
 
 Picking: PBX/SIP-capable → BYOC SIP. Just a regular carrier number, want AI
 receptionist → BYOC FWD. No telephony at all → Rental.
 
-**Lifecycle** (`PhoneNumberStatusEnum`): PENDING → PROVISIONING → ACTIVE →
-[SUSPENDED → ] RELEASING → RELEASED, or PROVISIONING → FAILED. SUSPENDED is
-billable rentals whose monthly debit failed; held 30 days at the provider
-before we release.
+**Lifecycle** (`PhoneNumberStatusEnum`): PROVISIONING → ACTIVE →
+[SUSPENDED → ] POOLED or RELEASED, or PROVISIONING → FAILED. SUSPENDED is
+billable rentals whose monthly debit failed; after a 30-day grace
+(`PHONE_SUSPEND_GRACE_DAYS`) `release_expired_suspended_phones` returns a rented
+DID to platform inventory (POOLED, re-claimable with no setup fee) and tombstones
+everything else as RELEASED — the number stays on our Exolve account either way.
 
 **Carrier model — Exolve (RU).** RU rented DIDs are provisioned via the Exolve
 Numbering API and carried over our self-hosted LiveKit edge; each rented DID's
@@ -439,8 +441,8 @@ eventual consistency, with no offsetting benefit at this team size:
 - Both domains are IO-bound on the same Postgres — no per-workload scaling win
 - The k8s autoscaler already replicates the monolith horizontally
 - The Protocol seams (`RentablePhoneNumberManager`, `TelephonyProvider`,
-  `ExolveApi`) already give us swappable implementations and clean
-  domain boundaries without cross-network coupling
+  `TelephonyWebhookAdapter`) already give us swappable implementations and
+  clean domain boundaries without cross-network coupling
 
 The saga-and-reconcile pattern we DO use (`reconcile_*_task` crons) is
 reserved for boundaries we don't own — Exolve, taskiq broker delivery,

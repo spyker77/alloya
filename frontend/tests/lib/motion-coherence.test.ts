@@ -10,7 +10,8 @@ const AMBIENT_ANIMATIONS: Record<string, string> = {
 	'pulse-glow': 'ambient live-call glow; breathes on its own 2s rhythm',
 	'ringing-pulse': 'incoming-ring pulse; carries the cadence of a ringing phone',
 	'caret-blink': 'typing caret; blinks at the conventional 1s',
-	'text-reveal-wipe': 'one-shot brand flourish on the website hero'
+	'text-reveal-wipe': 'one-shot brand flourish on the website hero',
+	'slide-hint': 'slide-to-answer sweep on the call-signature handset; carries the iOS lock-screen cadence'
 };
 
 function sourceFiles(dir: string): string[] {

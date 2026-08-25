@@ -3,12 +3,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from src.config import CONFIG
 from src.dependencies import AssistantSvc, PhoneNumberSvc, VerifiedMember, WorkspaceAdmin, WorkspaceMember
 from src.schemas.phone_number import (
     AvailableNumberResponse,
     BalanceRunwayResponse,
     ByocForwardingCreate,
     ByocSipCreate,
+    CallSignatureResponse,
     ExternalNumberCreate,
     PhoneNumberListResponse,
     PhoneNumberRentalRequest,
@@ -22,6 +24,7 @@ from src.schemas.phone_number import (
 )
 from src.services.assistant import AssistantService
 from src.services.billing import compute_balance_runway
+from src.services.call_signature import get_platform_call_signature
 from src.services.numbers import (
     InsufficientBalanceError,
     NumberManagementError,
@@ -164,6 +167,23 @@ async def rent_phone_number(
     except NumberManagementError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
     return phone
+
+
+@router.get("/call-signature")
+async def call_signature(ws: WorkspaceMember) -> CallSignatureResponse | None:
+    """Возвращает подпись, которую видит вызываемый абонент при звонке с облачных номеров аллоя,
+    или `null`, если оператор её ещё не назначил. Для своих SIP-номеров подпись настраивает
+    оператор связи клиента, и здесь она не отображается."""
+    signature = await get_platform_call_signature(CONFIG.REGION.value)
+    if signature is None:
+        return None
+    return CallSignatureResponse(
+        label=signature.label,
+        type=signature.type,
+        status=signature.status,
+        mass_authorized=signature.mass_authorized,
+        activated_at=signature.activated_at,
+    )
 
 
 @router.get("/balance-runway")

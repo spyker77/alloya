@@ -622,7 +622,7 @@
 						sortDirection = dir;
 					}}
 				/>
-				<div class="grid gap-3">
+				<div class="grid grid-cols-1 gap-3">
 					{#each sortedCalls as call (call.id)}
 						<a href="/dashboard/calls/{call.id}" class="block">
 							<Card class="hover:bg-muted/50 transition-colors">

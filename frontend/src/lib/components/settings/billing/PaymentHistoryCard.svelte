@@ -72,7 +72,7 @@
 			<SkeletonTable columns={4} />
 		{:else if sortedPayments.length > 0}
 			<!-- Mobile card view -->
-			<div class="grid gap-3 md:hidden">
+			<div class="grid grid-cols-1 gap-3 md:hidden">
 				{#each sortedPayments as payment (payment.id)}
 					<Card>
 						<CardContent class="p-4">

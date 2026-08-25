@@ -734,7 +734,7 @@
 						{:else}
 							<!-- Mobile card view -->
 							<div class="md:hidden">
-								<div class="grid gap-3">
+								<div class="grid grid-cols-1 gap-3">
 									{#each assistantCalls as call (call.id)}
 										<Card>
 											<CardContent class="p-4">

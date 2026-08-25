@@ -15,7 +15,7 @@
 			},
 			size: {
 				default: 'h-11 px-4 py-2.5',
-				sm: 'h-10 rounded-lg px-3',
+				sm: 'h-10 rounded-lg px-3 pointer-coarse:h-11',
 				lg: 'h-12 rounded-lg px-6',
 				icon: 'h-11 w-11'
 			}

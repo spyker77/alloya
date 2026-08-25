@@ -3,6 +3,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy import text as sa_text
 from sqlalchemy import update as sa_update
 
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
@@ -21,6 +22,7 @@ from src.taskiq.tasks.maintenance import (
     reap_stuck_processing_calls_task,
     reconcile_assistant_vector_stores_task,
     reconcile_telephony_costs_task,
+    validate_enum_storage_task,
 )
 from src.utils.time_utils import utcnow
 
@@ -121,6 +123,34 @@ async def _age_call(db_session, call_id, minutes):
         sa_update(Call).where(Call.id == call_id).values(updated_at=utcnow() - timedelta(minutes=minutes))
     )
     await db_session.commit()
+
+
+async def test_enum_validator_reports_a_value_the_orm_cannot_read(db_session, create_call):
+    call = await create_call(status=CallStatusEnum.COMPLETED)
+    await db_session.execute(
+        sa_text("UPDATE calls SET end_call_reason = 'silence_timeout' WHERE id = :id"),
+        {"id": str(call.id)},
+    )
+    await db_session.commit()
+
+    result = await validate_enum_storage_task()
+
+    assert any("calls.end_call_reason='silence_timeout' (1 rows)" in f for f in result["invalid_enum_values"])
+
+    await db_session.execute(
+        sa_text("UPDATE calls SET end_call_reason = 'SILENCE_TIMEOUT' WHERE id = :id"),
+        {"id": str(call.id)},
+    )
+    await db_session.commit()
+
+
+async def test_enum_validator_is_silent_on_healthy_storage(db_session, create_call):
+    await create_call(status=CallStatusEnum.COMPLETED)
+    await db_session.commit()
+
+    result = await validate_enum_storage_task()
+
+    assert result["invalid_enum_values"] == []
 
 
 async def test_reap_marks_abandoned_processing_call_as_error(db_session, create_call):

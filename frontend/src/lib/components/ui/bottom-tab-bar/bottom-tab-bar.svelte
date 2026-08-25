@@ -191,6 +191,7 @@
 					</a>
 				{:else if child.action}
 					<button
+						type="button"
 						role="menuitem"
 						class="hover:bg-muted active:bg-muted flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
 						onclick={() => {
@@ -252,6 +253,7 @@
 				{@const isActive = i === activeIndex}
 				{#if item.children}
 					<button
+						type="button"
 						bind:this={tabEls[i]}
 						onclick={() => handleTabClick(i)}
 						data-pressable
@@ -270,6 +272,7 @@
 					</button>
 				{:else if item.action}
 					<button
+						type="button"
 						bind:this={tabEls[i]}
 						onclick={() => {
 							handleTabClick(i);

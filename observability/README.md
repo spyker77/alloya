@@ -66,14 +66,14 @@ already in the chart):
     otelExporterOtlpHeaders: "Authorization=Basic <B64>"
   ```
 
-Redeploy → `http_server_*`, `db_client_*`, and `voice.turn.*` metrics + logs flow into
+Redeploy → `http_server_*`, `db_client_*`, and `voice.turn.*` metrics flow into
 OpenObserve.
 
 ## Dashboard as code
 
 Validated against OpenObserve **v0.90.3** (org `default`). Queries: [`dashboards.md`](./dashboards.md).
 
-- `dashboards/voice-pipeline.json` — dashboard **v5** schema, 8 panels, PromQL/metrics.
+- `dashboards/voice-pipeline.json` — dashboard **v8** schema, 7 panels, PromQL/metrics.
 
 Apply (only host + auth header differ in prod — a service-account `Bearer <token>`
 instead of `Basic <b64>`):
@@ -95,7 +95,8 @@ alerts need the `voice_turn_*` streams (after first calls). Queries/thresholds l
 
 ## Notes
 
-- The 10 GiB PVC is WAL/cache only; the data lives on S3.
+- WAL/cache lives on the node: the pod mounts `hostPath /var/lib/openobserve`, not a PVC
+  (`pvc.yaml` is not in `kustomization.yaml`'s `resources`). The data lives on S3.
 - Single-node (`ZO_LOCAL_MODE=true`) handles >2 TB/day per the docs — ample headroom.
 - To reach the dashboard without kubectl later, add a dedicated `observe.alloya.ru`
   Traefik route (TLS + IP allowlist); it serves its own UI/CSP, so it won't touch the

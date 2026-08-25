@@ -61,8 +61,9 @@
 				{m.auth_didntreceive()}
 				{m.auth_checkspam()}
 				<button
+					type="button"
 					onclick={handleTryAgain}
-					class="text-primary cursor-pointer font-medium transition-colors hover:brightness-125"
+					class="text-primary cursor-pointer font-medium transition-colors hover:brightness-125 pointer-coarse:min-h-11"
 				>
 					{m.auth_requestnewlink()}
 				</button>

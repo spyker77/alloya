@@ -33,7 +33,7 @@ describe('plural messages — "teen trap" boundaries', () => {
 		expect(m.campaigns_form_contactsloaded({ count: 21 })).toBe('21 контакт загружен');
 	});
 
-	it('dashboard_completed_count / dashboard_error_count / dashboard_failedcalls / dashboard_sentimentanalyzed', () => {
+	it('dashboard_completed_count / dashboard_error_count / dashboard_sentimentanalyzed', () => {
 		expect(m.dashboard_completed_count({ count: 1 })).toBe('1 завершён');
 		expect(m.dashboard_completed_count({ count: 2 })).toBe('2 завершено');
 		expect(m.dashboard_completed_count({ count: 5 })).toBe('5 завершено');
@@ -43,10 +43,6 @@ describe('plural messages — "teen trap" boundaries', () => {
 		expect(m.dashboard_error_count({ count: 5 })).toBe('5 ошибок');
 		expect(m.dashboard_error_count({ count: 11 })).toBe('11 ошибок');
 		expect(m.dashboard_error_count({ count: 21 })).toBe('21 ошибка');
-
-		expect(m.dashboard_failedcalls({ count: 1 })).toBe('1 неуспешный звонок');
-		expect(m.dashboard_failedcalls({ count: 2 })).toBe('2 неуспешных звонка');
-		expect(m.dashboard_failedcalls({ count: 5 })).toBe('5 неуспешных звонков');
 
 		expect(m.dashboard_sentimentanalyzed({ count: 1 })).toBe('1 завершённый звонок');
 		expect(m.dashboard_sentimentanalyzed({ count: 2 })).toBe('2 завершённых звонка');
@@ -75,7 +71,6 @@ describe('plural messages — all four forms are distinct where grammar demands'
 		['campaigns_form_contactsloaded', m.campaigns_form_contactsloaded],
 		['dashboard_completed_count', m.dashboard_completed_count],
 		['dashboard_error_count', m.dashboard_error_count],
-		['dashboard_failedcalls', m.dashboard_failedcalls],
 		['dashboard_sentimentanalyzed', m.dashboard_sentimentanalyzed],
 		['settings_teammembersdesc', m.settings_teammembersdesc]
 	];

@@ -239,6 +239,7 @@
 				<div bind:this={containerRef} class="min-h-16 rounded-lg"></div>
 			{:else}
 				<button
+					type="button"
 					onclick={loadAudio}
 					class="flex min-h-16 w-full cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-current/5"
 					aria-label={m.audioplayer_loadaudio()}
@@ -254,6 +255,7 @@
 			<div class="flex items-center gap-2 sm:gap-3">
 				<!-- Skip back -->
 				<button
+					type="button"
 					onclick={skipBack}
 					disabled={!isLoaded}
 					class="text-muted-foreground hover:text-foreground flex h-10 w-10 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40 sm:h-9 sm:w-9"
@@ -264,6 +266,7 @@
 
 				<!-- Play/Pause (also triggers load if not yet loaded) -->
 				<button
+					type="button"
 					onclick={isLoaded ? () => wavesurfer?.playPause() : loadAudio}
 					disabled={isLoading}
 					class="bg-primary text-primary-foreground hover:bg-primary/90 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full transition-colors disabled:opacity-50 sm:h-10 sm:w-10"
@@ -280,6 +283,7 @@
 
 				<!-- Skip forward -->
 				<button
+					type="button"
 					onclick={skipForward}
 					disabled={!isLoaded}
 					class="text-muted-foreground hover:text-foreground flex h-10 w-10 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40 sm:h-9 sm:w-9"
@@ -292,6 +296,7 @@
 				<div class="ml-auto flex items-center gap-2 sm:gap-3">
 					<!-- Playback speed -->
 					<button
+						type="button"
 						onclick={cycleSpeed}
 						disabled={!isLoaded}
 						class="flex h-8 min-w-[3rem] cursor-pointer items-center justify-center rounded-md px-1.5 font-mono text-xs font-medium tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-40 {playbackRate !==

@@ -3,7 +3,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum, TelephonyProviderEnum
+from src.enums.telephony import (
+    CallSignatureStatusEnum,
+    CallSignatureTypeEnum,
+    PhoneNumberSourceEnum,
+    PhoneNumberStatusEnum,
+    SipTransportEnum,
+    TelephonyProviderEnum,
+)
 from src.security.phone import E164_PATTERN
 
 SIP_URI_PATTERN = r"^sips?:[A-Za-z0-9._\-]+(:\d{1,5})?$"
@@ -194,3 +201,11 @@ class BalanceRunwayResponse(BaseModel):
     monthly_burn_minor: int
     months_remaining: float | None
     days_remaining: int | None
+
+
+class CallSignatureResponse(BaseModel):
+    label: str
+    type: CallSignatureTypeEnum
+    status: CallSignatureStatusEnum
+    mass_authorized: bool
+    activated_at: datetime | None

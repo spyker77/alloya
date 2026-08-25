@@ -74,6 +74,16 @@ class PhoneNumberStatusEnum(StrEnum):
     FAILED = "failed"  # provider rejected; customer must fix and retry
 
 
+class CallSignatureStatusEnum(StrEnum):
+    PENDING = "pending"
+    ACTIVE = "active"
+
+
+class CallSignatureTypeEnum(StrEnum):
+    BASIC = "basic"
+    EXTENDED = "extended"
+
+
 class SipTransportEnum(StrEnum):
     UDP = "udp"
     TCP = "tcp"

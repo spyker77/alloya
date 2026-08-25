@@ -42,7 +42,7 @@
 				aria-checked={segment.id === value}
 				{disabled}
 				class={cn(
-					'duration-fast relative z-10 flex items-center justify-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-medium transition-colors',
+					'duration-fast relative z-10 flex items-center justify-center gap-1.5 rounded-md px-4 py-1.5 text-sm font-medium transition-colors pointer-coarse:min-h-11',
 					segment.id === value ? 'text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
 					disabled && 'pointer-events-none'
 				)}

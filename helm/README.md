@@ -1,6 +1,8 @@
 # Alloya Helm chart
 
-Single chart deploying `backend` + `frontend` + `taskiq-worker` + `taskiq-scheduler`.
+Single chart deploying `backend` + `frontend` + `taskiq-worker` + `taskiq-scheduler`,
+plus the LiveKit `dispatcher` when `livekit.enabled` (prod sets it true); `livekit-server`
+and `livekit-sip` render in-cluster only when `livekit.server.inCluster`.
 Infra (Postgres / Valkey / MinIO) runs in-cluster for local smoke tests
 and points at managed services (Timeweb now, Yandex later) in prod. Knowledge-base
 retrieval uses Yandex AI Studio Vector Store directly.
@@ -12,15 +14,20 @@ helm/
 ├── Chart.yaml
 ├── values.yaml          # chart defaults, non-secret
 ├── values-prod.yaml     # prod overrides (managed infra, ingress, HPA)
+├── values-traefik.yaml  # one-time Traefik install, not part of the release
 ├── secrets-prod.example.yaml  # template; real secrets-prod.yaml is gitignored
 └── templates/
-    ├── backend/         # Deployment + Service + Secret + HPA + migrate Job
-    ├── frontend/        # Deployment + Service + HPA
-    ├── taskiq/          # worker + scheduler Deployments + HPA
-    ├── postgres/        # StatefulSet (in-cluster only)
-    ├── valkey/          # StatefulSet (in-cluster only)
-    ├── minio/           # StatefulSet + bucket-init Job
-    └── ingress/         # Traefik IngressRoute
+    ├── _helpers.tpl     # labels, security contexts, topology spread, SA names
+    ├── pdb.yaml         # PodDisruptionBudgets (backend / worker / frontend)
+    ├── backend/         # Deployment + Service + ConfigMap + Secret + HPA + migrate Job
+    ├── frontend/        # Deployment + Service + ConfigMap + HPA
+    ├── taskiq/          # worker + scheduler Deployments + worker HPA
+    ├── livekit/         # dispatcher (+ IngressRoute) + Secret + NetworkPolicy; server/sip/ConfigMap in-cluster only
+    ├── rbac/            # one ServiceAccount per workload
+    ├── postgres/        # StatefulSet + Service + Secret (in-cluster only)
+    ├── valkey/          # StatefulSet + Service (in-cluster only)
+    ├── minio/           # StatefulSet + Service + Secret + IngressRoute + bucket-init Job
+    └── ingress/         # Traefik IngressRoute + middlewares + cert-manager Certificate
 ```
 
 Local k8s reuses `values.yaml` plus `--set` overrides from the Makefile —
@@ -266,13 +273,14 @@ helm rollback alloya 12 -n alloya-prod --wait     # roll to revision 12
 
 > ⚠️ Past a database migration this is unsafe — rolling back to a pre-`alembic upgrade` image runs old code against the new schema. Roll *forward* with a fix instead.
 
-Identifying what to roll back to — every deploy stamps the Deployment
-with the release version (the `vX.Y.Z` tag that triggered it):
+Identifying what to roll back to — CI deploys the release tag as the image tag
+(`--set backend.image.tag=<vX.Y.Z>` in `.github/workflows/ci.yml`), so read it off
+the Deployment:
 
 ```bash
-kubectl -n alloya-prod describe deployment alloya-backend \
-  | grep alloya.dev/version
-# → alloya.dev/version: v1.4.2
+kubectl -n alloya-prod get deployment alloya-backend \
+  -o jsonpath='{.spec.template.spec.containers[0].image}'
+# → 432ee26e-alloya.registry.twcstorage.ru/alloya/backend:v1.4.2
 git show v1.4.2
 ```
 
@@ -295,7 +303,7 @@ helm template alloya ./helm \
 kubectl -n alloya-prod rollout status deployment/alloya-backend
 
 # Which Secret version did the pod land on?
-kubectl -n alloya-prod get pod -l app=alloya-backend \
+kubectl -n alloya-prod get pod -l app.kubernetes.io/component=backend \
   -o jsonpath='{.items[0].metadata.annotations.checksum/secret}'
 ```
 

@@ -128,6 +128,7 @@ export const common_viewall = (): string => 'Показать все';
 export const errors_accessdenied = (): string => 'Доступ запрещён';
 export const errors_accessdenieddesc = (): string => 'У вас нет прав для доступа к этому ресурсу.';
 export const errors_assistantnotfound = (): string => 'Ассистент не найден';
+export const errors_copy_failed = (): string => 'Не удалось скопировать — скопируйте вручную.';
 export const errors_failedtocancelcall = (): string => 'Не удалось отменить звонок';
 export const errors_failedtoclone = (): string => 'Не удалось дублировать ассистента';
 export const errors_failedtoclonecampaign = (): string => 'Не удалось дублировать кампанию';

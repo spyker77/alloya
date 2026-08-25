@@ -18,9 +18,10 @@
 		class?: string;
 		amplitude?: number;
 		scale?: number;
+		reactive?: boolean;
 	}
 
-	let { class: className, amplitude = 0, scale = 1 }: Props = $props();
+	let { class: className, amplitude = 0, scale = 1, reactive = false }: Props = $props();
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let wrapper: HTMLDivElement | undefined = $state();
@@ -255,12 +256,12 @@
 		const loop = (now: number) => {
 			raf = requestAnimationFrame(loop);
 			const t = (now - start) / 1000;
-			// Idle breath, overridden by a real audio envelope when a voice plays.
 			const baseline = reduceMotion ? 0 : 0.1 + 0.1 * Math.sin(t * 2.5);
 			const gate = reduceMotion ? 0 : Math.max(0, Math.sin(t * 0.9) * Math.sin(t * 1.3) * 2.0);
 			const syllables = (Math.sin(t * 4.5) * 0.5 + 0.5) * (Math.sin(t * 7.0) * 0.5 + 0.5);
-			const speech = baseline + gate * (0.3 + 0.4 * syllables);
-			amp += (Math.max(speech, amplitude) - amp) * 0.35;
+			const speech = reactive ? baseline : baseline + gate * (0.3 + 0.4 * syllables);
+			const driven = reduceMotion ? 0 : amplitude;
+			amp += (Math.max(speech, driven) - amp) * 0.35;
 			program.uniforms.uTime.value = t;
 			program.uniforms.uAmplitude.value = amp;
 			renderer.render({ scene: mesh });
@@ -305,7 +306,12 @@
 	}
 </script>
 
-<div bind:this={wrapper} class={cn('pointer-events-none relative', className)} aria-hidden="true">
+<div
+	bind:this={wrapper}
+	class={cn('pointer-events-none relative', className)}
+	data-orb-mode={reactive ? 'reactive' : 'ambient'}
+	aria-hidden="true"
+>
 	{#if webglOk}
 		<canvas bind:this={canvas} class="block h-full w-full"></canvas>
 	{:else}

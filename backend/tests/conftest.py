@@ -149,9 +149,11 @@ async def _seed_fx_rate():
 
 
 @pytest.fixture(autouse=True)
-async def _clear_rental_catalog_cache():
+async def _clear_phone_number_caches():
     async with redis_context() as redis:
         async for key in redis.scan_iter(match="phone:rental:*"):
+            await redis.delete(key)
+        async for key in redis.scan_iter(match="phone:call_signature:*"):
             await redis.delete(key)
     yield
 

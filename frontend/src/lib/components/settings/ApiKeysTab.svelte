@@ -26,7 +26,8 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { copyText, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { Plus, KeyRound, CircleCheck, RotateCcw, Trash2, X } from 'lucide-svelte';
@@ -181,11 +182,6 @@
 			apiKeyActionInProgress = null;
 		}
 	}
-
-	async function copyApiKey(key: string) {
-		if (await copyText(key)) toast.success(m.toasts_copied());
-		else toast.error(m.errors_generic());
-	}
 </script>
 
 <Card>
@@ -212,19 +208,13 @@
 							<code class="bg-background/60 min-w-0 flex-1 rounded-md px-3 py-2 font-mono text-sm break-all"
 								>{createdApiKey.key}</code
 							>
-							<Button
-								size="sm"
-								variant="outline"
-								class="shrink-0 self-stretch sm:self-auto"
-								onclick={() => copyApiKey(createdApiKey!.key)}
-							>
-								{m.common_copy()}
-							</Button>
+							<CopyButton text={createdApiKey.key} label={m.common_copy()} class="shrink-0 self-stretch sm:self-auto" />
 						</div>
 					</div>
 					<button
+						type="button"
 						onclick={() => (createdApiKey = null)}
-						class="text-muted-foreground hover:text-foreground shrink-0"
+						class="text-muted-foreground hover:text-foreground inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md pointer-coarse:h-11 pointer-coarse:w-11"
 						aria-label={m.common_close()}
 					>
 						<X class="h-4 w-4" />

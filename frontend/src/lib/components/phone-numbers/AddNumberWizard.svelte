@@ -15,19 +15,20 @@
 	interface Props {
 		open?: boolean;
 		embedded?: boolean;
+		initialStep?: Step;
 		assistants: Assistant[];
 		onAttached: (phone: PhoneNumber) => void;
 		onClose?: () => void;
 	}
 
-	let { open = false, embedded = false, assistants, onAttached, onClose }: Props = $props();
+	let { open = false, embedded = false, initialStep = 'goal', assistants, onAttached, onClose }: Props = $props();
 
 	let step = $state<Step>('goal');
 
 	let wasOpen = $state(false);
 	$effect(() => {
 		if (!embedded) {
-			if (open && !wasOpen) step = 'goal';
+			if (open && !wasOpen) step = initialStep;
 			wasOpen = open;
 		}
 	});

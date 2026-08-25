@@ -18,3 +18,7 @@ export function resolveLabel(item: CommandItem): string {
 export function isToggleShortcut(e: KeyboardEvent): boolean {
 	return e.key === 'k' && (e.metaKey || e.ctrlKey);
 }
+
+export function openCommandPalette(): void {
+	document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+}

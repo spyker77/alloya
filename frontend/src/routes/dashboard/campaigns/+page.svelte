@@ -167,7 +167,6 @@
 					<Select
 						id="status"
 						bind:value={statusFilter}
-						class="h-10"
 						onchange={handleFilterChange}
 						options={[
 							{ value: 'all', label: m.calls_filters_all() },
@@ -218,7 +217,7 @@
 					sortDirection = dir;
 				}}
 			/>
-			<div class="grid gap-3">
+			<div class="grid grid-cols-1 gap-3">
 				{#each sortedCampaigns as campaign (campaign.id)}
 					<a href="/dashboard/campaigns/{campaign.id}" class="block">
 						<Card class="hover:bg-muted/50 transition-colors">

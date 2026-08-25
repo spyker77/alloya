@@ -17,7 +17,7 @@
 
 <section class="pt-16 pb-16 sm:pt-32 sm:pb-20 lg:pt-40 lg:pb-24">
 	<div class="website-container max-w-3xl">
-		<h1 class="text-foreground mb-6 text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">
+		<h1 class="text-foreground mb-6 text-3xl font-extrabold tracking-tight hyphens-auto sm:text-4xl lg:text-5xl">
 			{title}
 		</h1>
 

@@ -599,6 +599,7 @@
 	--animate-slide-up: slide-up var(--motion-entrance) var(--ease-out-expo);
 	--animate-pulse-glow: pulse-glow 2s ease-in-out infinite;
 	--animate-ringing-pulse: ringing-pulse 1.5s ease-out infinite;
+	--animate-slide-hint: slide-hint-sweep 2.6s linear infinite;
 	--animate-lifecycle-pop: lifecycle-pop var(--motion-entrance) var(--ease-spring) forwards;
 	--animate-grow-up: grow-up var(--motion-entrance) ease-out backwards;
 	--animate-faq-slide-down: faq-slide-down var(--motion-slow) var(--ease-out-expo);
@@ -673,6 +674,15 @@
 	50% {
 		opacity: 0.6;
 		transform: scale(1.05);
+	}
+}
+
+@keyframes slide-hint-sweep {
+	0% {
+		background-position: 200% 0;
+	}
+	100% {
+		background-position: -200% 0;
 	}
 }
 
@@ -762,6 +772,22 @@
 	to {
 		clip-path: inset(-0.15em 0 -0.15em 0);
 	}
+}
+
+/* Slide-to-answer hint on the call-signature handset: the label sweeps the way iOS sweeps its
+   lock-screen prompt, so the gradient IS the text colour. */
+.slide-hint {
+	background: linear-gradient(
+		90deg,
+		rgb(255 255 255 / 0.35) 35%,
+		rgb(255 255 255 / 0.95) 50%,
+		rgb(255 255 255 / 0.35) 65%
+	);
+	background-size: 200% 100%;
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	animation: var(--animate-slide-hint);
 }
 
 /* Skeleton loader with shimmer effect - more visually interesting than pulse.
@@ -1327,6 +1353,14 @@ input[type='range'] {
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
 		scroll-behavior: auto !important;
+	}
+
+	.slide-hint {
+		background: none;
+		-webkit-background-clip: border-box;
+		background-clip: border-box;
+		color: rgb(255 255 255 / 0.9);
+		animation: none;
 	}
 
 	.skeleton-shimmer {

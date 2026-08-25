@@ -4,7 +4,7 @@ from typing import Any
 import httpx2
 
 from src.config import CONFIG
-from src.infrastructure.numbers.exolve_api import ExolveApi
+from src.infrastructure.numbers.exolve_api import NUMBER_BASE_URL, ExolveApi
 from src.services.numbers import (
     AttachedRental,
     AvailableNumber,
@@ -44,7 +44,7 @@ class ExolveRentalManager:
     # `name` so `attach` can recover them. Per-number price lives on GetFree, not the reference catalog,
     # so catalog/region fees are 0 here and the real price is returned by `attach`.
     def __init__(self, http_client: httpx2.AsyncClient) -> None:
-        self._api = ExolveApi(http_client)
+        self._api = ExolveApi(http_client, NUMBER_BASE_URL)
 
     async def list_catalog(self, country_code: str) -> RentalCatalog:
         data = await self._api.post_idempotent("reference/v1/GetList", {})

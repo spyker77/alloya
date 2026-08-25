@@ -9,7 +9,8 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Smartphone } from 'lucide-svelte';
-	import { copyText, formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { REGION } from '$lib/region';
 	import PlanPickerList from './PlanPickerList.svelte';
 	import QRCode from 'qrcode';
@@ -70,12 +71,6 @@
 			isSubmitting = false;
 		}
 	}
-
-	async function copyDeeplink() {
-		if (!qrPaymentResult) return;
-		if (await copyText(qrPaymentResult.deeplink)) toast.success(m.settings_sbp_link_copied());
-		else toast.error(m.errors_generic());
-	}
 </script>
 
 <Dialog
@@ -129,9 +124,7 @@
 			</div>
 
 			<div class="flex flex-wrap items-center justify-between gap-2">
-				<Button variant="outline" size="sm" onclick={copyDeeplink}>
-					{m.settings_sbp_copy_link()}
-				</Button>
+				<CopyButton text={qrPaymentResult.deeplink} label={m.settings_sbp_copy_link()} />
 				<Button onclick={close}>{m.common_close()}</Button>
 			</div>
 		</div>

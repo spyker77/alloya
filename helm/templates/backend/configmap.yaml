@@ -40,3 +40,4 @@ data:
   LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: {{ .Values.livekit.sipOutboundTrunkName | quote }}
   LIVEKIT_SIP_STATIC_IP: {{ .Values.livekit.sipStaticIp | quote }}
   EXOLVE_ALLOW_NUMBER_PURCHASE: {{ .Values.exolve.allowNumberPurchase | quote }}
+  CALL_SIGNATURE_ENABLED: {{ .Values.callSignature.enabled | quote }}

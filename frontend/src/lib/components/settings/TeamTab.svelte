@@ -41,7 +41,8 @@
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { copyText, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { Users, UserPlus, Plus, Check, Copy, Trash2 } from 'lucide-svelte';
@@ -288,10 +289,10 @@
 		}
 	}
 
+	const copyFeedback = createCopyFeedback();
+
 	async function copyInviteLink(code: string) {
-		const link = `${window.location.origin}/join?invite=${code}`;
-		if (await copyText(link)) toast.success(m.toasts_copied());
-		else toast.error(m.errors_generic());
+		await copyFeedback.copy(`${window.location.origin}/join?invite=${code}`, code);
 	}
 
 	function getRoleBadgeVariant(role: string): 'default' | 'secondary' | 'outline' | 'destructive' {
@@ -355,7 +356,7 @@
 					{/snippet}
 
 					<!-- Mobile card view -->
-					<div class="grid gap-3 md:hidden">
+					<div class="grid grid-cols-1 gap-3 md:hidden">
 						{#each members as member (member.id)}
 							{@const isCurrentUser = member.id === currentUser?.id}
 							<Card>
@@ -527,7 +528,7 @@
 										<TableCell class="text-right">
 											<div class="flex justify-end gap-2">
 												<Button variant="outline" size="sm" onclick={() => copyInviteLink(invite.code)}>
-													{m.common_copy()}
+													{copyFeedback.isCopied(invite.code) ? m.common_copied() : m.common_copy()}
 												</Button>
 												<Button
 													variant="destructive"
@@ -594,8 +595,13 @@
 								if (lastCreatedInviteCode) copyInviteLink(lastCreatedInviteCode);
 							}}
 						>
-							<Copy class="mr-2 h-4 w-4" />
-							{m.common_copylink()}
+							{#if lastCreatedInviteCode && copyFeedback.isCopied(lastCreatedInviteCode)}
+								<Check class="mr-2 h-4 w-4" />
+								{m.common_copied()}
+							{:else}
+								<Copy class="mr-2 h-4 w-4" />
+								{m.common_copylink()}
+							{/if}
 						</Button>
 					</div>
 				</div>

@@ -580,13 +580,6 @@ export const dashboard_error_count = (p: { count: number }): string =>
 		many: `${p.count} ошибок`,
 		other: `${p.count} ошибок`
 	});
-export const dashboard_failedcalls = (p: { count: number }): string =>
-	plural(p.count, {
-		one: `${p.count} неуспешный звонок`,
-		few: `${p.count} неуспешных звонка`,
-		many: `${p.count} неуспешных звонков`,
-		other: `${p.count} неуспешных звонков`
-	});
 export const dashboard_activephones = (): string => 'Номера';
 export const dashboard_makefirstcall = (): string => 'Совершите первый звонок';
 export const dashboard_manageassistants = (): string => 'Управление ассистентами';
@@ -1059,7 +1052,6 @@ export const settings_sbp_qr_id_label = (): string => 'ID операции';
 export const settings_sbp_qr_instructions = (): string =>
 	'Отсканируйте QR-код приложением вашего банка для бизнеса (Т-Бизнес, СберБизнес, ВТБ Бизнес и др.) и подтвердите платёж. Подписка активируется сразу после поступления средств.';
 export const settings_sbp_copy_link = (): string => 'Скопировать ссылку';
-export const settings_sbp_link_copied = (): string => 'Ссылка скопирована';
 export const settings_sbp_request_failed = (): string =>
 	'Не удалось создать платёж через СБП. Попробуйте ещё раз или выберите другой способ оплаты.';
 export const settings_sbp_button_label = (): string => 'Оплатить через СБП';
@@ -1237,11 +1229,8 @@ export const settings_phonesource_cloud_short = (): string => 'Облако';
 export const settings_phonesource_cloud_full = (): string => 'Облачный номер';
 export const settings_phonefwd_attaching = (): string => 'Подключаем номер-приёмник…';
 export const settings_phonefwd_confirm = (p: { amount: string | number }): string => `Подключить за ${p.amount} ₽`;
-export const settings_phone_copy_failed = (): string => 'Не удалось скопировать номер';
 export const settings_phone_copy_number = (): string => 'Скопировать номер';
-export const settings_phonefwd_copied = (): string => 'Код скопирован';
 export const settings_phonefwd_copy_dialcode = (): string => 'Скопировать код';
-export const settings_phonefwd_copy_failed = (): string => 'Не удалось скопировать. Перепишите код вручную.';
 export const settings_phonefwd_descshort = (): string =>
 	'У вас уже есть номер у оператора — настройте переадресацию и ассистент начнёт отвечать на входящие звонки.';
 export const settings_phonefwd_instructions_carriers = (): string =>
@@ -1309,6 +1298,27 @@ export const numbers_stat_active = (): string => 'Активные';
 export const numbers_stat_unassigned = (): string => 'Без ассистента';
 export const numbers_stat_unassigned_hint = (): string => 'Звонки на них останутся без ответа';
 export const numbers_subtitle = (): string => 'Куда звонят клиенты и с чего звоните вы.';
+export const numbers_signature_title = (): string => 'Подпись звонка';
+export const numbers_signature_lead = (): string =>
+	'По закону операторы связи подписывают звонки бизнеса: вместо незнакомого номера клиент видит подпись.';
+export const numbers_signature_preview_hint = (): string => 'Так звонок с облачного номера выглядит у клиента.';
+export const numbers_signature_preview_hint_pending = (): string =>
+	'Так звонок с облачного номера будет выглядеть у клиента.';
+export const numbers_signature_current = (p: { label: string | number }): string => `Маркировка: «${p.label}»`;
+export const numbers_signature_incoming = (): string => 'Входящий вызов';
+export const numbers_signature_status_active = (): string => 'Активна';
+export const numbers_signature_status_pending = (): string => 'На проверке';
+export const numbers_signature_operator_note = (): string =>
+	'Подпись присваивает оператор связи по данным абонента номера — для облачных номеров это аллоя, изменить её нельзя.';
+export const numbers_signature_visibility = (): string =>
+	'Видят абоненты МТС, Билайн и МегаФон; у t2 и Yota — пока нет. Вид зависит от телефона клиента.';
+export const numbers_signature_byoc_note = (): string =>
+	'Для своих SIP-номеров подпись настраивает ваш оператор связи.';
+export const numbers_signature_own_brand = (): string =>
+	'Чтобы клиенты видели название вашей компании, подключите свой номер.';
+export const numbers_signature_connect_own = (): string => 'Подключить свой номер';
+export const numbers_signature_open_preview = (): string => 'Как это видит клиент';
+export const numbers_signature_answer = (): string => 'Ответить';
 export const settings_remove = (): string => 'Удалить';
 export const settings_renews_on = (p: { date: string | number }): string => `Продление ${p.date}`;
 export const settings_role_admin = (): string => 'Администратор';
@@ -1405,7 +1415,6 @@ export const toasts_campaignrerun = (): string => 'Кампания сброше
 export const toasts_campaignstarted = (): string => 'Кампания запущена';
 export const toasts_campaignstopped = (): string => 'Кампания остановлена';
 export const toasts_campaignupdated = (): string => 'Кампания обновлена';
-export const toasts_copied = (): string => 'Скопировано в буфер обмена';
 export const toasts_documentdeleted = (): string => 'Документ удалён';
 export const toasts_documentfailed = (p: { name: string | number }): string => `Не удалось обработать ${p.name}`;
 export const toasts_documentready = (p: { name: string | number }): string => `${p.name} готов`;
@@ -1448,7 +1457,6 @@ export const partner_referrallink = (): string => 'Реферальная ссы
 export const partner_referralhint = (): string =>
 	'Клиенты, зарегистрировавшиеся по этой ссылке, автоматически закрепляются за вами.';
 export const partner_copy = (): string => 'Скопировать';
-export const partner_copied = (): string => 'Ссылка скопирована';
 export const partner_tier = (): string => 'Уровень';
 export const partner_tier_consultant = (): string => 'Консультант';
 export const partner_tier_integrator = (): string => 'Интегратор';

@@ -256,6 +256,7 @@
 		<div class="hidden items-center gap-3 lg:flex">
 			<!-- Theme Toggle -->
 			<button
+				type="button"
 				onclick={() => theme.toggle()}
 				class="text-muted-foreground hover:text-foreground hover:bg-muted flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg p-2 transition-colors"
 				aria-label={theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()}

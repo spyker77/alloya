@@ -1,4 +1,5 @@
-from sqlalchemy import case, update
+from sqlalchemy import Case, case, literal, update
+from sqlalchemy.sql.elements import ColumnElement
 
 from src.enums.telephony import CALL_TERMINAL_STATUSES
 from src.infrastructure.db import db_context
@@ -13,10 +14,15 @@ CALL_PERSIST_COLUMNS: tuple[str, ...] = tuple(
 )
 
 
+def terminal_guarded_value(already_terminal: ColumnElement[bool], name: str, value: object) -> Case:
+    column = Call.__table__.c[name]
+    return case((already_terminal, column), else_=literal(value, column.type))
+
+
 async def persist_call_record(call: Call) -> None:
     already_terminal = Call.status.in_(tuple(CALL_TERMINAL_STATUSES))
     values = {
-        name: case((already_terminal, getattr(Call, name)), else_=getattr(call, name))
+        name: terminal_guarded_value(already_terminal, name, getattr(call, name))
         if name in CALL_TERMINAL_COLUMNS
         else getattr(call, name)
         for name in CALL_PERSIST_COLUMNS

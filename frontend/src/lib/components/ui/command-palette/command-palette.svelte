@@ -155,6 +155,7 @@
 						bind:ref={inputEl}
 					/>
 					<button
+						type="button"
 						onclick={() => (open = false)}
 						class="text-muted-foreground hover:text-foreground rounded-md px-2 py-1 text-xs font-medium sm:hidden"
 					>

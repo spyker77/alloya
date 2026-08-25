@@ -52,11 +52,15 @@ function* walk(dir, extRe) {
 
 const messagesPathSet = new Set(messagesPaths);
 const used = new Set();
+const usedInProduct = new Set();
 for (const rootDir of ['src', 'tests']) {
 	for (const file of walk(join(frontendRoot, rootDir), includeFrontendExt)) {
 		if (messagesPathSet.has(file)) continue;
 		const src = readFileSync(file, 'utf8');
-		for (const m of src.matchAll(refRe)) used.add(m[1]);
+		for (const m of src.matchAll(refRe)) {
+			used.add(m[1]);
+			if (rootDir === 'src') usedInProduct.add(m[1]);
+		}
 	}
 }
 
@@ -64,15 +68,19 @@ const backendRoot = join(repoRoot, 'backend/src');
 if (existsSync(backendRoot)) {
 	for (const file of walk(backendRoot, includeBackendExt)) {
 		const src = readFileSync(file, 'utf8');
-		for (const m of src.matchAll(backendKeyRe)) used.add(m[1]);
+		for (const m of src.matchAll(backendKeyRe)) {
+			used.add(m[1]);
+			usedInProduct.add(m[1]);
+		}
 	}
 }
 
 const orphans = [...allKeys].filter((k) => !used.has(k)).sort();
+const testOnly = [...allKeys].filter((k) => used.has(k) && !usedInProduct.has(k)).sort();
 
 const countOnly = process.argv.includes('--count');
 if (countOnly) {
-	console.log(`${orphans.length} orphan keys (of ${allKeys.size} total)`);
+	console.log(`${orphans.length} orphan keys, ${testOnly.length} test-only keys (of ${allKeys.size} total)`);
 } else {
 	console.log(`Total message keys: ${allKeys.size}`);
 	console.log(`Used: ${allKeys.size - orphans.length}`);
@@ -81,6 +89,10 @@ if (countOnly) {
 		console.log('\nOrphaned keys:');
 		for (const k of orphans) console.log(`  ${k}`);
 	}
+	if (testOnly.length > 0) {
+		console.log('\nReferenced only by tests (dead in the product):');
+		for (const k of testOnly) console.log(`  ${k}`);
+	}
 }
 
-process.exit(orphans.length > 0 ? 1 : 0);
+process.exit(orphans.length + testOnly.length > 0 ? 1 : 0);

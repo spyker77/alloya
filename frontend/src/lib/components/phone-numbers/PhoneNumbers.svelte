@@ -15,14 +15,17 @@
 	import type {
 		PhoneNumberResponse as PhoneNumber,
 		PhoneNumberUpdate,
-		AssistantResponse as Assistant
+		AssistantResponse as Assistant,
+		CallSignatureResponse
 	} from '$lib/api/generated';
+	import CallSignatureCard from './CallSignatureCard.svelte';
 	import { collectPaged } from '$lib/utils/paginate';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { RowActions } from '$lib/components/ui/row-actions';
 	import { Button } from '$lib/components/ui/button';
+	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
@@ -46,8 +49,6 @@
 		Hash,
 		TriangleAlert,
 		Cable,
-		Check,
-		Copy,
 		KeyRound,
 		Phone,
 		PhoneForwarded,
@@ -57,27 +58,43 @@
 		Pencil,
 		Trash2
 	} from 'lucide-svelte';
-	import { copyText, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
-	import { COPY_FEEDBACK_DURATION_MS } from '$lib/constants';
+	import { formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import AddNumberWizard from './AddNumberWizard.svelte';
 	import ForwardingInstructionsDialog from './ForwardingInstructionsDialog.svelte';
 	import PhoneStatusBadge from './PhoneStatusBadge.svelte';
-	import { canRetest, diagnosticReason, isTransitioning, sourceLabel } from './helpers';
+	import { canRetest, diagnosticReason, isTransitioning, originatingRentedNumber, sourceLabel } from './helpers';
 
 	interface Props {
 		showAddWizard?: boolean;
 		initialPhoneNumbers?: PhoneNumber[];
 		initialAssistants?: Assistant[];
+		initialSignature?: CallSignatureResponse | null;
 	}
 
-	let { showAddWizard = $bindable(false), initialPhoneNumbers, initialAssistants }: Props = $props();
+	let {
+		showAddWizard = $bindable(false),
+		initialPhoneNumbers,
+		initialAssistants,
+		initialSignature = null
+	}: Props = $props();
 
 	let phoneNumbers = $state<PhoneNumber[]>([]);
 
 	const activeCount = $derived(phoneNumbers.filter((p) => p.status === 'active').length);
 	const unassignedCount = $derived(phoneNumbers.filter((p) => !p.assistant_id).length);
+
+	let signature = $state<CallSignatureResponse | null>(null);
+	const signatureNumber = $derived(originatingRentedNumber(phoneNumbers));
+	const hasByocNumber = $derived(phoneNumbers.some((p) => p.source === 'byoc_sip'));
+
+	let wizardStep = $state<'goal' | 'sip'>('goal');
+
+	function connectOwnNumber() {
+		wizardStep = 'sip';
+		showAddWizard = true;
+	}
 
 	type PhoneSortColumn = 'number' | 'source' | 'assistant' | 'status';
 	let phoneSortColumn = $state<PhoneSortColumn | null>(null);
@@ -115,6 +132,7 @@
 	$effect.pre(() => {
 		if (initialPhoneNumbers) phoneNumbers = initialPhoneNumbers;
 		if (initialAssistants) assistants = initialAssistants;
+		signature = initialSignature;
 	});
 
 	let forwardingInstructionsFor = $state<PhoneNumber | null>(null);
@@ -123,8 +141,6 @@
 	let editingPhoneNumber = $state<PhoneNumber | null>(null);
 	let newPhoneFriendlyName = $state('');
 	let newPhoneAssistantId = $state<string>('');
-	let phoneCopied = $state(false);
-	let phoneCopyTimer: ReturnType<typeof setTimeout>;
 	let isDeletingPhoneNumber = $state<string | null>(null);
 	let showDeletePhoneConfirm = $state<string | null>(null);
 	let testingPhoneIds = $state<Set<string>>(new Set());
@@ -135,11 +151,11 @@
 
 	const phonesLoad = createResource(
 		async () => {
-			const [phoneResponse, assistantsData] = await Promise.all([
-				listPhoneNumbers({ throwOnError: true }),
+			const [phoneData, assistantsData] = await Promise.all([
+				collectPaged((p, ps) => listPhoneNumbers({ query: { page: p, page_size: ps }, throwOnError: true })),
 				collectPaged((p, ps) => listAssistants({ query: { page: p, page_size: ps }, throwOnError: true }))
 			]);
-			phoneNumbers = phoneResponse.items;
+			phoneNumbers = phoneData;
 			assistants = assistantsData;
 		},
 		{ immediate: untrack(() => initialPhoneNumbers === undefined), onError: () => m.errors_loadingdata() }
@@ -163,20 +179,10 @@
 		newPhoneAssistantId = '';
 	}
 
-	async function copyEditingPhoneNumber() {
-		if (!editingPhoneNumber) return;
-		if (!(await copyText(editingPhoneNumber.phone_number))) {
-			toast.error(m.settings_phone_copy_failed());
-			return;
-		}
-		phoneCopied = true;
-		clearTimeout(phoneCopyTimer);
-		phoneCopyTimer = setTimeout(() => (phoneCopied = false), COPY_FEEDBACK_DURATION_MS);
-	}
-
 	function handleWizardAttached(phone: PhoneNumber) {
 		phoneNumbers = [phone, ...phoneNumbers];
 		showAddWizard = false;
+		wizardStep = 'goal';
 		if (phone.source === 'byoc_forwarding') {
 			forwardingInstructionsFor = phone; // show the carrier forwarding codes immediately
 		} else if (phone.source === 'byoc_sip') {
@@ -196,12 +202,8 @@
 		editingPhoneNumber = phone;
 		newPhoneFriendlyName = phone.friendly_name || '';
 		newPhoneAssistantId = phone.assistant_id || '';
-		clearTimeout(phoneCopyTimer);
-		phoneCopied = false;
 		showEditPhoneNumber = true;
 	}
-
-	$effect(() => () => clearTimeout(phoneCopyTimer));
 
 	const updateAction = createResource(
 		async () => {
@@ -381,7 +383,7 @@
 				 action buttons per SIP row plus the 256px sidebar force
 				 horizontal scroll inside the content area, which reads worse
 				 than the stacked card. -->
-	<div class="grid gap-3 md:hidden">
+	<div class="grid grid-cols-1 gap-3 md:hidden">
 		{#each phoneNumbers as phone (phone.id)}
 			{@const reason = diagnosticReason(phone)}
 			<Card>
@@ -672,12 +674,25 @@
 	</Card>
 {/if}
 
+{#if signature && signatureNumber}
+	<CallSignatureCard
+		{signature}
+		displayNumber={signatureNumber}
+		showByocNote={hasByocNumber}
+		onConnectOwnNumber={connectOwnNumber}
+	/>
+{/if}
+
 <!-- Unified goal-first add-number flow: "есть номер?" → аренда | (переадресация | SIP). -->
 <AddNumberWizard
 	open={showAddWizard}
+	initialStep={wizardStep}
 	{assistants}
 	onAttached={handleWizardAttached}
-	onClose={() => (showAddWizard = false)}
+	onClose={() => {
+		showAddWizard = false;
+		wizardStep = 'goal';
+	}}
 />
 
 <ForwardingInstructionsDialog phone={forwardingInstructionsFor} onClose={() => (forwardingInstructionsFor = null)} />
@@ -690,8 +705,6 @@
 		if (!open) {
 			editingPhoneNumber = null;
 			resetPhoneNumberForm();
-			clearTimeout(phoneCopyTimer);
-			phoneCopied = false;
 		}
 	}}
 >
@@ -700,29 +713,8 @@
 			<div class="space-y-1">
 				<Label class="text-muted-foreground text-xs tracking-wide uppercase">{m.settings_phonenumber()}</Label>
 				<div class="bg-muted border-border flex items-center justify-between gap-3 rounded-lg border p-3">
-					<button
-						type="button"
-						class="cursor-pointer"
-						onclick={copyEditingPhoneNumber}
-						title={m.settings_phone_copy_number()}
-					>
-						<span class="font-mono text-base font-medium">{editingPhoneNumber.phone_number}</span>
-					</button>
-					<Button
-						variant="outline"
-						size="sm"
-						type="button"
-						onclick={copyEditingPhoneNumber}
-						title={m.settings_phone_copy_number()}
-						aria-label={phoneCopied ? m.common_copied() : m.settings_phone_copy_number()}
-					>
-						{#if phoneCopied}
-							<Check class="h-4 w-4" strokeWidth={2} />
-							{m.common_copied()}
-						{:else}
-							<Copy class="h-4 w-4" strokeWidth={2} />
-						{/if}
-					</Button>
+					<span class="min-w-0 truncate font-mono text-base font-medium">{editingPhoneNumber.phone_number}</span>
+					<CopyButton text={editingPhoneNumber.phone_number} title={m.settings_phone_copy_number()} class="shrink-0" />
 				</div>
 			</div>
 

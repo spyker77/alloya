@@ -19,6 +19,7 @@
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { MoodSection } from '$lib/components/ui/mood-section';
@@ -44,7 +45,6 @@
 		isConversationMessage,
 		isDisplayableMessage,
 		buildTranscriptRows,
-		copyText,
 		computeAllOffsets,
 		findActiveMessageIndex,
 		buildMoodSyncData,
@@ -56,7 +56,6 @@
 		Speaker,
 		CallStatus,
 		CallDirection,
-		COPY_FEEDBACK_DURATION_MS,
 		LIVE_TIMER_INTERVAL_MS,
 		type CallStatusType,
 		type SpeakerType,
@@ -72,8 +71,6 @@
 		Send,
 		Inbox,
 		Phone,
-		Check,
-		Copy,
 		User,
 		Clock,
 		MessageSquare,
@@ -104,7 +101,6 @@
 		return '—';
 	});
 	const displayCostLabel = $derived(m.calls_details_cost());
-	let copiedNumber = $state<string | null>(null);
 	let showConfigModal = $state(false);
 	let selectedConfig = $state<Call['assistant_config'] | null>(null);
 	let selectedConfigName = $state('');
@@ -233,17 +229,6 @@
 		observer.observe(leftColumnEl);
 		return () => observer.disconnect();
 	});
-
-	async function copyToClipboard(text: string) {
-		if (!(await copyText(text))) {
-			toast.error(m.errors_generic());
-			return;
-		}
-		copiedNumber = text;
-		setTimeout(() => {
-			copiedNumber = null;
-		}, COPY_FEEDBACK_DURATION_MS);
-	}
 
 	function formatMessageTime(dateString: string): string {
 		return parseUTCDate(dateString).toLocaleTimeString(locale, {
@@ -919,18 +904,7 @@
 									>
 									<div class="flex items-center gap-2">
 										<span class="font-mono font-medium">{callCounterparty(call)}</span>
-										<button
-											type="button"
-											class="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1 transition-colors"
-											onclick={() => call && copyToClipboard(callCounterparty(call))}
-											title={m.common_copy()}
-										>
-											{#if copiedNumber === callCounterparty(call)}
-												<Check class="text-success-700 h-3.5 w-3.5" />
-											{:else}
-												<Copy class="h-3.5 w-3.5" />
-											{/if}
-										</button>
+										<CopyButton text={callCounterparty(call)} variant="ghost" />
 									</div>
 								</div>
 								{#if callOwnNumber(call)}
@@ -940,18 +914,7 @@
 										>
 										<div class="flex items-center gap-2">
 											<span class="text-muted-foreground font-mono">{callOwnNumber(call)}</span>
-											<button
-												type="button"
-												class="text-muted-foreground hover:text-foreground cursor-pointer rounded-sm p-1 transition-colors"
-												onclick={() => call && copyToClipboard(callOwnNumber(call) || '')}
-												title={m.common_copy()}
-											>
-												{#if copiedNumber === callOwnNumber(call)}
-													<Check class="text-success-700 h-3.5 w-3.5" />
-												{:else}
-													<Copy class="h-3.5 w-3.5" />
-												{/if}
-											</button>
+											<CopyButton text={callOwnNumber(call) || ''} variant="ghost" />
 										</div>
 									</div>
 								{/if}
@@ -1229,6 +1192,7 @@
 									<div class="flex scrollbar-thin gap-1.5 overflow-x-auto pb-1">
 										{#each WHISPER_PRESETS as preset (preset.key)}
 											<button
+												type="button"
 												class="border-border text-muted-foreground hover:bg-muted hover:text-foreground shrink-0 cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-50"
 												disabled={whisperAction.isLoading}
 												onclick={() => handleSendWhisper(preset.instruction())}

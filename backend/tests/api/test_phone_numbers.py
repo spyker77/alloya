@@ -1,6 +1,11 @@
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.telephony import CallSignatureStatusEnum, CallSignatureTypeEnum
+from src.infrastructure.numbers.exolve_branded_call import CallSignature
 
 
 async def test_list_phone_numbers(test_client, auth_headers, create_phone_number):
@@ -266,3 +271,40 @@ async def test_register_external_number_rejects_duplicate(
         json={"phone_number": existing.phone_number, "assistant_id": str(test_assistant.id)},
     )
     assert response.status_code == 409
+
+
+async def test_call_signature_route_serves_the_platform_signature(test_client, auth_headers):
+    signature = CallSignature(
+        resource_id=500323,
+        label="аллоя: услуги связи",
+        type=CallSignatureTypeEnum.BASIC,
+        status=CallSignatureStatusEnum.ACTIVE,
+        mass_authorized=True,
+        activated_at=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    with patch("src.api.phone_numbers.get_platform_call_signature", AsyncMock(return_value=signature)) as lookup:
+        response = await test_client.get("/phone-numbers/call-signature", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert lookup.await_args.args[0] == CONFIG.REGION.value  # the deployment's region picks the operator
+    assert response.json() == {
+        "label": "аллоя: услуги связи",
+        "type": "basic",
+        "status": "active",
+        "mass_authorized": True,
+        "activated_at": "2026-07-01T00:00:00Z",
+    }
+
+
+async def test_call_signature_route_is_null_when_the_feature_is_off(test_client, auth_headers):
+    with patch("src.api.phone_numbers.get_platform_call_signature", AsyncMock(return_value=None)):
+        response = await test_client.get("/phone-numbers/call-signature", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json() is None
+
+
+async def test_call_signature_route_requires_authentication(test_client):
+    response = await test_client.get("/phone-numbers/call-signature")
+
+    assert response.status_code in (401, 403)

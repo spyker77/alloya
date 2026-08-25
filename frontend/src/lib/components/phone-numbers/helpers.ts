@@ -1,7 +1,12 @@
-import type { PhoneNumberStatusEnum, PhoneNumberSourceEnum, PhoneNumberResponse } from '$lib/api/generated';
+import type {
+	PhoneNumberStatusEnum,
+	PhoneNumberSourceEnum,
+	PhoneNumberResponse,
+	CallSignatureStatusEnum
+} from '$lib/api/generated';
 import type { BadgeVariant } from '$lib/components/ui/badge';
 import type { IconComponent } from '$lib/types';
-import { LoaderCircle } from 'lucide-svelte';
+import { LoaderCircle, ShieldCheck } from 'lucide-svelte';
 import { VARIANT_ICONS } from '$lib/components/ui/status-badge';
 import { formatNumber } from '$lib/utils';
 import * as m from '$lib/i18n/messages-dashboard';
@@ -112,4 +117,47 @@ export function formatRuPhone(e164: string): string {
 		return `+7 ${d.slice(1, 4)} ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9, 11)}`;
 	}
 	return e164;
+}
+
+export interface SignaturePresentation {
+	variant: BadgeVariant;
+	icon: IconComponent;
+	animated: boolean;
+	label: string;
+}
+
+export function signaturePresentation(status: CallSignatureStatusEnum): SignaturePresentation {
+	switch (status) {
+		case 'active':
+			return {
+				variant: 'success',
+				icon: ShieldCheck,
+				animated: false,
+				label: m.numbers_signature_status_active()
+			};
+		case 'pending':
+			return {
+				variant: 'secondary',
+				icon: LoaderCircle,
+				animated: true,
+				label: m.numbers_signature_status_pending()
+			};
+		default: {
+			const _exhaustive: never = status;
+			void _exhaustive;
+			return {
+				variant: 'secondary',
+				icon: VARIANT_ICONS.secondary,
+				animated: false,
+				label: m.numbers_signature_status_pending()
+			};
+		}
+	}
+}
+
+export function originatingRentedNumber(phones: PhoneNumberResponse[]): string | null {
+	const candidates = phones
+		.filter((p) => p.source === 'provider_rented' && p.status === 'active')
+		.sort((a, b) => a.created_at.localeCompare(b.created_at));
+	return candidates[0]?.phone_number ?? null;
 }

@@ -176,7 +176,7 @@
 
 		<button
 			type="button"
-			class="text-muted-foreground text-center text-sm transition-colors hover:brightness-125 disabled:pointer-events-none disabled:opacity-50"
+			class="text-muted-foreground text-center text-sm transition-colors hover:brightness-125 disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11"
 			disabled={!email || resend.isLoading || resent}
 			onclick={() => resend.run()}
 			data-testid="verify-resend"

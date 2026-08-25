@@ -8,9 +8,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Check, Copy } from 'lucide-svelte';
-	import { toast } from 'svelte-sonner';
-	import { COPY_FEEDBACK_DURATION_MS } from '$lib/constants';
-	import { copyText } from '$lib/utils';
+	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
 	import { FORWARDING_CANCEL_CODE, FORWARDING_MODES, forwardingDialCode, type ForwardingMode } from './forwarding';
 
 	interface Props {
@@ -46,17 +44,9 @@
 			: []
 	);
 
-	let copied = $state<string | null>(null);
+	const copyFeedback = createCopyFeedback();
 
-	async function copyCode(code: string) {
-		if (!(await copyText(code))) {
-			toast.error(m.settings_phonefwd_copy_failed());
-			return;
-		}
-		copied = code;
-		toast.success(m.settings_phonefwd_copied());
-		setTimeout(() => (copied = null), COPY_FEEDBACK_DURATION_MS);
-	}
+	const copyCode = (code: string) => copyFeedback.copy(code);
 </script>
 
 <Dialog
@@ -100,7 +90,7 @@
 									onclick={() => copyCode(option.code)}
 									aria-label={m.settings_phonefwd_copy_dialcode()}
 								>
-									{#if copied === option.code}
+									{#if copyFeedback.isCopied(option.code)}
 										<Check class="h-4 w-4" strokeWidth={2} />
 									{:else}
 										<Copy class="h-4 w-4" strokeWidth={2} />

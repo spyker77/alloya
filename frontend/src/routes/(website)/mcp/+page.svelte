@@ -24,7 +24,7 @@
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
 	import FaqSection from '$lib/components/website/FaqSection.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import CopyButton from '$lib/components/website/CopyButton.svelte';
+	import { CopyButton } from '$lib/components/ui/copy-button';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { MCP_INTEGRATIONS, MCP_CLIENT_CONFIGS } from '$lib/data/mcp-integrations';
@@ -162,8 +162,8 @@
 			<TabNavigation tabs={configTabs} activeTab={activeConfig} onTabChange={(id) => (activeConfig = id)} />
 			<div class="glass shadow-soft-lg mt-4 rounded-3xl p-6 sm:p-8">
 				<div class="mb-3 flex items-center justify-between gap-3">
-					<span class="text-muted-foreground font-mono text-xs">{active.hint}</span>
-					<CopyButton text={active.code} />
+					<span class="text-muted-foreground min-w-0 truncate font-mono text-xs">{active.hint}</span>
+					<CopyButton text={active.code} showLabel class="shrink-0" />
 				</div>
 				<pre class="text-foreground overflow-x-auto text-sm leading-relaxed"><code>{active.code}</code></pre>
 			</div>
@@ -182,7 +182,7 @@
 								class="bg-background/60 text-foreground min-w-0 flex-1 overflow-x-auto rounded-lg px-3 py-2 font-mono text-sm whitespace-nowrap"
 								>{inspectorCmd}</code
 							>
-							<CopyButton text={inspectorCmd} />
+							<CopyButton text={inspectorCmd} showLabel class="shrink-0" />
 						</div>
 					</div>
 				</div>
